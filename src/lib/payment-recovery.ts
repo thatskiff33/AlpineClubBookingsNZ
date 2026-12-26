@@ -50,6 +50,7 @@ import { readPlanlessRowCardPlanHeldBack } from "@/lib/card-plan-held-back";
 // #3372: the one plan parser, shared with the "Refunds owed" net-out.
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { auditHeldCardRefund, writtenHoldStillStanding } from "@/lib/card-refund-written-hold";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
@@ -1261,6 +1262,9 @@ export async function markPaymentRecoveryOperationFailed({
    * threshold, because it also fences `attempts`: the claim increments it as it
    * rewrites `processingStartedAt`, and a terminal failure raises it to the
    * ceiling in the write that sets FAILED and clears `processingStartedAt`.
+   *
+   * ALP-1129: and `lastError` to be what was read, so a hold a slow worker writes
+   * after that read keeps its words (`INV-PAY-186`). The next sweep finishes it.
    */
   fromProcessingStartedAt?: Date | null;
   /**
@@ -1289,7 +1293,7 @@ export async function markPaymentRecoveryOperationFailed({
 }): Promise<PaymentRecoveryFailureOutcome> {
   // Both fences apply when both are given: each is its own clause, so neither
   // can overwrite the other's `processingStartedAt`.
-  const claimFence = fromProcessingStartedAt === undefined ? undefined : { processingStartedAt: fromProcessingStartedAt };
+  const claimFence = fromProcessingStartedAt === undefined ? undefined : { processingStartedAt: fromProcessingStartedAt, lastError: operation.lastError };
   const attemptFence = fromAttempts === undefined ? undefined : { attempts: fromAttempts, processingStartedAt: { not: null } };
   const marked = await (client ?? prisma).paymentRecoveryOperation.updateMany({
     where: {
@@ -1606,21 +1610,7 @@ async function failPaymentRecoveryOperation(
   });
 
   if (outcome === "failed" && error instanceof UnattributedCardRefundBeforeResendError) {
-    // The hold has committed and the officer alert has gone. A failed audit
-    // write must not abandon the rest of the recovery batch.
-    await createAuditLog({
-      category: "payment",
-      action: "booking-payment.card-refund.resend-held",
-      targetId: operation.bookingId,
-      entityType: "PaymentRecoveryOperation",
-      entityId: operation.id,
-      severity: "important",
-      outcome: "failure",
-      summary: error.message,
-      metadata: { stripeRefundIds: error.stripeRefundIds, paymentId: operation.paymentId },
-    }).catch((auditError: unknown) => {
-      logger.error({ err: auditError, operationId: operation.id }, "Failed to write the card refund re-send hold audit");
-    });
+    await auditHeldCardRefund(operation, error.message, error.stripeRefundIds);
   }
 
   /**
@@ -1745,7 +1735,9 @@ async function claimPaymentRecoveryOperation(operationId: string) {
  * and a terminal failure raises it to the ceiling as it sets FAILED and clears it.
  */
 async function resetStaleProcessingOperations(format: ClubFormat) {
-  const staleBefore = new Date(Date.now() - PAYMENT_RECOVERY_STALE_PROCESSING_MS);
+  const staleBefore = new Date(
+    Date.now() - PAYMENT_RECOVERY_STALE_PROCESSING_MS
+  );
 
   const stale = await prisma.paymentRecoveryOperation.findMany({
     where: {
@@ -1767,10 +1759,10 @@ async function resetStaleProcessingOperations(format: ClubFormat) {
 
   for (const operation of stale) {
     // `INV-PAY-186`: the worker had already decided to hold it, and said why. Finish that hold: its refunds are not another row's now.
-    const held = refundsToCheckIn(operation.lastError).length > 0 ? operation.lastError : null;
+    const held = await writtenHoldStillStanding(operation);
     const terminal = held !== null || operation.attempts >= MAX_PAYMENT_RECOVERY_ATTEMPTS;
 
-    await markPaymentRecoveryOperationFailed({
+    const outcome = await markPaymentRecoveryOperationFailed({
       operation,
       format,
       message: held ?? (terminal ? "Payment recovery worker timed out on the final attempt before completion." : "Payment recovery worker timed out before completion."),
@@ -1784,6 +1776,7 @@ async function resetStaleProcessingOperations(format: ClubFormat) {
       // #4083: and the attempt it read, in the same fence.
       fromAttempts: operation.attempts,
     });
+    if (held !== null && outcome === "failed") await auditHeldCardRefund(operation, held, refundsToCheckIn(held));
   }
 }
 

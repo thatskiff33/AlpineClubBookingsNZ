@@ -9713,16 +9713,21 @@ from the moment its reason is written. Otherwise the first row to ask is held,
 whole. The refund is never left for another waiting row: a door may send that row,
 or the app may give up on it, without this reading. The one exception is a refund
 the owed figure already places on another open row that nobody can be sending: it
-is that row's. One spare refund therefore holds one row, whichever runs first or
-if both run at once. A worker that stops after writing the reason and before the
-failure leaves a `PROCESSING` row that names its refunds: the stale sweep finishes
-that hold with its own words, and does not queue it again, because the next claim
-would clear the names.
+is that row's. No cent of a refund therefore holds two rows, whichever runs first
+or if both run at once; one larger than the first row's debt can hold the next on
+what is left. A worker that stops after writing the reason and before the failure
+leaves a `PROCESSING` row that names its refunds. The stale sweep finishes that
+hold with its own words and its audit entry (`writtenHoldStillStanding`), and does
+not queue it again, because the next claim would clear the names. Where every
+refund named has failed since, it queues the row like any other. Its fence also
+holds `lastError` to what it read, so a hold a slow worker writes meanwhile is
+left for the next sweep.
 
 Forced on real PostgreSQL in `card-refund-debts-covered.realdb.test.ts`: each
 writer waiting for the reading, both row orders, a second worker reading after the
 first has written its reason and before it has failed, the stale sweep finishing
-that hold, and the gap below, where the recorder, a later failure,
+that hold, queueing it once its refund has failed and leaving one written since it
+read, and the gap below, where the recorder, a later failure,
 an Undo of another debt's match, another debt's "Paid another way" and a
 cancellation each commit, and "Paid another way" of the row being sent is refused.
 

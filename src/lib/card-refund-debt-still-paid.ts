@@ -338,7 +338,7 @@ export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<
  * cents first, once between all the refunds. One that fits no debt is goodwill. One a full cancellation had already counted is
  * in that cancellation's figures (`keptNothingAt`).
  *
- * WHOSE IT IS, so that one refund never holds two. First a row already held on it (`refundsToCheckIn`): what that row still owes, or,
+ * WHOSE IT IS, so that no cent of a refund holds two rows. First a row already held on it (`refundsToCheckIn`): what that row still owes, or,
  * once an officer closed it as paid in part, what the club kept, which the refund paid. Then this row's, the first to ask since. It is
  * never left for another row: that one may be sent by a door, or be given up on, without asking. A debt part covered is held whole.
  */

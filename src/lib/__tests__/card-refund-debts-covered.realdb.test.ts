@@ -595,19 +595,55 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       expect(provider.out()).toBe(2 * OWED);
     });
 
-    it("a worker that stopped after writing why it holds a debt, and before holding it: the stale sweep finishes that hold", async () => {
-      const { paid, provider, own } = await paidTwice();
-      const b = await owes(paid, "B", 8);
-      await expectHeld(provider, b, [own]);
-      const { lastError } = await rowOf(b.id);
-      await db.paymentRecoveryOperation.update({ where: { id: b.id }, data: { status: "PROCESSING", attempts: 1, processingStartedAt: new Date(seconds(-600) * 1000) } });
-      const c = await owes(paid, "C", 11);
-      clock(12);
-      expect([await run(c), provider.out()]).toEqual(["succeeded", 3 * OWED]);
-      await sweepStale();
-      expect(await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: b.id }, select: { status: true, nextRetryAt: true, lastError: true } })).toEqual({ status: "FAILED", nextRetryAt: null, lastError });
-      // The sweep's door also runs the oldest row waiting, which can be another booking's.
-      expect(provider.kept.filter((each) => each.payment_intent === paid.charge.intentId)).toHaveLength(3);
+    describe("a worker that stopped after writing why it holds a debt, and before holding it", () => {
+      const stalled = { status: "PROCESSING", attempts: 1, processingStartedAt: new Date(0) } as const;
+      const audits = (id: string) => db.auditLog.count({ where: { entityId: id, action: "booking-payment.card-refund.resend-held" } });
+      async function stopped() {
+        const made = await paidTwice();
+        const b = await owes(made.paid, "B", 8);
+        await expectHeld(made.provider, b, [made.own]);
+        const { lastError } = await rowOf(b.id);
+        await db.paymentRecoveryOperation.update({ where: { id: b.id }, data: stalled });
+        return { ...made, b, lastError, audited: await audits(b.id) };
+      }
+
+      it("the stale sweep finishes that hold: another debt was sent on the strength of it", async () => {
+        const { paid, provider, b, lastError, audited } = await stopped();
+        const c = await owes(paid, "C", 11);
+        clock(12);
+        expect([await run(c), provider.out()]).toEqual(["succeeded", 3 * OWED]);
+        await sweepStale();
+        expect(await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: b.id }, select: { status: true, nextRetryAt: true, lastError: true } })).toEqual({ status: "FAILED", nextRetryAt: null, lastError });
+        expect(await audits(b.id)).toBe(audited + 1);
+        // The sweep's door also runs the oldest row waiting, which can be another booking's.
+        expect(provider.kept.filter((each) => each.payment_intent === paid.charge.intentId)).toHaveLength(3);
+      });
+
+      it("the refund failed before the sweep, so the debt is plainly owed: it is tried again, and sent", async () => {
+        const { paid, provider, b, own } = await stopped();
+        clock(11);
+        await fails(paid, provider, own.id);
+        await sweepStale();
+        // The sweep's own run may have sent it already: it is the row now due, unless an older one waits.
+        await run(b);
+        expect([(await rowOf(b.id)).status, provider.out()]).toEqual(["SUCCEEDED", 2 * OWED]);
+      });
+
+      it("the worker was only slow, and wrote it after the sweep read the row: the sweep leaves it, and the next one finishes it", async () => {
+        const { b, lastError } = await stopped();
+        const { findMany } = db.paymentRecoveryOperation;
+        await db.paymentRecoveryOperation.update({ where: { id: b.id }, data: { attempts: 5, lastError: null } });
+        vi.spyOn(db.paymentRecoveryOperation, "findMany").mockImplementationOnce((async (query: Parameters<typeof findMany>[0]) => {
+          const read = await findMany(query);
+          expect(read).toContainEqual(expect.objectContaining({ id: b.id, lastError: null }));
+          await db.paymentRecoveryOperation.update({ where: { id: b.id }, data: { lastError } });
+          return read;
+        }) as never);
+        await sweepStale();
+        expect(await rowOf(b.id)).toMatchObject({ status: "PROCESSING", lastError });
+        await sweepStale();
+        expect(await rowOf(b.id)).toMatchObject({ status: "FAILED", lastError });
+      });
     });
 
     it("a card payment an edit replaced has nothing left to refund, so it takes none of it and is not held", async () => {

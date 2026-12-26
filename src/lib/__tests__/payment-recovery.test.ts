@@ -222,6 +222,8 @@ vi.mock("@/lib/prisma", () => {
       // INV-PAY-186: no cancellation and no debt closed by bank; the reading itself is `card-refund-debts-covered.realdb.test.ts`'s.
       findFirst: async () => null,
     },
+    // INV-PAY-186: the refunds a stopped worker's hold names; none unless a case gives them.
+    paymentRefund: { findMany: (...args: unknown[]) => mockPaymentRefundFindMany(...args) },
     manualRefundTask: { findMany: async () => [] },
     cardRefundDashboardAnswer: { findMany: async () => [] },
   };
@@ -261,6 +263,7 @@ vi.mock("@/lib/stripe", () => ({
     (await mockListRecentPaymentIntentsMatching(...args)) ?? { intents: [], complete: true },
 }));
 const mockFindRecentPaymentIntentByMetadata = vi.fn();
+const mockPaymentRefundFindMany = vi.fn<(...args: unknown[]) => Promise<unknown[]>>(async () => []);
 const mockGetPaymentIntent = vi.fn();
 const mockStampPaymentIntentMetadata = vi.fn();
 const mockListRecentPaymentIntentsMatching = vi.fn();
@@ -1076,7 +1079,7 @@ describe("payment recovery worker", () => {
         // #3220 fix round: the exact attempt the sweep read. Status alone would
         // also match a row that has since been re-claimed. #4083: both fences, ANDed.
         AND: [
-          { processingStartedAt: new Date("2026-05-01T00:00:00.000Z") },
+          { processingStartedAt: new Date("2026-05-01T00:00:00.000Z"), lastError: null },
           { attempts: 2, processingStartedAt: { not: null } },
         ],
       },
@@ -1091,29 +1094,40 @@ describe("payment recovery worker", () => {
     expect(mockSendAdminPaymentFailureAlert).not.toHaveBeenCalled();
   });
 
-  it("MUTATION: finishes a hold a stale worker had written, in its own words, with attempts left (INV-PAY-186)", async () => {
-    // Re-armed, its next claim would clear the words, and with them which refund it was held on.
-    const lastError = `${refundsToCheckSentence(["re_app"])} ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}`;
-    const staleHeld = makeOperation({
-      id: "recovery-stale-held",
-      attempts: 1,
-      lastError,
-      status: PaymentRecoveryOperationStatus.PROCESSING,
-      processingStartedAt: new Date("2026-05-01T00:00:00.000Z"),
+  describe("a hold a stale worker had written before it stopped (INV-PAY-186)", () => {
+    const lastError = `${refundsToCheckSentence(["re_app", "re_dash"])} ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}`;
+    const sweep = async (refunds: Array<[string, string]>, over: Partial<PaymentRecoveryOperation> = {}) => {
+      const staleHeld = makeOperation({
+        id: "recovery-stale-held", attempts: 1, lastError, status: PaymentRecoveryOperationStatus.PROCESSING, processingStartedAt: new Date("2026-05-01T00:00:00.000Z"), ...over,
+      });
+      mockPaymentRecoveryFindMany.mockResolvedValueOnce([staleHeld]).mockResolvedValueOnce([]);
+      mockPaymentRefundFindMany.mockResolvedValueOnce(refunds.map(([stripeRefundId, status]) => ({ stripeRefundId, status, paymentTransactionId: "txn-1", amountCents: 8_000, createdAt: new Date() })));
+      await processPaymentRecoveryOperations({ limit: 1 });
+      return mockPaymentRecoveryUpdateMany.mock.calls.map(([query]) => query).filter((query) => query.where.id === "recovery-stale-held");
+    };
+    const audited = () => mockCreateAuditLog.mock.calls.filter(([entry]) => entry.action === "booking-payment.card-refund.resend-held");
+
+    it.each([["both count", "succeeded"], ["one has failed since", "failed"]])("MUTATION: is finished in its own words, with attempts left, emailed and audited: %s", async (_what, status) => {
+      // Re-armed, its next claim would clear the words, and with them which refunds it was held on.
+      const writes = await sweep([["re_app", status], ["re_dash", "succeeded"]]);
+      expect(writes).toEqual([expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", nextRetryAt: null, lastError }) })]);
+      // Only what the sweep read: a hold written since keeps its words.
+      expect(writes[0].where.AND[0]).toEqual({ processingStartedAt: new Date("2026-05-01T00:00:00.000Z"), lastError });
+      expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining(REFUNDS_BEYOND_DEBTS_HOLD_REASON) }), CLUB_FORMAT_TEST);
+      expect(audited()).toEqual([[expect.objectContaining({ category: "payment", summary: lastError, metadata: expect.objectContaining({ stripeRefundIds: ["re_app", "re_dash"] }) })]]);
     });
 
-    mockPaymentRecoveryFindMany.mockResolvedValueOnce([staleHeld]).mockResolvedValueOnce([]);
-
-    await processPaymentRecoveryOperations({ limit: 1 });
-
-    expect(mockPaymentRecoveryUpdateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({ id: "recovery-stale-held" }),
-      data: expect.objectContaining({ status: PaymentRecoveryOperationStatus.FAILED, nextRetryAt: null, lastError }),
+    it("MUTATION: is not audited where another worker has written the row since", async () => {
+      mockPaymentRecoveryUpdateMany.mockResolvedValue({ count: 0 });
+      await sweep([["re_app", "succeeded"]]);
+      expect(audited()).toEqual([]);
     });
-    expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ errorMessage: expect.stringContaining(REFUNDS_BEYOND_DEBTS_HOLD_REASON) }),
-      CLUB_FORMAT_TEST,
-    );
+
+    it("MUTATION: every refund it names has failed since, so nothing covers the debt and it is tried again", async () => {
+      const writes = await sweep([["re_app", "failed"], ["re_dash", "canceled"]]);
+      expect(writes).toEqual([expect.objectContaining({ data: expect.objectContaining({ nextRetryAt: expect.any(Date), lastError: "Payment recovery worker timed out before completion." }) })]);
+      expect(audited()).toEqual([]);
+    });
   });
 
   it("marks stale PROCESSING rows at max attempts terminally failed and alerts admins", async () => {
@@ -1139,7 +1153,7 @@ describe("payment recovery worker", () => {
         // #3220 fix round: as above - the read and the write are fenced to one
         // attempt, so a re-claimed row falls out instead of being killed.
         AND: [
-          { processingStartedAt: new Date("2026-05-01T00:00:00.000Z") },
+          { processingStartedAt: new Date("2026-05-01T00:00:00.000Z"), lastError: null },
           { attempts: 5, processingStartedAt: { not: null } },
         ],
       },
@@ -8137,7 +8151,7 @@ describe("#3220 - the stale-worker reaper cannot kill a re-claimed attempt", () 
           // re-armed and re-claimed - and kills the live attempt. #4083: the
           // attempt fence joins it as its own clause, so neither overwrites the
           // other's `processingStartedAt`.
-          AND: [{ processingStartedAt: readAt }, { attempts: 1, processingStartedAt: { not: null } }],
+          AND: [{ processingStartedAt: readAt, lastError: null }, { attempts: 1, processingStartedAt: { not: null } }],
         },
       }),
     );
