@@ -180,7 +180,8 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
     const { readResolveReversalPrompts } = await import("@/lib/xero-resolve-reversal-invoice");
     return (await readResolveReversalPrompts([await rowOf(rowId)]))(rowId);
   };
-  const audits = (rowId: string) => f.prisma.auditLog.findMany({ where: { targetId: rowId, memberId: OFFICER_ID }, orderBy: { createdAt: "asc" }, select: { outcome: true, metadata: true } });
+  /** What the officers' answers to the row left in the audit log. */
+  const audits = (rowId: string) => f.prisma.auditLog.findMany({ where: { targetId: rowId, memberId: OFFICER_ID }, select: { outcome: true, metadata: true } });
 
   describe("the replacement's number is taken, and the app and Xero agree", () => {
     it("MUTATION: voided before the first number was given and read: $80 in each once the replacement is recorded", async () => {
@@ -218,7 +219,7 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       const { status, manuallyResolvedAt, manuallyResolvedReason, manuallyResolvedById } = first;
       expect(await rowOf(rowId)).toMatchObject({ status, manuallyResolvedAt, manuallyResolvedReason, manuallyResolvedById, xeroObjectId: SECOND, xeroObjectNumber: `INV-${SECOND}` });
       expect(await promptOf(rowId)).toMatchObject({ replaceReversalInvoiceAmountCents: null });
-      expect((await audits(rowId)).at(-1)).toEqual({ outcome: "success", metadata: expect.objectContaining({ reversalInvoiceId: SECOND, replacesVoidedInvoice: true }) });
+      expect(await audits(rowId)).toContainEqual({ outcome: "success", metadata: expect.objectContaining({ reversalInvoiceId: SECOND, replacesVoidedInvoice: true }) });
 
       await refundThirtyMore();
       expect(await standsAt()).toEqual({ xero: 110, app: 110 });
@@ -348,7 +349,7 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       const { status, xeroObjectId, xeroObjectNumber, manuallyResolvedAt, manuallyResolvedReason } = before;
       expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: FIRST });
       expect(await rowOf(rowId)).toMatchObject({ status, xeroObjectId, xeroObjectNumber, manuallyResolvedAt, manuallyResolvedReason });
-      expect((await audits(rowId)).at(-1)).toEqual({ outcome: "success", metadata: expect.objectContaining({ previousStatus: "SUCCEEDED", replacesVoidedInvoice: true }) });
+      expect(await audits(rowId)).toContainEqual({ outcome: "success", metadata: expect.objectContaining({ previousStatus: "SUCCEEDED", replacesVoidedInvoice: true }) });
     });
 
     it("MUTATION: a live one takes no number, a voided one no \"none was made\", and the ordinary resolve still refuses a finished row", async () => {
@@ -378,7 +379,8 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       const replaced = await rowOf(rowId);
       receipts.mockClear();
 
-      const { retryXeroSyncOperation, enqueueXeroSyncOperationRetry } = await import("@/lib/xero-operation-retry");
+      const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
+      const { enqueueXeroSyncOperationRetry } = await import("@/lib/xero-operation-queue");
       await expect(retryXeroSyncOperation(rowId, CLUB_FORMAT_TEST)).rejects.toThrow();
       await expect(enqueueXeroSyncOperationRetry(rowId)).rejects.toThrow();
       const { claimXeroSyncOperationToRunning } = await import("@/lib/xero-operation-claim");

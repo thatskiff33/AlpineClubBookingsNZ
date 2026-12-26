@@ -18,7 +18,13 @@
  *
  * A row resolved before this was asked says neither. It stays on the active
  * failure list and is answered here too, keeping its first mark and reason.
- * "None" can be followed by a number, if the invoice turns up; a number is for good.
+ * "None" can be followed by a number, if the invoice turns up.
+ *
+ * A NUMBER CAN BE REPLACED only once every invoice on record for the close was
+ * voided or deleted in Xero, by the status the app last read (ALP-1160). The
+ * officer who made it again gives the new number, on a finished row too, since
+ * the app may have made the voided one. A finished row keeps its status, its
+ * invoice and its mark: only the link and the audit entry say it.
  *
  * A row may name an invoice Xero made that the app could not record
  * (`namedReversalInvoiceId`). Its own number is an answer as any other. "None",
@@ -48,10 +54,12 @@ import {
   isRecordedReversalInvoice,
   namedReversalInvoiceId,
   readCardRefundReversalInvoicePayload,
-  readReversalLinkedCloses,
+  readReversalStandingByClose,
   responsePayloadStating,
+  REVERSAL_RECORDED_BY_HAND_KEY,
   saysNoReversalInvoiceWasMade,
   XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE,
+  type CloseReversalStanding,
   type QueuedCardRefundReversalInvoiceOutboxPayload,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
@@ -64,6 +72,7 @@ import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 import type { ResolveRefusal } from "@/lib/xero-resolve-refund-note";
 import {
   HAND_MADE_INVOICE_NUMBER_MAX,
+  REPLACE_REVERSAL_NONE_REFUSED_MESSAGE,
   RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE,
   RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE,
   RESOLVE_REVERSAL_BUSY_MESSAGE,
@@ -97,19 +106,35 @@ export interface VerifiedHandMadeReversalInvoice {
 
 type ReversalRow = { queueType: string | null; status: string; requestPayload: unknown };
 
-/** What a reversal row's own fields ask for; null for any other row, one that has not failed, or one whose payload cannot be read. */
+const ANSWERABLE_STATUSES = ["FAILED", "PARTIAL", "SUCCEEDED"];
+
+/** What a reversal row's own fields ask for; null for any other row, one queued, running or cancelled, or one whose payload cannot be read. */
 export function readReversalToResolve(row: ReversalRow): ReversalPayload | null {
-  if (row.queueType !== XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE || (row.status !== "FAILED" && row.status !== "PARTIAL")) return null;
+  if (row.queueType !== XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE || !ANSWERABLE_STATUSES.includes(row.status)) return null;
   return readCardRefundReversalInvoicePayload(row.requestPayload);
 }
 
-/** What the Xero operations list says of a row: whether Resolve asks about its reversal invoice, for how much, and what was said. */
+/**
+ * THE RULE, read for the prompt, for the request and again under the locks:
+ * what may be said of a row's reversal, given what its close has on record.
+ * "first": its number, or that none was made; never of a finished row.
+ * "replacement": the number of the one made since, every one on record being
+ * voided or deleted. Null: nothing, as a live one stands or the row is finished.
+ */
+function reversalAsk(row: Pick<ReversalRow, "status">, onRecord: CloseReversalStanding | undefined): "first" | "replacement" | null {
+  if (onRecord) return onRecord.live ? null : "replacement";
+  return row.status === "SUCCEEDED" ? null : "first";
+}
+
+/** What the Xero operations list says of a row: whether its reversal invoice, or that one's replacement, is asked for, for how much, and what was said. */
 export interface ResolveReversalPrompt {
   resolveReversalInvoiceAmountCents: number | null;
+  /** Set once every reversal invoice on record was voided or deleted in Xero. */
+  replaceReversalInvoiceAmountCents: number | null;
   reversalSaidNoneMade: boolean;
 }
 
-const NO_REVERSAL_PROMPT: ResolveReversalPrompt = { resolveReversalInvoiceAmountCents: null, reversalSaidNoneMade: false };
+const NO_REVERSAL_PROMPT: ResolveReversalPrompt = { resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false };
 
 /** The prompt for each of a page of rows. One read, and none when the page has no reversal. */
 export async function readResolveReversalPrompts(
@@ -120,13 +145,24 @@ export async function readResolveReversalPrompts(
     return reversal ? [{ row, reversal }] : [];
   });
   if (asking.length === 0) return () => NO_REVERSAL_PROMPT;
-  const linkedCloses = await readReversalLinkedCloses(prisma, { in: asking.map(({ reversal }) => reversal.paymentId) });
+  const standings = await readReversalStandingByClose(prisma, { in: asking.map(({ reversal }) => reversal.paymentId) });
   const prompts = new Map(
-    asking
-      .filter(({ reversal }) => !linkedCloses.has(reversal.closeTaskId))
-      .map(({ row, reversal }) => [row.id, { resolveReversalInvoiceAmountCents: reversal.amountCents, reversalSaidNoneMade: saysNoReversalInvoiceWasMade(row) }]),
+    asking.map(({ row, reversal }): [string, ResolveReversalPrompt] => {
+      const ask = reversalAsk(row, standings.get(reversal.closeTaskId));
+      if (ask === "replacement") return [row.id, { ...NO_REVERSAL_PROMPT, replaceReversalInvoiceAmountCents: reversal.amountCents }];
+      if (ask === null) return [row.id, NO_REVERSAL_PROMPT];
+      return [row.id, { ...NO_REVERSAL_PROMPT, resolveReversalInvoiceAmountCents: reversal.amountCents, reversalSaidNoneMade: saysNoReversalInvoiceWasMade(row) }];
+    }),
   );
   return (rowId) => prompts.get(rowId) ?? NO_REVERSAL_PROMPT;
+}
+
+/** Why an answer is refused, given what the close has on record; null when it may be taken. */
+function reversalAnswerRefusal(row: Pick<ReversalRow, "status">, onRecord: CloseReversalStanding | undefined, saysNone: boolean): string | null {
+  const ask = reversalAsk(row, onRecord);
+  if (ask === "replacement" && saysNone) return REPLACE_REVERSAL_NONE_REFUSED_MESSAGE;
+  if (ask !== null) return null;
+  return onRecord?.live ? reversalInvoiceOnRecordMessage(onRecord.invoiceNumber) : RESOLVE_REVERSAL_NOT_ASKED_MESSAGE;
 }
 
 /**
@@ -218,12 +254,14 @@ async function readNamedReversalInvoice(invoiceId: string): Promise<NamedReversa
  * THE CLAIM: `lock(1)`, the Payment row, the reads, the row's guarded claim,
  * then the link rows, the voided notes' last and `NOWAIT` (`INV-LOCK-002`).
  * A Retry runs on this same row, so any change to it since the route read it
- * (`updatedAt`) loses: it may have made the invoice. `invoice` is null for
- * "none was made". Returns the cents asked about again.
+ * (`updatedAt`) loses: it may have made the invoice. What the close has on
+ * record is read again too ({@link reversalAsk}), as a link can land without
+ * the row changing. `invoice` is null for "none was made", which no close with
+ * an invoice on record takes. Returns the cents asked about again.
  *
  * `named` is the invoice the row names, where the answer leaves it out. Its
- * refusal gives way only to a link that already makes it another failed
- * refund's reversal, read here under the locks: this close is known to have none.
+ * refusal gives way only to a link that already makes it a failed refund's
+ * reversal, read here under the locks: another's, or this close's own voided one.
  */
 export async function claimResolveSayingReversal(input: {
   operation: Pick<XeroSyncOperation, "id" | "updatedAt">;
@@ -242,7 +280,8 @@ export async function claimResolveSayingReversal(input: {
     const changed = () => new ManualBookingPaymentError(RESOLVE_REVERSAL_CHANGED_MESSAGE, 409);
     if (!row || row.updatedAt.getTime() !== operation.updatedAt.getTime() || !readReversalToResolve(row)) throw changed();
     if (await findRetryRunningOrSince(operation.id, input.readAt, tx)) throw changed();
-    if ((await readReversalLinkedCloses(tx, reversal.paymentId)).has(reversal.closeTaskId)) throw new ManualBookingPaymentError(reversalInvoiceOnRecordMessage(null), 409);
+    const refusal = reversalAnswerRefusal(row, (await readReversalStandingByClose(tx, reversal.paymentId)).get(reversal.closeTaskId), invoice === null);
+    if (refusal) throw new ManualBookingPaymentError(refusal, 409);
     if (invoice) await refuseInvoiceUsedElsewhere(tx, operation.id, invoice);
     const namedId = namedReversalInvoiceId(row.responsePayload);
     if (namedId !== null && namedId !== invoice?.invoiceId) {
@@ -253,12 +292,12 @@ export async function claimResolveSayingReversal(input: {
     const claimed = await tx.xeroSyncOperation.updateMany({
       where: { id: operation.id, status: row.status, updatedAt: row.updatedAt, manuallyResolvedAt: row.manuallyResolvedAt },
       data: {
-        // One already resolved keeps its first mark: who resolved it, when and why.
-        ...(row.manuallyResolvedAt ? {} : { manuallyResolvedAt: now, manuallyResolvedReason: input.reason, manuallyResolvedById: input.resolvedById }),
+        // One already resolved keeps its first mark: who resolved it, when and why. A finished one takes none.
+        ...(row.manuallyResolvedAt || row.status === "SUCCEEDED" ? {} : { manuallyResolvedAt: now, manuallyResolvedReason: input.reason, manuallyResolvedById: input.resolvedById }),
         responsePayload: responsePayloadStating(row.responsePayload, invoice ? null : { noneMadeAt: now }),
         // What the row said of an unrecorded invoice is answered; any other error stays as its history.
         ...(namedId !== null || row.lastErrorCode === XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE ? { lastErrorCode: null, lastErrorMessage: null } : {}),
-        // Only on a FAILED row: a PARTIAL one's object is for its own run to record. The link below records this invoice either way.
+        // Only on a FAILED row: a PARTIAL or finished one's object is what its own run made. The link below records this invoice either way.
         ...(invoice && row.status === "FAILED"
           ? { xeroObjectType: "INVOICE", xeroObjectId: invoice.invoiceId, xeroObjectNumber: invoice.invoiceNumber, xeroObjectUrl: stripXeroOrgShortCode(buildXeroInvoiceUrl(invoice.invoiceId)) }
           : {}),
@@ -268,7 +307,7 @@ export async function claimResolveSayingReversal(input: {
     if (!invoice) return { askedAgainCents: 0 };
     const payment = await tx.payment.findUniqueOrThrow({ where: { id: reversal.paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true } });
     const { cardNoteRaisableCents } = await readRefundCreditNoteGap(payment, tx);
-    await upsertXeroObjectLink(cardRefundReversalInvoiceLink(reversal, invoice, { recordedByHand: true, [RESOLVED_OPERATION_LINK_KEY]: operation.id }), { store: tx });
+    await upsertXeroObjectLink(cardRefundReversalInvoiceLink(reversal, invoice, { [REVERSAL_RECORDED_BY_HAND_KEY]: true, [RESOLVED_OPERATION_LINK_KEY]: operation.id }), { store: tx });
     return { askedAgainCents: await askAgainForReturnedMoney(tx, reversal.paymentId, cardNoteRaisableCents) };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
@@ -303,9 +342,9 @@ export async function answerReversalResolve(input: Parameters<typeof resolveReve
 }
 
 /**
- * Null when the row is resolved as any
- * other: it is not a reversal that asks, or its answer was given, and neither
- * answer came with the request. Otherwise refused, or recorded.
+ * Null when the row is resolved as any other: it is not a reversal that asks,
+ * or its answer was given, and neither answer came with the request. Otherwise
+ * refused, or recorded.
  */
 export async function resolveReversalInvoice(input: {
   operation: XeroSyncOperation;
@@ -321,21 +360,26 @@ export async function resolveReversalInvoice(input: {
   const reversal = readReversalToResolve(operation);
   if (!reversal) return answered ? refused(409, RESOLVE_REVERSAL_NOT_ASKED_MESSAGE) : null;
   const rereadHere = (invoiceId: string) => rereadTellingOfficers({ operationId: operation.id, invoiceId, bookingId: reversal.bookingId });
-  if ((await readReversalLinkedCloses(prisma, reversal.paymentId)).has(reversal.closeTaskId)) {
-    if (answered) return refused(409, reversalInvoiceOnRecordMessage(operation.xeroObjectNumber));
+  const onRecord = (await readReversalStandingByClose(prisma, reversal.paymentId)).get(reversal.closeTaskId);
+  const finished = operation.status === "SUCCEEDED";
+  if (answered) {
+    if (offeredNumber !== undefined && saysNone) return refused(400, RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE);
+    const refusal = reversalAnswerRefusal(operation, onRecord, saysNone);
+    if (refusal) return refused(409, refusal);
+  } else if (onRecord || finished) {
     // A resolved row takes no Retry, so nothing later reads an invoice voided before it was linked (`INV-INT-055`).
-    if (!operation.manuallyResolvedAt) await reversalVoidedBeforeReceipt(operation.id, reversal, rereadHere);
+    if (!finished && !operation.manuallyResolvedAt) await reversalVoidedBeforeReceipt(operation.id, reversal, rereadHere);
     return null;
   }
   const saidNone = saysNoReversalInvoiceWasMade(operation);
   if (saidNone && !answered && !offered.creditNoteNumber) return null;
   if (offered.creditNoteNumber) return refused(409, RESOLVE_NOTE_NOT_ASKED_MESSAGE);
   if (!answered) return refused(400, RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE);
-  if (offeredNumber !== undefined && saysNone) return refused(400, RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE);
   if (saidNone && saysNone) return refused(409, RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE);
   // Either answer rests on what the officer read, and a late invoice may have been named on the row since (`standAfterFailedRecord`).
   if (offered.operationUpdatedAt !== operation.updatedAt.toISOString()) return refused(409, RESOLVE_REVERSAL_STALE_MESSAGE);
-  const precheck = operation.manuallyResolvedAt ? null : await resolvePrecheckRefusal(operation);
+  // Neither a resolved nor a finished row is marked resolved here, so what guards that mark does not apply.
+  const precheck = operation.manuallyResolvedAt || finished ? null : await resolvePrecheckRefusal(operation);
   if (precheck) return refused(409, precheck);
   try {
     const format = await clubFormatValues();
@@ -343,7 +387,7 @@ export async function resolveReversalInvoice(input: {
     const namedId = namedReversalInvoiceId(operation.responsePayload);
     const named = namedId === null || namedId === invoice?.invoiceId ? null : await readNamedReversalInvoice(namedId);
     const { askedAgainCents } = await claimResolveSayingReversal({ operation, reversal, invoice, named, readAt: input.readAt, reason: input.reason, resolvedById: input.resolvedById });
-    const about = { paymentId: reversal.paymentId, paidAnotherWayTaskId: reversal.closeTaskId, reversalAmountCents: reversal.amountCents };
+    const about = { paymentId: reversal.paymentId, paidAnotherWayTaskId: reversal.closeTaskId, reversalAmountCents: reversal.amountCents, ...(onRecord ? { replacesVoidedInvoice: true } : {}) };
     if (!invoice) return { message: RESOLVE_REVERSAL_SAID_NONE_MESSAGE, metadata: { ...about, noReversalInvoiceMade: true } };
     await rereadHere(invoice.invoiceId);
     return {

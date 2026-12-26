@@ -16,9 +16,10 @@
  * lock date on or after that day moves the invoice and its payment to the
  * next open day; the reference keeps the close day.
  *
- * A voided or deleted one is not raised again. The worker does not create
- * another when the link is inactive, and the enqueue will not insert a
- * second row for the same close.
+ * The app never raises a voided or deleted one again. The worker does not
+ * create another when the link is inactive, and the enqueue will not insert a
+ * second row for the same close. An officer who made another in Xero records
+ * its number on the row (`xero-resolve-reversal-invoice.ts`).
  *
  * No provider call runs in the close's transaction. This worker runs after
  * the outbox claim, the same claim every other queue type uses.
@@ -59,6 +60,7 @@ import {
   failedReversalResponse,
   reversalLinkOfClose,
   reversalLinksOfCloseWhere,
+  reversalRecordedByHand,
   XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { readQueuedOutboxPayload } from "@/lib/xero-operation-outbox-payload";
@@ -378,6 +380,12 @@ export async function createXeroCardRefundReversalInvoice(
         documentDate: dated.date,
         requestPayload: { ...(asRecord(row?.requestPayload) ?? {}), invoices: [buildInvoice(contactId, dated.date)] },
       });
+    }
+
+    // The officers have the row now, and the receipt of an invoice they made: a run left over pays nothing and writes nothing (`INV-INT-055`).
+    if (await reversalRecordedByHand(prisma, queued)) {
+      logger.warn({ operationId: syncOperation.id, paymentId, closeTaskId, invoiceId }, "An officer recorded this failed card refund's reversal invoice while a run was out; the run stops (ALP-1160)");
+      return null;
     }
 
     let paymentRecordId: string | null = null;

@@ -144,6 +144,28 @@ export async function readReversalLinkedCloses(
   return new Set(links.flatMap((link) => readString(asRecord(link.metadata)?.closeTaskId) ?? []));
 }
 
+/** What a close has on record: a reversal invoice not known to be cancelled, or only voided and deleted ones. */
+export type CloseReversalStanding = { live: true; invoiceNumber: string | null } | { live: false };
+
+/**
+ * ALP-1160 (`INV-INT-054`): the standing of each close with a reversal invoice
+ * on record. Each link counts by the status its last read recorded, never by
+ * `active`, which another write can turn back on; one with no status is live.
+ */
+export async function readReversalStandingByClose(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, localId: string | { in: string[] }): Promise<Map<string, CloseReversalStanding>> {
+  const links = await db.xeroObjectLink.findMany({
+    where: { localModel: "Payment", localId, xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE },
+    select: { xeroObjectNumber: true, metadata: true },
+  });
+  const standings = new Map<string, CloseReversalStanding>();
+  for (const { xeroObjectNumber, metadata } of links) {
+    const closeTaskId = readString(asRecord(metadata)?.closeTaskId);
+    if (!closeTaskId || standings.get(closeTaskId)?.live) continue;
+    standings.set(closeTaskId, isInvoiceLinkCancelledInXero(metadata) ? { live: false } : { live: true, invoiceNumber: xeroObjectNumber });
+  }
+  return standings;
+}
+
 /**
  * The one link of a reversal invoice to its close, whether the worker made it
  * or an officer gave its number: cover rests on it (`liveCardRefundReversalCents`).
@@ -165,6 +187,9 @@ export function cardRefundReversalInvoiceLink(
     metadata: { closeTaskId, amountCents, bookingId, ...(invoice.documentDate ? { documentDate: invoice.documentDate } : {}), ...metadata },
   };
 }
+
+/** The link-metadata key of an invoice an officer made and gave the number of. */
+export const REVERSAL_RECORDED_BY_HAND_KEY = "recordedByHand";
 
 /** The response-payload key of an officer's statement that no reversal invoice was made in Xero. */
 const NO_REVERSAL_INVOICE_MADE_KEY = "noReversalInvoiceMade";
@@ -216,6 +241,16 @@ export async function reversalLinkOfClose(db: Pick<Prisma.TransactionClient, "xe
     orderBy: [{ active: "desc" }, { createdAt: "desc" }],
     select: { xeroObjectId: true, xeroObjectNumber: true, active: true, metadata: true },
   });
+}
+
+/**
+ * ALP-1160 (`INV-INT-055`): whether an officer recorded a reversal invoice for
+ * the close. A number is taken only on a row no run holds and none can take
+ * again, so a run still alive that finds one is over.
+ */
+export async function reversalRecordedByHand(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, close: { paymentId: string; closeTaskId: string }): Promise<boolean> {
+  const links = await db.xeroObjectLink.findMany({ where: reversalLinksOfCloseWhere(close.paymentId, close.closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE), select: { metadata: true } });
+  return links.some((link) => asRecord(link.metadata)?.[REVERSAL_RECORDED_BY_HAND_KEY] === true);
 }
 
 /** Whether the invoice is on record as the reversal of some failed refund, on any payment: live, voided or deleted. */
