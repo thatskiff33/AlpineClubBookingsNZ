@@ -346,7 +346,7 @@ const HIDDEN_ADDRESS = "<hidden@address.invalid>";
 /** A character of an unquoted value. */
 const VALUE_CHAR = `[^\\s,;&"'\\\\]`;
 /** Where another credential starts, which a rule of its own reads. */
-const NEXT_CREDENTIAL = `${NAME_START}(?:(?:${WHOLE_CREDENTIAL_NAMES})\\s*${SEPARATOR}|${AUTHORIZATION}|(?:Basic|Bearer)\\s)`;
+const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES})\\s*${SEPARATOR}|${AUTHORIZATION}|(?:Basic|Bearer)\\s)`;
 /**
  * Quotes and backslashes inside a value, with a letter or digit after them. Before
  * another `Authorization` and its scheme, or in a written `\n`, they end it instead.
@@ -853,7 +853,7 @@ function redactSecretsInText(value: string, hideJson = true): string {
       (_match, name: string, separator: string, quoted = "", next = "", word = "", rest = "", start = "", tail = "", at = 0, text = "") => {
         const afterWrittenBreak = WRITTEN_BREAK_AT_END.test(text.slice(Math.max(at - 2, 0), at));
         const inSentence =
-          !next && !afterWrittenBreak && separator !== ARROW && !/\\["']/.test(quoted || rest) && SENTENCE_NAME_PATTERN.test(name);
+          !next && !tail && !afterWrittenBreak && separator !== ARROW && !/\\["']/.test(quoted || rest) && SENTENCE_NAME_PATTERN.test(name);
         if (tail && isSensitiveStringValue(start + tail)) return `${name}${separator}${HIDDEN_ADDRESS}`;
         return `${name}${separator}${inSentence ? REDACTED_SECRET : markFor(quoted || next + rest, quoted ? "" : next + word)}`;
       }

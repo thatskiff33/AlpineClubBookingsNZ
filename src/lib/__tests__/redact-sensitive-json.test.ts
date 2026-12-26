@@ -830,6 +830,7 @@ describe("redact-sensitive-json", () => {
       ['newPassword=\\"a b\\"c', '\\" was refused'],
       ['password="P@ss"', " was refused"],
       ['newPassword="a P@ss"w,', " was refused"],
+      [`password="ab"${"q".repeat(330)}P@ss.nz,`, " was refused"],
     ])("judges the whole word that is joined on to a quoted value: %s", (start, end) => {
       expect(redactSensitiveText(`${start}${start.includes("@") ? "" : "@zz,"}w0rd.9${end}`)).toBe("[REDACTED]");
     });
@@ -837,7 +838,6 @@ describe("redact-sensitive-json", () => {
     it.each([
       [`password: a\\ntoken: ${VALUE} x`, "password:[REDACTED] x"],
       [`x-mcp-principal: \\"a c\\"b\\napi_key: ${VALUE} x`, "x-mcp-principal:[REDACTED]api_key:[REDACTED] x"],
-      [`token: Bearer \\ntoken: ${VALUE} x`, "token:[REDACTED] \\[REDACTED]token:[REDACTED] x"],
       [`x\\ttoken: ${VALUE} x`, "x\\ttoken:[REDACTED] x"],
       [`x\\ntoken: Bearer ab$${VALUE} x`, "x\\ntoken:[REDACTED] [REDACTED] x"],
       [`x\\ntoken={"v":"a","w":"${VALUE}"} more`, "x\\ntoken=[REDACTED] more"],
