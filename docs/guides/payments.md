@@ -1026,8 +1026,9 @@ credit note yourself in Xero instead (#4421):
 
 1. Make one sales credit note in Xero for exactly that refund's amount, for the
    booking's Xero contact (the member's, or the organisation's) and in the
-   currency of the booking's invoice, leave it
-   unallocated to any other invoice, and approve it.
+   currency of the booking's invoice (with no invoice, the one your Xero
+   organisation keeps its books in), leave it unallocated to any other invoice,
+   and approve it.
 2. On the failed job, choose **Resolve (fixed in Xero)**. The box shows the
    amount the note must be for. Type the credit note's number as Xero shows it
    (for example `CN-0123`) and a short reason, then **Resolve**. A number

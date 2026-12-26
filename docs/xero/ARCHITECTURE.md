@@ -3143,8 +3143,10 @@ on `manuallyResolvedAt`.
   `refuseHandMadeDocumentInAnotherCurrency`, shared by every hand-made credit
   note and reversal invoice) is that invoice's; only with no invoice is it the
   connected organisation's base currency, and never the club's own setting,
-  which may differ from Xero. When either currency is missing or not a code, or
-  the organisation cannot be read (logged), that one check is skipped. Then, in one transaction under `lock(1)` and the
+  which may differ from Xero. That organisation is read live, not from the
+  12-hour cache, which another process's reconnect does not clear. When either
+  currency is missing or not a code, or the organisation cannot be read (logged),
+  that one check is skipped. Then, in one transaction under `lock(1)` and the
   Payment row, it re-reads the row and refuses with a 409, writing nothing,
   when a retry of the row ran since the route read it (`findRetryRunningOrSince`:
   a FAILED refund note's retry runs on its own REQUEUE row and never claims the

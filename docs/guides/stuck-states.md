@@ -802,8 +802,9 @@ you). None of them sends or takes back any money:
   other; if it is voided too, the refund comes back here.
 - **I've already made one.** Give the credit note's number. The app reads it in
   Xero first: it must be approved or paid, for the same contact and in the same
-  currency as the booking's invoice, for exactly the amount shown, and not allocated to another invoice. It
-  is then recorded as this refund's note.
+  currency as the booking's invoice (with no invoice, the currency your Xero
+  organisation keeps its books in), for exactly the amount shown, and not
+  allocated to another invoice. It is then recorded as this refund's note.
 - **None is needed.** Only if Xero should hold no credit note for this refund.
   Say why: the reason goes in the audit log. The app does not ask about this
   money again, except in these cases. If another voided note covers the same

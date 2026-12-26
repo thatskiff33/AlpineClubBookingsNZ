@@ -25,7 +25,7 @@ vi.mock("@/lib/xero-inbound/credit-note", () => ({ reconcileXeroCreditNote: (id:
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: (input: unknown) => notifyXeroSyncError(input) }));
 
 const connectedOrganisation = vi.fn();
-vi.mock("@/lib/xero-organisation", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-organisation")), getXeroConnectedOrganisation: () => connectedOrganisation() }));
+vi.mock("@/lib/xero-organisation", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-organisation")), getXeroConnectedOrganisation: (...args: unknown[]) => connectedOrganisation(...args) }));
 /** Read only by a check that compares with the club's own setting, which this one never does. */
 const clubFormatValues = vi.fn();
 vi.mock("@/lib/club-format-server", () => ({ clubFormatValues, getClubFormat: clubFormatValues }));
@@ -222,6 +222,8 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
       await expect(verifyThirty(WITHOUT_INVOICE)).rejects.toMatchObject(REFUSED);
       noteIn("NZD", { allocations: [] });
       await expect(verifyThirty(WITHOUT_INVOICE)).resolves.toMatchObject(recorded);
+      // Read afresh each time: this process may still hold the organisation the club was connected to before.
+      expect(connectedOrganisation.mock.calls).toEqual([[true], [true]]);
       connectedOrganisation.mockClear();
       noteIn(undefined, { allocations: [] });
       await expect(verifyThirty(WITHOUT_INVOICE)).resolves.toMatchObject(recorded);

@@ -7,7 +7,8 @@
  * officer made that invoice in Xero, so one of two answers is needed:
  *
  * - ITS NUMBER. Read from Xero outside any transaction (live, a sales invoice
- *   for the member's contact and exactly the reversed cents), then linked as
+ *   for the member's contact and exactly the reversed cents, in the refund's
+ *   currency), then linked as
  *   the worker links its own, so every reader of cover counts it. The refunds
  *   that credit note was covering then have none. Any of that money refunded
  *   under a voided note is asked about in the same transaction

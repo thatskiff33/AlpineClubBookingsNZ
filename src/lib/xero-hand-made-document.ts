@@ -101,9 +101,13 @@ export async function refuseHandMadeDocumentInAnotherCurrency(asked: HandMadeDoc
   throw new ManualBookingPaymentError(`${named(asked)} is in ${currency} in Xero, not ${expected}, so it does not ${asked.purpose}. Check the number. If it is the right one, void it in Xero and make one in ${expected}.`, 409);
 }
 
-/** The connected organisation's base currency, or null, logged, when it could not be read now. */
+/**
+ * The connected organisation's base currency, or null, logged, when it could not
+ * be read now. Always a live read: another process may have reconnected Xero, and
+ * the cached organisation would refuse a right document (`ORG_CACHE_TTL_MS`).
+ */
 async function organisationCurrency({ number, kind }: HandMadeDocumentAsked): Promise<string | null> {
-  const { baseCurrency, readFailure } = await getXeroConnectedOrganisation();
+  const { baseCurrency, readFailure } = await getXeroConnectedOrganisation(true);
   if (baseCurrency !== null && readFailure === null) return baseCurrency;
   logger.warn({ number, kind, readFailure }, "Xero did not give the organisation's base currency, so a hand-made document's currency was not checked (ALP-1123)");
   return null;

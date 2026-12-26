@@ -180,7 +180,7 @@ export const BANK_REFUND_VOID_ANSWER_COPY: Record<BankRefundVoidAnswer, { label:
   },
   "recorded-in-xero": {
     label: "Yes, I already recorded it in Xero myself",
-    help: "The member was paid and you made the credit note in Xero by hand. Type its number: the app checks Xero has it, live, for this amount, and tracks it from now on.",
+    help: `The member was paid and you made the credit note in Xero by hand. Type its number: the app checks its ${HAND_MADE_DOCUMENT_CHECKS} in Xero, and tracks it from now on.`,
   },
 };
 
