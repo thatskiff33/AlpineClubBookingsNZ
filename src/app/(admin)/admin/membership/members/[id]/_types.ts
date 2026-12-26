@@ -402,8 +402,6 @@ export interface PendingCreditAdjustmentItem extends OverlapMarkDetailFields {
   xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null;
   /** #5527: where a member's own money arrived, for a credit recorded as a Xero receipt. */
   ownMoneyReceiptAccount?: OwnMoneyReceiptAccount | null;
-  /** #5682: the grant a mark that an overlap was sorted in Xero names; such a request adds no credit. */
-  overlapGrantRequestId?: string | null;
   requestedBy: AdminActor;
 }
 

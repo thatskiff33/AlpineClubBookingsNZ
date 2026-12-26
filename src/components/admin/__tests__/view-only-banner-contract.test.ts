@@ -314,6 +314,9 @@ const KEEPS_OWN_REASON: Readonly<Record<string, number>> = {
   "app/(admin)/admin/finance/subscriptions/page.tsx": 2,
   "app/(admin)/admin/finance/xero/setup/xero-completion-steps.tsx": 1,
   "app/(admin)/admin/finance/xero/setup/xero-wizard-steps.tsx": 1,
+  // #5682: the page's row forms, split out for size. They sit in table rows, where no parent can vouch for the banner.
+  "app/(admin)/admin/finance/xero/unallocated-payments/_components/credit-request-form.tsx": 2,
+  "app/(admin)/admin/finance/xero/unallocated-payments/_components/overlap-marks.tsx": 2,
   "app/(admin)/admin/lodge-ops/display/setup/display-wizard-steps.tsx": 1,
   "app/(admin)/admin/membership/member-applications/_components/approval-mapping-panel.tsx": 2,
   "app/(admin)/admin/membership/members/[id]/_components/member-account-access-group.tsx": 2,

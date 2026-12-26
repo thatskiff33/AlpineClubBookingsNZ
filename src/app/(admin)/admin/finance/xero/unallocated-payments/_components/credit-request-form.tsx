@@ -110,7 +110,7 @@ export function CreditRequestForm({
 
   if (!open) {
     return (
-      <ViewOnlyActionButton canEdit={canEdit} describeReason={false} size="sm" variant="outline" onClick={start}>
+      <ViewOnlyActionButton canEdit={canEdit} size="sm" variant="outline" onClick={start}>
         {openLabel}
       </ViewOnlyActionButton>
     );
@@ -129,7 +129,7 @@ export function CreditRequestForm({
       {error ? <p className="text-sm text-danger-11" role="alert">{error}</p> : null}
       {children}
       <div className="flex gap-2">
-        <ViewOnlyActionButton canEdit={canEdit} describeReason={false} size="sm" disabled={saving} onClick={() => void submit()}>
+        <ViewOnlyActionButton canEdit={canEdit} size="sm" disabled={saving} onClick={() => void submit()}>
           {saving ? "Sending…" : "Send for approval"}
         </ViewOnlyActionButton>
         <Button size="sm" variant="ghost" disabled={saving} onClick={() => setOpen(false)}>

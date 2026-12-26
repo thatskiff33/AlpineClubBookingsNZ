@@ -178,7 +178,6 @@ const SPECIAL_ROUTE_AREA_PATTERNS: Array<{
 }> = [
   {
     area: "finance",
-    // #5682: withdrawing a mark that an overlap was sorted in Xero is finance's too.
     pattern: /^\/api\/admin\/members\/[^/]+\/credits(?:\/[^/]+(?:\/withdraw-mark)?|\/corrections\/[^/]+)?$/,
   },
   {

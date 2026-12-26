@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import { OVERLAP_MARK_WHEN_TEXT } from "@/lib/admin-credit-grant-account";
 import { readApiObjectOrEmpty } from "@/lib/api-error-message";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull } from "@/lib/club-time";
@@ -63,7 +64,7 @@ export function MarkSortedInXero({ row, grants, canEdit, format, onDone, onFaile
                 onFailed={onFailed}
               >
                 <p className="text-xs">
-                  Only if finance already refunded or applied this money in Xero. A different finance officer must approve it. No credit is added or deducted, and nothing more can be converted.
+                  {`Mark it ${OVERLAP_MARK_WHEN_TEXT} A different finance officer must approve it. No credit is added or deducted, and nothing more can be converted.`}
                 </p>
               </CreditRequestForm>
             )}
@@ -142,7 +143,6 @@ function WithdrawMark({ mark, canEdit, format, onDone, onFailed }: OverlapMarkAc
     return (
       <ViewOnlyActionButton
         canEdit={canEdit}
-        describeReason={false}
         size="sm"
         variant="outline"
         aria-label={`Withdraw the mark for ${formatCents(mark.amountCents, format)} granted on ${formatStayDateOrNull(mark.grantedOn, format)}`}
@@ -165,7 +165,7 @@ function WithdrawMark({ mark, canEdit, format, onDone, onFailed }: OverlapMarkAc
       </div>
       {error ? <p className="text-sm text-danger-11" role="alert">{error}</p> : null}
       <div className="flex gap-2">
-        <ViewOnlyActionButton canEdit={canEdit} describeReason={false} size="sm" disabled={saving} onClick={() => void submit()}>
+        <ViewOnlyActionButton canEdit={canEdit} size="sm" disabled={saving} onClick={() => void submit()}>
           {saving ? "Withdrawing…" : "Withdraw mark"}
         </ViewOnlyActionButton>
         <Button size="sm" variant="ghost" disabled={saving} onClick={() => setOpen(false)}>

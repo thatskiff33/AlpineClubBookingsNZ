@@ -9,10 +9,9 @@ import { useCallback, useEffect, useState } from "react"
 import { useSession } from "next-auth/react"
 import { useSearchParams } from "next/navigation"
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync"
-import { OverlapMarkDetails, type OverlapMarkDetailFields } from "@/components/admin/overlap-mark-details"
+import { AdjustmentRequestAmount, OverlapMarkDetails, OverlapMarkWithdrawnNote, type OverlapMarkDetailFields } from "@/components/admin/overlap-mark-details"
 import {
   adjustmentApprovalBlock,
-  adjustmentIsOverlapMark,
   adjustmentSourceLabel,
   OWN_MONEY_RECEIPT_STATUS_LABEL,
   type OwnMoneyReceiptAccount,
@@ -159,10 +158,6 @@ interface CreditApprovalRequestData extends OverlapMarkDetailFields {
   ownMoneyGrantConfirmation?: unknown
   /** #5527: finance withdrew the approved receipt credit (the money never arrived). */
   receiptWithdrawn?: boolean
-  /** #5682: the grant a mark that an overlap was sorted in Xero names; such a request adds no credit. */
-  overlapGrantRequestId?: string | null
-  overlapWithdrawnAt?: string | null
-  overlapWithdrawnReason?: string | null
   status: "PENDING" | "APPROVED" | "REJECTED"
   createdAt: string
   reviewedAt: string | null
@@ -796,7 +791,6 @@ export default function RefundRequestsPage() {
                 const isReviewing = reviewingCreditId === request.id
                 // #5527: a request from before receipts, or one with no account, can only be rejected.
                 const approvalBlock = adjustmentApprovalBlock(request)
-                const isMark = adjustmentIsOverlapMark(request)
                 const creditLedgerHref = buildHrefWithReturnTo(
                   `${adminHref("member-detail", { id: request.member.id })}#account-credit`,
                   currentRefundRequestsPath
@@ -836,18 +830,7 @@ export default function RefundRequestsPage() {
                       <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-4">
                         <div>
                           <span className="text-muted-foreground">Amount:</span>{" "}
-                          <span
-                            className={
-                              isMark
-                                ? "font-medium"
-                                : request.amountCents > 0
-                                  ? "font-medium text-success-11"
-                                  : "font-medium text-danger-11"
-                            }
-                          >
-                            {request.amountCents > 0 && !isMark ? "+" : ""}
-                            {formatCents(request.amountCents, format)}
-                          </span>
+                          <AdjustmentRequestAmount request={request} />
                         </div>
                         <div>
                           <span className="text-muted-foreground">Requested by:</span>{" "}
@@ -925,11 +908,7 @@ export default function RefundRequestsPage() {
                           {request.receiptWithdrawn ? (
                             <p className="text-warning-11">{OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION}</p>
                           ) : null}
-                          {request.overlapWithdrawnAt ? (
-                            <p className="text-warning-11">
-                              {`Mark withdrawn ${formatDateTime(clubTime, request.overlapWithdrawnAt)}: ${request.overlapWithdrawnReason ?? ""}`}
-                            </p>
-                          ) : null}
+                          <OverlapMarkWithdrawnNote request={request} />
                           <OwnMoneyGrantConfirmationRecord stored={request.ownMoneyGrantConfirmation} />
                           {request.approvedCredit?.receiptStatus ? (
                             <p className={request.approvedCredit.receiptStatus === "NEEDS_FINANCE" ? "text-danger-11" : request.approvedCredit.receiptStatus === "WAITING" ? "text-warning-11" : undefined}>
