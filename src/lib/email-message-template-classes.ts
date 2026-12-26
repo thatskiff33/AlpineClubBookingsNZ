@@ -167,7 +167,8 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   "admin-booking-request-hold-cancelled",
   "admin-school-manual-invoice",
   // #2263: the same money-critical alert for an approved MEMBER whole-lodge
-  // request converted while the Xero module is off. Its own registry entry
+  // request converted while the Xero module is off or its setting could not be
+  // read. Its own registry entry
   // rather than a variant of the school one — the wording names a member, not a
   // school — and delivery-locked on the same grounds (see below).
   "admin-whole-lodge-manual-invoice",

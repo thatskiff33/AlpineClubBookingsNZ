@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import { approvalResultNotice } from "@/components/admin/booking-requests/approval-result-notice";
+import type { AdminBookingRequestApprovalAnswer } from "@/lib/connection-shapes/bookings-requests";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+
+type Answer<Type extends AdminBookingRequestApprovalAnswer["type"]> = Extract<
+  AdminBookingRequestApprovalAnswer,
+  { type: Type }
+>;
+
+const OVERLAPS = [
+  { id: "b-1", memberName: "Jane Doe", checkIn: "2026-07-01", checkOut: "2026-07-03", guestCount: 2, status: "CONFIRMED" },
+  { id: "b-2", memberName: "Hill School", checkIn: "2026-07-02", checkOut: "2026-07-05", guestCount: 9, status: "PAID" },
+];
+const OVERLAP_WORDS =
+  "2 existing bookings overlap these nights and were NOT cancelled: Jane Doe (1 Jul 2026 to 3 Jul 2026) and Hill School (2 Jul 2026 to 5 Jul 2026). Sort them out with the people involved.";
+
+const school = (over: Partial<Answer<"SCHOOL">> = {}): Answer<"SCHOOL"> => ({
+  success: true,
+  type: "SCHOOL",
+  bookingId: "booking-1",
+  memberId: null,
+  priceCents: 20000,
+  invoiceMode: "xero",
+  manualInvoiceReason: null,
+  teacherCount: 1,
+  teacherHutLeaderAssignmentsCreated: true,
+  alreadyConverted: false,
+  exclusiveHoldConflicts: [],
+  ...over,
+});
+
+const member = (over: Partial<Answer<"MEMBER_WHOLE_LODGE">> = {}): Answer<"MEMBER_WHOLE_LODGE"> => ({
+  success: true,
+  type: "MEMBER_WHOLE_LODGE",
+  bookingId: "booking-1",
+  memberId: "member-1",
+  priceCents: 20000,
+  guestCount: 12,
+  invoiceMode: "member",
+  manualInvoiceReason: null,
+  exclusiveHoldConflicts: [],
+  ...over,
+});
+
+const notice = (answer: AdminBookingRequestApprovalAnswer) => approvalResultNotice(answer, CLUB_FORMAT_TEST);
+
+/** Every way the money can be left, and the exact words for each. */
+const SCHOOL_MONEY = [
+  [{ invoiceMode: "xero", manualInvoiceReason: null }, "Check invoice progress and email delivery."],
+  [
+    { invoiceMode: "manual", manualInvoiceReason: "xero_off" },
+    "The Xero module is off, so manual invoicing is required. Check email delivery.",
+  ],
+  [
+    { invoiceMode: "manual", manualInvoiceReason: "xero_unreadable" },
+    "The Xero setting could not be read, so no Xero invoice was raised. One has to be made by hand. Check email delivery.",
+  ],
+] as const;
+
+const MEMBER_MONEY = [
+  [
+    { invoiceMode: "member", manualInvoiceReason: null },
+    "The member has been emailed the amount owing and pays from their booking page — by card, with any account credit they asked for already applied, or by switching to internet banking, which raises the Xero invoice then.",
+  ],
+  [{ invoiceMode: "paid", manualInvoiceReason: null }, "The booking is paid and nothing is owing."],
+  [
+    { invoiceMode: "xero", manualInvoiceReason: null },
+    "The Xero invoice has been raised and the member has been emailed the amount owing and their payment reference.",
+  ],
+  [
+    { invoiceMode: "manual", manualInvoiceReason: "xero_off" },
+    "The Xero module is off, so admins have been emailed to invoice the member manually — the member has been told an invoice is coming.",
+  ],
+  [
+    { invoiceMode: "manual", manualInvoiceReason: "xero_unreadable" },
+    "The Xero setting could not be read, so no Xero invoice was raised. One has to be made by hand, and admins have been emailed to do it. The member has been told an invoice is coming.",
+  ],
+  [
+    { invoiceMode: null, manualInvoiceReason: null },
+    "This approval was an idempotent replay, so no new invoice or email was raised.",
+  ],
+] as const;
+
+describe("approvalResultNotice (ALP-1143)", () => {
+  it.each(SCHOOL_MONEY)("tells the officer how a school approval was invoiced: %o", (money, words) => {
+    expect(notice(school(money))).toEqual({
+      tone: "success",
+      message: `School booking confirmed. Teacher hut-leader assignments were created. ${words}`,
+    });
+    expect(notice(school({ ...money, exclusiveHoldConflicts: OVERLAPS }))).toEqual({
+      tone: "warning",
+      message: `School booking confirmed and the lodge is now held for this group. ${OVERLAP_WORDS} Teacher hut-leader assignments were created. ${words}`,
+    });
+  });
+
+  it.each(MEMBER_MONEY)("tells the officer how a member whole-lodge approval was left: %o", (money, words) => {
+    expect(notice(member(money))).toEqual({
+      tone: "success",
+      message: `Whole-lodge booking confirmed. The lodge is now held for this group. ${words}`,
+    });
+    expect(notice(member({ ...money, exclusiveHoldConflicts: OVERLAPS }))).toEqual({
+      tone: "warning",
+      message: `Whole-lodge booking confirmed and the lodge is now held for this group. ${OVERLAP_WORDS} ${words}`,
+    });
+  });
+
+  it("warns, for both kinds, when the overlaps could not be checked", () => {
+    for (const answer of [school({ exclusiveHoldConflicts: null }), member({ exclusiveHoldConflicts: null })]) {
+      expect(notice(answer).tone).toBe("warning");
+      expect(notice(answer).message).toContain("could not be checked. Open the booking to see any that overlap.");
+    }
+  });
+
+  it("says only that a school booking was already confirmed when the approval is a repeat", () => {
+    expect(notice(school({ alreadyConverted: true, invoiceMode: "manual" }))).toEqual({
+      tone: "success",
+      message: "School booking was already confirmed. No new invoice or teacher PIN email was sent.",
+    });
+  });
+
+  it("keeps the public request's message", () => {
+    expect(
+      notice({ success: true, type: "GENERAL", bookingId: "b", memberId: "m", priceCents: 1, paymentLinkExpiresAt: "2026-07-08" }),
+    ).toEqual({ tone: "success", message: "Request approved. A payment link has been emailed to the requester." });
+  });
+});

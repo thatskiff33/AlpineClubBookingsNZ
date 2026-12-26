@@ -46,8 +46,10 @@ import {
   type EmailTemplateData,
 } from "@/lib/email-message-renderer";
 import {
+  sendAdminSchoolManualInvoiceEmail,
   sendAdminSplitSettlementCancelledAlert,
   sendAdminSplitSettlementUnpaidAlert,
+  sendAdminWholeLodgeManualInvoiceEmail,
 } from "@/lib/email/admin-alerts-booking";
 import {
   sendAdminDuplicateCaptureRefundAlert,
@@ -118,6 +120,56 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       notDelivered: 0,
     });
     mocks.sendUnmuteableAdminAlert.mockResolvedValue(undefined);
+  });
+
+  /*
+    ALP-1143. The off sentence is pinned as it read before; the unreadable one
+    must never say the module is off. Each is checked in the built-in HTML and
+    in the editable default body.
+  */
+  it.each([
+    ["xero_off", "confirmed. The Xero module is currently off, so no invoice was raised automatically. Please invoice the school manually"],
+    ["xero_unreadable", "confirmed. The Xero setting could not be read, so no Xero invoice was raised. Please invoice the school manually"],
+  ] as const)("admin-school-manual-invoice: {{manualInvoiceNote}} gives the true reason (%s)", async (reason, sentence) => {
+    await sendAdminSchoolManualInvoiceEmail({
+      schoolName: "Demo High School",
+      contactEmail: "office@school.test",
+      checkIn: new Date("2026-07-10"),
+      checkOut: new Date("2026-07-12"),
+      guestCount: 20,
+      totalCents: 45000,
+      reason,
+    }, CLUB_FORMAT_TEST);
+
+    const rendered = renderDefaultBody("admin-school-manual-invoice", capturedAdminTemplateData());
+    const { html } = mocks.sendToAdmins.mock.calls[0][0] as { html: string };
+    for (const body of [rendered, html]) {
+      expect(body).toContain(sentence);
+      expect(body.includes("currently off")).toBe(reason === "xero_off");
+    }
+  });
+
+  it.each([
+    ["xero_off", "for their group. The Xero module is currently off, so no invoice was raised automatically. Please invoice the member manually"],
+    ["xero_unreadable", "for their group. The Xero setting could not be read, so no Xero invoice was raised. Please invoice the member manually"],
+  ] as const)("admin-whole-lodge-manual-invoice: {{manualInvoiceNote}} gives the true reason (%s)", async (reason, sentence) => {
+    await sendAdminWholeLodgeManualInvoiceEmail({
+      memberName: "Alice Example",
+      contactEmail: "alice@example.com",
+      checkIn: new Date("2026-07-10"),
+      checkOut: new Date("2026-07-12"),
+      guestCount: 20,
+      totalCents: 45000,
+      paymentReference: "BOOKING-1",
+      reason,
+    }, CLUB_FORMAT_TEST);
+
+    const rendered = renderDefaultBody("admin-whole-lodge-manual-invoice", capturedAdminTemplateData());
+    const { html } = mocks.sendToAdmins.mock.calls[0][0] as { html: string };
+    for (const body of [rendered, html]) {
+      expect(body).toContain(sentence);
+      expect(body.includes("currently off")).toBe(reason === "xero_off");
+    }
   });
 
   it("admin-split-settlement-unpaid: {{settlementActionNote}} is supplied and renders its lead sentence", async () => {

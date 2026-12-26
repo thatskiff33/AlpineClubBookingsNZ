@@ -33,6 +33,7 @@ import {
 } from "@/lib/admin-booking-requests-path";
 import { sendToAdmins } from "./admin-alerts-shared";
 import type { AdminAlertRecipientsResult } from "./admin-alert-send-result";
+import { manualInvoiceEmailNote, type ManualInvoiceReason } from "@/lib/manual-invoice-reason";
 import { waitlistOfferAlertNote, type WaitlistOfferEmailOutcome } from "@/lib/waitlist-offer-alert-note";
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
@@ -595,11 +596,14 @@ export async function sendAdminSchoolManualInvoiceEmail(data: {
   checkOut: Date;
   guestCount: number;
   totalCents: number;
+  /** Why the invoice is by hand; the email says so (ALP-1143). */
+  reason: ManualInvoiceReason;
 },
   format: ClubFormat,
 ) {
   const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${buildBookingRequestsHref("public", {})}`;
+  const manualInvoiceNote = manualInvoiceEmailNote(data.reason);
 
   await sendToAdmins({
     subject: `School booking needs a manual invoice: ${data.schoolName}`,
@@ -610,10 +614,12 @@ export async function sendAdminSchoolManualInvoiceEmail(data: {
       checkOut: data.checkOut,
       guestCount: data.guestCount,
       totalCents: data.totalCents,
+      manualInvoiceNote,
       reviewUrl,
     }, format)),
     templateName: "admin-school-manual-invoice",
     templateData: {
+      manualInvoiceNote,
       schoolName: data.schoolName,
       contactEmail: data.contactEmail,
       checkIn: emailCalendarDay(data.checkIn),
@@ -629,7 +635,8 @@ export async function sendAdminSchoolManualInvoiceEmail(data: {
 
 /**
  * #2263 — approved MEMBER whole-lodge request confirmed with an unpaid Internet
- * Banking receivable while the Xero module is off. Sibling of
+ * Banking receivable while the Xero module is off, or its setting could not be
+ * read (ALP-1143). Sibling of
  * sendAdminSchoolManualInvoiceEmail with member-appropriate wording (the owner
  * is a real signed-in member, not a non-login school contact) and carrying the
  * payment reference the member was told to quote, so the hand-written invoice
@@ -656,11 +663,14 @@ export async function sendAdminWholeLodgeManualInvoiceEmail(data: {
    */
   appliedCreditCents?: number;
   paymentReference: string;
+  /** Why the invoice is by hand; the email says so (ALP-1143). */
+  reason: ManualInvoiceReason;
 },
   format: ClubFormat,
 ) {
   const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${buildBookingRequestsHref("public", {})}`;
+  const manualInvoiceNote = manualInvoiceEmailNote(data.reason);
 
   await sendToAdmins({
     subject: `Whole-lodge booking needs a manual invoice: ${data.memberName}`,
@@ -673,10 +683,12 @@ export async function sendAdminWholeLodgeManualInvoiceEmail(data: {
       totalCents: data.totalCents,
       appliedCreditCents: data.appliedCreditCents ?? 0,
       paymentReference: data.paymentReference,
+      manualInvoiceNote,
       reviewUrl,
     }, format)),
     templateName: "admin-whole-lodge-manual-invoice",
     templateData: {
+      manualInvoiceNote,
       memberName: data.memberName,
       contactEmail: data.contactEmail,
       checkIn: emailCalendarDay(data.checkIn),

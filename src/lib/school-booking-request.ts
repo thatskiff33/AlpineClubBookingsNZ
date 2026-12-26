@@ -45,6 +45,8 @@ import {
   type SchoolChildCounts,
 } from "@/lib/admin-bookings-schemas/requests";
 import { isEffectiveModuleEnabled } from "@/lib/admin-modules";
+import { readApprovalPaymentModules } from "@/lib/approval-payment-modules";
+import type { ManualInvoiceReason } from "@/lib/manual-invoice-reason";
 import {
   resolveOrCreateSchoolOrganisation,
   schoolXeroContactName,
@@ -707,6 +709,8 @@ type ApproveSchoolBookingRequestOutcome =
       schoolMemberId: string | null;
       priceCents: number;
       invoiceMode: "xero" | "manual";
+      /** Why admins were asked to invoice by hand. Null when this call asked nobody to. */
+      manualInvoiceReason: ManualInvoiceReason | null;
       teacherCount: number;
       teacherHutLeaderAssignmentsCreated: boolean;
       alreadyConverted: boolean;
@@ -715,9 +719,9 @@ type ApproveSchoolBookingRequestOutcome =
        * nights when an exclusive whole-lodge hold was set at approval
        * (exclusivityRequested; issue #119). Informational — decision 1 never
        * refuses or displaces; the officer resolves them. Empty when no hold was
-       * set or the nights are clear.
+       * set or the nights are clear; null when they could not be read (ALP-1143).
        */
-      exclusiveHoldConflicts: HoldConflictBooking[];
+      exclusiveHoldConflicts: HoldConflictBooking[] | null;
     }
   | { type: "capacityExceeded"; fullNights: string[] };
 
@@ -736,8 +740,8 @@ interface TeacherCreationPlan {
  * guests, and a non-login Member per teacher. The booking-policy setting
  * sampled for this conversion decides whether those teacher records also get
  * HutLeaderAssignments and PIN emails. After the commit, queue the Xero invoice
- * (emailed to the school) or, when the Xero module is off, notify admins to
- * invoice manually.
+ * (emailed to the school) or, when the Xero module is off or its setting could
+ * not be read, notify admins to invoice manually.
  */
 export async function approveSchoolBookingRequest(input: {
   requestId: string;
@@ -1808,9 +1812,10 @@ export async function approveSchoolBookingRequest(input: {
   // !alreadyConverted so the money-critical Xero invoice (or manual-invoice
   // email) is NOT raised a second time and no teacher PIN is re-sent (#1232).
   let invoiceMode: "xero" | "manual" = "manual";
+  let manualInvoiceReason: ManualInvoiceReason | null = null;
   // Conflict surfacing for the school entry point (issue #119): populated below
   // when a hold was set at approval. Informational only (decision 1).
-  let exclusiveHoldConflicts: HoldConflictBooking[] = [];
+  let exclusiveHoldConflicts: HoldConflictBooking[] | null = [];
   if (!conversion.alreadyConverted) {
     // MG4-D-b (#2309), AFTER the commit and outside both advisory locks.
     await notifyMemberGuestsAfterApproval({
@@ -1839,8 +1844,11 @@ export async function approveSchoolBookingRequest(input: {
     }
 
     // Raise + email the Xero invoice via the existing outbox, or notify admins
-    // to invoice manually when the Xero module is off (issue #709 req 6).
-    if (await isEffectiveModuleEnabled("xeroIntegration")) {
+    // to invoice manually when the Xero module is off (issue #709 req 6) or its
+    // setting could not be read (ALP-1143). The read never throws: the approval
+    // is saved by now.
+    const modules = await readApprovalPaymentModules(request.id);
+    if (modules.xeroIntegration) {
       invoiceMode = "xero";
       try {
         const queued = await enqueueXeroBookingInvoiceOperation(conversion.bookingId, {
@@ -1857,6 +1865,7 @@ export async function approveSchoolBookingRequest(input: {
         );
       }
     } else {
+      manualInvoiceReason = modules.manualInvoiceReason;
       // The school's own ORGANISATION record is the party invoiced, so it names the
       // email (#3367). The address quoted is the contact this approval mapped,
       // kept or substituted (#1255 decision 3). With no such contact, or when it
@@ -1882,6 +1891,7 @@ export async function approveSchoolBookingRequest(input: {
         checkOut: request.checkOut,
         guestCount: guests.length,
         totalCents: totalPriceCents,
+        reason: modules.manualInvoiceReason,
       }, format).catch((err) =>
         logger.error(
           { err, bookingId: conversion.bookingId },
@@ -1943,6 +1953,7 @@ export async function approveSchoolBookingRequest(input: {
           },
         );
       } catch (err) {
+        exclusiveHoldConflicts = null;
         logger.error(
           { err, bookingId: conversion.bookingId },
           "Failed to compute exclusive-hold conflicts for approved school request",
@@ -1967,8 +1978,8 @@ export async function approveSchoolBookingRequest(input: {
           source: "school_request_approval",
           setByMemberId: input.adminMemberId,
           // Overlapping bookings the officer must resolve (issue #119).
-          overlappingConflictCount: exclusiveHoldConflicts.length,
-          overlappingConflictBookingIds: exclusiveHoldConflicts.map((c) => c.id),
+          overlappingConflictCount: exclusiveHoldConflicts?.length ?? 0,
+          overlappingConflictBookingIds: exclusiveHoldConflicts?.map((c) => c.id) ?? [],
         },
       });
     }
@@ -2053,6 +2064,7 @@ export async function approveSchoolBookingRequest(input: {
     schoolMemberId: conversion.schoolMemberId,
     priceCents: totalPriceCents,
     invoiceMode,
+    manualInvoiceReason,
     teacherCount: teachers.length,
     teacherHutLeaderAssignmentsCreated: conversion.teacherAssignments.length > 0,
     alreadyConverted: conversion.alreadyConverted,
@@ -2095,19 +2107,23 @@ type ApproveMemberWholeLodgeRequestOutcome =
        * by THIS call. "xero" / "manual": the legacy pay-on-account receivable,
        * invoiced through Xero or handed to admins to invoice by hand, which is
        * what the approval still does when the Internet Banking or Xero module
-       * is off and the member has no switch to make. "paid": the member's
-       * account credit covered the whole price, so the booking settled at $0.
+       * is off, or could not be read, and the member has no switch to make.
+       * "paid": the member's account credit covered the whole price, so the
+       * booking settled at $0.
        * Null on the idempotent replay path: the first approve did it and this
        * call did nothing, so claiming any mode would be a fabrication.
        */
       invoiceMode: "member" | "paid" | "xero" | "manual" | null;
+      /** Why admins were asked to invoice by hand. Null when this call asked nobody to. */
+      manualInvoiceReason: ManualInvoiceReason | null;
       /**
        * Existing capacity-holding bookings overlapping the approved booking's
        * nights, computed post-commit. ADMIN-ONLY (ADR-001 decision 6): this
        * never reaches a member surface, and the approval never refuses or
        * displaces on account of it (decision 1) — the officer resolves it.
+       * Null when they could not be read (ALP-1143).
        */
-      exclusiveHoldConflicts: HoldConflictBooking[];
+      exclusiveHoldConflicts: HoldConflictBooking[] | null;
     }
   | { type: "capacityExceeded"; fullNights: string[] };
 
@@ -2138,14 +2154,15 @@ type ApproveMemberWholeLodgeRequestOutcome =
  *     ledger lock, taken AFTER the global and lodge keys (INV-LOCK-002); credit
  *     that covers the whole price settles the booking PAID at $0 here, as the
  *     ordinary create path does, because there is no card amount left to mint.
- *     With either module off there is no switch for the member to make, so the
- *     approval keeps the LEGACY shape: `paymentSource: INTERNET_BANKING` with a
- *     PENDING Payment row, so the finance surfaces see the receivable, and —
- *     like every sibling path that creates one — that receivable is INVOICED
- *     post-commit: the Xero invoice operation plus the #1620 applied-credit
+ *     With either module off, or their settings unreadable (ALP-1143), there
+ *     is no switch for the member to make, so the approval keeps the LEGACY
+ *     shape: `paymentSource: INTERNET_BANKING` with a PENDING Payment row, so
+ *     the finance surfaces see the receivable, and — like every sibling path
+ *     that creates one — that receivable is INVOICED post-commit: the Xero invoice operation plus the #1620 applied-credit
  *     allocation when the module is on, the delivery-locked manual-invoice
- *     admin alert when it is off. An unpaid confirmed booking that nobody was
- *     ever asked to invoice is money the club silently never collects;
+ *     admin alert when it is off or unreadable. An unpaid confirmed booking
+ *     that nobody was ever asked to invoice is money the club silently never
+ *     collects;
  *   - `hasNonMembers: true`, because the placeholder guests are rated
  *     NON_MEMBER (owner decision OD-A: conservative revenue default; guests
  *     re-rate per-guest through the ordinary booking-modification path as real
@@ -2179,15 +2196,11 @@ export async function approveMemberWholeLodgeRequest(input: {
   // Internet Banking switch — and the switch route accepts it — only when BOTH
   // modules are on (`canSwitchToInternetBanking`, booking-detail-payment.ts),
   // so that is the exact condition under which leaving the method to the
-  // member is honest. Read once, before any lock, like the format above.
-  const [xeroModuleOn, internetBankingModuleOn] = await Promise.all([
-    isEffectiveModuleEnabled("xeroIntegration"),
-    isEffectiveModuleEnabled("internetBankingPayments"),
-  ]);
-  const memberChoosesPaymentMethod = memberWholeLodgeChoosesPaymentMethod({
-    xeroIntegration: xeroModuleOn,
-    internetBankingPayments: internetBankingModuleOn,
-  });
+  // member is honest. Read once, before any lock, like the format above. The
+  // read never throws: unreadable settings must not refuse the approval, and
+  // leave it on the legacy receivable, as either module off does (ALP-1143).
+  const modules = await readApprovalPaymentModules(input.requestId);
+  const memberChoosesPaymentMethod = memberWholeLodgeChoosesPaymentMethod(modules);
   const initialRequest = await prisma.bookingRequest.findUnique({
     where: { id: input.requestId },
   });
@@ -2262,6 +2275,7 @@ export async function approveMemberWholeLodgeRequest(input: {
       guestCount: committed?._count?.guests ?? 0,
       // Nothing was raised by THIS call, so no mode is claimed.
       invoiceMode: null,
+      manualInvoiceReason: null,
       // Conflict surfacing belongs to the approval that actually granted the
       // hold; a replay computes none rather than re-reporting a stale list.
       exclusiveHoldConflicts: [],
@@ -2772,7 +2786,7 @@ export async function approveMemberWholeLodgeRequest(input: {
           settledByCredit = true;
         }
       } else {
-        // LEGACY (either module off): receivable for the finance surfaces.
+        // LEGACY (either module off or unreadable): receivable for the finance surfaces.
         // Pay-on-account via the existing INTERNET_BANKING source; NO
         // PaymentLink row is created, so no tokenised payment page exists for
         // this booking. The reference is surfaced to the member in their
@@ -2847,8 +2861,9 @@ export async function approveMemberWholeLodgeRequest(input: {
   // Every post-commit side effect is guarded on !alreadyConverted so a replayed
   // approve never re-emails the member, never re-raises the money-critical
   // invoice, and never re-audits a conversion (#1232).
-  let exclusiveHoldConflicts: HoldConflictBooking[] = [];
+  let exclusiveHoldConflicts: HoldConflictBooking[] | null = [];
   let invoiceMode: "member" | "paid" | "xero" | "manual" | null = null;
+  let manualInvoiceReason: ManualInvoiceReason | null = null;
   if (!conversion.alreadyConverted) {
     logAudit({
       action: "booking_request.member_whole_lodge_approved",
@@ -2907,6 +2922,7 @@ export async function approveMemberWholeLodgeRequest(input: {
         },
       );
     } catch (err) {
+      exclusiveHoldConflicts = null;
       logger.error(
         { err, bookingId: conversion.bookingId },
         "Failed to compute exclusive-hold conflicts for an approved member whole-lodge request",
@@ -2931,8 +2947,8 @@ export async function approveMemberWholeLodgeRequest(input: {
         requestId: request.id,
         source: "member_request_approval",
         setByMemberId: input.adminMemberId,
-        overlappingConflictCount: exclusiveHoldConflicts.length,
-        overlappingConflictBookingIds: exclusiveHoldConflicts.map((c) => c.id),
+        overlappingConflictCount: exclusiveHoldConflicts?.length ?? 0,
+        overlappingConflictBookingIds: exclusiveHoldConflicts?.map((c) => c.id) ?? [],
       },
     });
 
@@ -2970,7 +2986,7 @@ export async function approveMemberWholeLodgeRequest(input: {
       // for any credit applied above - through the one switch route every
       // card booking uses.
       invoiceMode = "member";
-    } else if (xeroModuleOn) {
+    } else if (modules.xeroIntegration) {
       // LEGACY: invoice the receivable, exactly as the school path and every
       // other INTERNET_BANKING creator does. Without this the PENDING Payment
       // row above is a receivable nobody was ever asked to collect: no Xero
@@ -3020,6 +3036,7 @@ export async function approveMemberWholeLodgeRequest(input: {
       }
     } else {
       invoiceMode = "manual";
+      manualInvoiceReason = modules.manualInvoiceReason;
       // #2483: the member's confirmation nets the booking's price against the
       // club's own applied-credit ledger. On THIS branch there is no Xero
       // invoice and no allocation op, so nothing downstream would ever
@@ -3053,6 +3070,7 @@ export async function approveMemberWholeLodgeRequest(input: {
         paymentReference:
           conversion.paymentReference ??
           buildInternetBankingPaymentReference(conversion.bookingId),
+        reason: modules.manualInvoiceReason,
       }, format).catch((err) =>
         logger.error(
           { err, bookingId: conversion.bookingId },
@@ -3147,6 +3165,7 @@ export async function approveMemberWholeLodgeRequest(input: {
     priceCents: conversion.committedPriceCents,
     guestCount: conversion.committedGuestCount,
     invoiceMode,
+    manualInvoiceReason,
     exclusiveHoldConflicts,
   };
 }

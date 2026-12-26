@@ -746,6 +746,7 @@ describe("approve_booking_request", () => {
       priceCents: 180000,
       guestCount: 12,
       invoiceMode: "member",
+      manualInvoiceReason: null,
       exclusiveHoldConflicts: HOLD_CONFLICTS,
     });
 
@@ -770,6 +771,7 @@ describe("approve_booking_request", () => {
       priceCents: 180000,
       guestCount: 12,
       invoiceMode: "member",
+      manualInvoiceReason: null,
     };
     expect(connection).toEqual({ ...answer, exclusiveHoldConflicts: [conflict] });
     expect(browser).toEqual({ ...answer, exclusiveHoldConflicts: HOLD_CONFLICTS });
@@ -787,11 +789,12 @@ describe("approve_booking_request", () => {
       bookingId: "booking-new",
       memberId: null,
       priceCents: 90000,
-      invoiceMode: "xero",
+      invoiceMode: "manual",
+      manualInvoiceReason: "xero_unreadable",
       teacherCount: 2,
       teacherHutLeaderAssignmentsCreated: true,
       alreadyConverted: false,
-      exclusiveHoldConflicts: [],
+      exclusiveHoldConflicts: null,
     };
     h.approveSchool.mockResolvedValue({
       type: "approved",
@@ -799,11 +802,12 @@ describe("approve_booking_request", () => {
       bookingId: "booking-new",
       schoolMemberId: null,
       priceCents: 90000,
-      invoiceMode: "xero",
+      invoiceMode: "manual",
+      manualInvoiceReason: "xero_unreadable",
       teacherCount: 2,
       teacherHutLeaderAssignmentsCreated: true,
       alreadyConverted: false,
-      exclusiveHoldConflicts: [],
+      exclusiveHoldConflicts: null,
     });
 
     const { connection, browser } = await runAsConnectionAndBrowser("approve_booking_request", approve, {

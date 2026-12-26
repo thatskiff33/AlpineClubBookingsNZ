@@ -434,6 +434,10 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   // #5433: {{offerNote}} says whether the offer email reached the member; an
   // override without it would tell officers nothing about that.
   "admin-waitlist-offer": ["offerNote"],
+  // ALP-1143: {{manualInvoiceNote}} says why no Xero invoice was raised (Xero
+  // is off, or its setting could not be read); an override would claim one.
+  "admin-school-manual-invoice": ["manualInvoiceNote"],
+  "admin-whole-lodge-manual-invoice": ["manualInvoiceNote"],
   // #3672: the organiser's booking, and each waiting joiner linked to the
   // booking whose admin tools record their payment.
   "admin-group-joiner-started-stay": [
@@ -1086,13 +1090,13 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
   },
   "admin-school-manual-invoice": {
     triggerSummary:
-      "Approved school booking-request converted while the Xero module is off, so no invoice was raised",
+      "Approved school booking-request converted while the Xero module is off or its setting could not be read, so no invoice was raised",
     frequency:
       "Once per conversion, to admins opted into public booking-request alerts",
   },
   "admin-whole-lodge-manual-invoice": {
     triggerSummary:
-      "Approved member whole-lodge request converted while the Xero module is off, so no invoice was raised for the confirmed booking",
+      "Approved member whole-lodge request converted while the Xero module is off or its setting could not be read, so no invoice was raised for the confirmed booking",
     frequency:
       "Once per conversion, to admins opted into public booking-request alerts",
   },
@@ -1988,6 +1992,7 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   // #5433: the owed-notice alerts' notes: which email went unsent, and the offer's.
   "noticeNote",
   "offerNote",
+  "manualInvoiceNote",
   "unsentNote",
   ...EXTERNAL_ALERT_TOKENS,
   // #4042: which hand-back a manual refund task alert is about - its body

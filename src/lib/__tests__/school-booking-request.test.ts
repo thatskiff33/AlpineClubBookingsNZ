@@ -183,6 +183,20 @@ vi.mock("@/lib/admin-modules", () => ({
   isEffectiveModuleEnabled: vi.fn().mockResolvedValue(true),
 }));
 
+// ALP-1143: the approvals read the payment modules through the STRICT loader,
+// which throws when they cannot be read. It answers from the stub above, so a
+// case still sets each module in one place; an unreadable case makes it reject.
+vi.mock("@/lib/module-settings", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/module-settings")),
+  loadEffectiveModuleFlagsStrict: vi.fn(async () => {
+    const { isEffectiveModuleEnabled } = await import("@/lib/admin-modules");
+    return {
+      xeroIntegration: await isEffectiveModuleEnabled("xeroIntegration"),
+      internetBankingPayments: await isEffectiveModuleEnabled("internetBankingPayments"),
+    };
+  }),
+}));
+
 // #4019: the member whole-lodge approval applies the credit a
 // member asked for through the ordinary create path's writer. Stubbed so the
 // tests assert the WIRING (owner, clamped amount, booking, lock order) without
@@ -269,6 +283,7 @@ import {
 } from "@/lib/bed-allocation-lifecycle";
 import { getDefaultLodgeCapacity, getLodgeCapacity } from "@/lib/lodge-capacity";
 import { isEffectiveModuleEnabled } from "@/lib/admin-modules";
+import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
 import {
   applyCreditToBooking,
   getMemberCreditBalance,
@@ -316,6 +331,7 @@ const mockedAcquireLodgeLock = vi.mocked(acquireLodgeCapacityLock);
 const mockedSeasonFindMany = vi.mocked(prisma.season.findMany);
 const mockedGroupDiscount = vi.mocked(prisma.groupDiscountSetting.findUnique);
 const mockedModuleEnabled = vi.mocked(isEffectiveModuleEnabled);
+const mockedReadModules = vi.mocked(loadEffectiveModuleFlagsStrict);
 const mockedCreditBalance = vi.mocked(getMemberCreditBalance);
 const mockedApplyCredit = vi.mocked(applyCreditToBooking);
 const mockedLockLedger = vi.mocked(lockMemberCreditLedger);
@@ -1833,6 +1849,56 @@ describe("approveSchoolBookingRequest", () => {
     expect(setAudit?.metadata).toMatchObject({ overlappingConflictCount: 1 });
   });
 
+  // ALP-1143: a hold placed for the quote is the booking the approval confirms,
+  // so it holds beds on the very nights being checked. Mutation: pass any other
+  // id (or none) as `excludeBookingId` and the school is told it overlaps itself.
+  it("does not list the school's own held booking as overlapping the approval", async () => {
+    mockedFindUnique.mockResolvedValue(
+      schoolRequest({ exclusivityRequested: true, heldBookingId: "held-1" }) as never,
+    );
+    serveBooking({
+      id: "held-1",
+      lodgeId: "lodge-1",
+      memberId: "school-member-1",
+      status: BookingStatus.AWAITING_REVIEW,
+    });
+    vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.bookingGuest.deleteMany).mockResolvedValue({ count: 0 } as never);
+    vi.mocked(prisma.bookingGuest.create).mockResolvedValue({ id: "recreated-guest", memberId: null } as never);
+    vi.mocked(prisma.booking.update).mockResolvedValue({ id: "held-1" } as never);
+
+    const result = await approveSchoolBookingRequest({
+      requestId: "req-school",
+      adminMemberId: "admin-1",
+    });
+
+    expect(result).toMatchObject({ type: "approved", bookingId: "held-1" });
+    expect(prisma.booking.create).not.toHaveBeenCalled();
+    expect(findOverlappingCapacityHoldingBookings).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ excludeBookingId: "held-1" }),
+    );
+  });
+
+  // ALP-1143: a failed check is not "nothing overlaps". What is saved is unchanged.
+  it("answers that the overlaps could not be read, and still records the approval and its hold", async () => {
+    mockedFindUnique.mockResolvedValue(
+      schoolRequest({ exclusivityRequested: true }) as never,
+    );
+    vi.mocked(findOverlappingCapacityHoldingBookings).mockRejectedValueOnce(new Error("connection lost"));
+
+    await expect(
+      approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1" }),
+    ).resolves.toMatchObject({ type: "approved", exclusiveHoldConflicts: null });
+
+    expect(mockedLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "booking.exclusiveHold.set",
+        metadata: expect.objectContaining({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] }),
+      }),
+    );
+  });
+
   it("leaves the booking non-exclusive when the request did not ask for exclusivity", async () => {
     mockedFindUnique.mockResolvedValue(
       schoolRequest({ exclusivityRequested: false }) as never,
@@ -2162,6 +2228,59 @@ describe("approveSchoolBookingRequest", () => {
       }),
       CLUB_FORMAT_TEST,
     );
+  });
+
+  /*
+    ALP-1143. Mutations: read the setting with `isEffectiveModuleEnabled` again
+    and "unreadable" answers "xero_off"; drop the catch in
+    `readApprovalPaymentModules` and the saved approval throws.
+  */
+  it.each([
+    { setting: "on", invoiceMode: "xero", reason: null },
+    { setting: "off", invoiceMode: "manual", reason: "xero_off" },
+    { setting: "unreadable", invoiceMode: "manual", reason: "xero_unreadable" },
+  ] as const)("saves the approval and says how it was invoiced with the Xero setting $setting", async ({ setting, invoiceMode, reason }) => {
+    mockedFindUnique.mockResolvedValue(schoolRequest() as never);
+    mockedModuleEnabled.mockResolvedValue(setting === "on");
+    if (setting === "unreadable") mockedReadModules.mockRejectedValueOnce(new Error("connection lost"));
+
+    const result = await approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1" });
+
+    expect(result).toMatchObject({
+      type: "approved",
+      bookingId: "booking-1",
+      alreadyConverted: false,
+      invoiceMode,
+      manualInvoiceReason: reason,
+    });
+    expect(prisma.booking.create).toHaveBeenCalledOnce();
+    expect(prisma.bookingRequest.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: BookingRequestStatus.CONVERTED }) }),
+    );
+    // What is saved says "manual" for both, as it did before the two were told apart.
+    const approved = mockedLogAudit.mock.calls
+      .map((call) => call[0])
+      .find((entry) => entry.action === "booking_request.school_approved");
+    expect(approved?.metadata).toMatchObject({ bookingId: "booking-1", invoiceMode });
+    expect(approved?.metadata).not.toHaveProperty("manualInvoiceReason");
+
+    expect(mockedEnqueueInvoice).toHaveBeenCalledTimes(setting === "on" ? 1 : 0);
+    if (setting === "on") {
+      expect(mockedSendManualInvoice).not.toHaveBeenCalled();
+    } else {
+      expect(mockedSendManualInvoice).toHaveBeenCalledExactlyOnceWith(
+        {
+          schoolName: "New Plymouth Primary School",
+          contactEmail: "office@school.test",
+          checkIn: expect.any(Date),
+          checkOut: expect.any(Date),
+          guestCount: expect.any(Number),
+          totalCents: 20000,
+          reason,
+        },
+        CLUB_FORMAT_TEST,
+      );
+    }
   });
 
   // ALP-1130. Mutation: drop the `.catch` on the contact read and both cases go red.
@@ -3522,6 +3641,55 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
     // signed-in member, not a non-login school contact.
     expect(mockedSendManualInvoice).not.toHaveBeenCalled();
     expect(result).toMatchObject({ type: "approved", invoiceMode: "manual" });
+  });
+
+  // ALP-1143: the member approval read "could not be read" as "off" too. The
+  // read is before the transaction, so a throw would have refused the approval.
+  it.each([
+    { setting: "on", invoiceMode: "member", reason: null },
+    { setting: "off", invoiceMode: "manual", reason: "xero_off" },
+    { setting: "unreadable", invoiceMode: "manual", reason: "xero_unreadable" },
+  ] as const)("saves the approval and says how the money was left with the Xero setting $setting", async ({ setting, invoiceMode, reason }) => {
+    mockedModuleEnabled.mockResolvedValue(setting === "on");
+    if (setting === "unreadable") mockedReadModules.mockRejectedValueOnce(new Error("connection lost"));
+
+    const result = await approveMemberWholeLodgeRequest({ requestId: "req-member", adminMemberId: "admin-1" });
+
+    expect(result).toMatchObject({ type: "approved", invoiceMode, manualInvoiceReason: reason });
+    expect(prisma.booking.create).toHaveBeenCalledOnce();
+    // The receivable is minted for both, exactly as with either module off.
+    expect(prisma.payment.create).toHaveBeenCalledTimes(setting === "on" ? 0 : 1);
+    const approved = mockedLogAudit.mock.calls
+      .map((call) => call[0])
+      .find((entry) => entry.action === "booking_request.member_whole_lodge_approved");
+    expect(approved?.metadata).toMatchObject({
+      paymentMethod: setting === "on" ? "member_choice" : "internet_banking",
+    });
+
+    expect(mockedEnqueueInvoice).not.toHaveBeenCalled();
+    if (setting === "on") {
+      expect(mockedSendWholeLodgeManualInvoice).not.toHaveBeenCalled();
+    } else {
+      expect(mockedSendWholeLodgeManualInvoice).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ contactEmail: "ada@example.com", totalCents: 30000, reason }),
+        CLUB_FORMAT_TEST,
+      );
+    }
+  });
+
+  it("answers that the overlaps could not be read, and still records the hold (ALP-1143)", async () => {
+    vi.mocked(findOverlappingCapacityHoldingBookings).mockRejectedValueOnce(new Error("connection lost"));
+
+    await expect(
+      approveMemberWholeLodgeRequest({ requestId: "req-member", adminMemberId: "admin-1" }),
+    ).resolves.toMatchObject({ type: "approved", exclusiveHoldConflicts: null });
+
+    expect(mockedLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "booking.exclusiveHold.set",
+        metadata: expect.objectContaining({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] }),
+      }),
+    );
   });
 
   it("raises no second invoice and no second alert on an idempotent replay", async () => {
