@@ -14,8 +14,9 @@ import {
 /**
  * #5518: THE OAUTH CALLS FOR A GOOGLE OR MICROSOFT BOUNCE MAILBOX
  * (`INV-INT-052`): the sign-in address the administrator is sent to, the code
- * exchange when they come back, and the refresh the job makes before each
- * read. Every call goes to the provider's fixed address over HTTPS, with a
+ * exchange when they come back, the refresh the job makes before each read,
+ * and the request to cancel a Google grant the site no longer uses
+ * (ALP-1172). Every call goes to the provider's fixed address over HTTPS, with a
  * timeout, and none logs or returns the provider's own words: a failure is
  * one of a few fixed kinds.
  *
@@ -28,6 +29,9 @@ import {
  */
 
 const PROVIDER_FETCH_TIMEOUT_MS = 15_000;
+
+/** An administrator waits on this one, and what it follows is already done, so it gets less. */
+const GOOGLE_REVOKE_TIMEOUT_MS = 5_000;
 
 /**
  * The redirect URI: the callback under this site's configured public address
@@ -210,7 +214,8 @@ export async function exchangeBounceMailboxCode(
   const { refresh_token: refreshToken, id_token: idToken } = result.body;
   if (typeof refreshToken !== "string" || !refreshToken) throw new BounceMailboxSignInFailure("no-refresh-token");
   const address = signedInAddress(app.provider, idToken);
-  if (!address) throw new BounceMailboxSignInFailure("no-address");
+  // The access was given all the same, and the token is not kept.
+  if (!address) throw new BounceMailboxSignInFailure(app.provider === "GOOGLE" ? "no-address-google" : "no-address");
   return { refreshToken, address };
 }
 
@@ -250,4 +255,43 @@ export async function refreshBounceMailboxAccessToken(
     accessToken,
     rotatedRefreshToken: typeof refreshToken === "string" && refreshToken && refreshToken !== app.refreshToken ? refreshToken : null,
   };
+}
+
+/** Google's token revocation endpoint, as its discovery document names it. */
+const GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
+
+/**
+ * Ask Google to cancel the grant behind a refresh token (ALP-1172), as
+ * "Token revocation" describes:
+ * https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke
+ * True only for its documented success, an HTTP 200. Never throws, and reads
+ * nothing of the answer but its status.
+ *
+ * It cancels more than the one token: every scope the account granted to the
+ * same Google Cloud project, and every token issued to any client registered
+ * under that project. A caller must not use it on an old token when the same
+ * account has just signed in again.
+ *
+ * Google's own curl and Python samples put the token in the address; its
+ * Node.js sample posts it, as here, so it is in no address a proxy could log.
+ *
+ * Google only: Microsoft publishes no equivalent (its discovery document
+ * names no revocation endpoint, and Graph's `revokeSignInSessions` ends every
+ * one of the user's sessions, under a permission this app never asks for).
+ */
+export async function revokeGoogleGrant(refreshToken: string, fetchImpl: ProviderFetch = fetch): Promise<boolean> {
+  try {
+    const response = await fetchImpl(GOOGLE_REVOKE_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: refreshToken }).toString(),
+      redirect: "error",
+      signal: AbortSignal.timeout(GOOGLE_REVOKE_TIMEOUT_MS),
+    });
+    // Nothing waits on the unread answer, whatever becomes of it.
+    void response.body?.cancel().catch(() => undefined);
+    return response.status === 200;
+  } catch {
+    return false;
+  }
 }
