@@ -8877,7 +8877,7 @@ be approved beside a deduction of the same duplicate.
 | Writer | Locks and claims |
 | --- | --- |
 | Request (`createAdminAdjustmentRequest`) | `lockMemberCreditLedger(memberId)` first, as every adjustment; checked against the last refresh |
-| Approval (`reviewAdminAdjustmentRequest`) | Xero is read before the transaction, no lock held; the member key first; the request re-read; `lockXeroCashCreditDocument(id)` last; no pending deduction for the member or for any holder of the document's converted credit; no more than `duplicateAdvice` names at the fresh balance; then the guarded PENDING -> APPROVED `updateMany` and the audit row |
+| Approval (`reviewAdminAdjustmentRequest`) | Xero is read before the transaction, no lock held; the member key first; the request re-read; `lockXeroCashCreditDocument(id)` last; no pending deduction for the member or for any holder of the document's converted credit; a reading the queue would judge (`readingIsSettled`); no more than `duplicateAdvice` names at the fresh balance; then the guarded PENDING -> APPROVED `updateMany` and the audit row |
 | Withdrawal (`withdrawOverlapMark`) | the member key, then an `updateMany` guarded on APPROVED and not withdrawn, and the audit row. No document key: it frees nothing to convert |
 
 No global or lodge key (`INV-LOCK-001`): no booking or settlement money
@@ -8896,6 +8896,13 @@ changes. Order is member, then document (`INV-LOCK-002`), and no key is new.
 - **A correction completing or cancelling** takes the grant's member key. Only
   completion adds room to convert.
 - **A refresh** takes no member key. Approval uses its own Xero reading.
+- **A booking's use of the document, or its return**, is stamped on its slice
+  without a key a mark takes. So a mark is refused when a slice changed at or
+  after the reading, or credit is still returning. Do not pass `allocatedSince`
+  here as a conversion does: it would count a spend already out of Xero's
+  balance as still there and let the mark through for too much. A spend made
+  in Xero before the reading and stamped only after the approval is not seen,
+  as on the page; the mark can be withdrawn.
 
 Registered in `advisory-lock-guard.test.ts`'s scoped inventory
 (`INV-LOCK-003`). Each case is proved against real PostgreSQL by

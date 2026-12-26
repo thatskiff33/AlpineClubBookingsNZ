@@ -5523,7 +5523,9 @@ deduction).
   credit frees the same room. A deduction that lands on another document's
   converted credit does not end the advice. A grant with neither receipt nor
   note counts the deductions the ledger places on it now, which can move when
-  older credit changes. A deduction naming a grant is never stored or approved.
+  older credit changes. A booking's use Xero has but the app has not stamped
+  yet reads the advice high. A deduction naming a grant is never stored or
+  approved.
 - Pinned by `xero-cash-credit-duplicate-warnings.realdb.test.ts`,
   `xero-cash-credit-mismatches.test.ts`, `xero-cash-credit-backing.test.ts`,
   `member-credit.test.ts` and `admin-member-credit-routes.test.ts`.

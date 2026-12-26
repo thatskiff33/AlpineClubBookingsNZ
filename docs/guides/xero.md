@@ -797,9 +797,10 @@ whose credit in the app no longer matches Xero:
   - any part of the grant **beyond the hold-back**, up to the credit converted
     from the document that is still in the app: if an approved grant was for
     this document, the same money may be credited twice, so deduct that amount
-    once. If finance already resolved the held-back part in Xero, do not
-    deduct: mark it as sorted. A waiting request from before #5527 cannot be
-    approved, so reject it; for other money, nothing needs changing there.
+    once. If finance already resolved the held-back part in Xero, and the
+    member was not paid it back, do not deduct: mark it as sorted. A waiting
+    request from before #5527 cannot be approved, so reject it; for other
+    money, nothing needs changing there.
   Approved grants and waiting requests are listed as separate parts, each with
   its own amount. Waiting requests are counted first as the part beyond the
   hold-back, since they can only be rejected, so the deduct advice never covers
@@ -836,13 +837,14 @@ whose credit in the app no longer matches Xero:
     document may then be listed as deducted in the app, and this entry stays.
     Do not deduct again, and do not convert the other document again on the
     strength of it: either would leave the member with the wrong credit.
-
   - A grant made before grants named an account has no Xero receipt or credit
     note of its own. The app works out which of the member's deductions came
     off it from the order of the member's credit now, oldest first. That can
     change when older credit is spent, returned or merged in from another
-    member, so the advice for such a grant can fall or return without a new
-    deduction. Check the credit history before acting on it.
+    member. So without a new deduction, the advice for such a grant can fall
+    or return, and the amount that can be converted can rise or fall with it.
+    Check the credit history before deducting or converting on the strength of
+    it.
 
   Only a deduction of converted credit beyond the part is listed as deducted
   in the app, and exactly that much can be converted again.
