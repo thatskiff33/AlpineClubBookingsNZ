@@ -507,7 +507,7 @@ describe("Xero operation admin retry routes", () => {
 
     const response = await listOperations(new NextRequest("http://localhost/api/admin/xero/operations?failureState=ACTIVE"));
 
-    expect((await response.json()).data).toMatchObject([{ id: "op_reversal", resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false }]);
+    expect((await response.json()).data).toMatchObject([{ id: "op_reversal", resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false }]);
     expect(mocks.xeroOperationFindMany).toHaveBeenCalledWith({ where: { status: "FAILED", OR: [{ manuallyResolvedAt: null }, { id: { in: ["op_reversal"] } }] }, orderBy: { createdAt: "desc" } });
     expect(mocks.xeroOperationCount).toHaveBeenCalledWith({ where: { status: "FAILED", manuallyResolvedAt: { not: null }, id: { notIn: ["op_reversal"] } } });
   });

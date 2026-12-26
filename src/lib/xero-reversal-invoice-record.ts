@@ -12,7 +12,8 @@
  *
  * - the close records THIS invoice already: nothing is wrong;
  * - it records another: the officers are told Xero may hold two, or, where
- *   that one was voided since, that this one may be the only one left;
+ *   every one it records was voided since, that this one may be the only one
+ *   left and how to record it as the replacement;
  * - it records none: a "none was made" is taken back, so the row is listed
  *   and asked about again (`readUnstatedReversalRowIds`), and the officers are
  *   told the number to give there. Only a person's answer links it, since only
@@ -43,6 +44,7 @@ import {
   CARD_REFUND_REVERSAL_INVOICE_ROLE,
   cardRefundReversalInvoiceLink,
   isRecordedReversalInvoice,
+  liveReversalLink,
   namedReversalInvoiceId,
   responsePayloadStating,
   reversalLinksOfCloseWhere,
@@ -52,6 +54,7 @@ import { traceLateXeroObject } from "@/lib/xero-late-note-trace";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { stampedBy, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { REPLACE_REVERSAL_LABEL } from "@/lib/xero-resolve-reversal-copy";
 import { describeUnrecordedObject, stalledAttemptCameBack } from "@/lib/xero-success-after-resolution-alert";
 import { sanitizeForJson, upsertXeroObjectLink } from "@/lib/xero-sync";
 import {
@@ -80,7 +83,7 @@ export interface CreatedReversalInvoice {
 /**
  * Why the run's invoice is not on record by this run. `same-invoice`: the
  * close already records it. `another-invoice`: the close records a different
- * one. `voided-invoice`: it does, and that one was voided or deleted in Xero.
+ * one that is live. `voided-invoice`: every one it records was voided or deleted in Xero.
  * `resolved-by-hand`: the row was resolved and no invoice is recorded.
  */
 type NotRecordedOutcome = "same-invoice" | "another-invoice" | "voided-invoice" | "resolved-by-hand";
@@ -90,9 +93,11 @@ type NotRecordedOutcome = "same-invoice" | "another-invoice" | "voided-invoice" 
  * never fails the officer's row, and the outbox never counts the run a success.
  */
 export class ReversalInvoiceNotRecordedError extends Error {
+  readonly invoiceId: string;
   constructor(readonly outcome: NotRecordedOutcome, invoice: CreatedReversalInvoice) {
     super(`Xero answered with reversal invoice ${nameReversalInvoice(invoice.invoiceId)}, which Xero operation ${invoice.claim.id} ${outcome === "same-invoice" ? "already has on record. Nothing more to do." : "did not record. Do not retry: check it in Xero."}`);
     this.name = "ReversalInvoiceNotRecordedError";
+    this.invoiceId = invoice.invoiceId;
   }
 
   /** The close has a different reversal on record: a Retry finishes that one and makes no other. */
@@ -101,15 +106,15 @@ export class ReversalInvoiceNotRecordedError extends Error {
   }
 }
 
-/** What the close has on record, this invoice first: a voided or deleted one stays on record, its link inactive. */
+/** What the close has on record, this invoice first, then any other still live by its recorded status. A voided or deleted one stays on record. */
 async function readCloseRecord(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, { reversal, invoiceId }: CreatedReversalInvoice): Promise<"none" | "this-invoice" | "another-invoice" | "voided-invoice"> {
   const links = await db.xeroObjectLink.findMany({
     where: reversalLinksOfCloseWhere(reversal.paymentId, reversal.closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE),
-    select: { xeroObjectId: true, active: true },
+    select: { xeroObjectId: true, metadata: true },
   });
   if (links.length === 0) return "none";
   if (links.some((link) => link.xeroObjectId === invoiceId)) return "this-invoice";
-  return links.some((link) => link.active) ? "another-invoice" : "voided-invoice";
+  return liveReversalLink(links) ? "another-invoice" : "voided-invoice";
 }
 
 /** The invoice is on record as another failed refund's reversal, on this payment or any other. */
@@ -275,9 +280,9 @@ function nextSteps(reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record
     return `This refund's reversal invoice was already on record, so Xero may now hold two. Check in Xero, and void this one: the one on record is the one the app counts. The app did not record this one or a payment against it. ${RETRY_FINISHES_IT}`;
   }
   if (reason === "voided-invoice") {
-    return `This refund's reversal invoice on record was voided in Xero, so this one may be the only one left, and the app counts neither. The app did not record it or a payment against it. Ask the treasurer what Xero needs before you void it. ${RETRY_FINISHES_IT}`;
+    return `This refund's reversal invoice on record was voided in Xero, so this one may be the only one left, and the app counts neither. The app did not record it or a payment against it. If no other invoice was made in its place, keep this one: open the operation under Xero operations, press "${REPLACE_REVERSAL_LABEL}" and give this one's number. If another was, record that one instead, and ask the treasurer before you void this one.`;
   }
-  const byHand = reason === "record-failed" ? " Resolve the operation by hand to do so, marking it failed first if it still shows as running. If it already has this invoice on record, do nothing. If it has another that is live in Xero, void this one; if that one was voided, ask the treasurer first. If its message names a different invoice, or says this one is on record for another failed refund, ask the treasurer before you void this one." : "";
+  const byHand = reason === "record-failed" ? ` Resolve the operation by hand to do so, marking it failed first if it still shows as running. If it already has this invoice on record, do nothing. If it has another that is live in Xero, void this one; if that one was voided, record this one's number with "${REPLACE_REVERSAL_LABEL}". If its message names a different invoice, or says this one is on record for another failed refund, ask the treasurer before you void this one.` : "";
   return `The app did not record it or a payment against it. Do not retry the operation. Open it under Xero operations and record this invoice's number, or void the invoice in Xero and say that none was made.${byHand}`;
 }
 

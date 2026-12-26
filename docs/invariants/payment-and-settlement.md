@@ -4390,8 +4390,8 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   inclusive), paid in full into the Stripe bank account, never emailed, allocated or
   stored on `Payment.xeroInvoiceId`. It is dated the club
   day of the close. A lock on or after that day dates the invoice and its
-  payment the next open day and keeps the close day in the reference. A voided
-  or deleted one is not raised again.
+  payment the next open day and keeps the close day in the reference. The app
+  never re-raises a voided or deleted one.
 - Coverage, and the inbound recount (`INV-PAY-155`), subtract a reversal only
   once its invoice link is active and not voided or deleted. Paying back less than the card note leaves the
   over-coverage the reconciliation report already lists. While the reversal is linked and the bank note is only queued, the
@@ -4424,8 +4424,8 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   reversal takes off nothing.
 - **Never reversed**: through the failure record (`INV-PAY-128`'s
   `failedRefundIds`, or a row of their own), at the refunds' amounts, less
-  every reversal ever raised on the payment, voided ones included, so none
-  comes off twice. Never more
+  the reversal ever raised for each close, voided included, one made again
+  counted once (ALP-1160), so none comes off twice. Never more
   than the payment's refund notes cover above the cash still standing
   (`readRefundNoteCoverageAboveCashCents`, the reader a close's card cover
   shares), with none of the close's adjustments for queued documents: the

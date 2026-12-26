@@ -837,7 +837,9 @@ small. Find the job under **Xero → Operations** and press **Say if it was made
 then answer here ([how](payments.md#resolve-a-failed-refunds-reversal-invoice)).
 If the invoice was made, the amount here goes up. A row already answered can come
 back for the rest: with a new note made for $20 of a $50 refund, it asks about
-the other $30 only.
+the other $30 only. The same happens when you record the replacement for a
+reversal invoice that was voided in Xero
+([how](payments.md#when-the-reversal-invoice-was-voided-and-made-again)).
 
 Any answer about a card refund can be refused because "an earlier "None is
 needed" answer on this payment was about more money than is waiting on it now".

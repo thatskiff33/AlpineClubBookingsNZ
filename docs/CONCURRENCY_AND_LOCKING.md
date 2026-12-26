@@ -11128,13 +11128,19 @@ one transaction, in this order (`INV-LOCK-002`):
    invoice the row names, below, which was read before the transaction.) Any change to it since the route read it
    (`updatedAt`) refuses with a 409: a reversal's Retry runs on this same row and
    may have made the invoice, and another officer's answer writes it. A queued
-   retry running or run since the read refuses too (`findRetryRunningOrSince`),
-   as does a reversal already linked for the close, live or voided;
+   retry running or run since the read refuses too (`findRetryRunningOrSince`).
+   Then what the close has on record is read again
+   (`readReversalStandingByClose`), by the same rule the route went by
+   (`reversalAsk`), as a link can land without this row changing: a live reversal
+   refuses, a "none was made" beside a voided one refuses, and so does any answer
+   on a SUCCEEDED row with none on record;
 4. for a number, every record the invoice could already be under: a link, another
    outbound operation, a payment, a payment transaction or a subscription;
 5. the claim (`updateMany` guarded on the status, `updatedAt` and mark just
    read). The worker claims the row without `lock(1)`, so this guard, not the
-   lock, decides between them. A lost claim writes nothing;
+   lock, decides between them. A lost claim writes nothing. A replacement on a
+   SUCCEEDED row (below) makes this write too: its status, invoice and mark stay
+   as they are, but its `updatedAt` moves, so of two officers the second loses;
 6. for a number, what the app could raise by itself, read before the link, then
    the invoice's link through the link funnel, then the money it uncovered asked
    about on the payment's voided notes, their link rows in id order, last and
@@ -11160,6 +11166,41 @@ claim's read, an answer about the voided note waiting behind, a refund landing
 while the claim waits for the Payment row alone, a busy link, and a void between
 the check and the record. Registered site: `claimResolveSayingReversal#1`.
 
+**A reversal voided in Xero and made again (ALP-1160).** Once every reversal
+invoice on record for the close is voided or deleted, the same claim takes the
+number of the one made in its place, on a FAILED, PARTIAL or SUCCEEDED row. No
+new lock, key or site: the steps are the ones above. It goes by the status each
+link recorded, never by `active`, which `upsertXeroObjectLink` can turn back on;
+a link with no status is live. A void the app has not heard of is therefore a
+live reversal, and refuses. The first claim to commit leaves a live link, which
+refuses the next at step 3.
+
+No run follows a replacement. A FAILED or PARTIAL row is marked resolved in the
+same write, and every way back to the queue (Retry, Requeue, Retry all, the
+claim of a PENDING row, the stale reset) refuses a resolved or a SUCCEEDED row.
+A run already out reads the close's links again after its record and before its
+receipt (`reversalRecordedByHand`), and stops, writing nothing, if an officer
+recorded an invoice there. That read takes no lock. The answer rests on the row
+not being RUNNING, so such a run is one that stalled past the stale reset or
+"Mark failed". An officer's answer can still commit after that read, or after the
+run read the first invoice as voided. The run then pays nothing, or tries to pay
+the invoice it holds, its own, which Xero refuses once it is voided. Neither that
+failure nor its skip lands on the row the answer resolved, nor the skip on a
+finished row (`keepResolvedByHand`), and nobody is asked to finish that receipt.
+Where the officer resolved the row with no number, as its own invoice is live,
+they are told of a receipt that then fails (`replacedByHand`).
+
+A late read of the first invoice can turn its link's `active` on again, but not
+change its recorded status, so cover still counts one reversal
+(`liveCardRefundReversalCents`). The inbound recount's "raised" figure takes the
+largest link once for each close, as a reversal made again answered one failure.
+
+Proved by `card-refund-void-replaced-reversal.realdb.test.ts`: the dollar amounts
+in each order of refund, void and answer, two officers at once, a live link
+landing after the route's read, a late read of the first invoice, and a run still
+out on a finished and on a failed row; and, for the recount, by
+`xero-recount-failed-later-refund.realdb.test.ts`.
+
 **The app's own run, back late.** "Mark failed" and the stale reset both keep a
 stalled run's `startedAt`, so its invoice can arrive after an officer resolved
 the row. `recordCreatedReversalInvoice` (`src/lib/xero-reversal-invoice-record.ts`)
@@ -11170,7 +11211,8 @@ reversal links, a guarded `updateMany` on the operation row
 outbox record does: the claim above takes the same `Payment` row, so one commits
 before the other reads. If the run is first, the claim finds the link and
 refuses. If the officer is first, the run links nothing. Where they had given a
-number, that invoice stands and the run's is reported to officers. Where they had
+number, that invoice stands and the run's is reported to officers. If every one
+on record was voided since, the report says how to record the run's in its place. Where they had
 said none was made, that answer is taken back in the same write, so the row is
 listed again, counted as pending, and asks for the number. An invoice already on
 record for another failed refund fails the record: one invoice reverses one
@@ -11213,7 +11255,7 @@ claim, and reports only its own.
 again, outside any transaction (`reversalVoidedBeforeReceipt`). A row naming it
 had told the officers they may void it, and Xero sends no later change for a void
 made before the link. One found voided takes no receipt, and the officers are
-told to void any other they made in its place. One that cannot be read goes on:
+told to record any other they made in its place. One that cannot be read goes on:
 Xero refuses a receipt on a voided invoice, and Retry reads it again. A link
 already retired with no receipt, by Xero's notice or a run that stopped, is
 reported by the Retry that finds it. A resolved row takes no Retry, so resolving
@@ -11221,7 +11263,8 @@ one whose invoice has no receipt makes the same check first, and tells the
 officers of an invoice it could not read (`rereadTellingOfficers`).
 
 **A run that finds another reversal on record** for its close links nothing and
-then ends its own row as FAILED, saying that Retry finishes it. That write, and
+then ends its own row as FAILED, saying that Retry finishes it, unless that one
+was voided. That write, and
 any other late failure of a run, keeps off a resolved row (`keepResolvedByHand`,
 in the worker's write and the outbox's), so it cannot erase the officer's answer.
 

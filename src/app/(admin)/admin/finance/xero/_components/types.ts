@@ -426,6 +426,8 @@ export interface XeroOperation {
   resolveRefusal: string | null
   /** ALP-1102: a failed card refund's reversal with no invoice on record: Resolve asks whether one was made for this much. Resolved rows ask too. */
   resolveReversalInvoiceAmountCents: number | null
+  /** ALP-1160: every reversal invoice on record for this much was voided or deleted in Xero: the number of the one made since can be recorded, on finished rows too. */
+  replaceReversalInvoiceAmountCents: number | null
   /** ALP-1102: an officer said none was made; its number can still be recorded. */
   reversalSaidNoneMade: boolean
 }

@@ -132,16 +132,50 @@ async function readPendingReversalRows(
   });
 }
 
+/** Every reversal invoice's link on a payment, or on every payment: live, voided or deleted (`INV-SSOT-001`). */
+export const reversalInvoiceLinksWhere = (localId?: Prisma.XeroObjectLinkWhereInput["localId"]) =>
+  ({ localModel: "Payment", ...(localId === undefined ? {} : { localId }), xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE }) satisfies Prisma.XeroObjectLinkWhereInput;
+
 /** The closes a reversal invoice is on record for, live, voided or deleted. */
 export async function readReversalLinkedCloses(
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
   localId?: Prisma.XeroObjectLinkWhereInput["localId"],
 ): Promise<Set<string>> {
   const links = await db.xeroObjectLink.findMany({
-    where: { localModel: "Payment", ...(localId === undefined ? {} : { localId }), xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE },
+    where: reversalInvoiceLinksWhere(localId),
     select: { metadata: true },
   });
   return new Set(links.flatMap((link) => readString(asRecord(link.metadata)?.closeTaskId) ?? []));
+}
+
+/** What a close has on record: a reversal invoice not known to be cancelled, or only voided and deleted ones. */
+export type CloseReversalStanding = { live: true; invoiceNumber: string | null } | { live: false };
+
+/**
+ * ALP-1160 (`INV-INT-054`): the first of a close's reversal links that is not
+ * voided or deleted in Xero. Each counts by the status its last read recorded,
+ * never by `active`, which another write can turn back on; one with no status
+ * is live.
+ */
+export function liveReversalLink<T extends { metadata: unknown }>(links: readonly T[]): T | undefined {
+  return links.find((link) => !isInvoiceLinkCancelledInXero(link.metadata));
+}
+
+/** The standing of each close with a reversal invoice on record (`liveReversalLink`). */
+export async function readReversalStandingByClose(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, localId: string | { in: string[] }): Promise<Map<string, CloseReversalStanding>> {
+  const links = await db.xeroObjectLink.findMany({
+    where: reversalInvoiceLinksWhere(localId),
+    select: { xeroObjectNumber: true, metadata: true },
+  });
+  const byClose = new Map<string, typeof links>();
+  for (const link of links) {
+    const closeTaskId = readString(asRecord(link.metadata)?.closeTaskId);
+    if (closeTaskId) byClose.set(closeTaskId, [...(byClose.get(closeTaskId) ?? []), link]);
+  }
+  return new Map([...byClose].map(([closeTaskId, ofClose]) => {
+    const live = liveReversalLink(ofClose);
+    return [closeTaskId, live ? { live: true, invoiceNumber: live.xeroObjectNumber } : { live: false }];
+  }));
 }
 
 /**
@@ -165,6 +199,9 @@ export function cardRefundReversalInvoiceLink(
     metadata: { closeTaskId, amountCents, bookingId, ...(invoice.documentDate ? { documentDate: invoice.documentDate } : {}), ...metadata },
   };
 }
+
+/** The link-metadata key of an invoice an officer made and gave the number of. */
+export const REVERSAL_RECORDED_BY_HAND_KEY = "recordedByHand";
 
 /** The response-payload key of an officer's statement that no reversal invoice was made in Xero. */
 const NO_REVERSAL_INVOICE_MADE_KEY = "noReversalInvoiceMade";
@@ -216,6 +253,16 @@ export async function reversalLinkOfClose(db: Pick<Prisma.TransactionClient, "xe
     orderBy: [{ active: "desc" }, { createdAt: "desc" }],
     select: { xeroObjectId: true, xeroObjectNumber: true, active: true, metadata: true },
   });
+}
+
+/**
+ * ALP-1160 (`INV-INT-055`): whether an officer recorded a reversal invoice for
+ * the close. A number is taken only on a row no run holds and none can take
+ * again, so a run still alive that finds one is over.
+ */
+export async function reversalRecordedByHand(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, close: { paymentId: string; closeTaskId: string }): Promise<boolean> {
+  const links = await db.xeroObjectLink.findMany({ where: reversalLinksOfCloseWhere(close.paymentId, close.closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE), select: { metadata: true } });
+  return links.some((link) => asRecord(link.metadata)?.[REVERSAL_RECORDED_BY_HAND_KEY] === true);
 }
 
 /** Whether the invoice is on record as the reversal of some failed refund, on any payment: live, voided or deleted. */

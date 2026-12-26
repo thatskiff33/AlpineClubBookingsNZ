@@ -9,7 +9,9 @@ import {
   liveCardRefundReversalCents,
   NOT_CARD_REFUND_REVERSAL_INVOICE,
   raisedCardRefundReversalCents,
+  reversalInvoiceLinksWhere,
 } from "@/lib/xero-card-refund-reversal-outbox";
+import { asRecord, readString } from "@/lib/xero-json";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import { countsTowardRefundNoteCoverage, refundNoteIdSets } from "@/lib/xero-refund-note-status";
@@ -332,10 +334,7 @@ function activeCardRefundReversalLinksWhere(
   { retired = false }: { retired?: boolean } = {},
 ): Prisma.XeroObjectLinkWhereInput {
   return {
-    localModel: "Payment",
-    localId,
-    xeroObjectType: "INVOICE",
-    role: CARD_REFUND_REVERSAL_INVOICE_ROLE,
+    ...reversalInvoiceLinksWhere(localId),
     ...(retired ? {} : { active: true }),
   };
 }
@@ -360,9 +359,11 @@ export async function readCardRefundReversalCentsByPayment(
   paymentIds: readonly string[],
   db: Pick<Prisma.TransactionClient, "xeroObjectLink"> = prisma,
   /**
-   * #4370: "raised" sums every reversal that reached Xero at the cents it was
-   * raised for, voided or deleted since included - the failed refunds a
-   * reversal answered. The default is the live figure above.
+   * #4370: "raised" sums the reversals that reached Xero at the cents they
+   * were raised for, voided or deleted since included - the failed refunds a
+   * reversal answered. A close whose reversal was voided and made again
+   * answered one failure, so it counts once, at its largest (ALP-1160); a link
+   * that names no close counts alone. The default is the live figure above.
    */
   which: "live" | "raised" = "live",
 ): Promise<Map<string, number>> {
@@ -372,8 +373,16 @@ export async function readCardRefundReversalCentsByPayment(
     where: activeCardRefundReversalLinksWhere({ in: [...paymentIds] }, { retired: which === "raised" }),
     select: { localId: true, role: true, metadata: true },
   });
+  const raisedByClose = new Map<string, number>();
   for (const link of links) {
-    const cents = reversalLinkCents(link, which === "raised" ? raisedCardRefundReversalCents : liveCardRefundReversalCents);
+    let cents = reversalLinkCents(link, which === "raised" ? raisedCardRefundReversalCents : liveCardRefundReversalCents);
+    const closeTaskId = which === "raised" ? readString(asRecord(link.metadata)?.closeTaskId) : null;
+    if (closeTaskId) {
+      const close = `${link.localId}:${closeTaskId}`;
+      const counted = raisedByClose.get(close) ?? 0;
+      raisedByClose.set(close, Math.max(counted, cents));
+      cents -= counted;
+    }
     if (cents > 0) centsByPayment.set(link.localId, (centsByPayment.get(link.localId) ?? 0) + cents);
   }
   return centsByPayment;

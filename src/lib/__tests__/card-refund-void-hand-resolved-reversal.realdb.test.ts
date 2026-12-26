@@ -533,11 +533,11 @@ let f: CardRefundVoidRaceFixture;
       const { readResolveReversalPrompts } = await import("@/lib/xero-resolve-reversal-invoice");
       const prompt = async (rowId: string) => (await readResolveReversalPrompts([await rowOf(rowId)]))(rowId);
       const rowId = await failedThirtyBesideVoidedFifty();
-      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false });
+      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false });
       await resolve(rowId, { noReversalInvoiceMade: true });
-      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: true });
+      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: true });
       await linkedByTheWorker(rowId);
-      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: null, reversalSaidNoneMade: false });
+      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false });
     });
 
     it("MUTATION: a statement left on a row nobody has resolved says nothing: the reversal is still pending", async () => {
@@ -967,7 +967,7 @@ let f: CardRefundVoidRaceFixture;
         for (let looks = 0; looks < 4; looks += 1) look.mockRejectedValueOnce(new Error("Can't reach database server"));
 
         expect((await run.comesBack()).error?.message).toContain(NAMED);
-        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/another that is live in Xero, void this one; if that one was voided, ask the treasurer/)]);
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/another that is live in Xero, void this one; if that one was voided, record this one's number with "Record its replacement"/)]);
         expect(await linkedInvoices()).toEqual([]);
       });
 
@@ -1011,11 +1011,18 @@ let f: CardRefundVoidRaceFixture;
         const run = await stalledRun(rowId);
         await run.markFailed();
         expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200 });
-        await f.prisma.xeroObjectLink.updateMany({ where: { localId: f.paymentId, xeroObjectId: `${P}-rev` }, data: { active: false } });
+        f.invoiceMadeInXero({ id: `${P}-rev`, cents: 3_000, status: "VOIDED" });
+        const { reconcileXeroInvoice } = await import("@/lib/xero-inbound/invoice");
+        const { CLUB_FORMAT_TEST } = await import("./support/club-format-fixture");
+        await f.withFakeXero(() => reconcileXeroInvoice(`${P}-rev`, CLUB_FORMAT_TEST, { yearEndMonth: 3 }));
 
         expect((await run.comesBack()).error?.name).toBe("ReversalInvoiceNotRecordedError");
         expect(await linkedInvoices()).toEqual([{ xeroObjectId: `${P}-rev`, active: false }]);
-        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/was voided in Xero, so this one may be the only one left.*Ask the treasurer/)]);
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/was voided in Xero, so this one may be the only one left.*press "Record its replacement"/)]);
+
+        // As the alert says (ALP-1160): the late one is recorded in the voided one's place.
+        expect(await resolve(rowId, { reversalInvoiceNumber: f.invoiceMadeInXero({ id: LATE_ID, number: LATE_NUMBER, cents: 3_000 }) })).toMatchObject({ status: 200 });
+        expect(await linkedInvoices()).toEqual(expect.arrayContaining([{ xeroObjectId: `${P}-rev`, active: false }, { xeroObjectId: LATE_ID, active: true }]));
       });
 
       it("MUTATION: the record fails after the officer gave this very invoice's number: it is on record, no receipt is taken and nobody is alarmed", async () => {
@@ -1050,7 +1057,7 @@ let f: CardRefundVoidRaceFixture;
         expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: ends.invoiceId });
         expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: live }]);
         expect(receipts).toHaveBeenCalledTimes(live ? 1 : 0);
-        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual(live ? [] : [expect.stringContaining("void that one too")]);
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual(live ? [] : [expect.stringContaining('press "Record its replacement"')]);
       });
 
       it("MUTATION: the officer's number and the late invoice at the same moment: the second to reach the payment sees the first", async () => {
@@ -1275,9 +1282,11 @@ let f: CardRefundVoidRaceFixture;
           expect(receipts).not.toHaveBeenCalled();
           expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: null });
           expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_000 })]);
-          // An officer may have made another in its place, whose number is refused from here on.
-          expect(alerts).toHaveBeenLastCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(new RegExp(`${NAMED}.*void that one too`)) }));
-          expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 409 });
+          // An officer may have made another in its place, whose number is taken (ALP-1160).
+          expect(alerts).toHaveBeenLastCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(new RegExp(`${NAMED}.*press "Record its replacement"`)) }));
+          expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200 });
+          expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: null, manuallyResolvedAt: null });
+          expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
         });
 
         it("MUTATION: voided while Xero could not be read before the receipt: Retry reads it again, takes no receipt and counts it as nothing", async () => {

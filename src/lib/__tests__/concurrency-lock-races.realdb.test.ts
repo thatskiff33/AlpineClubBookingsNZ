@@ -789,6 +789,13 @@ import "./card-refund-void-queued-note.realdb.test";
 // once record one answer. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns
 // and cleans its own `race-1102-` fixtures.
 import "./card-refund-void-hand-resolved-reversal.realdb.test";
+// ALP-1160 reuses it to prove a reversal invoice voided in Xero and made again
+// there is recorded by its new number: Xero and the app agree in dollars in
+// every order of void, replacement and later refund, two officers at once
+// record one, and no retry or leftover run pays anything onto it. Skipped
+// unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-1160-`
+// fixtures.
+import "./card-refund-void-replaced-reversal.realdb.test";
 // #4259 reuses it to prove the PARTIAL modification credit-note repair claims
 // its row the same way and closes it: a resolve or a mark committed while it
 // waits wins, two retries make one allocation and close the row once SUCCEEDED,

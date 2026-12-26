@@ -72,7 +72,7 @@ import {
 } from "@/lib/xero-resolved-in-xero-fences";
 import { createXeroSupplementaryInvoice } from "@/lib/xero-supplementary-invoices";
 import { createXeroKeptLateCaptureInvoice } from "@/lib/xero-kept-late-capture-invoice";
-import { createXeroCardRefundReversalInvoice } from "@/lib/xero-card-refund-reversal-invoice";
+import { createXeroCardRefundReversalInvoice, REVERSAL_RUN_STOOD_DOWN } from "@/lib/xero-card-refund-reversal-invoice";
 import { failedReversalResponse, XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE } from "@/lib/xero-card-refund-reversal-outbox";
 import { isStripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
 import { runStripeXeroPostingOperation } from "@/lib/xero-stripe-provider-postings";
@@ -2288,8 +2288,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
           syncOperation: claimed,
           createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
         });
-      } else if (payload?.queueType === XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE) { // #4369: a failed card refund's money back in the Stripe account.
-        await createXeroCardRefundReversalInvoice({ syncOperation: claimed, createdByMemberId: queuedOperation.createdByMemberId ?? undefined });
+      } else if (payload?.queueType === XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE) { // #4369: a failed card refund's money back in the Stripe account. ALP-1160: skipped where the row was an officer's or another run's by then.
+        if ((await createXeroCardRefundReversalInvoice({ syncOperation: claimed, createdByMemberId: queuedOperation.createdByMemberId ?? undefined })) === REVERSAL_RUN_STOOD_DOWN) { result.skipped += 1; continue; }
       } else if (isStripeXeroPostingPayload(payload) && queuedOperation.localId) { // #4997: a Stripe fee, payout or return, read from its posting record.
         await runStripeXeroPostingOperation(claimed, payload, queuedOperation.localId);
       } else if (payload?.queueType === XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE) {

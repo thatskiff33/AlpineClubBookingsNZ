@@ -13,12 +13,16 @@ export const HAND_MADE_INVOICE_NUMBER_MAX = 255;
 export const RESOLVE_REVERSAL_MADE_LABEL = "I made the invoice in Xero";
 export const RESOLVE_REVERSAL_NONE_LABEL = "No invoice was made";
 
+/** What the officer's invoice must be. The app never records its Stripe receipt. */
+export const reversalNumberHelp = (amount: string) =>
+  `It must be for exactly ${amount} and approved, and paid into the club's Stripe account in Xero. The app checks its ${HAND_MADE_DOCUMENT_CHECKS}.`;
+
 /** The dialog's two answers. `amount` is formatted. */
 export function resolveReversalAnswerCopy(amount: string): Record<"made" | "none", { label: string; help: string }> {
   return {
     made: {
       label: RESOLVE_REVERSAL_MADE_LABEL,
-      help: `It must be for exactly ${amount} and approved, and paid into the club's Stripe account in Xero. The app checks its ${HAND_MADE_DOCUMENT_CHECKS}.`,
+      help: reversalNumberHelp(amount),
     },
     none: {
       label: RESOLVE_REVERSAL_NONE_LABEL,
@@ -38,6 +42,17 @@ export const RESOLVE_REVERSAL_NOT_STATED_NOTICE = "Resolved by hand, but nobody 
 export const RESOLVE_REVERSAL_SAID_NONE_NOTICE = "An officer said no invoice was made in Xero.";
 /** The button under either row. */
 export const resolvedReversalActionLabel = (saidNoneMade: boolean) => (saidNoneMade ? "Record its invoice" : "Say if it was made");
+
+/** ALP-1160: the button on a row whose every reversal invoice was voided or deleted in Xero. */
+export const REPLACE_REVERSAL_LABEL = "Record its replacement";
+/** Beside that button. */
+export const REPLACE_REVERSAL_NOTICE = "Its invoice was voided or deleted in Xero, so the failed refund's credit note counts again. If another invoice was made in its place, record it here.";
+/** Where refund notes read as too much: a reversal made again and not recorded is why, and voiding a note for it leaves Xero short. */
+export const REPLACE_REVERSAL_BEFORE_VOIDING_NOTES = `If a failed card refund's reversal invoice was voided in Xero and made again, void no note: press "${REPLACE_REVERSAL_LABEL}" on its Xero operation and give the new invoice's number.`;
+/** The dialog that button opens. `amount` is formatted. */
+export function replaceReversalQuestionContext(amount: string): string {
+  return `The invoice that put ${amount} back for a failed card refund was voided or deleted in Xero. Give the number of the invoice made in its place, so the app counts that one.`;
+}
 
 export const RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE = `This job puts a failed card refund's money back with an invoice in Xero. Type that invoice's number (for example ${EXAMPLE_INVOICE_NUMBER}) if one was made, or say that none was made.`;
 export const RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE = "Give the invoice's number, or say that none was made, not both.";
@@ -59,16 +74,19 @@ export function namedReversalInvoiceUnreadMessage(why: string | null): string {
 }
 
 /**
- * What a second officer is told once the close's reversal invoice is on record.
- * One voided since keeps its place: another number cannot replace it.
+ * What an officer is told while the close's reversal invoice is on record and
+ * not known to be voided: only what the app has heard from Xero counts.
  */
 export function reversalInvoiceOnRecordMessage(recordedNumber: string | null): string {
-  return `This failed refund's reversal invoice is already on record${recordedNumber ? ` as ${recordedNumber}` : ""}, and another number cannot replace it, even if it was voided. Voiding it in Xero makes the failed refund's credit note count again. If it is not the right invoice, ask the treasurer.`;
+  return `This failed refund's reversal invoice is already on record${recordedNumber ? ` as ${recordedNumber}` : ""}, and another number can replace it only once the app has heard that it was voided in Xero. If you have voided it, reload this page: "${REPLACE_REVERSAL_LABEL}" appears here once that arrives, and a missed notice can be replayed under Inbound Events. If it is not the right invoice, ask the treasurer.`;
 }
+
+/** "None was made" of a close whose invoice was made, then voided. */
+export const REPLACE_REVERSAL_NONE_REFUSED_MESSAGE = "A reversal invoice was made for this failed refund and then voided in Xero, so it cannot be recorded that none was made. The refund's credit note already counts again. If another invoice was made in its place, give its number. If not, there is nothing to record.";
 
 /** An invoice that is already the reversal of another failed refund, on any payment. */
 export function reversalInvoiceForAnotherRefundMessage(invoiceNumber: string): string {
-  return `Invoice ${invoiceNumber} is already on record for another failed refund. One invoice reverses one refund, so make another in Xero for this one and give its number, or say that none was made.`;
+  return `Invoice ${invoiceNumber} is already on record for another failed refund. One invoice reverses one refund, so this one needs its own: make another in Xero and give its number. If none was made for this refund, do not give this one.`;
 }
 
 export function reversalInvoiceUsedElsewhereMessage(invoiceNumber: string): string {
