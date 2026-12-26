@@ -3248,7 +3248,8 @@ on `manuallyResolvedAt`.
 
   A finished or part-finished row keeps the voided invoice as its own, so the
   list names the live one beside it, "Replaced by INV-2"
-  (`reversalReplacedByInvoiceNumber`, read from the links).
+  (`reversalReplacedByInvoiceNumber`, read from the links). A row that finished
+  naming none, its invoice voided before the receipt, shows it too.
 
   A FAILED or PARTIAL row is marked resolved, so no Retry puts a second Stripe
   receipt on the officer's invoice; a SUCCEEDED one keeps its status, its own

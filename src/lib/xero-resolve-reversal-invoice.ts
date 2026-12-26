@@ -132,7 +132,10 @@ export interface ResolveReversalPrompt {
   /** Set once every reversal invoice on record was voided or deleted in Xero. */
   replaceReversalInvoiceAmountCents: number | null;
   reversalSaidNoneMade: boolean;
-  /** The live reversal invoice's number, where the row's own invoice is a voided or deleted one it stands in place of. */
+  /**
+   * The live reversal invoice's number, where the row's own invoice is a voided or deleted one it stands in place of,
+   * or the row finished naming none, as its invoice was voided before the receipt.
+   */
   reversalReplacedByInvoiceNumber: string | null;
 }
 
@@ -153,7 +156,7 @@ export async function readResolveReversalPrompts(
       const onRecord = standings.get(reversal.closeTaskId);
       const ask = reversalAsk(row, onRecord);
       if (ask === "replacement") return [row.id, { ...NO_REVERSAL_PROMPT, replaceReversalInvoiceAmountCents: reversal.amountCents }];
-      const replaced = onRecord?.live && row.xeroObjectId !== null && onRecord.inPlaceOf.includes(row.xeroObjectId);
+      const replaced = onRecord?.live && (row.xeroObjectId === null ? row.status === "SUCCEEDED" && onRecord.inPlaceOf.length > 0 : onRecord.inPlaceOf.includes(row.xeroObjectId));
       if (ask === null) return [row.id, replaced ? { ...NO_REVERSAL_PROMPT, reversalReplacedByInvoiceNumber: onRecord.invoiceNumber } : NO_REVERSAL_PROMPT];
       return [row.id, { ...NO_REVERSAL_PROMPT, resolveReversalInvoiceAmountCents: reversal.amountCents, reversalSaidNoneMade: saysNoReversalInvoiceWasMade(row) }];
     }),

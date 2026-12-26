@@ -424,7 +424,7 @@ describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
     expect(links()).toHaveLength(2);
     expect(await number()).toMatchObject({ metadata: { reversalInvoiceId: "inv-hand", replacesVoidedInvoice: true } });
     expect(links()).toHaveLength(3);
-    expect(await prompt()).toEqual(NOTHING);
+    expect(await prompt()).toMatchObject({ replaceReversalInvoiceAmountCents: null });
     expect(await number()).toEqual(onRecord);
   });
 
@@ -455,6 +455,21 @@ describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
     expect(world.claimedWhere.mock.calls).toEqual([[{ id: "op-1", status, updatedAt: AT, manuallyResolvedAt }]]);
   });
 
+  it("MUTATION: a finished row that names no invoice, its own voided before the receipt, names the live one that replaced it", async () => {
+    const live = { ...reversalLink("inv-2", "close-1"), xeroObjectNumber: "INV-2" };
+    Object.assign(row(), { status: "SUCCEEDED", xeroObjectId: null });
+    world.links = [voided("inv-app"), live];
+    expect(await prompt()).toEqual({ ...NOTHING, reversalReplacedByInvoiceNumber: "INV-2" });
+    // Nothing was replaced, and a job still open says what to do instead.
+    world.links = [live];
+    expect(await prompt()).toEqual(NOTHING);
+    for (const status of ["PARTIAL", "FAILED"]) {
+      row().status = status;
+      world.links = [voided("inv-app"), live];
+      expect(await prompt()).toEqual(NOTHING);
+    }
+  });
+
   it.each(["PARTIAL", "SUCCEEDED"])("MUTATION: a %s row names the live invoice only where its own was voided and replaced", async (status) => {
     const live = (xeroObjectId: string, closeTaskId = "close-1") => ({ ...reversalLink(xeroObjectId, closeTaskId), xeroObjectNumber: `INV-of-${xeroObjectId}` });
     Object.assign(row(), { status, xeroObjectId: "inv-app" });
@@ -465,10 +480,6 @@ describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
     expect(await prompt()).toEqual(REPLACE);
     // The row's own is the live one, whether or not another was voided before it.
     world.links = [voided("inv-old"), live("inv-app")];
-    expect(await prompt()).toEqual(NOTHING);
-    // A row that names no invoice has none to be replaced.
-    row().xeroObjectId = null;
-    world.links = [voided("inv-app"), live("inv-2")];
     expect(await prompt()).toEqual(NOTHING);
   });
 

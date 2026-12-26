@@ -11195,7 +11195,8 @@ write takes it, and reads the links under it (`keepIfReplacedByHand`). The
 officer's answer writes that row too: it has committed and is seen, so the row
 keeps the replacement, or it finds the row changed and is refused, and they
 answer again. It reads the links without locking them, so it adds no key and no
-order: `Payment`, operation row, links. A plain resolve is still overwritten by
+order: `Payment`, operation row, links. The statement is in the row-lock
+inventory. A plain resolve is still overwritten by
 that success, with a warning.
 
 A late read of the first invoice can turn its link's `active` on again, but not
