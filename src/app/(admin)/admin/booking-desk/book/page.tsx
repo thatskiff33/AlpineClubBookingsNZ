@@ -707,7 +707,7 @@ export default function AdminBookPage() {
     actionFailure.clear();
 
     const ownsQuote = watchQuote();
-    const reply = await send(press, buildCreatePayload(press), shownAtPress, given, ownsQuote);
+    const reply = await send(press, buildCreatePayload(press), shownAtPress, given);
 
     // However late: opening the booking is how the officer learns it was made.
     if (reply.kind === "saved") {

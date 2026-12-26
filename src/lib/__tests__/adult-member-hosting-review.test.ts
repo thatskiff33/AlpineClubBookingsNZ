@@ -910,7 +910,7 @@ describe("source contract: no booking path may skip the hosting review (#2364)",
     // adds the reason (ALP-1146). `desk-two-questions.test.tsx` reads it off the
     // requests of both.
     const path = page.match(/ {2}async function sendPress\([\s\S]*?\n {2}\}\n/)?.[0];
-    expect(path).toContain("await send(press, buildCreatePayload(press), shownAtPress, given, ownsQuote)");
+    expect(path).toContain("await send(press, buildCreatePayload(press), shownAtPress, given)");
     expect(path).toContain("takeRefusal(reply, press, bookedFor, ownsQuote);");
     // No second path builds a create, and both buttons take this one.
     expect(page.match(/(?<!function )\bbuildCreatePayload\(/g) ?? []).toHaveLength(1);

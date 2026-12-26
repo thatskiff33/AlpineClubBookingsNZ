@@ -34,14 +34,14 @@ export function useDeskQuestions() {
   /**
    * Sends a press and answers for the officer what they have already answered.
    * Each resend goes under the same key, which no answer is part of
-   * (`INV-PAY-182`), and only while `ownsQuote`: the booking may have left the page.
+   * (`INV-PAY-182`). Once the booking has left the page `drop` has forgotten the
+   * answers, so nothing more is sent for it.
    */
   async function send(
     press: DeskPress,
     payload: Record<string, unknown>,
     shown: Omit<BookingAttemptInput, "key">,
     given: GivenAnswer | null,
-    ownsQuote: () => boolean,
   ): Promise<BookingReply> {
     if (given) answersRef.current[given.question.kind] = { facts: given.question.facts, answer: given.answer };
     else setQuestion(null);
@@ -49,7 +49,7 @@ export function useDeskQuestions() {
     let answers = { ...given?.answer };
     for (;;) {
       const reply = await pressCreate({ ...payload, ...answers }, shown, press.action === "draft");
-      if (reply.kind === "saved" || !ownsQuote()) return reply;
+      if (reply.kind === "saved") return reply;
       const asked = readQuestion(reply, press);
       const known = asked ? answersRef.current[asked.kind] : undefined;
       if (!asked || !known || asked.facts === null || asked.facts !== known.facts) return reply;

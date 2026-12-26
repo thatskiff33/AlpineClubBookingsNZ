@@ -463,6 +463,20 @@ describe("Save as Draft", () => {
     expect(presses.every((press) => press.draft)).toBe(true)
   })
 
+  it("is told of an over-capacity refusal, never offered a confirmation a draft cannot carry", async () => {
+    await start()
+    first = [
+      () =>
+        Response.json(
+          { error: "The target nights are over lodge capacity.", code: "OVER_CAPACITY_CONFIRM_REQUIRED", nightDetails: [] },
+          { status: 409 },
+        ),
+    ]
+    await click("Save as Draft")
+    await waitFor(() => expect(banner()).toHaveTextContent("The target nights are over lodge capacity."))
+    expect(screen.queryByText(CAPACITY)).not.toBeInTheDocument()
+  })
+
   it("carries a draft's reason on to a Confirm", async () => {
     await start()
     await click("Save as Draft")
