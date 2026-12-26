@@ -74,7 +74,7 @@ import {
   readCashSettlementNotice,
   type CashSettlementMarker,
 } from "@/lib/xero-inbound/settle-from-cash-notice";
-import { bankTransferPaymentsOfInvoiceWhere } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
+import { bankTransferPaymentsOfInvoiceWhere, inInvoiceSettleOrder } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { groupSettlementMismatchMessage } from "@/lib/xero-inbound/group-settlement-mismatch-message";
@@ -302,7 +302,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   const invoiceFacts = paidInvoiceFacts(invoice);
   const receiptDate = paidInvoiceReceiptDate(invoice);
 
-  const payments = await prisma.payment.findMany({
+  const matchedRows = await prisma.payment.findMany({
     where: paymentFilter,
     include: {
       booking: {
@@ -320,6 +320,9 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       },
     },
   });
+
+  // ALP-1153: the payment holding this invoice settles first, whichever row the database returned first.
+  const payments = inInvoiceSettleOrder(matchedRows, invoiceId);
 
   result.matchedInternetBankingPayments = payments.length;
 

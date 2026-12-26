@@ -7,7 +7,7 @@
  * - The settle (`syncInternetBankingPaymentsForPaidInvoice`): an Internet
  *   Banking payment whose own `xeroInvoiceId` is the invoice, or which an
  *   active `Payment` `PRIMARY_INVOICE` link names; it decides only when exactly
- *   one matches.
+ *   one matches. Several are settled in one order (`inInvoiceSettleOrder`).
  * - The note sync's allocation write and removal, and the outbound completion
  *   of an edit's note allocation, lock and decide that same one payment, a
  *   payment named only by its link included.
@@ -21,6 +21,7 @@
  */
 import { PaymentSource, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { asRecord, readString } from "@/lib/xero-json";
 import { NOT_CARD_REFUND_REVERSAL_INVOICE_LINK } from "@/lib/xero-card-refund-reversal-outbox";
 import { NOTE_ALLOCATION_ROLE, ROLELESS_ALLOCATION_ROLE } from "@/lib/xero-clearing-allocations";
@@ -47,6 +48,19 @@ export function bankTransferPaymentsOfInvoiceWhere(invoiceId: string, linkedPaym
     source: PaymentSource.INTERNET_BANKING,
     OR: [{ xeroInvoiceId: invoiceId }, ...(linkedPaymentIds.length > 0 ? [{ id: { in: [...linkedPaymentIds] } }] : [])],
   };
+}
+
+/**
+ * The order the settle takes an invoice's payments in (ALP-1153): the one
+ * holding the invoice (its own `xeroInvoiceId`) first, then by id. The settle
+ * stamps the invoice on each payment and the column is unique, so a payment
+ * taken before the holder is refused, the event fails there, and the holder is
+ * never reached. A linked payment can hold another invoice, so holding any id
+ * is not enough. When none holds it, the lowest id settles and holds it from then on.
+ */
+export function inInvoiceSettleOrder<T extends { id: string; xeroInvoiceId: string | null }>(payments: readonly T[], invoiceId: string): T[] {
+  const rank = (payment: T) => (payment.xeroInvoiceId === invoiceId ? 0 : 1);
+  return [...payments].sort((a, b) => rank(a) - rank(b) || compareOrdinal(a.id, b.id));
 }
 
 /** Each invoice's linked payment ids (`PRIMARY_INVOICE_LINK_WHERE`). */
