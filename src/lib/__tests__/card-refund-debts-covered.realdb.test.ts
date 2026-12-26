@@ -533,7 +533,7 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
         await untilBlockedBy(db, [await backendPid(tx as never)]);
         return real(tx, rows);
       }).mockImplementationOnce(async (tx, rows) => {
-        expect(await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: first.id }, select: { status: true } })).toEqual({ status: "PROCESSING" });
+        expect(await (tx as typeof db).paymentRecoveryOperation.findUniqueOrThrow({ where: { id: first.id }, select: { status: true } })).toEqual({ status: "PROCESSING" });
         done();
         return real(tx, rows);
       });

@@ -296,7 +296,7 @@ let refundCreatedSeconds = 0;
         preflightCardRefundResend({
           operation: claimed,
           plan: PLAN,
-          transactions: [{ id: TRANSACTION_ID, stripePaymentIntentId: INTENT }],
+          transactions: [{ id: TRANSACTION_ID, stripePaymentIntentId: INTENT, source: "STRIPE", status: "SUCCEEDED" }],
           stripeKeyPrefix: "refund_race_5535",
         }),
       ).rejects.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
