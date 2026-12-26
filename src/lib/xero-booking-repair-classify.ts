@@ -1524,7 +1524,7 @@ export function classifyBookingContext(
       code: "MANUAL_REVIEW_REQUIRED",
       severity: "info",
       summary:
-        "Cash arrived for this booking after its hold was released, so its invoice-clearing credit note was retired and none is owed - no action.",
+        "Cash was recorded on this cancelled booking's invoice, so its invoice-clearing credit note was retired and no such note is owed. This says nothing about money to pay back: if Money to settle has an open task for this booking, it still needs doing.",
       safeToAutoApply: false,
       details: { paymentId: payment.id, invoiceId: primaryInvoice.objectId },
       actionKeys: [],
