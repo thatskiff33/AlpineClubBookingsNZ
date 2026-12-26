@@ -207,6 +207,64 @@ function replayCombinedInvoiceManifest(
 }
 
 /**
+ * ALP-1144: names whom this run is about to bill on its own CREATE row, under the
+ * caller's `lock(1)`, if it is about to raise. Null when it names nobody: also when
+ * the confirmed joiners do not total the settlement, one just claimed among them,
+ * since the lines are built from whoever is confirmed by then.
+ */
+async function nameJoinersThisRunBills(
+  tx: Prisma.TransactionClient,
+  settlement:
+    | (Parameters<typeof isGroupSettlementBoundToInvoice>[0] & {
+        amountCents: number;
+        xeroInvoiceId: string | null;
+        groupBooking: { status: GroupBookingStatus; organiserBookingId: string };
+      })
+    | null,
+  row: Parameters<typeof nameJoinersAboutToBeBilled>[1] | null,
+): Promise<string[] | null> {
+  if (
+    !row ||
+    !settlement ||
+    settlement.groupBooking.status === GroupBookingStatus.CANCELLED ||
+    !isGroupSettlementBoundToInvoice(settlement) ||
+    settlement.xeroInvoiceId
+  ) {
+    return null;
+  }
+  const confirmed = await loadConfirmedChildren(tx, settlement.groupBooking.organiserBookingId);
+  if (groupSettlementTotalCents(confirmed) !== settlement.amountCents) return null;
+  const namedIds = confirmed.map((child) => child.id);
+  await nameJoinersAboutToBeBilled(tx, row, namedIds);
+  return namedIds;
+}
+
+/** Refuses, before Xero is called, lines that bill other joiners or another total than the settlement's. */
+async function assertLinesBillTheSettledJoiners(
+  settlement: { id: string; amountCents: number },
+  lines: Awaited<ReturnType<typeof buildGroupSettlementInvoiceLines>>,
+  namedIds: string[] | null,
+): Promise<void> {
+  if (lines.childCount === 0) {
+    throw new Error(`No settleable children found for group settlement: ${settlement.id}`);
+  }
+  if (lines.childrenCents !== settlement.amountCents) {
+    // The group moved since the settle: the next settle replaces the request.
+    const format = await clubFormatValues();
+    throw new Error(
+      `Group settlement ${settlement.id} is for ${formatCents(settlement.amountCents, format)}, but its committed children now total ${formatCents(lines.childrenCents, format)}; no invoice was raised. The organiser settles again for an invoice at the current total.`
+    );
+  }
+  if (namedIds && lines.operationRecord.childBookingIds.some((id) => !namedIds.includes(id))) {
+    // ALP-1144: the same, for a group whose joiners changed and total did not. One
+    // this run did not name can be given back at any moment, so is never billed.
+    throw new Error(
+      `Group settlement ${settlement.id} has joiners confirmed since its invoice was started; no invoice was raised. The organiser settles again for an invoice that covers them.`
+    );
+  }
+}
+
+/**
  * Raise (or re-link) the single combined Xero invoice for an Internet Banking
  * group settlement and email it to the organiser. Idempotent: an active
  * settlement that already carries a `xeroInvoiceId` re-links and returns it
@@ -258,24 +316,7 @@ export async function createXeroInvoiceForGroupSettlement(
       current ??
       0;
     const superseded = current !== null && attempt < current;
-    // ALP-1144: name whom this run is about to bill, if it is about to raise. Not
-    // when they do not total the settlement, a joiner just claimed among them: the
-    // lines below are built from whoever is confirmed by then.
-    let namedIds: string[] | null = null;
-    if (
-      row &&
-      settlement &&
-      settlement.groupBooking.status !== GroupBookingStatus.CANCELLED &&
-      isGroupSettlementBoundToInvoice(settlement) &&
-      !settlement.xeroInvoiceId &&
-      !superseded
-    ) {
-      const confirmed = await loadConfirmedChildren(tx, settlement.groupBooking.organiserBookingId);
-      if (groupSettlementTotalCents(confirmed) === settlement.amountCents) {
-        namedIds = confirmed.map((child) => child.id);
-        await nameJoinersAboutToBeBilled(tx, row, namedIds);
-      }
-    }
+    const namedIds = superseded ? null : await nameJoinersThisRunBills(tx, settlement, row);
     return {
       // #4919: set while this row's email is owed from an earlier run.
       deferredEmail: readDeferredGroupInvoiceEmail(row?.responsePayload),
@@ -371,24 +412,7 @@ export async function createXeroInvoiceForGroupSettlement(
   const organiserBookingId = settlement.groupBooking.organiserBookingId;
   const taxRendering = await resolveXeroTaxRendering({ kind: "booking", bookingId: organiserBookingId });
   const lines = await buildGroupSettlementInvoiceLines(organiserBookingId, taxRendering);
-  if (lines.childCount === 0) {
-    throw new Error(`No settleable children found for group settlement: ${settlementId}`);
-  }
-  if (lines.childrenCents !== settlement.amountCents) {
-    // The group moved since the settle: the next settle replaces the request.
-    const format = await clubFormatValues();
-    throw new Error(
-      `Group settlement ${settlementId} is for ${formatCents(settlement.amountCents, format)}, but its committed children now total ${formatCents(lines.childrenCents, format)}; no invoice was raised. The organiser settles again for an invoice at the current total.`
-    );
-  }
-  const { namedIds } = initialFence;
-  if (namedIds && lines.operationRecord.childBookingIds.some((id) => !namedIds.includes(id))) {
-    // ALP-1144: the same, for a group whose joiners changed and total did not. One
-    // this run did not name can be given back at any moment, so is never billed.
-    throw new Error(
-      `Group settlement ${settlementId} has joiners confirmed since its invoice was started; no invoice was raised. The organiser settles again for an invoice that covers them.`
-    );
-  }
+  await assertLinesBillTheSettledJoiners(settlement, lines, initialFence.namedIds);
   if (lines.lineCents !== lines.childrenCents) {
     // A joiner's stored night prices do not add up to their final price — a
     // stored-money defect the organiser cannot fix, and settling again would
