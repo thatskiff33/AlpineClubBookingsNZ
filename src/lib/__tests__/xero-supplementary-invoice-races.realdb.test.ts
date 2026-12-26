@@ -778,7 +778,13 @@ function latch() {
         expect(await readRow(row)).toMatchObject({ requestPayload: before.requestPayload, correlationKey: before.correlationKey });
         await sendWhatIsQueued(anchor);
         expect(invoicesCents()).toEqual([9_000]);
-        expect(await readRow(row)).toMatchObject({ status: "SUCCEEDED" });
+        // The second share changed the invoice's wording, and Xero is expected to refuse a changed body under a key it still
+        // knows (`docs/xero/ARCHITECTURE.md`). The row fails still saying its first send may be there, so an officer checks Xero.
+        // Replaying the body first sent is ALP-1179.
+        const after = await readRow(row);
+        const { holdsUnansweredSend, unansweredSend } = await import("@/lib/xero-supplementary-invoice-attempts");
+        expect(after).toMatchObject({ status: "FAILED", lastErrorCode: "400", xeroObjectId: null });
+        expect([holdsUnansweredSend(after.requestPayload), unansweredSend(after, [after])]).toEqual([true, "replayable"]);
         expect(await recordedForAnOfficer(bookingId)).toBe(1);
       });
 

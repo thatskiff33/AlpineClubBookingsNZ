@@ -1454,15 +1454,26 @@ inside. No new key and no new raw site.
   `xero-supplementary-invoice-send-gate.ts`): asked by the invoice sender just
   before every `createInvoices`, from the outbox worker or a retry, never with
   the booking's key. It re-reads its own claim, the change's links and its other
-  attempts, and writes the send on its row (`createSending`) or stops. Another
-  key's send Xero never answered stops it at any age, and one under its own key
-  once five minutes old, a minute before Xero forgets the key (ALP-1154). That
-  age is asked again before every try inside `callXeroApi`, from the time the
-  gate read, with no key and no transaction (`onlyWhileXeroKnowsKey`). The
+  attempts, and writes the send on its row (`createSending`) or stops. A send
+  Xero never answered under another key stops it at any age, whatever status its
+  row has since (queued again, claimed, or closed for a resolved sibling), and
+  so does the row's own earlier send under another key than the one about to go.
+  One under its own key stops it once five minutes have passed since Xero FIRST
+  heard that key, a minute before Xero forgets it (ALP-1154): the first use is
+  the earliest any row for the change records (`keyFirstUsedAt`), a try Xero
+  refused included, and it is never restarted. A key Xero only ever refused may
+  go again at any age. That age is asked again before every try inside
+  `callXeroApi`, from the key's first use and else from this call's first try
+  that reached Xero, with no key and no transaction (`onlyWhileXeroKnowsKey`).
+  Each try is ended on the wire after 30 seconds without an answer
+  (`withXeroRequestTimeLimit`, `XERO_CREATE_TIME_LIMIT_MS`), which counts as
+  unanswered, so none outlives the minute left. A connection that never opened
+  used no key and sent nothing. The
   organiser-extra waiver check (#4299 S1) is asked inside it. After every failed
   send, a second such transaction under the same keys (`storeStampAfterFailure`)
   writes `createSending` alone: what it said before, where Xero or our cooldown
-  refused the send, or else that Xero never answered (ALP-1154). It lands on this
+  refused the send or no connection opened, with the key's first use beside it,
+  or else that Xero never answered (ALP-1154). It lands on this
   claim's RUNNING or FAILED row only. A gate transaction that fails before its
   commit (most often waiting for a key) is a plain stop, nothing sent; a failed
   commit is not called unsent.
