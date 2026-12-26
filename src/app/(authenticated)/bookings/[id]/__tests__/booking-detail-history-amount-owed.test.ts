@@ -28,12 +28,13 @@ const mocks = vi.hoisted(() => ({
   // #4069 stage 2: the booking the snapshot reads, and the cash cover read in it.
   bookingRow: vi.fn(),
   cashCover: vi.fn(),
+  appealAudits: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", async () => ({
   prisma: (await import("@/lib/__tests__/support/narrative-snapshot-double")).servesItsOwnSnapshot({
     booking: { findUnique: mocks.bookingRow },
-    auditLog: { findMany: vi.fn().mockResolvedValue([]) },
+    auditLog: { findMany: mocks.appealAudits },
     bookingEvent: { findMany: mocks.bookingEvents },
     memberCredit: { aggregate: mocks.memberCreditAggregate },
     // #4097, #4125: a cancelled booking's shortfall tasks and card refund rows; #4145, #4516: a row's
@@ -142,6 +143,7 @@ beforeEach(() => {
   mocks.closeRecord.mockResolvedValue(null);
   mocks.record.mockResolvedValue([]);
   mocks.payments.mockResolvedValue([]);
+  mocks.appealAudits.mockResolvedValue([]);
   mocks.cashCover.mockImplementation(fixtureCashCover);
 });
 
@@ -216,6 +218,25 @@ describe("what has become of the latest appeal", () => {
   ])("%s: the officers' reading of the latest approved appeal", async (_state, row, expected) => {
     handBack("rr-2", row);
     expect((await historyFor(cancelled([appeal("rr-2"), appeal("rr-1")]))).latestAppealOutcome).toMatchObject(expected);
+  });
+
+  it("reads the card part from the booking's own payment, with its other appeals beside it", async () => {
+    const at = new Date("2026-06-20T00:00:05.000Z");
+    const queued = {
+      id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 0, nextRetryAt: at, idempotencyKey: "refund_request_refund_rr-2",
+      amountCents: 8000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8000 }], paymentTransactionId: null, createdAt: at, succeededAt: null,
+    };
+    mocks.payments.mockImplementation(async (args: { where?: { id?: { in?: string[] } } }) =>
+      args.where?.id?.in?.includes("pay-1")
+        ? [{ id: "pay-1", status: "SUCCEEDED", amountCents: 20000, refundedAmountCents: 0, refunds: [], dashboardRefundAnswers: [], recoveryOperations: [queued] }]
+        : []);
+    const booking = cancelled([appeal("rr-2"), appeal("rr-1")]) as { payment: object };
+    booking.payment = { ...booking.payment, id: "pay-1" };
+
+    expect((await historyFor(booking as never)).latestAppealOutcome).toMatchObject({ refundedAmountCents: 0, cardPendingAmountCents: 8000 });
+    expect(mocks.appealAudits).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ action: "refund-request.approve", entityId: { in: ["rr-2", "rr-1"] } }) }),
+    );
   });
 
   it("is never an older appeal's, and is null with no appeal", async () => {
