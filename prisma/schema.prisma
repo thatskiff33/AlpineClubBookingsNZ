@@ -2174,9 +2174,11 @@ model Booking {
   // group (joined, booking approved, bed claimed or given back), or, confirmed free
   // of charge, first had something to pay. The trigger
   // "Booking_stamp_group_place_since" (20270115050000_group_place_since) is its one
-  // writer: it ignores a value the application supplies. NULL on every other booking, and on a joiner not
-  // saved since the column was added: `src/lib/group-settlement-clean-up.ts` is the
-  // one reader, and falls back to `updatedAt`.
+  // writer, and ignores a value the application supplies. Kept, and meaning
+  // something, ONLY while organiserSettled is true: a joiner switched to paying for
+  // themselves keeps their last value. NULL on a joiner not saved since the column
+  // was added. `src/lib/group-settlement-clean-up.ts` is the one reader, and falls
+  // back to `updatedAt`.
   groupPlaceSince           DateTime?
   draftExpiresAt            DateTime?
   notes                     String?            @db.VarChar(500)

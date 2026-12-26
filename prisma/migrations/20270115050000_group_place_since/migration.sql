@@ -21,7 +21,9 @@ BEGIN;
 --
 --    It copies the row's own "updatedAt", never a session clock: that is the time
 --    the clean-up compares with, written by the application (Prisma) on every save.
---    A value a statement supplies for the column itself is ignored.
+--    On an "organiserSettled" row a value a statement supplies for the column itself
+--    is ignored. A joiner switched to paying for themselves keeps their last value,
+--    which nothing reads.
 --
 --    A row from before this release has no value. Its first save that does not move
 --    the joiner takes the "updatedAt" the row had until then, so a deploy does not

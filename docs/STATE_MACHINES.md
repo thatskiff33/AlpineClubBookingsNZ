@@ -499,7 +499,8 @@ children (`PAYMENT_PENDING -> CANCELLED`, #1094) if the settlement is still
 FAILED after a second full window. A settlement retry always wins, and a joiner
 whose own booking has not sat a full window is left for a later run (ALP-1144).
 Saving a joiner's booking without moving them on, such as a new arrival time,
-restarts neither wait (ALP-1164). A
+restarts neither wait, unless it first gives one confirmed free of charge something
+to pay (ALP-1164). A
 press given back the outstanding card payment puts the first of those off by at
 most two hours. A `REFUNDED`
 settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children
