@@ -18,6 +18,8 @@ import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-sett
 import { memberDeclinedWords, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import type { SettlementDirectionValue } from "@/lib/stored-night-price-repair";
 
+const DISMISS_ACTION = "booking-payment.manual-refund-task.dismiss";
+
 /**
  * What CLOSING a manual refund task records, and the one place that entry is
  * composed.
@@ -85,7 +87,7 @@ export async function recordManualRefundTaskClosureAudit({
       action:
         resolution === "completed"
           ? "booking-payment.manual-refund-task.complete"
-          : "booking-payment.manual-refund-task.dismiss",
+          : DISMISS_ACTION,
       memberId: actingMemberId,
       actorMemberId: actingMemberId,
       subjectMemberId: bookingOwner(task.booking).memberId,
@@ -180,3 +182,24 @@ export async function recordManualRefundTaskClosureAudit({
 /** ALP-1136: a reopen's entry records the cents it put back on a receipt set to 0 because its money never arrived. */
 export const receiptPutBackMetadata = (task: { neverArrivedReceiptCents: number | null }): Record<string, number> =>
   task.neverArrivedReceiptCents == null ? {} : { receiptPutBackCents: task.neverArrivedReceiptCents };
+
+/**
+ * ALP-1136: the reason the NEWEST dismissal entry of each task gave, for the tasks that have such an entry; null when
+ * it named none. The entry commits with its dismissal, so under the caller's locks it is what the last server to
+ * dismiss the task recorded, whatever columns that server knew.
+ */
+export async function newestDismissReasons(tx: Prisma.TransactionClient, taskIds: readonly string[]): Promise<Map<string, string | null>> {
+  if (taskIds.length === 0) return new Map();
+  const entries = await tx.auditLog.findMany({
+    where: { entityType: "ManualRefundTask", entityId: { in: [...taskIds] }, action: DISMISS_ACTION },
+    orderBy: { createdAt: "asc" },
+    select: { entityId: true, metadata: true },
+  });
+  const reasons = new Map<string, string | null>();
+  // Oldest first, so each task keeps its newest.
+  for (const { entityId, metadata } of entries) {
+    const reason = (metadata as { dismissReason?: unknown } | null)?.dismissReason;
+    if (entityId !== null) reasons.set(entityId, typeof reason === "string" ? reason : null);
+  }
+  return reasons;
+}

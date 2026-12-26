@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
 import type { LateCashTaskRow } from "@/lib/xero-inbound/late-cash-closed-tasks";
-import { countedByOlderServerCents } from "@/lib/xero-inbound/late-cash-older-server";
+import { asLastDismissed, countedByOlderServerCents } from "@/lib/xero-inbound/late-cash-older-server";
 
 const at = (hour: number) => new Date(Date.UTC(2026, 5, 30, hour));
 const LATER_KEY = "later-cash-hand-back:payment-1:";
@@ -79,5 +79,30 @@ describe("the cents an older server counted as dealt with that nobody dealt with
     const tasks = [MISTAKE, byOlderServer("real", 1_000, 8)];
     const receipts = [MISTAKE_RECEIPT, receipt("r-real", 19_000, 8)];
     expect(countedByOlderServerCents([...tasks].reverse(), [...receipts].reverse())).toBe(countedByOlderServerCents(tasks, receipts));
+  });
+});
+
+describe("a never-arrived task an older server put back and closed again as raised in error", () => {
+  const reasons = (reason: string | null) => new Map([["mistake", reason]]);
+
+  it("MUTATION: reads as raised in error, as its last close left it, and is named so its receipt reads as put back", () => {
+    const { tasks, raisedInErrorIds } = asLastDismissed([MISTAKE, byOlderServer("real", 1_000, 8)], reasons("raised-in-error"));
+    expect(tasks).toEqual([{ ...MISTAKE, neverArrivedReceiptCents: null }, byOlderServer("real", 1_000, 8)]);
+    expect([...raisedInErrorIds]).toEqual(["mistake"]);
+  });
+
+  it.each<[string, Map<string, string | null>]>([
+    ["its newest entry says never arrived", reasons("never-arrived")],
+    ["its newest entry names no reason", reasons(null)],
+    ["it has no entry", new Map()],
+    ["only another task's entry says raised in error", new Map([["real", "raised-in-error"]])],
+  ])("MUTATION: stays never arrived when %s", (_name, newest) => {
+    expect(asLastDismissed([MISTAKE], newest)).toEqual({ tasks: [MISTAKE], raisedInErrorIds: new Set() });
+  });
+
+  it("MUTATION: only a task that reads as closed never arrived is re-read: one put back and still open keeps its cents", () => {
+    const open = neverArrived("mistake", 18_000, 5, { status: "OPEN", dismissalOutcome: null });
+    const keeps = neverArrived("mistake", 18_000, 5, { dismissalOutcome: "CLUB_KEEPS" });
+    expect(asLastDismissed([open, keeps], reasons("raised-in-error"))).toEqual({ tasks: [open, keeps], raisedInErrorIds: new Set() });
   });
 });

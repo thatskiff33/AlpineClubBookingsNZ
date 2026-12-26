@@ -19,7 +19,7 @@ import { giveBackCancelledShareCredit, writeEditReviewAccountCredit, type EditRe
 import { cancelledBookingRefundInvoiceId, queueCancelledBookingHandBackNoteInTransaction, queueRefundRequestCreditNoteInTransaction, refundMethodForEditReviewRoute } from "@/lib/edit-financial-review-xero-leg";
 import { releaseOrganiserExtraRefundNotes } from "@/lib/organiser-extra-netting";
 import { applyGroupSettlementMirrorRefund, isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back"; // #3949
-import { findNeverArrivedReceipt, receiptsOfOtherUnpaidTasks, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
+import { findNeverArrivedReceipt, receiptsOfOtherUnpaidTasks, refuseIfOlderServerPaidSameMoney, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
 import { MANUAL_PAYMENT_NOTE_MAX, normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
 import { lockBookingOwnerCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -196,6 +196,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     }
     const groupRefusal = groupOrganiserHandBackRefusal(task, resolution, confirmedAmountCents, format); if (groupRefusal) throw new ManualBookingPaymentError(groupRefusal, 409); if (journalDismissal.refusal) throw new ManualBookingPaymentError(journalDismissal.refusal, 409); // #4042; #4516
     const neverArrived = resolution === "dismissed" && input.dismissReason === "never-arrived" ? await findNeverArrivedReceipt(tx, task) : null; // ALP-1136 (`INV-PAY-186`): under the Payment row the dismissal took, before the claim, so a refusal leaves the task open
+    if (resolution === "completed") await refuseIfOlderServerPaidSameMoney(tx, task); // ALP-1136 (`INV-PAY-186`): an older server put the task before this one back and marked it paid, for what may be the same transfer
     const laterRemoval = resolution === "completed" && input.refuseIfGuestRemovedSinceRaised === true ? await editReviewLaterRemovalRefusal(tx, task, resolution) : null; if (laterRemoval) throw new ManualBookingPaymentError(laterRemoval, 409); // #4343: the clean-up's opt-in, under lock(1), which a consent removal also holds; an officer is warned instead (owner, 24 Oct)
     const isEditReview = task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW;
 

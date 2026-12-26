@@ -75,7 +75,7 @@ export const isDismissed = (task: Pick<LateCashTaskRow, "status">) => task.statu
 /**
  * Closed because its money never arrived. The status and outcome are asked too: an older server's reopen leaves the
  * figure on the task, open or closed again as something the club kept. One that server then closed again as raised in
- * error reads as never arrived: a stated limit of the upgrade (`INV-PAY-186`).
+ * error reads as never arrived here; the settle tells it apart by its audit entry (`asLastDismissed`).
  */
 export const isClosedAsNeverArrived = (task: Pick<LateCashTaskRow, "status" | "dismissalOutcome" | "neverArrivedReceiptCents">) =>
   isDismissed(task) && task.dismissalOutcome === ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR && task.neverArrivedReceiptCents !== null;
@@ -151,10 +151,11 @@ export function nextLaterCashOccurrenceKey(tasks: readonly LateCashTaskRow[], pa
 /**
  * The payment's receipts as the finished reopen will leave them. An older server that puts a never-arrived task back
  * leaves its receipt at 0 (`hasUnfinishedReopen`) until the next officer's action restores it, so a delivery between
- * the two reads that receipt as holding its cents: otherwise it would write them on a second receipt.
+ * the two reads that receipt as holding its cents: otherwise it would write them on a second receipt. So does one
+ * of a task that server then closed again as raised in error (`closedAgainIds`, `asLastDismissed`), until a reopen here.
  */
-export function receiptsAsPutBack<R extends { id: string; amountCents: number; reason: string | null }>(tasks: readonly LateCashTaskRow[], receipts: readonly R[]): R[] {
-  const owedBack = new Map(tasks.filter(hasUnfinishedReopen).map((task) => [task.lateCashReceiptId, task.neverArrivedReceiptCents]));
+export function receiptsAsPutBack<R extends { id: string; amountCents: number; reason: string | null }>(tasks: readonly LateCashTaskRow[], receipts: readonly R[], closedAgainIds: ReadonlySet<string>): R[] {
+  const owedBack = new Map(tasks.filter((task) => hasUnfinishedReopen(task) || closedAgainIds.has(task.id)).map((task) => [task.lateCashReceiptId, task.neverArrivedReceiptCents]));
   return receipts.map((row) => {
     const cents = isNeverArrivedReceipt(row) ? owedBack.get(row.id) : null;
     return cents ? { ...row, amountCents: cents, reason: reasonBeforeNeverArrived(row.reason) } : row;

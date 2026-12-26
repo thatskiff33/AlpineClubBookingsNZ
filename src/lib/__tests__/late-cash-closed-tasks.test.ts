@@ -24,6 +24,7 @@ const task = (cents: number, overrides: Partial<LateCashTaskRow> = {}): LateCash
   reason: "More money.",
   createdAt: new Date("2026-06-01T00:00:00.000Z"),
   completedAt: new Date("2026-06-05T00:00:00.000Z"),
+  completedByMemberId: "officer-1",
   dismissalOutcome: "RAISED_IN_ERROR",
   lateCashXeroPaymentIds: ["first", "false"],
   lateCashReceiptId: "receipt-2",
@@ -109,9 +110,18 @@ describe("closed as money that never arrived", () => {
     const zeroed = { id: "receipt-2", amountCents: 0, reason: "xero_invoice_cash_never_arrived:xero_invoice_later_cash" };
     const other = { id: "receipt-1", amountCents: 12_000, reason: null };
     const putBack = neverArrived(18_000, { status: "OPEN", dismissalOutcome: null });
-    expect(receiptsAsPutBack([putBack], [other, zeroed])).toEqual([other, { id: "receipt-2", amountCents: 18_000, reason: "xero_invoice_later_cash" }]);
-    expect(receiptsAsPutBack([neverArrived(18_000)], [other, zeroed])).toEqual([other, zeroed]);
-    expect(receiptsAsPutBack([{ ...putBack, lateCashReceiptId: "receipt-1" }], [other, zeroed])).toEqual([other, zeroed]);
+    const restored = [other, { id: "receipt-2", amountCents: 18_000, reason: "xero_invoice_later_cash" }];
+    expect(receiptsAsPutBack([putBack], [other, zeroed], new Set())).toEqual(restored);
+    expect(receiptsAsPutBack([neverArrived(18_000)], [other, zeroed], new Set())).toEqual([other, zeroed]);
+    expect(receiptsAsPutBack([{ ...putBack, lateCashReceiptId: "receipt-1" }], [other, zeroed], new Set())).toEqual([other, zeroed]);
+  });
+
+  it("MUTATION: so does the receipt of a task an older server closed again as raised in error, and of no other closed task", () => {
+    const zeroed = { id: "receipt-2", amountCents: 0, reason: "xero_invoice_cash_never_arrived:xero_invoice_later_cash" };
+    const other = { id: "receipt-1", amountCents: 12_000, reason: null };
+    const restored = [other, { id: "receipt-2", amountCents: 18_000, reason: "xero_invoice_later_cash" }];
+    expect(receiptsAsPutBack([neverArrived(18_000)], [other, zeroed], new Set(["task-1"]))).toEqual(restored);
+    expect(receiptsAsPutBack([neverArrived(18_000)], [other, zeroed], new Set(["task-other"]))).toEqual([other, zeroed]);
   });
 });
 

@@ -46,6 +46,7 @@ import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking
 import { retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence";
 import { isLateCashTask } from "@/lib/late-cash-task-marks";
 import logger from "@/lib/logger";
+import { newestDismissReasons } from "@/lib/manual-refund-task-audit";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
@@ -81,7 +82,7 @@ import {
   toldPaymentGone,
 } from "@/lib/xero-inbound/late-cash-closed-tasks";
 import { lateCashNoticesOf, recordLateCashNoticeInTransaction } from "@/lib/xero-inbound/late-cash-notice";
-import { countedByOlderServerCents } from "@/lib/xero-inbound/late-cash-older-server";
+import { asLastDismissed, countedByOlderServerCents } from "@/lib/xero-inbound/late-cash-older-server";
 import type { AppliedCreditNote, InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
 export type LaterCash = {
@@ -247,7 +248,9 @@ export async function oweLaterCashAfterCancel(
 ): Promise<LaterCash | null> {
   const { payment, journal, invoice, cash, delivery } = input;
   if (!cash.complete) return null;
-  const tasks = await tx.manualRefundTask.findMany({ where: { bookingId: payment.bookingId, paymentId: payment.id }, select: LATE_CASH_TASK_SELECT });
+  const taskRows = await tx.manualRefundTask.findMany({ where: { bookingId: payment.bookingId, paymentId: payment.id }, select: LATE_CASH_TASK_SELECT });
+  // ALP-1136: a never-arrived task an older server closed again as raised in error is read as that close left it.
+  const { tasks, raisedInErrorIds } = asLastDismissed(taskRows, await newestDismissReasons(tx, taskRows.filter(isClosedAsNeverArrived).map((task) => task.id)));
   const listedCorrectionCents = sumCents(input.listedCorrections.map((note) => note.appliedCents));
   const receiptRows = await tx.paymentTransaction.findMany({
     where: { paymentId: payment.id },
@@ -255,7 +258,7 @@ export async function oweLaterCashAfterCancel(
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
   const bookingCashCents = cash.knownCents - input.otherBookingsCents - mistakeStillListedCents({ tasks, receipts: receiptRows, cash, listedCorrectionCents });
-  const receipts = receiptsAsPutBack(tasks, receiptRows);
+  const receipts = receiptsAsPutBack(taskRows, receiptRows, raisedInErrorIds);
   const creditedCents = await sumInternetBankingMintedCentsForBookings(tx, [payment.bookingId]);
   let alreadyHandledCents = lateCashHandledCents({ creditedCents, tasks, receipts });
   if (alreadyHandledCents === null) {

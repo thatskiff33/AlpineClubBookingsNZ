@@ -9,8 +9,15 @@
  * raises the next transfer short by the mistake, beside a receipt for the whole
  * of it: $120 credited, a mistaken $180, then a real $190 gives a $10 task and a
  * $190 receipt. Those $180 were dealt with by nobody.
+ *
+ * CLOSED AGAIN AS RAISED IN ERROR. It can put a task closed as never arrived back
+ * on the queue and close it again as raised in error: an officer saying the member
+ * has that money. It leaves `neverArrivedReceiptCents` set, so the row still reads
+ * as never arrived, and the next transfer would be owed a second time. Only the
+ * dismissal's own audit entry says which close was the last.
  */
 import { isLaterTransfersTask } from "@/lib/late-cash-task-marks";
+import type { HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { IB_LATER_CASH_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { isClosedAsNeverArrived, type LateCashTaskRow, raisedCentsOf } from "@/lib/xero-inbound/late-cash-closed-tasks";
@@ -52,4 +59,19 @@ export function countedByOlderServerCents(tasks: readonly LateCashTaskRow[], rec
     const uncountedCents = Math.max(0, raisedCentsOf(neverArrived.filter((closed) => closedBefore(closed, task))) - counted);
     return counted + Math.min(shortCents, uncountedCents);
   }, 0);
+}
+
+const RAISED_IN_ERROR: HandBackDismissReason = "raised-in-error";
+
+/**
+ * The tasks as their LAST dismissal left them, and which of them read differently for it. `newestReasons` is what the
+ * newest dismissal entry of each task recorded (`newestDismissReasons`). A close as never arrived by this release, an
+ * officer's or the app's own, records `never-arrived`; so one that reads as never arrived but was last dismissed as
+ * raised in error was closed so by an older server. It is read as that: dealt with for ever, the officers told once
+ * when its payments change (`restingOnClosedTasks`), and its receipt as holding its cents again (`receiptsAsPutBack`),
+ * which a reopen here puts right in the records. A task with no entry, or any other reason, stands as its row reads.
+ */
+export function asLastDismissed(tasks: readonly LateCashTaskRow[], newestReasons: ReadonlyMap<string, string | null>): { tasks: LateCashTaskRow[]; raisedInErrorIds: ReadonlySet<string> } {
+  const raisedInErrorIds = new Set(tasks.filter((task) => isClosedAsNeverArrived(task) && newestReasons.get(task.id) === RAISED_IN_ERROR).map((task) => task.id));
+  return { tasks: tasks.map((task) => (raisedInErrorIds.has(task.id) ? { ...task, neverArrivedReceiptCents: null } : task)), raisedInErrorIds };
 }

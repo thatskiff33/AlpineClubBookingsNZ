@@ -21,7 +21,10 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NEVER_ARRIVED_REREAD_SOURCE } from "@/lib/late-cash-reread";
-import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import {
+  HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE,
+  REOPEN_NEWER_LATE_CASH_TASK_MESSAGE,
+} from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
@@ -189,6 +192,46 @@ async function inboundJob(): Promise<unknown> {
 }
 
 const invoiceId = async () => (await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroInvoiceId: true } })).xeroInvoiceId!;
+
+/**
+ * What the release before writes when an officer closes a task it put back as raised in error: the debt withdrawn and
+ * an audit entry that says so. The receipt stays at 0, with the column that release never knew.
+ */
+async function closedAsRaisedInErrorByOlderServer(taskId: string): Promise<void> {
+  const { recordHandBackDismissal } = await import("@/lib/manual-refund-task-hand-back-journal");
+  const { recordManualRefundTaskClosureAudit } = await import("@/lib/manual-refund-task-audit");
+  const { resolveBookingDoorClock } = await import("@/lib/member-money/doors");
+  const { journal } = await resolveBookingDoorClock();
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    const task = await tx.manualRefundTask.update({
+      where: { id: taskId },
+      data: { status: "DISMISSED", completedAt: new Date(), completedByMemberId: OFFICER_ID, dismissalOutcome: "RAISED_IN_ERROR" },
+      include: { booking: { select: { memberId: true, status: true } } },
+    });
+    await recordHandBackDismissal(tx, journal, { task, dismissal: { withdraws: true, declinedAppeal: false, outcome: "RAISED_IN_ERROR", disputeLost: false }, neverArrived: false, actingMemberId: OFFICER_ID });
+    await recordManualRefundTaskClosureAudit({ task, resolution: "dismissed", actingMemberId: OFFICER_ID, note: null, settlement: null, settlementRoute: null, settlementDirection: "REFUND_TO_MEMBER", dismissReason: "raised-in-error", store: tx });
+  });
+  // The frozen clock dates every audit entry alike, so this one is dated after the close before it by hand.
+  await prisma.auditLog.updateMany({
+    where: { entityType: "ManualRefundTask", entityId: taskId, metadata: { path: ["dismissReason"], equals: "raised-in-error" } },
+    data: { createdAt: new Date("2026-07-01T01:00:00.000Z") },
+  });
+}
+
+/**
+ * What the release before writes when it marks a task it put back as paid: the door as it is here, but for the two things
+ * that release never knew. It does not finish the reopen first, and it leaves the receipt's column set.
+ */
+async function markedPaidByOlderServer(taskId: string, receiptCents: number): Promise<void> {
+  const unfinished = vi.spyOn(await import("@/lib/manual-refund-task-four-way-state"), "assertNoUnfinishedReopen").mockImplementation(() => undefined);
+  try {
+    await markPaid(taskId);
+  } finally {
+    unfinished.mockRestore();
+  }
+  await prisma.manualRefundTask.update({ where: { id: taskId }, data: { neverArrivedReceiptCents: receiptCents } });
+}
 
 async function putBack(taskId: string): Promise<unknown> {
   const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
@@ -861,6 +904,112 @@ async function putBack(taskId: string): Promise<unknown> {
       await deliverPayments([FIRST, real, realSmall]);
       expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 18_000, occurrenceKey: `later-cash-hand-back:${PAYMENT_ID}:37000:after:${mistakeId}` });
       await expectBooks({ netCents: 0, receivedCents: 37_000, refundedCents: 0, owedCents: 25_000 });
+    });
+
+    it("MUTATION OLDER SERVER, CLOSED AGAIN AS RAISED IN ERROR: credited by hand, so a transfer of the same size raises no task, and the officers are told once", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      await putBackByOlderServer(mistakeId);
+      await creditedByHand(18_000);
+      await closedAsRaisedInErrorByOlderServer(mistakeId);
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: 18_000 });
+      const settled = await tasksNow();
+      await deliverPayments([FIRST, MISTAKE]);
+      expect(noticesSent()).toEqual([]);
+
+      await deliverPayments([FIRST, REAL]);
+      await deliverPayments([FIRST, REAL]);
+      expect(await tasksNow()).toEqual(settled);
+      expect(await creditsNow()).toEqual([12_000, 18_000]);
+      expect(noticesSent()).toMatchObject([{ invoiceCashCents: 30_000, newMoneyCents: 18_000, closedTask: { count: 1, cents: 18_000, raisedCents: 0 } }]);
+      
+    });
+
+    it("MUTATION OLDER SERVER, NEWEST CLOSE: a task closed as raised in error, put back and then closed as never arrived is read by its last close", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "raised-in-error");
+      await putBack(mistakeId);
+      await close(mistakeId, "never-arrived");
+      // The frozen clock dates both entries alike, so the first close is dated before the second by hand.
+      await prisma.auditLog.updateMany({
+        where: { entityType: "ManualRefundTask", entityId: mistakeId, metadata: { path: ["dismissReason"], equals: "raised-in-error" } },
+        data: { createdAt: new Date("2026-06-30T23:00:00.000Z") },
+      });
+      await deliverPayments([FIRST, REAL]);
+      expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 18_000, occurrenceKey: `later-cash-hand-back:${PAYMENT_ID}:30000:after:${mistakeId}` });
+      expect(noticesSent()).toEqual([]);
+    });
+
+    it("MUTATION OLDER SERVER, CLOSED AGAIN, THEN MORE: only the new money is owed and recorded, and a put-back gives the receipt its 180 dollars again", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      await putBackByOlderServer(mistakeId);
+      await closedAsRaisedInErrorByOlderServer(mistakeId);
+      const more = { id: `${PREFIX}-more`, cents: 5_000 };
+      await deliverPayments([FIRST, MISTAKE, more]);
+      await deliverPayments([FIRST, MISTAKE, more]);
+      expect((await tasksNow()).map((task) => [task.status, task.amountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 5_000]]);
+      // A stated limit: that receipt stays at 0 until the task is put back, so Net Collected reads low by it.
+      expect((await receiptsNow()).map((receipt) => receipt.amountCents)).toEqual([12_000, 0, 5_000]);
+      await putBack(mistakeId);
+      expect((await receiptsNow()).map((receipt) => receipt.amountCents)).toEqual([12_000, 18_000, 5_000]);
+      await expectBooks({ netCents: 0, receivedCents: 35_000, refundedCents: 0, owedCents: 23_000 });
+    });
+
+    it("MUTATION OLDER SERVER, MARKED PAID BESIDE ITS REPLACEMENT: the newer task is not paid as well, and closes as raised in error", async () => {
+      const [mistake, real] = [{ ...MISTAKE, cents: 5_000 }, { ...REAL, cents: 5_000 }];
+      await cancelledUnpaid("MEMBER");
+      await deliverPayments([FIRST]);
+      await deliverPayments([FIRST, mistake]);
+      const mistakeId = (await newestTask()).id;
+      await close(mistakeId, "never-arrived");
+      await deliverPayments([FIRST, real]);
+      const replacementId = (await newestTask()).id;
+      await putBackByOlderServer(mistakeId);
+      await markedPaidByOlderServer(mistakeId, 5_000);
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "COMPLETED", neverArrivedReceiptCents: 5_000 });
+      const paidOnce = await paymentFigures();
+
+      await expect(markPaid(replacementId)).rejects.toThrow(MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE);
+      expect(await taskNow(replacementId)).toMatchObject({ status: "OPEN", amountCents: 5_000 });
+      expect(await paymentFigures()).toEqual(paidOnce);
+      await close(replacementId, "raised-in-error");
+      await deliverPayments([FIRST, real]);
+      expect(await tasksNow()).toHaveLength(2);
+      await expectBooks({ netCents: 0, receivedCents: 17_000, refundedCents: 5_000, owedCents: 0 });
+    });
+
+    it("CONTROL OLDER SERVER, MARKED PAID, BOTH LISTED: a newer task sized with the mistake taken off is still paid", async () => {
+      const [mistake, real] = [{ ...MISTAKE, cents: 5_000 }, { ...REAL, cents: 5_000 }];
+      await cancelledUnpaid("MEMBER");
+      await deliverPayments([FIRST]);
+      await deliverPayments([FIRST, mistake]);
+      const mistakeId = (await newestTask()).id;
+      await close(mistakeId, "never-arrived");
+      await deliverPayments([FIRST, mistake, real]);
+      const besideId = (await newestTask()).id;
+      await putBackByOlderServer(mistakeId);
+      await markedPaidByOlderServer(mistakeId, 5_000);
+      await markPaid(besideId);
+      expect((await tasksNow()).map((task) => task.status)).toEqual(["COMPLETED", "COMPLETED"]);
+      // A stated limit: the older server left the first task's receipt at 0, so the records hold 50 dollars less than Xero.
+      expect((await receiptsNow()).map((receipt) => receipt.amountCents)).toEqual([12_000, 0, 5_000]);
+    });
+
+    it("CONTROL OLDER SERVER, MARKED PAID, AN EARLIER TASK: a transfer's task raised before the mistake's is still paid", async () => {
+      const [second, mistake] = [{ id: `${PREFIX}-second`, cents: 5_000 }, { ...MISTAKE, cents: 5_000 }];
+      await cancelledUnpaid("MEMBER");
+      await deliverPayments([FIRST]);
+      await deliverPayments([FIRST, second]);
+      const earlierId = (await newestTask()).id;
+      await prisma.manualRefundTask.update({ where: { id: earlierId }, data: { createdAt: new Date("2026-06-30T22:00:00.000Z") } });
+      await deliverPayments([FIRST, second, mistake]);
+      const mistakeId = (await newestTask()).id;
+      await close(mistakeId, "never-arrived");
+      await putBackByOlderServer(mistakeId);
+      await markedPaidByOlderServer(mistakeId, 5_000);
+      await markPaid(earlierId);
+      expect((await tasksNow()).map((task) => task.status)).toEqual(["COMPLETED", "COMPLETED"]);
     });
 
     it("MUTATION OLDER SERVER: a reopen from the release before leaves the receipt at 0, and the next door puts it right first", async () => {

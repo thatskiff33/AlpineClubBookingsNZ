@@ -32,6 +32,7 @@ import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-revers
 import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-reason";
 import { IB_LATE_CAPACITY_CANCEL_REASON, IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, neverArrivedReceiptReason, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
+import { newestDismissReasons } from "@/lib/manual-refund-task-audit";
 import { type LateCashDelivery, lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, provenReceivedCents, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
 import { handBackOrganisationLateCash, lateCashCents } from "@/lib/xero-inbound/organisation-hand-back";
 
@@ -165,7 +166,9 @@ describe("owing a later transfer back (ALP-1117)", () => {
   const linkFindFirst = vi.fn();
   const linkFindMany = vi.fn();
   const editFindMany = vi.fn();
+  const dismissalFindMany = vi.fn();
   const tx = {
+    auditLog: { findMany: dismissalFindMany },
     manualRefundTask: { findMany: taskFindMany, create: taskCreate },
     paymentTransaction: { findMany: receiptFindMany, create: receiptCreate },
     bookingEvent: { count: cancelCount, findMany: noticeFindMany, create: noticeCreate },
@@ -202,6 +205,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
     linkFindFirst.mockResolvedValue(null);
     linkFindMany.mockResolvedValue([]);
     editFindMany.mockResolvedValue([]);
+    dismissalFindMany.mockResolvedValue([]);
     taskCreate.mockResolvedValue({ id: "task-later" });
     receiptCreate.mockResolvedValue({ id: "receipt-later" });
   });
@@ -424,6 +428,37 @@ describe("owing a later transfer back (ALP-1117)", () => {
       expect(resting()[1]).toMatchObject({ told: 30_000, closedTask: { toldPaymentGone: true } });
     });
 
+    it("MUTATION: one an older server put back and closed again as raised in error is read by its newest dismissal entry: nothing raised, officers told once", async () => {
+      taskFindMany.mockResolvedValue([task(12_000), neverArrived({ lateCashReceiptId: "receipt-zeroed" })]);
+      receiptFindMany.mockResolvedValue([receipt(12_000), { ...receipt(0, "xero_invoice_cash_never_arrived:xero_invoice_later_cash"), id: "receipt-zeroed" }]);
+      dismissalFindMany.mockResolvedValue([{ entityId: "task-false", metadata: { dismissReason: "never-arrived" } }, { entityId: "task-false", metadata: { dismissReason: "raised-in-error" } }]);
+      await expect(owe(30_000, listing(30_000, "first", "real"))).resolves.toBeNull();
+      wroteNothing();
+      expect(dismissalFindMany).toHaveBeenCalledExactlyOnceWith({
+        where: { entityType: "ManualRefundTask", entityId: { in: ["task-false"] }, action: "booking-payment.manual-refund-task.dismiss" },
+        orderBy: { createdAt: "asc" },
+        select: { entityId: true, metadata: true },
+      });
+      expect(resting()).toMatchObject([{ cents: 18_000, closedTask: { taskIds: ["task-false"], restingCents: 18_000 } }]);
+      // Its receipt reads as put back, so money above it is sized against 300 dollars of receipts, not 120.
+      noticeCreate.mockClear();
+      await expect(owe(35_000, listing(35_000, "first", "real", "third"))).resolves.toMatchObject({ cents: 5_000 });
+      expect(receiptCreate.mock.calls[0][0]).toMatchObject({ data: { amountCents: 5_000 } });
+    });
+
+    it("MUTATION: the NEWEST entry decides: closed never arrived after an earlier raised in error, the real transfer is owed", async () => {
+      taskFindMany.mockResolvedValue([task(12_000), neverArrived()]);
+      dismissalFindMany.mockResolvedValue([{ entityId: "task-false", metadata: { dismissReason: "raised-in-error" } }, { entityId: "task-false", metadata: { dismissReason: "never-arrived" } }]);
+      await expect(owe(30_000, listing(30_000, "first", "real"))).resolves.toMatchObject({ cents: 18_000 });
+      expect(noticeCreate).not.toHaveBeenCalled();
+    });
+
+    it("reads no dismissal entry when no task reads as never arrived", async () => {
+      taskFindMany.mockResolvedValue([task(12_000), closed()]);
+      await owe(30_000, listing(30_000, "first", "false"));
+      expect(dismissalFindMany).not.toHaveBeenCalled();
+    });
+
     it("MUTATION: a receipt an older server's reopen left at 0 is not written a second time", async () => {
       taskFindMany.mockResolvedValue([task(12_000), neverArrived({ status: "OPEN", dismissalOutcome: null, lateCashReceiptId: "receipt-zeroed" })]);
       receiptFindMany.mockResolvedValue([receipt(12_000), { ...receipt(0, "xero_invoice_cash_never_arrived:xero_invoice_later_cash"), id: "receipt-zeroed" }]);
@@ -528,4 +563,28 @@ it("compares a review's noted cash by its date and its cents (ALP-1117)", () => 
   expect(lateCashNoted(null)).toBe(lateCashNoted({ partPaymentReviewXeroPaidAt: null, partPaymentReviewXeroPaidCents: null }));
   expect(lateCashNoted({ partPaymentReviewXeroPaidAt: at, partPaymentReviewXeroPaidCents: 12_000 })).not.toBe(lateCashNoted({ partPaymentReviewXeroPaidAt: at, partPaymentReviewXeroPaidCents: 30_000 }));
   expect(lateCashNoted({ partPaymentReviewXeroPaidAt: at, partPaymentReviewXeroPaidCents: 0 })).not.toBe(lateCashNoted(null));
+});
+
+describe("the reason each task's newest dismissal entry gave (ALP-1136)", () => {
+  const findMany = vi.fn();
+  const store = { auditLog: { findMany } } as never;
+
+  it("MUTATION: keeps the newest of each task's entries, null where it named none, and nothing for a task with no entry", async () => {
+    findMany.mockResolvedValue([
+      { entityId: "a", metadata: { dismissReason: "never-arrived" } },
+      { entityId: "b", metadata: { dismissReason: "raised-in-error" } },
+      { entityId: "a", metadata: { dismissReason: "raised-in-error" } },
+      { entityId: "b", metadata: { note: "written before reasons were recorded" } },
+      { entityId: "c", metadata: null },
+      { entityId: null, metadata: { dismissReason: "raised-in-error" } },
+    ]);
+    await expect(newestDismissReasons(store, ["a", "b", "c", "d"])).resolves.toEqual(new Map([["a", "raised-in-error"], ["b", null], ["c", null]]));
+    expect(findMany.mock.calls[0][0]).toMatchObject({ where: { entityId: { in: ["a", "b", "c", "d"] } }, orderBy: { createdAt: "asc" } });
+  });
+
+  it("reads nothing for no tasks", async () => {
+    findMany.mockClear();
+    await expect(newestDismissReasons(store, [])).resolves.toEqual(new Map());
+    expect(findMany).not.toHaveBeenCalled();
+  });
 });

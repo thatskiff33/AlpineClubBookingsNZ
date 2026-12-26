@@ -22,7 +22,9 @@
 import { ManualRefundTaskStatus, PaymentStatus, PaymentTransactionKind, PaymentSource, type Prisma } from "@prisma/client";
 import { isLaterTransfersTask, LATE_CASH_AFTER_NEVER_ARRIVED_MARK, LATER_CASH_HAND_BACK_KEY_PREFIX, listsEveryPaymentOf } from "@/lib/late-cash-task-marks";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import {
+  HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE,
+} from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { handBackRaisedCents } from "@/lib/manual-refund-task-hand-back-journal";
 import { postBookingReceipts, type BookingJournalContext } from "@/lib/member-money/doors";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
@@ -180,4 +182,25 @@ type ClosedNeverArrivedTask = { id: string; paymentId: string | null; createdAt:
 /** The reopen's refusal while a newer task may hold this one's money. */
 export async function refuseIfNewerLateCashTask(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<void> {
   if (await newerLateCashTaskMayHoldMoneyOf(tx, task)) throw new ManualBookingPaymentError(REOPEN_NEWER_LATE_CASH_TASK_MESSAGE, 409);
+}
+
+/**
+ * The other side of that refusal, for what an older server did during an upgrade or a rollback: it put a task closed
+ * as never arrived back beside this newer one and marked it paid. That task is COMPLETED with `neverArrivedReceiptCents`
+ * still set, which no completion here leaves (`CLEARED_FOUR_WAY_STATE`). If this task may hold the same money (the
+ * rule above, from its side), paying it too would return one transfer twice, so its completion is refused and the
+ * officer is told how to close it. Asked before the claim, under the completion's `lock(1)`.
+ */
+export async function refuseIfOlderServerPaidSameMoney(
+  tx: Prisma.TransactionClient,
+  task: { id: string; paymentId: string | null; occurrenceKey: string | null; createdAt: Date; lateCashXeroPaymentIds: readonly string[] },
+): Promise<void> {
+  if (task.paymentId === null || !isLaterTransfersTask(task)) return;
+  const paid = await tx.manualRefundTask.findMany({
+    where: { paymentId: task.paymentId, id: { not: task.id }, status: ManualRefundTaskStatus.COMPLETED, neverArrivedReceiptCents: { not: null } },
+    select: { id: true, createdAt: true, lateCashXeroPaymentIds: true },
+  });
+  const sameMoney = paid.some((older) =>
+    (task.occurrenceKey?.endsWith(`${LATE_CASH_AFTER_NEVER_ARRIVED_MARK}${older.id}`) || task.createdAt >= older.createdAt) && !listsEveryPaymentOf(older, task.lateCashXeroPaymentIds));
+  if (sameMoney) throw new ManualBookingPaymentError(MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, 409);
 }
