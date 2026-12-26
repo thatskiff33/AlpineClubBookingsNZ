@@ -215,7 +215,7 @@ const CREDENTIAL_WRITE_SITES: Record<string, string> = {
   // one transaction, and removed with the settings when reading is turned off.
   "src/lib/email/bounce-mailbox-config.ts::saveBounceMailboxSettings#0":
     "setIntegrationCredentialInTransaction (forwarded) actor / any",
-  "src/lib/email/bounce-mailbox-config.ts::turnOffBounceMailbox#0":
+  "src/lib/email/bounce-mailbox-config.ts::turnOffBounceMailbox.droppedGrant#0":
     "deleteIntegrationCredentialInTransaction (forwarded) params.actor / any",
   // #5518 — a Google or Microsoft bounce mailbox: the pending sign-in, its
   // claim and the secrets it leaves; a password save removing them; and the
@@ -263,7 +263,7 @@ const ACTOR_FORWARDED_SITES: Record<string, string> = {
   "src/app/api/admin/backups/config/route.ts::POST#8": "same hoisted admin actor",
   "src/lib/email/bounce-mailbox-config.ts::saveBounceMailboxSettings#0":
     "the actor is this helper's own required admin parameter, built by the bounce mailbox route from the acting Full Admin; the expectation is a literal `any` because the form posts the password it wants stored outright, paired with the server in the same transaction (#5517)",
-  "src/lib/email/bounce-mailbox-config.ts::turnOffBounceMailbox#0":
+  "src/lib/email/bounce-mailbox-config.ts::turnOffBounceMailbox.droppedGrant#0":
     "the actor is this helper's own required admin parameter, built by the bounce mailbox route from the acting Full Admin; turning reading off wants the password gone whatever it was (#5517)",
   "src/lib/email/bounce-mailbox-config.ts::deleteOAuthSecrets#0":
     "the actor is the password save's own admin actor, passed down: a password mailbox keeps no Google or Microsoft sign-in, finished or not, whatever it was (#5518)",
