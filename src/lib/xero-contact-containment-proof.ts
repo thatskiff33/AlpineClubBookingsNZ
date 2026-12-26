@@ -512,7 +512,7 @@ function errorText(error: unknown): string {
  * gate and the transient-outage breaker, both of which `withXeroRetry` and
  * `getAuthenticatedXeroClient` consult on the way in. The outbox decides whether
  * a failed operation may be returned to PENDING and re-driven by asking exactly
- * this question (`isXeroCooldownRefusal` in `xero-operation-outbox.ts`, keyed on
+ * this question (`isXeroCooldownRefusal` in `xero-cooldown-refusal.ts`, keyed on
  * `error.name` plus `preHttp`), and its whole safety argument is that a refusal
  * which sent nothing cannot have duplicated anything. Wrapping such a refusal in
  * a `XeroContactContainmentError` makes it unrecognisable, so the outbox

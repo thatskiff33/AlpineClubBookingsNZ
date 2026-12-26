@@ -1,0 +1,117 @@
+import type { Prisma } from "@prisma/client";
+
+import { organiserExtraWaivedBeforeRaised, ORGANISER_EXTRA_WAIVED_UNRAISED_CODE } from "@/lib/organiser-extra-state";
+import { prisma } from "@/lib/prisma";
+import { asRecord } from "@/lib/xero-json";
+import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import {
+  CREATE_SENDING_KEY,
+  isSendingToXero,
+  isStandingInvoiceLink,
+  mayHaveBeenSentSlowly,
+  readCreateSendingStamp,
+  readSupplementaryInvoiceAttempts,
+  type CreateSendingStamp,
+} from "@/lib/xero-supplementary-invoice-attempts";
+import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
+import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, MAY_BE_IN_XERO_REASON, withCard } from "@/lib/xero-supplementary-invoice-retry-source";
+import { sanitizeForJson } from "@/lib/xero-sync";
+
+/**
+ * ALP-1125 (`INV-PAY-183`): why a supplementary invoice was stopped at the last
+ * moment. Nothing was sent; the message is the officer's, on the failed row.
+ */
+export class SupplementaryInvoiceSendStoppedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SupplementaryInvoiceSendStoppedError";
+  }
+}
+
+const CLAIM_ENDED_REASON =
+  "This attempt was ended, or marked failed, before it reached Xero, so it sent nothing. Retry the operation if it is still on the failures list.";
+
+/**
+ * What a create's row says as its body is stored: not sent under this claim.
+ * An earlier claim's send that Xero never answered is carried over, so no later
+ * answer can be read as Xero's answer to that one. A row made for this one
+ * attempt has no claim to name yet.
+ */
+export function unsentStamp(
+  earlierPayload: unknown,
+  create: { claim: XeroOperationClaim | null; key: string; cents: number; billedChangeIds: string[] },
+): CreateSendingStamp {
+  const firstSentAt = readCreateSendingStamp(earlierPayload)?.firstSentAt ?? null;
+  return {
+    claimStartedAt: create.claim?.startedAt?.toISOString() ?? null,
+    sentAt: null,
+    firstSentAt,
+    earlierSendUnanswered: firstSentAt !== null,
+    key: create.key,
+    cents: create.cents,
+    billedChangeIds: create.billedChangeIds,
+  };
+}
+
+/** What stands against sending `claim`'s invoice now, in the officer's words, or null. */
+async function reasonToStop(tx: Prisma.TransactionClient, send: SupplementaryInvoiceSend): Promise<string | null> {
+  const attempts = await readSupplementaryInvoiceAttempts(tx, { localModel: send.localModel, changeIds: send.billedChangeIds });
+  const others = attempts.rows.filter((row) => row.id !== send.claim.id);
+  const sending = others.find(isSendingToXero);
+  if (sending) return ALREADY_ON_ITS_WAY_REASON(sending.id);
+  const reason = (text: string) => (send.recordPayment ? withCard(text) : text);
+  if (attempts.links.some(isStandingInvoiceLink)) return reason(ALREADY_IN_XERO_REASON);
+  const maybeSent = others.find((row) => mayHaveBeenSentSlowly(row, attempts.rows));
+  return maybeSent ? reason(MAY_BE_IN_XERO_REASON(maybeSent.id)) : null;
+}
+
+interface SupplementaryInvoiceSend {
+  claim: XeroOperationClaim;
+  localModel: XeroSupplementaryInvoiceAnchorModel;
+  billedChangeIds: string[];
+  recordPayment: boolean;
+  /** The change of an organiser's extra, which a waiver may have retired whole (`INV-PAY-148`); null for any other invoice. */
+  organiserExtraChangeId: string | null;
+}
+
+/**
+ * THE LAST QUESTION BEFORE EVERY SEND of a supplementary invoice, in one short
+ * transaction under the keys of every change it bills: is this claim still the
+ * row's, and is no other invoice for the same money in Xero, on its way there,
+ * or perhaps there? Then the send is written on the row and committed, so any
+ * other run that asks finds it. A run held up past the stale reset used to send
+ * beside the run that replaced it.
+ *
+ * `waived` closed the row SKIPPED (#4299 S1): nothing is owed. Every other stop
+ * throws, so the row fails and the money stays on the failures list.
+ */
+export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoiceSend): Promise<"send" | "waived"> {
+  const own = { id: send.claim.id, ...ownRunningClaim(send.claim) };
+  const answer = await prisma.$transaction(async (tx) => {
+    const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+    for (const anchorId of [...new Set(send.billedChangeIds)].sort()) await lockSupplementaryInvoiceAnchor(tx, anchorId);
+    const row = await tx.xeroSyncOperation.findFirst({ where: own, select: { requestPayload: true } });
+    if (!row) return { stop: CLAIM_ENDED_REASON };
+
+    if (send.organiserExtraChangeId && (await organiserExtraWaivedBeforeRaised(tx, send.organiserExtraChangeId))) {
+      await tx.xeroSyncOperation.updateMany({
+        where: own,
+        data: { status: "SKIPPED", lastErrorCode: ORGANISER_EXTRA_WAIVED_UNRAISED_CODE, completedAt: new Date(),
+          lastErrorMessage: "Not raised: a cancellation or reduction waived the whole extra before it reached Xero." },
+      });
+      return "waived" as const;
+    }
+
+    const stop = await reasonToStop(tx, send);
+    if (stop) return { stop };
+
+    const payload = asRecord(row.requestPayload) ?? {};
+    const stamp = readCreateSendingStamp(payload);
+    const sentAt = new Date().toISOString();
+    const sending = { ...stamp, claimStartedAt: send.claim.startedAt?.toISOString() ?? null, sentAt, firstSentAt: stamp?.firstSentAt ?? sentAt };
+    const sent = await tx.xeroSyncOperation.updateMany({ where: own, data: { requestPayload: sanitizeForJson({ ...payload, [CREATE_SENDING_KEY]: sending }) } });
+    return sent.count === 1 ? ("send" as const) : { stop: CLAIM_ENDED_REASON };
+  });
+  if (typeof answer === "string") return answer;
+  throw new SupplementaryInvoiceSendStoppedError(answer.stop);
+}

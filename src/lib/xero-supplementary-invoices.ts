@@ -16,13 +16,15 @@ import { prisma } from "./prisma";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import { resolveOrganiserBilling, resolveOrganiserXeroContact } from "@/lib/organiser-billing";
 import { sendSupplementaryInvoiceNotices } from "@/lib/xero-supplementary-invoice-notices";
-import { ORGANISER_EXTRA_WAIVED_UNRAISED_CODE, organiserExtraWaivedBeforeRaised } from "@/lib/organiser-extra-state";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
-import { asRecord } from "@/lib/xero-json";
+import { isXeroCooldownRefusal } from "@/lib/xero-cooldown-refusal";
+import { asRecord, responseProvesXeroRefusedCreate } from "@/lib/xero-json";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
+import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
+import { passSupplementaryInvoiceSendGate, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
 import {
   buildXeroIdempotencyKey,
   completeXeroSyncOperation,
@@ -65,7 +67,7 @@ import { planSupplementaryInvoiceLines, recordCaptureReceiptManifest, recordSupp
 import { recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { planXeroLineTaxSend } from "@/lib/xero-line-tax-send";
 
-export async function createXeroSupplementaryInvoice(params: {
+async function raiseSupplementaryInvoice(params: {
   bookingId: string;
   priceDiffCents: number;
   changeFeeCents: number;
@@ -108,6 +110,13 @@ export async function createXeroSupplementaryInvoice(params: {
   repairExistingLink?: boolean;
   syncOperation?: XeroOperationClaim;
   /**
+   * ALP-1125: the RUNNING row an officer's retry claimed for this call, and
+   * what it replays (`claimSupplementaryInvoiceRetry`). Not `syncOperation`: it
+   * was never queued, so nothing that reads the queued request may read it. A
+   * throw from here always closes it.
+   */
+  retryClaim?: XeroOperationClaim & { retry: SupplementaryRetryRecord };
+  /**
    * #4525 review: the card capture the payment records, for a call with no
    * outbox row to read it from (an officer's inline retry of a FAILED row
    * passes its queued payload's `paymentIntentId`). It names the capture
@@ -132,7 +141,9 @@ export async function createXeroSupplementaryInvoice(params: {
     recordPayment: requestedRecordPayment = true,
     repairExistingLink,
     syncOperation,
+    retryClaim,
   } = params;
+  const givenClaim = syncOperation ?? retryClaim;
 
   // A supplementary invoice is always for a specific booking MODIFICATION, so it
   // must carry a distinct bookingModificationId. Without one the Xero idempotency
@@ -155,8 +166,8 @@ export async function createXeroSupplementaryInvoice(params: {
   // #5749 (`INV-MONEY-001`): refused before anything is sent. The payment link's builder refuses a fraction of a cent, and by then Xero holds the payment.
   if (!Number.isSafeInteger(netAmountCents)) throw new Error(`Supplementary invoice net amount must be whole cents, got ${netAmountCents}`);
   if (netAmountCents <= 0) {
-    if (syncOperation) {
-      await completeXeroSyncOperation(syncOperation, {
+    if (givenClaim) {
+      await completeXeroSyncOperation(givenClaim, {
         responsePayload: {
           skipped: true,
           reason:
@@ -178,8 +189,8 @@ export async function createXeroSupplementaryInvoice(params: {
   let recordPayment = organiserBilling ? false : requestedRecordPayment;
 
   if (!booking || !originalInvoiceId) {
-    if (syncOperation) {
-      await completeXeroSyncOperation(syncOperation, {
+    if (givenClaim) {
+      await completeXeroSyncOperation(givenClaim, {
         responsePayload: {
           skipped: true,
           reason: "No original Xero invoice exists for this booking.",
@@ -383,10 +394,16 @@ export async function createXeroSupplementaryInvoice(params: {
    * read - so writing a queued shape onto a row that was never queued would make
    * it look queued to both.
    */
-  let operationClaim = syncOperation ?? null;
+  let operationClaim = givenClaim ?? null;
   let operationId = operationClaim?.id ?? null;
+  // ALP-1125: what this row bills, and that it is not in Xero yet. Every write
+  // of the payload carries both; the send gate alone says when it was sent.
+  const billedChangeIds = retryClaim ? retryClaim.retry.billedChangeIds : billedChangeIdsOfPayload(localId, queuedRequestPayload);
+  const createSending = unsentStamp(queuedRequestPayload, { claim: operationClaim, key: invoiceIdempotencyKey, cents: netAmountCents, billedChangeIds });
   const buildStoredPayload = (resolvedContactId: string) => ({
     ...(queuedRequestPayload ?? {}),
+    ...(retryClaim ? supplementaryRetryFields(retryClaim.retry) : {}),
+    [CREATE_SENDING_KEY]: createSending,
     invoices: [buildInvoice(resolvedContactId)],
     // #3530: whether the lines above are the edit's stored lines or the
     // single fallback line, and why - beside the document they describe.
@@ -394,13 +411,15 @@ export async function createXeroSupplementaryInvoice(params: {
   });
   const requestPayload = buildStoredPayload(contactId);
 
-  if (operationId) {
-    await prisma.xeroSyncOperation.update({
-      where: { id: operationId },
-      data: {
-        requestPayload: sanitizeForJson(requestPayload),
-      },
+  // Only on this claim's own row: a run whose claim ended writes nothing, and its send gate stops it.
+  const storePayload = async (payload: unknown) => {
+    await prisma.xeroSyncOperation.updateMany({
+      where: { id: operationClaim!.id, ...ownRunningClaim(operationClaim!) },
+      data: { requestPayload: sanitizeForJson(payload) },
     });
+  };
+  if (operationClaim) {
+    await storePayload(requestPayload);
   } else {
     const operation = await startXeroSyncOperation({
       direction: "OUTBOUND",
@@ -417,31 +436,28 @@ export async function createXeroSupplementaryInvoice(params: {
     operationClaim = operation;
   }
 
-  // #4299 S1 (`INV-PAY-148`): a waiver may have retired this organiser extra
-  // whole before it was raised - after this row was queued, or before an
-  // officer's retry or requeue minted it. Asked under the change's anchor lock
-  // (the key the waiver's enqueue refusal reads under), immediately before the
-  // Xero call; such a row is closed SKIPPED with the waiver's code and raises nothing.
-  if (organiserBilling && localModel === "BookingModification") {
-    const claim = operationClaim!;
-    const waived = await prisma.$transaction(async (tx) => {
-      const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
-      await lockSupplementaryInvoiceAnchor(tx, localId);
-      if (!(await organiserExtraWaivedBeforeRaised(tx, localId))) return false;
-      await tx.xeroSyncOperation.updateMany({
-        where: { id: claim.id, ...ownRunningClaim(claim) },
-        data: { status: "SKIPPED", lastErrorCode: ORGANISER_EXTRA_WAIVED_UNRAISED_CODE, completedAt: new Date(),
-          lastErrorMessage: "Not raised: a cancellation or reduction waived the whole extra before it reached Xero." },
-      });
-      return true;
-    });
-    if (waived) return null;
-  }
-
   let createdInvoiceId: string;
   let billedLines: LineItem[] = [];
   let sentPayment: { paymentId: string; key: string; reference: string; bankCode: string } | null = null; // #4525: once Xero returns its id
+  let waived = false;
   try {
+    const sendCreate = (resolvedContactId: string) =>
+      callXeroApi(
+        () =>
+          xero.accountingApi.createInvoices(
+            tenantId,
+            { invoices: [buildInvoice(resolvedContactId)] },
+            undefined,
+            undefined,
+            invoiceIdempotencyKey
+          ),
+        {
+          operation: "createInvoices",
+          resourceType: "INVOICE",
+          workflow: "createXeroSupplementaryInvoice",
+          context: `createInvoices(supplementary ${localId})`,
+        }
+      );
     const response = await retryXeroWriteWithContactRepair({
       memberId: organiserBilling?.organiserMemberId ?? bookingOwner(booking).memberId,
       currentContactId: contactId,
@@ -456,24 +472,30 @@ export async function createXeroSupplementaryInvoice(params: {
       // that then failed in Xero would otherwise re-open the hole above.
       buildRequestPayload: (resolvedContactId) =>
         buildStoredPayload(resolvedContactId),
-      run: ({ contactId: resolvedContactId }) =>
-        callXeroApi(
-          () =>
-            xero.accountingApi.createInvoices(
-              tenantId,
-              { invoices: [buildInvoice(resolvedContactId)] },
-              undefined,
-              undefined,
-              invoiceIdempotencyKey
-            ),
-          {
-            operation: "createInvoices",
-            resourceType: "INVOICE",
-            workflow: "createXeroSupplementaryInvoice",
-            context: `createInvoices(supplementary ${localId})`,
-          }
-        ),
+      persistUpdatedOperation: ({ requestPayload: repairedPayload }) => storePayload(repairedPayload),
+      // ALP-1125 (`INV-PAY-183`): asked again before every send, a repeat after
+      // a contact repair included. #4299 S1 (`INV-PAY-148`): a waiver may have
+      // retired this organiser extra whole since its row was queued or minted;
+      // such a row is closed SKIPPED there and raises nothing.
+      run: async ({ contactId: resolvedContactId }) => {
+        const answer = await passSupplementaryInvoiceSendGate({
+          claim: operationClaim!, localModel, billedChangeIds, recordPayment,
+          organiserExtraChangeId: organiserBilling && localModel === "BookingModification" ? localId : null,
+        });
+        if (answer === "waived") {
+          waived = true;
+          return null;
+        }
+        try {
+          return await sendCreate(resolvedContactId);
+        } catch (error) {
+          // Refused by our own cooldown or by Xero itself: it is not there, so the row says what it said before this send.
+          if (isXeroCooldownRefusal(error) || responseProvesXeroRefusedCreate(error)) await storePayload(buildStoredPayload(resolvedContactId));
+          throw error;
+        }
+      },
     });
+    if (waived || !response) return null;
 
     const created = response.body.invoices?.[0];
     if (!created?.invoiceID) {
@@ -638,6 +660,16 @@ export async function createXeroSupplementaryInvoice(params: {
     );
   }
   return createdInvoiceId;
+}
+
+export async function createXeroSupplementaryInvoice(params: Parameters<typeof raiseSupplementaryInvoice>[0]): Promise<string | null> {
+  try {
+    return await raiseSupplementaryInvoice(params);
+  } catch (error) {
+    // ALP-1125: a retry's row is claimed before the Xero lookups, so a throw from any of them ends it here.
+    if (params.retryClaim) await failXeroSyncOperation(params.retryClaim, error);
+    throw error;
+  }
 }
 
 /**
