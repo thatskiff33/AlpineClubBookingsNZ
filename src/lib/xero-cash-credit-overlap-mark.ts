@@ -66,6 +66,23 @@ async function assertOverlapMarkFits(
   document: { word: string; remainingCents: number; allocatedSince?: Date },
   format: ClubFormat,
 ): Promise<void> {
+  // The duplicate may already be on its way out: a mark beside that deduction would settle the same cents twice. It is
+  // looked for before the backing is read, so a deduction approved in between is in that reading: after a re-link or
+  // merge it is made from another member's converted credit, whose ledger key this transaction does not hold.
+  const holders = await tx.memberCredit.findMany({
+    where: { xeroCashCreditId: mark.xeroCashCreditId, amountCents: { gt: 0 } },
+    distinct: ["memberId"],
+    select: { memberId: true },
+  });
+  const deduction = await tx.adminCreditAdjustmentRequest.findFirst({
+    where: { status: "PENDING", amountCents: { lt: 0 }, memberId: { in: [mark.memberId, ...holders.map((holder) => holder.memberId)] } },
+    select: { id: true },
+  });
+  if (deduction) {
+    throw new MemberCreditValidationError(
+      "A deduction of this credit is waiting for approval, and it may be for the same duplicate. Approve or reject the deduction first.",
+    );
+  }
   let backing;
   try {
     backing = (await loadXeroCashCreditBacking(tx, [mark.xeroCashCreditId], { allocatedSince: document.allocatedSince })).get(mark.xeroCashCreditId);
@@ -78,17 +95,6 @@ async function assertOverlapMarkFits(
   if (!backing || !duplicate) {
     throw new MemberCreditValidationError(
       `There is nothing to mark: this grant does not read as credited twice beside this ${document.word} now. If Xero still holds the money, settle it there first; if the page looks different, refresh the list from Xero.`,
-    );
-  }
-  // The duplicate may already be on its way out: a mark beside that deduction would settle the same cents twice.
-  // After a re-link or merge the deduction is made from whoever holds the converted credit.
-  const deduction = await tx.adminCreditAdjustmentRequest.findFirst({
-    where: { status: "PENDING", amountCents: { lt: 0 }, memberId: { in: [mark.memberId, ...backing.freeCentsByMember.keys()] } },
-    select: { id: true },
-  });
-  if (deduction) {
-    throw new MemberCreditValidationError(
-      "A deduction of this credit is waiting for approval, and it may be for the same duplicate. Approve or reject the deduction first.",
     );
   }
   if (mark.amountCents > duplicate.cents) {

@@ -21,8 +21,8 @@ import { ClubFormatProvider } from "@/components/club-format-provider";
 const QUEUE = {
   refreshedAt: "2026-06-30T14:00:00.000Z",
   rows: [
-    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "6f1e2c4a-9b3d-4e8f-a1c2-7d5b9e0f3a61", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], convertibleCents: 10_000, convertLimitedBy: "ALREADY_CREDIT" },
-    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "c3a8d7e2-41f5-4b6c-9e0d-2f8a1b7c5d94", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 8_000, remainingCents: 5_000, member: null, problems: [], mismatches: [], convertibleCents: 5_000, convertLimitedBy: null },
+    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "6f1e2c4a-9b3d-4e8f-a1c2-7d5b9e0f3a61", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], overlapMarks: [], convertibleCents: 10_000, convertLimitedBy: "ALREADY_CREDIT" },
+    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "c3a8d7e2-41f5-4b6c-9e0d-2f8a1b7c5d94", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 8_000, remainingCents: 5_000, member: null, problems: [], mismatches: [], overlapMarks: [], convertibleCents: 5_000, convertLimitedBy: null },
   ],
 };
 
@@ -302,6 +302,98 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(part).toHaveTextContent(/123\.45: Held back from conversion to cover the grant\./);
     fireEvent.click(within(partly!).getByRole("button", { name: "Convert to credit" }));
     expect(within(partly!).getByRole("textbox", { name: "Amount (NZD)" })).toHaveValue("23.45");
-    expect(within(partly!).getByText(/may be the same money, and it counts in full.*applies the rest by hand in Xero/)).toBeInTheDocument();
+    expect(within(partly!).getByText(/may be the same money. It counts for what was not since deducted.*applies the rest by hand in Xero; marking it as sorted does not release it/)).toBeInTheDocument();
+  });
+
+  // #5682 (`INV-PAY-186`): beside the advice to deduct, finance can say the overlap was already sorted in Xero.
+  describe("marking an overlap as sorted in Xero", () => {
+    const GRANT = { requestId: "grant-1", memberId: "member-9", grantedOn: "2026-06-22", amountCents: 10_000, duplicateCents: 6_000 };
+    const MARK = { requestId: "mark-1", grantRequestId: "grant-1", memberId: "member-9", amountCents: 6_000, pending: false, grantedOn: "2026-06-22", grantAmountCents: 10_000 };
+    const flagged = (overlapMarks: unknown[] = [], grants: unknown[] = [GRANT]) => ({
+      ...QUEUE.rows[0]!,
+      overlapMarks,
+      mismatches: [{
+        kind: "EARLIER_OWN_MONEY_GRANT", cents: 9_000, message: "May be the same money.",
+        parts: [{ cents: 3_000, message: "Held back from conversion." }, { cents: 6_000, message: "If it is, deduct this amount.", grants }],
+      }],
+    });
+    const serve = (rows: unknown[], posts: (url: string) => ReturnType<typeof json> = () => json(200, { success: true })) =>
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") return posts(url);
+        return json(200, url === "/api/admin/xero/organisation" ? { shortCode: null } : { ...QUEUE, rows });
+      });
+    const posted = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST").map(([url, init]) => [url, JSON.parse(String((init as RequestInit).body))]);
+
+    it("asks for a mark on the grant's own member, for no more than the possible duplicate, only on the part to deduct", async () => {
+      serve([flagged()]);
+      render(<XeroUnallocatedPaymentsPage />);
+      const outOfStep = within(await screen.findByRole("region", { name: "Out of step with the app" }));
+      expect(outOfStep.getAllByRole("button", { name: "Mark as sorted in Xero" })).toHaveLength(1);
+      expect(outOfStep.getByText(/100\.00 granted on .*2026, up to .*60\.00 of it/)).toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Marked as sorted in Xero" })).not.toBeInTheDocument();
+
+      fireEvent.click(outOfStep.getByRole("button", { name: "Mark as sorted in Xero" }));
+      const form = within(outOfStep.getByRole("group", { name: /Mark the overlap with .*100\.00 granted on .* as sorted in Xero/ }));
+      const amount = form.getByRole("textbox", { name: "Amount (NZD)" });
+      expect(amount).toHaveValue("60.00");
+      expect(form.getByText(/No credit is added or deducted/)).toBeInTheDocument();
+      fireEvent.change(amount, { target: { value: "60.01" } });
+      fireEvent.click(form.getByRole("button", { name: "Send for approval" }));
+      expect(await form.findByRole("alert")).toHaveTextContent(/At most .*60\.00/);
+      expect(posted()).toEqual([]);
+
+      fireEvent.change(amount, { target: { value: "60.00" } });
+      fireEvent.click(form.getByRole("button", { name: "Send for approval" }));
+      expect(await screen.findByText(/Mark that .*60\.00 was sorted in Xero sent for approval/)).toBeInTheDocument();
+      expect(posted()).toEqual([["/api/admin/members/member-9/credits", {
+        amountCents: 6_000, description: expect.stringMatching(/^Sorted in Xero on the overpayment of /), idempotencyKey: expect.any(String),
+        sortedInXero: { grantRequestId: "grant-1", xeroCashCreditId: "a" },
+      }]]);
+    });
+
+    it("shows a mark already waiting for its second officer in place of the control, and offers no withdrawal", async () => {
+      serve([flagged([{ ...MARK, pending: true }])]);
+      render(<XeroUnallocatedPaymentsPage />);
+      const outOfStep = within(await screen.findByRole("region", { name: "Out of step with the app" }));
+      expect(outOfStep.getByText(/A mark for .*60\.00 is waiting for a different finance officer/)).toBeInTheDocument();
+      expect(outOfStep.queryByRole("button", { name: "Mark as sorted in Xero" })).not.toBeInTheDocument();
+      const marks = within(screen.getByRole("region", { name: "Marked as sorted in Xero" }));
+      expect(marks.getByRole("listitem")).toHaveTextContent(/60\.00 of .*100\.00 granted on .*waiting for a different finance officer/);
+      expect(marks.queryByRole("button")).not.toBeInTheDocument();
+    });
+
+    it("lists a mark once though it counts on every document, and withdraws it with a reason", async () => {
+      serve([{ ...QUEUE.rows[0]!, overlapMarks: [MARK] }, { ...QUEUE.rows[0]!, id: "c", overlapMarks: [MARK] }]);
+      render(<XeroUnallocatedPaymentsPage />);
+      const marks = within(await screen.findByRole("region", { name: "Marked as sorted in Xero" }));
+      expect(marks.getAllByRole("listitem")).toHaveLength(1);
+      fireEvent.click(marks.getByRole("button", { name: /^Withdraw the mark for .*60\.00/ }));
+      const form = within(marks.getByRole("group", { name: "Withdraw this mark" }));
+      fireEvent.click(form.getByRole("button", { name: "Withdraw mark" }));
+      expect(form.getByRole("alert")).toHaveTextContent("Enter a reason.");
+      expect(posted()).toEqual([]);
+      fireEvent.change(form.getByRole("textbox", { name: "Reason" }), { target: { value: " Wrong grant " } });
+      fireEvent.click(form.getByRole("button", { name: "Withdraw mark" }));
+      expect(await screen.findByText(/Mark for .*60\.00 withdrawn/)).toBeInTheDocument();
+      expect(posted()).toEqual([["/api/admin/members/member-9/credits/mark-1/withdraw-mark", { reason: "Wrong grant" }]]);
+    });
+
+    it("shows the route's own refusal of a withdrawal, and keeps the form", async () => {
+      serve([{ ...QUEUE.rows[0]!, overlapMarks: [MARK] }], () => json(409, { error: "This mark is not in force." }));
+      render(<XeroUnallocatedPaymentsPage />);
+      fireEvent.click(await screen.findByRole("button", { name: /^Withdraw the mark/ }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Reason" }), { target: { value: "Wrong grant" } });
+      fireEvent.click(screen.getByRole("button", { name: "Withdraw mark" }));
+      expect(await within(screen.getByRole("group", { name: "Withdraw this mark" })).findByRole("alert")).toHaveTextContent("This mark is not in force.");
+      expect(screen.getByRole("textbox", { name: "Reason" })).toHaveValue("Wrong grant");
+    });
+
+    it("disables both controls for a finance view-only officer", async () => {
+      session.finance = "view";
+      serve([flagged([MARK])]);
+      render(<XeroUnallocatedPaymentsPage />);
+      expect(await screen.findByRole("button", { name: "Mark as sorted in Xero" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /^Withdraw the mark/ })).toBeDisabled();
+    });
   });
 });

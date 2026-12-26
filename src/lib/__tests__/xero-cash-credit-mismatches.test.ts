@@ -17,7 +17,7 @@ const backing = (overrides: Partial<XeroCashCreditBacking> = {}): XeroCashCredit
   appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...overrides,
 });
 /** The approved grant a duplicate part names, so finance can mark it as sorted in Xero (#5682). */
-const duplicateFrom = (amountCents: number, duplicateCents = amountCents) => ({ requestId: "grant", grantedOn: "2026-06-20", amountCents, duplicateCents });
+const duplicateFrom = (amountCents: number, duplicateCents = amountCents) => ({ requestId: "grant", memberId: "m1", grantedOn: "2026-06-20", amountCents, duplicateCents });
 const grantedCents = (b: XeroCashCreditBacking) => b.earlierGrants.reduce((sum, grant) => sum + grant.amountCents, 0);
 const contacts = new Map([["m1", "contact-1"], ["m2", "contact-2"]]);
 const kinds = (doc: XeroCashCreditMismatchDocument, b: XeroCashCreditBacking) =>

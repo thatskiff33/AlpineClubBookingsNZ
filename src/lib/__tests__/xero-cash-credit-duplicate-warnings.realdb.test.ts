@@ -39,10 +39,13 @@ const P = "race-5682";
 const KIM = `${P}-kim`;
 const REQUESTER = `${P}-requester`;
 const APPROVER = `${P}-approver`;
-const PEOPLE = [KIM, REQUESTER, APPROVER];
+const PAT = `${P}-pat`;
+const HOLDERS = [KIM, PAT];
+const PEOPLE = [...HOLDERS, REQUESTER, APPROVER];
 const GRANT = `${P}-grant`;
 const DOCUMENT = `${P}-document`;
 const OLDER = `${P}-older-document`;
+const RECEIPT = `${P}-receipt`;
 
 let db: (typeof import("@/lib/prisma"))["prisma"];
 let override: typeof import("@/lib/xero-test-client-override");
@@ -62,19 +65,22 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   let sequence = 0;
 
   async function clean() {
-    const corrections = (await db.adminCreditDeductionCorrection.findMany({ where: { memberId: KIM }, select: { id: true } })).map((row) => row.id);
+    const corrections = (await db.adminCreditDeductionCorrection.findMany({ where: { memberId: { in: HOLDERS } }, select: { id: true } })).map((row) => row.id);
     await db.adminCreditDeductionCorrectionLine.deleteMany({ where: { correctionId: { in: corrections } } });
-    const lots = (await db.memberCredit.findMany({ where: { memberId: KIM }, select: { id: true } })).map((row) => row.id);
+    const lots = (await db.memberCredit.findMany({ where: { memberId: { in: HOLDERS } }, select: { id: true } })).map((row) => row.id);
     const local = { OR: [{ localModel: "AdminCreditDeductionCorrection", localId: { in: corrections } }, { localModel: "MemberCredit", localId: { in: lots } }] };
     await db.xeroObjectLink.deleteMany({ where: local });
     await db.xeroSyncOperation.deleteMany({ where: local });
-    await db.adminCreditDeductionCorrection.deleteMany({ where: { memberId: KIM } });
+    await db.adminCreditDeductionCorrection.deleteMany({ where: { memberId: { in: HOLDERS } } });
     await db.memberCreditNoteAllocation.deleteMany({ where: { memberCreditId: { in: lots } } });
-    await db.memberCredit.deleteMany({ where: { memberId: KIM } });
-    await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: KIM, overlapGrantRequestId: { not: null } } });
-    await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: KIM } });
-    await db.xeroCashCredit.deleteMany({ where: { id: { in: [DOCUMENT, OLDER] } } });
-    await db.auditLog.deleteMany({ where: { OR: [{ targetId: KIM }, { memberId: { in: PEOPLE } }, { actorMemberId: { in: PEOPLE } }] } });
+    // A receipt's document names its lot (#5527): unlink the lots, then drop the documents, then the lots.
+    await db.memberCredit.updateMany({ where: { id: { in: lots } }, data: { xeroCashCreditId: null } });
+    await db.xeroCashCredit.deleteMany({ where: { id: RECEIPT } });
+    await db.memberCredit.deleteMany({ where: { memberId: { in: HOLDERS } } });
+    await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: HOLDERS }, overlapGrantRequestId: { not: null } } });
+    await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: HOLDERS } } });
+    await db.xeroCashCredit.deleteMany({ where: { id: { in: [DOCUMENT, OLDER, RECEIPT] } } });
+    await db.auditLog.deleteMany({ where: { OR: [{ targetId: { in: HOLDERS } }, { memberId: { in: PEOPLE } }, { actorMemberId: { in: PEOPLE } }] } });
   }
 
   /** An overpayment on Kim's Xero contact, in Xero and in the app's snapshot. */
@@ -96,7 +102,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   }
 
   /** An own-money grant approved before #5527, as it stands: its credit, on a Xero note or with none. */
-  async function legacyGrant(cents: number, { noted = true, id = GRANT, on = "2026-06-20" } = {}) {
+  async function legacyGrant(cents: number, { noted = true, id = GRANT, on = "2026-06-20", memberId = KIM } = {}) {
     let xeroCreditNoteId: string | null = null;
     if (noted) {
       const response = await session.xero.accountingApi.createCreditNotes(session.tenantId, { creditNotes: [{
@@ -107,10 +113,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       xeroCreditNoteId = response.body.creditNotes![0]!.creditNoteID!;
     }
     await db.adminCreditAdjustmentRequest.create({ data: {
-      id, memberId: KIM, amountCents: cents, description: "The transfer of 1 June", idempotencyKey: `${id}-key`, requestedById: REQUESTER,
+      id, memberId, amountCents: cents, description: "The transfer of 1 June", idempotencyKey: `${id}-key`, requestedById: REQUESTER,
       grantAccount: "MEMBER_OWN_MONEY", status: "APPROVED", reviewedById: APPROVER, reviewedAt: new Date(`${on}T00:00:00.000Z`),
     } });
-    return db.memberCredit.create({ data: { memberId: KIM, amountCents: cents, type: "ADMIN_ADJUSTMENT", description: "The transfer of 1 June", approvalRequestId: id, xeroCreditNoteId } });
+    return db.memberCredit.create({ data: { memberId, amountCents: cents, type: "ADMIN_ADJUSTMENT", description: "The transfer of 1 June", approvalRequestId: id, xeroCreditNoteId } });
   }
 
   /** Two officers deduct credit; its Xero correction, if any, is left queued. */
@@ -136,19 +142,19 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   }
 
   /** Case 2 up to the false advice: $300 overpaid, a $100 grant, $200 converted, and the $100 hold-back used in Xero. */
-  async function overlapSettledInXero() {
+  async function overlapSettledInXero({ granted = false } = {}) {
     const xeroDocumentId = await seedOverpayment(30_000);
-    await legacyGrant(10_000);
+    if (!granted) await legacyGrant(10_000);
     await convert(20_000);
     return { xeroDocumentId, allocationID: await resolveInXero(xeroDocumentId, 10_000) };
   }
 
   /** One officer asks for a grant's overlap with a document to be marked as sorted in Xero. */
-  async function askMark(cents: number, { grantRequestId = GRANT, xeroCashCreditId = DOCUMENT } = {}) {
-    const { request } = await credit.createAdminAdjustmentRequest(KIM, cents, "Refunded in Xero", REQUESTER, `${P}-key-${++sequence}`, { sortedInXero: { grantRequestId, xeroCashCreditId } });
+  async function askMark(cents: number, { grantRequestId = GRANT, xeroCashCreditId = DOCUMENT, memberId = KIM } = {}) {
+    const { request } = await credit.createAdminAdjustmentRequest(memberId, cents, "Refunded in Xero", REQUESTER, `${P}-key-${++sequence}`, { sortedInXero: { grantRequestId, xeroCashCreditId } });
     return request.id;
   }
-  const approve = (requestId: string) => credit.reviewAdminAdjustmentRequest(KIM, requestId, "APPROVE", APPROVER);
+  const approve = (requestId: string, memberId = KIM) => credit.reviewAdminAdjustmentRequest(memberId, requestId, "APPROVE", APPROVER);
   async function mark(cents: number, names: { grantRequestId?: string; xeroCashCreditId?: string } = {}) {
     const requestId = await askMark(cents, names);
     await approve(requestId);
@@ -216,6 +222,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     session = xeroTransport(fake);
     override.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as XeroClient });
     contactId = fake.createContact(`${P}-contact`, KIM).contactID;
+    await db.member.update({ where: { id: PAT }, data: { xeroContactId: null } });
     await db.member.update({ where: { id: KIM }, data: { xeroContactId: contactId } });
   }, 60_000);
 
@@ -515,6 +522,105 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     }, { timeout: 20_000 });
     await run;
     expect(await listed()).toEqual([]);
+  });
+
+  // Since #5527 an approver confirms a receipt grant is different money, so no new legacy overlap arises. These still do.
+  describe("overlaps that still arise after #5527", () => {
+    /** Kim converted all 300.00, then Kim's Xero contact was linked to Pat, who holds an older 100.00 grant. */
+    async function relinkedToPat() {
+      await seedOverpayment(30_000);
+      await convert(30_000);
+      await legacyGrant(10_000, { memberId: PAT });
+      await db.member.update({ where: { id: KIM }, data: { xeroContactId: null } });
+      await db.member.update({ where: { id: PAT }, data: { xeroContactId: contactId } });
+    }
+    const askPat = () => askMark(10_000, { memberId: PAT });
+    const askKimDeduction = async () =>
+      (await credit.createAdminAdjustmentRequest(KIM, -10_000, "Credited twice", REQUESTER, `${P}-key-${++sequence}`, null)).request.id;
+
+    it("a contact re-linked to a member with an older grant: the mark is on that member's grant, and clears the advice", async () => {
+      await relinkedToPat();
+      expect((await row()).mismatches.find((flag) => flag.kind === "EARLIER_OWN_MONEY_GRANT")!.parts![0]!.grants).toEqual([
+        { requestId: GRANT, memberId: PAT, grantedOn: "2026-06-20", amountCents: 10_000, duplicateCents: 10_000 },
+      ]);
+      // The mark is asked for under the grant's own member, not under whoever holds the converted credit.
+      await expect(askMark(10_000)).rejects.toThrow(/nothing to mark/);
+      await approve(await askPat(), PAT);
+      expect((await listed()).map(([kind]) => kind)).toEqual(["CREDIT_ON_OTHER_CONTACT"]);
+      expect([await balance(), await credit.getMemberCreditBalance(PAT, db as never)]).toEqual([30_000, 10_000]);
+    });
+
+    it("waits for a deduction of the converted credit asked for under its other holder", async () => {
+      await relinkedToPat();
+      const requestId = await askPat();
+      const deduction = await askKimDeduction();
+      await expect(approve(requestId, PAT)).rejects.toThrow(/deduction/);
+      await approve(deduction);
+      // Taken off the converted credit: nothing is credited twice any more, so there is nothing to mark.
+      await expect(approve(requestId, PAT)).rejects.toThrow(/nothing to mark/);
+    });
+
+    it("race: two members on one overpayment, the later waits on its key", async () => {
+      await relinkedToPat();
+      const requestId = await askPat();
+      // Kim asks for more of it while Pat's mark is approved: different ledger keys, one document key.
+      const conversion = await db.adminCreditAdjustmentRequest.create({ data: {
+        memberId: KIM, amountCents: 10_000, description: "More of it", idempotencyKey: `${P}-key-${++sequence}`, requestedById: REQUESTER, xeroCashCreditId: DOCUMENT,
+      } });
+      let runs: Promise<PromiseSettledResult<unknown>[]> = Promise.resolve([]);
+      await db.$transaction(async (tx) => {
+        await conversions.lockXeroCashCreditDocument(tx, DOCUMENT);
+        runs = Promise.allSettled([approve(requestId, PAT), approve(conversion.id)]);
+        await vi.waitFor(async () => {
+          const [waiting] = await tx.$queryRaw<{ count: number }[]>`
+            SELECT COUNT(*)::int AS count FROM pg_locks
+            WHERE locktype = 'advisory' AND NOT granted
+              AND classid = hashtext('xero-cash-credit-document')::oid
+              AND objid = hashtext(${DOCUMENT})::oid`;
+          expect(waiting?.count).toBe(2);
+        }, { timeout: 5_000 });
+      }, { timeout: 20_000 });
+      expect(await runs).toMatchObject([{ status: "fulfilled" }, { status: "rejected" }]);
+      expect(await balance()).toBe(30_000);
+    });
+
+    it("a receipt grant whose approver never saw the overpayment, because it was not in the snapshot yet", async () => {
+      // Kim's 100.00 recorded as the app's own receipt; the 300.00 overpayment of 1 June is only refreshed afterwards.
+      const receipt = fake.createCashCredit(`${P}-receipt-key`, "OVERPAYMENT", contactId, 10_000, "2026-06-20").cashCreditID;
+      await db.adminCreditAdjustmentRequest.create({ data: {
+        id: GRANT, memberId: KIM, amountCents: 10_000, description: "The transfer of 1 June", idempotencyKey: `${GRANT}-key`, requestedById: REQUESTER,
+        ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK", status: "APPROVED", reviewedById: APPROVER, reviewedAt: new Date("2026-06-20T00:00:00.000Z"),
+      } });
+      const lot = await db.memberCredit.create({ data: { memberId: KIM, amountCents: 10_000, type: "ADMIN_ADJUSTMENT", description: "The transfer of 1 June", approvalRequestId: GRANT } });
+      await db.xeroCashCredit.create({ data: {
+        id: RECEIPT, kind: "OVERPAYMENT", xeroDocumentId: receipt, xeroContactId: contactId, currencyCode: "NZD", documentDate: new Date("2026-06-20T00:00:00.000Z"),
+        totalCents: 10_000, remainingCents: 10_000, syncedAt: new Date("2026-07-01T00:00:00.000Z"), appReceiptMemberCreditId: lot.id, xeroBankTransactionId: `${P}-bank`,
+      } });
+      await db.memberCredit.update({ where: { id: lot.id }, data: { xeroCashCreditId: RECEIPT } });
+
+      await overlapSettledInXero({ granted: true });
+      expect(await listed()).toEqual([["EARLIER_OWN_MONEY_GRANT", 10_000, 10_000]]);
+      await mark(10_000);
+      expect([await listed(), await listed(RECEIPT)]).toEqual([[], []]);
+      expect(await balance()).toBe(30_000);
+    });
+
+    it("a request from before #5527 that is still pending cannot be marked or approved, only rejected", async () => {
+      const xeroDocumentId = await seedOverpayment(30_000);
+      await db.adminCreditAdjustmentRequest.create({ data: {
+        id: GRANT, memberId: KIM, amountCents: 10_000, description: "The transfer of 1 June", idempotencyKey: `${GRANT}-key`, requestedById: REQUESTER, grantAccount: "MEMBER_OWN_MONEY",
+      } });
+      await convert(20_000);
+      await resolveInXero(xeroDocumentId, 10_000);
+      const [part] = (await row()).mismatches[0]!.parts!;
+      expect(part).toMatchObject({ cents: 10_000, message: expect.stringMatching(/reject it/) });
+      expect(part!.grants).toBeUndefined();
+      await expect(askMark(10_000)).rejects.toThrow(/nothing to mark/);
+      await expect(approve(GRANT)).rejects.toThrow(/reject it and ask for a new one/);
+      await credit.reviewAdminAdjustmentRequest(KIM, GRANT, "REJECT", APPROVER);
+      expect(await listed()).toEqual([]);
+      expect(await balance()).toBe(20_000);
+    });
   });
 
   it("case 3: a deduction that lands on an older overpayment leaves the newer one's advice, which says to check first", async () => {
