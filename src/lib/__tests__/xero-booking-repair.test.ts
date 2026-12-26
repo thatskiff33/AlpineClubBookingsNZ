@@ -3597,6 +3597,19 @@ describe("runBookingXeroRepair", () => {
       });
     });
 
+    it("MUTATION ALP-1125: an invoice in flight that does not hold the money is skipped, and nothing is released", async () => {
+      const captured = ordinaryRequest();
+      const booking = bookingWith([captured]);
+      const deps = createDependencies({ bookings: [booking], operations: [makePrimaryInvoiceCreateOperation()] });
+      deps.enqueueXeroSupplementaryInvoiceOperation.mockImplementationOnce(async () => {
+        captured.status = "SUCCEEDED";
+        return { queueOperationId: "in_flight", outcome: "short-in-flight", message: "Another invoice is being sent." };
+      });
+      const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { apply: true, dependencies: deps, scope: { all: true } });
+      expect(queueAction(report.passes[0].bookings[0])).toMatchObject({ status: "skipped", resultMessage: "Another invoice is being sent." });
+      expect(deps.releaseXeroSupplementaryInvoiceOperationsForPaymentIntent).not.toHaveBeenCalled();
+    });
+
     it("is idempotent: a second run does not queue the invoice again", async () => {
       const booking = bookingWith([ordinaryRequest()]);
       const deps = createDependencies({
