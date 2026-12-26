@@ -40,7 +40,7 @@ describe("handBackDismissReasons (#5355)", () => {
   ])("%s also offers that the money never arrived, which withdraws its debt", (_label, facts) => {
     expect(handBackDismissReasons(task(facts), NO_HAND_BACK_DISPUTES, true)).toEqual(["paid-another-way", "club-keeps", "raised-in-error", "never-arrived", "not-now"]);
     const dismissal = journalHandBackDismissal(task(facts), NO_HAND_BACK_DISPUTES);
-    expect(withDismissReason(task(facts), dismissal, "dismissed", "never-arrived")).toMatchObject({ refusal: null, withdraws: true, outcome: "RAISED_IN_ERROR" });
+    expect(withDismissReason({ ...task(facts), booking: { status: "CANCELLED" } }, dismissal, "dismissed", "never-arrived")).toMatchObject({ refusal: null, withdraws: true, outcome: "RAISED_IN_ERROR" });
   });
 
   it.each([
@@ -49,7 +49,7 @@ describe("handBackDismissReasons (#5355)", () => {
     ["an edit hand-back", { occurrenceKey: "edit-refund-hand-back:mod-1" }],
   ])("MUTATION: %s cannot be closed as money that never arrived", (_label, facts) => {
     const dismissal = journalHandBackDismissal(task(facts), NO_HAND_BACK_DISPUTES);
-    expect(() => withDismissReason(task(facts), dismissal, "dismissed", "never-arrived")).toThrow(HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH);
+    expect(() => withDismissReason({ ...task(facts), booking: { status: "CANCELLED" } }, dismissal, "dismissed", "never-arrived")).toThrow(HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH);
   });
 
   it.each([

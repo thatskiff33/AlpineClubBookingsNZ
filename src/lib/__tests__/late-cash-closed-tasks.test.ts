@@ -78,7 +78,7 @@ describe("cash that rests on a task closed as raised in error", () => {
     ["an approved request that paid it", [task(18_000), appeal(18_000)], 30_000, 30_000, SWAPPED, 0],
     ["an approved request that paid part of it", [task(18_000), appeal(10_000)], 30_000, 30_000, SWAPPED, 8_000],
     ["a request itself dismissed", [task(18_000), appeal(18_000, "DISMISSED")], 30_000, 30_000, SWAPPED, 18_000],
-    ["one paid another way", [task(18_000, { dismissalOutcome: "PAID_ANOTHER_WAY" })], 30_000, 30_000, SWAPPED, 0],
+    ["one the club kept", [task(18_000, { dismissalOutcome: "CLUB_KEEPS" })], 30_000, 30_000, SWAPPED, 0],
     ["one closed before outcomes were recorded", [task(18_000, { dismissalOutcome: null })], 30_000, 30_000, SWAPPED, 0],
     ["one still open", [task(18_000, { status: "OPEN", dismissalOutcome: null })], 30_000, 30_000, SWAPPED, 0],
     ["one that never arrived", [neverArrived(18_000)], 30_000, 12_000, SWAPPED, 0],

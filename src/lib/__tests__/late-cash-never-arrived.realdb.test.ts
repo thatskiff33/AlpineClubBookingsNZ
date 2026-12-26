@@ -117,7 +117,7 @@ async function expectBooks({ cancelCreditCents = 0, ...figures }: { netCents: nu
   expect(facts ? classifyHandBacks(BOOKING_ID, facts) : []).toEqual([]);
 }
 
-async function close(taskId: string, dismissReason: "raised-in-error" | "never-arrived" | "paid-another-way"): Promise<unknown> {
+async function close(taskId: string, dismissReason: "raised-in-error" | "never-arrived"): Promise<unknown> {
   const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
   return resolveManualRefundTask({ taskId, resolution: "dismissed", note: "Checked the bank statement", actingMemberId: OFFICER_ID, recordedNightPrices: null, dismissReason }, CLUB_FORMAT_TEST);
 }
