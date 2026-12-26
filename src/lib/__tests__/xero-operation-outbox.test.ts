@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   // the re-read set it explicitly.
   findUniqueOperation: vi.fn(),
   findManyOperations: vi.fn(),
+  // ALP-1125: every change of the booking; none but the ones asked about unless a case says so.
+  findManyModifications: vi.fn(async () => [] as unknown[]),
   countOperations: vi.fn(),
   sendAdminXeroSyncErrorAlert: vi.fn(),
   // #3635 C4: the claim store under `sendAdminAlertOnceEver`, whose rule runs
@@ -127,6 +129,7 @@ vi.mock("@/lib/prisma", () => {
     booking: {
       findUnique: mocks.findUniqueBooking,
     },
+    bookingModification: { findMany: mocks.findManyModifications },
     member: {
       findUnique: mocks.findUniqueMember,
     },
@@ -428,7 +431,7 @@ import {
 } from "@/lib/xero-booking-edit-settlement";
 import { XERO_OUTBOX_QUEUE_TYPES } from "@/lib/xero-operation-outbox-payload";
 import { GroupSettlementInvoiceEmailDeferredError, XeroAppliedCreditOperationBusyError, XeroRefundCreditNoteInFlightError, XeroRefundCreditNoteUnrecordedError } from "@/lib/xero-applied-credit-operation-serialization";
-import { XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE } from "@/lib/xero-operation-error-codes";
+import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE } from "@/lib/xero-operation-error-codes";
 import { REFUND_NOTE_AWAITING_RESOLVE_RECHECK_MS } from "@/lib/xero-refund-note-in-flight";
 import { matchesWhere } from "./support/prisma-where";
 import { NOT_A_XERO_REPAIR_CLAIM } from "@/lib/xero-operation-outcome-guard";
@@ -1325,9 +1328,28 @@ describe("enqueueXeroBookingInvoiceUpdateOperation", () => {
   });
 });
 
+/**
+ * ALP-1125: the enqueue reads every attempt on the changes it bills, then their
+ * links, as lists. A row holds every column those reads filter on, and each
+ * read's own `where` decides which rows it gets.
+ */
+const attemptRow = (id: string, over: Record<string, unknown> = {}) => ({
+  id, direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", queueType: "SUPPLEMENTARY_INVOICE",
+  localModel: "BookingModification", localId: "mod_1", status: "PENDING", correlationKey: `key-${id}`,
+  startedAt: null, completedAt: null, lastErrorCode: null, manuallyResolvedAt: null, xeroObjectId: null, requestPayload: null, responsePayload: null,
+  ...over,
+});
+const invoiceLink = (over: Record<string, unknown> = {}) => ({
+  localModel: "BookingModification", localId: "mod_1", xeroObjectType: "INVOICE", xeroObjectId: "invoice_1", role: "SUPPLEMENTARY_INVOICE", active: true, metadata: null, ...over,
+});
+type ListRead = { where: Record<string, unknown> };
+const answersFrom = (rows: () => readonly object[]) => async ({ where }: ListRead) => rows().filter((row) => matchesWhere(row, where));
+const stageAttempts = (...rows: Array<Record<string, unknown>>) => mocks.findManyOperations.mockImplementation(answersFrom(() => rows));
+
 describe("enqueueXeroSupplementaryInvoiceOperation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.findManyOperations.mockResolvedValue([]);
     mocks.findFirstLink.mockResolvedValue(null);
     mocks.findUniqueBooking.mockResolvedValue({
       id: "booking_1",
@@ -6634,10 +6656,8 @@ describe("enqueueXeroSupplementaryInvoiceOperation: one invoice per anchor (#317
    * DESPITE the amounts differing, and raise it rather than queue its own.
    */
   it("finds the first settlement's invoice by anchor and raises it instead of queueing a second", async () => {
-    mocks.findFirstOperation.mockResolvedValue({ id: "op_supplementary_1" });
-    mocks.findManyOperations.mockResolvedValue([
-      {
-        id: "op_supplementary_1",
+    stageAttempts(
+      attemptRow("op_supplementary_1", {
         requestPayload: {
           queueType: "SUPPLEMENTARY_INVOICE",
           bookingId: "booking_1",
@@ -6645,8 +6665,8 @@ describe("enqueueXeroSupplementaryInvoiceOperation: one invoice per anchor (#317
           changeFeeCents: 0,
           bookingModificationId: "mod_1",
         },
-      },
-    ]);
+      }),
+    );
 
     await expect(
       enqueueXeroSupplementaryInvoiceOperation({
@@ -6679,7 +6699,7 @@ describe("enqueueXeroSupplementaryInvoiceOperation: one invoice per anchor (#317
    * The lookup is by anchor, not by correlation key. This is the assertion that
    * fails if anyone puts the amount-derived key back into the `where`.
    */
-  it("looks for an outstanding invoice by anchor, never by the amount-derived key", async () => {
+  it("looks for the change's other attempts by anchor, never by the amount-derived key", async () => {
     await enqueueXeroSupplementaryInvoiceOperation({
       bookingId: "booking_1",
       priceDiffCents: 23000,
@@ -6687,17 +6707,18 @@ describe("enqueueXeroSupplementaryInvoiceOperation: one invoice per anchor (#317
       bookingModificationId: "mod_1",
     });
 
-    const where = mocks.findFirstOperation.mock.calls[0]?.[0]?.where as Record<
+    const where = mocks.findManyOperations.mock.calls[0]?.[0]?.where as Record<
       string,
       unknown
     >;
-    expect(where).toMatchObject({
+    // Nor by queue type or status: a retry's row has no queue type, and a failed send may have raised its invoice.
+    expect(where).toEqual({
+      direction: "OUTBOUND",
+      entityType: "INVOICE",
+      operationType: "CREATE",
       localModel: "BookingModification",
-      localId: "mod_1",
-      queueType: "SUPPLEMENTARY_INVOICE",
-      status: { in: ["PENDING", "RUNNING", "WAITING_PAYMENT"] },
+      localId: { in: ["mod_1"] },
     });
-    expect(where.correlationKey).toBeUndefined();
   });
 
   /**
@@ -6705,10 +6726,8 @@ describe("enqueueXeroSupplementaryInvoiceOperation: one invoice per anchor (#317
    * what the queued invoice bills, and it must still not queue a second one.
    */
   it("a stale, smaller total neither lowers the queued invoice nor queues a second", async () => {
-    mocks.findFirstOperation.mockResolvedValue({ id: "op_supplementary_1" });
-    mocks.findManyOperations.mockResolvedValue([
-      {
-        id: "op_supplementary_1",
+    stageAttempts(
+      attemptRow("op_supplementary_1", {
         requestPayload: {
           queueType: "SUPPLEMENTARY_INVOICE",
           bookingId: "booking_1",
@@ -6716,8 +6735,8 @@ describe("enqueueXeroSupplementaryInvoiceOperation: one invoice per anchor (#317
           changeFeeCents: 0,
           bookingModificationId: "mod_1",
         },
-      },
-    ]);
+      }),
+    );
 
     await expect(
       enqueueXeroSupplementaryInvoiceOperation({
@@ -6785,56 +6804,9 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
     });
     mocks.executeRaw.mockResolvedValue(1);
 
-    mocks.findFirstLink.mockImplementation(
-      async ({ where }: { where: Record<string, unknown> }) =>
-        links.find(
-          (link) =>
-            link.localModel === where.localModel &&
-            link.localId === where.localId &&
-            link.role === where.role &&
-            link.active === where.active,
-        ) ?? null,
-    );
+    mocks.findManyLinks.mockImplementation((async ({ where }: ListRead) => links.map((link) => invoiceLink(link)).filter((link) => matchesWhere(link, where))) as never);
 
-    const matchOperations = (where: Record<string, unknown>) => {
-      const status = where.status as { in?: string[] } | undefined;
-      const payloadFilter = where.requestPayload as
-        | { path?: string[]; equals?: unknown }
-        | undefined;
-      return operations.filter((operation) => {
-        if (where.localModel && operation.localModel !== where.localModel) return false;
-        if (where.localId && operation.localId !== where.localId) return false;
-        if (where.queueType && operation.queueType !== where.queueType) return false;
-        if (status?.in && !status.in.includes(operation.status)) return false;
-        if (
-          payloadFilter?.path?.[0] === "queueType" &&
-          operation.requestPayload.queueType !== payloadFilter.equals
-        ) {
-          return false;
-        }
-        // #3193 fix round: the attach read below filters on THIS payload path
-        // rather than on the anchor, which is why it is the one change-scoped
-        // read that could ever see a second ask.
-        if (
-          payloadFilter?.path?.[0] === "bookingModificationId" &&
-          operation.requestPayload.bookingModificationId !== payloadFilter.equals
-        ) {
-          return false;
-        }
-        if (where.status && typeof where.status === "string" && operation.status !== where.status) {
-          return false;
-        }
-        return true;
-      });
-    };
-
-    mocks.findFirstOperation.mockImplementation(
-      async ({ where }: { where: Record<string, unknown> }) =>
-        matchOperations(where)[0] ?? null,
-    );
-    mocks.findManyOperations.mockImplementation(
-      async ({ where }: { where: Record<string, unknown> }) => matchOperations(where),
-    );
+    mocks.findManyOperations.mockImplementation(answersFrom(() => operations.map((operation) => attemptRow(operation.id, operation))));
     mocks.updateManyOperation.mockImplementation(
       async ({
         where,
@@ -7623,6 +7595,118 @@ describe("processQueuedXeroOutboxOperations: the payload is re-read after the cl
  * bills the earlier figure". The second is a settled share the club has to
  * collect by hand, and it produced no record of any kind.
  */
+/** ALP-1125 (`INV-PAY-183`): the $90.00 being billed again and the $30.00 that settles meanwhile, in every shape the $90.00 can have. */
+describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the change (ALP-1125)", () => {
+  const SENT_AT = new Date("2026-06-30T00:00:00.000Z");
+  const retryOf = (cents: number, billedChangeIds: string[]) => ({ supplementaryRetry: { sourceId: "op_queued", cents, billedChangeIds } });
+  const combinedPayload = (billedChangeIds: string[], cents: number) => ({
+    queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: billedChangeIds[0], priceDiffCents: cents, changeFeeCents: 0, recordPayment: false,
+    primaryInvoiceGap: true, coveredPaymentIntents: [], billedChangeIds,
+  });
+  const ask = (bookingModificationId: string, cents: number) =>
+    enqueueXeroSupplementaryInvoiceOperation({ bookingId: "booking_1", priceDiffCents: cents, changeFeeCents: 0, bookingModificationId }, { recordPayment: false });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.findUniqueBooking.mockResolvedValue({ id: "booking_1", payment: { xeroInvoiceId: "inv_existing" } });
+    mocks.findFirstOperation.mockResolvedValue(null);
+    mocks.findManyLinks.mockImplementation(async () => []);
+    mocks.findManyModifications.mockResolvedValue([
+      { id: "mod_1", priceDiffCents: 5000, changeFeeCents: 0 },
+      { id: "mod_2", priceDiffCents: 4000, changeFeeCents: 0 },
+    ]);
+    mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+    mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_new" });
+  });
+  afterEach(() => {
+    mocks.findManyModifications.mockReset().mockResolvedValue([]);
+    mocks.findManyLinks.mockReset().mockResolvedValue([]);
+  });
+
+  it("MUTATION: an officer's $90.00 retry with no queue type stops a $120.00 invoice beside it, and is not raised", async () => {
+    stageAttempts(attemptRow("op_retry", { status: "RUNNING", queueType: null, requestPayload: retryOf(9000, ["mod_1"]) }));
+    await expect(ask("mod_1", 12000)).resolves.toMatchObject({ queueOperationId: "op_retry", outcome: "short-in-flight" });
+    expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a retry already billing all of the request covers it, by its own record or by the request it replays", async () => {
+    stageAttempts(attemptRow("op_retry", { status: "RUNNING", queueType: null, requestPayload: retryOf(12000, ["mod_1"]) }));
+    await expect(ask("mod_1", 12000)).resolves.toMatchObject({ queueOperationId: "op_retry", outcome: "covers-total" });
+    // The previous version's retry wrote no record: the queued row sharing its key says what it bills.
+    stageAttempts(
+      attemptRow("op_queued", { status: "FAILED", correlationKey: "shared", requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: "mod_1", priceDiffCents: 12000, changeFeeCents: 0, recordPayment: false } }),
+      attemptRow("op_retry", { status: "RUNNING", queueType: null, correlationKey: "shared" }),
+    );
+    await expect(ask("mod_1", 12000)).resolves.toMatchObject({ queueOperationId: "op_retry", outcome: "covers-total" });
+    stageAttempts(attemptRow("op_retry", { status: "RUNNING", queueType: null }));
+    await expect(ask("mod_1", 12000), "an amount nobody wrote down covers nothing").resolves.toMatchObject({ outcome: "short-in-flight" });
+    expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a combined invoice anchored on another change is seen by the change it bills, and never raised for it", async () => {
+    for (const row of [
+      attemptRow("op_combined", { requestPayload: combinedPayload(["mod_1", "mod_2"], 9000) }),
+      attemptRow("op_combined", { status: "RUNNING", queueType: null, requestPayload: retryOf(9000, ["mod_1", "mod_2"]) }),
+    ]) {
+      stageAttempts(row);
+      await expect(ask("mod_2", 7000)).resolves.toMatchObject({ queueOperationId: "op_combined", outcome: "short-in-flight" });
+    }
+    expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: on its own anchor a combined invoice covers only the part that is not another change's", async () => {
+    stageAttempts(attemptRow("op_combined", { requestPayload: combinedPayload(["mod_1", "mod_2"], 9000) }));
+    await expect(ask("mod_1", 5000)).resolves.toMatchObject({ outcome: "covers-total" });
+    await expect(ask("mod_1", 5001)).resolves.toMatchObject({ outcome: "short-in-flight" });
+    expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a combined invoice's link stops the other change it bills, and another change's own link does not", async () => {
+    mocks.findManyLinks.mockImplementation((async ({ where }: ListRead) => [invoiceLink({ xeroObjectId: "inv_90" })].filter((link) => matchesWhere(link, where))) as never);
+    stageAttempts(attemptRow("op_combined", { status: "SUCCEEDED", xeroObjectId: "inv_90", requestPayload: combinedPayload(["mod_1", "mod_2"], 9000) }));
+    await expect(ask("mod_2", 7000)).resolves.toMatchObject({ outcome: "short-sent" });
+    expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    stageAttempts(attemptRow("op_own", { status: "SUCCEEDED", xeroObjectId: "inv_90", requestPayload: null }));
+    await expect(ask("mod_2", 7000)).resolves.toMatchObject({ outcome: "covers-total", queueOperationId: "op_new" });
+  });
+
+  it("MUTATION: a queued row is not raised while a second attempt is active beside it", async () => {
+    stageAttempts(
+      attemptRow("op_queued", { requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", priceDiffCents: 9000, changeFeeCents: 0 } }),
+      attemptRow("op_retry", { status: "RUNNING", queueType: null, requestPayload: retryOf(9000, ["mod_1"]) }),
+    );
+    await expect(ask("mod_1", 12000)).resolves.toMatchObject({ outcome: "short-in-flight" });
+    expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["was reset as stale", { lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, completedAt: SENT_AT }],
+    ["ran for 14 minutes", { lastErrorCode: "TIMEOUT", completedAt: new Date(SENT_AT.getTime() + 14 * 60_000) }],
+    ["was resolved by hand since", { lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, completedAt: SENT_AT, manuallyResolvedAt: SENT_AT }],
+  ])("MUTATION: nothing is queued beside a send that got no answer and %s", async (_which, over) => {
+    const stamp = { claimStartedAt: SENT_AT.toISOString(), sentAt: SENT_AT.toISOString(), firstSentAt: SENT_AT.toISOString(), earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"] };
+    for (const requestPayload of [{ invoices: [{}], createSending: stamp }, { invoices: [{}] }]) {
+      stageAttempts(attemptRow("op_slow", { status: "FAILED", startedAt: SENT_AT, requestPayload, ...over }));
+      await expect(ask("mod_1", 12000)).resolves.toMatchObject({ queueOperationId: null, outcome: "short-in-flight", message: expect.stringContaining("op_slow") });
+    }
+    expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a slow failure that never reached Xero, or one whose own key got its invoice later, does not hold the money back", async () => {
+    const reset = { status: "FAILED", startedAt: SENT_AT, completedAt: SENT_AT, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, correlationKey: "shared" };
+    const unsent = { claimStartedAt: SENT_AT.toISOString(), sentAt: null, firstSentAt: null, earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"] };
+    stageAttempts(attemptRow("op_unsent", { ...reset, requestPayload: { invoices: [{}], createSending: unsent } }));
+    await expect(ask("mod_1", 12000)).resolves.toMatchObject({ outcome: "covers-total", queueOperationId: "op_new" });
+    stageAttempts(
+      attemptRow("op_slow", { ...reset, requestPayload: { invoices: [{}] } }),
+      attemptRow("op_later", { status: "SUCCEEDED", xeroObjectId: "inv_90", correlationKey: "shared", completedAt: new Date(SENT_AT.getTime() + 60_000) }),
+    );
+    await expect(ask("mod_1", 12000)).resolves.toMatchObject({ outcome: "covers-total", queueOperationId: "op_new" });
+  });
+});
+
 describe("enqueueXeroSupplementaryInvoiceOperation: does the ask cover the total? (#3170)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -7655,9 +7739,8 @@ describe("enqueueXeroSupplementaryInvoiceOperation: does the ask cover the total
    * restatable set, so its amount can no longer be raised.
    */
   it("reports `short-in-flight` when the invoice is already being sent and cannot be raised", async () => {
-    mocks.findFirstOperation.mockResolvedValue({ id: "op_supplementary_1" });
     // RUNNING, so the restate's status-guarded read matches nothing.
-    mocks.findManyOperations.mockResolvedValue([]);
+    stageAttempts(attemptRow("op_supplementary_1", { status: "RUNNING" }));
 
     await expect(
       enqueueXeroSupplementaryInvoiceOperation({
@@ -7681,7 +7764,7 @@ describe("enqueueXeroSupplementaryInvoiceOperation: does the ask cover the total
   });
 
   it("reports `short-sent` when the invoice has already been sent and linked", async () => {
-    mocks.findFirstLink.mockResolvedValue({ id: "link_1" });
+    mocks.findManyLinks.mockResolvedValueOnce([invoiceLink()]);
 
     await expect(
       enqueueXeroSupplementaryInvoiceOperation({
@@ -7735,24 +7818,18 @@ describe("enqueueXeroSupplementaryInvoiceOperation: does the ask cover the total
    * operation asking for less is always raised.
    */
   it("raises a BOOKING-anchored queued invoice too, rather than matching nothing", async () => {
-    mocks.findFirstOperation.mockResolvedValue({ id: "op_booking_anchored" });
-    mocks.findManyOperations.mockImplementation(async (args: {
-      where: { localModel: string; localId: string };
-    }) =>
-      args.where.localModel === "Booking" && args.where.localId === "booking_1"
-        ? [
-            {
-              id: "op_booking_anchored",
-              requestPayload: {
-                queueType: "SUPPLEMENTARY_INVOICE",
-                bookingId: "booking_1",
-                priceDiffCents: 20000,
-                changeFeeCents: 0,
-                bookingModificationId: null,
-              },
-            },
-          ]
-        : []
+    stageAttempts(
+      attemptRow("op_booking_anchored", {
+        localModel: "Booking",
+        localId: "booking_1",
+        requestPayload: {
+          queueType: "SUPPLEMENTARY_INVOICE",
+          bookingId: "booking_1",
+          priceDiffCents: 20000,
+          changeFeeCents: 0,
+          bookingModificationId: null,
+        },
+      }),
     );
 
     await expect(
@@ -7807,7 +7884,6 @@ describe("a recovered additional payment raises exactly one supplementary invoic
     requestPayload: Record<string, unknown>;
   };
 
-  const OUTSTANDING = ["PENDING", "RUNNING", "WAITING_PAYMENT"];
   const RESTATABLE = ["PENDING", "WAITING_PAYMENT"];
 
   let store: StoredOperation[] = [];
@@ -7848,39 +7924,18 @@ describe("a recovered additional payment raises exactly one supplementary invoic
 
     mocks.startXeroSyncOperation.mockImplementation(
       (args: Record<string, unknown>) => {
-        const row: StoredOperation = {
-          id: `op_${store.length + 1}`,
+        const row = attemptRow(`op_${store.length + 1}`, {
           localModel: String(args.localModel),
           localId: String(args.localId),
           status: String(args.status ?? "PENDING"),
+          queueType: (args.requestPayload as Record<string, unknown>).queueType,
           requestPayload: args.requestPayload as Record<string, unknown>,
-        };
+        }) as unknown as StoredOperation;
         store.push(row);
         return Promise.resolve({ id: row.id });
       },
     );
-    mocks.findFirstOperation.mockImplementation(
-      (args: { where?: { localId?: string } }) =>
-        Promise.resolve(
-          store.find(
-            (row) =>
-              row.localId === args.where?.localId &&
-              row.requestPayload.queueType === "SUPPLEMENTARY_INVOICE" &&
-              OUTSTANDING.includes(row.status),
-          ) ?? null,
-        ),
-    );
-    mocks.findManyOperations.mockImplementation(
-      (args: { where?: { localId?: string } }) =>
-        Promise.resolve(
-          store.filter(
-            (row) =>
-              row.localId === args.where?.localId &&
-              row.requestPayload.queueType === "SUPPLEMENTARY_INVOICE" &&
-              RESTATABLE.includes(row.status),
-          ),
-        ),
-    );
+    mocks.findManyOperations.mockImplementation(answersFrom(() => store));
     mocks.updateManyOperation.mockImplementation(
       (args: { where?: { id?: string }; data?: Record<string, unknown> }) => {
         const row = store.find((candidate) => candidate.id === args.where?.id);
@@ -7989,7 +8044,7 @@ describe("a recovered additional payment raises exactly one supplementary invoic
    * outside the invoice; reporting success here would hide it.
    */
   it("refuses a second invoice for an anchor that already has a sent one", async () => {
-    mocks.findFirstLink.mockResolvedValue({ id: "link_1" });
+    mocks.findManyLinks.mockResolvedValueOnce([invoiceLink()]);
 
     await expect(recoverIntent()).resolves.toBe("short-sent");
     expect(supplementaryRowsFor("mod_1")).toHaveLength(0);

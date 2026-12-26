@@ -24,7 +24,12 @@ vi.mock("@/lib/prisma", async () => {
         findFirst: async (query: { where: Record<string, unknown> }) => (await many("operations")(query))[0] ?? null,
       },
       xeroObjectLink: { findMany: many("links") },
-      bookingModification: { findUnique: async ({ where }: { where: { id: string } }) => db.changes.find((row) => row.id === where.id) ?? null },
+      bookingModification: {
+        findUnique: async ({ where }: { where: { id: string } }) => db.changes.find((row) => row.id === where.id) ?? null,
+        // Every change of the booking, whichever of them was asked about: all of these are one booking's.
+        findMany: async ({ where }: { where: { booking: { modifications: { some: { id: { in: string[] } } } } } }) =>
+          db.changes.some((row) => where.booking.modifications.some.id.in.includes(row.id as string)) ? db.changes : [],
+      },
       manualRefundTask: { findUnique: async () => db.lateCaptureTask },
     },
   };
@@ -33,6 +38,7 @@ vi.mock("@/lib/prisma", async () => {
 import { prisma } from "@/lib/prisma";
 import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
+import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 import {
   findSupplementaryRetrySource,
@@ -376,6 +382,72 @@ describe("a larger request for the same change", () => {
   it("MUTATION: a rebuild from the change is refused, too, once a larger request was sent", async () => {
     ninety(SENT);
     await expect(refusal(attempt("legacy", FIRST, 5_000))).resolves.toContain("already sent (operation ninety)");
+  });
+});
+
+describe("a send Xero never answered (ALP-1125)", () => {
+  const SENT_AT = new Date("2026-06-21T00:00:00.000Z");
+  /** A failed attempt that went to Xero and got no answer, `minutes` after its claim. */
+  const unanswered = (cents: number, minutes: number, over: Partial<Row> = {}): Partial<Row> => ({
+    startedAt: SENT_AT,
+    completedAt: new Date(SENT_AT.getTime() + minutes * 60_000),
+    requestPayload: {
+      invoices: [{ type: "ACCREC" }],
+      createSending: { claimStartedAt: SENT_AT.toISOString(), sentAt: SENT_AT.toISOString(), firstSentAt: SENT_AT.toISOString(), earlierSendUnanswered: false, key: "k", cents, billedChangeIds: [FIRST] },
+    } as never,
+    ...over,
+  });
+
+  it("MUTATION: past 14 minutes its own retry is refused, with the way out; under them it is replayed under the same key", async () => {
+    queued("queued", FIRST, 5_000);
+    const slow = attempt("slow", FIRST, 5_000, unanswered(5_000, 14));
+    const reason = await refusal(slow);
+    expect(reason).toContain("operation slow");
+    expect(reason).toContain("Check Xero for it. Raise by hand only what is missing there, and then mark every failed operation for this booking change resolved.");
+    expect(reason).toContain(CARD);
+    db.operations = [];
+    queued("queued", FIRST, 5_000);
+    expect(await replayedCents(attempt("quick", FIRST, 5_000, unanswered(5_000, 13.9)))).toBe(5_000);
+  });
+
+  it("MUTATION: a stale reset counts at any length, and an officer's resolve does not end it", async () => {
+    const resolved = unanswered(5_000, 1, { lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, manuallyResolvedAt: new Date(QUEUED_AT.getTime() - 1) });
+    attempt("reset", FIRST, 5_000, resolved);
+    expect(await refusal(queued("later", FIRST, 7_000))).toContain("operation reset");
+  });
+
+  it("MUTATION: another request's retry is not sent beside it, however quick it was, unless Xero refused it", async () => {
+    attempt("other", FIRST, 5_000, unanswered(5_000, 1));
+    const larger = queued("larger", FIRST, 7_000);
+    expect(await refusal(larger)).toContain("operation other");
+    db.operations[0]!.responsePayload = JSON.stringify({ response: { statusCode: 400 } });
+    expect(await replayedCents(larger)).toBe(7_000);
+  });
+
+  it("MUTATION: Xero's no to the last send says nothing about an earlier one it never answered", async () => {
+    const over = unanswered(5_000, 1, { responsePayload: JSON.stringify({ response: { statusCode: 400 } }) as never });
+    (over.requestPayload as unknown as { createSending: { earlierSendUnanswered: boolean } }).createSending.earlierSendUnanswered = true;
+    attempt("other", FIRST, 5_000, over);
+    expect(await refusal(queued("larger", FIRST, 7_000))).toContain("operation other");
+  });
+
+  it("MUTATION: a smaller retry is not sent on to a larger request the same send would stop", async () => {
+    const smaller = queued("smaller", FIRST, 5_000, unanswered(5_000, 1));
+    smaller.requestPayload = { ...payload(FIRST, 5_000), ...(smaller.requestPayload as object) } as never;
+    queued("larger", FIRST, 9_000);
+    const reason = await refusal(smaller);
+    expect(reason).toContain("Xero never answered");
+    expect(reason).not.toContain("Retry operation larger instead");
+  });
+
+  it("MUTATION: a combined invoice's own slow send stops a retry of the other change it bills", async () => {
+    combined({ startedAt: SENT_AT, completedAt: SENT_AT, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE }, { invoices: [{}] });
+    expect(await refusal(queued("other", SECOND, 4_000))).toContain("operation queued");
+  });
+
+  it("MUTATION: a combined invoice on its way stops a retry of the other change it bills", async () => {
+    combined({ status: "RUNNING" });
+    expect(await refusal(queued("other", SECOND, 4_000))).toContain("already on its way (operation queued)");
   });
 });
 

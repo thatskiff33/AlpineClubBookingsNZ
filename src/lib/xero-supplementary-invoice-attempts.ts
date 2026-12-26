@@ -190,10 +190,15 @@ export const isStandingInvoiceLink = (link: { metadata: Prisma.JsonValue | null 
 /** Xero has this attempt's invoice: it finished, wholly or with its payment still to record. */
 export const reachedXero = (row: Pick<XeroSyncOperation, "status" | "xeroObjectId">) => row.status === "PARTIAL" || (row.status === "SUCCEEDED" && Boolean(row.xeroObjectId));
 
-/** The stamp of the claim the row is held under now, or ended under; null for one the previous version ran. */
+/**
+ * The stamp of the claim the row is held under now, or ended under; null for
+ * one the previous version ran. A stamp naming no claim is on a row made for
+ * the one attempt.
+ */
 function stampOfClaim(row: AttemptRow): CreateSendingStamp | null {
   const stamp = readCreateSendingStamp(row.requestPayload);
-  return stamp && stamp.claimStartedAt === (row.startedAt?.toISOString() ?? null) ? stamp : null;
+  if (!stamp) return null;
+  return stamp.claimStartedAt === null || stamp.claimStartedAt === row.startedAt?.toISOString() ? stamp : null;
 }
 
 /** The previous version wrote the Xero body just before its send, and no stamp. */
@@ -212,7 +217,7 @@ export function isSendingToXero(row: AttemptRow): boolean {
  * refused it and every send before that was answered. The answer stored beside
  * a stale reset is an earlier claim's, so it proves nothing.
  */
-export function hasUnansweredSend(row: AttemptRow, rows: readonly AttemptRow[]): boolean {
+function hasUnansweredSend(row: AttemptRow, rows: readonly AttemptRow[]): boolean {
   if (row.status !== "FAILED") return false;
   const stamp = readCreateSendingStamp(row.requestPayload);
   if (!stamp?.firstSentAt && !holdsUnstampedBody(row)) return false;
