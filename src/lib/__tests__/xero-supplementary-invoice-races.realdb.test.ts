@@ -133,6 +133,12 @@ function latch() {
       return ran;
     }
 
+    const waitingForAKey = (count: number) =>
+      vi.waitFor(async () => {
+        const [locks] = await prisma.$queryRaw<Array<{ waiting: number }>>`SELECT COUNT(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+        expect(locks!.waiting).toBe(count);
+      }, 10_000);
+
     /** A booking paid by bank transfer whose primary Xero invoice is raised. */
     async function invoicedBooking(): Promise<string> {
       const bookingId = `${PREFIX}b${++sequence}`;
@@ -298,16 +304,11 @@ function latch() {
             await holding.wait();
           });
           await holding.arrived;
-          const waiting = async (count: number) =>
-            vi.waitFor(async () => {
-              const [locks] = await prisma.$queryRaw<Array<{ waiting: number }>>`SELECT COUNT(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
-              expect(locks!.waiting).toBe(count);
-            }, 10_000);
           const start = { share: () => settleShare(bookingId, anchor, 3_000), retry: () => retry(row).catch(() => null) };
           const one = settlesFirst ? start.share() : start.retry();
-          await waiting(1);
+          await waitingForAKey(1);
           const two = settlesFirst ? start.retry() : start.share();
-          await waiting(2);
+          await waitingForAKey(2);
           holding.open();
           await Promise.all([blocker, one, two]);
 
@@ -468,6 +469,31 @@ function latch() {
 
         expect(invoicesCents()).toEqual([]);
         expect((await attemptsOn(anchor)).map((each) => each.status)).toEqual(["FAILED", "FAILED"]);
+      });
+
+      it("MUTATION: another writer holds the change's key: the send waits for it, and then finds the invoice it recorded", async () => {
+        const { anchor, row } = await refusedNinety();
+        const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+        const lookup = holdAtLookup();
+        const running = retry(row);
+        await lookup.arrived;
+        const holding = latch();
+        opened.push(holding.open);
+        const writer = prisma.$transaction(async (tx) => {
+          await lockSupplementaryInvoiceAnchor(tx, anchor);
+          await tx.xeroObjectLink.create({
+            data: { localModel: "BookingModification", localId: anchor, xeroObjectType: "INVOICE", xeroObjectId: `${anchor}-by-hand`, role: "SUPPLEMENTARY_INVOICE", active: true },
+          });
+          await holding.wait();
+        });
+        await holding.arrived;
+
+        lookup.open();
+        await waitingForAKey(1);
+        holding.open();
+        await writer;
+        expect(await running).toMatchObject({ succeeded: 0, failed: 1 });
+        expect(invoicesCents()).toEqual([]);
       });
 
       it("MUTATION: the previous version is sending the same change's invoice: nothing is sent beside it", async () => {
