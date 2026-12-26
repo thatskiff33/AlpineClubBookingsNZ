@@ -23,7 +23,7 @@
  */
 import { NextRequest } from "next/server";
 import type { PrismaClient } from "@prisma/client";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "@/lib/__tests__/helpers/clock";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -55,7 +55,7 @@ let reapStaleGroupSettlements: (typeof import("@/lib/cron-group-settlement-reape
 let holdRoute: typeof import("@/app/api/admin/bookings/[id]/capacity-hold/route");
 let rowHolderClient: PrismaClient;
 let observerClient: PrismaClient;
-let cancelledEmail: ReturnType<typeof vi.spyOn>;
+let cancelledEmail: MockInstance<(typeof import("@/lib/email"))["sendGroupJoinCancelledEmail"]>;
 let restoreBudget = () => {};
 
 (RUN ? describe : describe.skip)(
@@ -114,7 +114,7 @@ let restoreBudget = () => {};
     beforeEach(async () => {
       await deleteFixtures();
       const email = await import("@/lib/email");
-      cancelledEmail = vi.spyOn(email, "sendGroupJoinCancelledEmail").mockResolvedValue(undefined as never);
+      cancelledEmail = vi.spyOn(email, "sendGroupJoinCancelledEmail").mockResolvedValue(undefined);
 
       await prisma.member.create({
         data: { id: OFFICER_ID, email: `${OFFICER_ID}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Race", lastName: "Officer", ageTier: "ADULT" },
@@ -200,7 +200,7 @@ let restoreBudget = () => {};
     /** Everyone told or recorded as cancelled: the events, and who was emailed. */
     const cancelledForSomeone = async () => ({
       events: (await prisma.bookingEvent.findMany({ where: { bookingId: { in: BOOKING_IDS }, type: "CANCELLED" }, select: { bookingId: true } })).map((event) => event.bookingId),
-      emailed: cancelledEmail.mock.calls.map(([params]) => (params as { bookingContext: { bookingId: string } }).bookingContext.bookingId),
+      emailed: cancelledEmail.mock.calls.map(([params]) => (params.bookingContext as { bookingId: string }).bookingId),
     });
     const holdAudits = () => prisma.auditLog.count({ where: { entityId: JOINER_ID, action: { startsWith: "booking.admin_capacity_hold" } } });
 
