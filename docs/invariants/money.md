@@ -1231,8 +1231,8 @@ in production code is classified as posting R05 (its own function calls
 reports `HAND_BACK_WITHOUT_EVENT`, `HAND_BACK_PAID_WITHOUT_EVENT`,
 `UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT` and `KEEP_WITHOUT_EVENT` as
 integrity findings, excluding history before the journal's first M4d event, and
-`REFUND_PAYABLE_UNBALANCED` (#5668), a refund debt out of balance between its
-members, whatever its age. Its report v3 (`JOURNAL_REFUND_PAYABLE`) holds each R01 booking's open refund
+`REFUND_PAYABLE_UNBALANCED` (`INV-PAY-166`) at any age.
+Its report v3 (`JOURNAL_REFUND_PAYABLE`) holds each R01 booking's open refund
 payable equal to what its legacy records still owe on the debts the journal
 holds: hand-backs at their owed cents, open card refund rows whose debt is
 still live at their unmade slices, and a late capture held open with its

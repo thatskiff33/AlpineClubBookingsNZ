@@ -519,6 +519,12 @@ describe("#4910 runBookingMoneyCensus: the nightly booking money check", () => {
       expect(bookingMoneyCensusClassLine(twoDebts.sent[0].classes[0])).toBe("REFUND_PAYABLE_UNBALANCED that can be repaired: 2 (bk-1)");
     });
 
+    it("MUTATION: past the ids it names, says it is debts that are left over, not bookings", async () => {
+      const bookings = Array.from({ length: BOOKING_MONEY_CENSUS_IDS_PER_CLASS }, (_, n) => unbalanced(`bk-${n}`, `debt-${n}`, true));
+      const { sent } = await nights()(reportOf(...bookings, unbalanced("bk-0", "second-debt", true)));
+      expect(bookingMoneyCensusClassLine(sent[0].classes[0])).toMatch(/: 21 \(bk-0, .*, bk-19, and 1 more refund debt\)$/);
+    });
+
     it("MUTATION: is quiet on the next night, whatever booking it is then seen from and whether it can still be repaired, and alerts a new debt", async () => {
       const night = nights();
       expect((await night(reportOf(unbalanced("bk-1", "one", true)))).sent).toHaveLength(1);

@@ -13,7 +13,7 @@
  * JSON back with `parseBookingMoneyCensusSummary`, so the two cannot disagree
  * about its shape.
  *
- * A FINDING is one census class on one booking. The server holds no owner
+ * A FINDING is one census class on one booking (or one refund debt: below). The server holds no owner
  * acknowledgement file, so the census runs with none and reports everything:
  * - `disagreement`, `coverage`, `integrity`: the records disagree, or the
  *   census could not prove they agree. This is DRIFT.
@@ -133,7 +133,7 @@ const summarySchema = z.object({
   /** The booking-ledger census's verdict, as the operator command prints it. */
   verdict: z.enum(["GATE_OPEN", "GATE_CLOSED"]),
   bookingsChecked: z.number().int().nonnegative(),
-  /** Every finding: one per class and booking. */
+  /** Every finding: one per class and booking, or per refund debt (`REFUND_PAYABLE_UNBALANCED`). */
   findings: z.number().int().nonnegative(),
   /** The findings that are drift (`isBookingMoneyCensusDrift`). */
   drift: z.number().int().nonnegative(),
@@ -216,12 +216,14 @@ export function parseBookingMoneyCensusSummary(value: unknown): BookingMoneyCens
 
 /**
  * One class's count and the ids it names, saying how many more there are: `21 (id1, ..., id20, and 1 more)`. Ids short
- * of the cap are all there are: a booking with two refund debts out of balance counts twice and is named once.
+ * of the cap are all there are: a booking with two refund debts out of balance counts twice and is named once. So for
+ * that class what is left over is debts, perhaps on a booking already named: `and 1 more refund debt`.
  */
-export function bookingMoneyCensusClassFindings(entry: Pick<BookingMoneyCensusClassSummary, "count" | "bookingIds">): string {
+export function bookingMoneyCensusClassFindings(entry: Pick<BookingMoneyCensusClassSummary, "count" | "bookingIds" | "repairable">): string {
   if (entry.bookingIds.length === 0) return String(entry.count);
   const more = entry.bookingIds.length < BOOKING_MONEY_CENSUS_IDS_PER_CLASS ? 0 : entry.count - entry.bookingIds.length;
-  return `${entry.count} (${entry.bookingIds.join(", ")}${more > 0 ? `, and ${more} more` : ""})`;
+  const what = entry.repairable === undefined ? "" : more === 1 ? " refund debt" : " refund debts";
+  return `${entry.count} (${entry.bookingIds.join(", ")}${more > 0 ? `, and ${more} more${what}` : ""})`;
 }
 
 /** One class as a plain line: its name, then its count and ids. */

@@ -269,8 +269,8 @@ function unbalancedRefundFinding(bookingId: string, family: UnbalancedRefundFami
  * bookings holding a refund debt that is not settled (`BookingHandBackJournal.hasUnsettledRefundDebt`): a family out of
  * balance always leaves one on some booking. A page with none reads nothing here; any other makes one fixed set of
  * reads, however many bookings it holds. Each booking is judged on its own debts by the owner's report's own rule, so
- * its findings are that report's. A family whose lines sit on two bookings is listed on each, as there: the nightly
- * check alerts it once, by its root key.
+ * its findings are that report's. A family whose lines sit on two bookings is listed on each of them passed here (each
+ * where a debt is not settled): the nightly check alerts it once, by its root key.
  */
 export async function readUnbalancedRefundFindings(tx: RefundFamilyDb, bookingIds: readonly string[]): Promise<Map<string, UnbalancedRefundFinding[]>> {
   if (bookingIds.length === 0) return new Map();

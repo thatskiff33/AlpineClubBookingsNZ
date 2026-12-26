@@ -4900,23 +4900,21 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 
 ## INV-PAY-166
 
-**Related:** **`INV-MONEY-037`** (the booking-ledger census),
-**`INV-MONEY-031`** (the booking-money reconciliation census),
-**`INV-PAY-047`** point (3), **`INV-LOCK-001`** (no lock tier).
+**Related:** **`INV-MONEY-037`** and **`INV-MONEY-031`** (the censuses),
+**`INV-PAY-047`** point (3), **`INV-LOCK-001`** (no lock).
 
-- **The two booking money censuses run every night, read-only** (#4910). The
+- **Both booking money censuses run nightly, read-only** (#4910). The
   `booking-money-census` job (05:30 club time) calls
   `censusBookingLedgerProjection` and `censusBookingMoneyReconciliation` as
   they are. It reads the zone and `journalInactive` outside the snapshots,
-  takes no lock, repairs nothing. It writes only its `CronJobRun` row (a
-  bounded summary: verdict, counts and up to 20 booking ids per class),
-  alert claims in `AlertCooldown`, and the alert's email rows.
+  takes no lock, repairs nothing. It writes only its `CronJobRun` row
+  (verdict, counts, up to 20 booking ids per class), alert claims in
+  `AlertCooldown`, and the alert's email.
 - **Only drift is emailed, once** (owner decision, 28 Nov 2026). A finding
-  is a census class on a booking, or a refund debt out of balance between its
+  is a census class on a booking, or one refund debt unbalanced between
   members (`REFUND_PAYABLE_UNBALANCED`, #5668), keyed by the debt and marked
-  repairable or needing a person; one admin email names each new drift
-  finding, never again. One instance at a time runs the alert step;
-  another skips it. Known classes are never emailed. A send that reached
+  repairable or not; one admin email names each new drift finding, never
+  again. One instance at a time runs the alert step. Known classes are never emailed. A send that reached
   nobody is retried; its run warns on Background Jobs.
 - **No acknowledgements on the server.** Every finding is reported. Drift
   (disagreements, coverage gaps, integrity findings, any other closed-gate
@@ -4925,10 +4923,10 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 - **A check that stopped never reads as clean.** A failed or stale latest
   run (the cron-health classifier's answer) shows "Money check did not run",
   beside the last good run's findings, without the error text.
-- **The credit faults are on Stuck States too.** Members with a negative
-  credit balance and cancelled bookings still holding applied credit each
-  have their own item, read as the credit reconciliation reads them; that
-  job still reports both to Sentry and heals nothing.
+- **The credit faults are on Stuck States too.** Negative member credit
+  balances and cancelled bookings still holding applied credit are each an
+  item, read as the credit reconciliation reads them; that job still reports
+  both to Sentry and heals nothing.
 - **Still operator-run:** the full report and the owner's `--acknowledged`
   file (`pnpm run booking-ledger:census`), `--fail-on-gap`, and every repair.
 - Named rows need membership and finance view (`INV-PAY-156`).

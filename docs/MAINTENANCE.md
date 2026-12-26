@@ -2989,8 +2989,8 @@ emailed once per debt, even when the debt is on two bookings, stays on Stuck
 States until it is gone, and holds the cut-over gate. It cannot be acknowledged.
 Nobody should be paid or charged because of the alert alone.
 
-1. See the debt. The booking id is in the alert; member ids are only in this
-   output:
+1. See the debt. The booking id is in the alert. Member ids are not: they are
+   in this output, and in `booking-ledger:census --json`:
 
    ```bash
    pnpm run member-money:refund-reservations --dry-run
@@ -2998,6 +2998,8 @@ Nobody should be paid or charged because of the alert alone.
 
    Find the booking's `REFUND_PAYABLE_UNBALANCED` row. `nets` is each member's
    share, and `repairable` says which step is next.
+   The command reads every payment within a 60-second limit. If it stops on that
+   limit, report it to the developer.
 2. **"That can be repaired"** (`repairable: true`): a refund debt withdrawn after
    a member merge, left on both records. The owner closes it on the surviving
    member. This changes the journal only:
@@ -3006,7 +3008,9 @@ Nobody should be paid or charged because of the alert alone.
    pnpm run member-money:refund-reservations --repair-refund-families
    ```
 
-   It closes every repairable debt the dry run lists, not only this one.
+   It works through every repairable debt the dry run lists, not only this one.
+   Then read `refused` and `failed` in its output: anything in either means some
+   debts were not closed.
 3. Run the dry run again. The row should be gone, and Stuck States clears after
    the next nightly run.
 4. **"That needs a person"** (`repairable: false`): the repair will not touch it.
