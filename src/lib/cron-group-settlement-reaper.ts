@@ -275,6 +275,7 @@ export async function reapStaleGroupSettlements(
 async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettlementReapResult> {
   // Read once, outside every lock (`INV-LOCK-004`).
   const clubToday = await clubTodayForStartedStay(now);
+  const kept = new Set<string>();
   const candidates = await prisma.groupBookingSettlement.findMany({
     where: reapableSettlementWhere(now),
     select: {
@@ -321,7 +322,8 @@ async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettle
     try {
       const { organiserBookingId } = settlement.groupBooking;
       // Asked first, or the invoice's alerts would say a group was released that
-      // the same question under the lock then keeps.
+      // the same question under the lock then keeps. A bed claimed while Xero is
+      // read is still seen only under the lock.
       if (claimedMomentsAgo(await latestClaimAt(prisma, organiserBookingId), now)) continue;
       const invoiceGate = await invoiceAllowsRelease(settlement, {
         now,
@@ -348,7 +350,7 @@ async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettle
         clubToday,
       });
       if (released === KEPT_AFTER_CHECK_IN) {
-        await keepAfterCheckIn(settlement.groupBookingId, result, format);
+        await keepAfterCheckIn(settlement.groupBookingId, kept, result, format);
         continue;
       }
       if (released === null || released.children.length === 0) {
@@ -373,9 +375,9 @@ async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettle
     }
   }
 
-  await releaseClaimsWithNoSettlement(now, clubToday, result, format);
+  await releaseClaimsWithNoSettlement(now, clubToday, kept, result, format);
 
-  await expireReapedChildren(now, clubToday, result, format);
+  await expireReapedChildren(now, clubToday, kept, result, format);
 
   const leftBehind = await releaseJoinersLeftBehindPaidSettlements(now);
   result.releasedToMemberPays = leftBehind.released;
@@ -474,6 +476,7 @@ const ORGANISER_ON_RELEASE_SELECT = {
 async function releaseClaimsWithNoSettlement(
   now: Date,
   clubToday: Date,
+  kept: Set<string>,
   result: GroupSettlementReapResult,
   format: ClubFormat
 ): Promise<void> {
@@ -500,7 +503,7 @@ async function releaseClaimsWithNoSettlement(
         clubToday,
       });
       if (released === KEPT_AFTER_CHECK_IN) {
-        await keepAfterCheckIn(group.id, result, format);
+        await keepAfterCheckIn(group.id, kept, result, format);
         continue;
       }
       if (released.length === 0) continue;
@@ -524,9 +527,13 @@ async function releaseClaimsWithNoSettlement(
 /** Post-commit: the group was kept past its check-in day. Count it, and tell the treasurer once. */
 async function keepAfterCheckIn(
   groupBookingId: string,
+  kept: Set<string>,
   result: GroupSettlementReapResult,
   format: ClubFormat
 ): Promise<void> {
+  // The release and the expiry can each find it in one run.
+  if (kept.has(groupBookingId)) return;
+  kept.add(groupBookingId);
   result.heldForStartedStay += 1;
   logger.warn(
     { groupBookingId },
@@ -583,6 +590,7 @@ async function releaseClaimWithNoSettlement(
 async function expireReapedChildren(
   now: Date,
   clubToday: Date,
+  kept: Set<string>,
   result: GroupSettlementReapResult,
   format: ClubFormat
 ): Promise<void> {
@@ -619,7 +627,7 @@ async function expireReapedChildren(
         clubToday,
       });
       if (cancelled === KEPT_AFTER_CHECK_IN) {
-        await keepAfterCheckIn(settlement.groupBookingId, result, format);
+        await keepAfterCheckIn(settlement.groupBookingId, kept, result, format);
         continue;
       }
       if (cancelled === null || cancelled.length === 0) {

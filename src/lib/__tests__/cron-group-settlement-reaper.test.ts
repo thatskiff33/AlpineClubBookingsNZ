@@ -1272,7 +1272,16 @@ describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () =>
       expect(alert.errorMessage).toMatch(/may already be at the lodge, and the organiser may have paid the club directly/);
       expect(alert.errorMessage).toMatch(/cannot record that payment/);
       expect(alert.errorMessage).toMatch(/can still pay by card/);
+      expect(alert.errorMessage).toMatch(/not completed within about two hours, or is declined, the app will release these beds and may later cancel/);
       expect(alert.errorMessage).toMatch(/A Full Admin can cancel/);
+    });
+
+    it("counts a group once when some joiners hold beds and others are due to expire", async () => {
+      const refunded = arriving("2026-07-31", PaymentStatus.REFUNDED);
+      mocks.settlementFindMany.mockResolvedValue([refunded]);
+      mocks.settlementFindUnique.mockResolvedValue(refunded);
+      expect((await reapStaleGroupSettlements(NOW)).heldForStartedStay).toBe(1);
+      expect(mocks.sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
     });
 
     it("does not count or alert a group nobody is owed for", async () => {

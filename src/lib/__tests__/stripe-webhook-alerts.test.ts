@@ -46,6 +46,7 @@ const {
   mockMarkGroupSettlementIntentFailed,
   mockMarkGroupSettlementIntentRefunded,
   mockGroupBookingFindUnique,
+  mockGroupSettlementFindUnique,
   mockRecordAutomaticCancelledBookingRefundTask,
   mockFindCompletedHandBackForLateCapture,
   mockSendAdminLateCaptureAutoRefundAlert,
@@ -170,6 +171,7 @@ const {
   mockMarkGroupSettlementIntentFailed: vi.fn().mockResolvedValue(undefined),
   mockMarkGroupSettlementIntentRefunded: vi.fn().mockResolvedValue({ outcome: "recorded" }),
   mockGroupBookingFindUnique: vi.fn().mockResolvedValue(null),
+  mockGroupSettlementFindUnique: vi.fn().mockResolvedValue(null),
   // #2700 close, #2760 close-or-write, #2773 both handlers.
   // `existingStatus: null` is the healthy default: nothing was already there, so
   // this call IS the record. #2774 reads this field to detect the hand-COMPLETED
@@ -318,6 +320,9 @@ vi.mock("@/lib/prisma", () => ({
     },
     groupBooking: {
       findUnique: (...args: unknown[]) => mockGroupBookingFindUnique(...args),
+    },
+    groupBookingSettlement: {
+      findUnique: (...args: unknown[]) => mockGroupSettlementFindUnique(...args),
     },
     manualRefundTask: {
       findUnique: (...args: unknown[]) => mockManualRefundTaskFindUnique(...args),
@@ -571,6 +576,7 @@ describe("Stripe webhook Xero alerting", () => {
     });
     mockMarkGroupSettlementIntentFailed.mockResolvedValue(undefined);
     mockGroupBookingFindUnique.mockResolvedValue(null);
+    mockGroupSettlementFindUnique.mockResolvedValue(null);
     mockHasReleasedXeroSupplementaryInvoiceOperationsForPaymentIntent.mockResolvedValue(
       false,
     );
@@ -2372,6 +2378,72 @@ describe("Stripe webhook Xero alerting", () => {
 
       expect(mockProcessRefund).not.toHaveBeenCalled();
       expect(told()).toEqual([]);
+    });
+  });
+
+  // ALP-1126: another window settled the group while Stripe was being asked for the refund.
+  describe("a group paid by the payment being refunded", () => {
+    const paidGroup = (status = "SUCCEEDED") =>
+      mockGroupSettlementFindUnique.mockResolvedValue({ status, groupBooking: { organiserBookingId: "org-booking" } });
+    const deliver = (outcome: string) => {
+      mockConstructWebhookEvent.mockReturnValue(groupSettlementSucceededEvent("evt_group_paid", "pi_group_mismatch"));
+      mockApplyGroupSettlementSucceeded.mockResolvedValue({ outcome, settledBookingIds: [] });
+      return POST(makeRequest());
+    };
+    const stripeHolds = (status: string, reason = "group_settlement_superseded") =>
+      mockListRefundsForPaymentIntent.mockResolvedValue([{ id: "re_1", status, amount: 50000, metadata: { groupBookingId: "group-1", reason } }]);
+    const told = () => mockSendAdminPaymentFailureAlert.mock.calls.map(([alert]) => alert.errorMessage);
+
+    it.each([
+      ["the refund could not be made", () => mockProcessRefund.mockRejectedValue(new Error("timed out"))],
+      ["Stripe refused the refund", () => mockProcessRefund.mockResolvedValue({ id: "re_1", status: "failed" })],
+    ])("never tells the admins to refund it by hand when %s, and Stripe delivers again", async (_label, fails) => {
+      paidGroup();
+      fails();
+      expect((await deliver("amount_mismatch")).status).toBe(500);
+      expect(told()).toEqual([]);
+    });
+
+    it("still says the refund failed when the group cannot be read", async () => {
+      mockGroupSettlementFindUnique.mockRejectedValue(new Error("database restarting"));
+      mockProcessRefund.mockRejectedValue(new Error("timed out"));
+      expect((await deliver("amount_mismatch")).status).toBe(500);
+      expect(told()).toEqual([expect.stringContaining("the automatic refund failed")]);
+    });
+
+    it.each([
+      ["already_settled", "SUCCEEDED", "succeeded"],
+      ["already_settled", "SUCCEEDED", "pending"],
+      ["refunded", "PARTIALLY_REFUNDED", "succeeded"],
+    ])("the next delivery finds the refund an earlier one made and says so: %s, %s, %s", async (outcome, status, refund) => {
+      paidGroup(status);
+      stripeHolds(refund);
+      expect((await deliver(outcome)).status).toBe(200);
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+      expect(told()).toEqual([expect.stringMatching(/^This group is marked paid, but its payment pi_group_mismatch/)]);
+    });
+
+    it.each([
+      ["was refused", () => stripeHolds("failed")],
+      ["is another writer's, such as a joiner's reduction", () => stripeHolds("succeeded", "group_child_reduction")],
+      ["does not exist", () => mockListRefundsForPaymentIntent.mockResolvedValue([])],
+    ])("the next delivery says nothing when the refund %s", async (_label, held) => {
+      paidGroup();
+      held();
+      expect((await deliver("already_settled")).status).toBe(200);
+      expect(told()).toEqual([]);
+    });
+
+    it("does not ask Stripe about a group that is not paid", async () => {
+      paidGroup("REFUNDED");
+      expect((await deliver("refunded")).status).toBe(200);
+      expect(mockListRefundsForPaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it("is delivered again when Stripe cannot say whether the payment was refunded", async () => {
+      paidGroup();
+      mockListRefundsForPaymentIntent.mockRejectedValue(new Error("Stripe is down"));
+      expect((await deliver("already_settled")).status).toBe(500);
     });
   });
 

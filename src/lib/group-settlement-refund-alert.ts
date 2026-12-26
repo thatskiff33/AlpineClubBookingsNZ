@@ -10,9 +10,15 @@ import { logAudit } from "@/lib/audit";
 import type { ClubFormat } from "@/lib/club-format";
 import { sendAdminPaymentFailureAlert } from "@/lib/email";
 import type { GroupSettlementRefundMark } from "@/lib/group-settlement";
+import { organiserBookingPaidByIntent } from "@/lib/group-settlement-children";
 import logger from "@/lib/logger";
+import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
+import { listRefundsForPaymentIntent } from "@/lib/stripe";
 import { formatCents } from "@/lib/utils";
+
+/** What the webhook's refund of a group payment that settled nothing says of itself in Stripe. */
+export const SUPERSEDED_REFUND_REASON = "group_settlement_superseded";
 
 /**
  * ALP-1126: a refund the apply found already made in Stripe, by what its mark
@@ -28,9 +34,24 @@ export async function alertGroupSettlementFoundRefunded(
 }
 
 /**
+ * ALP-1126: a delivery that finds its group already paid by this payment. An
+ * earlier one may have refunded it as the organiser's other window settled the
+ * group, and stopped before it could say so. Asks Stripe for that refund, by its
+ * own reason: a joiner's reduction or a cancellation refunds this payment too. A
+ * failed read throws, so Stripe delivers again.
+ */
+export async function alertPaidGroupIfAlreadyRefunded(paymentIntent: Stripe.PaymentIntent, format: ClubFormat) {
+  const organiserBookingId = await organiserBookingPaidByIntent(prisma, paymentIntent.id);
+  if (!organiserBookingId) return;
+  const refunded = (await listRefundsForPaymentIntent(paymentIntent.id)).some(
+    ({ status, metadata }) => metadata?.reason === SUPERSEDED_REFUND_REASON && !isRefusedRefundStatus(status)
+  );
+  if (refunded) await alertPaidGroupSettlementRefundedOnce(paymentIntent, organiserBookingId, format);
+}
+
+/**
  * ALP-1126: a payment was refunded and marked the group paid, both at once. Once
- * per payment, and stored first: a later delivery finds a paid group and says
- * nothing. No screen can undo either half, so the officers are told what stands
+ * per payment, whichever delivery finds it. No screen can undo either half, so the officers are told what stands
  * and what not to do.
  */
 export async function alertPaidGroupSettlementRefundedOnce(

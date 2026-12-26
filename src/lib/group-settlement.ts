@@ -118,6 +118,7 @@ import {
   loadConfirmedChildren,
   loadSettleableChildren,
   type SettleableChild,
+  organiserBookingPaidByIntent,
 } from "@/lib/group-settlement-children";
 
 type GroupSettlementOutcome =
@@ -1683,13 +1684,8 @@ export async function markGroupSettlementIntentRefunded(
       data: { status: PaymentStatus.REFUNDED },
     });
     if (count > 0) return { outcome: "recorded" };
-    const current = await tx.groupBookingSettlement.findUnique({
-      where: { stripePaymentIntentId: paymentIntentId },
-      select: { status: true, groupBooking: { select: { organiserBookingId: true } } },
-    });
-    return current?.status === PaymentStatus.SUCCEEDED
-      ? { outcome: "group_paid", organiserBookingId: current.groupBooking.organiserBookingId }
-      : { outcome: "unchanged" };
+    const organiserBookingId = await organiserBookingPaidByIntent(tx, paymentIntentId);
+    return organiserBookingId ? { outcome: "group_paid", organiserBookingId } : { outcome: "unchanged" };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 

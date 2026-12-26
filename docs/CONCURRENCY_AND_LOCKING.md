@@ -7670,8 +7670,9 @@ the latest claim is past the deadline. The reaper's own release asks
 `groupSettlementReapDeadline` again of the row it has locked, leaves a group
 whose latest claim is under two hours old, and cancels the payment on that
 locked row, so a settle that got the lock first keeps its beds. It asks about the
-latest claim once before the lock as well, so its invoice alerts never announce a
-release the locked check then refuses. The club's day, which decides whether a
+latest claim once before the lock as well, so its invoice alerts do not announce a
+release the locked check then refuses, unless the claim lands while Xero is being
+read. The club's day, which decides whether a
 group is kept after its check-in day (`INV-PAY-016`), is read once per run
 outside every lock and handed in. The freed beds are offered to the waitlist one
 joiner after another, detached, because each offer is a transaction of its own. Beds released
@@ -7699,8 +7700,10 @@ immediately before that refund, because a release can make the group match the
 payment again, and refunds nothing if it settles. No lock spans the Stripe call,
 so a settle can still land during it: the refunded mark then changes nothing,
 re-reads the row under its own `lock(1)`, and answers `group_paid`, which sends
-the admins a different alert, once per payment. If the process stops between that
-mark and storing the alert, a redelivery finds a paid group and is silent. No lock key or order is added; the
+the admins a different alert, once per payment. If the refund fails while the group
+settles, the admins are not told to refund it by hand. A delivery that finds its
+group already paid asks Stripe for that refund, so one that stopped before the
+alert is completed by the next. No lock key or order is added; the
 two releases above are the only new sites.
 
 A joiner's payer is decided under the same `lock(1)` (`INV-PAY-109`, #3672):

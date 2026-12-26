@@ -86,7 +86,8 @@ export function refuseChangeToBoundSettlement(
   /**
    * Set by the settle transaction, which runs after the claim transaction has
    * committed: its refusal cannot say nothing changed, because beds were claimed
-   * in between. The settle gives back those it claimed, right after refusing.
+   * in between. The settle gives back those it claimed, right after refusing,
+   * except any the bound invoice bills (`releaseFailedSettleClaim`).
    */
   options?: { afterClaim?: boolean }
 ): void {

@@ -64,7 +64,14 @@ import {
   markGroupSettlementIntentRefunded,
 } from "@/lib/group-settlement";
 import { adoptSavedCardChargeAttemptForIntent } from "@/lib/saved-card-charge-settle";
-import { alertGroupSettlementFoundRefunded, alertPaidGroupSettlementRefundedOnce, alertSupersededGroupSettlementIntent } from "@/lib/group-settlement-refund-alert";
+import {
+  alertGroupSettlementFoundRefunded,
+  alertPaidGroupIfAlreadyRefunded,
+  alertPaidGroupSettlementRefundedOnce,
+  alertSupersededGroupSettlementIntent,
+  SUPERSEDED_REFUND_REASON,
+} from "@/lib/group-settlement-refund-alert";
+import { organiserBookingPaidByIntent } from "@/lib/group-settlement-children";
 import { GROUP_SETTLEMENT_INTENT_TYPE, appPaymentIntentRoute } from "@/lib/stripe-app-intent-metadata";
 import { recordUnmatchedAppStripePayment, recordUnrecognisedStripePayment } from "@/lib/unrecognised-stripe-payment";
 import { recordStripeDispute } from "@/lib/stripe-dispute";
@@ -337,8 +344,10 @@ async function handlePaymentIntentSucceeded(
     const applied = await applyGroupSettlementSucceeded(groupSettlementCapture(paymentIntent), format);
     if (settledNothing(applied.outcome)) {
       await refundSupersededGroupSettlementIntent(paymentIntent, applied.outcome, format);
-    } else if (applied.outcome === "refunded") {
+    } else if (applied.refundMark) {
       await alertGroupSettlementFoundRefunded(paymentIntent, applied.refundMark, format);
+    } else if (applied.outcome !== "settled") {
+      await alertPaidGroupIfAlreadyRefunded(paymentIntent, format);
     }
     return;
   }
@@ -1138,7 +1147,8 @@ const settledNothing = (outcome: GroupSettlementAppliedResult["outcome"]): outco
  * settle with it. So the apply is asked again right before the refund, and a
  * payment that has settled the group, or now does, is not refunded. That leaves
  * only the length of the refund call itself, which no lock may span: a settle
- * landing inside it stands beside the refund, and the admins are told so.
+ * landing inside it stands beside the refund, and the admins are told so: by this
+ * delivery, or by the next one if this stops first (`alertPaidGroupIfAlreadyRefunded`).
  */
 async function refundSupersededGroupSettlementIntent(
   paymentIntent: Stripe.PaymentIntent,
@@ -1156,7 +1166,7 @@ async function refundSupersededGroupSettlementIntent(
     const baseKey = `group_settlement_superseded_refund_${paymentIntent.id}`;
     const metadata = {
       ...(groupBookingId ? { groupBookingId } : {}),
-      reason: "group_settlement_superseded",
+      reason: SUPERSEDED_REFUND_REASON,
     };
     // #4103 (`INV-PAY-130`): moved on past each refusal Stripe holds, so a redelivery asks afresh.
     const idempotencyKey = keyAfterStripeRefusals(baseKey, await listRefundsForPaymentIntent(paymentIntent.id), {
@@ -1192,6 +1202,9 @@ async function refundSupersededGroupSettlementIntent(
       "Failed to refund superseded group settlement PaymentIntent; rethrowing so Stripe redelivers"
     );
     if (repeatedRefusal || askFailed) throw refundErr;
+    // Another window settled the group during the call: staff must not refund it
+    // by hand. The redelivery looks for the refund, in case only its answer was lost.
+    if (await organiserBookingPaidByIntent(prisma, paymentIntent.id).catch(() => null)) throw refundErr;
     await alertSupersededGroupSettlementIntent(
       paymentIntent,
       groupBookingId,

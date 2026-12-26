@@ -168,7 +168,13 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     calls: 1,
     after: ["markGroupSettlementIntentRefunded"],
     reason:
-      "ALP-1126, to be traced with #5433 PR 7 (group settlement): the officers' alert that a group was marked paid with a payment as it was refunded. Stored for the sweep before it is sent, so only a stop between the mark, which wrote nothing, and that store loses it: the redelivery then finds the group paid and is silent.",
+      "ALP-1126, to be traced with #5433 PR 7 (group settlement): the officers' alert that a group was marked paid with a payment as it was refunded. Stored for the sweep before it is sent, and a stop before that store is recovered by the redelivery (alertPaidGroupIfAlreadyRefunded, below).",
+  },
+  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#alertPaidGroupIfAlreadyRefunded": {
+    calls: 1,
+    after: ["applyGroupSettlementSucceeded"],
+    reason:
+      "Not a notice a committed change owes (ALP-1126): the apply found the group already paid and committed nothing. This is the recovery itself, for a delivery that stopped between its refund and its alert; a failure rethrows, so Stripe redelivers.",
   },
   "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#alertGroupSettlementFoundRefunded": {
     calls: 1,

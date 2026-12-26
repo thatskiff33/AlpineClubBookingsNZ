@@ -5,6 +5,7 @@
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
 import type { GroupSettlementChildWorth } from "@/lib/group-settlement-invoice-binding";
+import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import { prisma } from "@/lib/prisma";
 import { committedGroupChildrenWhere } from "@/lib/xero-group-settlement-invoice-children";
 
@@ -35,6 +36,18 @@ export async function loadSettleableChildren(
     },
     select: { id: true, finalPriceCents: true, status: true, payment: CHILD_FEE_SELECT },
   });
+}
+
+/** ALP-1126: the organiser's booking of the group this card payment has paid for, or null when it has paid for none. */
+export async function organiserBookingPaidByIntent(
+  db: Prisma.TransactionClient,
+  stripePaymentIntentId: string
+): Promise<string | null> {
+  const settlement = await db.groupBookingSettlement.findUnique({
+    where: { stripePaymentIntentId },
+    select: { status: true, groupBooking: { select: { organiserBookingId: true } } },
+  });
+  return settlement && organiserHasPaidSettlement(settlement) ? settlement.groupBooking.organiserBookingId : null;
 }
 
 /** The children a payment settles as they stand under `lock(1)`: the apply's, and the card attach's re-total. */

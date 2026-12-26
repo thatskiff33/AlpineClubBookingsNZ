@@ -1379,6 +1379,7 @@ describe("markGroupSettlementIntentRefunded", () => {
   it.each([
     ["recorded", 1, null, { outcome: "recorded" }],
     ["a group this same payment has since paid", 0, "SUCCEEDED", { outcome: "group_paid", organiserBookingId: "org-booking-1" }],
+    ["one it paid that has since returned part of it", 0, "PARTIALLY_REFUNDED", { outcome: "group_paid", organiserBookingId: "org-booking-1" }],
     ["a refund already recorded", 0, "REFUNDED", { outcome: "unchanged" }],
     ["a payment no settlement carries any more", 0, null, { outcome: "unchanged" }],
   ])("ALP-1126: answers what it found: %s", async (_label, count, status, answer) => {
