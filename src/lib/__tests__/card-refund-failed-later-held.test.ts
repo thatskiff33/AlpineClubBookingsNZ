@@ -57,6 +57,12 @@ describe("the refund a held row was held for fails too", () => {
     expect(words(tx)).toEqual([{ lastError: expect.stringContaining("Stripe has since reported re_own failed, so no money went back by it.") }]);
   });
 
+  it("MUTATION: names as failed only the refunds that have, of those its hold sent the officers to", async () => {
+    const tx = heldTx([held({ lastError: `${refundsToCheckSentence(["re_own", "re_part"])} ${APP_REFUND_HOLD_REASON}` })], [refund("re_own"), { ...refund("re_part", "succeeded", 6), amountCents: 1_000 }]);
+    expect(await tell(tx, [OWN])).toEqual([ON_HELD]);
+    expect(words(tx)).toEqual([{ lastError: expect.stringMatching(/^Stripe refunds to check: re_own, re_part\. Stripe has since reported re_own failed, .* Check each of the others in Stripe/) }]);
+  });
+
   it("MUTATION: finds the row by the refund its hold names, where the amounts say the debt is on another one", async () => {
     expect(await tell(heldTx([held()]), [{ stripeRefundId: "re_own", owedOn: [] }])).toEqual([ON_HELD]);
     expect(await tell(heldTx([held()]), [{ stripeRefundId: "re_other", owedOn: [] }])).toEqual([]);

@@ -888,7 +888,7 @@ describe("#5535: a debt refunded twice", () => {
   });
 
   it("MUTATION: once the row raised for the dashboard one is held, the app's own failing tells the officers of it, or rolls back", async () => {
-    const spent = row({ id: "op-f", status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, idempotencyKey: "card_refund_failed_later_re_dash", createdAt: at(20), allocationPlan: [slice({ madeByOperationId: "op-c" })] });
+    const spent = row({ id: "op-f", status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, idempotencyKey: "card_refund_failed_later_re_dash", createdAt: at(20), allocationPlan: [slice({ madeByOperationId: "op-c" })], lastError: "Stripe refund to check: re_1. Held." });
     const rows = [closed("re_dash"), spent];
     const refunds = [refundRow("re_1", "failed"), refundRow("re_dash", "failed", 6)];
     const heldTx = (moved: number) => {
