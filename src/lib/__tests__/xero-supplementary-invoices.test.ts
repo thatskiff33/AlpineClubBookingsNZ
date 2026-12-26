@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { matchesWhere } from "./support/prisma-where";
 import { setXeroInvoicingEnabled } from "./helpers/xero-invoicing-guard-mock";
 
 const mocks = vi.hoisted(() => ({
@@ -1364,6 +1365,18 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     expect(stored().length, "a second write puts the earlier stamp back").toBe(unsentAgain ? 2 : 1);
     expect(stored().at(-1).createSending.sentAt).toBeNull();
     expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), error);
+  });
+
+  it("MUTATION: a refusal that comes back after the stale reset still lands on this claim's failed row, and nothing else does", async () => {
+    createInvoices.mockRejectedValue(refusedByXero);
+    await expect(createXeroSupplementaryInvoice(params)).rejects.toThrow();
+    const row = (over: Record<string, unknown> = {}) => ({ id: "op_retry", status: "FAILED", startedAt: claim.startedAt, lastErrorCode: "ORPHANED_STALE_RUNNING", ...over });
+    const [body, putBack] = mocks.xeroSyncOperationUpdate.mock.calls.map(([args]) => args.where);
+    expect(matchesWhere(row(), putBack)).toBe(true);
+    expect(matchesWhere(row({ status: "RUNNING" }), putBack)).toBe(true);
+    // The body itself is written by a live claim only, and neither lands on a later claim, a queued row or another row.
+    expect(matchesWhere(row(), body)).toBe(false);
+    for (const over of [{ startedAt: new Date(0) }, { status: "PENDING" }, { status: "SUCCEEDED" }, { id: "op_other" }]) expect(matchesWhere(row(over), putBack)).toBe(false);
   });
 
   it("a throw before anything is sent leaves the claimed row to the retry that claimed it", async () => {

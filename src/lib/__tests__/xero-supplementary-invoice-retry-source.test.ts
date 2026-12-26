@@ -403,7 +403,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
     const slow = attempt("slow", FIRST, 5_000, unanswered(5_000, 14));
     const reason = await refusal(slow);
     expect(reason).toContain("operation slow");
-    expect(reason).toContain("Check Xero for it. Raise by hand only what is missing there, and then mark every failed operation for this booking change resolved.");
+    expect(reason).toContain("The app will not send another invoice for this booking change. Check Xero for that one. Raise by hand only what is missing there, and then mark every failed operation for this booking change resolved.");
     expect(reason).toContain(CARD);
     db.operations = [];
     queued("queued", FIRST, 5_000);
@@ -443,6 +443,12 @@ describe("a send Xero never answered (ALP-1125)", () => {
   it("MUTATION: a combined invoice's own slow send stops a retry of the other change it bills", async () => {
     combined({ startedAt: SENT_AT, completedAt: SENT_AT, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE }, { invoices: [{}] });
     expect(await refusal(queued("other", SECOND, 4_000))).toContain("operation queued");
+  });
+
+  it("MUTATION: a combined invoice stopped by one change's invoice says the rest may still be owed; a single one does not", async () => {
+    link(SECOND);
+    expect(await refusal(combined())).toContain("may cover only part of it");
+    expect(await refusal(queued("other", SECOND, 4_000))).not.toContain("may cover only part of it");
   });
 
   it("MUTATION: a combined invoice on its way stops a retry of the other change it bills", async () => {

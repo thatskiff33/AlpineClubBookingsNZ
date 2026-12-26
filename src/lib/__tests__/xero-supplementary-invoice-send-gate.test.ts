@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { matchesWhere } from "./support/prisma-where";
@@ -37,6 +38,7 @@ vi.mock("@/lib/prisma", () => {
 });
 
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
 import { passSupplementaryInvoiceSendGate, SupplementaryInvoiceSendStoppedError } from "@/lib/xero-supplementary-invoice-send-gate";
 
 const STARTED = new Date("2026-07-01T00:00:00.000Z");
@@ -112,6 +114,8 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     const link = (metadata: unknown) => ({ localModel: "BookingModification", localId: "mod_1", xeroObjectType: "INVOICE", role: "SUPPLEMENTARY_INVOICE", active: true, xeroObjectId: "inv_1", metadata });
     store.whileWaiting = () => { store.links = [link(null)]; };
     await expect(pass()).rejects.toThrow("already in Xero");
+    await expect(pass({ billedChangeIds: ["mod_1", "mod_2"] })).rejects.toThrow("may cover only part of it");
+    await expect(pass()).rejects.not.toThrow("may cover only part of it");
     store.links = [link({ status: "VOIDED" })];
     await expect(pass()).resolves.toBe("send");
   });
@@ -160,5 +164,24 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     store.links[0]!.localModel = "ManualRefundTask";
     store.links[0]!.localId = "task_1";
     await expect(pass({ localModel: "ManualRefundTask", billedChangeIds: ["task_1"] })).rejects.toThrow("already in Xero");
+  });
+});
+
+/** What a combined invoice leaves for the change asked about, once the other changes on it are taken off. */
+describe("readSupplementaryInvoiceAttempts covers (ALP-1125)", () => {
+  it.each([
+    ["$115 for a $70 change and a $45 one covers the $70", 11_500, 4_500, true],
+    ["$114 does not", 11_400, 4_500, false],
+    ["$20 for a $70 change and a $50 reduction does not cover the $70", 2_000, -5_000, false],
+    ["$70 beside a $50 reduction does", 7_000, -5_000, true],
+  ])("MUTATION: %s", async (_which, cents, otherCents, covered) => {
+    const combined = row("op_combined", { status: "PENDING", requestPayload: stamp({ cents, billedChangeIds: ["mod_1", "mod_2"] }) });
+    const db = {
+      bookingModification: { findMany: async () => [{ id: "mod_1", priceDiffCents: 7_000, changeFeeCents: 0 }, { id: "mod_2", priceDiffCents: otherCents, changeFeeCents: 0 }] },
+      xeroSyncOperation: { findMany: async () => [combined] },
+      xeroObjectLink: { findMany: async () => [] },
+    } as unknown as Prisma.TransactionClient;
+    const attempts = await readSupplementaryInvoiceAttempts(db, { localModel: "BookingModification", changeIds: ["mod_1"] });
+    expect(attempts.covers(attempts.rows[0]!, { localId: "mod_1", changeIds: ["mod_1"], cents: 7_000 })).toBe(covered);
   });
 });

@@ -1421,9 +1421,9 @@ No holder of this key takes a new lock after it, so wherever it composes it is t
 
 Three callers of `lockSupplementaryInvoiceAnchors` (`INV-PAY-183`; tier, order
 and site per `INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`). It is the enqueue's
-own helper, so all four take the booking's key first where a payment could be
-recorded for a capture no change can be read from, then the key of every change
-billed, sorted. Each opens its own short READ COMMITTED transaction holding
+own helper, so all but the send gate take the booking's key first where a payment
+could be recorded for a capture no change can be read from, and all four then
+take the key of every change billed, sorted. Each of the three opens its own short READ COMMITTED transaction holding
 nothing, takes no `lock(1)`, reads on that transaction, and makes no Xero call
 inside. No new key and no new raw site.
 

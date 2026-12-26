@@ -175,10 +175,11 @@ export async function readSupplementaryInvoiceAttempts(
       const billed = billedChangeIds(row);
       if (request.changeIds.some((id) => !billed.includes(id))) return false;
       // What a combined invoice bills for a change nobody asked about is that change's, never this request's.
+      // One that lowers the price adds nothing to what is left for this request.
       const elsewhere = billed.filter((id) => !request.changeIds.includes(id)).map((id) => changes.find((change) => change.id === id));
       if (elsewhere.some((change) => !change)) return false;
       const cents = centsOf(row, everyRow);
-      return cents !== null && cents - elsewhere.reduce((sum, change) => sum + change!.priceDiffCents + change!.changeFeeCents, 0) >= request.cents;
+      return cents !== null && cents - elsewhere.reduce((sum, change) => sum + Math.max(0, change!.priceDiffCents + change!.changeFeeCents), 0) >= request.cents;
     },
   };
 }

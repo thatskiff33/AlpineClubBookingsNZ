@@ -70,7 +70,11 @@ const WITHDRAWN_REASON =
   "The request this invoice was first queued with was withdrawn or marked non-replayable, so there is nothing to retry. If the member still owes money for this booking change, raise the invoice by hand in Xero and then mark this operation resolved.";
 /** ALP-1125: no retry can settle it, so the way out is by hand, for every failed operation of the change. */
 export const MAY_BE_IN_XERO_REASON = (operationId: string) =>
-  `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero and retrying this one could bill the member twice. Check Xero for it. Raise by hand only what is missing there, and then mark every failed operation for this booking change resolved.`;
+  `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero and retrying this one could bill the member twice. The app will not send another invoice for this booking change. Check Xero for that one. Raise by hand only what is missing there, and then mark every failed operation for this booking change resolved.`;
+/** Added where one invoice bills several changes: what was found may be only one change's, so it says nothing of the rest. */
+const BILLS_SEVERAL_CHANGES =
+  "This operation bills more than one booking change on one invoice, so the invoice you find may cover only part of it. Compare the two amounts before you raise anything by hand.";
+export const withOtherChanges = (reason: string, billedChangeIds: readonly string[]) => (new Set(billedChangeIds).size > 1 ? `${reason} ${BILLS_SEVERAL_CHANGES}` : reason);
 const LARGER_SENT_REASON = (operationId: string) =>
   `A larger Xero invoice for this booking change was already sent (operation ${operationId}), so retrying this one could bill the wrong amount. Check that invoice in Xero. If it was voided and the member still owes money for this change, check that no other invoice there bills it, raise one by hand for what they owe, and then mark this operation resolved. If they owe nothing more, mark this operation resolved.`;
 const CLOSED_WITHOUT_INVOICE_REASON = (operationId: string) =>
@@ -261,7 +265,8 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   const { source, withdrawn } = pickSource(operation, await readAnchorCreates(operation, db));
   const refused = (reason: string, alreadyInXero = false): SupplementaryRetryPlan => ({ kind: "refused", reason, source, alreadyInXero });
 
-  const attempts = await readSupplementaryInvoiceAttempts(db, { localModel: operation.localModel as XeroSupplementaryInvoiceAnchorModel, changeIds: retriedChangeIds(operation, source) });
+  const changeIds = retriedChangeIds(operation, source);
+  const attempts = await readSupplementaryInvoiceAttempts(db, { localModel: operation.localModel as XeroSupplementaryInvoiceAnchorModel, changeIds });
   const rows = attempts.rows.filter((row) => row.localId === operation.localId).sort(newestFirst);
   const others = rows.filter((row) => row.id !== operation.id);
   const onItsWay = attempts.rows.find((row) => row.id !== operation.id && isActiveAttempt(row));
@@ -270,13 +275,13 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   const byHand = markedMadeByHand(others, source?.row.id, source?.row.createdAt ?? operation.createdAt);
   if (byHand) return refused(withCardUnlessUnpaid(MADE_BY_HAND_REASON(byHand.id), [source, requestOf(byHand, rows)]));
 
-  if (attempts.links.some(isStandingInvoiceLink)) return refused(withCardUnlessUnpaid(ALREADY_IN_XERO_REASON, [source]), true);
+  if (attempts.links.some(isStandingInvoiceLink)) return refused(withCardUnlessUnpaid(withOtherChanges(ALREADY_IN_XERO_REASON, changeIds), [source]), true);
 
   const sharesKey = (row: XeroSyncOperation) => Boolean(operation.correlationKey) && row.correlationKey === operation.correlationKey;
   const sentBefore = others.find((row) => sharesKey(row) && reachedXero(row));
   if (sentBefore) return refused(withCardUnlessUnpaid(SENT_BEFORE_REASON(sentBefore.id), [source]));
 
-  const mayBeInXero = (row: XeroSyncOperation) => refused(withCardUnlessUnpaid(MAY_BE_IN_XERO_REASON(row.id), [source, requestOf(row, attempts.rows)]));
+  const mayBeInXero = (row: XeroSyncOperation) => refused(withCardUnlessUnpaid(withOtherChanges(MAY_BE_IN_XERO_REASON(row.id), changeIds), [source, requestOf(row, attempts.rows)]));
   const isOwnRequest = (row: XeroSyncOperation) => row.id === operation.id || sharesKey(row);
   const unanswered = attempts.rows.filter((row) => hasStampedUnansweredSend(row, attempts.rows));
   const maybeSent = attempts.rows.find((row) => mayHaveBeenSentSlowly(row, attempts.rows)) ?? unanswered.find((row) => !isOwnRequest(row));

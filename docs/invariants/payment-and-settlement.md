@@ -1848,25 +1848,26 @@ release).
   and a combined invoice on another change count.
 - **A share settling meanwhile** goes to an officer unless a live row covers it.
 - **A Retry** bills what the queued row sharing its anchor and key holds
-  (`planSupplementaryInvoiceRetry`, ALP-1119). It plans again under the keys and
-  writes its RUNNING row there, before any Xero lookup.
-- **The send gate** runs before every send. It stops where the claim ended, a
+  (`planSupplementaryInvoiceRetry`). It re-plans under the keys and writes its
+  RUNNING row there, before any Xero lookup.
+- **The send gate** precedes every send. It stops where the claim ended, a
   linked invoice stands, or another attempt is sending or may be in Xero, else
   stamps `createSending`; a refusal by Xero or our cooldown restores it.
-- **May be in Xero:** a send without an answer, reset as stale or 14 minutes old.
+- **May be in Xero:** an unanswered send, reset as stale or 14 minutes old.
   Xero has
   [forgotten its key](https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/)
-  after 6 minutes: an officer checks Xero.
+  after 6 minutes. An officer checks Xero; the app invoices that change no
+  more, even once resolved.
 - **A Retry is refused** also where one was since marked made by hand, its key
   reached Xero, the request was withdrawn, a larger one stands, another's send
   went unanswered, or its amounts are lost.
 - **Rebuilt from the change** only where no queued row survives and its key
   matches.
-- **Limits** (ALP-1154). A reply lost under 14 minutes: a larger share is still
-  queued beside it, a queued row is still raised, a retry after 6 minutes still
-  sends. A mark as a Retry claims can be missed. A gap invoice naming no
+- **Limits** (ALP-1154). A reply lost under 14 minutes: a larger share still
+  queues beside it, a queued row is still raised, a retry after 6 minutes
+  sends. A mark made after a Retry claims is missed. A gap invoice naming no
   changes is seen on its anchor only, an unmarked hand-made one never. During a
-  deploy the old version's sends pass no gate.
+  deploy old-version sends pass no gate.
 - Pinned by `xero-supplementary-invoice-races.realdb.test.ts`,
   `xero-supplementary-invoice-retry.realdb.test.ts`,
   `xero-supplementary-invoice-retry-source.test.ts` and

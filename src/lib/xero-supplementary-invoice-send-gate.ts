@@ -15,7 +15,7 @@ import {
   type CreateSendingStamp,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
-import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, MAY_BE_IN_XERO_REASON, withCard } from "@/lib/xero-supplementary-invoice-retry-source";
+import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, MAY_BE_IN_XERO_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-retry-source";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 /**
@@ -60,7 +60,10 @@ async function reasonToStop(tx: Prisma.TransactionClient, send: SupplementaryInv
   const others = attempts.rows.filter((row) => row.id !== send.claim.id);
   const sending = others.find(isSendingToXero);
   if (sending) return ALREADY_ON_ITS_WAY_REASON(sending.id);
-  const reason = (text: string) => (send.recordPayment ? withCard(text) : text);
+  const reason = (text: string) => {
+    const full = withOtherChanges(text, send.billedChangeIds);
+    return send.recordPayment ? withCard(full) : full;
+  };
   if (attempts.links.some(isStandingInvoiceLink)) return reason(ALREADY_IN_XERO_REASON);
   const maybeSent = others.find((row) => mayHaveBeenSentSlowly(row, attempts.rows));
   return maybeSent ? reason(MAY_BE_IN_XERO_REASON(maybeSent.id)) : null;
