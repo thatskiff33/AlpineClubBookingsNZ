@@ -898,6 +898,7 @@ describe("redact-sensitive-json", () => {
       [`secret="x y"newPassword: ${VALUE} was refused`, "secret=[REDACTED]newPassword:[REDACTED] was refused"],
       [`Basic "${BASIC}"then{Authorization=Bearer '${VALUE}'`, `Basic "[REDACTED]Authorization=Bearer '[REDACTED]'`],
       [`token: Bearer 'authorization': Basic '${VALUE}'`, "token:[REDACTED] 'authorization': Basic '[REDACTED]'"],
+      [`Authorization: Bearer 'authorization': Basic '${VALUE}'`, "Authorization: Bearer 'authorization': Basic '[REDACTED]'"],
       [`token: Bearer 'proxy-authorization': Basic '${VALUE}'`, "token:[REDACTED] 'proxy-authorization': Basic '[REDACTED]'"],
       [`newPassword => {"v":"x Authorization: Bearer\n${VALUE}`, "newPassword=>[REDACTED] Authorization: Bearer [REDACTED]"],
     ])("keeps the name of a second credential that is joined on: %s", (line, redacted) => {
