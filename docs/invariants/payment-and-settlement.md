@@ -2134,22 +2134,21 @@ and **`INV-PAY-147`** (slice evidence).
   expiry path: the `group-settlement-reaper` cron releases the beds when the
   group stays unpaid past its window (never past check-in, bar the waits
   below), voids the open intent, and notifies the organiser and joiners,
-  idempotently. A payment that
-  lands first always wins. So does one just recorded, or a bed claimed in the
-  last two hours: both asked again under the lock (ALP-1126).
+  idempotently. A payment landing first always wins. So does one just recorded, or
+  a bed claimed in the last two hours: both asked again under the lock (ALP-1126).
 - **A press given back the outstanding card payment never restarts that window**
   (ALP-1144): the release waits two hours from the press, never more than two
   past the deadline.
 - **Unpaid covers every way beds are held for no money** (ALP-1126): a PENDING or
   FAILED settlement; a REFUNDED one on a live group, which stays REFUNDED so the
-  refunded payment can never settle it; and beds claimed with no settlement
-  recorded, timed from the latest claim, never a later save (ALP-1164). $0.00
-  joiners owe nothing and stay; one an edit first charges is timed from that edit.
-  The last two are kept once check-in day has passed ([INV-PAY-016]).
-- **A settle that starts no payment, card or bank transfer, gives back the
-  joiners it claimed**, in its own `lock(1)` step, unless the group is cancelled,
-  paid, on a payment the claim did not see, on an outstanding payment, or
-  an invoice nobody has started on, for this total. An invoice started or raised
+  refunded payment can never settle it; and beds claimed with no settlement,
+  timed from the latest claim, never a later save (ALP-1164). $0.00 joiners
+  stay; one an edit first charges is timed from then. The last two are kept once
+  check-in day has passed ([INV-PAY-016]).
+- **A settle that starts no payment gives back the joiners it claimed**, in its
+  own `lock(1)` step, unless the group is cancelled, paid, on a payment the claim
+  did not see, on an outstanding payment, or an invoice nobody has started on, for
+  this total. An invoice started or raised
   since the claim that names joiners keeps them; the rest go back. Its worker
   names them first, and bills nobody else (ALP-1144).
 - Stuck States counts the groups this clean-up still has work for.

@@ -483,12 +483,8 @@ async function keepAfterCheckIn(
 
 /** When a bed the organiser owes for was last claimed. A later save of the joiner's booking does not count (ALP-1164). */
 async function latestClaimAt(tx: Prisma.TransactionClient, organiserBookingId: string) {
-  return latestClaim(
-    await tx.booking.findMany({
-      where: { parentBookingId: organiserBookingId, ...OWING_CHILD_WHERE },
-      select: GROUP_PLACE_SELECT,
-    })
-  );
+  const where = { parentBookingId: organiserBookingId, ...OWING_CHILD_WHERE };
+  return latestClaim(await tx.booking.findMany({ where, select: GROUP_PLACE_SELECT }));
 }
 
 /** One group of the phase above, everything re-read under `lock(1)`. */
