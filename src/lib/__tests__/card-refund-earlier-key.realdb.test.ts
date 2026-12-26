@@ -1055,12 +1055,13 @@ async function resentTwice(debt: Debt) {
         const provider = stripe(debt, { lostReplies: 1 });
         expect(await run(first.id)).toBe("failed");
         const own = provider.made[0]!;
+        // The second debt goes before the first is paid twice: after that, the app holds it (`INV-PAY-187`).
+        expect(await run((await owedEdit(debt, "second", 60)).id)).toBe("succeeded");
         const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 5 });
         const refundedInTheDashboard = async () => { provider.elsewhere.push(dashboard); await webhook(debt, [dashboard]); };
         if (onTheDashboardOne) await refundedInTheDashboard();
         expect(await run(first.id)).toBe("succeeded");
         await webhook(debt, [own, ...provider.elsewhere]);
-        expect(await run((await owedEdit(debt, "second", 60)).id)).toBe("succeeded");
         if (!onTheDashboardOne) await refundedInTheDashboard();
         const second = provider.made[1]!;
         await webhook(debt, [own, dashboard, second]);
