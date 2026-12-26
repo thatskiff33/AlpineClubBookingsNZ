@@ -238,13 +238,14 @@ async function chooseDocumentDate(
  * What a run that lost to another reversal leaves on its row. Where every one on
  * record was cancelled in Xero, the invoice Xero gave this run may be the live
  * one, and a Retry would finish the job without it (ALP-1160). What to do comes
- * first, as the panel shows only a message's start. Never "voided": it would
- * say Xero refused the job.
+ * first, as the panel shows only a message's start, and the id is not last: cut
+ * short, it can read as a phone number and hide it all. Never "voided": it
+ * would say Xero refused the job.
  */
 const LOST_TO_ANOTHER_REVERSAL_MESSAGES: Partial<Record<ReversalInvoiceNotRecordedError["outcome"], (invoiceId: string) => string>> = {
   "another-invoice": () => `This refund's reversal invoice is already on record. Press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE}`,
   "voided-invoice": (invoiceId) =>
-    `Press "${REPLACE_REVERSAL_LABEL}" and give the number of the reversal invoice that is live in Xero. Only if none is live, press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE} The one on record is no longer live there, and Xero has made another that the app has not recorded ${nameReversalInvoice(invoiceId)}.`,
+    `Press "${REPLACE_REVERSAL_LABEL}" and give the number of the reversal invoice that is live in Xero. Only if none is live, press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE} Xero has made another ${nameReversalInvoice(invoiceId)} that the app has not recorded, and the one on record is no longer live there.`,
 };
 
 /** A run whose row was no longer its own to end, an officer's answer among the reasons: it wrote no outcome, and the outbox counts it as skipped (ALP-1160). */

@@ -11,6 +11,6 @@ reason: the same import line, for the same sentence in the repair's own reason.
 
 file: src/lib/xero-sync.ts
 lines: 1183
-reason: one option on `completeXeroSyncOperation` and its hand-over to the late
-  write's trace. It has to be read on this write's own transaction, so it cannot
-  be decided by the caller. What it means is in `xero-late-partial-trace.ts`.
+reason: `replacedByHand` on `completeXeroSyncOperation`, and its hand-over to the
+  late write's trace. It has to be read on this write's own transaction, so the
+  caller cannot decide it. What it means is in `xero-operation-outcome-guard.ts`.

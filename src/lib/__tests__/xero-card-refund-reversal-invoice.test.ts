@@ -76,6 +76,7 @@ import {
   REVERSAL_RUN_STOOD_DOWN,
   enqueueCardRefundReversalInvoiceOperation,
 } from "@/lib/xero-card-refund-reversal-invoice";
+import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
 import { ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 
@@ -379,10 +380,13 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     expect(mocks.recordManifest).not.toHaveBeenCalled();
   });
 
+  // An id the panel's redaction would read as a phone number, were the message cut inside it.
+  const LATE_INVOICE_ID = "20738599-7377-4e02-93ad-3521faf38953";
+
   it("MUTATION: a run whose close has another reversal fails its own row, saying what finishes it; one already on record or answered is left alone (ALP-1102, ALP-1160)", async () => {
     const said: string[] = [];
     for (const outcome of ["another-invoice", "voided-invoice"] as const) {
-      const lost = new ReversalInvoiceNotRecordedError(outcome, { invoiceId: "inv-late" } as never);
+      const lost = new ReversalInvoiceNotRecordedError(outcome, { invoiceId: LATE_INVOICE_ID } as never);
       mocks.record.mockRejectedValue(lost);
       await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).rejects.toBe(lost);
       expect(mocks.fail).toHaveBeenLastCalledWith(xeroClaim("op-1"), lost, undefined, { keepResolvedByHand: true, lastErrorMessage: expect.stringMatching(/press Retry to finish this job: it makes no second invoice/i) });
@@ -393,9 +397,10 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     // Only where every one on record was voided is the replacement's button on the row.
     expect(said.map((message) => message.includes("Record its replacement"))).toEqual([false, true]);
     // There the invoice Xero gave this run may be the live one: it is named, and Retry is offered only once none is.
-    expect(said.map((message) => message.includes("(Xero id inv-late, "))).toEqual([false, true]);
-    // The panel shows only a message's first 200 characters.
-    expect(said[1].slice(0, 200)).toMatch(/Record its replacement.*only if none is live, press Retry/i);
+    expect(said.map((message) => message.includes(`(Xero id ${LATE_INVOICE_ID}, `))).toEqual([false, true]);
+    // The panel shows only a message's first 200 characters, and hides a sentence whose cut-off id reads as a phone number.
+    const shown = explainXeroFailure({ code: null, message: said[1], entityType: "INVOICE" });
+    expect(shown.whatItMeans).toMatch(/Record its replacement.*only if none is live, press Retry/i);
 
     mocks.fail.mockClear();
     for (const outcome of ["same-invoice", "resolved-by-hand"] as const) {
