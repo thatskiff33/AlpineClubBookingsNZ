@@ -162,7 +162,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           }}
         />,
       );
-      return [...html.slice(html.indexOf("Latest refund appeal:")).matchAll(/<span class="ml-2[^>]*>([^<]*)<\/span>/g)].map((match) => match[1]);
+      return [...html.slice(html.indexOf("Latest refund appeal:")).matchAll(/<(?:span class="ml-2|p )[^>]*>([^<]*)<\/(?:span|p)>/g)].map((match) => match[1]);
     };
     const OWED = "$80.00 is still to be refunded by bank transfer or in cash.";
     const CLOSED = "$80.00 is not being paid under this appeal: the club checked this refund and closed it.";

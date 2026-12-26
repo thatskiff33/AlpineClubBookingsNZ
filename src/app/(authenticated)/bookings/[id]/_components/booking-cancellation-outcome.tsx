@@ -64,10 +64,7 @@ export function BookingCancellationOutcome({
   const appealLines = memberAppealLines(latestAppealOutcome ?? {}, money.cents);
   // #3991: money still being handed back is the owner's, so a linked guest reads neither it nor the "Refunded" figure
   // it explains.
-  const appealOutcomeLines = [
-    ...(showCancellationCreditLines && latestAppealOutcome ? [`Refunded ${money.cents(latestAppealOutcome.refundedAmountCents)}`, ...appealLines.stillToPay] : []),
-    ...appealLines.notRefunded,
-  ];
+  const appealOutcomeLines = [...(showCancellationCreditLines ? appealLines.stillToPay : []), ...appealLines.notRefunded];
   return (
     <>
       {booking.status === "CANCELLED" && (
@@ -195,11 +192,14 @@ export function BookingCancellationOutcome({
                       Approved {money.cents(latestRefundAppeal.approvedAmountCents)}
                     </span>
                   ) : null}
+                  {latestRefundAppeal.approvedAmountCents && latestAppealOutcome && showCancellationCreditLines ? (
+                    <span className="ml-2 text-muted-foreground">
+                      Refunded {money.cents(latestAppealOutcome.refundedAmountCents)}
+                    </span>
+                  ) : null}
                   {latestRefundAppeal.approvedAmountCents
                     ? appealOutcomeLines.map((line) => (
-                        <span key={line} className="ml-2 text-muted-foreground">
-                          {line}
-                        </span>
+                        <p key={line} className="mt-1 text-muted-foreground">{line}</p>
                       ))
                     : null}
                 </div>
