@@ -7712,7 +7712,10 @@ lines it then builds bill a joiner it did not name. After a release it writes a
 FAILED or REFUNDED row
 back as it is, which restarts the expiry clock. It never throws, and the reaper
 is its backstop. The second re-reads that there is still no settlement and that
-the latest claim is past the deadline. The reaper's own release asks
+the latest claim is past the deadline. A claim's time is `Booking.groupPlaceSince`,
+which the trigger `Booking_stamp_group_place_since` copies from the row's own
+`updatedAt` in the statement that moves the joiner on (ALP-1164; the cases are
+`INV-PAY-033`'s): it takes no lock, and no writer has to remember it. The reaper's own release asks
 `groupSettlementReleaseDeadline` again of the row it has locked, leaves a group
 whose latest claim is under two hours old, and cancels the payment on that
 locked row, so a settle that got the lock first keeps its beds. It asks about the
@@ -7736,7 +7739,9 @@ release first leaves the row FAILED, and the press is given a new payment.
 
 The counterpart writers are the card apply, the card attach, the bank-transfer
 settle, the refunded and failed marks, the failed-claim release and the reaper,
-all on `lock(1)`. Two
+all on `lock(1)`. An officer's capacity hold is not: its route takes only the lodge
+key, so one placed after the reaper has read a joiner whose time is up can be
+cleared with the booking (ALP-1190). Two
 settlement writes take no `lock(1)`: the refund flips in
 `settleGroupBookingOnOrganiserCancel` and `executeGroupSettlementRefundPlan`
 (`group-cancel.ts`). They are safe because they act only on a SUCCEEDED
