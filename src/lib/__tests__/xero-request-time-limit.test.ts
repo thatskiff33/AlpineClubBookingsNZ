@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { XeroClient } from "xero-node";
 
-import { responseProvesXeroRefusedCreate } from "@/lib/xero-json";
+import { createLeftNothingInXero, markXeroErrorAfterUnansweredTry, responseProvesXeroRefusedCreate, xeroConnectionNeverOpened } from "@/lib/xero-json";
 import { installXeroRequestTimeLimit, withXeroRequestTimeLimit } from "@/lib/xero-request-time-limit";
 import { XERO_CREATE_TIME_LIMIT_MS, XERO_KEY_REPLAY_MINUTES } from "@/lib/xero-supplementary-invoice-attempts";
 
@@ -72,6 +72,44 @@ describe("withXeroRequestTimeLimit, on the wire (ALP-1154)", () => {
     const xero = await client();
     const refused = await withXeroRequestTimeLimit(LIMIT_MS, () => create(xero, "one")).catch((error: unknown) => error);
     expect(responseProvesXeroRefusedCreate(refused)).toBe(true);
+  });
+
+  it("MUTATION: a connection the address refused reads as nothing sent, as thrown and as stored; one cut once the request had gone does not (item 9)", async () => {
+    answer = (request) => { request.socket.destroy(); };
+    const xero = await client();
+    const cut = await create(xero, "cut").catch((error: unknown) => error);
+    expect(heard).toEqual(["cut"]);
+    expect(createLeftNothingInXero(cut)).toBe(false);
+
+    // Nothing listens on the port now, so the connection is refused before a byte of the request leaves.
+    server.closeAllConnections();
+    await new Promise((resolve) => { server.close(resolve); });
+    const refused = await create(xero, "refused").catch((error: unknown) => error);
+    expect(heard).toEqual(["cut"]);
+    expect(xeroConnectionNeverOpened(refused)).toBe(true);
+    expect(responseProvesXeroRefusedCreate(refused)).toBe(false);
+    // As the outbox stores it: the text itself, or wrapped in an Error whose message is that text.
+    const { sanitizeForJson } = await import("@/lib/xero-sync");
+    expect(xeroConnectionNeverOpened(sanitizeForJson(refused))).toBe(true);
+    expect(xeroConnectionNeverOpened(sanitizeForJson(new Error(String(refused))))).toBe(true);
+    // Inside a limit it is still the address's refusal, never a time-out.
+    const limited = await withXeroRequestTimeLimit(LIMIT_MS, () => create(xero, "refused")).catch((error: unknown) => error);
+    expect(xeroConnectionNeverOpened(limited)).toBe(true);
+  });
+
+  it.each([
+    ["the address refused the connection", "connect ECONNREFUSED 127.0.0.1:443", true],
+    ["the name could not be looked up", "getaddrinfo ENOTFOUND api.xero.com", true],
+    ["the name lookup failed for now", "getaddrinfo EAI_AGAIN api.xero.com", true],
+    ["the connection was reset", "read ECONNRESET", false],
+    ["the connection closed with no answer", "socket hang up", false],
+    ["the connection timed out as it opened", "connect ETIMEDOUT 203.0.113.1:443", false],
+    ["several addresses each refused it", "", false],
+  ])("MUTATION: with no status, only a connection that never opened shows nothing was sent: %s (item 9)", (_which, body, nothingSent) => {
+    const thrown = JSON.stringify({ response: { statusCode: 0, body }, body });
+    expect(xeroConnectionNeverOpened(thrown)).toBe(nothingSent);
+    expect(xeroConnectionNeverOpened({ response: { statusCode: 503, body } })).toBe(false);
+    expect(xeroConnectionNeverOpened(markXeroErrorAfterUnansweredTry({ response: { statusCode: 0, body } }))).toBe(false);
   });
 
   it("MUTATION: a create that starts at the last moment it may ends before Xero forgets its key, with a clock allowance", () => {

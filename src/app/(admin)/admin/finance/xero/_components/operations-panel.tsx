@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label"
 import { AWAITS_REFUND_NOTE_ANSWER_LABEL } from "@/lib/bank-refund-void-follow-up-copy"
 import { redactSensitiveText } from "@/lib/redact-sensitive-json"
 import { summarizeXeroOperation } from "@/lib/xero-operation-summaries"
+import { holdsUnansweredSend } from "@/lib/xero-supplementary-invoice-attempts"
 import { isSupplementaryInvoiceCreate } from "@/lib/xero-supplementary-invoice-statuses"
 import { failureStateAfterStatusChange, isResolvedInXero, resolutionLabel } from "@/lib/xero-operation-resolution"
 import { REPLACE_REVERSAL_LABEL, resolvedReversalActionLabel, reversalReplacedByLabel } from "@/lib/xero-resolve-reversal-copy"
@@ -594,7 +595,7 @@ export function OperationItem({
       </div>
       {/* #4049: a SUCCEEDED row's leftover wait or error code describes an attempt that is over. */}
       {operation.lastErrorMessage && operation.status !== "SUCCEEDED" ? (
-        <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} entityType={operation.entityType} extraInvoice={isSupplementaryInvoiceCreate(operation)} />
+        <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} entityType={operation.entityType} extraInvoice={isSupplementaryInvoiceCreate(operation)} earlierSendUnanswered={holdsUnansweredSend(operation.requestPayload)} />
       ) : null}
       {creditSpentStillActive ? (
         <p className="text-xs text-muted-foreground">

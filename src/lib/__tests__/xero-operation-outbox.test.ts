@@ -7755,6 +7755,24 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
     expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["sent a minute ago under the key it still has, so the queue may send it again: nobody is told to raise anything by hand yet", 1, "key-op_back", "may still send"],
+    ["sent five minutes ago, so the queue will not send it again: an officer checks Xero and raises what is missing", 5, "key-op_back", "by hand"],
+    ["sent a minute ago under another key, so the queue will not send it again either", 1, "key-then", "by hand"],
+  ])("MUTATION: beside a row back in the queue after a send Xero never answered, %s (ALP-1154, item 7)", async (_which, minutes, key, says) => {
+    const { NOT_QUEUED_MAY_BE_IN_XERO_REASON, NOT_QUEUED_MAY_STILL_GO_REASON } = await import("@/lib/xero-supplementary-invoice-refusals");
+    const at = new Date(Date.now() - minutes * 60_000).toISOString();
+    const stamp = { claimStartedAt: at, sentAt: at, firstSentAt: at, keyFirstUsedAt: null, earlierSendUnanswered: false, key, cents: 9000, billedChangeIds: ["mod_1"] };
+    stageAttempts(attemptRow("op_back", { requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", priceDiffCents: 9000, changeFeeCents: 0, invoices: [{}], createSending: stamp } }));
+    const answer = await ask("mod_1", 12000);
+    expect(answer).toMatchObject({ queueOperationId: "op_back", outcome: "short-in-flight" });
+    expect(answer.message).toBe((says === "by hand" ? NOT_QUEUED_MAY_BE_IN_XERO_REASON : NOT_QUEUED_MAY_STILL_GO_REASON)("op_back"));
+    expect(NOT_QUEUED_MAY_STILL_GO_REASON("op_back")).toMatch(/may still send that operation again by itself, so do not raise anything by hand yet\. Wait for it to finish, then check Xero/);
+    expect(NOT_QUEUED_MAY_BE_IN_XERO_REASON("op_back")).not.toContain("may still send");
+    expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+  });
+
   it("MUTATION: a slow failure that never reached Xero, or one whose own key got its invoice later, does not hold the money back", async () => {
     const reset = { status: "FAILED", startedAt: SENT_AT, completedAt: SENT_AT, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, correlationKey: "shared" };
     const unsent = { claimStartedAt: SENT_AT.toISOString(), sentAt: null, firstSentAt: null, earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"] };

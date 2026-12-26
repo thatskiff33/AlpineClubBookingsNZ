@@ -16,4 +16,15 @@ describe("xero-failure-explanation is safe to bundle into a client component (#4
     const mod = await import("@/lib/xero-failure-explanation");
     expect(mod.explainXeroFailure({ code: "500", message: "x" }).kind).toBe("XERO_DOWN");
   });
+
+  // ALP-1154: the panels ask the row's own stamp whether a send of it went unanswered.
+  it("reads a row's unanswered send without them too", async () => {
+    const { holdsUnansweredSend } = await import("@/lib/xero-supplementary-invoice-attempts");
+    const at = "2026-06-30T23:59:00.000Z";
+    const stamp = { claimStartedAt: at, sentAt: at, firstSentAt: at, keyFirstUsedAt: null, earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"] };
+    expect(holdsUnansweredSend({ createSending: stamp })).toBe(true);
+    expect(holdsUnansweredSend({ createSending: { ...stamp, sentAt: null, firstSentAt: null, keyFirstUsedAt: at } })).toBe(false);
+    expect(holdsUnansweredSend({ invoices: [{}] })).toBe(false);
+    expect(holdsUnansweredSend(null)).toBe(false);
+  });
 });

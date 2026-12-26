@@ -3,7 +3,7 @@ import type { Prisma, XeroSyncOperation } from "@prisma/client";
 import { isPrimaryInvoiceGapPayload, readGapBilledChangeIds } from "@/lib/additional-capture-receipt-payload";
 import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
-import { asRecord, readNumber, readString, responseProvesXeroRefusedCreate } from "@/lib/xero-json";
+import { asRecord, createLeftNothingInXero, readNumber, readString } from "@/lib/xero-json";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
@@ -42,7 +42,7 @@ export const XERO_KEY_REPLAY_MINUTES = 5;
  */
 export const XERO_CREATE_TIME_LIMIT_MS = 30_000;
 
-/** Whether Xero still remembers the key first sent at `firstSentAt`. Not where that is not known. */
+/** Whether Xero still remembers the key it first heard at `firstSentAt`. Not where that is not known. */
 export const xeroStillKnowsKey = (firstSentAt: string | null): boolean =>
   firstSentAt !== null && Date.now() - Date.parse(firstSentAt) < XERO_KEY_REPLAY_MINUTES * 60_000;
 
@@ -59,10 +59,20 @@ export interface CreateSendingStamp {
   claimStartedAt: string | null;
   /** When this claim last went to Xero; null until its send gate let it through. */
   sentAt: string | null;
-  /** When the row first went to Xero and Xero did not say no. Kept across claims. */
+  /**
+   * Set where a send of this row may be in Xero: when Xero first heard its key,
+   * as far as any row knew (`keyFirstUsedAt`), else when that send went. Kept across claims.
+   */
   firstSentAt: string | null;
+  /**
+   * When Xero first heard `key` on any try, one it refused included. Xero keeps a
+   * key for 6 minutes from its FIRST call, so once a send is unanswered its age
+   * counts from here. A key only ever refused may always go again.
+   */
+  keyFirstUsedAt: string | null;
   /** A send before the last one never got an answer, so a refusal of the last proves nothing about it. */
   earlierSendUnanswered: boolean;
+  /** The key of the send `firstSentAt` tells of. A row whose amount changed since has another (`sharesKey`). */
   key: string;
   cents: number;
   billedChangeIds: string[];
@@ -82,6 +92,7 @@ export function readCreateSendingStamp(requestPayload: unknown): CreateSendingSt
     claimStartedAt: readString(stamp.claimStartedAt),
     sentAt: readString(stamp.sentAt),
     firstSentAt: readString(stamp.firstSentAt),
+    keyFirstUsedAt: readString(stamp.keyFirstUsedAt),
     earlierSendUnanswered: stamp.earlierSendUnanswered === true,
     key: readString(stamp.key) ?? "",
     cents: readNumber(stamp.cents) ?? 0,
@@ -97,17 +108,21 @@ export function readCreateSendingStamp(requestPayload: unknown): CreateSendingSt
  * nothing was sent (ALP-1154): the previous version keeps one it does not know as
  * it sends. A failed row is read as every other reader reads it, Xero's own
  * refusal included. Null where there is nothing to drop: another queue type, a
- * send that may have reached Xero, or a row that holds neither.
+ * send that may have reached Xero, or a row that holds neither. What stays is
+ * when Xero first heard the key, on a stamp that still names the claim it was
+ * written under: a refusal used the key too.
  */
 export function withoutUnsentCreate(row: AttemptRow & Pick<XeroSyncOperation, "queueType">): Record<string, unknown> | null {
   if (row.queueType !== XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE) return null;
-  if (!readCreateSendingStamp(row.requestPayload) && !holdsXeroBody(row.requestPayload)) return null;
+  const held = readCreateSendingStamp(row.requestPayload);
+  if (!held && !holdsXeroBody(row.requestPayload)) return null;
   const stamp = stampOfClaim(row);
   const unsent = row.status === "FAILED" ? !hasUnansweredSend(row, [row]) : stamp !== null && stamp.firstSentAt === null;
   if (!unsent) return null;
   const request = { ...asRecord(row.requestPayload) };
   delete request[CREATE_SENDING_KEY];
   delete request.invoices;
+  if (held?.keyFirstUsedAt && held.claimStartedAt !== null) request[CREATE_SENDING_KEY] = { ...held, sentAt: null, firstSentAt: null, earlierSendUnanswered: false } satisfies CreateSendingStamp;
   return request;
 }
 
@@ -238,31 +253,52 @@ export function isSendingToXero(row: AttemptRow): boolean {
   return stamp ? stamp.sentAt !== null : holdsXeroBody(row.requestPayload);
 }
 
-type KeyedRow = Pick<AttemptRow, "id"> & Partial<Pick<AttemptRow, "correlationKey">>;
-/** Whether two rows send one Xero request: the same key, which a retry's row shares with the row it replays. */
-export const sharesKey = (row: KeyedRow, other: KeyedRow) => other.id === row.id || (Boolean(row.correlationKey) && other.correlationKey === row.correlationKey);
-
+type KeyedRow = Pick<AttemptRow, "id"> & Partial<Pick<AttemptRow, "correlationKey" | "requestPayload">>;
 /**
- * Whether Xero never answered a send of this failed row, so its invoice may be
- * there. A stamp of any claim says that one went out, but only the claim it was
- * written under can say that none did: the previous version keeps a stamp it
- * does not know as it sends, so any other row is judged by its Xero body. Not
- * where the same request reached Xero later, and not where Xero refused it and
- * every send before that was answered. The answer stored beside a stale reset is
- * an earlier claim's, so it proves nothing. Nor does one that ended a later claim
- * than the stamp's: that claim sent nothing, so what was refused was a lookup
- * made on the way (ALP-1154).
+ * The key a row's request went to Xero under, or would go under. Where a send of
+ * it may be in Xero that is the stamp's: the previous version can change a queued
+ * row's amount, and so its key, after such a send, and what Xero may hold is the first.
  */
-function hasUnansweredSend(row: AttemptRow, rows: readonly AttemptRow[]): boolean {
-  if (row.status !== "FAILED") return false;
+function keyOf(row: KeyedRow): string | null {
   const stamp = readCreateSendingStamp(row.requestPayload);
-  if (!stamp?.firstSentAt && (stampOfClaim(row) !== null || !holdsXeroBody(row.requestPayload))) return false;
-  const answersTheSend = row.lastErrorCode !== XERO_ORPHANED_STALE_RUNNING_ERROR_CODE && !stamp?.earlierSendUnanswered && (!stamp?.firstSentAt || stampOfClaim(row) !== null);
-  if (answersTheSend && responseProvesXeroRefusedCreate(row.responsePayload)) return false;
-  return !rows.some((other) => other.id !== row.id && sharesKey(row, other) && reachedXero(other) && (other.completedAt ?? new Date(0)) > (row.startedAt ?? new Date(0)));
+  return (stamp?.firstSentAt ? stamp.key : row.correlationKey) || null;
+}
+/** Whether two rows send one Xero request: the same key, which a retry's row shares with the row it replays. */
+export const sharesKey = (row: KeyedRow, other: KeyedRow) => other.id === row.id || (keyOf(row) !== null && keyOf(other) === keyOf(row));
+
+/** When Xero first heard `key`, on any try any of `rows` wrote down; null where none did. */
+export function keyFirstUsedAt(key: string, rows: readonly Pick<AttemptRow, "requestPayload">[]): string | null {
+  const stamps = rows.map((row) => readCreateSendingStamp(row.requestPayload)).filter((stamp) => stamp?.key === key);
+  return stamps.flatMap((stamp) => [stamp!.keyFirstUsedAt, stamp!.firstSentAt]).filter((at) => at !== null).sort()[0] ?? null;
 }
 
-/** When each failed row with `row`'s key, itself included, first sent what Xero never answered. Null for one that holds no send time, or no body to say what was sent. */
+/** The rows that end without an invoice and without failing: a waiver, or nothing left to bill. Only their stamp can say a send went out. */
+const endedUnraised = (row: Pick<AttemptRow, "status">) => row.status === "SKIPPED" || row.status === "SUCCEEDED";
+
+/**
+ * Whether Xero never answered a send of this row, so its invoice may be there,
+ * WHATEVER THE ROW'S STATUS: one put back in the queue, claimed again, or closed
+ * for a resolved sibling still holds what it sent (ALP-1154). A stamp of any
+ * claim says that one went out, but only the claim it was written under can say
+ * that none did: the previous version keeps a stamp it does not know as it
+ * sends, so any other row is judged by its Xero body. Not where the same request
+ * reached Xero later, and not where a failed row's answer shows nothing was
+ * raised and every send before that was answered. The answer stored beside a
+ * stale reset is an earlier claim's, so it proves nothing. Nor does one that
+ * ended a later claim than the stamp's: that claim sent nothing, so what was
+ * refused was a lookup made on the way.
+ */
+function hasUnansweredSend(row: AttemptRow, rows: readonly AttemptRow[]): boolean {
+  if (reachedXero(row)) return false;
+  const stamp = readCreateSendingStamp(row.requestPayload);
+  if (!stamp?.firstSentAt && (stampOfClaim(row) !== null || endedUnraised(row) || !holdsXeroBody(row.requestPayload))) return false;
+  const answersTheSend = row.status === "FAILED" && row.lastErrorCode !== XERO_ORPHANED_STALE_RUNNING_ERROR_CODE && !stamp?.earlierSendUnanswered && (!stamp?.firstSentAt || stampOfClaim(row) !== null);
+  if (answersTheSend && createLeftNothingInXero(row.responsePayload)) return false;
+  const since = row.startedAt ?? new Date(stamp?.sentAt ?? stamp?.firstSentAt ?? 0);
+  return !rows.some((other) => other.id !== row.id && sharesKey(row, other) && reachedXero(other) && (other.completedAt ?? new Date(0)) > since);
+}
+
+/** When each row with `row`'s key, itself included, first sent what Xero never answered. Null for one that holds no send time, or no body to say what was sent. */
 export function unansweredSendTimes(row: AttemptRow, rows: readonly AttemptRow[]): Array<string | null> {
   return rows
     .filter((other) => sharesKey(row, other) && hasUnansweredSend(other, rows))
@@ -270,8 +306,8 @@ export function unansweredSendTimes(row: AttemptRow, rows: readonly AttemptRow[]
 }
 
 /**
- * What Xero may hold of a failed row (ALP-1154), the one reading the enqueue, the
- * officer's retry and the send gate decide on:
+ * What Xero may hold of a row (ALP-1154), the one reading the enqueue, the
+ * officer's retry, the late-capture revive and the send gate decide on:
  * - `none`: every send of it was answered, or it never went out;
  * - `replayable`: Xero never answered, and still remembers its key, so that same
  *   request may go again;
@@ -292,11 +328,36 @@ export function unansweredSend(row: AttemptRow, rows: readonly AttemptRow[]): "n
  * own cooldown refused holds neither (`withoutUnsentCreate`).
  */
 export function queuedRowMayHaveBeenSent(row: AttemptRow, rows: readonly AttemptRow[]): boolean {
-  return Boolean(readCreateSendingStamp(row.requestPayload)?.firstSentAt) || holdsXeroBody(row.requestPayload) || unansweredSendTimes(row, rows).length > 0;
+  return holdsUnansweredSend(row.requestPayload) || holdsXeroBody(row.requestPayload) || unansweredSendTimes(row, rows).length > 0;
 }
 
-/** Whether a claimed row's own earlier send can no longer be repeated: Xero may hold its invoice and may have forgotten its key. */
-export function ownSendIsTooOld(requestPayload: unknown): boolean {
+/** Whether the row itself holds a send Xero never answered, by its own stamp. Safe in a browser: the two Xero panels ask it of the row they show. */
+export function holdsUnansweredSend(requestPayload: unknown): boolean {
+  return Boolean(readCreateSendingStamp(requestPayload)?.firstSentAt);
+}
+
+/** Whether a send of this row that may be in Xero went under another key than `key`. Xero would raise a second invoice for `key`. */
+export function sentUnderAnotherKey(requestPayload: unknown, key: string): boolean {
+  return holdsUnansweredSend(requestPayload) && readCreateSendingStamp(requestPayload)!.key !== key;
+}
+
+/**
+ * Whether a row's own earlier send can no longer be repeated under `key`, the
+ * one about to go: Xero may hold its invoice, and has forgotten its key or never
+ * heard this one. The previous version can raise a queued row's amount, and so
+ * change its key, after a send this version left unanswered on it.
+ */
+export function ownSendIsTooOld(requestPayload: unknown, key: string): boolean {
+  if (sentUnderAnotherKey(requestPayload, key)) return true;
   const firstSentAt = readCreateSendingStamp(requestPayload)?.firstSentAt ?? null;
   return (firstSentAt !== null || holdsXeroBody(requestPayload)) && !xeroStillKnowsKey(firstSentAt);
+}
+
+/**
+ * Whether the app may still send a queued row that may already be in Xero, by
+ * itself, once it is claimed: every send of its key that Xero never answered is
+ * one Xero still remembers. An officer must not raise it by hand meanwhile.
+ */
+export function queuedRowMayStillGo(row: AttemptRow, rows: readonly AttemptRow[]): boolean {
+  return !ownSendIsTooOld(row.requestPayload, row.correlationKey ?? "") && unansweredSendTimes(row, rows).every(xeroStillKnowsKey);
 }

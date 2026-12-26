@@ -4,16 +4,19 @@ import { organiserExtraWaivedBeforeRaised, ORGANISER_EXTRA_WAIVED_UNRAISED_CODE 
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { isXeroCooldownRefusal } from "@/lib/xero-cooldown-refusal";
-import { asRecord, responseProvesXeroRefusedCreate } from "@/lib/xero-json";
+import { asRecord, createLeftNothingInXero, responseProvesXeroRefusedCreate, xeroConnectionNeverOpened } from "@/lib/xero-json";
 import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
 import { outcomeWriteGuard, ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import {
   CREATE_SENDING_KEY,
+  isActiveAttempt,
   isSendingToXero,
   isStandingInvoiceLink,
+  keyFirstUsedAt,
   ownSendIsTooOld,
   readCreateSendingStamp,
   readSupplementaryInvoiceAttempts,
+  sentUnderAnotherKey,
   sharesKey,
   unansweredSend,
   unansweredSendTimes,
@@ -22,12 +25,12 @@ import {
   type CreateSendingStamp,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
-import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-refusals";
+import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON, WAITING_FOR_CARD_PAYMENT_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-refusals";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 /**
  * ALP-1125 (`INV-PAY-183`): why a supplementary invoice was stopped at the last
- * moment. Nothing was sent; the message is the officer's, on the failed row.
+ * moment. This try sent nothing; the message is the officer's, on the failed row.
  */
 export class SupplementaryInvoiceSendStoppedError extends Error {
   readonly code = XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE;
@@ -40,20 +43,23 @@ export class SupplementaryInvoiceSendStoppedError extends Error {
 /**
  * What a create's row says as its body is stored: not sent under this claim.
  * An earlier claim's send that Xero never answered is carried over, so no later
- * answer can be read as Xero's answer to that one. A row made for this one
- * attempt has no claim to name yet.
+ * answer can be read as Xero's answer to that one, and it keeps the key it went
+ * under: a send under any other is stopped (`ownSendIsTooOld`). So is when Xero
+ * first heard this key. A row made for this one attempt has no claim to name yet.
  */
 export function unsentStamp(
   earlierPayload: unknown,
   create: { claim: XeroOperationClaim | null; key: string; cents: number; billedChangeIds: string[] },
 ): CreateSendingStamp {
-  const firstSentAt = readCreateSendingStamp(earlierPayload)?.firstSentAt ?? null;
+  const earlier = readCreateSendingStamp(earlierPayload);
+  const firstSentAt = earlier?.firstSentAt ?? null;
   return {
     claimStartedAt: create.claim?.startedAt?.toISOString() ?? null,
     sentAt: null,
     firstSentAt,
+    keyFirstUsedAt: earlier?.key === create.key ? earlier.keyFirstUsedAt : null,
     earlierSendUnanswered: firstSentAt !== null,
-    key: create.key,
+    key: firstSentAt !== null ? earlier!.key : create.key,
     cents: create.cents,
     billedChangeIds: create.billedChangeIds,
   };
@@ -71,20 +77,38 @@ const mayBeInXero = (operationId: string, send: InvoiceSaid) => new Supplementar
 
 /**
  * ALP-1154: stops a queued row whose own earlier send Xero never answered, once
- * Xero may have forgotten its key. Asked of the request the claim read, BEFORE
+ * Xero may have forgotten its key, or where `key`, the one about to go, is not
+ * the one that send went under. Asked of the request the claim read, BEFORE
  * this attempt writes anything over it: a body the previous version stored with
  * no send time on it is one, and a new stamp would hide that.
  */
-export function stopIfOwnSendIsTooOld(operationId: string, claimedPayload: unknown, send: InvoiceSaid): void {
-  if (ownSendIsTooOld(claimedPayload)) throw mayBeInXero(operationId, send);
+export function stopIfOwnSendIsTooOld(operationId: string, claimedPayload: unknown, send: InvoiceSaid & { key: string }): void {
+  if (ownSendIsTooOld(claimedPayload, send.key)) throw mayBeInXero(operationId, send);
 }
 
 /**
- * What stands against sending `claim`'s invoice now, in the officer's words, or
- * else when Xero first heard its key without answering (null where it never did).
- * `ownFirstSentAt` is the row's own earlier send, which no failed row shows.
+ * What Xero knows of the key about to go (ALP-1154). Xero keeps a key for 6
+ * minutes from its FIRST call, a call it refused included as far as anyone here
+ * knows. So once a send is `unanswered`, its age counts from `firstUsedAt`, and a
+ * key only ever refused may go again however long ago that was.
  */
-async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryInvoiceSend, own: AttemptRow): Promise<{ stop: string } | { keyFirstSentAt: string | null }> {
+export interface KeyClock {
+  firstUsedAt: string | null;
+  unanswered: boolean;
+}
+
+const forgotten = (clock: KeyClock) => clock.unanswered && !xeroStillKnowsKey(clock.firstUsedAt);
+
+/**
+ * What stands against sending `claim`'s invoice now, in the officer's words, or
+ * else what Xero knows of its key. Every other row that may be in Xero stops it,
+ * whatever its status, unless it went under this same key and Xero still
+ * remembers that. One still queued or claimed is said to be on its way: it may
+ * yet go again by itself, so nobody is sent to raise it by hand.
+ */
+async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryInvoiceSend, claimed: AttemptRow): Promise<{ stop: string } | KeyClock> {
+  // Asked of the key that goes, whatever the row's column says.
+  const own = { ...claimed, correlationKey: send.key };
   const attempts = await readSupplementaryInvoiceAttempts(tx, { localModel: send.localModel, changeIds: send.billedChangeIds });
   const others = attempts.rows.filter((row) => row.id !== send.claim.id);
   const sending = others.find(isSendingToXero);
@@ -94,39 +118,44 @@ async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryIn
     const answer = unansweredSend(row, attempts.rows);
     return answer === "unknown" || (answer === "replayable" && !sharesKey(own, row));
   });
-  if (maybeSent) return { stop: officerReason(MAY_BE_IN_XERO_REASON(maybeSent.id), send) };
-  const ownFirstSentAt = readCreateSendingStamp(own.requestPayload)?.firstSentAt ?? null;
-  if (ownFirstSentAt !== null && !xeroStillKnowsKey(ownFirstSentAt)) return { stop: officerReason(MAY_BE_IN_XERO_REASON(own.id), send) };
-  const heard = [ownFirstSentAt, ...unansweredSendTimes(own, attempts.rows)].filter((at) => at !== null);
-  return { keyFirstSentAt: heard.sort()[0] ?? null };
+  if (maybeSent?.status === "WAITING_PAYMENT") return { stop: WAITING_FOR_CARD_PAYMENT_REASON(maybeSent.id) };
+  if (maybeSent) return { stop: isActiveAttempt(maybeSent) ? ALREADY_ON_ITS_WAY_REASON(maybeSent.id) : officerReason(MAY_BE_IN_XERO_REASON(maybeSent.id), send) };
+  if (sentUnderAnotherKey(own.requestPayload, send.key)) return { stop: officerReason(MAY_BE_IN_XERO_REASON(own.id), send) };
+  const unanswered = [readCreateSendingStamp(own.requestPayload)?.firstSentAt ?? null, ...unansweredSendTimes(own, attempts.rows)].filter((at) => at !== null);
+  const clock = { firstUsedAt: [keyFirstUsedAt(send.key, attempts.rows), ...unanswered].filter((at) => at !== null).sort()[0] ?? null, unanswered: unanswered.length > 0 };
+  return forgotten(clock) ? { stop: officerReason(MAY_BE_IN_XERO_REASON(own.id), send) } : clock;
 }
 
 /**
  * ALP-1154: one create may be tried several times inside `callXeroApi`, up to
- * minutes apart. Each try is asked first whether Xero still remembers the key:
- * from the send it was first left unanswered on (`keyFirstSentAt`), else from the
- * start of the first try here that failed without proof that nothing was raised.
- * A try Xero refused, a 429 most often, starts no clock: it raised nothing.
+ * minutes apart. Each try is asked first whether Xero still remembers the key,
+ * and what its failure tells is written on `clock`: a try that reached Xero used
+ * the key, and one that got no answer may have raised the invoice. Our own
+ * cooldown and a connection that never opened did neither.
  */
-export function onlyWhileXeroKnowsKey(keyFirstSentAt: string | null, tooOld: () => Error): <T>(attempt: () => Promise<T>) => Promise<T> {
-  let firstSentAt = keyFirstSentAt;
+export function onlyWhileXeroKnowsKey(clock: KeyClock, tooOld: () => Error): <T>(attempt: () => Promise<T>) => Promise<T> {
   return async (attempt) => {
-    if (firstSentAt !== null && !xeroStillKnowsKey(firstSentAt)) throw tooOld();
+    if (forgotten(clock)) throw tooOld();
     const startedAt = new Date().toISOString();
     try {
       return await attempt();
     } catch (error) {
-      if (!raisedNothing(error)) firstSentAt ??= startedAt;
+      if (!isXeroCooldownRefusal(error) && !xeroConnectionNeverOpened(error)) {
+        clock.firstUsedAt ??= startedAt;
+        if (!responseProvesXeroRefusedCreate(error)) clock.unanswered = true;
+      }
       throw error;
     }
   };
 }
 
-/** Our own cooldown, or Xero itself, refused the create, so no invoice was raised by it. */
-const raisedNothing = (error: unknown) => isXeroCooldownRefusal(error) || responseProvesXeroRefusedCreate(error);
+/** Our own cooldown or Xero itself refused the create, or it never got a connection, so no invoice was raised by it. */
+const raisedNothing = (error: unknown) => isXeroCooldownRefusal(error) || createLeftNothingInXero(error);
 
 interface SupplementaryInvoiceSend {
   claim: XeroOperationClaim;
+  /** The idempotency key the create goes to Xero under. */
+  key: string;
   bookingId: string;
   localModel: XeroSupplementaryInvoiceAnchorModel;
   billedChangeIds: string[];
@@ -140,7 +169,7 @@ interface SupplementaryInvoiceSend {
  * transaction under the keys of every change it bills: is this claim still the
  * row's, and is no other invoice for the same money in Xero, on its way there,
  * or perhaps there? ALP-1154: one sent under this same key may be repeated while
- * Xero still remembers it, and the answer says since when. Then the send is
+ * Xero still remembers it, and the answer says what Xero knows of the key. Then the send is
  * written on the row and committed, so any other run that asks finds it. A run
  * held up past the stale reset used to send beside the run that replaced it.
  *
@@ -149,7 +178,7 @@ interface SupplementaryInvoiceSend {
  * failure before the commit, most often a wait for the keys that ran out. One
  * as it commits is thrown as it is, never as "not sent": the row may say it was.
  */
-export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoiceSend): Promise<{ keyFirstSentAt: string | null } | "waived"> {
+export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoiceSend): Promise<KeyClock | "waived"> {
   const own = { id: send.claim.id, ...ownRunningClaim(send.claim) };
   // Set as the last thing before the commit: past it, a failure may have left the send written on the row.
   let decided = false;
@@ -174,7 +203,8 @@ export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoic
     const payload = asRecord(row.requestPayload) ?? {};
     const stamp = readCreateSendingStamp(payload);
     const sentAt = new Date().toISOString();
-    const sending = { ...stamp, claimStartedAt: send.claim.startedAt?.toISOString() ?? null, sentAt, firstSentAt: stamp?.firstSentAt ?? sentAt };
+    // If this run dies now, the row says a send may be there, counted from when Xero first heard the key.
+    const sending = { ...stamp, claimStartedAt: send.claim.startedAt?.toISOString() ?? null, sentAt, firstSentAt: stamp?.firstSentAt ?? asked.firstUsedAt ?? sentAt };
     const sent = await tx.xeroSyncOperation.updateMany({ where: own, data: { requestPayload: sanitizeForJson({ ...payload, [CREATE_SENDING_KEY]: sending }) } });
     return sent.count === 1 ? asked : { stop: CLAIM_ENDED_REASON };
   };
@@ -222,7 +252,7 @@ async function storeStampAfterFailure(send: SupplementaryInvoiceSend, stamp: Cre
  * One create, asked about first. `create` is the Xero call, outside the gate's
  * transaction, and puts every try of it through `eachTry` (`onlyWhileXeroKnowsKey`);
  * `unsent` is what the row said before this send, put back where our own cooldown
- * or Xero itself refused it, so it is not there. A send that got no answer is
+ * or Xero itself refused it, or it never got a connection, so it is not there. A send that got no answer is
  * written into `unsent` and on the row (ALP-1154): a repeat on a repaired contact
  * stores it again, and neither its refusal nor the repair's own says anything of
  * the first. Null where a waiver closed the row.
@@ -232,12 +262,14 @@ export async function sendThroughSupplementaryInvoiceGate<T>(
   call: { create: (eachTry: ReturnType<typeof onlyWhileXeroKnowsKey>) => Promise<T>; unsent: CreateSendingStamp },
 ): Promise<T | null> {
   const sentAt = new Date().toISOString();
-  const passed = await passSupplementaryInvoiceSendGate(send);
-  if (passed === "waived") return null;
+  const clock = await passSupplementaryInvoiceSendGate(send);
+  if (clock === "waived") return null;
   try {
-    return await call.create(onlyWhileXeroKnowsKey(passed.keyFirstSentAt, () => mayBeInXero(send.claim.id, send)));
+    return await call.create(onlyWhileXeroKnowsKey(clock, () => mayBeInXero(send.claim.id, send)));
   } catch (error) {
-    if (!raisedNothing(error)) Object.assign(call.unsent, { sentAt, firstSentAt: call.unsent.firstSentAt ?? sentAt, earlierSendUnanswered: true } satisfies Partial<CreateSendingStamp>);
+    // A refusal used the key too: the next send of it, from any row, counts from here once one goes unanswered.
+    call.unsent.keyFirstUsedAt = clock.firstUsedAt;
+    if (!raisedNothing(error)) Object.assign(call.unsent, { sentAt, firstSentAt: call.unsent.firstSentAt ?? clock.firstUsedAt ?? sentAt, earlierSendUnanswered: true } satisfies Partial<CreateSendingStamp>);
     await storeStampAfterFailure(send, call.unsent);
     throw error;
   }

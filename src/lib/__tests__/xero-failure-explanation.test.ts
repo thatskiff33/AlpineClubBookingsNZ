@@ -324,6 +324,68 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
     expect(explainXeroFailure({ code, message, entityType: "CREDIT_NOTE", extraInvoice: false }).nextStep).toBe(STANDARD_LOST_STEP.replace("the invoice", "the credit note"));
   });
 
+  /** The steps a lost extra invoice gets: the one text every "may be in Xero" failure shares. */
+  const EXTRA_STEPS = explainXeroFailure({ code: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, message: null, entityType: "INVOICE", extraInvoice: true }).nextStep;
+
+  it.each([
+    ["Xero did not answer in time", "TIMED_OUT", "ETIMEDOUT", "connect ETIMEDOUT"],
+    ["the app ended a create Xero had not answered", "TIMED_OUT", null, "The request to Xero timed out: no answer within 30 seconds, so it was ended."],
+    ["Xero failed on its own side", "XERO_DOWN", "503", "Service Unavailable"],
+  ])("MUTATION: an extra invoice where %s gets the lost invoice's steps, and is never said to be finished because one invoice was found (ALP-1154, item 2)", (_which, kind, code, message) => {
+    const extra = explainXeroFailure({ code, message, entityType: "INVOICE", extraInvoice: true });
+    expect(extra.kind).toBe(kind);
+    expect(extra.nextStep).toBe(EXTRA_STEPS);
+    expect(extra.nextStep).not.toMatch(/Resolve \(fixed in Xero\)|press Retry/i);
+    expect(extra.whatItMeans).toMatch(/cannot be sure whether Xero (received|raised) it/);
+    // Any other document keeps the step it had.
+    const other = explainXeroFailure({ code, message, entityType: "INVOICE" });
+    expect(other.nextStep).toMatch(/Retry in background/);
+    expect(other.nextStep).not.toContain("booking change");
+  });
+
+  it("every other document keeps its wording where Xero failed on its own side", () => {
+    expect(explainXeroFailure({ code: "503", message: "x", entityType: "CREDIT_NOTE", extraInvoice: false })).toMatchObject({
+      whatItMeans: "Nothing is known to be wrong with this credit note.",
+      nextStep: "Press Retry in background in a few minutes. If it keeps failing, check Xero's status page.",
+    });
+  });
+
+  const CONTACT_REFUSED = JSON.stringify({ response: { statusCode: 400, body: { Elements: [{ ValidationErrors: [{ Message: "Contact name is required" }] }] } } });
+  const EARLIER = "Before you retry or raise anything: Xero never answered an earlier try of this operation, so its invoice may already be in Xero.";
+
+  it("MUTATION: a failure that says nothing of an earlier send Xero never answered still gives its steps (ALP-1154, item 8)", () => {
+    const plain = explainXeroFailure({ code: "400", message: CONTACT_REFUSED, entityType: "INVOICE", extraInvoice: true });
+    const after = explainXeroFailure({ code: "400", message: CONTACT_REFUSED, entityType: "INVOICE", extraInvoice: true, earlierSendUnanswered: true });
+    expect(plain.kind).toBe("XERO_REJECTED");
+    expect(plain.nextStep).not.toContain("may already be in Xero");
+    expect(after).toMatchObject({ kind: "XERO_REJECTED", headline: plain.headline, whatItMeans: "Xero said: “Contact name is required”" });
+    expect(after.nextStep).toBe(`${plain.nextStep} ${EARLIER} ${EXTRA_STEPS}`);
+    // Asked of an extra invoice only: no other document holds such a send.
+    expect(explainXeroFailure({ code: "400", message: CONTACT_REFUSED, entityType: "INVOICE", earlierSendUnanswered: true }).nextStep).toBe(plain.nextStep);
+  });
+
+  it.each([
+    ["a rate limit", "429", "Too many requests"],
+    ["a refused login", "401", "Unauthorized"],
+    ["a record Xero could not find", "404", "Not found"],
+    ["a locked period", "400", "The period is locked"],
+    ["a reason that is hidden", "400", "[REDACTED]"],
+    ["a cause nobody knows", null, "Something odd"],
+    ["a lost job", XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, null],
+    ["no answer in time", null, "socket hang up"],
+    ["Xero failing on its own side", "500", "x"],
+  ])("MUTATION: after an earlier send Xero never answered, %s carries the steps once (ALP-1154, item 8)", (_which, code, message) => {
+    const { nextStep } = explainXeroFailure({ code, message, entityType: "INVOICE", extraInvoice: true, earlierSendUnanswered: true });
+    expect(nextStep.split(EXTRA_STEPS)).toHaveLength(2);
+    expect(nextStep.endsWith(EXTRA_STEPS)).toBe(true);
+  });
+
+  it("a stopped extra invoice keeps its own instructions, whatever its row holds (ALP-1154, item 8)", () => {
+    const stopped = { code: "SUPPLEMENTARY_INVOICE_STOPPED", message: "Wait for it to finish.", entityType: "INVOICE", extraInvoice: true };
+    expect(explainXeroFailure({ ...stopped, earlierSendUnanswered: true })).toEqual(explainXeroFailure(stopped));
+    expect(explainXeroFailure(stopped).kind).toBe("INVOICE_STOPPED");
+  });
+
   it("MUTATION: a timed-out document is looked for in Xero before it is retried", () => {
     for (const [entityType, noun] of [["INVOICE", "invoice"], ["CREDIT_NOTE", "credit note"]] as const) {
       const { kind, nextStep } = explainXeroFailure({ code: "ETIMEDOUT", message: "connect ETIMEDOUT", entityType });

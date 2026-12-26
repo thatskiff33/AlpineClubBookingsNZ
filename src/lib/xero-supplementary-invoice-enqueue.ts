@@ -21,8 +21,8 @@ import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-paylo
 import { anchorCaptureHasReceipt, bookingHasUnattributedCaptures, keptInvoiceBillsChangeCapture } from "@/lib/additional-capture-receipt-link";
 import { supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { sameStoredRequest } from "@/lib/xero-outbox-pending-request";
-import { billedChangeIdsOfPayload, isActiveAttempt, queuedRowMayHaveBeenSent, readSupplementaryInvoiceAttempts, sameChanges, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
-import { NOT_QUEUED_MAY_BE_IN_XERO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
+import { billedChangeIdsOfPayload, isActiveAttempt, queuedRowMayHaveBeenSent, queuedRowMayStillGo, readSupplementaryInvoiceAttempts, sameChanges, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
+import { NOT_QUEUED_MAY_BE_IN_XERO_REASON, NOT_QUEUED_MAY_STILL_GO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES, restatableSupplementaryInvoiceOperationsWhere, type XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 /**
  * Single-flights the link-check -> queued-check -> raise-or-create transaction
@@ -414,7 +414,8 @@ async function enqueueSupplementaryInvoiceForAnchor(
             : coversTotal
               ? "Xero supplementary invoice is already queued for background processing."
               : active.status === "PENDING" && queuedRowMayHaveBeenSent(active, attempts.rows)
-                ? NOT_QUEUED_MAY_BE_IN_XERO_REASON(active.id)
+                ? // ALP-1154: inside Xero's memory of its key the queue sends it again, so nobody is sent to raise it by hand yet.
+                  (queuedRowMayStillGo(active, attempts.rows) ? NOT_QUEUED_MAY_STILL_GO_REASON : NOT_QUEUED_MAY_BE_IN_XERO_REASON)(active.id)
                 : "Xero supplementary invoice for this change is already being sent and could not be raised.",
       };
     }

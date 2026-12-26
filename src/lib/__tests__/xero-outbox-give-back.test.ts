@@ -41,6 +41,12 @@ describe("returnOutboxRowToPending on a supplementary invoice (ALP-1125)", () =>
     expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: { ...stored, ...stamp(CLAIMED_AT) } }, request)).toEqual({ ...QUEUED, ...BODY, ...stamp(CLAIMED_AT) });
   });
 
+  it.each([["its own cooldown or Xero refused it", "RUNNING"], ["Xero refused it and the row failed", "FAILED"]])("MUTATION: never sent, but Xero has heard its key (%s): the body goes, and when it first heard the key stays for the next send (ALP-1154)", async (_which, status) => {
+    const heard = { createSending: { ...stamp(null).createSending, keyFirstUsedAt: CLAIMED_AT } };
+    const answer = await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", status, requestPayload: { ...QUEUED, ...BODY, ...heard }, responsePayload: { response: { statusCode: 429 } } }, { keep: true });
+    expect(answer).toEqual({ ...QUEUED, ...heard });
+  });
+
   it("MUTATION: a body with no stamp is the previous version's send, and stays", async () => {
     expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: { ...QUEUED, ...BODY } }, { keep: true })).toEqual({ ...QUEUED, ...BODY });
   });

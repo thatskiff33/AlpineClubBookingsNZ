@@ -215,10 +215,18 @@ export async function createXeroSupplementaryInvoice(params: {
     ? ("ManualRefundTask" as const)
     : ("BookingModification" as const);
   const localId = shortfallReviewTaskId ?? bookingModificationId;
+  // The same mint the outbox uses for the row's correlation key, so the key sent
+  // to Xero and the key stored beside it can never describe different documents.
+  const invoiceIdempotencyKey = buildXeroSupplementaryInvoiceKey({
+    localModel,
+    localId,
+    priceDiffCents,
+    changeFeeCents,
+  });
   // ALP-1125: what this row bills. ALP-1154: an earlier send of this row that Xero never answered is not repeated once
-  // Xero may have forgotten its key. Asked before any Xero call, whose refusal would read as Xero's answer to that send.
+  // Xero may have forgotten its key, nor under another key. Asked before any Xero call, whose refusal would read as Xero's answer to that send.
   const billedChangeIds = retryClaim ? retryClaim.retry.billedChangeIds : billedChangeIdsOfPayload(localId, queuedRequestPayload);
-  if (syncOperation) stopIfOwnSendIsTooOld(syncOperation.id, queuedRequestPayload, { billedChangeIds, recordPayment });
+  if (syncOperation) stopIfOwnSendIsTooOld(syncOperation.id, queuedRequestPayload, { billedChangeIds, recordPayment, key: invoiceIdempotencyKey });
 
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   // The INVOICED PARTY, not the booking's member (#3368; #3367's leftover).
@@ -320,14 +328,6 @@ export async function createXeroSupplementaryInvoice(params: {
   const supplementaryInvoiceIssueDate =
     keptCaptureOn ?? xeroDocumentDateForClubToday(await readClubTimeZoneOutsideRequest());
 
-  // The same mint the outbox uses for the row's correlation key, so the key sent
-  // to Xero and the key stored beside it can never describe different documents.
-  const invoiceIdempotencyKey = buildXeroSupplementaryInvoiceKey({
-    localModel,
-    localId,
-    priceDiffCents,
-    changeFeeCents,
-  });
   // #5473: planned against the journal before it is sent, as the primary invoice is (#5208): a COVERED plan's lines carry the journal's GST unless paused.
   const manifestRequest = { bookingId, legacyKey: invoiceIdempotencyKey, lines: lineItems, taxRendering, priceLines: itemised.record, itemisedShareTaskIds: itemised.itemisedShareTaskIds,
     anchor: shortfallReviewTaskId ? { kind: "SECOND_ASK" as const, modificationId: bookingModificationId, taskId: shortfallReviewTaskId } : { kind: "MODIFICATION" as const, modificationId: bookingModificationId } };
@@ -465,7 +465,7 @@ export async function createXeroSupplementaryInvoice(params: {
       // such a row is closed SKIPPED there and raises nothing.
       run: ({ contactId: resolvedContactId }) =>
         sendThroughSupplementaryInvoiceGate(
-          { claim: operationClaim!, bookingId, localModel, billedChangeIds, recordPayment, organiserExtraChangeId: organiserBilling && localModel === "BookingModification" ? localId : null },
+          { claim: operationClaim!, key: invoiceIdempotencyKey, bookingId, localModel, billedChangeIds, recordPayment, organiserExtraChangeId: organiserBilling && localModel === "BookingModification" ? localId : null },
           { create: (eachTry) => sendCreate(resolvedContactId, eachTry), unsent: createSending },
         ),
     });
