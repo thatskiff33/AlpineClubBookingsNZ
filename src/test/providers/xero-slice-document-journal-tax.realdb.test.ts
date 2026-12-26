@@ -18,9 +18,8 @@
  * (e) a credit note whose tax Xero works out itself records one mismatch,
  *     named as an edit credit note, and pauses every kind;
  * (g) a supplementary invoice sent with the journal's GST whose reply timed
- *     out, resent while paused and inside the 5 minutes its key may go again,
- *     is recorded from the earlier attempt's lines,
- *     which Xero holds;
+ *     out, resent while paused and inside the 5 minutes its key may go again
+ *     (`INV-PAY-183`), is recorded from the earlier attempt's lines, which Xero holds;
  * (b) while paused, each kind is sent without line tax and freezes PAUSED;
  * (f) an attempt Xero provably refused (a 400 validation reply, a day 429)
  *     hides nothing: the resend whose GST Xero changes is compared and pauses;
