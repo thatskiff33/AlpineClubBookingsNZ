@@ -39,6 +39,9 @@ const mocks = vi.hoisted(() => ({
   // ALP-1136: a late transfer's receipt, and setting it to 0.
   findNeverArrivedReceipt: vi.fn(),
   takeNeverArrivedReceiptOut: vi.fn(),
+  /** The payment has no other open task, unless a test names their receipts. */
+  receiptsOfOtherOpenTasks: vi.fn(async (): Promise<string[] | undefined> => undefined),
+  rereadInvoiceOfNeverArrivedTask: vi.fn(),
   createAuditLog: vi.fn(),
   recordBookingEvent: vi.fn(),
   // #3032: the two canonical settlement paths a confirmed review amount is
@@ -127,7 +130,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/late-cash-never-arrived", () => ({
   findNeverArrivedReceipt: mocks.findNeverArrivedReceipt,
   takeNeverArrivedReceiptOut: mocks.takeNeverArrivedReceiptOut,
+  receiptsOfOtherOpenTasks: mocks.receiptsOfOtherOpenTasks,
 }));
+vi.mock("@/lib/late-cash-reread", () => ({ rereadInvoiceOfNeverArrivedTask: mocks.rereadInvoiceOfNeverArrivedTask }));
 vi.mock("@/lib/refundable-card-intent", () => ({
   readRefundableCardIntentId: vi.fn(async () => "pi_recorded"),
   paymentHasRefundableCardIntent: vi.fn(async () => true),
@@ -721,12 +726,16 @@ describe("resolveManualRefundTask", () => {
   it("reads a live superseded capture after the claim and keeps its charge out of the hand-back (#4872)", async () => {
     const held = new Map([["txn-superseded", 6_500]]);
     mocks.readSupersededCaptureHeldBack.mockResolvedValueOnce({ byTransaction: held, totalCents: 6_500 });
+    mocks.receiptsOfOtherOpenTasks.mockResolvedValueOnce(["txn-late"]);
 
     await resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null }, CLUB_FORMAT_TEST);
 
     expect(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.readSupersededCaptureHeldBack.mock.invocationCallOrder[0]!);
     expect(mocks.readSupersededCaptureHeldBack.mock.invocationCallOrder[0]).toBeLessThan(mocks.applyLocalRefundAllocation.mock.invocationCallOrder[0]!);
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.readSupersededCaptureHeldBack.mock.invocationCallOrder[0]!);
+    // ALP-1136: and goes last on the receipts other open tasks were raised with.
+    expect(mocks.receiptsOfOtherOpenTasks).toHaveBeenCalledExactlyOnceWith(tx, { taskId: "task-1", paymentId: "payment-1" });
+    expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(expect.objectContaining({ deferTransactionIds: ["txn-late"] }));
     expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(expect.objectContaining({
       paymentId: "payment-1",
       amountCents: 9000,
@@ -1198,7 +1207,7 @@ describe("resolveManualRefundTask", () => {
     describe("a late bank transfer whose money never arrived", () => {
       const LATE = { occurrenceKey: "later-cash-hand-back:payment-1:30000", lateCashXeroPaymentIds: ["xero-1"], lateCashReceiptId: "receipt-2" };
 
-      it("records the receipt's cents in the claim, withdraws the debt, then takes the receipt out", async () => {
+      it("records the receipt's cents in the claim, withdraws the debt, takes the receipt out, then reads its invoice again", async () => {
         await withFacts(LATE);
         mocks.findNeverArrivedReceipt.mockResolvedValue({ receiptId: "receipt-2", cents: 18_000 });
 
@@ -1209,12 +1218,13 @@ describe("resolveManualRefundTask", () => {
         }));
         expect(vi.mocked(withdrawRefundObligation)).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ id: "task-1", reason: expect.stringMatching(/never arrived/) }));
         expect(mocks.takeNeverArrivedReceiptOut).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ receipt: { receiptId: "receipt-2", cents: 18_000 } }));
-        const order = [mocks.lockPaymentForRefundedTotal, mocks.findNeverArrivedReceipt, mocks.manualRefundTaskUpdateMany, vi.mocked(withdrawRefundObligation), mocks.takeNeverArrivedReceiptOut]
+        expect(mocks.rereadInvoiceOfNeverArrivedTask).toHaveBeenCalledExactlyOnceWith({ id: "task-1", paymentId: expect.any(String), lateCashXeroPaymentIds: ["xero-1"] });
+        const order = [mocks.lockPaymentForRefundedTotal, mocks.findNeverArrivedReceipt, mocks.manualRefundTaskUpdateMany, vi.mocked(withdrawRefundObligation), mocks.takeNeverArrivedReceiptOut, mocks.rereadInvoiceOfNeverArrivedTask]
           .map((step) => step.mock.invocationCallOrder[0]!);
         expect(order).toEqual([...order].sort((a, b) => a - b));
       });
 
-      it("a refusal leaves the task open; a lost claim leaves the receipt", async () => {
+      it("a refusal leaves the task open; a lost claim leaves the receipt; neither reads the invoice", async () => {
         await withFacts(LATE);
         mocks.findNeverArrivedReceipt.mockRejectedValueOnce(new Error("paid back"));
         await expect(dismissTask("never-arrived")).rejects.toThrow("paid back");
@@ -1224,14 +1234,16 @@ describe("resolveManualRefundTask", () => {
         mocks.manualRefundTaskUpdateMany.mockResolvedValueOnce({ count: 0 });
         await expect(dismissTask("never-arrived")).rejects.toMatchObject({ status: 409 });
         expect(mocks.takeNeverArrivedReceiptOut).not.toHaveBeenCalled();
+        expect(mocks.rereadInvoiceOfNeverArrivedTask).not.toHaveBeenCalled();
         expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
       });
 
-      it("CONTROL: closed as raised in error, its receipt is never touched", async () => {
+      it("CONTROL: closed as raised in error, its receipt is never touched and its invoice is not read", async () => {
         await withFacts(LATE);
         await dismissTask("raised-in-error");
         expect(mocks.findNeverArrivedReceipt).not.toHaveBeenCalled();
         expect(mocks.takeNeverArrivedReceiptOut).not.toHaveBeenCalled();
+        expect(mocks.rereadInvoiceOfNeverArrivedTask).not.toHaveBeenCalled();
       });
     });
 

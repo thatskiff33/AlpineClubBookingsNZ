@@ -19,7 +19,7 @@ import { giveBackCancelledShareCredit, writeEditReviewAccountCredit, type EditRe
 import { cancelledBookingRefundInvoiceId, queueCancelledBookingHandBackNoteInTransaction, queueRefundRequestCreditNoteInTransaction, refundMethodForEditReviewRoute } from "@/lib/edit-financial-review-xero-leg";
 import { releaseOrganiserExtraRefundNotes } from "@/lib/organiser-extra-netting";
 import { applyGroupSettlementMirrorRefund, isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back"; // #3949
-import { findNeverArrivedReceipt, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
+import { findNeverArrivedReceipt, receiptsOfOtherOpenTasks, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
 import { MANUAL_PAYMENT_NOTE_MAX, normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
 import { lockBookingOwnerCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -82,6 +82,7 @@ import {
 } from "@/lib/late-capture-kept-xero";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { assertNoUnfinishedReopen, CLEARED_SET_ASIDE } from "@/lib/manual-refund-task-four-way-state";
+import { rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
 /** A lost claim, or (ALP-1047 review) a task whose late-capture marker moved under the completion: one sentence. */
@@ -399,6 +400,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents, ...(noCardRefundWillPost && !settlementRoute.cardShortfall ? { preferNonCardCharges: true } : {}), // #5290 (PR #5650 review)
             store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds ?? (task.lateCashReceiptId ? [task.lateCashReceiptId] : undefined), onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154; ALP-1136: a late transfer's own receipt, so another can still be closed as never arrived
+            deferTransactionIds: await receiptsOfOtherOpenTasks(tx, { taskId: task.id, paymentId: settlementRoute.paymentId }), // ALP-1136
             heldBackByTransaction: heldBack.byTransaction, journal, // #5290: an intentless row's receipt posts before R14
           })).map((placed) => placed.transactionId);
         }
@@ -648,6 +650,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
           ? ManualRefundTaskStatus.COMPLETED
           : ManualRefundTaskStatus.DISMISSED,
       keptLateCaptureXeroPlan, chargeInvoice, // #3947: the invoice route's queued invoice
+      neverArrivedTask: neverArrived ? { id: task.id, paymentId: task.paymentId, lateCashXeroPaymentIds: task.lateCashXeroPaymentIds } : null, // ALP-1136: its invoice is read again below
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET));
 
@@ -693,8 +696,9 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     });
 
   // #3635: the kept capture's Xero record, after the commit; never returned.
-  const { keptLateCaptureXeroPlan, ...closed } = result;
+  const { keptLateCaptureXeroPlan, neverArrivedTask, ...closed } = result;
   await finishKeptLateCaptureXeroRecord(keptLateCaptureXeroPlan);
+  if (neverArrivedTask) await rereadInvoiceOfNeverArrivedTask(neverArrivedTask);
 
   return { ...closed, stripeRefundId, additionalPaymentIntentId, chargeBookingCancelled };
 }

@@ -87,6 +87,20 @@ async function unnamedReceiptOf<R extends { id: string; amountCents: number; ref
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/**
+ * The receipts the payment's other open tasks were raised with. A refund goes on
+ * them last: its own receipt may not be known (an approved refund request, a task
+ * raised before receipts were recorded), and one that lands on another transfer's
+ * receipt would stop that transfer being closed as money that never arrived.
+ */
+export async function receiptsOfOtherOpenTasks(tx: Prisma.TransactionClient, input: { taskId: string; paymentId: string }): Promise<string[]> {
+  const others = await tx.manualRefundTask.findMany({
+    where: { paymentId: input.paymentId, id: { not: input.taskId }, status: ManualRefundTaskStatus.OPEN, lateCashReceiptId: { not: null } },
+    select: { lateCashReceiptId: true },
+  });
+  return others.flatMap((other) => other.lateCashReceiptId ?? []);
+}
+
 /** The payment's columns, then the journal, from the rows as they now stand. */
 async function recount(tx: Prisma.TransactionClient, journal: BookingJournalContext, paymentId: string): Promise<void> {
   await reconcilePaymentAggregates({ paymentId, store: tx });
@@ -128,16 +142,16 @@ export async function putNeverArrivedReceiptBack(
 }
 
 /**
- * Whether a task raised since this one was closed as never arrived may hold the
- * same money, so the two can't both be owed. One that lists every payment this
- * task recorded was sized with this task's cents taken off, so both can stand.
- * One that does not, or that an older server raised (it records none), may be the
- * real transfer. Its key naming this task counts whatever the two clocks say. An
- * older server's reopen clears `completedAt`: then every task raised after this
- * one is asked.
+ * When the first task that may hold the same money as this one, closed as never
+ * arrived before it, was raised, so the two can't both be owed; null when none may.
+ * One that lists every payment this task recorded was sized with this task's cents
+ * taken off, so both can stand. One that does not, or that an older server raised
+ * (it records none), may be the real transfer. Its key naming this task counts
+ * whatever the two clocks say. An older server's reopen clears `completedAt`: then
+ * every task raised after this one is asked.
  */
-export async function hasReplacementLateCashTask(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<boolean> {
-  if (task.paymentId === null) return false;
+export async function replacementLateCashTaskRaisedAt(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<Date | null> {
+  if (task.paymentId === null) return null;
   const since = await tx.manualRefundTask.findMany({
     where: {
       paymentId: task.paymentId,
@@ -145,15 +159,16 @@ export async function hasReplacementLateCashTask(tx: Prisma.TransactionClient, t
       occurrenceKey: { startsWith: LATER_CASH_HAND_BACK_KEY_PREFIX },
       OR: [{ occurrenceKey: { endsWith: `${LATE_CASH_AFTER_NEVER_ARRIVED_MARK}${task.id}` } }, { createdAt: { gte: task.completedAt ?? task.createdAt } }],
     },
-    select: { lateCashXeroPaymentIds: true },
+    select: { createdAt: true, lateCashXeroPaymentIds: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   const recorded = task.lateCashXeroPaymentIds;
-  return since.some((newer) => recorded.length === 0 || !recorded.every((id) => newer.lateCashXeroPaymentIds.includes(id)));
+  return since.find((newer) => recorded.length === 0 || !recorded.every((id) => newer.lateCashXeroPaymentIds.includes(id)))?.createdAt ?? null;
 }
 
 type ClosedNeverArrivedTask = { id: string; paymentId: string | null; createdAt: Date; completedAt: Date | null; lateCashXeroPaymentIds: readonly string[] };
 
 /** The reopen's refusal while a newer task may hold this one's money. */
 export async function refuseIfNewerLateCashTask(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<void> {
-  if (await hasReplacementLateCashTask(tx, task)) throw new ManualBookingPaymentError(REOPEN_NEWER_LATE_CASH_TASK_MESSAGE, 409);
+  if (await replacementLateCashTaskRaisedAt(tx, task)) throw new ManualBookingPaymentError(REOPEN_NEWER_LATE_CASH_TASK_MESSAGE, 409);
 }

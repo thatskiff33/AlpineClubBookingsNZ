@@ -1525,6 +1525,26 @@ describe("runBookingXeroRepair", () => {
         ),
       ).toBe(false);
 
+      // ALP-1136 (`INV-PAY-186`): that cash closed as never arrived. Its receipt holds
+      // nothing, so the invoice is a person's to look at; other money on it is as above.
+      const neverArrived = internetBankingTransaction({ id: "txn_never_arrived", amountCents: 0, reason: "xero_invoice_cash_never_arrived:" });
+      const repairedWith = async (transactions: ReturnType<typeof internetBankingTransaction>[]) => {
+        const again = await runBookingXeroRepair(CLUB_FORMAT_TEST, {
+          dependencies: createDependencies({
+            bookings: [cancelledInternetBankingBooking({ status: "SUCCEEDED", transactions })],
+            operations: [makeOperation({ id: "operation_clearing_retired", localModel: "Booking", localId: booking.id, entityType: "CREDIT_NOTE", operationType: "CREATE", queueType: "MODIFICATION_CREDIT_NOTE", status: "CANCELLED", xeroObjectType: null, xeroObjectId: null, completedAt: null })],
+          }),
+          scope: { all: true },
+        });
+        return again.passes[0].bookings[0].findings.filter((finding) => finding.code === "MANUAL_REVIEW_REQUIRED");
+      };
+      expect(await repairedWith([neverArrived])).toEqual([
+        expect.objectContaining({ code: "MANUAL_REVIEW_REQUIRED", severity: "warning", summary: expect.stringContaining("raise its credit note in Xero by hand"), actions: [] }),
+      ]);
+      expect(await repairedWith([neverArrived, internetBankingTransaction()])).toEqual([
+        expect.objectContaining({ severity: "info", summary: expect.stringContaining("no such note is owed") }),
+      ]);
+
       // Only the RETIRED CLEARING note says that: a cancelled create of any
       // other credit note on the booking is not evidence cash arrived.
       const otherNote = await runBookingXeroRepair(CLUB_FORMAT_TEST, {

@@ -11,7 +11,8 @@ import {
   isRefundRequestHandBackTask,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isDisputeLossHandBack, recordHandBackDismissal, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
-import { hasReplacementLateCashTask, putNeverArrivedReceiptBack, refuseIfNewerLateCashTask } from "@/lib/late-cash-never-arrived";
+import { putNeverArrivedReceiptBack, refuseIfNewerLateCashTask, replacementLateCashTaskRaisedAt } from "@/lib/late-cash-never-arrived";
+import { rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { isCancellationOwnHandBack, isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
@@ -350,23 +351,25 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
  * exactly as a new-colour reopen undoes it (`restoreReopenedHandBackDebt`: a kept hand-back's close-out reversed; a
  * debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry says so.
  * ALP-1136: a late transfer's receipt gets its cents back too. But where a newer task may hold the same money, which
- * this release's own reopen refuses, the task is closed again as never arrived instead (`recloseReplacedLateCash`).
+ * this release's own reopen refuses, the task is closed again as never arrived instead (`recloseReplacedLateCash`),
+ * and its invoice is read again after the commit, as after an officer's own such close.
  */
 async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<void> {
   const { journal } = await resolveBookingDoorClock();
-  await prisma.$transaction(async (tx) => {
+  const reclosed = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const head = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: { bookingId: true } });
-    if (!head) return;
+    if (!head) return null;
     // A task with an outcome is always a journal hand-back, whose debt is read under its booking row.
     await lockBookingRowForOwnerRead(tx, head.bookingId);
     const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: REOPEN_TASK_SELECT });
-    if (!hasUnfinishedReopen(task)) return;
+    if (!hasUnfinishedReopen(task)) return null;
     if ((task.dismissalOutcome === "CLUB_KEEPS" || task.neverArrivedReceiptCents != null) && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
     const unfinished = { id: task.id, status: ManualRefundTaskStatus.OPEN, dismissalOutcome: task.dismissalOutcome, neverArrivedReceiptCents: task.neverArrivedReceiptCents };
-    if (task.neverArrivedReceiptCents != null && (await hasReplacementLateCashTask(tx, task))) return recloseReplacedLateCash(tx, journal, { task, unfinished, actingMemberId });
+    const replacedAt = task.neverArrivedReceiptCents != null ? await replacementLateCashTaskRaisedAt(tx, task) : null;
+    if (replacedAt) return recloseReplacedLateCash(tx, journal, { task, unfinished, replacedAt, actingMemberId });
     const claimed = await tx.manualRefundTask.updateMany({ where: unfinished, data: CLEARED_FOUR_WAY_STATE });
-    if (claimed.count === 0) return;
+    if (claimed.count === 0) return null;
     await putNeverArrivedReceiptBack(tx, journal, task);
     await restoreReopenedHandBackDebt(tx, journal, { task, origin: "OFFICER", actorMemberId: actingMemberId });
     await recordManualRefundTaskReopenAudit({
@@ -378,28 +381,33 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
       extraMetadata: { dismissalOutcome: task.dismissalOutcome, ...neverArrivedMetadata(task), finishesOlderReopen: "true" },
       store: tx,
     });
+    return null;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (reclosed) await rereadInvoiceOfNeverArrivedTask(reclosed);
 }
 
 /**
  * ALP-1136 (`INV-PAY-186`): an older server put back a task closed as never arrived although a newer one may hold the
  * same money, so the member would be owed it twice. Closed again as it was, under the same locks and claim: the debt
  * that reopen restored is withdrawn and the receipt stays at 0. The door that found it then answers that it is closed.
+ * It is dated when that newer task was raised, not now: a later reopen looks for tasks raised since the close, and has
+ * to find that one. The audit entry keeps the real time. Answers the task it closed, or null when another run did.
  */
-async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: BookingJournalContext, { task, unfinished, actingMemberId }: {
-  task: ReopenTask; unfinished: Prisma.ManualRefundTaskWhereInput; actingMemberId: string;
-}): Promise<void> {
+async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: BookingJournalContext, { task, unfinished, replacedAt, actingMemberId }: {
+  task: ReopenTask; unfinished: Prisma.ManualRefundTaskWhereInput; replacedAt: Date; actingMemberId: string;
+}): Promise<ReopenTask | null> {
   const outcome = ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR;
   const claimed = await tx.manualRefundTask.updateMany({
     where: unfinished,
-    data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: new Date(), completedByMemberId: actingMemberId, dismissalOutcome: outcome, ...CLEARED_SET_ASIDE },
+    data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: replacedAt, completedByMemberId: actingMemberId, dismissalOutcome: outcome, ...CLEARED_SET_ASIDE },
   });
-  if (claimed.count === 0) return;
+  if (claimed.count === 0) return null;
   await recordHandBackDismissal(tx, journal, { task, dismissal: { withdraws: true, outcome, disputeLost: false }, neverArrived: true, actingMemberId });
   await recordManualRefundTaskClosureAudit({
     task, resolution: "dismissed", actingMemberId, settlement: null, settlementRoute: null, settlementDirection: "REFUND_TO_MEMBER", dismissReason: "never-arrived", store: tx,
     note: "Closed again by the app: an older server put this refund back on the queue during an upgrade, but a newer refund task may be for the same money.",
   });
+  return task;
 }
 
 /**

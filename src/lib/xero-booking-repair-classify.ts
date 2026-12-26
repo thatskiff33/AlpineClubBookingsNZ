@@ -96,6 +96,8 @@ import { addKeptChangeCaptureFinding, addUnrecordedAdditionalCaptureFindings, ke
 import { addRefundRequestNoteNotQueuedFindings, paidBackRefundRequestCents } from "./xero-booking-repair-request-notes";
 import { isRecordedBookingInvoicePayment } from "@/lib/xero-inbound/object-links";
 import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-reason";
+import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
+import { isNeverArrivedReceipt } from "@/lib/xero-inbound/ib-receipt-reasons";
 import {
   XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE,
@@ -1520,11 +1522,17 @@ export function classifyBookingContext(
     )
   );
   if (cashRetiredClearingNote && payment && primaryInvoice) {
+    // ALP-1136 (`INV-PAY-186`): that cash can turn out to be a mistake in Xero. Its
+    // receipt then holds nothing, but the note it retired is not raised again here.
+    const cashNeverArrived =
+      payment.transactions.some(isNeverArrivedReceipt) &&
+      !payment.transactions.some((row) => isCapturedTransactionStatus(row.status) && row.amountCents > 0);
     addFinding(findings, {
       code: "MANUAL_REVIEW_REQUIRED",
-      severity: "info",
-      summary:
-        "Cash was recorded on this cancelled booking's invoice, so its invoice-clearing credit note was retired and no such note is owed. This says nothing about money to pay back: if Money to settle has an open task for this booking, it still needs doing.",
+      severity: cashNeverArrived ? "warning" : "info",
+      summary: cashNeverArrived
+        ? "An officer closed this cancelled booking's late bank transfer as money that never arrived, after it had retired the invoice-clearing credit note. If the mistaken payment is no longer on the invoice in Xero and nothing else has paid it, the invoice is unpaid again: raise its credit note in Xero by hand."
+        : "Cash was recorded on this cancelled booking's invoice, so its invoice-clearing credit note was retired and no such note is owed. This says nothing about money to pay back: if Money to settle has an open task for this booking, it still needs doing.",
       safeToAutoApply: false,
       details: { paymentId: payment.id, invoiceId: primaryInvoice.objectId },
       actionKeys: [],

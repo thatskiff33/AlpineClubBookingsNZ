@@ -19,16 +19,25 @@ export const LATER_CASH_HAND_BACK_KEY_PREFIX = "later-cash-hand-back:";
 
 /** What a key says when its task was raised after another was closed because its money never arrived. */
 export const LATE_CASH_AFTER_NEVER_ARRIVED_MARK = ":after:";
+/**
+ * What a key says when the task that held this total was raised for other payments than the invoice lists now. A mark
+ * of its own: that task still counts, so the newer one never stops it being put back.
+ */
+const LATE_CASH_PAYMENTS_CHANGED_MARK = ":changed:";
+
+/** The task a key names, and why. */
+export type LateCashKeyAfter = { neverArrived: string } | { paymentsChanged: string };
 
 /**
  * One per payment and cash total: the same total reported again, by a repeated
  * delivery or after an officer closed the task, finds this key and raises nothing.
  * Once a task was closed because its money never arrived (`INV-PAY-186`), the
- * same total can be real money: the key then also names the latest such task.
+ * same total can be real money: the key then also names a task (`nextLaterCashOccurrenceKey`).
  */
-export function laterCashHandBackOccurrenceKey(paymentId: string, invoiceCashCents: number, afterNeverArrivedTaskId: string | null): string {
+export function laterCashHandBackOccurrenceKey(paymentId: string, invoiceCashCents: number, after: LateCashKeyAfter | null): string {
   const key = `${LATER_CASH_HAND_BACK_KEY_PREFIX}${paymentId}:${invoiceCashCents}`;
-  return afterNeverArrivedTaskId === null ? key : `${key}${LATE_CASH_AFTER_NEVER_ARRIVED_MARK}${afterNeverArrivedTaskId}`;
+  if (after === null) return key;
+  return "neverArrived" in after ? `${key}${LATE_CASH_AFTER_NEVER_ARRIVED_MARK}${after.neverArrived}` : `${key}${LATE_CASH_PAYMENTS_CHANGED_MARK}${after.paymentsChanged}`;
 }
 
 /**

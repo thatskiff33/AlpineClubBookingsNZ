@@ -4,7 +4,10 @@
  * them is in `later-cash-hand-back.test.ts`, and the whole path runs on PostgreSQL
  * in `late-cash-never-arrived.realdb.test.ts`.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
 import { laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
 import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { isClosedAsNeverArrived, type LateCashTaskRow, mistakeStillListedCents, nextLaterCashOccurrenceKey, receiptsAsPutBack, restingOnClosedTasks, restingStillToTell, toldPaymentGone } from "@/lib/xero-inbound/late-cash-closed-tasks";
@@ -51,21 +54,41 @@ describe("closed as money that never arrived", () => {
     expect(mistakeStillListedCents([neverArrived(18_000, { lateCashXeroPaymentIds: recorded }), task(5_000)], cash(48_000, listedIds))).toBe(expected);
   });
 
-  const nextKey = (...tasks: LateCashTaskRow[]) => nextLaterCashOccurrenceKey(tasks, "payment-1", 48_000);
+  const nextKey = (tasks: LateCashTaskRow[], listedIds?: string[] | null) => nextLaterCashOccurrenceKey(tasks, "payment-1", cash(48_000, listedIds));
   const day = (date: number) => new Date(Date.UTC(2026, 5, date));
 
   it("MUTATION: the one closed last names the next task, whichever was raised first, and one closed another way does not", () => {
     const raisedFirst = neverArrived(18_000, { id: "raised-first", createdAt: day(1), completedAt: day(9) });
     const raisedLater = neverArrived(18_000, { id: "raised-later", createdAt: day(2), completedAt: day(8) });
-    expect(nextKey(raisedLater, raisedFirst, task(5_000, { id: "error", completedAt: day(10) }))).toBe("later-cash-hand-back:payment-1:48000:after:raised-first");
-    expect(nextKey(task(5_000))).toBe("later-cash-hand-back:payment-1:48000");
+    expect(nextKey([raisedLater, raisedFirst, task(5_000, { id: "error", completedAt: day(10) })])).toBe("later-cash-hand-back:payment-1:48000:after:raised-first");
+    expect(nextKey([task(5_000)])).toBe("later-cash-hand-back:payment-1:48000");
   });
 
-  it("MUTATION: a key that a never-arrived task holds is not used again, and one that any other task holds is", () => {
-    const first = neverArrived(18_000, { id: "first", completedAt: day(9) });
-    const second = neverArrived(18_000, { id: "second", completedAt: day(8), occurrenceKey: "later-cash-hand-back:payment-1:48000:after:first" });
-    expect(nextKey(first, second)).toBe("later-cash-hand-back:payment-1:48000:after:second");
-    expect(nextKey(first, { ...second, neverArrivedReceiptCents: null })).toBe("later-cash-hand-back:payment-1:48000:after:first");
+  const KEY = "later-cash-hand-back:payment-1:48000";
+  const mistake = neverArrived(18_000, { id: "mistake", completedAt: day(9) });
+  const holder = (overrides: Partial<LateCashTaskRow> = {}) => task(10_000, { id: "holder", occurrenceKey: `${KEY}:after:mistake`, lateCashXeroPaymentIds: ["first", "false", "third"], ...overrides });
+
+  it("MUTATION: a key that a never-arrived task holds is not used again", () => {
+    expect(nextKey([mistake, holder({ neverArrivedReceiptCents: 10_000, completedAt: day(8) })])).toBe(`${KEY}:after:holder`);
+  });
+
+  it.each<[string, Partial<LateCashTaskRow>, string[] | null | undefined, string]>([
+    ["all its payments still listed: it answers for them", {}, ["first", "false", "third"], `${KEY}:after:mistake`],
+    ["and beside another", {}, ["first", "false", "third", "more"], `${KEY}:after:mistake`],
+    ["the mistake it was raised beside gone, and a real payment of its size there", {}, ["first", "third", "real"], `${KEY}:changed:holder`],
+    ["the same while it is still open", { status: "OPEN", dismissalOutcome: null }, ["first", "third", "real"], `${KEY}:changed:holder`],
+    ["Xero naming none", {}, null, `${KEY}:after:mistake`],
+    ["a report that does not say", {}, undefined, `${KEY}:after:mistake`],
+    ["none recorded on it", { lateCashXeroPaymentIds: [] }, ["first", "third", "real"], `${KEY}:after:mistake`],
+  ])("MUTATION: a key another task holds, %s", (_name, overrides, listedIds, expected) => {
+    expect(nextKey([mistake, holder(overrides)], listedIds)).toBe(expected);
+  });
+
+  it("MUTATION: a total swapped twice names the second task; with none closed as never arrived, one key for each total stands", () => {
+    const second = holder({ id: "second", occurrenceKey: `${KEY}:changed:holder`, lateCashXeroPaymentIds: ["first", "third", "real"] });
+    expect(nextKey([mistake, holder(), second], ["first", "third", "real"])).toBe(`${KEY}:changed:holder`);
+    expect(nextKey([mistake, holder(), second], ["first", "third", "other"])).toBe(`${KEY}:changed:second`);
+    expect(nextKey([task(18_000, { occurrenceKey: KEY })], ["first", "other"])).toBe(KEY);
   });
 
   it("MUTATION: a receipt an older server's reopen left at 0 reads as holding its cents, and no other does", () => {

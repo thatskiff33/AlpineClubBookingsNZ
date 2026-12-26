@@ -82,7 +82,8 @@ const mocks = vi.hoisted(() => ({
   // ALP-1136: a late transfer's receipt set to 0, and the newer task that keeps it there.
   putNeverArrivedReceiptBack: vi.fn(),
   refuseIfNewerLateCashTask: vi.fn(),
-  hasReplacementLateCashTask: vi.fn(),
+  replacementLateCashTaskRaisedAt: vi.fn(),
+  rereadInvoiceOfNeverArrivedTask: vi.fn(),
   withdrawRefundObligation: vi.fn(),
 }));
 
@@ -111,7 +112,13 @@ vi.mock("@/lib/late-cash-never-arrived", () => ({
     return mocks.putNeverArrivedReceiptBack(...a);
   },
   refuseIfNewerLateCashTask: (...a: unknown[]) => mocks.refuseIfNewerLateCashTask(...a),
-  hasReplacementLateCashTask: async (...a: unknown[]) => (await mocks.hasReplacementLateCashTask(...a)) ?? false,
+  replacementLateCashTaskRaisedAt: async (...a: unknown[]) => (await mocks.replacementLateCashTaskRaisedAt(...a)) ?? null,
+}));
+vi.mock("@/lib/late-cash-reread", () => ({
+  rereadInvoiceOfNeverArrivedTask: async (...a: unknown[]) => {
+    calls.push("reread");
+    return mocks.rereadInvoiceOfNeverArrivedTask(...a);
+  },
 }));
 vi.mock("@/lib/booking-row-lock", () => ({
   lockBookingRowForOwnerRead: (...a: unknown[]) => {
@@ -1596,21 +1603,23 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: null, neverArrivedReceiptCents: 18_000 },
     }));
-    expect(mocks.hasReplacementLateCashTask).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ id: "task-1" }));
+    expect(mocks.replacementLateCashTaskRaisedAt).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ id: "task-1" }));
+    expect(mocks.rereadInvoiceOfNeverArrivedTask).not.toHaveBeenCalled();
   });
 
-  it("ALP-1136: where a newer task may hold the money, it is closed again as never arrived: the debt withdrawn, the receipt left at 0", async () => {
+  it("ALP-1136: where a newer task may hold the money, it is closed again as never arrived, dated when that task was raised: the debt withdrawn, the receipt left at 0, then its invoice read again", async () => {
     mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
-    mocks.hasReplacementLateCashTask.mockResolvedValueOnce(true);
+    const replacedAt = new Date("2026-06-21T00:00:00.000Z");
+    mocks.replacementLateCashTaskRaisedAt.mockResolvedValueOnce(replacedAt);
 
     await finishing(closureDoor());
 
     expect(calls).toEqual([
-      "door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany", "withdraw", "audit", "door",
+      "door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany", "withdraw", "audit", "reread", "door",
     ]);
     expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
       where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: null, neverArrivedReceiptCents: 18_000 },
-      data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: expect.any(Date), completedByMemberId: "admin-1", dismissalOutcome: "RAISED_IN_ERROR", setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
+      data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: replacedAt, completedByMemberId: "admin-1", dismissalOutcome: "RAISED_IN_ERROR", setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
     });
     expect(mocks.withdrawRefundObligation).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ bookingId: "booking-1", scope: "hand-back", id: "task-1" }));
     expect(mocks.createAuditLog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: "booking-payment.manual-refund-task.dismiss", entityId: "task-1" }), tx);

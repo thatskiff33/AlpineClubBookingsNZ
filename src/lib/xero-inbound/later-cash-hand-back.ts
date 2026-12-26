@@ -30,8 +30,9 @@
  * raised for counts as handed back, so a new total owes only what is new. An
  * officer's reason for closing one decides two exceptions, and the payments the
  * invoice lists decide when they apply (`late-cash-closed-tasks.ts`): money that
- * never arrived counts for nothing, and cash that rests on a task raised in
- * error is told once.
+ * never arrived counts for nothing, after which a total can come round again as
+ * other payments (`nextLaterCashOccurrenceKey`), and cash that rests on a task
+ * raised in error is told once.
  *
  * THE RECEIPT. The transfer is recorded as a further PRIMARY receipt, so closing
  * the task finds cash to give back, and the journal funds the refund from it. A
@@ -279,7 +280,7 @@ export async function oweLaterCashAfterCancel(
     }
     alreadyHandledCents = held.provedCents;
   }
-  const occurrenceKey = nextLaterCashOccurrenceKey(tasks, payment.id, cash.knownCents);
+  const occurrenceKey = nextLaterCashOccurrenceKey(tasks, payment.id, cash);
   const cents = tasks.some((task) => task.occurrenceKey === occurrenceKey) ? 0 : Math.max(0, bookingCashCents - alreadyHandledCents);
   const resting = restingOnClosedTasks({ tasks, cash, cashCents: bookingCashCents, handledCents: alreadyHandledCents });
   if (resting) {

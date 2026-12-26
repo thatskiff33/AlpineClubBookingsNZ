@@ -12,7 +12,7 @@ vi.mock("@/lib/member-money/doors", () => ({ postBookingReceipts: mocks.postBook
 vi.mock("@/lib/payment-transactions", () => ({ reconcilePaymentAggregates: mocks.reconcilePaymentAggregates }));
 vi.mock("@/lib/xero-inbound/organisation-hand-back-fold", () => ({ foldCorrectionBesideHandBack: mocks.foldCorrectionBesideHandBack }));
 
-import { findNeverArrivedReceipt, putNeverArrivedReceiptBack, refuseIfNewerLateCashTask, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
+import { findNeverArrivedReceipt, putNeverArrivedReceiptBack, receiptsOfOtherOpenTasks, refuseIfNewerLateCashTask, replacementLateCashTaskRaisedAt, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
 import { laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
 import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { IB_LATER_CASH_REASON, IB_RECEIPT_KEPT_REASON, isNeverArrivedReceipt, neverArrivedReceiptReason, reasonBeforeNeverArrived } from "@/lib/xero-inbound/ib-receipt-reasons";
@@ -129,6 +129,12 @@ describe("taking the receipt out, and putting it back", () => {
   });
 });
 
+it("MUTATION: a refund goes last on the receipts the payment's other open tasks were raised with", async () => {
+  taskFindMany.mockResolvedValue([{ lateCashReceiptId: "receipt-2" }, { lateCashReceiptId: "receipt-3" }]);
+  await expect(receiptsOfOtherOpenTasks(tx, { taskId: "task-1", paymentId: "payment-1" })).resolves.toEqual(["receipt-2", "receipt-3"]);
+  expect(taskFindMany.mock.calls[0][0].where).toEqual({ paymentId: "payment-1", id: { not: "task-1" }, status: "OPEN", lateCashReceiptId: { not: null } });
+});
+
 describe("putting a task back beside a newer one", () => {
   const closed = { id: "task-1", paymentId: "payment-1", createdAt: new Date("2026-06-10T00:00:00.000Z"), completedAt: new Date("2026-06-20T00:00:00.000Z") as Date | null, lateCashXeroPaymentIds: ["first", "mistake"] };
 
@@ -140,9 +146,21 @@ describe("putting a task back beside a newer one", () => {
     ["a newer one an older server raised, which records none", ["first", "mistake"], [[]], true],
     ["none recorded on this one", [], [["first", "real"]], true],
   ])("MUTATION: %s", async (_name, recorded, newer, refused) => {
-    taskFindMany.mockResolvedValue(newer.map((lateCashXeroPaymentIds) => ({ lateCashXeroPaymentIds })));
+    taskFindMany.mockResolvedValue(newer.map((lateCashXeroPaymentIds) => ({ createdAt: new Date("2026-06-21T00:00:00.000Z"), lateCashXeroPaymentIds })));
     const asked = refuseIfNewerLateCashTask(tx, { ...closed, lateCashXeroPaymentIds: recorded });
     await (refused ? expect(asked).rejects.toMatchObject({ status: 409, message: REOPEN_NEWER_LATE_CASH_TASK_MESSAGE }) : expect(asked).resolves.toBeUndefined());
+  });
+
+  it("MUTATION: dates the first that may hold its money, passing over one that lists every payment this one recorded", async () => {
+    const at = (day: number) => new Date(Date.UTC(2026, 5, day));
+    taskFindMany.mockResolvedValue([
+      { createdAt: at(21), lateCashXeroPaymentIds: ["first", "mistake", "real"] },
+      { createdAt: at(22), lateCashXeroPaymentIds: ["first", "real"] },
+      { createdAt: at(23), lateCashXeroPaymentIds: [] },
+    ]);
+    await expect(replacementLateCashTaskRaisedAt(tx, closed)).resolves.toEqual(at(22));
+    expect(taskFindMany.mock.calls[0][0].orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
+    await expect(replacementLateCashTaskRaisedAt(tx, { ...closed, paymentId: null })).resolves.toBeNull();
   });
 
   it.each([["the close", closed.completedAt], ["the raise, once an older server's reopen cleared the close", null]] as const)("asks the payment's later-transfer tasks raised since %s, or whose key names this one", async (_name, completedAt) => {

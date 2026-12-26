@@ -12,7 +12,8 @@
  * Every overlap here is proven: one side is held on the Payment row, and the other
  * is seen queued behind it (`pg_blocking_pids`) before the first goes on.
  *
- * No provider is called: the alerts are spied on. Ordinary Vitest runs skip the
+ * No provider is called: the alerts are spied on, and so is the reading of the invoice
+ * after a close, which delivers what a test says Xero lists then. Ordinary Vitest runs skip the
  * whole file. The race harness (`concurrency-lock-races.realdb.test.ts`) imports it
  * and runs it against a disposable loopback PostgreSQL; it cleans its own
  * `race-1136-` fixtures.
@@ -148,6 +149,8 @@ async function putBack(taskId: string): Promise<unknown> {
   let alert: ReturnType<typeof vi.spyOn>;
   let notice: ReturnType<typeof vi.spyOn>;
   let cancelledEmail: ReturnType<typeof vi.spyOn>;
+  /** The reading of the invoice from Xero after a close as never arrived: nothing new, unless a test says what is there. */
+  let reread: ReturnType<typeof vi.spyOn>;
   const DELIVERED = { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0 };
   const alertedCents = () => (alert.mock.calls as unknown[][]).map((call) => (call[0] as { amountCents: number }).amountCents);
   const noticesSent = () => (notice.mock.calls as unknown[][]).map((call) => call[0] as Parameters<typeof import("@/lib/email").sendAdminLateCashAfterCancelAlert>[0]);
@@ -169,12 +172,14 @@ async function putBack(taskId: string): Promise<unknown> {
     alert = vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue(DELIVERED as never);
     notice = vi.spyOn(email, "sendAdminLateCashAfterCancelAlert").mockResolvedValue("sent");
     cancelledEmail = vi.spyOn(email, "sendBookingCancelledEmail").mockResolvedValue(undefined as never);
+    reread = vi.spyOn(await import("@/lib/xero-inbound/invoice"), "reconcileXeroInvoice").mockResolvedValue(undefined as never);
   });
 
   afterEach(() => {
     alert.mockRestore();
     notice.mockRestore();
     cancelledEmail.mockRestore();
+    reread.mockRestore();
   });
 
   afterAll(async () => {
@@ -220,6 +225,47 @@ async function putBack(taskId: string): Promise<unknown> {
       expect(alertedCents()).toEqual([12_000, 18_000, 18_000]);
       expect(noticesSent()).toEqual([]);
       await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: owner === "MEMBER" ? 18_000 : 30_000 });
+      // And another real 180 dollars brings back the total the task beside the mistake was raised at.
+      const another = { id: `${PREFIX}-real-2`, cents: 18_000 };
+      await deliverPayments([FIRST, REAL, another]);
+      await deliverPayments([FIRST, REAL, another]);
+      expect(alertedCents()).toEqual([12_000, 18_000, 18_000, 18_000]);
+      await expectBooks({ netCents: 0, receivedCents: 48_000, refundedCents: 0, owedCents: owner === "MEMBER" ? 36_000 : 48_000 });
+    });
+
+    it.each(OWNERS)("MUTATION SWAPPED, %s: 100 dollars owed beside the mistake, then the mistake changed for a real 180: the same total owes the 180 once", async (owner) => {
+      const third = { id: `${PREFIX}-third`, cents: 10_000 };
+      const mistakeId = await mistakeRaised(owner);
+      await close(mistakeId, "never-arrived");
+      await deliverPayments([FIRST, MISTAKE, third]);
+      const beside = await newestTask();
+      expect(beside).toMatchObject({ status: "OPEN", amountCents: 10_000, occurrenceKey: `later-cash-hand-back:${PAYMENT_ID}:40000:after:${mistakeId}` });
+      await deliverPayments([FIRST, third, REAL]);
+      expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 18_000, occurrenceKey: `later-cash-hand-back:${PAYMENT_ID}:40000:changed:${beside.id}`, lateCashXeroPaymentIds: [FIRST.id, third.id, REAL.id] });
+      const raised = await tasksNow();
+      await deliverPayments([FIRST, third, REAL]);
+      expect(await tasksNow()).toEqual(raised);
+      expect(alertedCents()).toEqual([12_000, 18_000, 10_000, 18_000]);
+      await expectBooks({ netCents: 0, receivedCents: 40_000, refundedCents: 0, owedCents: owner === "MEMBER" ? 28_000 : 40_000 });
+    });
+
+    it("MUTATION READ AGAIN: a real transfer that landed while the mistake's task was open is owed as soon as that is closed", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await deliverPayments([FIRST, REAL]);
+      expect(await tasksNow()).toHaveLength(1);
+      reread.mockImplementation((async () => deliverPayments([FIRST, REAL])) as never);
+      await close(mistakeId, "never-arrived");
+      expect(reread).toHaveBeenCalledExactlyOnceWith((await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).xeroInvoiceId, expect.anything());
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("the close stands when the invoice cannot be read again", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      reread.mockRejectedValue(new Error("Xero is not connected"));
+      await close(mistakeId, "never-arrived");
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "DISMISSED", neverArrivedReceiptCents: 18_000 });
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
     });
 
     it("the first payment itself retyped as 300 dollars: the real 180 is still owed once the mistake is put right", async () => {
@@ -334,6 +380,16 @@ async function putBack(taskId: string): Promise<unknown> {
       await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 12_000, owedCents: 0 });
     });
 
+    it("MUTATION ANOTHER TASK'S RECEIPT: a refund whose own receipt is not known goes last on the mistake's, so the mistake can still be closed", async () => {
+      await mistakeRaised("ORGANISATION");
+      const [first, mistake] = await tasksNow();
+      await prisma.manualRefundTask.update({ where: { id: first.id }, data: { lateCashReceiptId: null } });
+      await markPaid(first.id);
+      expect(await receiptsNow()).toMatchObject([{ amountCents: 12_000, refundedAmountCents: 12_000 }, { amountCents: 18_000, refundedAmountCents: 0 }]);
+      await close(mistake.id, "never-arrived");
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 12_000, owedCents: 0 });
+    });
+
     it("MUTATION LAST CLOSED: the task closed last names the next one, so a total an earlier close already used still raises", async () => {
       const [secondMistake, secondReal] = [{ id: `${PREFIX}-mistake-2`, cents: 18_000 }, { id: `${PREFIX}-real-2`, cents: 18_000 }];
       const older = await mistakeRaised("MEMBER");
@@ -373,6 +429,7 @@ async function putBack(taskId: string): Promise<unknown> {
       const settled = await tasksNow();
       await deliverPayments([FIRST, MISTAKE]);
       expect(noticesSent()).toEqual([]);
+      expect(reread).not.toHaveBeenCalled();
 
       await deliverPayments([FIRST]);
       await deliverPayments([FIRST, REAL]);
@@ -549,6 +606,23 @@ async function putBack(taskId: string): Promise<unknown> {
       await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
     });
 
+    it("MUTATION OLDER SERVER, REPLACED BY ITS OWN TASK: closed again with the date of the task that replaced it, so it can't be put back beside it later", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      await deliverPayments([FIRST, { ...REAL, cents: 19_000 }]);
+      // As the older server raised it, at a total of its own: no payments recorded, and a key that names no other task.
+      const replacedAt = new Date("2026-06-30T23:00:00.000Z");
+      await prisma.manualRefundTask.update({ where: { id: mistakeId }, data: { createdAt: new Date("2026-06-30T21:00:00.000Z"), completedAt: new Date("2026-06-30T22:00:00.000Z") } });
+      await prisma.manualRefundTask.update({ where: { id: (await newestTask()).id }, data: { createdAt: replacedAt, occurrenceKey: `later-cash-hand-back:${PAYMENT_ID}:31000`, lateCashXeroPaymentIds: [], lateCashReceiptId: null } });
+      await putBackByOlderServer(mistakeId);
+      reread.mockClear();
+      await expect(markPaid(mistakeId)).rejects.toMatchObject({ status: 409 });
+      expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: mistakeId } })).toMatchObject({ status: "DISMISSED", completedAt: replacedAt, neverArrivedReceiptCents: 18_000 });
+      expect(reread).toHaveBeenCalledTimes(1);
+      await expect(putBack(mistakeId)).rejects.toThrow(REOPEN_NEWER_LATE_CASH_TASK_MESSAGE);
+      await expectBooks({ netCents: 0, receivedCents: 31_000, refundedCents: 0, owedCents: 19_000 });
+    });
+
     it("MUTATION OLDER SERVER: a reopen from the release before leaves the receipt at 0, and the next door puts it right first", async () => {
       const mistakeId = await mistakeRaised("MEMBER");
       await close(mistakeId, "never-arrived");
@@ -578,10 +652,11 @@ async function putBack(taskId: string): Promise<unknown> {
 
     it.each(["the close first", "the transfer first"] as const)("CLOSE AGAINST SETTLE, %s: they take turns, and the real transfer is owed once", async (order) => {
       const mistakeId = await mistakeRaised("MEMBER");
+      reread.mockImplementation((async () => deliverPayments([FIRST, REAL])) as never);
       const runs = [() => close(mistakeId, "never-arrived"), () => deliverPayments([FIRST, REAL])] as const;
       await (order === "the close first" ? bothOverlapping(runs[0], runs[1]) : bothOverlapping(runs[1], runs[0]));
-      // Delivered before the close, it was still counted as the open task's money: Xero's next report raises it.
-      expect(await tasksNow()).toHaveLength(order === "the close first" ? 2 : 1);
+      // Delivered before the close, it was still counted as the open task's money: the reading after the close raises it.
+      expect(await tasksNow()).toHaveLength(2);
       await deliverPayments([FIRST, REAL]);
       expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
       await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });

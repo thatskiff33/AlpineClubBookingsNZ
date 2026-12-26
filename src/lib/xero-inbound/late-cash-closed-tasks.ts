@@ -20,7 +20,7 @@
  * none was recorded, the cash may be new money, and the officers are told once.
  */
 import { ManualRefundTaskDismissalOutcome, ManualRefundTaskStatus, type ManualRefundTaskKind } from "@prisma/client";
-import { laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
+import { type LateCashKeyAfter, laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
 import type { LateCashClosedTaskNotice } from "@/lib/manual-settlement-reversal-event";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { hasUnfinishedReopen } from "@/lib/manual-refund-task-four-way-state";
@@ -70,7 +70,8 @@ export const isDismissed = (task: Pick<LateCashTaskRow, "status">) => task.statu
 
 /**
  * Closed because its money never arrived. The status and outcome are asked too: an older server's reopen leaves the
- * figure on the task, open or closed again as something the club kept.
+ * figure on the task, open or closed again as something the club kept. One that server then closed again as raised in
+ * error reads as never arrived: a stated limit of the upgrade (`INV-PAY-186`).
  */
 export const isClosedAsNeverArrived = (task: Pick<LateCashTaskRow, "status" | "dismissalOutcome" | "neverArrivedReceiptCents">) =>
   isDismissed(task) && task.dismissalOutcome === ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR && task.neverArrivedReceiptCents !== null;
@@ -100,14 +101,31 @@ function latestNeverArrivedTaskId(tasks: readonly LateCashTaskRow[]): string | n
   return tasks.filter(isClosedAsNeverArrived).map(closedAt).reduce<ReturnType<typeof closedAt> | null>((latest, task) => (latest === null || olderThan(latest, task) ? task : latest), null)?.id ?? null;
 }
 
+/** What the next key names when `holder` has this one, or null when the holder answers for the cash there now. */
+function pastHolder(holder: LateCashTaskRow, listedIds: readonly string[] | null): LateCashKeyAfter | null {
+  if (isClosedAsNeverArrived(holder)) return { neverArrived: holder.id };
+  return listedIds !== null && holder.lateCashXeroPaymentIds.length > 0 && !stillListed(holder, listedIds) ? { paymentsChanged: holder.id } : null;
+}
+
 /**
- * The next task's key. A task put back and closed again can be the last closed although a later one, never arrived too,
- * already took the key that names it: then the key names that one, so real money is never silent for a key in use.
+ * The next task's key. Once a task was closed as never arrived, a total can come round again as other money: a mistake
+ * left in Xero counted towards an earlier total, and now it is gone and a real payment of its size is there. So a key
+ * is not the end of it when its task never arrived either, or was raised for payments the invoice no longer lists: the
+ * key then names that task, and what is owed is still only the cash above everything dealt with.
+ *
+ * With none closed so, one key for each total stands, whatever the payments: nothing a task was raised for has been
+ * uncounted, so a total held already can only owe again what an officer's reopen lowered it by.
  */
-export function nextLaterCashOccurrenceKey(tasks: readonly LateCashTaskRow[], paymentId: string, invoiceCashCents: number): string {
-  const keyAfter = (taskId: string | null) => laterCashHandBackOccurrenceKey(paymentId, invoiceCashCents, taskId);
-  let key = keyAfter(latestNeverArrivedTaskId(tasks));
-  for (let holder; (holder = tasks.find((task) => task.occurrenceKey === key && isClosedAsNeverArrived(task))); ) key = keyAfter(holder.id);
+export function nextLaterCashOccurrenceKey(tasks: readonly LateCashTaskRow[], paymentId: string, cash: InvoiceCash): string {
+  const latestId = latestNeverArrivedTaskId(tasks);
+  if (latestId === null) return laterCashHandBackOccurrenceKey(paymentId, cash.knownCents, null);
+  let after: LateCashKeyAfter | null = { neverArrived: latestId };
+  let key = "";
+  while (after !== null) {
+    key = laterCashHandBackOccurrenceKey(paymentId, cash.knownCents, after);
+    const holder = tasks.find((task) => task.occurrenceKey === key);
+    after = holder ? pastHolder(holder, listedIdsOf(cash)) : null;
+  }
   return key;
 }
 
