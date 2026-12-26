@@ -378,10 +378,11 @@ then Save or Cancel.
 
    If the booking holds the whole lodge and other bookings are already on those
    nights, the message becomes a warning that names them (up to five, then how
-   many more) with their dates. None of them is cancelled or moved, so sort them
-   out with the people involved. The school's own booking is never listed. If
-   the check for other bookings fails, the message says so: open the booking to
-   see any that overlap. A member's whole-lodge approval gives the same warning.
+   many more) with their dates, and stays until you close it. None of them is
+   cancelled or moved, so sort them out with the people involved. The school's
+   own booking is never listed. If the check for other bookings fails, the
+   message says so: open the booking to see any that overlap. A member's
+   whole-lodge approval gives the same warning.
 
 #### Correcting a request before you convert it
 

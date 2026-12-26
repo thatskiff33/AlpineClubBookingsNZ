@@ -1295,7 +1295,13 @@ export function PublicBookingRequestsPanel({
         throw refusals.approve(response, data);
       }
       const notice = approvalResultNotice(data, format);
-      toast[notice.tone](notice.message);
+      if (notice.tone === "warning") {
+        // It names bookings to sort out, too much to read before an ordinary
+        // toast closes, so it stays until the officer closes it (ALP-1143).
+        toast.warning(notice.message, { duration: Infinity, closeButton: true });
+      } else {
+        toast.success(notice.message);
+      }
       notifyAdminQueueChanged();
       await fetchRequests();
     } catch (err) {

@@ -1,9 +1,9 @@
 - **Approving a school booking that holds the whole lodge now warns you about
   the bookings already on those nights** (ALP-1143). The warning names them, up
-  to five and then how many more, with their dates. Before, the message said
-  only that the booking was confirmed. A member's whole-lodge approval and the
-  whole-lodge hold control on a booking now use the same sentence, so they name
-  the bookings too. If the check for other bookings fails, both approval
+  to five and then how many more, with their dates, and stays until you close
+  it. Before, the message said only that the booking was confirmed. A member's
+  whole-lodge approval now gives the same warning, and the whole-lodge hold
+  control on a booking uses the same sentence, so they name the bookings too. If the check for other bookings fails, both approval
   messages say so instead of saying nothing.
 - **An approval no longer says the Xero module is off when its setting could
   not be read** (ALP-1143). The approval is still saved, no Xero invoice is
