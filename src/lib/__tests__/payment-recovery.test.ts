@@ -199,9 +199,10 @@ vi.mock("@/lib/prisma", () => {
     },
     payment: {
       // #4858: the superseded runner's hold reads the attribution's relations; a fixture that names none has none.
-      findUnique: async (...args: unknown[]) => {
-        const row = (await mockPaymentFindUnique(...args)) as Record<string, unknown> | null | undefined;
-        const select = (args[0] as { select?: { refunds?: unknown } } | undefined)?.select;
+      // The resend preflight's reading of the payment's debts (INV-PAY-187) includes them, and a fixture sees one shape for both.
+      findUnique: async (query?: { select?: { refunds?: unknown }; include?: { refunds?: unknown } }) => {
+        const select = query?.select ?? (query?.include?.refunds ? query.include : undefined);
+        const row = (await mockPaymentFindUnique(select ? { ...query, select } : query)) as Record<string, unknown> | null | undefined;
         return row && select?.refunds ? { dashboardRefundAnswers: [], recoveryOperations: [], refunds: [], ...row } : row;
       },
       update: (...args: unknown[]) => mock4316.paymentUpdate(...args),
@@ -218,7 +219,11 @@ vi.mock("@/lib/prisma", () => {
     bookingEvent: {
       create: (...args: unknown[]) => mockBookingEventCreate(...args),
       findMany: (...args: unknown[]) => mockBookingEventFindMany(...args),
+      // INV-PAY-187: no cancellation and no debt closed by bank; the reading itself is `card-refund-debts-covered.realdb.test.ts`'s.
+      findFirst: async () => null,
     },
+    manualRefundTask: { findMany: async () => [] },
+    cardRefundDashboardAnswer: { findMany: async () => [] },
   };
   // #3954 review round 4: the additional-intent replay writes its row under a
   // claim hold, in one transaction, on these same mocks.
@@ -1655,8 +1660,8 @@ describe("payment recovery worker", () => {
 
       expect(result).toMatchObject({ failed: 0 });
       expect(mockRefundPaymentTransactions).toHaveBeenCalledTimes(1);
-      // One read of the payment's refunds, the slice evidence's (#5535): the superseded row's hold makes none of its own.
-      expect(mockPaymentFindUnique.mock.calls.filter(([args]) => args?.select?.refunds)).toHaveLength(1);
+      // Two reads of the payment's refunds, the slice evidence's (#5535) and its debts' (INV-PAY-187): the superseded row's hold makes none of its own.
+      expect(mockPaymentFindUnique.mock.calls.filter(([args]) => args?.select?.refunds)).toHaveLength(2);
     });
   });
 

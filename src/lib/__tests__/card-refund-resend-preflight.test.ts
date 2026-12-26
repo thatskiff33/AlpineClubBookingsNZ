@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PaymentSource, PaymentStatus } from "@prisma/client";
 import type Stripe from "stripe";
 
-const { list, record, updateMany, claimFindUnique, paymentFindUnique, liveAnswered, lockPayment, transaction, calls } = vi.hoisted(() => ({
-  list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), claimFindUnique: vi.fn(), paymentFindUnique: vi.fn(), liveAnswered: vi.fn(), lockPayment: vi.fn(), transaction: vi.fn(),
+const { list, record, updateMany, claimFindUnique, paymentFindUnique, closesFindMany, cancelledFindFirst, liveAnswered, lockPayment, transaction, calls } = vi.hoisted(() => ({
+  list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), claimFindUnique: vi.fn(), paymentFindUnique: vi.fn(), closesFindMany: vi.fn(), cancelledFindFirst: vi.fn(), liveAnswered: vi.fn(), lockPayment: vi.fn(), transaction: vi.fn(),
   /** The Payment row lock, the evidence read and the mark, in the order they ran. */
   calls: [] as string[],
 }));
@@ -14,12 +15,13 @@ vi.mock("@/lib/prisma", () => ({ prisma: { paymentRecoveryOperation: { updateMan
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/recorded-card-refund-notes", () => ({ queueRecordedCardRefundNotes: vi.fn().mockResolvedValue({ queueOperationId: null }) }));
 vi.mock("@/lib/stripe", () => ({ listRefundsForPaymentIntent: list }));
-vi.mock("@/lib/payment-transactions", () => ({
+vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
+  capturedStripeTransactions: ((await importOriginal()) as typeof import("@/lib/payment-transactions")).capturedStripeTransactions,
   recordStripeRefundsAgainstTransaction: record,
   lockPaymentForRefundedTotal: lockPayment,
   PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 30_000 },
 }));
-import { heldOnAppRefund } from "@/lib/card-refund-hold-refunds";
+import { heldOnAppRefund, heldOnRefundsBeyondDebts, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
@@ -29,16 +31,19 @@ import {
   checkCardRefundResend,
   holdSupersededRowSizedOnAnotherRefund,
   preflightCardRefundResend,
+  RefundsBeyondDebtsBeforeResendError,
   UnattributedCardRefundBeforeResendError,
 } from "@/lib/card-refund-resend-preflight";
 import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 
 const arose = new Date("2026-06-30T12:00:00.750Z");
+/** A card charge the payment took. */
+const captured = (id: string, stripePaymentIntentId: string | null) => ({ id, stripePaymentIntentId, source: PaymentSource.STRIPE, status: PaymentStatus.SUCCEEDED });
 const args = {
   operation: { id: "operation-test", paymentId: "payment-test", bookingId: "booking-test", createdAt: arose, attempts: 1, processingStartedAt: new Date("2026-07-01T00:00:00.000Z"), allocationPlan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }] },
   stripeKeyPrefix: "refund_test",
   plan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }],
-  transactions: [{ id: "transaction-test", stripePaymentIntentId: "pi_test" }],
+  transactions: [captured("transaction-test", "pi_test")],
 };
 function refund(overrides: Record<string, unknown> = {}): Stripe.Refund {
   return { id: "re_test", amount: 4000, currency: "nzd", status: "succeeded", charge: "ch_test", payment_intent: "pi_test", created: Math.floor(arose.getTime() / 1000), metadata: {}, ...overrides } as Stripe.Refund;
@@ -60,7 +65,9 @@ beforeEach(() => {
   claimFindUnique.mockReset().mockResolvedValue({ id: "operation-test" });
   lockPayment.mockReset().mockImplementation(async () => void calls.push("lock"));
   paymentFindUnique.mockReset().mockImplementation(async () => (calls.push("read"), { recoveryOperations: [ownRow()], refunds: [], dashboardRefundAnswers: [] }));
-  transaction.mockReset().mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique } }));
+  transaction.mockReset().mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique }, manualRefundTask: { findMany: closesFindMany }, bookingEvent: { findFirst: cancelledFindFirst } }));
+  closesFindMany.mockReset().mockResolvedValue([]);
+  cancelledFindFirst.mockReset().mockResolvedValue(null);
   liveAnswered.mockReset().mockResolvedValue([]);
   list.mockReset().mockResolvedValue([]);
   record.mockReset().mockResolvedValue({ readAsRefused: [], appliedCents: 4000, newlyCountedRefundIds: ["re_test"], payment: { id: "payment-test", source: "STRIPE" } });
@@ -130,7 +137,7 @@ describe("card refund preflight", () => {
     const multi = {
       ...args,
       plan: [...args.plan, { paymentTransactionId: "transaction-second", amountCents: 2000 }, { paymentTransactionId: "transaction-made", amountCents: 1000, madeRefundId: "re_made" }],
-      transactions: [...args.transactions, { id: "transaction-second", stripePaymentIntentId: "pi_second" }],
+      transactions: [...args.transactions, captured("transaction-second", "pi_second")],
     };
     list.mockImplementation(async (intent) => intent === "pi_second" ? [refund({ charge: "ch_second", payment_intent: "pi_second" })] : []);
     await expect(checkCardRefundResend(multi)).rejects.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
@@ -148,7 +155,7 @@ describe("card refund preflight", () => {
     const multi = {
       ...args,
       plan: [...args.plan, { paymentTransactionId: "transaction-second", amountCents: 2000 }],
-      transactions: [...args.transactions, { id: "transaction-second", stripePaymentIntentId: "pi_second" }],
+      transactions: [...args.transactions, captured("transaction-second", "pi_second")],
     };
     list.mockImplementation(async (intent) => {
       if (intent === "pi_second") throw new Error("later charge timed out");
@@ -294,7 +301,7 @@ describe("card refund preflight", () => {
   it("marks slices on two charges, the second compare-and-set on the plan the first wrote (#4510 review F5a)", async () => {
     const second = { paymentTransactionId: "transaction-second", amountCents: 2000 };
     const plan = [args.plan[0]!, second];
-    const two = { ...args, plan, operation: { ...args.operation, allocationPlan: plan }, transactions: [...args.transactions, { id: "transaction-second", stripePaymentIntentId: "pi_second" }] };
+    const two = { ...args, plan, operation: { ...args.operation, allocationPlan: plan }, transactions: [...args.transactions, captured("transaction-second", "pi_second")] };
     list.mockImplementation(async (intent) => intent === "pi_second"
       ? [refund({ id: "re_second", amount: 2000, charge: "ch_second", payment_intent: "pi_second", metadata: { [REFUND_SLICE_KEY_METADATA]: refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, second) } })]
       : [refund({ metadata: { [REFUND_SLICE_KEY_METADATA]: refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, args.plan[0]!) } })]);
@@ -460,6 +467,135 @@ describe("card refund preflight", () => {
 });
 
 /*
+  ALP-1129 (`INV-PAY-187`): the payment's debts taken together. An earlier 40.00 debt on another of the payment's
+  charges has been paid twice: it closed on `re_marked`, and `re_app` had been made for it too. What is left over
+  covers this row. The rule's own cases are `card-refund-debts-covered.test.ts`; here, what it is given and what it stops.
+*/
+describe("a debt the payment's other refunds already cover is held (ALP-1129)", () => {
+  const earlier = new Date(arose.getTime() - 3_600_000);
+  const paidTwice = ownRow({
+    id: "paid-row", status: "SUCCEEDED", idempotencyKey: "paid-row", stripeKeyPrefix: "paid_row", createdAt: earlier, succeededAt: arose,
+    allocationPlan: [{ paymentTransactionId: "transaction-other", amountCents: 4000, madeRefundId: "re_marked" }],
+  });
+  const both = { ...args, transactions: [...args.transactions, captured("transaction-other", "pi_other")] };
+  const onOther = (id: string, over: Record<string, unknown> = {}) => refund({ id, charge: "ch_other", payment_intent: "pi_other", created: Math.floor(earlier.getTime() / 1000) + 60, ...over });
+  const dashboard = onOther("re_app");
+  const recorded = (id: string, over: Record<string, unknown> = {}) => ledgerRow(id, { paymentTransactionId: "transaction-other", stripeCreatedAt: new Date(earlier.getTime() + 60_000), ...over });
+  const covered = () => evidence([paidTwice, ownRow()], [recorded("re_marked"), recorded("re_app")]);
+  const lists = (byIntent: Record<string, Stripe.Refund[]>) => list.mockImplementation(async (intent: string) => byIntent[intent] ?? []);
+
+  beforeEach(() => {
+    covered();
+    lists({ pi_other: [onOther("re_marked"), dashboard] });
+  });
+
+  it("MUTATION: lists and records the payment's other captured charge after the row's own, reads once under the Payment row, and holds", async () => {
+    transaction.mockImplementationOnce(async (work: (tx: unknown) => Promise<unknown>) => {
+      expect(list).toHaveBeenCalledTimes(2);
+      return work({ payment: { findUnique: async (query: unknown) => (calls.push("read"), paymentFindUnique(query)) }, manualRefundTask: { findMany: closesFindMany }, bookingEvent: { findFirst: cancelledFindFirst } });
+    });
+    const error = await checkCardRefundResend(both).then(() => null, (reason: unknown) => reason);
+    expect(error).toBeInstanceOf(RefundsBeyondDebtsBeforeResendError);
+    expect(error).toBeInstanceOf(UnattributedCardRefundBeforeResendError);
+    expect(error).toMatchObject({ stripeRefundIds: ["re_app"] });
+    expect(list.mock.calls.map(([intent]) => intent)).toEqual(["pi_test", "pi_other"]);
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ paymentTransactionId: "transaction-other", fallbackPaymentIntentId: "pi_other" }));
+    expect(calls).toEqual(["lock", "read"]);
+    expect(transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { maxWait: 10_000, timeout: 30_000 });
+    expect(claimFindUnique).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: says which refunds to check first, why, what to count, never Paid another way where all is paid, and no amount", async () => {
+    const { message } = (await checkCardRefundResend(both).then(() => null, (reason: unknown) => reason)) as Error;
+    expect(message).toMatch(/^Stripe refund to check: re_app\. Refunds already made on this payment come to more than the other debts they were for, so some or all of this debt may already be paid \(INV-PAY-187\)\. The app sent nothing and stopped automatic retries\./);
+    expect(message).toContain("Count everything the member has had back");
+    expect(message).toMatch(/if they have already had it all, .* never use Paid another way: /);
+    expect(message).toContain("Made outside the app, not by it: re_app. If that could have paid more than one debt, record which one it paid on Stuck States.");
+    expect(message).not.toMatch(/\$|40\.00/);
+    expect([refundsToCheckIn(message), heldOnRefundsBeyondDebts(message), heldOnAppRefund(message), saysWaitingWillNotHelp(message)]).toEqual([["re_app"], true, false, true]);
+  });
+
+  it("does not say a refund the app made was made outside it", async () => {
+    lists({ pi_other: [onOther("re_marked"), onOther("re_app", { metadata: { ...cardRefundOperationRefundMetadata(paidTwice), [REFUND_SLICE_KEY_METADATA]: "paid_row_transaction-other_4000" } })] });
+    const checked = checkCardRefundResend(both);
+    await expect(checked).rejects.toMatchObject({ constructor: RefundsBeyondDebtsBeforeResendError, stripeRefundIds: ["re_app"] });
+    await expect(checked).rejects.not.toThrow("Made outside the app");
+  });
+
+  it("MUTATION: an uncaptured charge, and one that is not a card's, are not listed", async () => {
+    const uncaptured = { ...captured("transaction-other", "pi_other"), status: PaymentStatus.FAILED };
+    const bank = { ...captured("transaction-bank", null), source: PaymentSource.INTERNET_BANKING };
+    await expect(checkCardRefundResend({ ...args, transactions: [...args.transactions, uncaptured, bank] })).resolves.toEqual(args.plan);
+    expect(list).toHaveBeenCalledExactlyOnceWith("pi_test", expect.anything());
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: another charge Stripe cannot list is a retry that sends nothing, not a hold", async () => {
+    list.mockImplementation(async (intent: string) => {
+      if (intent === "pi_other") throw new Error("read timeout");
+      return [];
+    });
+    const checked = checkCardRefundResend(both);
+    await expect(checked).rejects.toThrow("read timeout");
+    await expect(checked).rejects.not.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
+  });
+
+  it("MUTATION: reads no other charge once the row's own charge shows every slice made", async () => {
+    lists({ pi_test: [refund({ metadata: { [REFUND_SLICE_KEY_METADATA]: refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, args.plan[0]!) } })], pi_other: [dashboard] });
+    await expect(checkCardRefundResend(both)).resolves.toEqual([{ ...args.plan[0], madeRefundId: "re_test" }]);
+    expect(list).toHaveBeenCalledExactlyOnceWith("pi_test", expect.anything());
+    // One reading, the slice evidence's: the debts are not read for a row that sends nothing.
+    expect(transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["failed", "canceled"])("takes no lock where the only refund Stripe lists has %s", async (status) => {
+    lists({ pi_other: [onOther("re_app", { status })] });
+    await expect(checkCardRefundResend(both)).resolves.toEqual(args.plan);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: sends where the ledger reads the refund as failed, however Stripe's stale list shows it", async () => {
+    evidence([paidTwice, ownRow()], [recorded("re_marked"), recorded("re_app", { status: "failed" })]);
+    await expect(checkCardRefundResend(both)).resolves.toEqual(args.plan);
+  });
+
+  it("MUTATION: a refund the app knows and Stripe does not list is no cover", async () => {
+    lists({ pi_other: [onOther("re_marked")] });
+    await expect(checkCardRefundResend(both)).resolves.toEqual(args.plan);
+  });
+
+  it("sends nothing, and holds nothing, where the payment cannot be read", async () => {
+    paymentFindUnique.mockResolvedValue(null);
+    const checked = checkCardRefundResend(both);
+    await expect(checked).rejects.toThrow("could not read the payment (INV-PAY-187)");
+    await expect(checked).rejects.not.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
+  });
+
+  it("MUTATION: gives the rule the row's plan as this run knows it: a row that stores none is held only for what is unsent", async () => {
+    evidence([paidTwice, ownRow({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "transaction-test" })], [recorded("re_marked"), recorded("re_app"), ledgerRow("re_whole")]);
+    await expect(checkCardRefundResend({ ...both, operation: { ...args.operation, allocationPlan: null } })).resolves.toEqual(args.plan);
+  });
+
+  describe("a cancellation of the booking since", () => {
+    const cancelledAt = new Date("2026-07-01T06:00:00.000Z");
+    const snapshot = (policyKeptCents: number) => ({ ledger: { keptCents: policyKeptCents, policyKeptCents } });
+    it.each([
+      ["kept nothing had counted what is left over, so this debt is sent", snapshot(0), false],
+      ["kept part of the money exempts nothing", snapshot(3000), true],
+      ["left no figures the app can read exempts nothing", { ledger: "lost" }, true],
+      ["left no record at all exempts nothing", null, true],
+    ])("that %s", async (_what, stored, holds) => {
+      cancelledFindFirst.mockResolvedValue({ occurredAt: cancelledAt, snapshot: stored });
+      const checked = checkCardRefundResend(both);
+      if (holds) await expect(checked).rejects.toBeInstanceOf(RefundsBeyondDebtsBeforeResendError);
+      else await expect(checked).resolves.toEqual(args.plan);
+      expect(cancelledFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ bookingId: "booking-test", type: "CANCELLED" }) }));
+    });
+  });
+});
+
+/*
   #4858 (`INV-PAY-145`): a superseded intent's refund with no stored plan is sized on its charge's
   ledger, so another door's refund on that charge since the row was raised counts as its progress.
   Were that refund to fail later, it would be owed on a row of its own while this row re-sized with
@@ -494,7 +630,7 @@ describe("a plan-less superseded row sized on another refund holds (#4858)", () 
     paymentFindUnique.mockResolvedValue({ dashboardRefundAnswers: [], recoveryOperations, refunds });
 
   beforeEach(() => {
-    paymentFindUnique.mockReset().mockResolvedValue({ recoveryOperations: [], refunds: [] });
+    paymentFindUnique.mockReset().mockResolvedValue({ recoveryOperations: [], refunds: [], dashboardRefundAnswers: [] });
   });
 
   it("MUTATION: another door's counted refund on its charge since it was raised holds it, with that refund named, on the outside-app hold's path", async () => {
@@ -568,10 +704,11 @@ describe("a plan-less superseded row sized on another refund holds (#4858)", () 
     const second = { paymentTransactionId: "transaction-second", amountCents: 2000 };
     const other = refund({ id: "re_app", metadata: otherDoor });
     list.mockImplementation(async (intent) => (intent === "pi_test" ? [other] : []));
+    paymentWith([]);
     const result = await preflightCardRefundResend({
       ...args,
       plan: [...args.plan, second],
-      transactions: [...args.transactions, { id: "transaction-second", stripePaymentIntentId: "pi_second" }],
+      transactions: [...args.transactions, captured("transaction-second", "pi_second")],
     });
     expect(result.plan).toEqual([...args.plan, second]);
     expect([...result.listedByTransaction]).toEqual([["transaction-test", [other]], ["transaction-second", []]]);
