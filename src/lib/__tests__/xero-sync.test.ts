@@ -2200,7 +2200,7 @@ describe("outcome writes never replace a recorded success (#4356, INV-INT-029)",
     mocks.operationFindUniqueOrThrow.mockImplementation(xeroSyncOperation.findUniqueOrThrow);
     return {
       row,
-      store: { xeroSyncOperation } as never,
+      store: { xeroSyncOperation, $executeRaw: mocks.txExecuteRaw } as never,
       remove: () => {
         present = false;
       },
@@ -2530,6 +2530,36 @@ describe("outcome writes never replace a recorded success (#4356, INV-INT-029)",
       expect(finished.row).toMatchObject({ status: "SUCCEEDED", xeroObjectId: "inv_first" });
       await completeXeroSyncOperation(xeroClaim("op_shared", EARLIER), { responsePayload: { skipped: true } });
       expect(finished.row).toMatchObject({ status: "SUCCEEDED", xeroObjectId: null });
+    });
+
+    it("MUTATION: a success with `keepResolvedByHand` writes nothing on a later claim's RUNNING row (ALP-1160)", async () => {
+      const { row, store } = oneRow("RUNNING");
+      const before = { ...row };
+      onModuleClient(store);
+      await expect(completeXeroSyncOperation(xeroClaim("op_shared", EARLIER), { responsePayload: { skipped: true } }, { keepResolvedByHand: true })).resolves.toBeNull();
+      expect(row).toEqual(before);
+    });
+
+    it.each([
+      { state: "resolved", row: () => oneRow("FAILED", "inv_officer"), resolved: true },
+      { state: "finished", row: () => oneRow("SUCCEEDED", "inv_first"), resolved: false },
+    ])("MUTATION: a success given `replacedByHand` keeps off a $state row only where an officer gave another object, asked under the row's lock (ALP-1160)", async ({ row: make, resolved }) => {
+      const trace = await traced();
+      for (const replaced of [true, false]) {
+        const { row, store } = make();
+        if (resolved) row.manuallyResolvedAt = new Date("2026-07-01T00:00:00.000Z");
+        const before = { ...row };
+        onModuleClient(store);
+        mocks.txExecuteRaw.mockClear();
+        const replacedByHand = vi.fn(async () => replaced);
+        await completeXeroSyncOperation(xeroClaim("op_shared"), { ...lateObject }, { replacedByHand });
+        const [sql, lockedId] = mocks.txExecuteRaw.mock.calls[0] as unknown as [TemplateStringsArray, string];
+        expect([sql.join("?"), lockedId]).toEqual([expect.stringMatching(/FROM "XeroSyncOperation" WHERE "id" = \? FOR UPDATE/), "op_shared"]);
+        expect(mocks.txExecuteRaw.mock.invocationCallOrder[0]!).toBeLessThan(replacedByHand.mock.invocationCallOrder[0]!);
+        if (replaced) expect(row).toEqual(before);
+        else expect(row).toMatchObject({ status: "SUCCEEDED", xeroObjectId: "inv_late" });
+      }
+      expect(trace).not.toHaveBeenCalled();
     });
 
     it("MUTATION: a PARTIAL kept off a resolved row is traced, unless an officer gave another object in its place (ALP-1160)", async () => {

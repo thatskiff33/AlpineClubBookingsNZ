@@ -480,6 +480,34 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       expect(await standsAt()).toEqual({ xero: 80, app: 80 });
     });
 
+    it("MUTATION: a run writing its outcome holds the row while it looks for a replacement: the officer's answer then loses, and the next one stands", async () => {
+      const { rowId, claim } = await madeByTheApp();
+      await f.prisma.xeroObjectLink.deleteMany({ where: { localId: f.paymentId, role: "CARD_REFUND_REVERSAL_PAYMENT" } });
+      await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { status: "FAILED" } });
+      let pressed!: ReturnType<typeof answer>;
+      receipts.mockReset().mockImplementation(async () => {
+        await voided(FIRST);
+        // From here the run's one look left is the one its own write makes.
+        const outbox = await import("@/lib/xero-card-refund-reversal-outbox");
+        const look = outbox.reversalRecordedByHand;
+        vi.spyOn(outbox, "reversalRecordedByHand").mockImplementationOnce(async (tx, close) => {
+          const replaced = await look(tx, close);
+          pressed = answer(rowId, madeInXero(SECOND));
+          // Held out by the row's lock, or, without it, already recorded.
+          await Promise.race([pressed, untilBlockedBy(f.prisma, [await backendPid(tx as never)])]);
+          return replaced;
+        });
+        return `${P}-receipt`;
+      });
+
+      expect((await run(claim, THIRD)).invoiceId).toBe(FIRST);
+      expect(await pressed).toMatchObject({ status: 409, text: expect.stringContaining("changed while it was being resolved") });
+      expect(await onRecord()).toEqual([{ xeroObjectId: FIRST, active: false, status: "VOIDED" }]);
+      expect(await answer(rowId, { reversalInvoiceNumber: f.invoiceMadeInXero({ id: SECOND, cents: 3_000 }) })).toMatchObject(TAKEN);
+      expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: FIRST, manuallyResolvedAt: null });
+      expect(await standsAt()).toEqual({ xero: 80, app: 80 });
+    });
+
     it("MUTATION: a stalled run that read the first invoice as voided leaves a finished row its status and its invoice", async () => {
       const { rowId } = await madeByTheApp();
       await voided(FIRST);

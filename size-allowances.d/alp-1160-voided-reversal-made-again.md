@@ -10,7 +10,7 @@ lines: 926
 reason: the same import line, for the same sentence in the repair's own reason.
 
 file: src/lib/xero-sync.ts
-lines: 1183
-reason: `replacedByHand` on `completeXeroSyncOperation`, and its hand-over to the
-  late write's trace. It has to be read on this write's own transaction, so the
-  caller cannot decide it. What it means is in `xero-operation-outcome-guard.ts`.
+lines: 1185
+reason: `replacedByHand` on `completeXeroSyncOperation`, asked before the outcome is
+  written and by the late write's trace. It has to be read on this write's own
+  transaction, so the caller cannot decide it. How it is asked is in `xero-operation-outcome-guard.ts`.

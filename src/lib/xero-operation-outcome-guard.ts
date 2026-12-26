@@ -100,6 +100,17 @@ function ownClaimOutcomeRow(claim: XeroOperationClaim, statuses: readonly string
 export type KeepResolvedByHand = { keepResolvedByHand?: true };
 
 /**
+ * ALP-1160 (`INV-INT-054`): whether a success keeps off its row, as an officer gave another object in this one's
+ * place (`replacedByHand`). Asked under the row's own lock, which the outcome's write takes next anyway: their
+ * answer writes that row too, so it has either committed and is seen here, or finds the row changed and is refused.
+ */
+export async function keepIfReplacedByHand(db: Pick<Prisma.TransactionClient, "$executeRaw">, claim: XeroOperationClaim, replacedByHand?: () => Promise<boolean>): Promise<true | undefined> {
+  if (!replacedByHand) return undefined;
+  await db.$executeRaw`SELECT 1 FROM "XeroSyncOperation" WHERE "id" = ${claim.id} FOR UPDATE`;
+  return (await replacedByHand()) || undefined;
+}
+
+/**
  * #4356 (`INV-INT-029`): the write guard of an outcome (`status`) on an
  * operation row. Two callers can hold one row - a start that loses the insert
  * race is handed the winner's ACTIVE row (#1354) - and each records its own

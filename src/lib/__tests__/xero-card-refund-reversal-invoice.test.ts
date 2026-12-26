@@ -286,7 +286,7 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     mocks.createPayment.mockResolvedValue("xpay-1");
     mocks.complete.mockResolvedValue({ id: "op-1" });
     await expect(send()).resolves.toBe("inv-1");
-    expect(mocks.complete).toHaveBeenLastCalledWith(xeroClaim("op-1"), expect.objectContaining({ status: "SUCCEEDED" }), undefined);
+    expect(mocks.complete).toHaveBeenLastCalledWith(xeroClaim("op-1"), expect.objectContaining({ status: "SUCCEEDED" }), { replacedByHand: expect.any(Function) });
 
     mocks.voided.mockResolvedValue(true);
     mocks.complete.mockResolvedValue(null);

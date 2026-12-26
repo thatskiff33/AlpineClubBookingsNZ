@@ -432,8 +432,7 @@ export async function createXeroCardRefundReversalInvoice(
 
     // A receipt that failed says nothing over an officer's answer: they are told of it, unless they recorded another invoice.
     // One that landed is written there, and warns them (`successAfterResolutionAlert`), unless they recorded another: Xero takes no
-    // void of an invoice with a payment on it, so they removed this one first, and the row keeps theirs.
-    const recordedByHand = await reversalRecordedByHand(prisma, queued);
+    // void of an invoice with a payment on it, so they removed this one first, and the row keeps theirs. Decided inside the write.
     const written = await completeXeroSyncOperation(syncOperation, {
       status: paymentError ? "PARTIAL" : "SUCCEEDED",
       responsePayload: {
@@ -448,8 +447,8 @@ export async function createXeroCardRefundReversalInvoice(
       xeroObjectId: invoiceId,
       xeroObjectNumber: invoiceNumber,
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId!),
-    }, paymentError || recordedByHand ? { keepResolvedByHand: true, replacedByHand: (tx) => reversalRecordedByHand(tx, queued) } : undefined);
-    if (written === null && (recordedByHand || (await reversalRecordedByHand(prisma, queued)))) {
+    }, paymentError ? { keepResolvedByHand: true, replacedByHand: (tx) => reversalRecordedByHand(tx, queued) } : { replacedByHand: (tx) => reversalRecordedByHand(tx, queued) });
+    if (written === null && (await reversalRecordedByHand(prisma, queued))) {
       logger.warn({ operationId: syncOperation.id, paymentId, closeTaskId, invoiceId, paymentRecordId }, "An officer recorded this failed card refund's reversal invoice while a run's receipt was out; the row keeps theirs (ALP-1160)");
       return REVERSAL_RUN_STOOD_DOWN;
     }

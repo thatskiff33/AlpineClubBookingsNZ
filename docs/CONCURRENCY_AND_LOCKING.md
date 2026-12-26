@@ -11189,8 +11189,14 @@ failure nor its skip lands on the row the answer resolved, nor the skip on a
 finished row (`keepResolvedByHand`), and nobody is asked to finish that receipt.
 Where the officer resolved the row with no number, as its own invoice is live,
 they are told of a receipt that then fails (`replacedByHand`). A receipt that
-landed before the officer voided its invoice lands nowhere either: the links are
-read once more before the outcome is written, and the row keeps the replacement.
+landed before the officer voided its invoice lands nowhere either. The outcome's
+own transaction takes the operation row `FOR UPDATE`, one read before its guarded
+write takes it, and reads the links under it (`keepIfReplacedByHand`). The
+officer's answer writes that row too: it has committed and is seen, so the row
+keeps the replacement, or it finds the row changed and is refused, and they
+answer again. It reads the links without locking them, so it adds no key and no
+order: `Payment`, operation row, links. A plain resolve is still overwritten by
+that success, with a warning.
 
 A late read of the first invoice can turn its link's `active` on again, but not
 change its recorded status, so cover still counts one reversal
