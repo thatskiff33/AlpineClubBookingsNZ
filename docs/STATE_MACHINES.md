@@ -6799,7 +6799,9 @@ row for an officer; there is no amount matching, no adoption of such a refund
 and no debt close. The payment's other captured charges are read the same way,
 and last of all the payment's debts are taken together: where refunds that have
 gone out come to more than the other debts they were for, and what is left over
-falls on this row, it stops for an officer too (ALP-1129, `INV-PAY-186`). An
+falls on this row, it stops for an officer too (ALP-1129, `INV-PAY-186`). A held
+row keeps the names of the refunds it was held on when "Paid another way" closes
+it, so what they paid of it holds no later debt. An
 incomplete page or unavailable evidence fails the attempt without sending, using normal
 backoff. Marked slices are not sent or checked. The specialised combined-group
 executors retain their own replay protocols.

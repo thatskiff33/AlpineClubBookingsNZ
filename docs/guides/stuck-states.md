@@ -656,6 +656,11 @@ The row may then not offer **Paid another way** or **Try the card again**: see "
 this row does not offer Paid another way" under
 [Close a card refund Stripe gave up on](#close-a-card-refund-stripe-gave-up-on).
 
+The app asks this only when it retries a card refund, or when you use **Try the
+card again**. A refund it sends at once, as part of a booking change or a
+cancellation, goes without the check. If a member had already been refunded
+twice, check what they have had before you make a change that refunds them again.
+
 The app can also stop a refund that is still owed, because it cannot see what
 another one was for:
 

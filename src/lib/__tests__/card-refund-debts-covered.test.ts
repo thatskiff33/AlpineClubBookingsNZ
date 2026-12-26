@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
+import { closedAfterHold, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 import { buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
@@ -22,7 +23,7 @@ type Rule = Parameters<typeof refundsBeyondDebtsOn>[0];
 type Refund = Rule["payment"]["refunds"][number];
 const slice = (madeRefundId?: string, over: object = {}) => ({ ...DEBT, ...(madeRefundId ? { madeRefundId } : {}), ...over });
 const row = (id: string, minute: number, over: Partial<PaymentRecoveryOperation> = {}) => ({
-  id, type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", attempts: 1, idempotencyKey: `payment_recovery_modification_refund_${id}`, stripeKeyPrefix: `modify_dates_refund_${id}`,
+  id, type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", attempts: 1, nextRetryAt: at(30), idempotencyKey: `payment_recovery_modification_refund_${id}`, stripeKeyPrefix: `modify_dates_refund_${id}`,
   amountCents: OWED, allocationPlan: [slice()], bookingId: "b-1", paymentId: "pay-1", paymentTransactionId: null, paymentIntentId: "pi_1",
   createdAt: at(minute), succeededAt: null, lastError: null, ...over,
 }) as PaymentRecoveryOperation;
@@ -38,7 +39,7 @@ const slicesOf = (of: PaymentRecoveryOperation) => of.allocationPlan as unknown 
 function holding(
   rows: PaymentRecoveryOperation[],
   refunds: Refund[],
-  over: { sending?: string; answers?: CardRefundLiveAnswerRow[]; unlisted?: string[]; made?: Record<string, Record<string, string>>; planless?: boolean } & Partial<Pick<Rule, "carriedTo" | "bankClosedAt" | "keptNothingAt" | "plan">> = {},
+  over: { sending?: string; answers?: CardRefundLiveAnswerRow[]; unlisted?: string[]; made?: Record<string, Record<string, string>>; planless?: boolean } & Partial<Pick<Rule, "carriedTo" | "bankClosedAt" | "keptAtClose" | "unsentOnLedger" | "keptNothingAt" | "plan">> = {},
 ) {
   const sending = rows.find((each) => each.id === over.sending) ?? rows.at(-1)!;
   return refundsBeyondDebtsOn({
@@ -48,6 +49,8 @@ function holding(
     listed: new Map(refunds.filter((each) => !over.unlisted?.includes(each.stripeRefundId)).map((each) => [each.stripeRefundId, { metadata: over.made?.[each.stripeRefundId] ?? {} }])),
     carriedTo: over.carriedTo ?? new Map(),
     bankClosedAt: over.bankClosedAt ?? new Map(),
+    keptAtClose: over.keptAtClose ?? new Map(),
+    unsentOnLedger: over.unsentOnLedger ?? new Map(),
     keptNothingAt: over.keptNothingAt ?? null,
   });
 }
@@ -97,9 +100,10 @@ describe("which refunds hold a debt that others of the payment already cover", (
     }
   });
 
-  it("MUTATION: a debt owed again since later is one a refund from before could not have been for", () => {
-    const again = closed("A", 0, 4, "re_x", { allocationPlan: [slice("re_x", { owedSince: at(3).toISOString() })] as unknown as Prisma.JsonArray });
-    expect(holding([again, B], [X, Y])).toEqual([]);
+  it("MUTATION: a debt owed again on a later row dates from when it was first raised, and a refund from before that was not for it", () => {
+    const again = (since: number) => closed("A", 5, 8, "re_x", { allocationPlan: [slice("re_x", { owedSince: at(since).toISOString() })] as unknown as Prisma.JsonArray });
+    expect(holding([again(1), B], [X, Y])).toEqual(["re_y"]);
+    expect(holding([again(3), B], [X, Y])).toEqual([]);
   });
 
   it("MUTATION: the debt that names a refund as its own is the one it was made for, whenever that was raised", () => {
@@ -258,6 +262,61 @@ describe("whose debt what is left over falls on", () => {
   it("MUTATION: where the owed figure places it on the debt being sent, that debt is held, newer ones or not", () => {
     const older = row("B", 1);
     expect(holding([A, older, C], [X, Y], { sending: "B", made: { re_y: sentFor(A) } })).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a superseded charge with nothing left to refund sends nothing, so it is not held and takes none of it", () => {
+    const planless = row("C", 12, { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-2" });
+    const spent = { unsentOnLedger: new Map([["C", 0]]) };
+    expect(holding([A, B, planless], [X, Y], { sending: "B", ...spent })).toEqual(["re_y"]);
+    expect(holding([A, B, planless], [X, Y], { sending: "C", planless: true, ...spent })).toEqual([]);
+    // 10.00 left on it takes 10.00, and 30.00 falls on B.
+    expect(holding([A, B, planless], [X, Y], { sending: "B", unsentOnLedger: new Map([["C", 1_000]]) })).toEqual(["re_y"]);
+  });
+
+  /** The words a held row stores, and its attempts spent. */
+  const held = (id: string, minute: number, on: string[], over: Partial<PaymentRecoveryOperation> = {}) => row(id, minute, { attempts: 5, nextRetryAt: null, lastError: `${refundsToCheckSentence(on)} Held.`, ...over });
+
+  it("MUTATION: a debt already held on it keeps it, so one raised since is sent, equal or not", () => {
+    expect(holding([A, held("B", 9, ["re_y"]), C], [X, Y])).toEqual([]);
+    expect(holding([A, held("B", 9, ["re_y"], sizes(13_000)), C], [X, Y])).toEqual([]);
+    // Still being held by another worker: its words are written before its status is.
+    expect(holding([A, held("B", 9, ["re_y"], { status: "PROCESSING", attempts: 1 }), C], [X, Y])).toEqual([]);
+    // Held on another refund, it takes none of this one.
+    expect(holding([A, held("B", 9, ["re_other"]), C], [X, Y])).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a held debt uses only what it needs, and a second refund left over holds the next", () => {
+    expect(holding([A, held("B", 9, ["re_y"], sizes(1_000)), C], [X, Y])).toEqual(["re_y"]);
+    expect(holding([A, held("B", 9, ["re_y", "re_z"]), C], [X, Y, refund("re_z", 4)])).toEqual(["re_z"]);
+  });
+
+  it("MUTATION: a held debt keeps the refund the amounts place on the one being sent", () => {
+    expect(holding([A, row("B", 1), held("D", 9, ["re_y"])], [X, Y], { sending: "B", made: { re_y: sentFor(A) } })).toEqual([]);
+  });
+
+  it("MUTATION: once an officer closed the held debt as paid in part, what the club kept is what the refund paid", () => {
+    const words = closedAfterHold(held("B", 9, ["re_y"]).lastError, "Closed.");
+    const byBank = closed("B", 9, 11, undefined, { ...sizes(5_000), lastError: words });
+    const bank = { bankClosedAt: new Map([["B", at(11)]]) };
+    expect(holding([A, byBank, C], [X, Y], { ...bank, keptAtClose: new Map([["B", OWED]]) })).toEqual([]);
+    // Paid by bank in full: the officer found the refund was not for it.
+    expect(holding([A, byBank, C], [X, Y], { ...bank, keptAtClose: new Map([["B", 0]]) })).toEqual(["re_y"]);
+    // Closed for another reason than this refund: what the club kept says nothing of it.
+    expect(holding([A, { ...byBank, lastError: closedAfterHold("card_declined", "Closed.") }, C], [X, Y], { ...bank, keptAtClose: new Map([["B", OWED]]) })).toEqual(["re_y"]);
+  });
+
+  it.each([
+    ["a door may be sending", { status: "PENDING", attempts: 0 }],
+    ["another worker holds", { status: "PROCESSING", attempts: 1 }],
+    ["the app has given up on", { attempts: 5, nextRetryAt: null }],
+  ] as const)("MUTATION: a debt %s takes none of it, as nothing makes sure that one is held", (_what, over) => {
+    expect(holding([A, B, row("C", 12, over)], [X, Y], { sending: "B" })).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: nor does one a door may be sending keep a refund the amounts place on it", () => {
+    const made = { re_y: sentFor(A) };
+    expect(holding([A, row("C", 1, { status: "PENDING", attempts: 0 }), B], [X, Y], { made })).toEqual(["re_y"]);
+    expect(holding([A, row("C", 1, { attempts: 5, nextRetryAt: null }), B], [X, Y], { made })).toEqual([]);
   });
 
   it("MUTATION: slices of the plan being sent that are already made take none of it, and the plan is this run's, not the stored one", () => {

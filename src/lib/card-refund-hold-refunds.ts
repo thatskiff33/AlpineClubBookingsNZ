@@ -78,7 +78,16 @@ export function saysWaitingWillNotHelp(lastError: string | null): boolean {
   return heldOnAppRefund(lastError) || heldOnRefundsBeyondDebts(lastError) || (lastError?.includes(HELD_ROW_NO_BANK_CLOSE_ADVICE) ?? false);
 }
 
-/** The refunds a held row's last failure names; none when it failed any other way, or an older release held it. */
+/**
+ * What `lastError` says once an officer closes a held row: the refunds it was held on, then how it was closed. What the officer
+ * did not pay of it, those refunds paid, so they hold no later debt (`refundsBeyondDebtsOn`).
+ */
+export function closedAfterHold(lastError: string | null, closedMarker: string): string {
+  const named = refundsToCheckIn(lastError);
+  return named.length === 0 ? closedMarker : `${refundsToCheckSentence(named)} ${closedMarker}`;
+}
+
+/** The refunds a held row's last failure names, and so it still does once closed (`closedAfterHold`); none when it failed any other way, or an older release held it. */
 export function refundsToCheckIn(lastError: string | null): string[] {
   const named = /^Stripe refunds? to check: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError ?? "");
   return named ? named[1]!.split(", ") : [];

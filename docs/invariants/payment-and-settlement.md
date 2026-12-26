@@ -5501,30 +5501,31 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 **Related: `INV-PAY-145`**, **`INV-PAY-147`**, **`INV-PAY-185`**.
 
-- **Before the app sends a card refund by itself, it asks whether the payment's
-  debts, taken together, are already covered** (ALP-1129,
+- **Before the recovery runner sends a card refund, it asks whether the
+  payment's debts, taken together, are already covered** (ALP-1129,
   `refundsBeyondDebtsOn`). Two $80.00 debts, one refunded twice, are $160.00
   back: the second is held, never sent.
 - **Cover is a refund that**: Stripe lists now and counts; is marked on no slice;
   no officer said paid none; and is placed by the owed figure on nothing, on this
-  row, or on a row bank-closed before it was recorded.
+  row, on a row bank-closed before it was recorded, or on one being sent now.
 - **It pays first any debt it could have been for that is still owed**
-  (`debtEnds`, one walk through Undo, failed-later and part-close rows). Only the
-  rest covers this row, and one refund never holds two rows. One fitting no
-  debt, or already counted by a cancellation that kept nothing, covers none.
-- The preflight first lists and records the payment's other captured charges:
-  one extra Stripe request each.
-- The reading takes the Payment row alone and writes nothing
-  (`INV-LOCK-001` to `INV-LOCK-003`). It names the refunds; the hold is
+  (`debtEnds`). One fitting no debt, or already counted by a cancellation that
+  kept nothing, covers none.
+- **One refund never holds two rows.** A row held on it keeps it, once closed too
+  for what the club kept. The rest falls on this row or on others waiting to
+  retry, never on one being sent now or given up on.
+- The preflight first lists and records the payment's other captured charges.
+- The reading takes the Payment row alone, and writes the hold's reason on this
+  run's claim before letting go (`INV-LOCK-001` to `INV-LOCK-003`). The hold is
   `INV-PAY-145`'s.
-- **An officer's Try the card again meets it too.** An answer in **Record the
-  Stripe refund** is their authority: that refund is not counted again.
+- **Try the card again meets it too.** An answer in **Record the Stripe refund**
+  is the officer's authority: that refund is not counted again.
 - **Limits:**
-  - What commits between this reading and Stripe's reply is not seen, including
-    another worker already past its own.
+  - A refund sent at once by the action that raised it never asks.
+  - What commits between this reading and Stripe's reply is not seen.
   - Held though owed: goodwill of an earlier debt's amount on its charge, made
-    after that debt was paid and before this one was raised; and an unanswered
-    dashboard refund on another charge, until answered.
+    between that debt's payment and this debt; and an unanswered dashboard refund
+    on another charge.
   - A held row can read as owed when nothing is (`INV-PAY-185`).
 - Pinned by `card-refund-debts-covered.test.ts`,
   `card-refund-debts-covered.realdb.test.ts` and

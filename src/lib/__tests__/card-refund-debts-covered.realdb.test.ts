@@ -146,6 +146,8 @@ async function run(debt: { id: string }) {
   await db.paymentRecoveryOperation.update({ where: { id: debt.id }, data: { nextRetryAt: new Date(startSeconds * 1000) } });
   return recovery.runPaymentRecoveryOperationNow(debt.id, await clubFormat.getClubFormat());
 }
+/** It failed once and waits for its retry, which takes the reading: nobody is sending it now. A row as raised may be its door's. */
+const waits = (debt: { id: string }) => db.paymentRecoveryOperation.update({ where: { id: debt.id }, data: { status: "FAILED", attempts: 1, nextRetryAt: new Date(seconds(600) * 1000) } });
 const rowOf = (id: string) => db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id }, select: { status: true, allocationPlan: true, lastError: true } });
 const stillOwed = async (paid: Paid, id: string) =>
   deadRow.deadCardRefundStillOwed(await db.payment.findUniqueOrThrow({ where: { id: paid.paymentId }, select: deadRow.DEAD_CARD_REFUND_PAYMENT_SELECT }), id).owedCents;
@@ -506,18 +508,101 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
   });
 
   describe("one $80.00 spare over several open debts holds one of them, whoever runs first", () => {
-    it.each([["B then C", "BC"], ["C then B", "CB"], ["both at once", "both"]] as const)("%s", async (_what, order) => {
+    const orders = [["B then C", "BC"], ["C then B", "CB"], ["both at once", "both"]] as const;
+    it.each(orders)("%s", async (_what, order) => {
       const { paid, provider } = await paidTwice();
       const b = await owes(paid, "B", 8);
       const c = await owes(paid, "C", 9);
+      if (order !== "both") await Promise.all([waits(b), waits(c)]);
       const outcomes = order === "both" ? await Promise.all([run(b), run(c)]) : order === "BC" ? [await run(b), await run(c)] : [await run(c), await run(b)];
       expect([...outcomes].sort()).toEqual(["failed", "succeeded"]);
       expect(provider.out()).toBe(3 * OWED);
-      // The newest raised is the one held, so two workers agree without either seeing the other.
-      expect([(await rowOf(b.id)).status, (await rowOf(c.id)).status]).toEqual(["SUCCEEDED", "FAILED"]);
+      // The newest raised is the one held, where each is sure to ask. At once, it is the first to ask.
+      if (order !== "both") expect([(await rowOf(b.id)).status, (await rowOf(c.id)).status]).toEqual(["SUCCEEDED", "FAILED"]);
     });
 
-    it.each([["B then C", "BC"], ["C then B", "CB"], ["both at once", "both"]] as const)("the refund was made between them, so the owed figure puts it on the older: %s", async (_what, order) => {
+    it("both at once, each past its claim before either has asked: the second finds the first's hold", async () => {
+      const { paid, provider } = await paidTwice();
+      const debts = [await owes(paid, "B", 8), await owes(paid, "C", 9)];
+      await Promise.all(debts.map(waits));
+      const real = origin.cardRefundCarriedTo;
+      // The first reading waits until the other worker is queued behind it for the payment row.
+      vi.spyOn(origin, "cardRefundCarriedTo").mockImplementationOnce(async (tx, rows) => {
+        await untilBlockedBy(db, [await backendPid(tx as never)]);
+        return real(tx, rows);
+      });
+      expect((await Promise.all(debts.map(run))).sort()).toEqual(["failed", "succeeded"]);
+      expect(provider.out()).toBe(3 * OWED);
+    });
+
+    it.each([["equal", OWED], ["covered only in part", 13_000]] as const)("a debt already held on it (%s) keeps it, and one raised since is sent", async (_what, cents) => {
+      const { paid, provider, own } = await paidTwice();
+      const b = await owes(paid, "B", 8, cents);
+      await expectHeld(provider, b, [own]);
+      const c = await owes(paid, "C", 11);
+      clock(12);
+      expect([await run(c), provider.out(), (await rowOf(b.id)).status]).toEqual(["succeeded", 3 * OWED, "FAILED"]);
+    });
+
+    it("the held debt was closed, $50.00 by bank and the rest kept, so its refund is used up and a debt raised since is sent", async () => {
+      const { paid, provider, own } = await paidTwice();
+      const b = await owes(paid, "B", 8, 13_000);
+      await expectHeld(provider, b, [own]);
+      clock(11);
+      await paidByBank(paid, b, 5_000, "club-keeps");
+      expect(refundsToCheckIn((await rowOf(b.id)).lastError)).toEqual([own.id]);
+      const c = await owes(paid, "C", 12);
+      clock(13);
+      expect([await run(c), provider.out()]).toEqual(["succeeded", 3 * OWED]);
+    });
+
+    it("the held debt was paid by bank in full, so its refund is still left over and holds the next", async () => {
+      const { paid, provider, own } = await paidTwice();
+      const b = await owes(paid, "B", 8);
+      await expectHeld(provider, b, [own]);
+      clock(11);
+      await paidByBank(paid, b);
+      const c = await owes(paid, "C", 12);
+      clock(13);
+      await expectHeld(provider, c, [own]);
+    });
+
+    it("a newer debt its door may be sending now is not left to take it, and once held it frees that one", async () => {
+      const { paid, provider, own } = await paidTwice();
+      const b = await owes(paid, "B", 8);
+      const c = await owes(paid, "C", 9);
+      await expectHeld(provider, b, [own]);
+      expect([await run(c), provider.out()]).toEqual(["succeeded", 3 * OWED]);
+    });
+
+    it("a newer debt the app gave up on is not left to take it: an officer would pay that one by bank", async () => {
+      const { paid, provider, own } = await paidTwice();
+      const b = await owes(paid, "B", 8);
+      const c = await owes(paid, "C", 9);
+      await dead(c.id);
+      await expectHeld(provider, b, [own]);
+      await paidByBank(paid, c);
+      expect(provider.out()).toBe(2 * OWED);
+    });
+
+    it("a card payment an edit replaced has nothing left to refund, so it takes none of it and is not held", async () => {
+      const { paid, provider, own } = await paidTwice();
+      const { id: chargeId, intentId } = paid.other;
+      await db.paymentTransaction.update({ where: { id: chargeId }, data: { refundedAmountCents: CHARGED, status: "REFUNDED" } });
+      const b = await owes(paid, "B", 8);
+      const s = await db.paymentRecoveryOperation.create({ data: {
+        type: "REFUND_SUPERSEDED_PAYMENT", bookingId: paid.id, paymentId: paid.paymentId, paymentTransactionId: chargeId, paymentIntentId: intentId, amountCents: OWED,
+        idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey(chargeId, intentId), createdAt: new Date(seconds(9) * 1000),
+      } });
+      await waits(s);
+      expect(await run(s)).toBe("succeeded");
+      await db.paymentRecoveryOperation.update({ where: { id: s.id }, data: { succeededAt: null } });
+      await waits(s);
+      await expectHeld(provider, b, [own]);
+      expect(provider.out()).toBe(2 * OWED);
+    });
+
+    it.each(orders)("the refund was made between them, so the owed figure puts it on the older: %s", async (_what, order) => {
       const paid = await paidByCard();
       const provider = stripe(paid);
       const a = await owes(paid, "A", 0);
@@ -534,16 +619,19 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       clock(4);
       await webhook(paid, [own, x]);
       const c = await owes(paid, "C", 9);
+      if (order !== "both") await Promise.all([waits(b), waits(c)]);
       clock(10);
       const outcomes = order === "both" ? await Promise.all([run(b), run(c)]) : order === "BC" ? [await run(b), await run(c)] : [await run(c), await run(b)];
       expect([...outcomes].sort()).toEqual(["failed", "succeeded"]);
-      expect([provider.out(), (await rowOf(b.id)).status, (await rowOf(c.id)).status]).toEqual([3 * OWED, "FAILED", "SUCCEEDED"]);
+      expect(provider.out()).toBe(3 * OWED);
+      if (order !== "both") expect([(await rowOf(b.id)).status, (await rowOf(c.id)).status]).toEqual(["FAILED", "SUCCEEDED"]);
     });
 
     it("the debt of exactly its amount, not a newer and larger one", async () => {
       const { paid, provider, own } = await paidTwice();
       const b = await owes(paid, "B", 8);
       const c = await owes(paid, "C", 9, 26_000);
+      await Promise.all([waits(b), waits(c)]);
       expect(await run(c)).toBe("succeeded");
       await expectHeld(provider, b, [own]);
       expect(provider.out()).toBe(2 * OWED + 26_000);
@@ -642,6 +730,20 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
     });
   });
 
+  it("an answer that could not be recorded on a charge this debt is not on is tried again, not held for an officer", async () => {
+    const { paid, provider, own } = await paidTwice();
+    const b = await owes(paid, "B", 9, OWED, paid.other);
+    const real = store.settleListedDashboardRefunds;
+    vi.spyOn(store, "settleListedDashboardRefunds").mockImplementation(async (input) => {
+      if (input.paymentTransactionId === paid.charge.id) throw new Error("connection reset");
+      return real(input);
+    });
+    expect(await run(b)).toBe("failed");
+    expect(await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: b.id }, select: { attempts: true, lastError: true, nextRetryAt: true } })).toEqual({ attempts: 1, lastError: "connection reset", nextRetryAt: expect.any(Date) });
+    vi.mocked(store.settleListedDashboardRefunds).mockRestore();
+    await expectHeld(provider, b, [own]);
+  });
+
   describe("the reading takes the payment row", () => {
     /** Runs the row, and holds its reading open until `during` is waiting for it, or has committed before it. */
     async function whileReading(debt: Owed, during: () => Promise<unknown>) {
@@ -735,9 +837,24 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       expect(provider.out()).toBe(2 * OWED);
     });
 
-    it("Undo and Paid another way are refused on the row being sent", async () => {
-      const { provider } = await sentWith(async ({ paid, b, x }) => {
-        await expect(undo(b, x)).rejects.toMatchObject({ status: 409 });
+    it("an officer's Undo of the first debt's match commits, and that debt is owed on a row of its own", async () => {
+      const { paid, provider, a, x } = await sentWith(({ a: first, x: matched }) => undo(first, matched));
+      expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: x.id, answered: true, undoneAt: null } })).toBe(0);
+      const [again] = await db.paymentRecoveryOperation.findMany({ where: { bookingId: paid.id, status: { not: "SUCCEEDED" } } });
+      expect(again?.id).not.toBe(a.id);
+      expect([provider.out(), again?.amountCents]).toEqual([2 * OWED, OWED]);
+    });
+
+    it("Paid another way of another dead debt commits, and each debt is paid once", async () => {
+      const { paid, provider } = await sentWith(async ({ paid: of }) => {
+        const d = await owes(of, "D", 9.5, 1_500);
+        await paidByBank(of, d, 1_500);
+      });
+      expect([provider.out(), (await rowOf(`${paid.id}-D`)).status]).toEqual([2 * OWED, "SUCCEEDED"]);
+    });
+
+    it("Paid another way is refused on the row being sent", async () => {
+      const { provider } = await sentWith(async ({ paid, b }) => {
         await expect(anotherWay.closeCardRefundPaidAnotherWay({ operationId: b.id, amountCents: OWED, expectedOwedCents: await stillOwed(paid, b.id), note: "Bank transfer, ref RACE 1129", actingMemberId: names.officerId, paidBack: "full" })).rejects.toMatchObject({ status: 409 });
       });
       expect(provider.out()).toBe(2 * OWED);

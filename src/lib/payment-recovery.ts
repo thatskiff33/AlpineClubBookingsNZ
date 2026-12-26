@@ -2014,8 +2014,7 @@ async function processRefundSupersededPaymentOperation(
     operation,
     stripeKeyPrefix: operation.idempotencyKey,
     plan: persistedPlan ?? [{ paymentTransactionId: refreshedTransaction.id, amountCents: operation.amountCents }],
-    // The payment's other charges too: a refund on one of them can have paid this debt (`INV-PAY-186`).
-    transactions: [refreshedTransaction, ...(await prisma.paymentTransaction.findMany({ where: { paymentId: operation.paymentId, id: { not: refreshedTransaction.id } } }))],
+    transactions: [refreshedTransaction, ...(await prisma.paymentTransaction.findMany({ where: { paymentId: operation.paymentId, id: { not: refreshedTransaction.id } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST] }))], // `INV-PAY-186`
   });
 
   // #4699: sized on the ledger AFTER the preflight records what Stripe lists. Another door's refund

@@ -3,7 +3,7 @@ import { Prisma, type PaymentRecoveryOperation, type PaymentTransaction } from "
 import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { parseCancelledEventSnapshot } from "@/lib/booking-ledger-projection-census-store";
-import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
+import { foreignRefundsSizingSupersededRow, isSizedOnLedger, reArmWouldSendCents } from "@/lib/card-refund-dead-row";
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
 import { APP_REFUND_HOLD_REASON, COUNT_EVERYTHING_BEFORE_PAYING, HELD_ROW_NO_BANK_CLOSE_ADVICE, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
@@ -11,7 +11,7 @@ import { LIVE_DASHBOARD_ANSWERS_READ } from "@/lib/card-refund-live-answers";
 import { HELD_ROW_ALREADY_PAID_ADVICE } from "@/lib/card-refund-repair-copy";
 import { cardRefundCarriedTo, readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
-import { cardRefundPaidAnotherWayClosesWhere, paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
+import { cardRefundPaidAnotherWayClosesWhere, paidAnotherWayUnpaidCents, paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import {
   capturedStripeTransactions,
@@ -151,8 +151,11 @@ export async function preflightCardRefundResend({
     // note, so a dashboard refund that paid this slice is already on the plan.
     // A failure here leaves the old hold in place and still queues the note:
     // the ledger write already committed, and skipping the note would drop it
-    // on the webhook retry (nothing new is counted the second time).
+    // on the webhook retry (nothing new is counted the second time). On a
+    // charge this row does not refund there is no such hold: the attempt fails
+    // below and is tried again.
     let settled: Awaited<ReturnType<typeof settleListedDashboardRefunds>> = null;
+    let settleFailed: { error: unknown } | null = null;
     try {
       settled = await settleListedDashboardRefunds({
         paymentId: operation.paymentId,
@@ -162,6 +165,7 @@ export async function preflightCardRefundResend({
         inFlightOperationId: operation.id,
       });
     } catch (error) {
+      settleFailed = { error };
       logger.error({ err: error, paymentId: operation.paymentId, paymentTransactionId: charge.id }, "Dashboard refund answer could not be recorded; the re-send hold still applies (INV-PAY-176)");
     }
     if (settled) {
@@ -208,6 +212,7 @@ export async function preflightCardRefundResend({
         errorMessage: error instanceof Error ? error.message : String(error),
       }).catch(() => {});
     });
+    if (settleFailed && index >= charges.length) throw settleFailed.error;
     const unexpected: string[] = [];
     if (settled) {
       for (const refundId of settled.holdingByOperation.get(operation.id) ?? []) {
@@ -256,42 +261,53 @@ const CLAIM_CHANGED = "Refund preflight plan or claim changed (INV-PAY-147)";
  * and what is left over falls on it (`refundsBeyondDebtsOn`). A refund can have paid a debt twice on any of the payment's charges, so
  * the caller has listed and recorded every one.
  *
- * ONE SHORT TRANSACTION UNDER THE PAYMENT ROW, after every provider read, that writes nothing. The refund recorder, an officer's
- * answer, Undo, "Paid another way", a cancellation and the failed-later writer all hold that row, so each has committed and is read here,
- * or waits. STATED LIMIT: what commits between this and Stripe's reply is not seen, as for every reading above.
+ * ONE SHORT TRANSACTION UNDER THE PAYMENT ROW, after every provider read. The refund recorder, an officer's answer, Undo, "Paid another
+ * way", a cancellation and the failed-later writer all hold that row, so each has committed and is read here, or waits. It writes one
+ * thing: why this row is held, on this run's claim, so that another worker's reading under the same lock finds the refund already used
+ * and does not hold its own row on it too. The runner's failure then writes the same words. STATED LIMIT: what commits between this and
+ * Stripe's reply is not seen, as for every reading above, nor is a send that never asks here (`INV-PAY-186`).
  */
 async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["operation"], plan: RefundAllocationSlice[] | null, listed: readonly Stripe.Refund[]): Promise<void> {
   if (!listed.some((refund) => isRecordedRefundStatus(refund.status ?? "unknown"))) return;
-  const holding = await prisma.$transaction(async (tx) => {
+  const held = await prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, operation.paymentId);
     const payment = await tx.payment.findUnique({
       where: { id: operation.paymentId },
-      include: { recoveryOperations: { where: CARD_REFUND_OPERATION_WHERE }, refunds: true, dashboardRefundAnswers: LIVE_DASHBOARD_ANSWERS_READ },
+      include: { recoveryOperations: { where: CARD_REFUND_OPERATION_WHERE, include: { paymentTransaction: true } }, refunds: true, dashboardRefundAnswers: LIVE_DASHBOARD_ANSWERS_READ },
     });
     if (!payment) throw new Error("Refund preflight could not read the payment (INV-PAY-186)");
     const closes = await tx.manualRefundTask.findMany({
       where: cardRefundPaidAnotherWayClosesWhere(payment.recoveryOperations.map((row) => row.id)),
-      select: { kind: true, occurrenceKey: true, createdAt: true },
+      select: { kind: true, occurrenceKey: true, createdAt: true, amountCents: true, raisedAmountCents: true },
+    });
+    const closedByBank = closes.flatMap((close) => {
+      const operationId = paymentRecoveryOperationIdOfPaidAnotherWay(close);
+      return operationId ? [{ ...close, operationId }] : [];
     });
     const cancelled = await tx.bookingEvent.findFirst({
       where: { bookingId: operation.bookingId, type: "CANCELLED", ...NOT_A_SETTLEMENT_MARKER_WHERE },
       orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
       select: { occurredAt: true, snapshot: true },
     });
-    return refundsBeyondDebtsOn({
+    const holding = refundsBeyondDebtsOn({
       payment,
       operationId: operation.id,
       plan,
       listed: new Map(listed.map((refund) => [refund.id, refund])),
       carriedTo: await cardRefundCarriedTo(tx, payment.recoveryOperations),
-      bankClosedAt: new Map(closes.flatMap((close) => {
-        const operationId = paymentRecoveryOperationIdOfPaidAnotherWay(close);
-        return operationId ? [[operationId, close.createdAt] as const] : [];
-      })),
+      bankClosedAt: new Map(closedByBank.map((close) => [close.operationId, close.createdAt])),
+      // A close whose rest is still owed records only what it paid, so nothing reads as kept.
+      keptAtClose: new Map(closedByBank.map((close) => [close.operationId, paidAnotherWayUnpaidCents(close)])),
+      unsentOnLedger: new Map(payment.recoveryOperations.filter(isSizedOnLedger).map((row) => [row.id, reArmWouldSendCents(row) ?? row.amountCents])),
       keptNothingAt: cancelled && parseCancelledEventSnapshot(cancelled.snapshot)?.policyKeptCents === 0 ? cancelled.occurredAt : null,
     });
+    if (holding.length === 0) return null;
+    const hold = new RefundsBeyondDebtsBeforeResendError(holding, listed.filter((refund) => holding.includes(refund.id) && madeOutsideApp(refund)).map((refund) => refund.id));
+    const written = await tx.paymentRecoveryOperation.updateMany({ where: heldPaymentRecoveryClaimWhere(operation), data: { lastError: hold.message } });
+    if (written.count !== 1) throw new Error(CLAIM_CHANGED);
+    return hold;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
-  if (holding.length > 0) throw new RefundsBeyondDebtsBeforeResendError(holding, listed.filter((refund) => holding.includes(refund.id) && madeOutsideApp(refund)).map((refund) => refund.id));
+  if (held) throw held;
 }
 
 /**

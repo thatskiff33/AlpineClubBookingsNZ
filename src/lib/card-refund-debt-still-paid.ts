@@ -1,6 +1,7 @@
 import type { PaymentRecoveryOperation } from "@prisma/client";
 
-import { refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
+import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { answeredPaidNone, refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
@@ -11,7 +12,8 @@ import {
   carriesCardRefundOperationMetadata,
   isCountedCardRefund,
   isOpenCardRefundOperationStatus,
-  operationWindowTakes,
+  madeSince,
+  madeSinceSliceOwed,
   parseRefundAllocationPlan,
   recordedAfterClose,
   stripeMadeAt,
@@ -20,7 +22,7 @@ import {
   openRowsOwingMore,
   unsentSliceCents,
 } from "@/lib/open-card-refund-owed";
-import { isRowBeingWorked } from "@/lib/payment-recovery-constants";
+import { isPaymentRecoveryOperationInFlight, isRowBeingWorked } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { REFUND_SLICE_KEY_METADATA, sameCardDebt } from "@/lib/refund-slice-evidence";
@@ -41,7 +43,7 @@ const isOpen = (row: { status: string }) => isOpenCardRefundOperationStatus(row.
 const at = (operationId: string, sliceIndex: number) => `${operationId}/${sliceIndex}`;
 
 /** Whether Stripe made it no earlier than the row was raised, whenever the row closed. */
-const madeSinceRaised = (row: Row, refund: Payment["refunds"][number]) => operationWindowTakes({ createdAt: row.createdAt, status: "PENDING", succeededAt: null }, refund);
+const madeSinceRaised = (row: Row, refund: Payment["refunds"][number]) => madeSince(row.createdAt, refund);
 
 /** The refund that fills each slice, by the owed figure's attribution. */
 function refundBySlice(payment: Payment): Map<string, string> {
@@ -329,15 +331,18 @@ export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<
  *
  * WHICH REFUNDS. One Stripe lists now, that counts, that no slice is marked with, that no officer said paid none of the debts, and that
  * the owed figure places on nothing, on this row, or on a row closed by bank before it was recorded. One placed on another open row
- * is that row's to be held on, by this same rule when it runs.
+ * is that row's to be held on, by this same rule when it runs, unless that row may be being sent now (`isRowBeingWorked`).
  *
  * WHAT IS LEFT OVER. Each was made for the debt that names it (`ownRefundIds`), or the slices the app's own could have been made for,
  * or, from the Stripe dashboard, every debt of its charge and amount raised by then. Where one of those is unpaid it takes its own
  * cents first, once between all the refunds. One that fits no debt is goodwill. One a full cancellation had already counted is
  * in that cancellation's figures (`keptNothingAt`).
  *
- * WHOSE IT IS. This row's, where the owed figure places it here. Else it is shared over the open debts in one order every run agrees
- * on, so that one refund never holds two: a debt of exactly its cents first, then the newest raised. A debt part covered is held whole.
+ * WHOSE IT IS, so that one refund never holds two. First a row already held on it (`refundsToCheckIn`): what that row still owes, or,
+ * once an officer closed it as paid in part, what the club kept, which the refund paid. Then this row's, where the owed figure places
+ * it here. Else it is shared over this row and the ones certain to take this reading before they send, in one order: a debt of exactly
+ * its cents first, then the newest raised. A row a door or another worker may be sending now takes none, nor one the app has given up
+ * on: neither is certain to be held, and both could be paid. A debt part covered is held whole.
  */
 export function refundsBeyondDebtsOn({
   payment,
@@ -346,6 +351,8 @@ export function refundsBeyondDebtsOn({
   listed,
   carriedTo,
   bankClosedAt,
+  keptAtClose,
+  unsentOnLedger,
   keptNothingAt,
 }: {
   payment: Payment;
@@ -356,9 +363,15 @@ export function refundsBeyondDebtsOn({
   listed: ReadonlyMap<string, { metadata: Record<string, string> | null }>;
   carriedTo: ReadonlyMap<string, readonly Row[]>;
   bankClosedAt: ReadonlyMap<string, Date>;
+  /** What the club kept of each row an officer closed as paid in part, by row. */
+  keptAtClose: ReadonlyMap<string, number>;
+  /** What the runner would send now for each row it sizes on its charge's ledger (`isSizedOnLedger`), by row. */
+  unsentOnLedger: ReadonlyMap<string, number>;
   /** When the booking was cancelled with its policy keeping nothing; null for any other cancellation, or none. */
   keptNothingAt: Date | null;
 }): string[] {
+  // Its charge has nothing left to refund, so nothing is sent and there is nothing to hold.
+  if (!plan && unsentOnLedger.get(operationId) === 0) return [];
   const rows = payment.recoveryOperations.map((row) => (row.id === operationId && plan ? { ...row, allocationPlan: plan as unknown as Row["allocationPlan"] } : row));
   const now = { ...payment, recoveryOperations: rows };
   const counted = new Map(payment.refunds.filter(isCountedCardRefund).map((refund) => [refund.stripeRefundId, refund]));
@@ -370,7 +383,7 @@ export function refundsBeyondDebtsOn({
     if (!placedOn.has(refund.stripeRefundId)) placedOn.set(refund.stripeRefundId, operation.id);
   });
   const marked = refundIdsMarkedOnRows(rows);
-  const paidNone = new Set(payment.dashboardRefundAnswers.filter((each) => each.answered && each.paymentRecoveryOperationId === null).map((each) => each.stripeRefundId));
+  const paidNone = new Set(payment.dashboardRefundAnswers.filter(answeredPaidNone).map((each) => each.stripeRefundId));
   const links: DebtLinks = { rows, counts: new Set(counted.keys()), carriedTo, bankClosedAt };
 
   const madeFor = (refund: Payment["refunds"][number]): FitSlice[] => {
@@ -381,7 +394,7 @@ export function refundsBeyondDebtsOn({
     const metadata = listed.get(refund.stripeRefundId)?.metadata;
     const sliceKey = metadata?.[REFUND_SLICE_KEY_METADATA];
     if (sliceKey === undefined && cardRefundDoorOf(metadata) === "outside-app") {
-      return same.filter(({ row, slice }) => operationWindowTakes({ createdAt: slice.owedSince ? new Date(slice.owedSince) : row.createdAt, status: "PENDING", succeededAt: null }, refund));
+      return same.filter(({ row, slice }) => madeSinceSliceOwed(row.createdAt, slice.owedSince ? new Date(slice.owedSince) : undefined, refund));
     }
     const senderIds = rows.filter((row) => carriesCardRefundOperationMetadata(row, metadata)).map((row) => row.id);
     // A superseded intent's row keeps no plan: whatever its charge gave back is its own progress, sized by its ledger.
@@ -403,7 +416,8 @@ export function refundsBeyondDebtsOn({
     const id = refund.stripeRefundId;
     if (!listed.has(id) || marked.has(id) || paidNone.has(id)) continue;
     const on = rows.find((row) => row.id === placedOn.get(id));
-    if (on && on.id !== operationId && !(bankClosedAt.has(on.id) && recordedAfterClose(on, refund.createdAt))) continue;
+    const paidLate = on && bankClosedAt.has(on.id) && recordedAfterClose(on, refund.createdAt);
+    if (on && on.id !== operationId && !paidLate && !isRowBeingWorked(on)) continue;
     const ends = madeFor(refund).flatMap((fit) => debtEnds(fit, links)).map((end) => ({ end, paid: paidAt(end, id) }));
     if (ends.length === 0) continue;
     let left = refund.amountCents;
@@ -418,21 +432,33 @@ export function refundsBeyondDebtsOn({
     if (!countedByCancellation) spare.set(id, left);
   }
 
-  const holding = [...spare.keys()];
+  /** What a row still has to send, slice by slice. This one sends its plan whole, whatever the amounts place on it. */
+  const unsent = ({ operation, slices }: (typeof operations)[number]) =>
+    slices.flatMap((slice, sliceIndex) => {
+      if (slice.madeRefundId || slice.owedAgain) return [];
+      const whole = operation.id === operationId && plan ? slice.amountCents : Math.min(unsentSliceCents(slice), unsentOnLedger.get(operation.id) ?? slice.amountCents);
+      return whole > 0 ? [Math.min(room.get(at(operation.id, sliceIndex)) ?? whole, whole)] : [];
+    });
+  const newestFirst = [...operations].reverse().flatMap((each) => ({ ...each, row: rows.find((row) => row.id === each.operation.id)! }));
+
+  for (const each of newestFirst) {
+    if (each.row.id === operationId) continue;
+    let cents = isOpen(each.row) ? unsent(each).reduce((sum, slice) => sum + slice, 0) : (keptAtClose.get(each.row.id) ?? 0);
+    for (const id of refundsToCheckIn(each.row.lastError)) {
+      const takes = Math.min(cents, spare.get(id) ?? 0);
+      cents -= takes;
+      if (takes > 0) spare.set(id, spare.get(id)! - takes);
+    }
+  }
+  const holding = [...spare].filter(([, cents]) => cents > 0).map(([id]) => id);
   if (holding.some((id) => placedOn.get(id) === operationId)) return holding;
+
   let left = [...spare.values()].reduce((cents, each) => cents + each, 0);
   const sizes = new Set(holding.map((id) => counted.get(id)?.amountCents));
-  const open = [...operations].reverse().flatMap(({ operation, slices }) => {
-    const mine = operation.id === operationId;
-    if (!mine && !isOpen(operation)) return [];
-    return slices.flatMap((slice, sliceIndex) => {
-      if (slice.madeRefundId || slice.owedAgain) return [];
-      // This row is about to send its plan whole, whatever the amounts place on it.
-      const cents = Math.min(room.get(at(operation.id, sliceIndex)) ?? slice.amountCents, mine && plan ? slice.amountCents : unsentSliceCents(slice));
-      return cents > 0 || (mine && plan) ? [{ mine, cents }] : [];
-    });
-  });
-  for (const debt of [...open.filter(({ cents }) => sizes.has(cents)), ...open.filter(({ cents }) => !sizes.has(cents))]) {
+  const takers = newestFirst
+    .filter(({ row }) => row.id === operationId || (isPaymentRecoveryOperationInFlight(row) && !isRowBeingWorked(row)))
+    .flatMap((each) => unsent(each).map((cents) => ({ mine: each.row.id === operationId, cents })));
+  for (const debt of [...takers.filter(({ cents }) => sizes.has(cents)), ...takers.filter(({ cents }) => !sizes.has(cents))]) {
     if (left <= 0) break;
     if (debt.mine) return holding;
     left -= debt.cents;

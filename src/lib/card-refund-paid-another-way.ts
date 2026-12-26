@@ -18,6 +18,7 @@ import {
   type PaidAnotherWayXeroPromise,
   type PaidAnotherWayXeroQueued,
 } from "@/lib/card-refund-paid-another-way-xero";
+import { closedAfterHold } from "@/lib/card-refund-hold-refunds";
 import { chargesForDebtPaidAnotherWay, readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { PAID_BACK_CHOICES, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
 import { closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal, writePaidAnotherWay } from "@/lib/card-refund-paid-another-way-rest";
@@ -83,8 +84,8 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
  * - THE TERMINAL STATE IS THE EXISTING ONE. The operation moves to `SUCCEEDED`,
  *   the status every reader already takes as "nothing more to send"; no new
  *   enum value. `lastError` carries `PAID_ANOTHER_WAY_MARKER` for a person
- *   reading the row; NOTHING parses it - the persisted record is the task
- *   below. `nextRetryAt` is cleared, so no claim can take it again.
+ *   reading the row; nothing parses it - the persisted record is the task
+ *   below - but the refunds a held row named stay before it (`closedAfterHold`). `nextRetryAt` is cleared, so no claim can take it again.
  * - DEAD MEANS THE RECOVERY MODULE'S DEAD (#3220): a status the worker would
  *   claim with no attempts left (`deadCardRefundOperationWhere`). The close is a
  *   status-guarded `updateMany` on exactly that, so a retry, a second click or a
@@ -166,7 +167,7 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
  * follows it (`lockKeptCaptureAnchor`): global -> Payment -> task row -> anchor.
  */
 
-/** What `lastError` says on an operation closed here, for a person reading the row. Nothing parses it. */
+/** What `lastError` says on an operation closed here, for a person reading the row, after the refunds it was held on (`closedAfterHold`). */
 export const PAID_ANOTHER_WAY_MARKER = "Closed by the treasurer: paid another way (#3372)";
 
 /** The card refund operations the worker will never claim again (`card-refund-dead-row.ts`, #4368). */
@@ -547,7 +548,7 @@ export async function closeCardRefundPaidAnotherWay(
         succeededAt: closedAt,
         nextRetryAt: null,
         processingStartedAt: null,
-        lastError: PAID_ANOTHER_WAY_MARKER,
+        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER),
       },
     });
     if (claimed.count === 0) {
