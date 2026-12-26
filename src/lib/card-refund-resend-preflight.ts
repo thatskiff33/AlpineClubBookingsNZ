@@ -11,6 +11,7 @@ import { LIVE_DASHBOARD_ANSWERS_READ } from "@/lib/card-refund-live-answers";
 import { HELD_ROW_ALREADY_PAID_ADVICE } from "@/lib/card-refund-repair-copy";
 import { cardRefundCarriedTo, readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
+import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { cardRefundPaidAnotherWayClosesWhere, paidAnotherWayUnpaidCents, paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import {
@@ -273,7 +274,8 @@ async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["op
     await lockPaymentForRefundedTotal(tx, operation.paymentId);
     const payment = await tx.payment.findUnique({
       where: { id: operation.paymentId },
-      include: { recoveryOperations: { where: CARD_REFUND_OPERATION_WHERE, include: { paymentTransaction: true } }, refunds: true, dashboardRefundAnswers: LIVE_DASHBOARD_ANSWERS_READ },
+      // One order of rows (#4284): which of two equal debts a refund is counted on first never turns on how PostgreSQL returns them.
+      include: { recoveryOperations: { where: CARD_REFUND_OPERATION_WHERE, orderBy: CARD_REFUND_OPERATION_ORDER_BY, include: { paymentTransaction: true } }, refunds: true, dashboardRefundAnswers: LIVE_DASHBOARD_ANSWERS_READ },
     });
     if (!payment) throw new Error("Refund preflight could not read the payment (INV-PAY-186)");
     const closes = await tx.manualRefundTask.findMany({

@@ -541,8 +541,10 @@ export async function closeCardRefundPaidAnotherWay(
     // #4312 F2 (`INV-ADDPAY-047`): on the plan the owed figure was read from,
     // so a re-send's mark (`markResentSlices`, `pairResendRecordedFirst`)
     // landing in between fails the claim - one plan, read and closed.
+    // `INV-PAY-186`: and on the words the row was read with, which name the refunds this close keeps. The row is read
+    // before the Payment row is held, so a failure recorded in between can rewrite them (`tellOfHeldRows`).
     const claimed = await tx.paymentRecoveryOperation.updateMany({
-      where: deadRowClaimWhere(operation),
+      where: { ...deadRowClaimWhere(operation), lastError: operation.lastError },
       data: {
         status: PaymentRecoveryOperationStatus.SUCCEEDED,
         succeededAt: closedAt,
