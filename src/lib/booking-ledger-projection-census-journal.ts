@@ -37,7 +37,7 @@
  * #5355: a bank or cash hand-back the member declined (DISMISSED,
  * `dismissalOutcome` CLUB_KEEPS) is closed out under its own task's id, and its
  * record keeps the whole of its amount (`keptByCloseOutRecord`). An approved
- * appeal's (#5740) is withdrawn instead, so no close-out asks for its record.
+ * appeal's (#5740) is withdrawn instead, so its record keeps nothing.
  *
  * #4516 (M4d): a late capture the treasurer keeps, and no invoice already bills,
  * is the other journal charge with no legacy line (`kept-capture:<intent>`).
@@ -54,7 +54,7 @@ import {
   MemberMoneyPlanError,
   refundCloseOutRecordOfIdentity,
 } from "@/lib/member-money";
-import { isCardRefundPaidAnotherWayTask, paidAnotherWayUnpaidCents } from "@/lib/manual-refund-task-settlement-rules";
+import { isCardRefundPaidAnotherWayTask, isRefundRequestHandBackTask, paidAnotherWayUnpaidCents } from "@/lib/manual-refund-task-settlement-rules";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import type { BookingLedgerEvaluation, BookingLedgerIdentityResult, BookingLedgerIntegrityFinding } from "@/lib/booking-ledger-projection-census";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
@@ -158,9 +158,11 @@ export function journalChargeComparison(row: BookingLedgerCensusRow): {
 /**
  * What a close-out's record says the club kept: a part "Paid another way" close its unpaid rest, and (#5355) a
  * hand-back the member declined its whole amount, while it stays dismissed that way. Any other task keeps nothing,
- * so a declined hand-back put back on the queue (its close-out reversed to zero) is not read as a close's rest.
+ * so a declined hand-back put back on the queue (its close-out reversed to zero) is not read as a close's rest, and a
+ * declined appeal's (#5740), which is withdrawn, disagrees if its money was ever closed out to revenue.
  */
 function keptByCloseOutRecord(task: BookingLedgerCensusRow["tasks"][number]): number {
+  if (isRefundRequestHandBackTask(task)) return 0;
   if (task.status === "DISMISSED" && task.dismissalOutcome === "CLUB_KEEPS") return task.amountCents ?? 0;
   if (!isCardRefundPaidAnotherWayTask(task)) return 0;
   return paidAnotherWayUnpaidCents({ amountCents: task.amountCents, raisedAmountCents: task.raisedAmountCents ?? null });

@@ -9,6 +9,7 @@ import { journalChargeComparison, withJournalInactiveFinding } from "@/lib/booki
 import { summarizeBookingLedgerCensus } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 import { bookingChargeIdentity, type BookingJournalCharges } from "@/lib/member-money";
+import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 
 const B = "census-4627";
 const CHARGE = bookingChargeIdentity(B);
@@ -93,6 +94,11 @@ describe("the JOURNAL comparison (#4627)", () => {
     expect(journalChargeComparison({ ...row([nightA, nightB], charges(9000)), tasks: [kept] }).identity).toMatchObject({ status: "AGREE", columnCents: 21000 });
     const reopened = { ...task, status: "OPEN" as const, dismissalOutcome: null, amountCents: 6000, raisedAmountCents: 9000 };
     expect(journalChargeComparison({ ...row([nightA, nightB], charges(0)), tasks: [reopened] }).identity).toMatchObject({ status: "AGREE", columnCents: 12000 });
+    // #5740: a declined appeal's is withdrawn, so its record keeps nothing and a close-out posted for it disagrees.
+    // MUTATION: dropping the appeal guard from `keptByCloseOutRecord` reads the wrong close-out as agreed.
+    const appeal = { ...kept, occurrenceKey: refundRequestHandBackOccurrenceKey("rr-1") };
+    expect(journalChargeComparison({ ...row([nightA, nightB], charges(0)), tasks: [appeal] }).identity).toMatchObject({ status: "AGREE", columnCents: 12000 });
+    expect(journalChargeComparison({ ...row([nightA, nightB], charges(9000)), tasks: [appeal] }).identity).toMatchObject({ status: "DISAGREE", deltaCents: 9000 });
   });
 
   it("counts a kept late capture on the ledger side as the gross the journal still carries (#4516 M4d)", () => {
