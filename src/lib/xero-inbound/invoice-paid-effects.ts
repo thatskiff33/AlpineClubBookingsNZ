@@ -74,7 +74,7 @@ import {
   readCashSettlementNotice,
   type CashSettlementMarker,
 } from "@/lib/xero-inbound/settle-from-cash-notice";
-import { bankTransferPaymentsOfInvoiceWhere } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
+import { bankTransferPaymentsOfInvoiceWhere, inInvoiceSettleOrder } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { groupSettlementMismatchMessage } from "@/lib/xero-inbound/group-settlement-mismatch-message";
@@ -336,7 +336,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
 
   // #4627: the journal's posting context, resolved before any payment's transaction (`INV-LOCK-004`).
   const journal = payments.length > 0 ? await resolveBookingMoneyPostingContext() : null;
-  for (const payment of payments) {
+  for (const payment of inInvoiceSettleOrder(payments, invoiceId)) {
     // #3979: written inside the transaction, alerted only after it commits.
     // Declared through `as` so the read after the await is not narrowed to null.
     let cashSettlementMarker = null as CashSettlementMarker | null;
