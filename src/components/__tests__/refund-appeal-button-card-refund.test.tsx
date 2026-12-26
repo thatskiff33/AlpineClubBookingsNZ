@@ -42,9 +42,9 @@ describe("what has become of an approved appeal", () => {
   it.each([
     ["all of it still owed by bank or cash", { approvedAmountCents: 8_000, refundedAmountCents: 0, bankOrCashOwedAmountCents: 8_000 }, ["Refunded: $0.00", "$80.00 is still to be refunded by bank transfer or in cash."]],
     ["paid", { refundedAmountCents: 20_000 }, ["Refunded: $200.00"]],
-    ["raised in error", { approvedAmountCents: 8_000, refundedAmountCents: 0, closedUnpaidAmountCents: 8_000 }, ["Refunded: $0.00", "$80.00 will not be refunded: the club checked this refund and closed it."]],
+    ["raised in error", { approvedAmountCents: 8_000, refundedAmountCents: 0, closedUnpaidAmountCents: 8_000 }, ["Refunded: $0.00", "$80.00 is not being paid under this appeal: the club checked this refund and closed it."]],
     ["declined in part", { refundedAmountCents: 12_000, declinedAmountCents: 8_000 }, ["Refunded: $120.00", "$80.00 was not refunded because the person it was owed to declined it."]],
-    ["card and bank both owed", { refundedAmountCents: 0, cardPendingAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, ["Refunded: $0.00", "$120.00 of the card refund is still to be confirmed.", "$80.00 is still to be refunded by bank transfer or in cash."]],
+    ["card and bank both owed", { refundedAmountCents: 0, cardPendingAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, ["Refunded: $0.00", "$120.00 of the card refund has not been confirmed as made yet.", "$80.00 is still to be refunded by bank transfer or in cash."]],
   ])("%s", async (_state, row, lines) => {
     expect(await linesFor(row)).toEqual(lines);
   });

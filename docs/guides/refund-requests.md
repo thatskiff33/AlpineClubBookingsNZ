@@ -91,12 +91,14 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    [Payments](payments.md#pay-back-a-refund-for-a-cash-booking).
 
    **What the member sees.** Their booking page and any connected AI app follow
-   the same tasks (ALP-1192). "Refunded" counts only what has gone back. A line
-   under it says what is still to be refunded by bank transfer or in cash, how
-   much of a card refund is still to be confirmed, and what will not be
-   refunded because the task was closed as raised in error or declined. The
-   member is not emailed when these change. A guest viewing the booking is told
-   what will not be refunded, but not what is still to be paid.
+   the same tasks (ALP-1192). "Refunded" is this screen's figure. Lines under it
+   say what is still to be refunded by bank transfer or in cash, how much of a
+   card refund has not been confirmed as made, what was declined, and what is
+   not being paid under this appeal because the club closed it: raised in
+   error, dismissed before reasons were kept, or the rest of a card refund
+   closed as paid another way for less. The member is not emailed when these
+   change. A guest viewing the booking is told what was declined or closed, but
+   not what is still to be paid.
 
    **Money already returned another way is not offered again.** The most you
    can approve also leaves out any refund task still open on the booking's

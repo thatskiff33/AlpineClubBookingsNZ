@@ -20,7 +20,7 @@ import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
  * and the hand-back note, and gives a neutral badge; what was paid, refunded
  * and retained stays, which still lets the credit be worked out. ALP-1192: so
  * is what the latest appeal has refunded and still owes, by the same gate; what
- * of it will not be refunded is said to everyone.
+ * of it was closed unpaid or declined is said to everyone.
  *
  * ALP-1001: the restored-credit line does not wait on a captured payment. A
  * booking paid wholly by account credit took no payment, and its cancellation

@@ -115,7 +115,7 @@ export function refundAppealOutstandingLines(
 
 /**
  * ALP-1192 (`INV-PAY-118`): what has become of an approved appeal, as its member's screens and an AI app connection
- * carry it. Projected from the officers' own reading, so the two cannot disagree; each approved cent is in one field.
+ * carry it. Projected from the officers' own reading, never worked out again; each approved cent is in one field.
  * It leaves out what only an officer acts on: whether a card refund is being retried, was refused or got no answer.
  */
 export interface MemberAppealOutcome {
@@ -124,7 +124,10 @@ export interface MemberAppealOutcome {
   cardPendingAmountCents: number
   /** By bank transfer or in cash, not yet paid. The open refund task does not say which. */
   bankOrCashOwedAmountCents: number
-  /** Closed by the club without being paid: raised in error, dismissed with no reason kept, or a card refund part closed. */
+  /**
+   * Closed by the club without being paid: raised in error, dismissed with no reason kept, or a card refund part closed.
+   * Raised in error can be a refund already recorded elsewhere, so never say the member will not have the money.
+   */
   closedUnpaidAmountCents: number
   /** #5740: declined by the person it was owed to. */
   declinedAmountCents: number
@@ -153,11 +156,11 @@ export function memberAppealLines(
   const line = (cents: number | undefined, words: string) => (cents ? [`${formatAmount(cents)} ${words}`] : [])
   return {
     stillToPay: [
-      ...line(outcome.cardPendingAmountCents, "of the card refund is still to be confirmed."),
+      ...line(outcome.cardPendingAmountCents, "of the card refund has not been confirmed as made yet."),
       ...line(outcome.bankOrCashOwedAmountCents, "is still to be refunded by bank transfer or in cash."),
     ],
     notRefunded: [
-      ...line(outcome.closedUnpaidAmountCents, "will not be refunded: the club checked this refund and closed it."),
+      ...line(outcome.closedUnpaidAmountCents, "is not being paid under this appeal: the club checked this refund and closed it."),
       ...line(outcome.declinedAmountCents, "was not refunded because the person it was owed to declined it."),
     ],
   }
