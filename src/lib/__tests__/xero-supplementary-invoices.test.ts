@@ -1351,7 +1351,9 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     });
     createInvoices.mockRejectedValueOnce(refusedByXero);
     await expect(createXeroSupplementaryInvoice(params)).resolves.toBe("inv_supp");
-    expect(mocks.lockAnchors).toHaveBeenCalledTimes(2);
+    // Let through, put back when Xero refused it, let through again: each under the keys.
+    expect(mocks.xeroSyncOperationUpdateMany.mock.calls.map(([args]) => args.data.requestPayload.createSending.sentAt !== null)).toEqual([true, false, true]);
+    expect(mocks.lockAnchors).toHaveBeenCalledTimes(3);
     expect(stored().at(-1)).toMatchObject({ supplementaryRetry: retry, createSending: { sentAt: null }, invoices: [{ contact: { contactID: "contact_2" } }] });
   });
 
@@ -1362,21 +1364,10 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
   ])("MUTATION: where %s, the row says so", async (_which, error, unsentAgain) => {
     createInvoices.mockRejectedValue(error);
     await expect(createXeroSupplementaryInvoice(params)).rejects.toThrow();
-    expect(stored().length, "a second write puts the earlier stamp back").toBe(unsentAgain ? 2 : 1);
-    expect(stored().at(-1).createSending.sentAt).toBeNull();
+    const stamps = mocks.xeroSyncOperationUpdateMany.mock.calls.map(([args]) => args.data.requestPayload.createSending);
+    expect(stamps.length, "a second write puts the earlier stamp back").toBe(unsentAgain ? 2 : 1);
+    expect(stamps.at(-1).sentAt).toEqual(unsentAgain ? null : expect.any(String));
     expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), error);
-  });
-
-  it("MUTATION: a refusal that comes back after the stale reset still lands on this claim's failed row, and nothing else does", async () => {
-    createInvoices.mockRejectedValue(refusedByXero);
-    await expect(createXeroSupplementaryInvoice(params)).rejects.toThrow();
-    const row = (over: Record<string, unknown> = {}) => ({ id: "op_retry", status: "FAILED", startedAt: claim.startedAt, lastErrorCode: "ORPHANED_STALE_RUNNING", ...over });
-    const [body, putBack] = mocks.xeroSyncOperationUpdate.mock.calls.map(([args]) => args.where);
-    expect(matchesWhere(row(), putBack)).toBe(true);
-    expect(matchesWhere(row({ status: "RUNNING" }), putBack)).toBe(true);
-    // The body itself is written by a live claim only, and neither lands on a later claim, a queued row or another row.
-    expect(matchesWhere(row(), body)).toBe(false);
-    for (const over of [{ startedAt: new Date(0) }, { status: "PENDING" }, { status: "SUCCEEDED" }, { id: "op_other" }]) expect(matchesWhere(row(over), putBack)).toBe(false);
   });
 
   it("a throw before anything is sent leaves the claimed row to the retry that claimed it", async () => {

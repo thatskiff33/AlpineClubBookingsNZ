@@ -1,10 +1,11 @@
 import type { Prisma } from "@prisma/client";
 
 import { organiserExtraWaivedBeforeRaised, ORGANISER_EXTRA_WAIVED_UNRAISED_CODE } from "@/lib/organiser-extra-state";
+import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { isXeroCooldownRefusal } from "@/lib/xero-cooldown-refusal";
 import { asRecord, responseProvesXeroRefusedCreate } from "@/lib/xero-json";
-import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { outcomeWriteGuard, ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import {
   CREATE_SENDING_KEY,
   isSendingToXero,
@@ -122,20 +123,43 @@ export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoic
 }
 
 /**
+ * Puts back what the row said of its sends before one that was refused. Under
+ * the changes' keys again, and the stamp only: the rest of the payload is as the
+ * row holds it now. A refusal can come back after the stale reset failed this
+ * claim's row, so it lands there too, or that row would say for good that Xero
+ * never answered. One that cannot be written leaves the row saying so, which
+ * only stops a send, and never hides Xero's own answer.
+ */
+async function putBackUnsentStamp(send: SupplementaryInvoiceSend, unsent: CreateSendingStamp): Promise<void> {
+  const own = { id: send.claim.id, ...outcomeWriteGuard(send.claim, "FAILED", {}) };
+  try {
+    await prisma.$transaction(async (tx) => {
+      const { lockSupplementaryInvoiceAnchors } = await import("@/lib/xero-supplementary-invoice-enqueue");
+      await lockSupplementaryInvoiceAnchors(tx, { bookingId: send.bookingId, billedChangeIds: send.billedChangeIds, mayRecordUnnamedCapture: false });
+      const row = await tx.xeroSyncOperation.findFirst({ where: own, select: { requestPayload: true } });
+      if (!row) return;
+      await tx.xeroSyncOperation.updateMany({ where: own, data: { requestPayload: sanitizeForJson({ ...asRecord(row.requestPayload), [CREATE_SENDING_KEY]: unsent }) } });
+    });
+  } catch (error) {
+    logger.warn({ err: error, operationId: send.claim.id }, "A refused supplementary invoice could not be recorded as not sent (INV-PAY-183)");
+  }
+}
+
+/**
  * One create, asked about first. `create` is the Xero call, outside the gate's
- * transaction; `storeUnsent` writes back what the row said before this send,
- * where our own cooldown or Xero itself refused it, so it is not there. Null
- * where a waiver closed the row.
+ * transaction; `unsent` is what the row said before this send, put back where
+ * our own cooldown or Xero itself refused it, so it is not there. Null where a
+ * waiver closed the row.
  */
 export async function sendThroughSupplementaryInvoiceGate<T>(
   send: SupplementaryInvoiceSend,
-  call: { create: () => Promise<T>; storeUnsent: () => Promise<void> },
+  call: { create: () => Promise<T>; unsent: CreateSendingStamp },
 ): Promise<T | null> {
   if ((await passSupplementaryInvoiceSendGate(send)) === "waived") return null;
   try {
     return await call.create();
   } catch (error) {
-    if (isXeroCooldownRefusal(error) || responseProvesXeroRefusedCreate(error)) await call.storeUnsent();
+    if (isXeroCooldownRefusal(error) || responseProvesXeroRefusedCreate(error)) await putBackUnsentStamp(send, call.unsent);
     throw error;
   }
 }

@@ -12,7 +12,6 @@ import {
   LineItem,
   Payment as XeroPayment,
 } from "xero-node";
-import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import { resolveOrganiserBilling, resolveOrganiserXeroContact } from "@/lib/organiser-billing";
@@ -62,7 +61,7 @@ import {
   resolveModificationDocumentLineItems,
 } from "@/lib/xero-modification-line-items";
 import type { ClubFormat } from "@/lib/club-format";
-import { outcomeWriteGuard, ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { planSupplementaryInvoiceLines, recordCaptureReceiptManifest, recordSupplementaryInvoiceManifest } from "@/lib/member-money/doors";
 import { recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { planXeroLineTaxSend } from "@/lib/xero-line-tax-send";
@@ -396,15 +395,12 @@ export async function createXeroSupplementaryInvoice(params: {
   const requestPayload = buildStoredPayload(contactId);
 
   // Only on this claim's own row: a run whose claim ended writes nothing, and its send gate stops it.
-  const storePayload = async (payload: unknown, where: Prisma.XeroSyncOperationWhereInput = ownRunningClaim(operationClaim!)) => {
+  const storePayload = async (payload: unknown) => {
     await prisma.xeroSyncOperation.updateMany({
-      where: { ...where, id: operationClaim!.id },
+      where: { id: operationClaim!.id, ...ownRunningClaim(operationClaim!) },
       data: { requestPayload: sanitizeForJson(payload) },
     });
   };
-  // A refusal can come back after the stale reset failed this claim's row. It
-  // lands there too, or that row would say for good that Xero never answered.
-  const storeUnsent = (payload: unknown) => storePayload(payload, outcomeWriteGuard(operationClaim!, "FAILED", {}));
   if (operationClaim) {
     await storePayload(requestPayload);
   } else {
@@ -466,7 +462,7 @@ export async function createXeroSupplementaryInvoice(params: {
       run: ({ contactId: resolvedContactId }) =>
         sendThroughSupplementaryInvoiceGate(
           { claim: operationClaim!, bookingId, localModel, billedChangeIds, recordPayment, organiserExtraChangeId: organiserBilling && localModel === "BookingModification" ? localId : null },
-          { create: () => sendCreate(resolvedContactId), storeUnsent: () => storeUnsent(buildStoredPayload(resolvedContactId)) },
+          { create: () => sendCreate(resolvedContactId), unsent: createSending },
         ),
     });
     if (!response) return null; // Waived.

@@ -39,7 +39,7 @@ vi.mock("@/lib/prisma", () => {
 
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
-import { passSupplementaryInvoiceSendGate, SupplementaryInvoiceSendStoppedError } from "@/lib/xero-supplementary-invoice-send-gate";
+import { passSupplementaryInvoiceSendGate, sendThroughSupplementaryInvoiceGate, SupplementaryInvoiceSendStoppedError, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
 
 const STARTED = new Date("2026-07-01T00:00:00.000Z");
 const EARLIER = new Date("2026-06-30T00:00:00.000Z");
@@ -183,5 +183,49 @@ describe("readSupplementaryInvoiceAttempts covers (ALP-1125)", () => {
     } as unknown as Prisma.TransactionClient;
     const attempts = await readSupplementaryInvoiceAttempts(db, { localModel: "BookingModification", changeIds: ["mod_1"] });
     expect(attempts.covers(attempts.rows[0]!, { localId: "mod_1", changeIds: ["mod_1"], cents: 7_000 })).toBe(covered);
+  });
+});
+
+/** What becomes of the stamp where the send the gate let through is answered with a refusal. */
+describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
+  const refusal = Object.assign(new Error("Account code 200 has been archived"), { response: { statusCode: 400, body: {} } });
+  const unsent = unsentStamp(null, { claim, key: "k", cents: 9000, billedChangeIds: ["mod_1"] });
+  /** Sends `op_mine`; `meanwhile` is what another writer does while Xero is asked. */
+  const send = (meanwhile: () => void, error: Error = refusal) =>
+    sendThroughSupplementaryInvoiceGate(
+      { claim, bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null },
+      { create: async () => { meanwhile(); throw error; }, unsent },
+    );
+  beforeEach(() => {
+    store.operations = [row("op_mine", { requestPayload: { ...body, recordPayment: true, createSending: unsent } })];
+    store.links = [];
+    store.locked = [];
+    store.whileWaiting = null;
+  });
+
+  it("MUTATION: one that comes back after the stale reset still says the invoice was not sent, and keeps what the row was told since", async () => {
+    await expect(send(() => {
+      Object.assign(mine(), { status: "FAILED", lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, requestPayload: { ...(mine().requestPayload as object), recordPayment: false } });
+    })).rejects.toBe(refusal);
+    expect(mine().requestPayload).toEqual({ ...body, recordPayment: false, createSending: unsent });
+    expect(store.locked).toEqual(["mod_1", "mod_1"]);
+  });
+
+  it.each([
+    ["claimed again by another run", { startedAt: new Date(STARTED.getTime() + 1) }],
+    ["queued again", { status: "PENDING" }],
+    ["finished", { status: "SUCCEEDED" }],
+  ])("MUTATION: it writes nothing on a row %s", async (_which, over) => {
+    await expect(send(() => { Object.assign(mine(), over); })).rejects.toBe(refusal);
+    expect(mine().requestPayload).toMatchObject({ createSending: { sentAt: expect.any(String) } });
+  });
+
+  it("MUTATION: no answer at all leaves the send on the row", async () => {
+    await expect(send(() => undefined, new Error("socket hang up"))).rejects.toThrow("socket hang up");
+    expect(mine().requestPayload).toMatchObject({ createSending: { sentAt: expect.any(String) } });
+  });
+
+  it("MUTATION: Xero's answer is reported even where the row cannot be written", async () => {
+    await expect(send(() => { store.whileWaiting = () => { throw new Error("database away"); }; })).rejects.toBe(refusal);
   });
 });

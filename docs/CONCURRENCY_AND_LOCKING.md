@@ -1441,7 +1441,9 @@ inside. No new key and no new raw site.
   before every `createInvoices`, from the outbox worker or a retry, never with
   the booking's key. It re-reads its own claim, the change's links and its other
   attempts, and writes the send on its row (`createSending`) or stops. The
-  organiser-extra waiver check (#4299 S1) is asked inside it.
+  organiser-extra waiver check (#4299 S1) is asked inside it. Where Xero or our
+  cooldown refused the send, a second such transaction under the same keys puts
+  the row's earlier `createSending` back, and nothing else of its payload.
 
 Rows are written after the keys, so a run waiting for a key holds no row, and a
 run holding rows waits for no key. Proven against real PostgreSQL by
