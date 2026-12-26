@@ -451,7 +451,7 @@ const BEARER_TOKEN_PATTERN = new RegExp(
  */
 const NAME_LEFT_BEHIND = `"${TEXT_CREDENTIAL_NAMES}"\\s*:|(?<=${MARK}\\s+\\\\*["'])${MARK}\\\\*["']\\s*${SEPARATOR}(?=\\s*\\\\*["'\`])|${MARK}\\s*=(?=\\s*(?:Basic|Bearer)\\s)`;
 /** Its value: in quotes, in double quotes up to the next name or with no closing one, or up to where a word ends. */
-const VALUE_LEFT_BEHIND = `(?:"(?:[^"\\\\]|\\\\.)*(?:(?="[\\w-]+"\\s*${SEPARATOR})|")|"[^\\n]*|(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED}(?:${JOINING_MARK}${JOINED_ON})?|(?=[^,\\s;&])(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})?[^,\\s;&]*)`;
+const VALUE_LEFT_BEHIND = `(?:"(?:[^"\\\\]|\\\\.)*(?:(?="[\\w.-]+"\\s*${SEPARATOR})|")|"[^\\n]*|(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED}(?:${JOINING_MARK}${JOINED_ON})?|(?=[^,\\s;&])(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})?[^,\\s;&]*)`;
 /**
  * The two together, and the rest of the word, which may hold an address. Where the value
  * ends in a scheme, what follows that goes too. An object or a list is a reply about the
@@ -477,11 +477,11 @@ const QUERY_PARAM_PATTERN = /([?&])([^?&=#\s]+)=([^&#\s]*)/g;
  * truncated provider error, say. The key is tested against `isSensitiveJsonKey`
  * rather than against a second, hand-written alternation of key names. The
  * previous alternation was that second list, and it had drifted: it never knew
- * about `passwordHash`, `memberName` or the AI-assistant keys, so the text path
- * was quietly weaker than the object path. There is now one list.
+ * about `passwordHash` or `memberName`, so the text path was quietly weaker. There is now
+ * one list. A quote that ends a value and opens the next name is put back for a second pass.
  */
 const JSON_TEXT_KEY_VALUE_PATTERN =
-  /("?)([A-Za-z0-9_\-.]{1,120})\1\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+  /("?)([A-Za-z0-9_\-.]{1,120})\1\s*:\s*"((?:[^"\\]|\\.)*)"(?=([\w.-]{1,120}"\s*[:=])?)/g;
 
 function normalizeJsonKey(key: string) {
   return key.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -902,9 +902,9 @@ function redactJsonCredentials(text: string): string {
 function redactSecretsInText(value: string, hideJson = true): string {
   const pairs = redactAddressSecrets(value).replace(
     JSON_TEXT_KEY_VALUE_PATTERN,
-    (match, quote: string, key: string) =>
+    (match, quote: string, key: string, _value: string, next?: string) =>
       isSensitiveJsonKey(key)
-        ? `${quote}${key}${quote}:"${REDACTED_SECRET}"`
+        ? `${quote}${key}${quote}:"${REDACTED_SECRET}"${next ? '"' : ""}`
         : match
   );
   const redacted = (hideJson ? redactJsonCredentials(pairs) : pairs)
