@@ -895,12 +895,12 @@ export async function getStuckStateDashboard(input?: {
   addItem(items, {
     id: "payment-settlement-alert-undelivered",
     domain: "payment",
-    title: "Bank transfer amount alerts not delivered",
+    title: "Bank transfer alerts not delivered",
     severity: "critical",
     owner: "Finance",
     count: exhaustedSettlementAlerts,
     href: adminHref("payments"),
-    summary: `${exhaustedSettlementAlerts} settlement figure alerts exhausted their retries. Check the bank transfer amounts against Xero and the staff booking timeline; no further alert emails are attempted.`,
+    summary: `${exhaustedSettlementAlerts} bank transfer alerts exhausted their retries. Check the bank transfer amounts against Xero and the staff booking timeline; no further alert emails are attempted.`,
     details: exhaustedSettlementAlertRows?.map((alert) =>
       bookingDetailRow(
         alert.id,

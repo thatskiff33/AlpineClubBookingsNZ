@@ -25,6 +25,7 @@ import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import { releaseBookingFinancialHistoryForTeardown, releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+import { IB_LATE_CASH_UNPROVED_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { readCashCreditReturnPayload } from "@/lib/xero-cash-credit-return-payload";
 import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
@@ -98,6 +99,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await db.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
     await db.adminCreditAdjustmentRequest.deleteMany({ where: { id: `${P}-receipt-request` } });
     await db.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
+    await db.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
     await db.bedAllocation.deleteMany({ where: { bookingId: BOOKING_ID } });
     await db.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING_ID } });
     await db.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
@@ -108,24 +110,34 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await db.xeroCashCredit.deleteMany({ where: { OR: [{ id: { startsWith: P } }, { xeroDocumentId: { startsWith: P } }] } });
   }
 
-  /** `afterAllocation` runs once Xero has made an allocation, before the app hears of it: where a concurrent writer lands. */
-  function install(afterAllocation?: () => Promise<void>) {
+  /**
+   * `afterAllocation` runs once Xero has made an allocation, and `afterInvoiceRead` once Xero has read an invoice,
+   * each before the app hears of it: where a concurrent writer lands.
+   */
+  function install(afterAllocation?: () => Promise<void>, afterInvoiceRead?: () => Promise<void>) {
     const session = xeroTransport(fake);
     const accountingApi = session.xero.accountingApi;
-    const xero = !afterAllocation
-      ? session.xero
-      : {
-          accountingApi: new Proxy(accountingApi, {
-            get(target, property, receiver) {
-              if (property !== "createOverpaymentAllocations") return Reflect.get(target, property, receiver);
-              return async (...args: Parameters<typeof accountingApi.createOverpaymentAllocations>) => {
-                const made = await target.createOverpaymentAllocations(...args);
-                await afterAllocation();
-                return made;
-              };
-            },
-          }),
-        };
+    const xero = {
+      accountingApi: new Proxy(accountingApi, {
+        get(target, property, receiver) {
+          if (property === "createOverpaymentAllocations" && afterAllocation) {
+            return async (...args: Parameters<typeof accountingApi.createOverpaymentAllocations>) => {
+              const made = await target.createOverpaymentAllocations(...args);
+              await afterAllocation();
+              return made;
+            };
+          }
+          if (property === "getInvoice" && afterInvoiceRead) {
+            return async (...args: Parameters<typeof accountingApi.getInvoice>) => {
+              const read = await target.getInvoice(...args);
+              await afterInvoiceRead();
+              return read;
+            };
+          }
+          return Reflect.get(target, property, receiver);
+        },
+      }),
+    };
     override.setXeroClientForTests({ tenantId: session.tenantId, xero: xero as XeroClient });
   }
 
@@ -834,6 +846,49 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await balance()).toBe(LOT_CENTS + cashCents);
     await returnAndClear(APPLIED_CENTS);
     expect(await balance()).toBe(LOT_CENTS + cashCents);
+  });
+
+  // ALP-1131 (ALP-1162): the settle reads what the app allocated beside an invoice Xero has already answered for.
+  describe("a return that finishes while the invoice is being read", () => {
+    /** 60.00 of credit and a 90.00 transfer, settled by the REAL inbound sync, then cancelled by the REAL cancel with everything given back. */
+    async function paidThenCancelledInFull() {
+      await seed();
+      await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+      fake.payInvoice(`${P}-transfer`, invoiceId, PRICE_CENTS - APPLIED_CENTS);
+      await sync();
+      expect((await db.booking.findUniqueOrThrow({ where: { id: BOOKING_ID } })).status).toBe("PAID");
+      const cancellation = await import("@/lib/cancellation");
+      const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: 100, creditRefundPercentage: 100 }]);
+      // The cancel wakes the outbox unawaited; the return it queues runs where the case says instead.
+      const wake = vi.spyOn(await import("@/lib/xero-operation-outbox"), "kickQueuedXeroOutboxOperationsIfConnected").mockResolvedValue(undefined as never);
+      try {
+        const { cancelBooking } = await import("@/lib/booking-cancel");
+        expect((await cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "credit")).status).toBe(200);
+      } finally {
+        policy.mockRestore();
+        wake.mockRestore();
+      }
+      expect(await slice()).toMatchObject({ heldCents: 0, returningCents: APPLIED_CENTS });
+    }
+    const sync = async () => {
+      const { reconcileXeroInvoice } = await import("@/lib/xero-inbound/invoice");
+      return reconcileXeroInvoice(invoiceId, CLUB_FORMAT_TEST, { skipSubscriptionRefresh: true });
+    };
+    const receipts = async () =>
+      (await db.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID }, orderBy: [{ amountCents: "asc" }, { id: "asc" }], select: { amountCents: true, status: true } }));
+
+    it("MUTATION RETURN DURING READ: the credit Xero still listed is not read as a second transfer, so nothing is owed and no receipt is written", async () => {
+      await paidThenCancelledInFull();
+      const returned = vi.fn(async () => worker.returnCashCreditForBooking(await returnPayload()));
+      install(undefined, returned);
+      await sync();
+      expect(returned).toHaveBeenCalledTimes(1);
+      expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 0 });
+      expect(await db.manualRefundTask.findMany({ where: { bookingId: BOOKING_ID }, select: { amountCents: true, reason: true } })).toEqual([]);
+      expect(await receipts()).toEqual([{ amountCents: PRICE_CENTS - APPLIED_CENTS, status: "REFUNDED" }]);
+      expect((await db.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).amountCents).toBe(PRICE_CENTS - APPLIED_CENTS);
+      expect(await db.bookingEvent.count({ where: { bookingId: BOOKING_ID, reason: IB_LATE_CASH_UNPROVED_EVENT_REASON } })).toBe(0);
+    });
   });
 
   it("serialises the planner against the receipt stamp, spends the stamped lot, and returns it on cancellation", async () => {
