@@ -208,9 +208,9 @@ function replayCombinedInvoiceManifest(
 
 /**
  * ALP-1144: names whom this run is about to bill on its own CREATE row, under the
- * caller's `lock(1)`, if it is about to raise. Null when it names nobody: also when
- * the confirmed joiners do not total the settlement, one just claimed among them,
- * since the lines are built from whoever is confirmed by then.
+ * caller's `lock(1)`, if it is about to raise (else null). Joiners who do not total
+ * the settlement, one just claimed among them, are not what it is for: it names
+ * nobody over whatever an earlier run left there, so it raises nothing.
  */
 async function nameJoinersThisRunBills(
   tx: Prisma.TransactionClient,
@@ -233,8 +233,8 @@ async function nameJoinersThisRunBills(
     return null;
   }
   const confirmed = await loadConfirmedChildren(tx, settlement.groupBooking.organiserBookingId);
-  if (groupSettlementTotalCents(confirmed) !== settlement.amountCents) return null;
-  const namedIds = confirmed.map((child) => child.id);
+  const totalsTheSettlement = groupSettlementTotalCents(confirmed) === settlement.amountCents;
+  const namedIds = totalsTheSettlement ? confirmed.map((child) => child.id) : [];
   await nameJoinersAboutToBeBilled(tx, row, namedIds);
   return namedIds;
 }
@@ -256,8 +256,8 @@ async function assertLinesBillTheSettledJoiners(
     );
   }
   if (namedIds && lines.operationRecord.childBookingIds.some((id) => !namedIds.includes(id))) {
-    // ALP-1144: the same, for a group whose joiners changed and total did not. One
-    // this run did not name can be given back at any moment, so is never billed.
+    // ALP-1144: the same, for a group whose joiners changed and total did not, or
+    // whose total was another when this run named them. One it did not name can be given back at any moment, so is never billed.
     throw new Error(
       `Group settlement ${settlement.id} has joiners confirmed since its invoice was started; no invoice was raised. The organiser settles again for an invoice that covers them.`
     );

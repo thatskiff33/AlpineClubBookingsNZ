@@ -2046,8 +2046,8 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           });
 
           /** A guest at the joiner's whole price, so the worker's lines add up to it. */
-          const billable = (bookingId: string, cents: number) =>
-            prisma.bookingGuest.create({
+          const billable = (bookingId: string, cents: number, db: Pick<PrismaClient, "bookingGuest"> = prisma) =>
+            db.bookingGuest.create({
               data: { bookingId, firstName: "Group", lastName: "Joiner", ageTier: "ADULT", isMember: false, stayStart: CHECK_IN, stayEnd: CHECK_OUT, priceCents: cents },
             });
 
@@ -2061,22 +2061,31 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             await prisma.xeroSyncOperation.update({ where: { id: (await createRow()).id }, data: { status: "PENDING" } });
           }
 
-          /** The real worker, held once it has built the invoice's lines and before it asks Xero for anything. */
-          async function workerHeldWithItsLinesBuilt() {
+          /** The real worker on the claimed CREATE row, with `beforeContact` run once it has built the invoice's lines. */
+          async function workerReadyToRun(beforeContact: () => Promise<void> = async () => undefined) {
             const claimed = await prisma.xeroSyncOperation.update({ where: { id: (await createRow()).id }, data: { status: "RUNNING", startedAt: new Date() } });
-            const reached = deferred();
-            const answer = deferred();
             const [client, contacts, worker] = await Promise.all([import("@/lib/xero-api-client"), import("@/lib/xero-contacts"), import("@/lib/xero-group-settlement-invoices")]);
             const createInvoices = vi.fn().mockResolvedValue({ body: { invoices: [{ invoiceID: BOUND_INVOICE, invoiceNumber: "INV-RACE", total: 45 }] } });
             vi.spyOn(client, "getAuthenticatedXeroClient").mockResolvedValue({ xero: { accountingApi: { createInvoices } }, tenantId: "tenant-race" } as never);
             // The write gate asks which Xero organisation this is, and the race database has none.
             vi.spyOn(client, "callXeroApi").mockImplementation((async (call: () => Promise<unknown>) => call()) as never);
             vi.spyOn(contacts, "findOrCreateXeroContact").mockImplementation((async () => {
-              reached.resolve();
-              await answer.promise;
+              await beforeContact();
               return "contact-race-3642";
             }) as never);
-            const run = worker.createXeroInvoiceForGroupSettlement(SETTLEMENT_ID, { syncOperation: { id: claimed.id, startedAt: claimed.startedAt } as never });
+            const start = () => worker.createXeroInvoiceForGroupSettlement(SETTLEMENT_ID, { syncOperation: { id: claimed.id, startedAt: claimed.startedAt } as never });
+            return { createInvoices, start };
+          }
+
+          /** The same worker, held there before it asks Xero for anything. */
+          async function workerHeldWithItsLinesBuilt() {
+            const reached = deferred();
+            const answer = deferred();
+            const { createInvoices, start } = await workerReadyToRun(async () => {
+              reached.resolve();
+              await answer.promise;
+            });
+            const run = start();
             run.catch(() => undefined);
             await Promise.race([reached.promise, run]);
             return async () => {
@@ -2086,9 +2095,10 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             };
           }
 
-          const leaves = (id: string) => () =>
+          const leaves = (id: string, alongside?: (tx: Pick<PrismaClient, "bookingGuest">) => Promise<unknown>) => () =>
             prisma.$transaction(async (tx) => {
               await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+              await alongside?.(tx);
               await tx.booking.update({ where: { id }, data: { status: "CANCELLED" } });
             });
 
@@ -2124,6 +2134,28 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             const letItRaise = await workerHeldWithItsLinesBuilt();
             expect(await letItRaise()).toHaveBeenCalledTimes(1);
             expect((await createRow()).requestPayload).toMatchObject({ childBookingIds: [CHILD_B] });
+          });
+
+          it("the worker starts between that press's claim and its refusal, on a row an earlier run named A on: the joiner is given back, and is not billed", async () => {
+            await invoiceQueuedForTheFirstJoiner();
+            const queued = await createRow();
+            await prisma.xeroSyncOperation.update({ where: { id: queued.id }, data: { requestPayload: { ...(queued.requestPayload as object), childBookingIds: [CHILD_A] } } });
+            await leaves(CHILD_A)();
+            await child(CHILD_B, "PAYMENT_PENDING", 4_500);
+            const { createInvoices, start } = await workerReadyToRun();
+            // The worker reads the joiners for its lines once C has left, so they total its $45.00 again.
+            const tax = await import("@/lib/xero-tax-anchors");
+            const taxOf = tax.resolveXeroTaxRendering;
+            vi.spyOn(tax, "resolveXeroTaxRendering").mockImplementation(async (anchor) => {
+              await vi.waitFor(async () => expect((await prisma.booking.findUniqueOrThrow({ where: { id: CHILD_C } })).status).toBe("CANCELLED"), { timeout: 10_000, interval: 2 });
+              return taxOf(anchor);
+            });
+
+            const [press, raised] = await raceBehindLockOne([settleWithNewJoiner(CHILD_C, 2_000), start, leaves(CHILD_C, (tx) => billable(CHILD_B, 4_500, tx))], 3, "The press's claim, the worker's fence and the departure should queue on lock(1) in turn.");
+            expect(press).toEqual(refusedWith("GROUP_SETTLEMENT_TOTAL_CHANGED"));
+            expect(raised).toMatchObject({ status: "rejected" });
+            expect(createInvoices).not.toHaveBeenCalled();
+            expect(await childStatuses()).toEqual(["CANCELLED", "PAYMENT_PENDING", "CANCELLED"]);
           });
 
           /** What Stuck States counts, read by the dashboard's own query on this database. */

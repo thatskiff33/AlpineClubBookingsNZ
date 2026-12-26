@@ -20,12 +20,12 @@ export const GROUP_INVOICE_CHILDREN_IN_DOCUMENT_ORDER = {
 /**
  * The children a stored combined-invoice CREATE request billed
  * (`operationRecord.childBookingIds`), or null for a request written before
- * #4525 recorded them. The one reader of that key (`INV-SSOT`).
+ * #4525 recorded them. Empty for a run that bills nobody (ALP-1144). The one reader of that key (`INV-SSOT`).
  */
 export function storedGroupInvoiceChildBookingIds(requestPayload: unknown): string[] | null {
   if (requestPayload === null || typeof requestPayload !== "object" || Array.isArray(requestPayload)) return null;
   const ids = (requestPayload as Record<string, unknown>).childBookingIds;
-  if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === "string" && id.length > 0)) return null;
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string" && id.length > 0)) return null;
   return ids as string[];
 }
 

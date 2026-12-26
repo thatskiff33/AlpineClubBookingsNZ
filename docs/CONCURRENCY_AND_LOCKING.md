@@ -7665,9 +7665,9 @@ it never stops the release. When the invoice worker has started or bound an
 invoice since the claim, it reads the joiners that invoice's request names, keeps
 those and releases the rest; a bound one whose request names nobody releases
 nobody. The worker writes those names on its own row in its first fence, under
-`lock(1)`, so no lock is held while Xero is asked (ALP-1144). It names them only
-when they total the settlement, and raises nothing if the lines it then builds bill
-a joiner it did not name. After a release it writes a FAILED or REFUNDED row
+`lock(1)`, so no lock is held while Xero is asked (ALP-1144). It names nobody when
+they do not total the settlement, and raises nothing if the lines it then builds
+bill a joiner it did not name. After a release it writes a FAILED or REFUNDED row
 back as it is, which restarts the expiry clock. It never throws, and the reaper
 is its backstop. The second re-reads that there is still no settlement and that
 the latest claim is past the deadline. The reaper's own release asks

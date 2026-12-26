@@ -228,7 +228,7 @@ export async function nameJoinersAboutToBeBilled(
  * it is recorded, a row that failed does not name its joiners unless no other does
  * (an invoice whose email failed).
  *
- * Null when no row names them: the worker has not started, or the request was
+ * Empty when the run bills nobody. Null when no row says: the worker has not started, or the request was
  * written by a version that did not record them.
  */
 export async function childBookingIdsOnGroupInvoice(
@@ -245,12 +245,14 @@ export async function childBookingIdsOnGroupInvoice(
     },
     select: { status: true, requestPayload: true },
   });
-  const namedBy = (from: typeof rows) =>
-    from.flatMap((row) => storedGroupInvoiceChildBookingIds(row.requestPayload) ?? []);
-  const billed = namedBy(rows.filter((row) => row.status !== "FAILED"));
-  if (billed.length > 0) return billed;
-  const billedByFailed = namedBy(rows);
-  return billedByFailed.length > 0 ? billedByFailed : null;
+  const namedBy = (from: typeof rows) => {
+    const named = from.flatMap((row) => {
+      const ids = storedGroupInvoiceChildBookingIds(row.requestPayload);
+      return ids ? [ids] : [];
+    });
+    return named.length > 0 ? named.flat() : null;
+  };
+  return namedBy(rows.filter((row) => row.status !== "FAILED")) ?? namedBy(rows);
 }
 
 /**

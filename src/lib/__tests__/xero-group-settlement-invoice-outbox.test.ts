@@ -206,6 +206,7 @@ describe("the joiners a group invoice bills (ALP-1144)", () => {
     ["a recorded invoice, not from a try that failed first", "inv_1", [named("FAILED", "a"), named("SUCCEEDED", "b")], ["b"]],
     ["a recorded invoice whose email then failed", "inv_1", [named("FAILED", "a")], ["a"]],
     ["one being raised now", null, [named("RUNNING", "a")], ["a"]],
+    ["one being started that bills nobody", null, [named("RUNNING")], []],
     ["one still queued: whoever is confirmed when it runs", null, [named("PENDING", "a")], null],
     ["one that failed and will be tried again", null, [named("FAILED", "a")], null],
     ["one being raised by a worker that named nobody", null, [{ status: "RUNNING", requestPayload: { settlementId: "settle_1" } }], null],
