@@ -20,12 +20,26 @@ export const GROUP_INVOICE_CHILDREN_IN_DOCUMENT_ORDER = {
 /**
  * The children a stored combined-invoice CREATE request billed
  * (`operationRecord.childBookingIds`), or null for a request written before
- * #4525 recorded them. Empty for a run that bills nobody (ALP-1144). The one
- * reader of that key (`INV-SSOT`).
+ * #4525 recorded them. The one reader of that key (`INV-SSOT`).
  */
 export function storedGroupInvoiceChildBookingIds(requestPayload: unknown): string[] | null {
+  const ids = storedBookingIds(requestPayload, "childBookingIds");
+  return ids && ids.length > 0 ? ids : null;
+}
+
+/**
+ * ALP-1144: the children a combined-invoice CREATE run says it is about to bill,
+ * empty when it bills nobody, or null when it has not said. A key of its own,
+ * because `childBookingIds` belongs to the lines stored beside it, which can be an
+ * earlier run's.
+ */
+export function namedGroupInvoiceChildBookingIds(requestPayload: unknown): string[] | null {
+  return storedBookingIds(requestPayload, "namedChildBookingIds");
+}
+
+function storedBookingIds(requestPayload: unknown, key: "childBookingIds" | "namedChildBookingIds"): string[] | null {
   if (requestPayload === null || typeof requestPayload !== "object" || Array.isArray(requestPayload)) return null;
-  const ids = (requestPayload as Record<string, unknown>).childBookingIds;
+  const ids = (requestPayload as Record<string, unknown>)[key];
   if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string" && id.length > 0)) return null;
   return ids as string[];
 }

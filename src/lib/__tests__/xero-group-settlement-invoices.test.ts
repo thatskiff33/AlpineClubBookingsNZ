@@ -1510,7 +1510,7 @@ describe("the bound-invoice rule in the create worker (#3642)", () => {
 
       expect(mocks.nameJoiners).toHaveBeenCalledExactlyOnceWith({
         where: { id: "op-1" },
-        data: { requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle-1", childBookingIds: ["child-1"] } },
+        data: { requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle-1", namedChildBookingIds: ["child-1"] } },
       });
       expect(mocks.nameJoiners.mock.invocationCallOrder[0]).toBeLessThan(mocks.accountingApi.createInvoices.mock.invocationCallOrder[0]);
     });
@@ -1535,14 +1535,14 @@ describe("the bound-invoice rule in the create worker (#3642)", () => {
     });
 
     it("clears what an earlier run named, and raises nothing, when the joiners total the settlement only after its first look", async () => {
-      mocks.opRequest.current = { settlementId: "settle-1", childBookingIds: ["child-1"] };
+      mocks.opRequest.current = { settlementId: "settle-1", namedChildBookingIds: ["child-1"] };
       mocks.settlementFindUnique.mockResolvedValue(settlement(GroupBookingStatus.OPEN));
       mocks.bookingFindMany.mockResolvedValueOnce([joiner("child-2"), joiner("child-3")]).mockResolvedValue([joiner("child-2")]);
 
       await expect(run()).rejects.toThrow(/joiners confirmed since its invoice was started; no invoice was raised/);
       expect(mocks.nameJoiners).toHaveBeenCalledExactlyOnceWith({
         where: { id: "op-1" },
-        data: { requestPayload: { settlementId: "settle-1", childBookingIds: [] } },
+        data: { requestPayload: { settlementId: "settle-1", namedChildBookingIds: [] } },
       });
       expect(mocks.accountingApi.createInvoices).not.toHaveBeenCalled();
     });

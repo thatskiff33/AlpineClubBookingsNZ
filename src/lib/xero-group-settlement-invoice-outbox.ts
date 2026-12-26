@@ -28,7 +28,7 @@ import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { GROUP_SETTLEMENT_INVOICE_ROLE } from "@/lib/group-settlement-invoice-binding";
 import { GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } from "@/lib/xero-operation-error-codes";
-import { storedGroupInvoiceChildBookingIds } from "@/lib/xero-group-settlement-invoice-children";
+import { namedGroupInvoiceChildBookingIds, storedGroupInvoiceChildBookingIds } from "@/lib/xero-group-settlement-invoice-children";
 import { asRecord } from "@/lib/xero-json";
 import { scanSpacesWaitCode } from "@/lib/xero-operation-wait-spacing";
 
@@ -203,17 +203,18 @@ export async function currentGroupSettlementInvoiceAttempt(
  * about to bill, on the CREATE row it is running. From there until the invoice is
  * recorded, a bank-transfer press that fails can tell which of its joiners the
  * invoice covers (`childBookingIdsOnGroupInvoice`), with no lock held while Xero
- * is asked. The request's other keys stay, so the row can still be queued again.
+ * is asked. The request's other keys stay, so the row can still be queued again,
+ * and an earlier run's lines keep the `childBookingIds` they were built for.
  */
 export async function nameJoinersAboutToBeBilled(
   tx: Prisma.TransactionClient,
   row: { id: string; requestPayload: Prisma.JsonValue },
-  childBookingIds: string[]
+  namedChildBookingIds: string[]
 ): Promise<void> {
   await tx.xeroSyncOperation.update({
     where: { id: row.id },
     data: {
-      requestPayload: { ...asRecord(row.requestPayload), childBookingIds } as Prisma.InputJsonObject,
+      requestPayload: { ...asRecord(row.requestPayload), namedChildBookingIds } as Prisma.InputJsonObject,
     },
   });
 }
@@ -223,10 +224,11 @@ export async function nameJoinersAboutToBeBilled(
  * `lock(1)`. A bind takes only the current attempt's invoice, and its worker
  * records whom it bills on that attempt's CREATE row before it asks Xero.
  *
- * With no invoice recorded yet, only a row the worker is running counts: one still
- * queued, or one that failed, bills whoever is confirmed when it next runs. Once
- * it is recorded, a row that failed does not name its joiners unless no other does
- * (an invoice whose email failed).
+ * With no invoice recorded yet, only a row the worker is running counts, by the
+ * names it wrote first until its request takes their place: one still queued, or
+ * one that failed, bills whoever is confirmed when it next runs. Once it is
+ * recorded, a row that failed does not name its joiners unless no other does (an
+ * invoice whose email failed).
  *
  * Empty when the run bills nobody. Null when no row says: the worker has not
  * started, or the request was written by a version that did not record them.
@@ -246,8 +248,10 @@ export async function childBookingIdsOnGroupInvoice(
     select: { status: true, requestPayload: true },
   });
   const namedBy = (from: typeof rows) => {
-    const named = from.flatMap((row) => {
-      const ids = storedGroupInvoiceChildBookingIds(row.requestPayload);
+    const named = from.flatMap(({ requestPayload }) => {
+      const ids =
+        (settlement.xeroInvoiceId ? null : namedGroupInvoiceChildBookingIds(requestPayload)) ??
+        storedGroupInvoiceChildBookingIds(requestPayload);
       return ids ? [ids] : [];
     });
     return named.length > 0 ? named.flat() : null;

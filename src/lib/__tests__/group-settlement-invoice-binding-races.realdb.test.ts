@@ -2139,7 +2139,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           it("the worker starts between that press's claim and its refusal, on a row an earlier run named A on: the joiner is given back, and is not billed", async () => {
             await invoiceQueuedForTheFirstJoiner();
             const queued = await createRow();
-            await prisma.xeroSyncOperation.update({ where: { id: queued.id }, data: { requestPayload: { ...(queued.requestPayload as object), childBookingIds: [CHILD_A] } } });
+            await prisma.xeroSyncOperation.update({ where: { id: queued.id }, data: { requestPayload: { ...(queued.requestPayload as object), namedChildBookingIds: [CHILD_A], childBookingIds: [CHILD_A] } } });
             await leaves(CHILD_A)();
             await child(CHILD_B, "PAYMENT_PENDING", 4_500);
             const { createInvoices, start } = await workerReadyToRun();
