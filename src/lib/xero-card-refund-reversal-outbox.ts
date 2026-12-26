@@ -155,13 +155,15 @@ export async function readReversalLinkedCloses(
 export type CloseReversalStanding = { live: true; invoiceNumber: string | null; inPlaceOf: string[] } | { live: false };
 
 /**
- * ALP-1160 (`INV-INT-054`): the first of a close's reversal links that is not
- * voided or deleted in Xero. Each counts by the status its last read recorded,
- * never by `active`, which another write can turn back on; one with no status
- * is live.
+ * ALP-1160 (`INV-INT-054`): whether a reversal link is live: not voided or
+ * deleted in Xero, by the status its last read recorded, never by `active`,
+ * which another write can turn back on. One with no status is live.
  */
+const isLiveReversalLink = (link: { metadata: unknown }): boolean => !isInvoiceLinkCancelledInXero(link.metadata);
+
+/** The first of a close's reversal links that is live. */
 export function liveReversalLink<T extends { metadata: unknown }>(links: readonly T[]): T | undefined {
-  return links.find((link) => !isInvoiceLinkCancelledInXero(link.metadata));
+  return links.find(isLiveReversalLink);
 }
 
 /** The standing of each close with a reversal invoice on record (`liveReversalLink`). */
@@ -178,7 +180,7 @@ export async function readReversalStandingByClose(db: Pick<Prisma.TransactionCli
   return new Map([...byClose].map(([closeTaskId, ofClose]): [string, CloseReversalStanding] => {
     const live = liveReversalLink(ofClose);
     if (!live) return [closeTaskId, { live: false }];
-    const inPlaceOf = ofClose.filter((link) => isInvoiceLinkCancelledInXero(link.metadata)).map((link) => link.xeroObjectId);
+    const inPlaceOf = ofClose.filter((link) => !isLiveReversalLink(link)).map((link) => link.xeroObjectId);
     return [closeTaskId, { live: true, invoiceNumber: live.xeroObjectNumber, inPlaceOf }];
   }));
 }

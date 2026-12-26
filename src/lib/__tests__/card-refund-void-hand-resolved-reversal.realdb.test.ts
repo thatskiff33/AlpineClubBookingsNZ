@@ -1284,12 +1284,11 @@ let f: CardRefundVoidRaceFixture;
           expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_000 })]);
           // An officer may have made another in its place, whose number is taken (ALP-1160).
           expect(alerts).toHaveBeenLastCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(new RegExp(`${NAMED}.*press "Record its replacement"`)) }));
-          const again = thirtyMade();
-          expect(await resolve(rowId, again)).toMatchObject({ status: 200 });
+          expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200 });
           const kept = await rowOf(rowId);
           expect(kept).toMatchObject({ status: "SUCCEEDED", xeroObjectId: null, manuallyResolvedAt: null });
           const { readResolveReversalPrompts } = await import("@/lib/xero-resolve-reversal-invoice");
-          expect((await readResolveReversalPrompts([kept]))(rowId)).toMatchObject({ replaceReversalInvoiceAmountCents: null, reversalReplacedByInvoiceNumber: again.reversalInvoiceNumber });
+          expect((await readResolveReversalPrompts([kept]))(rowId)).toMatchObject({ replaceReversalInvoiceAmountCents: null, reversalReplacedByInvoiceNumber: `INV-${P}-rev` });
           expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
         });
 
