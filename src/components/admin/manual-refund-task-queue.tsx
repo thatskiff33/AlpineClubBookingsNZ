@@ -162,7 +162,7 @@ function isRetiredReview(task: ManualRefundTask): boolean {
  * #3213: the one row kind that is a NOTICE rather than work the club owes.
  *
  * A settled review share that could not be added to its edit's Xero invoice,
- * because that invoice had been picked up for sending and could no longer be
+ * because that invoice was on its way, or may be in Xero, and could no longer be
  * raised. Nothing is billed automatically: a mid-send job can still come back to
  * the queue and be raised to the full amount, so a second invoice raised now
  * could bill the same money twice. An officer checks Xero and closes it.
@@ -790,8 +790,8 @@ export function ManualRefundTaskQueue() {
               >
                 Some of these are amounts the club may not have asked for. A
                 booking change was settled as money the member owes, but the Xero
-                invoice for that change had already been picked up for sending,
-                so it could not be raised to include the extra. Nothing was
+                invoice for that change was already on its way, or may already be
+                in Xero, so it could not be raised to include the extra. Nothing was
                 invoiced automatically, on purpose: an invoice in that state can
                 still come back and go out at the full amount, and a second one
                 raised now could bill the member twice. Check the booking&apos;s

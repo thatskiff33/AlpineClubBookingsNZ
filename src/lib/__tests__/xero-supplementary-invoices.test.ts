@@ -1162,6 +1162,8 @@ describe("a second ask survives a Xero rejection replayably (#3193)", () => {
       // The first update is the corrected payload, stored before any Xero call.
       const stored = mocks.xeroSyncOperationUpdate.mock.calls[0][0].data.requestPayload;
       expect(stored.keptLateCaptureDay).toBe("2026-06-10");
+      // MUTATION (ALP-1125): stored on this claim alone, so a run held up in Stripe past the stale reset writes over nobody's row.
+      expect(mocks.xeroSyncOperationUpdate.mock.calls[0][0].where).toEqual({ status: "RUNNING", ...xeroClaim("op_q") });
       // The last is the invoice the run recorded: dated the real day, never 30 February.
       const recorded = mocks.xeroSyncOperationUpdate.mock.calls.at(-1)![0].data.requestPayload;
       expect(recorded.invoices[0].date).toBe("2026-06-10");
@@ -1364,12 +1366,9 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), error);
   });
 
-  it("MUTATION: a throw before anything is sent still ends the claimed row, and ends no row a caller did not claim", async () => {
+  it("a throw before anything is sent leaves the claimed row to the retry that claimed it", async () => {
     mocks.getAuthenticatedXeroClient.mockRejectedValue(new Error("Xero is disconnected"));
     await expect(createXeroSupplementaryInvoice(params)).rejects.toThrow("Xero is disconnected");
-    expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), expect.any(Error));
-    mocks.failXeroSyncOperation.mockClear();
-    await expect(createXeroSupplementaryInvoice({ ...params, retryClaim: undefined })).rejects.toThrow("Xero is disconnected");
     expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
   });
 

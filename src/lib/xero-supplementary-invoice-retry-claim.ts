@@ -47,11 +47,11 @@ async function planUnderTheKeys(tx: Prisma.TransactionClient, retry: RetryUnderK
   const { operation, source } = retry;
   const billedChangeIds = retriedChangeIds(operation, source);
   const queued = asRecord(source?.row.requestPayload);
-  const { lockSupplementaryInvoiceAnchors } = await import("@/lib/xero-supplementary-invoice-enqueue");
+  const { lockSupplementaryInvoiceAnchors, mayRecordUnnamedCapture } = await import("@/lib/xero-supplementary-invoice-enqueue");
   await lockSupplementaryInvoiceAnchors(tx, {
     bookingId: retry.mayRecordPaymentOf ?? "",
     billedChangeIds,
-    mayRecordUnnamedCapture: retry.mayRecordPaymentOf !== null && !source?.payload.paymentIntentId && !(queued && isPrimaryInvoiceGapPayload(queued)),
+    mayRecordUnnamedCapture: mayRecordUnnamedCapture({ recordPayment: retry.mayRecordPaymentOf !== null, paymentIntentId: source?.payload.paymentIntentId, isPrimaryInvoiceGap: queued !== null && isPrimaryInvoiceGapPayload(queued) }),
   });
 
   for (const id of [...new Set([operation.id, source?.row.id ?? operation.id])].sort()) {

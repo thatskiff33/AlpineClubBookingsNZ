@@ -15,6 +15,7 @@ import {
   replayedSupplementaryInvoiceMessage,
   SECOND_ASK_AMOUNTS_LOST_REASON,
   secondAskMayBeRetried,
+  type SupplementaryRetrySource,
 } from "@/lib/xero-supplementary-invoice-retry-source";
 import { claimSupplementaryInvoiceRetry, requeueSupplementaryInvoiceUnderItsKeys, type SupplementaryRetryClaimRefusal } from "@/lib/xero-supplementary-invoice-retry-claim";
 import {
@@ -269,6 +270,38 @@ async function refuseLostSupplementaryRetry(refusal: SupplementaryRetryClaimRefu
   return throwLostRetryClaim(refusal.operationId, lostMessage);
 }
 
+/** ALP-1125: a late card charge's released change invoice, planned again and queued in one transaction under the change's key, holding the clicked row too: no larger request is queued in between, and no mark on either row is written over. */
+async function requeueReleasedChangeInvoice(operation: XeroSyncOperation, source: SupplementaryRetrySource | null, queuedRow: RequeuedRow): Promise<void> {
+  const label = "late card charge's change invoice";
+  const queued = await requeueSupplementaryInvoiceUnderItsKeys({ operation, source }, (tx) => putOutboxRowBackForRetry(queuedRow, null, ["FAILED"], label, undefined, tx));
+  if (queued.outcome !== "requeued") await refuseLostSupplementaryRetry(queued, lostRequeueMessage(label));
+}
+
+/** ALP-1125 (`INV-PAY-183`): claims the retry's own row, then raises `invoice` on it. The claim comes before the Xero lookups, so a throw from any of them ends the row here; one the create already ended is left as it is. */
+async function raiseSupplementaryInvoiceOnItsClaim(
+  retried: { operation: XeroSyncOperation; source: SupplementaryRetrySource | null },
+  invoice: Parameters<XeroModule["createXeroSupplementaryInvoice"]>[0] & { recordPayment: boolean },
+): Promise<void> {
+  const { createXeroSupplementaryInvoice } = await loadXeroDocumentServices();
+  const claimed = await claimSupplementaryInvoiceRetry({ ...retried, bookingId: invoice.bookingId, figures: invoice, recordPayment: invoice.recordPayment, createdByMemberId: invoice.createdByMemberId });
+  if (claimed.outcome !== "claimed") return refuseLostSupplementaryRetry(claimed);
+  try {
+    await createXeroSupplementaryInvoice({ ...invoice, recordPayment: claimed.recordPayment, retryClaim: claimed.claim });
+  } catch (error) {
+    await giveBackClaim(claimed.claim.id, () => failXeroSyncOperation(claimed.claim, error, undefined, { retryClaim: true }));
+    throw error;
+  }
+}
+
+/** Ends a claim after its run threw. The run's own error is the one the operator needs; a failed write leaves the row RUNNING, where the stale census offers Mark failed. */
+async function giveBackClaim(operationId: string, giveBack: () => Promise<unknown>): Promise<void> {
+  try {
+    await giveBack();
+  } catch (abandonError) {
+    logger.error({ err: abandonError, operationId }, "Failed to give back a claimed Xero operation after its retry threw");
+  }
+}
+
 /** #5228: why a Retry left a row as it stood rather than queue a request the outbox could not send. */
 function unclaimableRequestReason(label: string): string {
   return `This ${label} operation was not queued again: its stored request is not one the Xero outbox can send. It is left as it is. Check Xero for the document; if it is missing, raise it by hand, then mark this operation resolved.`;
@@ -337,7 +370,7 @@ async function runWithClaimedOriginal<T>(
   try {
     return await run({ id: operationId, startedAt: claimedAt });
   } catch (error) {
-    try {
+    await giveBackClaim(operationId, async () => {
       if (options?.from) {
         // Not `abandonedClaimErrors`: the original is back to PARTIAL, not FAILED.
         await prisma.xeroSyncOperation.updateMany({
@@ -352,14 +385,7 @@ async function runWithClaimedOriginal<T>(
           abandonedClaimErrors.add(error);
         }
       }
-    } catch (abandonError) {
-      // The run's own error is the one the operator needs; a failed abandon
-      // leaves the row RUNNING, where the stale census offers Mark failed.
-      logger.error(
-        { err: abandonError, operationId },
-        "Failed to give back a claimed Xero operation after its retry threw",
-      );
-    }
+    });
     throw error;
   }
 }
@@ -1408,12 +1434,8 @@ export async function retryXeroSyncOperation(
     const refusal = await releasedChangeInvoiceRetryRefusal(operation, releasedRow, releasedChangeInvoicePayload, format);
     if (refusal) throw new XeroOperationRetryError(refusal, 409);
     // #3953 round 11: decided again under the change's anchor lock (a receipt recording its capture sets it unpaid there), and the stored payload kept - never written back from this earlier read.
-    const bookingId = typeof releasedChangeInvoicePayload.bookingId === "string" ? releasedChangeInvoicePayload.bookingId : null;
-    if (bookingId) await supplementaryReplayMayRecordPayment({ operationId: releasedRow.id, bookingId, bookingModificationId: releasedRow.localId! });
-    // ALP-1125: planned again and queued in one transaction under the change's key, holding the clicked row too: no larger request is queued in between, and no mark on either row is written over.
-    const label = "late card charge's change invoice";
-    const queued = await requeueSupplementaryInvoiceUnderItsKeys({ operation, source: releasedSource }, (tx) => putOutboxRowBackForRetry(releasedRow, null, ["FAILED"], label, undefined, tx));
-    if (queued.outcome !== "requeued") await refuseLostSupplementaryRetry(queued, lostRequeueMessage(label));
+    if (typeof releasedChangeInvoicePayload.bookingId === "string") await supplementaryReplayMayRecordPayment({ operationId: releasedRow.id, bookingId: releasedChangeInvoicePayload.bookingId, bookingModificationId: releasedRow.localId! });
+    await requeueReleasedChangeInvoice(operation, releasedSource, releasedRow);
     return { message: "Queued the late card charge's change invoice for retry." };
   }
 
@@ -1741,17 +1763,14 @@ export async function retryXeroSyncOperation(
           );
       // #3953 round 9 (`INV-PAY-139`): asked again under the change's anchor lock - a capture's receipt may record it, or have set the queued row unpaid.
       const replay = recordPayment ? await supplementaryReplayMayRecordPayment({ operationId: source?.row.id ?? operation.id, bookingId: modification.bookingId, bookingModificationId: operation.localId! }) : null;
-      const claimed = await claimSupplementaryInvoiceRetry({ operation, source, bookingId: modification.bookingId, figures: amounts, recordPayment: replay?.recordPayment ?? false, createdByMemberId });
-      if (claimed.outcome !== "claimed") return refuseLostSupplementaryRetry(claimed);
-      await xero.createXeroSupplementaryInvoice({
+      await raiseSupplementaryInvoiceOnItsClaim({ operation, source }, {
         bookingId: modification.bookingId,
         priceDiffCents: amounts.priceDiffCents,
         changeFeeCents: amounts.changeFeeCents,
         bookingModificationId: operation.localId!,
         createdByMemberId,
-        recordPayment: claimed.recordPayment,
+        recordPayment: replay?.recordPayment ?? false,
         repairExistingLink: true,
-        retryClaim: claimed.claim,
         captureIntentId: source?.payload.paymentIntentId, // #4525 review: the receipt names the capture the invoice was queued with
         format,
       });
@@ -1770,9 +1789,7 @@ export async function retryXeroSyncOperation(
       if (!secondAsk || !isSecondAskPayload(secondAsk)) {
         throw new XeroOperationRetryError(plan?.kind === "refused" ? plan.reason : SECOND_ASK_AMOUNTS_LOST_REASON, 409);
       }
-      const claimed = await claimSupplementaryInvoiceRetry({ operation, source, bookingId: secondAsk.bookingId, figures: secondAsk, recordPayment: false, createdByMemberId });
-      if (claimed.outcome !== "claimed") return refuseLostSupplementaryRetry(claimed);
-      await xero.createXeroSupplementaryInvoice({
+      await raiseSupplementaryInvoiceOnItsClaim({ operation, source }, {
         bookingId: secondAsk.bookingId,
         priceDiffCents: secondAsk.priceDiffCents,
         changeFeeCents: secondAsk.changeFeeCents,
@@ -1787,7 +1804,6 @@ export async function retryXeroSyncOperation(
         // against this one. Recording a payment here would invent money.
         recordPayment: false,
         repairExistingLink: true,
-        retryClaim: claimed.claim,
       });
       return {
         message:

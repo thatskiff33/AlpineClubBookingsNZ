@@ -13,6 +13,7 @@
 import { resolveOrganiserBilling } from "@/lib/organiser-billing";
 import { organiserExtraWaivedBeforeRaised } from "@/lib/organiser-extra-state";
 import { Prisma } from "@prisma/client";
+import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
@@ -44,6 +45,14 @@ export async function lockSupplementaryInvoiceAnchor(
 ): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${XERO_SUPPLEMENTARY_INVOICE_LOCK_NAMESPACE}), hashtext(${anchorId}))`;
 }
+
+/**
+ * Whether an invoice might record a card payment no booking change can be read
+ * from: one that records a payment, names no capture, and is not a gap invoice,
+ * which decides its own cash. It decides whether the booking's key comes first.
+ */
+export const mayRecordUnnamedCapture = (invoice: { recordPayment: boolean; paymentIntentId: string | null | undefined; isPrimaryInvoiceGap: boolean }) =>
+  invoice.recordPayment && !invoice.isPrimaryInvoiceGap && !invoice.paymentIntentId;
 
 /**
  * TAKE EVERY KEY ONE SUPPLEMENTARY INVOICE NEEDS, in the one order (ALP-1125):
@@ -345,7 +354,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
   const decide = async (tx: Prisma.TransactionClient) => {
     // #4324 (4384-R2, `INV-PAY-144`): a gap invoice bills every anchor its amount covers, so each one's key is taken before asking whether a kept capture's own invoice bills any of them.
     const billedChangeIds = [...new Set([localId, ...(options?.primaryInvoiceGap?.billedChangeIds ?? [])])].sort();
-    await lockSupplementaryInvoiceAnchors(tx, { bookingId, billedChangeIds, mayRecordUnnamedCapture: (options?.recordPayment ?? true) && !options?.primaryInvoiceGap && !options?.paymentIntentId });
+    await lockSupplementaryInvoiceAnchors(tx, { bookingId, billedChangeIds, mayRecordUnnamedCapture: mayRecordUnnamedCapture({ recordPayment: options?.recordPayment ?? true, paymentIntentId: options?.paymentIntentId, isPrimaryInvoiceGap: Boolean(options?.primaryInvoiceGap) }) });
     // #4299 S1 (`INV-PAY-148`): a waiver retired this organiser extra whole before it was raised; nothing is owed, so no row raises it.
     if (organiserBilling && localModel === "BookingModification" && (await organiserExtraWaivedBeforeRaised(tx, localId))) {
       return { queueOperationId: null, outcome: "none" as XeroSupplementaryInvoiceEnqueueOutcome, refusedBy: "organiser-extra-waived" as const, message: "This organiser extra was waived whole before it was raised, so no invoice is queued." };
@@ -429,6 +438,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
     // is queued beside it. Not `short-sent`: no one knows that it did.
     const maybeSent = attempts.rows.find((row) => mayHaveBeenSentSlowly(row, attempts.rows));
     if (maybeSent) {
+      logger.warn({ bookingId, localModel, localId, operationId: maybeSent.id, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued: an earlier attempt for this booking change may already be in Xero (ALP-1125)");
       return {
         queueOperationId: null,
         outcome: "short-in-flight" as XeroSupplementaryInvoiceEnqueueOutcome,

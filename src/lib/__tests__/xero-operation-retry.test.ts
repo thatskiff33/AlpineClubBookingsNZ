@@ -1974,6 +1974,17 @@ describe("retryXeroSyncOperation", () => {
       expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ retryClaim: claimedRetry(3000, ["mod_123"], "op_queued") }));
     });
 
+    it("MUTATION: a throw from the create ends the claimed row, only while the claim still runs it", async () => {
+      retriedAndQueued("BookingModification", "mod_123");
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+      const disconnected = new Error("Xero is disconnected");
+      mocks.createXeroSupplementaryInvoice.mockRejectedValueOnce(disconnected);
+      mocks.failXeroSyncOperation.mockResolvedValueOnce(null);
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).rejects.toThrow("Xero is disconnected");
+      expect(mocks.failXeroSyncOperation).toHaveBeenCalledExactlyOnceWith(claimedRetry(3000, ["mod_123"], "op_queued"), disconnected, undefined, { retryClaim: true });
+    });
+
     it.each(["BookingModification", "ManualRefundTask"] as const)("MUTATION: a %s's larger request that settles between the plan and the retry's row sends nothing", async (localModel) => {
       const anchor = localModel === "ManualRefundTask" ? "task_2" : "mod_123";
       retriedAndQueued(localModel, anchor, localModel === "ManualRefundTask" ? { shortfallReviewTaskId: "task_2", recordPayment: false } : {});

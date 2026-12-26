@@ -1852,19 +1852,19 @@ release).
   writes its RUNNING row there, before any Xero lookup.
 - **The send gate** runs before every send. It stops where the claim ended, a
   linked invoice stands, or another attempt is sending or may be in Xero, else
-  stamps `createSending`; a cooldown refusal takes the stamp back.
+  stamps `createSending`; a refusal by Xero or our cooldown restores it.
 - **May be in Xero:** a send without an answer, reset as stale or 14 minutes old.
   Xero has
   [forgotten its key](https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/)
-  after 6 minutes, so an officer checks Xero.
+  after 6 minutes: an officer checks Xero.
 - **A Retry is refused** also where one was since marked made by hand, its key
   reached Xero, the request was withdrawn, a larger one stands, another's send
   went unanswered, or its amounts are lost.
 - **Rebuilt from the change** only where no queued row survives and its key
   matches.
 - **Limits** (ALP-1154). A reply lost under 14 minutes: a larger share is still
-  queued beside it, a queued row is still raised, and a retry after 6 minutes
-  still sends. A mark as a Retry claims can be missed. A gap invoice naming no
+  queued beside it, a queued row is still raised, a retry after 6 minutes still
+  sends. A mark as a Retry claims can be missed. A gap invoice naming no
   changes is seen on its anchor only, an unmarked hand-made one never. During a
   deploy the old version's sends pass no gate.
 - Pinned by `xero-supplementary-invoice-races.realdb.test.ts`,

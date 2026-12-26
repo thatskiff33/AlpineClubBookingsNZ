@@ -7,9 +7,10 @@
   amount that settles meanwhile is listed for an officer to bill.
 
   Where an earlier attempt may already be in Xero, because it took a long time or
-  was cut off without an answer, the app no longer sends another beside it. The
-  failed invoice under **Xero Operations** says so and asks you to look in Xero
-  first: mark it as handled if the invoice is there, or raise it by hand if not.
+  was cut off without an answer, the app no longer sends another beside it.
+  Pressing **Retry** under **Xero Operations** then says so and asks you to look
+  in Xero first: raise by hand only what is missing there, then mark the failed
+  operations resolved.
 
   While this version is being installed, an invoice the old version is still
   sending is not checked this way. Avoid pressing **Retry** on an extra invoice

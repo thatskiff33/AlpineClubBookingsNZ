@@ -2,7 +2,8 @@ import type { Prisma } from "@prisma/client";
 
 import { organiserExtraWaivedBeforeRaised, ORGANISER_EXTRA_WAIVED_UNRAISED_CODE } from "@/lib/organiser-extra-state";
 import { prisma } from "@/lib/prisma";
-import { asRecord } from "@/lib/xero-json";
+import { isXeroCooldownRefusal } from "@/lib/xero-cooldown-refusal";
+import { asRecord, responseProvesXeroRefusedCreate } from "@/lib/xero-json";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import {
   CREATE_SENDING_KEY,
@@ -115,4 +116,23 @@ export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoic
   });
   if (typeof answer === "string") return answer;
   throw new SupplementaryInvoiceSendStoppedError(answer.stop);
+}
+
+/**
+ * One create, asked about first. `create` is the Xero call, outside the gate's
+ * transaction; `storeUnsent` writes back what the row said before this send,
+ * where our own cooldown or Xero itself refused it, so it is not there. Null
+ * where a waiver closed the row.
+ */
+export async function sendThroughSupplementaryInvoiceGate<T>(
+  send: SupplementaryInvoiceSend,
+  call: { create: () => Promise<T>; storeUnsent: () => Promise<void> },
+): Promise<T | null> {
+  if ((await passSupplementaryInvoiceSendGate(send)) === "waived") return null;
+  try {
+    return await call.create();
+  } catch (error) {
+    if (isXeroCooldownRefusal(error) || responseProvesXeroRefusedCreate(error)) await call.storeUnsent();
+    throw error;
+  }
 }

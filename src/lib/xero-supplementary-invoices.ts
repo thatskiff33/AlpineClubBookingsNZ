@@ -19,12 +19,11 @@ import { sendSupplementaryInvoiceNotices } from "@/lib/xero-supplementary-invoic
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
-import { isXeroCooldownRefusal } from "@/lib/xero-cooldown-refusal";
-import { asRecord, responseProvesXeroRefusedCreate } from "@/lib/xero-json";
+import { asRecord } from "@/lib/xero-json";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
-import { passSupplementaryInvoiceSendGate, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
+import { sendThroughSupplementaryInvoiceGate, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
 import {
   buildXeroIdempotencyKey,
   completeXeroSyncOperation,
@@ -67,7 +66,7 @@ import { planSupplementaryInvoiceLines, recordCaptureReceiptManifest, recordSupp
 import { recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { planXeroLineTaxSend } from "@/lib/xero-line-tax-send";
 
-async function raiseSupplementaryInvoice(params: {
+export async function createXeroSupplementaryInvoice(params: {
   bookingId: string;
   priceDiffCents: number;
   changeFeeCents: number;
@@ -112,8 +111,8 @@ async function raiseSupplementaryInvoice(params: {
   /**
    * ALP-1125: the RUNNING row an officer's retry claimed for this call, and
    * what it replays (`claimSupplementaryInvoiceRetry`). Not `syncOperation`: it
-   * was never queued, so nothing that reads the queued request may read it. A
-   * throw from here always closes it.
+   * was never queued, so nothing that reads the queued request may read it. The
+   * retry closes it where this throws before the invoice's own steps do.
    */
   retryClaim?: XeroOperationClaim & { retry: SupplementaryRetryRecord };
   /**
@@ -290,25 +289,9 @@ async function raiseSupplementaryInvoice(params: {
   // receipt, dated the day Stripe took the money; every other supplementary
   // invoice is unchanged. Read on the outbox path only, stored on the row
   // before the Xero call so a retry never drifts.
-  let queuedRequestPayload =
-    syncOperation
-      ? asRecord(
-          (
-            await prisma.xeroSyncOperation.findUnique({
-              where: { id: syncOperation.id },
-              select: { requestPayload: true },
-            })
-          )?.requestPayload,
-        )
-      : null;
-  const keptCaptureOn = await readKeptLateCaptureChargeDate(queuedRequestPayload);
-  if (keptCaptureOn && queuedRequestPayload && queuedRequestPayload.keptLateCaptureDay !== keptCaptureOn) {
-    queuedRequestPayload = { ...queuedRequestPayload, keptLateCaptureDay: keptCaptureOn };
-    await prisma.xeroSyncOperation.update({
-      where: { id: syncOperation!.id },
-      data: { requestPayload: sanitizeForJson(queuedRequestPayload) },
-    });
-  }
+  const queuedRequest = await readQueuedRequestWithChargeDay(syncOperation);
+  const { keptCaptureOn } = queuedRequest;
+  let queuedRequestPayload = queuedRequest.payload;
   // #4494 (`INV-ADDPAY-046`): a gap invoice queued before the fix, or by the
   // previous colour, may pay from cash overlapping the credit-release sweep's
   // share. Raised unpaid instead; the payload is stored below before the Xero call.
@@ -439,7 +422,6 @@ async function raiseSupplementaryInvoice(params: {
   let createdInvoiceId: string;
   let billedLines: LineItem[] = [];
   let sentPayment: { paymentId: string; key: string; reference: string; bankCode: string } | null = null; // #4525: once Xero returns its id
-  let waived = false;
   try {
     const sendCreate = (resolvedContactId: string) =>
       callXeroApi(
@@ -477,25 +459,13 @@ async function raiseSupplementaryInvoice(params: {
       // a contact repair included. #4299 S1 (`INV-PAY-148`): a waiver may have
       // retired this organiser extra whole since its row was queued or minted;
       // such a row is closed SKIPPED there and raises nothing.
-      run: async ({ contactId: resolvedContactId }) => {
-        const answer = await passSupplementaryInvoiceSendGate({
-          claim: operationClaim!, bookingId, localModel, billedChangeIds, recordPayment,
-          organiserExtraChangeId: organiserBilling && localModel === "BookingModification" ? localId : null,
-        });
-        if (answer === "waived") {
-          waived = true;
-          return null;
-        }
-        try {
-          return await sendCreate(resolvedContactId);
-        } catch (error) {
-          // Refused by our own cooldown or by Xero itself: it is not there, so the row says what it said before this send.
-          if (isXeroCooldownRefusal(error) || responseProvesXeroRefusedCreate(error)) await storePayload(buildStoredPayload(resolvedContactId));
-          throw error;
-        }
-      },
+      run: ({ contactId: resolvedContactId }) =>
+        sendThroughSupplementaryInvoiceGate(
+          { claim: operationClaim!, bookingId, localModel, billedChangeIds, recordPayment, organiserExtraChangeId: organiserBilling && localModel === "BookingModification" ? localId : null },
+          { create: () => sendCreate(resolvedContactId), storeUnsent: () => storePayload(buildStoredPayload(resolvedContactId)) },
+        ),
     });
-    if (waived || !response) return null;
+    if (!response) return null; // Waived.
 
     const created = response.body.invoices?.[0];
     if (!created?.invoiceID) {
@@ -662,21 +632,27 @@ async function raiseSupplementaryInvoice(params: {
   return createdInvoiceId;
 }
 
-export async function createXeroSupplementaryInvoice(params: Parameters<typeof raiseSupplementaryInvoice>[0]): Promise<string | null> {
-  try {
-    return await raiseSupplementaryInvoice(params);
-  } catch (error) {
-    // ALP-1125: a retry's row is claimed before the Xero lookups, so a throw from any of them ends it here.
-    if (params.retryClaim) await failXeroSyncOperation(params.retryClaim, error);
-    throw error;
-  }
-}
-
 /**
  * Create a Xero credit note when a booking modification decreases the price.
  *
  * Fire-and-forget: caller should catch errors and log them.
  */
+
+/**
+ * The payload a queued row holds, with the charge day of a kept late capture
+ * stored on it, and that day. ALP-1125: stored only while the row is still this
+ * claim's. Stripe is asked in between, and a run held up there past the stale
+ * reset would write over the stamp of the run that replaced it.
+ */
+async function readQueuedRequestWithChargeDay(claim: XeroOperationClaim | undefined): Promise<{ payload: Record<string, unknown> | null; keptCaptureOn: string | null }> {
+  const row = claim ? await prisma.xeroSyncOperation.findUnique({ where: { id: claim.id }, select: { requestPayload: true } }) : null;
+  const queued = asRecord(row?.requestPayload);
+  const keptCaptureOn = await readKeptLateCaptureChargeDate(queued);
+  if (!claim || !queued || !keptCaptureOn || queued.keptLateCaptureDay === keptCaptureOn) return { payload: queued, keptCaptureOn };
+  const payload = { ...queued, keptLateCaptureDay: keptCaptureOn };
+  await prisma.xeroSyncOperation.updateMany({ where: { id: claim.id, ...ownRunningClaim(claim) }, data: { requestPayload: sanitizeForJson(payload) } });
+  return { payload, keptCaptureOn };
+}
 
 /**
  * #3635 round-3 R2: the charge day of a KEPT late capture this queued

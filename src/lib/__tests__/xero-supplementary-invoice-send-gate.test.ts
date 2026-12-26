@@ -135,6 +135,11 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     }
   });
 
+  it("MUTATION: a row whose only send was kept back, then claimed again and lost before its next, was never in Xero", async () => {
+    store.operations.push(row("op_kept_back", { status: "FAILED", completedAt: STARTED, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, requestPayload: { ...body, ...stamp({ sentAt: null, firstSentAt: null }) } }));
+    await expect(pass()).resolves.toBe("send");
+  });
+
   it("MUTATION: a refusal of the last send does not answer for an earlier one that never got an answer", async () => {
     store.operations.push(row("op_slow", { status: "FAILED", startedAt: EARLIER, completedAt: STARTED, lastErrorCode: "400", responsePayload: { response: { statusCode: 400 } }, requestPayload: stamp({ earlierSendUnanswered: true }) }));
     await expect(pass()).rejects.toThrow("may already be in Xero");
