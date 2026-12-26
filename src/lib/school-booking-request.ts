@@ -45,6 +45,7 @@ import {
   type SchoolChildCounts,
 } from "@/lib/admin-bookings-schemas/requests";
 import { isEffectiveModuleEnabled } from "@/lib/admin-modules";
+import { readApprovalHoldOverlaps } from "@/lib/approval-hold-overlaps";
 import { readApprovalPaymentModules } from "@/lib/approval-payment-modules";
 import type { ManualInvoiceReason } from "@/lib/manual-invoice-reason";
 import {
@@ -107,7 +108,6 @@ import { buildInternetBankingPaymentReference } from "@/lib/booking-payment-meth
 import {
   acquireLodgeCapacityLock,
   checkCapacityForGuestRanges,
-  findOverlappingCapacityHoldingBookings,
   type HoldConflictBooking,
 } from "@/lib/capacity";
 import {
@@ -1937,28 +1937,7 @@ export async function approveSchoolBookingRequest(input: {
     // one audit vocabulary. Only fires when the request asked for exclusivity
     // and the conversion actually ran (not on the idempotent replay path).
     if (request.exclusivityRequested) {
-      // Conflict surfacing (ADR-001 decision 1, issue #119): read-only list of
-      // existing capacity-holding bookings overlapping the held nights, so the
-      // officer sees the clash. Runs post-commit (outside the advisory lock),
-      // never refuses/displaces. Best-effort — a failure here must not undo the
-      // already-committed approval.
-      try {
-        exclusiveHoldConflicts = await findOverlappingCapacityHoldingBookings(
-          prisma,
-          {
-            lodgeId: conversion.lodgeId,
-            checkIn: request.checkIn,
-            checkOut: request.checkOut,
-            excludeBookingId: conversion.bookingId,
-          },
-        );
-      } catch (err) {
-        exclusiveHoldConflicts = null;
-        logger.error(
-          { err, bookingId: conversion.bookingId },
-          "Failed to compute exclusive-hold conflicts for approved school request",
-        );
-      }
+      exclusiveHoldConflicts = await readApprovalHoldOverlaps(conversion, request);
 
       logAudit({
         action: "booking.exclusiveHold.set",
@@ -2908,26 +2887,7 @@ export async function approveMemberWholeLodgeRequest(input: {
       },
     });
 
-    // Conflict surfacing (ADR-001 decision 1, issue #119): read-only, ADMIN-ONLY,
-    // computed AFTER the commit and outside the advisory lock. It never refuses
-    // or displaces, and a failure here must not undo a committed approval.
-    try {
-      exclusiveHoldConflicts = await findOverlappingCapacityHoldingBookings(
-        prisma,
-        {
-          lodgeId: conversion.lodgeId,
-          checkIn: request.checkIn,
-          checkOut: request.checkOut,
-          excludeBookingId: conversion.bookingId,
-        },
-      );
-    } catch (err) {
-      exclusiveHoldConflicts = null;
-      logger.error(
-        { err, bookingId: conversion.bookingId },
-        "Failed to compute exclusive-hold conflicts for an approved member whole-lodge request",
-      );
-    }
+    exclusiveHoldConflicts = await readApprovalHoldOverlaps(conversion, request);
 
     logAudit({
       action: "booking.exclusiveHold.set",

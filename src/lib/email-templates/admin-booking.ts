@@ -1,7 +1,8 @@
 /**
  * Admin alerts about bookings and lodge capacity.
  *
- * The family boundary is `src/lib/email/admin-alerts-booking.ts`. The
+ * The family boundary is `src/lib/email/admin-alerts-booking.ts`; the two
+ * manual-invoice senders are in `admin-alerts-manual-invoice.ts`. The
  * manual-invoice figures come from `@/lib/booking-money-lines`, the same resolver the
  * member's own confirmation uses, so the two cannot state different amounts.
  */

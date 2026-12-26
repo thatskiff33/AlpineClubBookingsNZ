@@ -46,11 +46,13 @@ import {
   type EmailTemplateData,
 } from "@/lib/email-message-renderer";
 import {
-  sendAdminSchoolManualInvoiceEmail,
   sendAdminSplitSettlementCancelledAlert,
   sendAdminSplitSettlementUnpaidAlert,
-  sendAdminWholeLodgeManualInvoiceEmail,
 } from "@/lib/email/admin-alerts-booking";
+import {
+  sendAdminSchoolManualInvoiceEmail,
+  sendAdminWholeLodgeManualInvoiceEmail,
+} from "@/lib/email/admin-alerts-manual-invoice";
 import {
   sendAdminDuplicateCaptureRefundAlert,
   sendAdminLateCaptureAutoRefundAlert,
