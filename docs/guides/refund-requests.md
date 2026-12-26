@@ -164,8 +164,8 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    ([how conversions work](xero.md#unallocated-payments)). Approving it reads
    the document from Xero and refuses more than Xero still holds.
    A mark that an overlap was **sorted in Xero** changes no credit: approve it
-   only if finance already refunded or applied that money in Xero
-   ([how](xero.md#marking-an-overlap-as-sorted-in-xero)).
+   only if finance already settled that money in Xero and the member does not
+   hold it twice ([how](xero.md#marking-an-overlap-as-sorted-in-xero)).
 4. Credit converted from an overpayment is deducted last, after the member's
    other credit. Nothing changes in Xero: the money stays on the overpayment,
    and **Xero Unallocated Payments** lists it as out of step with the app until

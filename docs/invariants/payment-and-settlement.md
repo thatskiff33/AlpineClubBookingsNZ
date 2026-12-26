@@ -5510,8 +5510,9 @@ deduction).
   still queued ends the advice but frees no room.
 - **A mark** names an approved grant, a document and an amount, through
   `INV-PAY-173`'s two-person approval. It is refused above what the advice names
-  at a fresh Xero reading, and while a deduction for the member, or for a holder
-  of the document's converted credit, waits for approval.
+  at a fresh Xero reading the queue would judge (`readingIsSettled`), and while
+  a deduction for the member, or for a holder of the document's converted
+  credit, waits for approval.
 - **A mark moves no money**: no credit, journal entry, Xero operation or member
   notice; an audit row at each step. It ends advice for that grant on every
   document, and never frees room to convert: the hold-back has no override.
@@ -5520,8 +5521,9 @@ deduction).
   in Xero is held back by itself.
 - **Limits.** A deduction for another reason (a fee) that takes the grant's
   credit frees the same room. A deduction that lands on another document's
-  converted credit does not end the advice. A request naming a grant on a
-  deduction is refused.
+  converted credit does not end the advice. A grant with neither receipt nor
+  note counts the deductions the ledger places on it now, which can move when
+  older credit changes. A deduction naming a grant is never stored or approved.
 - Pinned by `xero-cash-credit-duplicate-warnings.realdb.test.ts`,
   `xero-cash-credit-mismatches.test.ts`, `xero-cash-credit-backing.test.ts`,
   `member-credit.test.ts` and `admin-member-credit-routes.test.ts`.
