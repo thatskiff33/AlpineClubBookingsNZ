@@ -2,7 +2,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
 import { refundMethodWording } from "@/lib/payment-status-display";
+import { declinedAppealRefundLine } from "@/lib/refund-request-card-refund-copy";
 import { humanizeStatus, paymentStatusClass } from "@/lib/status-colors";
+import type { BookingDetailHistory } from "../_lib/booking-detail-history";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
 
@@ -35,10 +37,13 @@ export function BookingCancellationOutcome({
   booking,
   money,
   payment,
+  history,
 }: {
   booking: BookingDetailRecord;
   money: BoundClubFormat;
   payment: BookingDetailPayment;
+  /** #5740: what was declined of the latest appeal (`loadBookingDetailHistory`). */
+  history: Pick<BookingDetailHistory, "declinedAppealCents">;
 }) {
   const {
     paymentDisplay,
@@ -53,6 +58,7 @@ export function BookingCancellationOutcome({
     showCancellationCreditLines,
     latestRefundAppeal,
   } = payment;
+  const declinedAppealLine = declinedAppealRefundLine(history.declinedAppealCents, money.cents);
   return (
     <>
       {booking.status === "CANCELLED" && (
@@ -179,6 +185,9 @@ export function BookingCancellationOutcome({
                     <span className="ml-2 text-muted-foreground">
                       Approved {money.cents(latestRefundAppeal.approvedAmountCents)}
                     </span>
+                  ) : null}
+                  {declinedAppealLine ? (
+                    <span className="ml-2 text-muted-foreground">{declinedAppealLine}</span>
                   ) : null}
                 </div>
               )}

@@ -24,7 +24,8 @@
  *   payment, read exactly as the request's own row is (#4120).
  * - By bank transfer: this request's own hand-back task
  *   (`refundRequestHandBackOccurrenceKey`, `INV-PAY-118`) while OPEN, and once
- *   DISMISSED - the club kept that money, so it never went back.
+ *   DISMISSED - that money never went back. The part of it the member declined
+ *   (#5740) is named on its own.
  * - Closed as paid another way (`card-refund-paid-another-way.ts`): the row is
  *   SUCCEEDED, so it owes nothing, but a part close's unpaid rest never went
  *   back - read from the close's task, as a dismissed hand-back is (#4120),
@@ -45,6 +46,7 @@ import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/clien
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
+import { DECLINED_HAND_BACK_WHERE, isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import {
   cardRefundPaidAnotherWayClosesWhere,
   closeKeysOf,
@@ -70,6 +72,7 @@ const NOTHING_OWED: ApprovedAppealOutcome = {
   cardRefundUnansweredCents: 0,
   handBackOwedCents: 0,
   handBackDismissedCents: 0,
+  handBackDeclinedCents: 0,
   cardRefundClosedUnpaidCents: 0,
 };
 
@@ -102,6 +105,35 @@ function unqueuedOperation(requestId: string, metadata: unknown): CardRefundOper
 function isAppealRefundRow(operation: { idempotencyKey: string }, requestId: string): boolean {
   const key = operation.idempotencyKey;
   return key === buildRefundRequestRefundRecoveryIdempotencyKey(requestId) || key === buildOrganiserChildAppealRefundKey(requestId);
+}
+
+/**
+ * #5740: what the member declined of each approved appeal, by request id (absent when nothing), for the member's own
+ * booking page and appeal list. Read from the task, so putting it back on the queue restores the page by itself.
+ */
+export async function readDeclinedAppealCents(
+  db: Pick<PrismaClient, "manualRefundTask">,
+  requests: ReadonlyArray<{ id: string; status: string }>,
+): Promise<Map<string, number>> {
+  const requestIdByKey = new Map(requests.filter((request) => request.status === "APPROVED").map((request) => [refundRequestHandBackOccurrenceKey(request.id), request.id]));
+  const declined = new Map<string, number>();
+  if (requestIdByKey.size === 0) return declined;
+  const tasks = await db.manualRefundTask.findMany({
+    where: { occurrenceKey: { in: [...requestIdByKey.keys()] }, ...DECLINED_HAND_BACK_WHERE },
+    select: { occurrenceKey: true, amountCents: true },
+  });
+  for (const task of tasks) {
+    const requestId = requestIdByKey.get(task.occurrenceKey ?? "");
+    if (requestId) declined.set(requestId, task.amountCents ?? 0);
+  }
+  return declined;
+}
+
+/** #5740: a booking's appeals, newest first, each with what was declined beside its approved amount, which stays as it was approved. */
+export async function readMemberRefundAppeals(db: Pick<PrismaClient, "manualRefundTask" | "refundRequest">, bookingId: string) {
+  const requests = await db.refundRequest.findMany({ where: { bookingId }, orderBy: { createdAt: "desc" } });
+  const declined = await readDeclinedAppealCents(db, requests);
+  return requests.map((request) => ({ ...request, declinedAmountCents: declined.get(request.id) ?? 0 }));
 }
 
 type OutcomeStore = Pick<PrismaClient, "payment" | "auditLog" | "manualRefundTask" | "cardRefundDashboardAnswer">;
@@ -149,7 +181,7 @@ export async function readApprovedAppealOutcomes(
         occurrenceKey: { in: approved.map((request) => refundRequestHandBackOccurrenceKey(request.id)) },
         status: { in: ["OPEN", "DISMISSED"] },
       },
-      select: { occurrenceKey: true, status: true, amountCents: true },
+      select: { occurrenceKey: true, status: true, amountCents: true, dismissalOutcome: true },
     }),
   ]);
 
@@ -221,8 +253,13 @@ export async function readApprovedAppealOutcomes(
   for (const request of approved) {
     const key = refundRequestHandBackOccurrenceKey(request.id);
     const tasks = handBacks.filter((task) => task.occurrenceKey === key);
-    const cents = (status: string) => tasks.filter((task) => task.status === status).reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
-    outcomes.set(request.id, { ...(outcomes.get(request.id) ?? NOTHING_OWED), handBackOwedCents: cents("OPEN"), handBackDismissedCents: cents("DISMISSED") });
+    const cents = (counts: (task: (typeof tasks)[number]) => boolean) => tasks.filter(counts).reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
+    outcomes.set(request.id, {
+      ...(outcomes.get(request.id) ?? NOTHING_OWED),
+      handBackOwedCents: cents((task) => task.status === "OPEN"),
+      handBackDismissedCents: cents((task) => task.status === "DISMISSED"),
+      handBackDeclinedCents: cents(isDeclinedHandBackTask),
+    });
   }
   return outcomes;
 }

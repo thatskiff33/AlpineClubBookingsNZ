@@ -57,6 +57,7 @@ async function summaryFor(
       raisedAmountCents: 4_500,
       kind: kind as never,
       partPaymentReviewPaymentId: null,
+      occurrenceKey: null,
       booking: { memberId: "member-1" },
     },
     resolution,

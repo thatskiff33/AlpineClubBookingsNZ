@@ -3057,8 +3057,8 @@ _Legacy: settles tasks raised before #4317._
     (ALP-1004; edit sizing nets the hold-back, `INV-PAY-150`). Edits and
     cancels exclude the cancellation's task, whose reopen, and a cancelled
     edit's (ALP-1062), it caps (less `#4872`'s hold-back).
-  - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (#5740;
-    Q3 covers an edit's).
+  - **Dismissal asks why** (`INV-PAY-175`); declining withdraws the
+    concession (#5740), which member screens show.
   - **A cash-settled payment is refused**: a dismissed cancellation
     hand-back reads refundable, so an appeal could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**
@@ -5287,8 +5287,8 @@ backed credit), **`INV-PAY-168`** (what finance sees).
     close-out to booking revenue at the booking's tax (Q4), refused if the open
     debt differs. With R01 but no R05 it debits the receivable, unapplied;
     without R01 nothing posts. A second keep repeats the first's tax split. Not
-    offered on an edit's (Q3) nor, by lane decision (#5740), an appeal's. The
-    member reads that they declined (Q1).
+    offered on an edit's (Q3). An appeal's reverses goodwill and debt (#5740).
+    The member reads that they declined (Q1).
   - **Raised in error** (never "never owed", Q2): `RAISED_IN_ERROR`, the R05
     withdrawn exactly; the member reads it checked and closed.
   - **Never arrived** (late transfers only): `INV-PAY-186`.

@@ -522,11 +522,25 @@ describe("the rows an officer could put back (#3498, owner decision D2)", () => 
         dismissedAt: "2026-06-25T02:00:00.000Z",
         neverArrived: false,
         bookingDeleted: false,
+        refundRequestHandBack: false,
         memberName: "Ada Lovelace",
         checkIn: CHECK_IN.toISOString(),
         checkOut: CHECK_OUT.toISOString(),
       },
     ]);
+  });
+
+  // #5740: an approved appeal's declined refund is worded as cancelled, so the row says whose it was, never its key.
+  it("says a dismissal was an approved appeal's bank part, read from its key", async () => {
+    mocks.manualRefundTaskFindMany
+      .mockReset()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ ...DISMISSED_ROW, occurrenceKey: "refund-request-hand-back:rr-1", dismissalOutcome: "CLUB_KEEPS" }]);
+    const body = (await (await GET()).json()) as { dismissed: Array<Record<string, unknown>> };
+    expect(body.dismissed).toEqual([expect.objectContaining({ refundRequestHandBack: true, dismissalOutcome: "CLUB_KEEPS" })]);
+    expect(body.dismissed[0]).not.toHaveProperty("occurrenceKey");
+    expect(calls()[2].select).toMatchObject({ kind: true, occurrenceKey: true });
   });
 
   it("degrades on its own rather than taking the money queue down with it", async () => {

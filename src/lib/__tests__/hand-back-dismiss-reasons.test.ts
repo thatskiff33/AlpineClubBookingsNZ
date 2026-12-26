@@ -23,9 +23,11 @@ describe("handBackDismissReasons (#5355)", () => {
     ["a cash cancellation's hand-back", {}, false, ALL],
     ["a legacy row with no kind", { kind: null }, false, ALL],
     ["a card shortfall's bank part", { occurrenceKey: "cancel-card-shortfall:b" }, false, ALL],
-    // Q3: no "club keeps it" on an edit's refund or an appeal's bank part.
+    // Q3: no "club keeps it" on an edit's refund.
     ["an edit hand-back on a live booking", { occurrenceKey: "edit-refund-hand-back:mod-1" }, false, ["paid-another-way", "raised-in-error", "not-now"]],
-    ["an appeal's bank part", { occurrenceKey: "refund-request-hand-back:req-1" }, true, ["paid-another-way", "raised-in-error", "not-now"]],
+    // #5740 (owner decision, 26 Dec 2026): the member may decline an appeal's bank part, which cancels it.
+    ["an appeal's bank part", { occurrenceKey: "refund-request-hand-back:req-1" }, true, ALL],
+    ["an appeal's bank part with no amount", { occurrenceKey: "refund-request-hand-back:req-1", amountCents: null, raisedAmountCents: null }, true, ["paid-another-way", "raised-in-error", "not-now"]],
     // INV-PAY-117: the cancellation counted it as going back, so it is paid or left open.
     ["an edit hand-back on a cancelled booking", { occurrenceKey: "edit-refund-hand-back:mod-1" }, true, ["paid-another-way", "not-now"]],
     ["a hand-back with no amount to keep", { amountCents: null, raisedAmountCents: null }, false, ["paid-another-way", "raised-in-error", "not-now"]],

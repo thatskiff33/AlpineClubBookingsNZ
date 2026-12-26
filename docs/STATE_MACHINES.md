@@ -2830,7 +2830,8 @@ OPEN -> COMPLETED   (finance:edit; writes the local refund allocation and a
 OPEN -> DISMISSED   (finance:edit; requires a note; moves no money. #5355:
                      a real bank or cash hand-back the journal holds as a
                      debt is dismissed only with a reason, "the member
-                     declined, so the club keeps it" (CLUB_KEEPS) or
+                     declined, so the club keeps it" (CLUB_KEEPS; on an
+                     approved appeal's, "the member declined it", #5740) or
                      "raised in error" (RAISED_IN_ERROR), written as
                      `dismissalOutcome` in the claim; a card shortfall's
                      part to check dismisses as before; see below)
@@ -3030,7 +3031,8 @@ queues that request's own Xero refund credit note for the amount paid back
 (owner decision D-3813-8; the approval queues none for this part), and its
 `REFUNDED` event is marked the same way. The cancel came first and never
 counted it, so the booking's status never stopped it being DISMISSED; since
-#5355 its Dismiss asks why, without "the club keeps it" (below). See
+#5355 its Dismiss asks why, and since #5740 the member may decline it, which
+cancels the refund rather than keeping it (below). See
 [`INV-PAY-118`](invariants/payment-and-settlement.md#inv-pay-118).
 
 **#3949 (owner decisions, 15 and 21 Oct 2026): on a joiner the organiser paid
@@ -3117,16 +3119,19 @@ payment's hand-back (`handBackDismissReasons`: a cash cancellation's, a card
 shortfall's bank part, an edit's, an approved appeal's, an organisation's late
 cash), is dismissed only with one of four reasons and a note. "Already paid
 another way" is OPEN -> COMPLETED exactly as Mark paid back. "The member
-declined, so the club keeps it" (only on a cancellation's own hand-back with an
-amount: never an edit's, owner decision Q3, nor an approved appeal's, a lane
-decision whose owner question is #5740) and "raised in error" (not on an
+declined, so the club keeps it" (only where there is an amount, and never on an
+edit's, owner decision Q3) and "raised in error" (not on an
 edit's once its booking is cancelled) are OPEN -> DISMISSED: `lock(1)`, the
 booking row and the Payment row, then the status-guarded claim writing
 `dismissalOutcome` and clearing any set-aside, then the journal posts (a
 close-out, unapplied when the journal holds no debt but the booking's R01; or
-the debt withdrawn exactly); a lost claim posts nothing. "Not now" is OPEN ->
+the debt withdrawn exactly); a lost claim posts nothing. An approved appeal's
+that the member declined writes the same `CLUB_KEEPS` but keeps nothing: its
+debt is withdrawn whole, its goodwill with it, and nothing is closed out (#5740,
+owner decision, 26 Dec 2026). "Not now" is OPEN ->
 OPEN, writing only the set-aside columns. A missing reason is refused (400),
-task OPEN; a keep whose open debt differs from the task is refused (409).
+task OPEN; a keep whose open debt differs from the task, or a declined appeal's
+debt already paid in part, is refused (409).
 Every closure claim (Mark paid, Dismiss, the imported booking's credit) clears
 the set-aside columns, and a completion clears `dismissalOutcome`.
 DISMISSED -> OPEN clears both, and undoes what the dismissal posted: a

@@ -406,7 +406,7 @@ async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: Bo
     data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: new Date(), completedByMemberId: null, dismissalOutcome: outcome, ...CLEARED_SET_ASIDE },
   });
   if (claimed.count === 0) return null;
-  await recordHandBackDismissal(tx, journal, { task, dismissal: { withdraws: true, outcome, disputeLost: false }, neverArrived: true, actingMemberId });
+  await recordHandBackDismissal(tx, journal, { task, dismissal: { withdraws: true, declinedAppeal: false, outcome, disputeLost: false }, neverArrived: true, actingMemberId });
   await recordManualRefundTaskClosureAudit({
     task, resolution: "dismissed", actingMemberId, settlement: null, settlementRoute: null, settlementDirection: "REFUND_TO_MEMBER", dismissReason: "never-arrived", store: tx,
     note: "Closed again by the app: an older server put this refund back on the queue during an upgrade, but a newer refund task may be for the same money.",

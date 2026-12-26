@@ -10246,6 +10246,9 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   nothing. A completion reads the receipts of the payment's other unpaid tasks,
   open or dismissed, under `lock(1)`, which every close, reopen and raise of one
   holds, and places its refund on them last, the open ones' at the very end.
+  An approved appeal's bank part the member declined (#5740) takes the
+  same order and the same claim, writing `CLUB_KEEPS`, and posts the withdrawal,
+  never the close-out; no lock, key or order is new.
 - **"Not now"** (`setAsideManualRefundTask`) moves no money and changes no state
   another writer reads: one `updateMany where { id, status: OPEN }` writing
   the set-aside columns, no advisory lock, on `LOCK1_HOLDER_TRANSACTION_BUDGET`
@@ -10256,7 +10259,8 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
 - **The reopen** (`reopenInTransaction#1`) keeps its #5197/#5480 order and also
   takes the Payment row for a `CLUB_KEEPS` task, after `lock(1)` and the booking
   row and before the claim, then reverses the close-out
-  (`reverseHandBackCloseOut`) before the debt restore. A late bank transfer's
+  (`reverseHandBackCloseOut`) before the debt restore. A declined
+  appeal's has no close-out, so only its restore posts (#5740). A late bank transfer's
   hand-back takes that row already; closed as "The money never arrived"
   (ALP-1136), its receipt is restored under it before the free cash is read, so
   the claim's amount is capped by the cash the payment then holds. A task raised

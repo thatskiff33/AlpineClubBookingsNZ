@@ -23,6 +23,7 @@ import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { getCancellationSettlementBreakdown } from "@/lib/payment-status-display";
 import { readCancelledCardRefund, readCardShortfallTaskStatuses } from "@/lib/cancel-card-refund-shortfall-status";
+import { readDeclinedAppealCents } from "@/lib/refund-appeal-outcome";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 
@@ -114,7 +115,8 @@ export async function loadBookingDetailHistory({
     credit (`ownerCreditHidden`) and the timeline is built for the
     `linked_guest` audience below. The amount owed is the same for everyone.
   */
-  const { facts, cardShortfallStatuses, cancelledCardRefund } = await withReadOnlySnapshot(prisma, async (tx) => {
+  const latestAppeal = booking.refundRequests[0];
+  const { facts, cardShortfallStatuses, cancelledCardRefund, declinedAppealCents } = await withReadOnlySnapshot(prisma, async (tx) => {
     const read = await readBookingNarrativeMoneyFacts(tx, booking.id);
     // Gone since the page read it (a draft deleted): not found, as a fresh load would say.
     if (!read) notFound();
@@ -126,6 +128,8 @@ export async function loadBookingDetailHistory({
       // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
       // #4145: closed "Paid another way", what the officer paid back.
       cancelledCardRefund: cancelled ? await readCancelledCardRefund(booking.id, tx) : {},
+      // #5740 (`INV-PAY-118`): what the member declined of the latest appeal, for the Cancellation Outcome's line.
+      declinedAppealCents: cancelled && latestAppeal ? ((await readDeclinedAppealCents(tx, [latestAppeal])).get(latestAppeal.id) ?? 0) : 0,
     };
   });
   const bookingEvents = facts.events;
@@ -251,6 +255,7 @@ export async function loadBookingDetailHistory({
     narrativeStatus: facts.booking.status,
     bookingNarrative,
     bookingHistory,
+    declinedAppealCents,
     // This is the booking's current derived state, not a durable past event.
     // Keep it officer-only at the data boundary, matching the other private
     // integrity evidence loaded above. #3278: through the shared gate, so the
