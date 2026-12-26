@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import type { AppAccessRole } from "@/lib/access-roles";
+import { makeSession } from "@/lib/__tests__/helpers/sessions";
+import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
 
 // Low 1: the read-side availability/pricing surfaces must enforce the same
 // BOOKING_RESTRICTION eligibility as the booking create path, so a restricted
@@ -128,6 +131,39 @@ describe("GET /api/availability/check BOOKING_RESTRICTION gate (Low 1)", () => {
     );
     expect(res.status).toBe(200);
     expect(mockCheckCapacity).toHaveBeenCalled();
+  });
+});
+
+// ALP-1184: the booking desk stays on the dates when this check is refused, so
+// an officer's own restriction must not refuse it for the member they book for.
+describe("GET /api/availability/check for an officer restricted away from the lodge", () => {
+  async function checkAs(role: AppAccessRole, headers: Record<string, string> = {}) {
+    mockAuth.mockResolvedValue(makeSession({ id: "officer-1", accessRoles: ["USER", role] }));
+    restrictTo(["other-lodge"]);
+    const { GET } = await import("@/app/api/availability/check/route");
+    return GET(
+      new NextRequest(
+        "http://localhost/api/availability/check?checkIn=2026-07-10&checkOut=2026-07-12",
+        { headers },
+      ),
+    );
+  }
+
+  it.each<AppAccessRole>(["ADMIN", "ADMIN_BOOKINGS", "ADMIN_READONLY"])("answers %s", async (role) => {
+    const res = await checkAs(role);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ minAvailable: 5, lodgeCapacity: 20 });
+  });
+
+  it("refuses an admin with no access to bookings", async () => {
+    expect((await checkAs("ADMIN_CONTENT")).status).toBe(403);
+    expect(mockCheckCapacity).not.toHaveBeenCalled();
+  });
+
+  it("refuses the same officer through an AI app, which acts as the member only", async () => {
+    const res = await checkAs("ADMIN", { [MCP_PRINCIPAL_HEADER]: "test-principal" });
+    expect(res.status).toBe(403);
+    expect(mockCheckCapacity).not.toHaveBeenCalled();
   });
 });
 

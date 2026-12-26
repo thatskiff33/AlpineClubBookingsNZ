@@ -497,7 +497,13 @@ Organiser-pays group children add one cron-driven back path: the
 `PAYMENT_PENDING` when the settlement expires, and cancels those reverted
 children (`PAYMENT_PENDING -> CANCELLED`, #1094) if the settlement is still
 FAILED after a second full window. A settlement retry always wins, and a joiner
-whose own booking has not sat a full window is left for a later run (ALP-1144). A
+whose own booking has not sat a full window is left for a later run (ALP-1144).
+Saving a joiner's booking without moving them on, such as a new arrival time or a
+dearer edit, restarts neither wait (ALP-1164). Three things do without changing
+their status: an officer approving them, or placing a capacity hold for them, while
+they wait for payment, and an edit that first charges for a free place, held or
+waited for (behind an expired settlement, a held bed then has the two hours of a
+new claim). Releasing the hold does not. A
 press given back the outstanding card payment puts the first of those off by at
 most two hours. A `REFUNDED`
 settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children

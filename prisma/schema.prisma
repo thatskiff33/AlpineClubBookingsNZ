@@ -2170,6 +2170,18 @@ model Booking {
   // booking themselves; the organiser-settlement flow collects the group total
   // and marks these PAID. Defaults false for every normal (each-pays) booking.
   organiserSettled          Boolean            @default(false)
+  // ALP-1164: when an organiserSettled joiner came to stand where they do in the
+  // group: joined, bed claimed or given back; approved while waiting for payment, or
+  // released from review by the approval; given an officer's capacity hold while
+  // waiting for payment; or, on a free place held or waited for, first given
+  // something to pay. The trigger
+  // "Booking_stamp_group_place_since" (20270115050000_group_place_since) is its one
+  // writer, and ignores a value the application supplies. Kept, and meaning
+  // something, ONLY while organiserSettled is true: a joiner switched to paying for
+  // themselves keeps their last value. NULL on a joiner not saved since the column
+  // was added. `src/lib/group-settlement-clean-up.ts` is the one reader, and falls
+  // back to `updatedAt`.
+  groupPlaceSince           DateTime?
   draftExpiresAt            DateTime?
   notes                     String?            @db.VarChar(500)
   expectedArrivalTime       String?            @db.VarChar(5)

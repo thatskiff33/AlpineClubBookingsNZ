@@ -105,9 +105,11 @@ import { clubTodayForStartedStay } from "@/lib/club-today-for-started-stay";
 import {
   claimedMomentsAgo,
   claimsWithNoSettlementWhere,
+  GROUP_PLACE_SELECT,
   groupSettlementReapDeadline,
   groupSettlementReleaseDeadline,
   joinerHasHadTheirTime,
+  latestClaim,
   liveGroupWhere,
   OWING_CHILD_WHERE,
   REAPABLE_SETTLEMENT_STATUSES,
@@ -417,7 +419,7 @@ const ORGANISER_ON_RELEASE_SELECT = {
  * ALP-1126: release the beds of a settle that stopped after claiming them and
  * before it recorded a settlement (the app was restarted while it waited for
  * Stripe, say). The phase above works from the settlement, and there is none.
- * The clock is the latest claim's: the joiner was last written when claimed.
+ * The clock is the latest claim's (`latestClaim`).
  */
 async function releaseClaimsWithNoSettlement(
   now: Date,
@@ -479,14 +481,10 @@ async function keepAfterCheckIn(
   await alertGroupKeptAfterCheckInOnce(groupBookingId, format);
 }
 
-/** When a joiner the organiser owes for was last written to: at their bed's claim, or after it. */
+/** When a bed the organiser owes for was last claimed. A later save of the joiner's booking does not count (ALP-1164). */
 async function latestClaimAt(tx: Prisma.TransactionClient, organiserBookingId: string) {
-  const latest = await tx.booking.findFirst({
-    where: { parentBookingId: organiserBookingId, ...OWING_CHILD_WHERE },
-    orderBy: { updatedAt: "desc" },
-    select: { updatedAt: true },
-  });
-  return latest?.updatedAt ?? null;
+  const where = { parentBookingId: organiserBookingId, ...OWING_CHILD_WHERE };
+  return latestClaim(await tx.booking.findMany({ where, select: GROUP_PLACE_SELECT }));
 }
 
 /** One group of the phase above, everything re-read under `lock(1)`. */
@@ -894,7 +892,7 @@ async function cancelReapedChildren(
         deletedAt: null,
         status: BookingStatus.PAYMENT_PENDING,
       },
-      select: { ...RELEASED_CHILD_SELECT, createdAt: true, updatedAt: true },
+      select: { ...RELEASED_CHILD_SELECT, createdAt: true, ...GROUP_PLACE_SELECT },
     });
     const children = pending.filter((child) => joinerHasHadTheirTime(child, current, { checkIn, now }));
     if (refunded && children.length > 0 && bookingCheckInDayHasPassed(checkIn, clubToday)) {
