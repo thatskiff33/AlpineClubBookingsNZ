@@ -133,7 +133,7 @@ async function readPendingReversalRows(
 }
 
 /** Every reversal invoice's link on a payment, or on every payment: live, voided or deleted (`INV-SSOT-001`). */
-const reversalInvoiceLinksWhere = (localId?: Prisma.XeroObjectLinkWhereInput["localId"]) =>
+export const reversalInvoiceLinksWhere = (localId?: Prisma.XeroObjectLinkWhereInput["localId"]) =>
   ({ localModel: "Payment", ...(localId === undefined ? {} : { localId }), xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE }) satisfies Prisma.XeroObjectLinkWhereInput;
 
 /** The closes a reversal invoice is on record for, live, voided or deleted. */

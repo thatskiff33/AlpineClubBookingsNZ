@@ -3649,7 +3649,10 @@ document automatically** — that judgement stays with the operator.
    (and usually a Stripe-bank refund payment) no Stripe transaction backs.
 2. **Fix the Xero side manually.** In Xero, void the surplus duplicate credit
    notes (and remove their refund payments) so exactly the notes matching the
-   real refund deltas survive. **No code path ever does this for you.**
+   real refund deltas survive. **No code path ever does this for you.** Void
+   none on a payment with a failed card refund whose reversal invoice was voided
+   and made again until **Record its replacement** has been pressed for it
+   (ALP-1160): until then the coverage reads too high.
 3. **Re-run `--record-statuses` and review again**: the voided notes are now
    recorded VOIDED (their still-active mirrors land inactive on recording,
    exactly as the inbound webhook would record them) and the previously

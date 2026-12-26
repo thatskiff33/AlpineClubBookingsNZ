@@ -459,6 +459,36 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       expect(lateTrace).not.toHaveBeenCalled();
       expect(await standsAt()).toEqual({ xero: 80, app: 80 });
     });
+
+    it("MUTATION: a stalled run that read the first invoice as voided leaves a finished row its status and its invoice", async () => {
+      const { rowId } = await madeByTheApp();
+      await voided(FIRST);
+      const finished = await rowOf(rowId);
+      // An earlier attempt of the same row, reset before the one that finished it.
+      expect((await run({ id: rowId, startedAt: new Date(FROZEN_AT.getTime() - 60_000) }, THIRD)).invoiceId).toBe("stood-down");
+      expect(await rowOf(rowId)).toEqual(finished);
+      expect(await promptOf(rowId)).toMatchObject({ replaceReversalInvoiceAmountCents: 3_000 });
+      // Nothing reverses the $30 note until its replacement is recorded.
+      expect(await standsAt()).toEqual({ xero: 110, app: 110 });
+    });
+
+    it("MUTATION: an officer who resolves the row with no number, its invoice live, is told when the run's receipt then fails", async () => {
+      const { rowId, claim } = await madeByTheApp();
+      await f.prisma.xeroObjectLink.deleteMany({ where: { localId: f.paymentId, role: "CARD_REFUND_REVERSAL_PAYMENT" } });
+      await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { status: "FAILED" } });
+      let resolved: unknown;
+      receipts.mockReset().mockImplementation(async () => {
+        expect(await answer(rowId, {})).toMatchObject({ status: 200 });
+        resolved = await rowOf(rowId);
+        throw new Error("Xero timed out");
+      });
+      const lateTrace = vi.spyOn(await import("@/lib/xero-late-partial-trace"), "afterLostClaimPartial").mockResolvedValue();
+
+      expect((await run(claim, THIRD)).invoiceId).toBe("stood-down");
+      expect(await rowOf(rowId)).toEqual(resolved);
+      expect(lateTrace).toHaveBeenCalledWith(claim, expect.objectContaining({ status: "PARTIAL", xeroObjectId: FIRST }), false, false);
+      expect(await standsAt()).toEqual({ xero: 80, app: 80 });
+    });
   });
 
   describe("a part-finished reversal: made, and its Stripe receipt refused", () => {

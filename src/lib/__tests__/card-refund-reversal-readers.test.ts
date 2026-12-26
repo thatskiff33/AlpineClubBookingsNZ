@@ -59,7 +59,9 @@ const READERS: Array<{ file: string; token: string; count: number }> = [
 const STANDING_READERS = [
   { file: "src/lib/xero-resolve-reversal-invoice.ts", token: "readReversalStandingByClose(", count: 3 },
   { file: "src/lib/xero-resolve-reversal-invoice.ts", token: "link.active", count: 0 },
-  { file: "src/lib/xero-reversal-invoice-record.ts", token: "isInvoiceLinkCancelledInXero(link.metadata)", count: 1 },
+  { file: "src/lib/xero-reversal-invoice-record.ts", token: "liveReversalLink(", count: 1 },
+  { file: "src/lib/xero-reversal-invoice-record.ts", token: "isInvoiceLinkCancelledInXero(", count: 0 },
+  { file: "src/lib/xero-card-refund-reversal-outbox.ts", token: "isInvoiceLinkCancelledInXero(link.metadata)", count: 1 },
   { file: "src/lib/xero-reversal-invoice-record.ts", token: "link.active", count: 0 },
 ];
 

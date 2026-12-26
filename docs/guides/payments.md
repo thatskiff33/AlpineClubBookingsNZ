@@ -1101,10 +1101,9 @@ did.
 1. In Xero, void the first invoice (remove any payment on it first) and make the
    new one. Record the new one as paid into the club's Stripe account yourself:
    the app does not do that for an invoice whose number you gave.
-2. Under **Xero → Operations**, find the job. Look under **Succeeded** if the
-   app made the first invoice, under **Partial** if the app made it but could not
-   record its payment, and under **Failed**, with **All failures**, if you gave
-   the first number.
+2. Under **Xero → Operations**, find the job with **All statuses** and **All
+   failures** chosen. It can show as succeeded, partial or failed, depending on
+   who made the first invoice and how far the app got.
 3. Press **Record its replacement** and type the new invoice's number. The app
    makes the same checks as for the first.
 

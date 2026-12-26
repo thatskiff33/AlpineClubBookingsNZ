@@ -707,7 +707,7 @@ attempt's claim. Two callers can share one row (#1354).
   `failXeroSyncOperation` guard every outcome with `outcomeWriteGuard`
   (`xero-operation-outcome-guard.ts`). Only SUCCEEDED lands on SUCCEEDED,
   only SUCCEEDED or PARTIAL on PARTIAL.
-- **Every outcome carries its claim (#4373):** the row's id and its RUNNING
+- **Every outcome carries its claim (#4373):** the row's id and RUNNING
   claim's `startedAt`, from its start, outbox, REQUEUE or retry claim, or
   late-note re-take (`INV-INT-034`). None lands on another claim's RUNNING
   row.
@@ -721,12 +721,12 @@ attempt's claim. Two callers can share one row (#1354).
   repairs mark their RUNNING claim; only SUCCEEDED, or that claim's own
   outcome (`retryClaim`), lands there.
 - **A success lands on any row no claim holds,** even one resolved in Xero
-  (#4374): the mark stays; a recorded object alerts officers once per
-  operation after commit, re-sent by the sweep until out (`INV-INT-042`).
+  (#4374): the mark stays; a recorded object alerts once per
+  operation after commit, re-sent until out (`INV-INT-042`).
   Late notes under `INV-INT-028` and `INV-INT-034` keep out: audited and
-  alerted.
+  alerted. A reversal's skip and PARTIAL do too (`keepResolvedByHand`).
 - **A refused write leaves the row:** null; the outbox counts refused
-  failures skipped. A missing row throws, or logs for a guarded caller. A
+  failures skipped. A missing row throws, or logs if guarded. A
   success refused for a later claim records its links, warned.
 - **Claims, resets and marks write directly,** guarded; the outbox and
   REQUEUE hand-backs to PENDING touch only their own claim.

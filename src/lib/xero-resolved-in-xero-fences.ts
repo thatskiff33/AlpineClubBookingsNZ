@@ -9,6 +9,7 @@ import {
   liveCardRefundReversalCents,
   NOT_CARD_REFUND_REVERSAL_INVOICE,
   raisedCardRefundReversalCents,
+  reversalInvoiceLinksWhere,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { asRecord, readString } from "@/lib/xero-json";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -333,10 +334,7 @@ function activeCardRefundReversalLinksWhere(
   { retired = false }: { retired?: boolean } = {},
 ): Prisma.XeroObjectLinkWhereInput {
   return {
-    localModel: "Payment",
-    localId,
-    xeroObjectType: "INVOICE",
-    role: CARD_REFUND_REVERSAL_INVOICE_ROLE,
+    ...reversalInvoiceLinksWhere(localId),
     ...(retired ? {} : { active: true }),
   };
 }

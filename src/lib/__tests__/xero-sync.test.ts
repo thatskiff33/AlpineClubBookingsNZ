@@ -2500,31 +2500,47 @@ describe("outcome writes never replace a recorded success (#4356, INV-INT-029)",
       expect(trace).toHaveBeenCalledWith({ id: "op_shared", startedAt: claimedAt }, expect.objectContaining(lateObject), false, false);
     });
 
-    it("MUTATION: `keepResolvedByHand` leaves a row an officer resolved as it is, a success and a part-success alike, and traces nothing; without it both land (ALP-1160)", async () => {
+    it.each(["PARTIAL", "SUCCEEDED"])("MUTATION: `keepResolvedByHand` leaves a row an officer resolved as it is; without it a late %s lands (ALP-1160)", async (status) => {
+      const resolved = () => {
+        const one = oneRow("FAILED", "inv_officer");
+        one.row.manuallyResolvedAt = new Date("2026-07-01T00:00:00.000Z");
+        onModuleClient(one.store);
+        return one;
+      };
+      const kept = resolved();
+      await expect(
+        completeXeroSyncOperation(xeroClaim("op_shared"), { status, ...lateObject }, { keepResolvedByHand: true }),
+      ).resolves.toBeNull();
+      expect(kept.row).toMatchObject({ status: "FAILED", xeroObjectId: "inv_officer" });
+
+      const written = resolved();
+      await completeXeroSyncOperation(xeroClaim("op_shared"), { status, ...lateObject });
+      expect(written.row).toMatchObject({ status, xeroObjectId: "inv_late" });
+
+      const nobodyResolved = oneRow("RUNNING");
+      onModuleClient(nobodyResolved.store);
+      await completeXeroSyncOperation(xeroClaim("op_shared"), { status, ...lateObject }, { keepResolvedByHand: true });
+      expect(nobodyResolved.row).toMatchObject({ status, xeroObjectId: "inv_late" });
+    });
+
+    it("MUTATION: a success with `keepResolvedByHand` lands on no finished row, whose invoice stays; without it one does (ALP-1160)", async () => {
+      const finished = oneRow("SUCCEEDED", "inv_first");
+      onModuleClient(finished.store);
+      await expect(completeXeroSyncOperation(xeroClaim("op_shared", EARLIER), { responsePayload: { skipped: true } }, { keepResolvedByHand: true })).resolves.toBeNull();
+      expect(finished.row).toMatchObject({ status: "SUCCEEDED", xeroObjectId: "inv_first" });
+      await completeXeroSyncOperation(xeroClaim("op_shared", EARLIER), { responsePayload: { skipped: true } });
+      expect(finished.row).toMatchObject({ status: "SUCCEEDED", xeroObjectId: null });
+    });
+
+    it("MUTATION: a PARTIAL kept off a resolved row is traced, unless an officer gave another object in its place (ALP-1160)", async () => {
       const trace = await traced();
-      for (const status of ["PARTIAL", "SUCCEEDED"]) {
-        const resolved = () => {
-          const one = oneRow("FAILED", "inv_officer");
-          one.row.manuallyResolvedAt = new Date("2026-07-01T00:00:00.000Z");
-          onModuleClient(one.store);
-          return one;
-        };
-        const kept = resolved();
-        await expect(
-          completeXeroSyncOperation(xeroClaim("op_shared"), { status, ...lateObject }, { keepResolvedByHand: true }),
-        ).resolves.toBeNull();
-        expect(kept.row).toMatchObject({ status: "FAILED", xeroObjectId: "inv_officer" });
-
-        const written = resolved();
-        await completeXeroSyncOperation(xeroClaim("op_shared"), { status, ...lateObject });
-        expect(written.row).toMatchObject({ status, xeroObjectId: "inv_late" });
-
-        const nobodyResolved = oneRow("RUNNING");
-        onModuleClient(nobodyResolved.store);
-        await completeXeroSyncOperation(xeroClaim("op_shared"), { status, ...lateObject }, { keepResolvedByHand: true });
-        expect(nobodyResolved.row).toMatchObject({ status, xeroObjectId: "inv_late" });
+      for (const replaced of [true, false]) {
+        const { row, store } = oneRow("FAILED");
+        row.manuallyResolvedAt = new Date("2026-07-01T00:00:00.000Z");
+        onModuleClient(store);
+        await completeXeroSyncOperation(xeroClaim("op_shared"), { status: "PARTIAL", ...lateObject }, { keepResolvedByHand: true, replacedByHand: async () => replaced });
+        expect(trace).toHaveBeenCalledTimes(replaced ? 0 : 1);
       }
-      expect(trace).not.toHaveBeenCalled();
     });
 
     it("warns inside the refused write, naming the object and both claims", async () => {

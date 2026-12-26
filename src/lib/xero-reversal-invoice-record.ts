@@ -93,9 +93,11 @@ type NotRecordedOutcome = "same-invoice" | "another-invoice" | "voided-invoice" 
  * never fails the officer's row, and the outbox never counts the run a success.
  */
 export class ReversalInvoiceNotRecordedError extends Error {
+  readonly invoiceId: string;
   constructor(readonly outcome: NotRecordedOutcome, invoice: CreatedReversalInvoice) {
     super(`Xero answered with reversal invoice ${nameReversalInvoice(invoice.invoiceId)}, which Xero operation ${invoice.claim.id} ${outcome === "same-invoice" ? "already has on record. Nothing more to do." : "did not record. Do not retry: check it in Xero."}`);
     this.name = "ReversalInvoiceNotRecordedError";
+    this.invoiceId = invoice.invoiceId;
   }
 
   /** The close has a different reversal on record: a Retry finishes that one and makes no other. */

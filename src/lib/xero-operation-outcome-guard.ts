@@ -94,7 +94,8 @@ function ownClaimOutcomeRow(claim: XeroOperationClaim, statuses: readonly string
 
 /**
  * ALP-1102, ALP-1160 (`INV-INT-054`): the outcome never lands on a row an officer resolved by hand, whose
- * response holds what they said, and whose object may be the one they gave.
+ * response holds what they said, and whose object may be the one they gave. A success passing it, a run's skip,
+ * lands on no finished row either: what that row records stays.
  */
 export type KeepResolvedByHand = { keepResolvedByHand?: true };
 
@@ -114,7 +115,7 @@ export type KeepResolvedByHand = { keepResolvedByHand?: true };
  * stalled run's late failure never undoes the Retry an officer queued after a
  * stale reset, nor a withdrawal (CANCELLED). #4686: so too a CANCELLED
  * completion, and a PARTIAL one (its own claim's PARTIAL row besides). A
- * SUCCEEDED write lands on anything else; any other status keeps the recorded
+ * SUCCEEDED write lands on anything else, unless `keepResolvedByHand` narrows it; any other status keeps the recorded
  * successes and `alsoKeep` out. `retryClaim` writes onto this RUNNING claim
  * only, which no recorded outcome is.
  */
@@ -129,12 +130,11 @@ export function outcomeWriteGuard(
     if (!claim.startedAt) throw new Error("A retry's claim outcome needs the claim's startedAt.");
     return ownRunningClaim(claim);
   }
-  const unresolved = options.keepResolvedByHand ? [{ manuallyResolvedAt: null }] : [];
-  if (status === "SUCCEEDED") return { ...notAnotherClaim(claim), ...unresolved[0] };
+  if (status === "SUCCEEDED") return { ...notAnotherClaim(claim), ...(options.keepResolvedByHand && { status: { not: "SUCCEEDED" }, manuallyResolvedAt: null }) };
   // #4673, #4686: a failure, cancel or part-success keeps every recorded success it may not
   // replace and CANCELLED by construction (`alsoKeep` adds nothing).
   const ownStatuses = XERO_OWN_CLAIM_OUTCOME_STATUSES.get(status as XeroRerunnableOperationStatus | "CANCELLED");
-  if (ownStatuses) return { AND: [ownClaimOutcomeRow(claim, ownStatuses), NOT_A_XERO_REPAIR_CLAIM, ...unresolved] };
+  if (ownStatuses) return { AND: [ownClaimOutcomeRow(claim, ownStatuses), NOT_A_XERO_REPAIR_CLAIM, ...(options.keepResolvedByHand ? [{ manuallyResolvedAt: null }] : [])] };
   const kept = XERO_RECORDED_SUCCESS_STATUSES.filter((held) => held !== status);
   if (options.alsoKeep) kept.push(options.alsoKeep);
   return {
@@ -166,18 +166,19 @@ type OutcomeRowReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
  * traces its Xero object after commit; no link is written. A refusal for any
  * other reason (INV-INT-029's recorded outcome under this claim, a repair's
  * marker, a retry's own lost claim, #4673's failure on a row no longer this
- * claim's, a row its caller leaves to the officer who resolved it) still
- * records nothing.
+ * claim's, a success its caller keeps off a resolved or finished row) still
+ * records nothing; nor does a part-success whose object an officer has already
+ * replaced (`lateSuccess.replacedByHand`, ALP-1160).
  */
 export async function refusedOutcomeWrite(
   db: OutcomeRowReader,
   claim: XeroOperationClaim,
   status: string,
-  caller: { retryClaim?: true; keepCancelled?: boolean } & KeepResolvedByHand,
-  lateSuccess?: { xeroObjectId: string | null; recordLinks: () => Promise<void>; lostClaim: (laterClaimHolds: boolean) => void },
+  caller: { retryClaim?: true; keepCancelled?: boolean },
+  lateSuccess?: { xeroObjectId: string | null; recordLinks: () => Promise<void>; lostClaim: (laterClaimHolds: boolean) => void; replacedByHand?: () => Promise<boolean> },
 ): Promise<null> {
   const operationId = claim.id;
-  const row = await db.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { status: true, startedAt: true, manuallyResolvedAt: true } });
+  const row = await db.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { status: true, startedAt: true } });
   if (!row) {
     if (!caller.retryClaim && !caller.keepCancelled) {
       throw new Error(`Xero operation ${operationId} was not found, so its ${status} outcome was not recorded.`);
@@ -187,7 +188,6 @@ export async function refusedOutcomeWrite(
   }
   // A retry's claim reports its own lost claim.
   if (caller.retryClaim) return null;
-  const leftToOfficer = Boolean(caller.keepResolvedByHand && row.manuallyResolvedAt);
   if (lateSuccess && holdsRecordedXeroSuccess(status) && heldByAnotherClaim(row, claim)) {
     await lateSuccess.recordLinks();
     // PR #4708 round 2: a part-success with an unfinished step is traced too (`afterLostClaimPartial`);
@@ -200,8 +200,8 @@ export async function refusedOutcomeWrite(
     return null;
   }
   // #4686: not this claim's row any more, and not its own better outcome (#1354): the object is recorded nowhere.
-  // PR #4708 round 3: gated on PARTIAL, as above (a SUCCEEDED is refused only on a later claim's RUNNING row).
-  if (lateSuccess && status === "PARTIAL" && !leftToOfficer && !holdsOwnRecordedXeroSuccess(row, claim)) {
+  // PR #4708 round 3: gated on PARTIAL, as above (a SUCCEEDED is refused on a later claim's RUNNING row, or where its caller keeps a skip off).
+  if (lateSuccess && status === "PARTIAL" && !holdsOwnRecordedXeroSuccess(row, claim) && !(await lateSuccess.replacedByHand?.())) {
     lateSuccess.lostClaim(false);
     logger.warn(
       { operationId, status, xeroObjectId: lateSuccess.xeroObjectId, heldStatus: row.status, claimStartedAt: claim.startedAt, heldClaimStartedAt: row.startedAt },

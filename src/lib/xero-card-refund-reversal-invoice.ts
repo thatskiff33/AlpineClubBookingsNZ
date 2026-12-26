@@ -66,7 +66,7 @@ import {
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { readQueuedOutboxPayload } from "@/lib/xero-operation-outbox-payload";
 import { recordCreatedReversalInvoice, ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
-import { RETRY_MAKES_NO_SECOND_INVOICE, ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
+import { nameReversalInvoice, RETRY_MAKES_NO_SECOND_INVOICE, ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 import { recordFailedLaterRefundReversalManifest } from "@/lib/member-money/doors";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
@@ -236,12 +236,14 @@ async function chooseDocumentDate(
 
 /**
  * What a run that lost to another reversal leaves on its row. Where every one on
- * record was cancelled in Xero, a Retry finishes the job with nothing in its
- * place (ALP-1160). Never "voided": the panel would say Xero refused the job.
+ * record was cancelled in Xero, the invoice Xero gave this run may be the live
+ * one, and a Retry would finish the job without it (ALP-1160). Never "voided":
+ * the panel would say Xero refused the job.
  */
-const LOST_TO_ANOTHER_REVERSAL_MESSAGES: Partial<Record<ReversalInvoiceNotRecordedError["outcome"], string>> = {
-  "another-invoice": `This refund's reversal invoice is already on record. Press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE}`,
-  "voided-invoice": `The reversal invoice on record for this refund is no longer live in Xero. If another was made in its place, press "${REPLACE_REVERSAL_LABEL}" and give its number. If not, press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE}`,
+const LOST_TO_ANOTHER_REVERSAL_MESSAGES: Partial<Record<ReversalInvoiceNotRecordedError["outcome"], (invoiceId: string) => string>> = {
+  "another-invoice": () => `This refund's reversal invoice is already on record. Press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE}`,
+  "voided-invoice": (invoiceId) =>
+    `The reversal invoice on record for this refund is no longer live in Xero, and Xero has made another, ${nameReversalInvoice(invoiceId)}, that the app has not recorded. Look in Xero, press "${REPLACE_REVERSAL_LABEL}" and give the number of the one that is live. Only if none is live, press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE}`,
 };
 
 /** A run that left its row to an officer: it wrote no outcome, and the outbox counts it as skipped (ALP-1160). */
@@ -426,7 +428,8 @@ export async function createXeroCardRefundReversalInvoice(
       }
     }
 
-    // A receipt that failed says nothing over an officer's answer. One that landed does, and warns them (`successAfterResolutionAlert`).
+    // A receipt that failed says nothing over an officer's answer: they are told of it, unless they recorded another invoice.
+    // One that landed is written there, and warns them (`successAfterResolutionAlert`).
     const written = await completeXeroSyncOperation(syncOperation, {
       status: paymentError ? "PARTIAL" : "SUCCEEDED",
       responsePayload: {
@@ -441,7 +444,7 @@ export async function createXeroCardRefundReversalInvoice(
       xeroObjectId: invoiceId,
       xeroObjectNumber: invoiceNumber,
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId!),
-    }, paymentError ? { keepResolvedByHand: true } : undefined);
+    }, paymentError ? { keepResolvedByHand: true, replacedByHand: (tx) => reversalRecordedByHand(tx, queued) } : undefined);
     if (written === null && (await reversalRecordedByHand(prisma, queued))) return REVERSAL_RUN_STOOD_DOWN;
     // #4525 (M13): the reversal's export manifest, in its own transaction; never throws.
     await recordFailedLaterRefundReversalManifest({
@@ -452,7 +455,7 @@ export async function createXeroCardRefundReversalInvoice(
       legacyKey: cardRefundReversalInvoiceKey(paymentId, closeTaskId),
       source: sent ? { kind: "BUILT", ...sent } : { kind: "REPLAY", operationId: syncOperation.id },
     });
-    return invoiceId;
+    return written === null ? REVERSAL_RUN_STOOD_DOWN : invoiceId;
   } catch (error) {
     // On record without this run, or answered by an officer: only a row nobody
     // resolved, whose close has another reversal, is left for this run to end.
@@ -461,7 +464,7 @@ export async function createXeroCardRefundReversalInvoice(
     try {
       await failXeroSyncOperation(syncOperation, error, failedReversalResponse(error), {
         keepResolvedByHand: true,
-        lastErrorMessage: notRecorded ? LOST_TO_ANOTHER_REVERSAL_MESSAGES[notRecorded.outcome] : undefined,
+        lastErrorMessage: notRecorded ? LOST_TO_ANOTHER_REVERSAL_MESSAGES[notRecorded.outcome]?.(notRecorded.invoiceId) : undefined,
       });
     } catch (failError) {
       // The outbox writes what it is thrown: this error's code and invoice, not this failure's, which would erase them and open Retry again.
