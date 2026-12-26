@@ -241,7 +241,7 @@ describe("a refund the app did not make fails, and a row may owe the same money"
 });
 
 describe("what the held row says then", () => {
-  const said = (toCheck: string[], failed: string[], before: string | null = HOLD) => heldRowRefundFailedLastError({ toCheck, failed, before });
+  const said = (toCheck: string[], failed: string[], before: string | null = HOLD) => heldRowRefundFailedLastError({ toCheck, failed, before, sizedOnLedger: false });
 
   it("MUTATION: still names the refunds to check first, keeps the reason it was held, and is not read as a lost reply", () => {
     const text = said(["re_own", "re_2"], ["re_own"]);
@@ -258,6 +258,14 @@ describe("what the held row says then", () => {
 
   it("MUTATION: says it may have been paid already, and what to add up before paying", () => {
     expect(said(["re_own"], ["re_own"])).toMatch(/An officer may have paid it already, so it is not asked for again automatically\. Add up what the member has had back, by card and by bank transfer, .*before paying\. If they are still short, pay them another way and close it under .* If they have already had it all, never use Paid another way: /);
+  });
+
+  // The close of a superseded refund with no plan comes back once the failed refund does (#4858, #4492), so its officer waits.
+  it.each([["no plan", null, true], ["a plan", [slice()], false]])("MUTATION: tells the officer of a superseded refund with %s whether to wait for the card", async (_what, allocationPlan, waits) => {
+    const tx = heldTx([held({ type: "REFUND_SUPERSEDED_PAYMENT", paymentTransactionId: "txn-1", allocationPlan: allocationPlan as never, lastError: `${refundsToCheckSentence(["re_own"])} Another refund on this card charge counts.` })]);
+    expect(await tell(tx, [OWN])).toHaveLength(1);
+    const text = String(words(tx)[0]?.lastError);
+    expect([text.includes("do not pay it yet: the app refuses Paid another way on this row until the failed refund has gone back to the card (#4492)."), saysWaitingWillNotHelp(text)]).toEqual([waits, !waits]);
   });
 
   it("MUTATION: keeps the warning that a part close may have settled some of what the row reads as owing", () => {

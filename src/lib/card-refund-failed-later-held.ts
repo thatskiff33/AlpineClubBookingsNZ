@@ -1,6 +1,6 @@
 import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 
-import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed } from "@/lib/card-refund-dead-row";
+import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import type { DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { heldRowRefundFailedLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
@@ -105,7 +105,7 @@ export async function tellOfHeldRows(
     // Compare-and-set on what was read: a claim, a re-arm or a close in between means these words may be wrong.
     const { count } = await tx.paymentRecoveryOperation.updateMany({
       where: { id: row.id, status: row.status, attempts: row.attempts, nextRetryAt: row.nextRetryAt, lastError: row.lastError, ...onPlanWhere(row.allocationPlan) },
-      data: { lastError: heldRowRefundFailedLastError({ toCheck, failed: toCheck.filter((id) => recorded.has(id) && !counted.has(id)), before: row.lastError }) },
+      data: { lastError: heldRowRefundFailedLastError({ toCheck, failed: toCheck.filter((id) => recorded.has(id) && !counted.has(id)), before: row.lastError, sizedOnLedger: isSizedOnLedger(row) }) },
     });
     if (count !== 1) return { lost: { stripeRefundId: failed[0]!, operationId: row.id } };
     const [first, ...others] = failed.filter((id) => !saidOf(id, row.id));

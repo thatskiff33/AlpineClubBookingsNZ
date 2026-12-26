@@ -18,6 +18,10 @@ export const APP_REFUND_HOLD_REASON =
 export const HELD_ROW_NO_BANK_CLOSE_ADVICE =
   "If Stuck States does not offer Paid another way on this row, waiting will not bring it back: work out what the member is still short, pay only that by bank transfer if it is anything, write what you paid in Comments on the member's record, and tell whoever looks after the site. The row then stays on Stuck States until a later release can close it: do not pay it a second time because it is still listed.";
 
+/** #4492: what a plan-less superseded refund (`isSizedOnLedger`) waits for once a refund on its charge has failed later. */
+export const REFUSED_UNTIL_FAILED_REFUND_IS_BACK =
+  "the app refuses Paid another way on this row until the failed refund has gone back to the card (#4492)";
+
 /** Whether a row's last failure is that hold. */
 export function heldOnAppRefund(lastError: string | null): boolean {
   return lastError?.includes(APP_REFUND_HOLD_REASON) ?? false;
