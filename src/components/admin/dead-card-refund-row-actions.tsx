@@ -47,6 +47,9 @@ export interface DeadCardRefundActionRow {
   dashboardRefunds?: DashboardRefundPanelChoice[];
 }
 
+/** The answer that a dashboard refund paid no debt on this payment: its button, and what the dialog's note calls it. */
+const PAYS_NONE_LABEL = "This refund paid none of these debts";
+
 interface DialogProps {
   /** The row the dialog is open for, read from the list; null while closed. */
   row: DeadCardRefundActionRow | null;
@@ -290,7 +293,7 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
             A refund made in the Stripe dashboard is not matched by time or amount when more than one debt could be it.
             Recording it here does not send money. A record shown here can usually be undone until this card refund is closed.
             If it can&apos;t, the app says why. After that, a record an officer made can&apos;t be undone. A match the app made by itself may still be, under{" "}
-            {DASHBOARD_REFUND_MATCHES_TITLE}. If you choose This refund paid none of these debts, the app treats this debt as still
+            {DASHBOARD_REFUND_MATCHES_TITLE}. If you choose {PAYS_NONE_LABEL}, the app treats this debt as still
             owed: it may send it to the card, now or when someone uses Try the card again.
           </DialogDescription>
         </DialogHeader>
@@ -309,7 +312,7 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
                       This refund paid this debt
                     </Button>
                     <Button size="sm" variant="outline" disabled={action.busy} onClick={() => void submit(choice, "pays-none")}>
-                      This refund paid none of these debts
+                      {PAYS_NONE_LABEL}
                     </Button>
                   </>
                 ) : (

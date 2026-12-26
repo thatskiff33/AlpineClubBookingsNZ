@@ -2002,11 +2002,16 @@ async function processRefundSupersededPaymentOperation(
 
   const refreshedTransaction = await readSupersededRefundCharge(operation.paymentTransactionId);
   const persistedPlan = parseRefundAllocationPlan(operation.allocationPlan);
+  // `INV-PAY-186`: the payment's other charges, whose refunds the preflight lists and counts with this one's.
+  const otherCharges = await prisma.paymentTransaction.findMany({
+    where: { paymentId: operation.paymentId, id: { not: refreshedTransaction.id } },
+    orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
+  });
   const { plan: preflightPlan, listedByTransaction } = await preflightCardRefundResend({
     operation,
     stripeKeyPrefix: operation.idempotencyKey,
     plan: persistedPlan ?? [{ paymentTransactionId: refreshedTransaction.id, amountCents: operation.amountCents }],
-    transactions: [refreshedTransaction, ...(await prisma.paymentTransaction.findMany({ where: { paymentId: operation.paymentId, id: { not: refreshedTransaction.id } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST] }))], // `INV-PAY-186`
+    transactions: [refreshedTransaction, ...otherCharges],
   });
 
   // #4699: sized on the ledger AFTER the preflight records what Stripe lists. Another door's refund

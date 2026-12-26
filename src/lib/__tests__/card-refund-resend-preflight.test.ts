@@ -21,7 +21,7 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   lockPaymentForRefundedTotal: lockPayment,
   PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 30_000 },
 }));
-import { heldOnAppRefund, heldOnRefundsBeyondDebts, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
+import { closedAfterHold, heldOnAppRefund, heldOnRefundsBeyondDebts, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
@@ -529,7 +529,7 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
   });
 
   it("MUTATION: reads what an officer's close kept, so the refund that debt was held on holds no later one", async () => {
-    const byBank = ownRow({ id: "bank-row", status: "SUCCEEDED", idempotencyKey: "bank-row", stripeKeyPrefix: "bank_row", succeededAt: arose, lastError: "Stripe refund to check: re_app. Closed." });
+    const byBank = ownRow({ id: "bank-row", status: "SUCCEEDED", idempotencyKey: "bank-row", stripeKeyPrefix: "bank_row", succeededAt: arose, lastError: closedAfterHold(refundsToCheckSentence(["re_app"]), "Closed.") });
     evidence([paidTwice, byBank, ownRow()], [recorded("re_marked"), recorded("re_app")]);
     const close = (amountCents: number, raisedAmountCents: number | null) => closesFindMany.mockResolvedValue([{ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("bank-row", { xeroRefundNote: "now" }), createdAt: arose, amountCents, raisedAmountCents }]);
     close(1_000, 5_000);

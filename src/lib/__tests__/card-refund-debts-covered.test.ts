@@ -13,7 +13,7 @@ import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { closedAfterHold, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
-import { buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 5, 20, 0, minute));
 const OWED = 4_000;
@@ -23,7 +23,7 @@ type Rule = Parameters<typeof refundsBeyondDebtsOn>[0];
 type Refund = Rule["payment"]["refunds"][number];
 const slice = (madeRefundId?: string, over: object = {}) => ({ ...DEBT, ...(madeRefundId ? { madeRefundId } : {}), ...over });
 const row = (id: string, minute: number, over: Partial<PaymentRecoveryOperation> = {}) => ({
-  id, type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", attempts: 1, nextRetryAt: at(30), idempotencyKey: `payment_recovery_modification_refund_${id}`, stripeKeyPrefix: `modify_dates_refund_${id}`,
+  id, type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", attempts: 1, nextRetryAt: at(30), idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(id), stripeKeyPrefix: `modify_dates_refund_${id}`,
   amountCents: OWED, allocationPlan: [slice()], bookingId: "b-1", paymentId: "pay-1", paymentTransactionId: null, paymentIntentId: "pi_1",
   createdAt: at(minute), succeededAt: null, lastError: null, ...over,
 }) as PaymentRecoveryOperation;

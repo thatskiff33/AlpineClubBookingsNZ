@@ -7,9 +7,9 @@ import { isCountedCardRefund } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
 
 /**
- * `INV-PAY-186`: a hold is written to `lastError` before its row has failed, so a worker can stop between the two. The claim
- * clears `lastError`, so a row being worked that names refunds is one of these: another row may have been sent since, because
- * this one keeps those refunds. The stale sweep finishes it with these words, unless every refund it names has failed since:
+ * `INV-PAY-186`: a hold is written to `lastError` before its row has failed, so a worker can stop between the two. The runner's
+ * claim clears `lastError`, so a row being worked that names refunds carries a hold no claim has cleared since: another row
+ * may have been sent since, because this one keeps those refunds. The stale sweep finishes it with these words, unless every refund it names has failed since:
  * then nothing covers the debt, and it is tried again as any other row is. Null for that, and for a row that names none.
  */
 export async function writtenHoldStillStanding({ lastError, paymentId }: PaymentRecoveryOperation): Promise<string | null> {

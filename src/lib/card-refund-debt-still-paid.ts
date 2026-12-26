@@ -1,9 +1,9 @@
 import type { PaymentRecoveryOperation } from "@prisma/client";
 
+import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { answeredPaidNone, refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
-import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 import {
@@ -389,14 +389,13 @@ export function refundsBeyondDebtsOn({
     const same = rows.flatMap(planSlices).filter(({ slice }) => sameCardDebt(slice, debt));
     const own = same.filter(({ slice }) => slice.ownRefundIds?.includes(refund.stripeRefundId));
     if (own.length > 0) return own;
-    const metadata = listed.get(refund.stripeRefundId)?.metadata;
-    const sliceKey = metadata?.[REFUND_SLICE_KEY_METADATA];
-    if (sliceKey === undefined && cardRefundDoorOf(metadata) === "outside-app") {
+    const metadata = listed.get(refund.stripeRefundId)?.metadata ?? null;
+    if (madeOutsideApp({ metadata })) {
       return same.filter(({ row, slice }) => madeSinceSliceOwed(row.createdAt, slice.owedSince ? new Date(slice.owedSince) : undefined, refund));
     }
     const senderIds = rows.filter((row) => carriesCardRefundOperationMetadata(row, metadata)).map((row) => row.id);
     // A superseded intent's row keeps no plan: whatever its charge gave back is its own progress, sized by its ledger.
-    return slicesMadeFor(now, senderIds, { ...debt, id: refund.stripeRefundId, sliceKey }).filter(({ slice }) => slice !== null);
+    return slicesMadeFor(now, senderIds, { ...debt, id: refund.stripeRefundId, sliceKey: metadata?.[REFUND_SLICE_KEY_METADATA] }).filter(({ slice }) => slice !== null);
   };
   /** When a debt was paid without this refund, or that nobody can tell; null while it is unpaid. */
   const paidAt = (end: DebtEnd, refundId: string): Date | "unknown" | null => {
