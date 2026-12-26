@@ -234,6 +234,7 @@ describe("releaseFailedSettleClaim", () => {
 
   describe("when the invoice worker has bound a bill since the claim", () => {
     const atClaim = INVOICED;
+    const RUN = new Date("2026-06-30T00:04:00.000Z");
     const createKey = (attempt: number) => groupSettlementInvoiceCreateKey("settle-1", attempt);
     /** The bill's own total is not asked: `amountCents` equals neither the joiners' $40.00 nor the claim's. */
     const billBound = (childBookingIds: unknown, since: Partial<typeof READ> = {}, rowStatus = "SUCCEEDED", namedChildBookingIds?: string[]) => {
@@ -248,7 +249,8 @@ describe("releaseFailedSettleClaim", () => {
           : [
               {
                 status: rowStatus,
-                requestPayload: where.correlationKey === createKey(1) ? { childBookingIds, namedChildBookingIds } : { childBookingIds: ["child-a", "child-b"] },
+                startedAt: RUN,
+                requestPayload: where.correlationKey === createKey(1) ? { childBookingIds, namedChildBookingIds, namedByRunStartedAt: RUN.toISOString() } : { childBookingIds: ["child-a", "child-b"] },
               },
             ].filter((row) => !where.status || row.status === where.status)
       );

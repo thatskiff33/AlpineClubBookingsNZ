@@ -28,7 +28,7 @@ import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { GROUP_SETTLEMENT_INVOICE_ROLE } from "@/lib/group-settlement-invoice-binding";
 import { GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } from "@/lib/xero-operation-error-codes";
-import { namedGroupInvoiceChildBookingIds, storedGroupInvoiceChildBookingIds } from "@/lib/xero-group-settlement-invoice-children";
+import { groupInvoiceChildrenNamedByRun, namedGroupInvoiceChildBookingIds, storedGroupInvoiceChildBookingIds } from "@/lib/xero-group-settlement-invoice-children";
 import { asRecord } from "@/lib/xero-json";
 import { scanSpacesWaitCode } from "@/lib/xero-operation-wait-spacing";
 
@@ -208,13 +208,16 @@ export async function currentGroupSettlementInvoiceAttempt(
  */
 export async function nameJoinersAboutToBeBilled(
   tx: Prisma.TransactionClient,
-  row: { id: string; requestPayload: Prisma.JsonValue },
+  row: { id: string; startedAt: Date | null; requestPayload: Prisma.JsonValue },
   namedChildBookingIds: string[]
 ): Promise<void> {
   await tx.xeroSyncOperation.update({
     where: { id: row.id },
     data: {
-      requestPayload: { ...asRecord(row.requestPayload), namedChildBookingIds } as Prisma.InputJsonObject,
+      requestPayload: {
+        ...asRecord(row.requestPayload),
+        ...groupInvoiceChildrenNamedByRun(row.startedAt, namedChildBookingIds),
+      } as Prisma.InputJsonObject,
     },
   });
 }
@@ -225,9 +228,9 @@ export async function nameJoinersAboutToBeBilled(
  * records whom it bills on that attempt's CREATE row before it asks Xero.
  *
  * With no invoice recorded yet, only a row the worker is running counts, by the
- * names it wrote first until its request takes their place: one still queued, or
- * one that failed, bills whoever is confirmed when it next runs. Lines beside the
- * queued request (`queueType`) are an earlier run's, so they name nobody. Once it
+ * names that run wrote first until its request takes their place: one still queued,
+ * or one that failed, bills whoever is confirmed when it next runs. Another run's
+ * names, or lines beside the queued request (`queueType`), say nothing. Once it
  * is recorded, a row that failed does not name its joiners unless no other does
  * (an invoice whose email failed).
  *
@@ -246,17 +249,17 @@ export async function childBookingIdsOnGroupInvoice(
       correlationKey: groupSettlementInvoiceCreateKey(settlement.id, attempt),
       ...(settlement.xeroInvoiceId ? {} : { status: "RUNNING" }),
     },
-    select: { status: true, requestPayload: true },
+    select: { status: true, startedAt: true, requestPayload: true },
   });
-  const billedBy = (requestPayload: Prisma.JsonValue) => {
+  const billedBy = ({ startedAt, requestPayload }: (typeof rows)[number]) => {
     if (settlement.xeroInvoiceId) return storedGroupInvoiceChildBookingIds(requestPayload);
-    const named = namedGroupInvoiceChildBookingIds(requestPayload);
+    const named = namedGroupInvoiceChildBookingIds(requestPayload, startedAt);
     if (named || asRecord(requestPayload)?.queueType) return named;
     return storedGroupInvoiceChildBookingIds(requestPayload);
   };
   const namedBy = (from: typeof rows) => {
-    const named = from.flatMap(({ requestPayload }) => {
-      const ids = billedBy(requestPayload);
+    const named = from.flatMap((row) => {
+      const ids = billedBy(row);
       return ids ? [ids] : [];
     });
     return named.length > 0 ? named.flat() : null;

@@ -7665,7 +7665,7 @@ it never stops the release. When the invoice worker has started or bound an
 invoice since the claim, it reads the joiners that invoice's request names, keeps
 those and releases the rest; a bound one whose request names nobody releases
 nobody, nor does a started one that names nobody unless the press's claim read
-that settlement. Lines an earlier run left beside the queued request are not read.
+that settlement. Names or lines an earlier run left on the row are not read.
 The worker writes those names on its own row in its first fence, under `lock(1)`,
 so no lock is held while Xero is asked (ALP-1144). It names nobody when they do
 not total the settlement, and raises nothing if the lines it then builds bill a

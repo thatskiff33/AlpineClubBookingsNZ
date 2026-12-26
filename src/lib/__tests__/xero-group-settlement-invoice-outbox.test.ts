@@ -191,9 +191,14 @@ describe("enqueueXeroGroupSettlementInvoiceOperation (#3642)", () => {
 describe("the joiners a group invoice bills (ALP-1144)", () => {
   const currentKey = groupSettlementInvoiceCreateKey("settle_1", 1);
   const named = (status: string, ...childBookingIds: string[]) => ({ status, requestPayload: { childBookingIds } });
-  const naming = (status: string, namedChildBookingIds: string[], childBookingIds: string[]) => ({ status, requestPayload: { namedChildBookingIds, childBookingIds } });
+  const RUN = new Date("2026-06-30T00:05:00.000Z");
+  const EARLIER_RUN = "2026-06-30T00:00:00.000Z";
+  const queued = { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle_1" };
+  const naming = (status: string, namedChildBookingIds: string[], childBookingIds: string[], namedByRunStartedAt = RUN.toISOString()) => ({
+    status, startedAt: RUN, requestPayload: { ...queued, namedChildBookingIds, namedByRunStartedAt, childBookingIds },
+  });
 
-  function rowsOnFile(rows: { status: string; requestPayload: unknown }[]) {
+  function rowsOnFile(rows: { status: string; startedAt?: Date; requestPayload: unknown }[]) {
     const findMany = vi.fn(async ({ where }: { where: { correlationKey?: string; status?: string } }) =>
       where.correlationKey
         ? rows.filter((row) => where.correlationKey === currentKey && (!where.status || row.status === where.status))
@@ -210,9 +215,10 @@ describe("the joiners a group invoice bills (ALP-1144)", () => {
     ["one being started, over the lines an earlier run built", null, [naming("RUNNING", ["b"], ["a"])], ["b"]],
     ["one being started that bills nobody", null, [naming("RUNNING", [], ["a"])], []],
     ["a recorded invoice, from its request and not the names an earlier run left", "inv_1", [naming("SUCCEEDED", ["a"], ["b"])], ["b"]],
-    ["one an old worker is starting, not from the lines an earlier run built", null, [{ status: "RUNNING", requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle_1", childBookingIds: ["a"] } }], null],
-    ["one being started, by the names written beside the queued request", null, [{ status: "RUNNING", requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle_1", namedChildBookingIds: ["b"], childBookingIds: ["a"] } }], ["b"]],
-    ["a recorded invoice whose row was queued again for its email", "inv_1", [{ status: "PENDING", requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle_1", childBookingIds: ["a"] } }], ["a"]],
+    ["one an old worker is starting, not from the lines an earlier run built", null, [{ status: "RUNNING", requestPayload: { ...queued, childBookingIds: ["a"] } }], null],
+    ["one started again, not by the names an earlier run wrote", null, [naming("RUNNING", ["a"], ["a"], EARLIER_RUN)], null],
+    ["one started again, not by an earlier run having named nobody", null, [naming("RUNNING", [], ["a"], EARLIER_RUN)], null],
+    ["a recorded invoice whose row was queued again for its email", "inv_1", [{ status: "PENDING", requestPayload: { ...queued, childBookingIds: ["a"] } }], ["a"]],
     ["one still queued: whoever is confirmed when it runs", null, [named("PENDING", "a")], null],
     ["one that failed and will be tried again", null, [named("FAILED", "a")], null],
     ["one being raised by a worker that named nobody", null, [{ status: "RUNNING", requestPayload: { settlementId: "settle_1" } }], null],
@@ -228,13 +234,13 @@ describe("the joiners a group invoice bills (ALP-1144)", () => {
 
   it("names them on the running row beside the request it was queued with, so it can be queued again", async () => {
     const update = vi.fn();
-    const requestPayload = { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle_1", namedChildBookingIds: ["old"], childBookingIds: ["built"] };
+    const requestPayload = { ...queued, namedChildBookingIds: ["old"], namedByRunStartedAt: EARLIER_RUN, childBookingIds: ["built"] };
 
-    await nameJoinersAboutToBeBilled({ xeroSyncOperation: { update } } as never, { id: "op_1", requestPayload }, ["a", "b"]);
+    await nameJoinersAboutToBeBilled({ xeroSyncOperation: { update } } as never, { id: "op_1", startedAt: RUN, requestPayload }, ["a", "b"]);
 
     expect(update).toHaveBeenCalledWith({
       where: { id: "op_1" },
-      data: { requestPayload: { ...requestPayload, namedChildBookingIds: ["a", "b"] } },
+      data: { requestPayload: { ...requestPayload, namedChildBookingIds: ["a", "b"], namedByRunStartedAt: RUN.toISOString() } },
     });
   });
 });

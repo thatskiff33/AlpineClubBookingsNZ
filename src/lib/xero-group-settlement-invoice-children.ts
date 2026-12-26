@@ -6,6 +6,7 @@
  * which would close a static import cycle (INV-SSOT-008).
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
+import { asRecord } from "@/lib/xero-json";
 
 /**
  * The order a combined invoice lists its children. `id` alone: a booking id
@@ -27,13 +28,19 @@ export function storedGroupInvoiceChildBookingIds(requestPayload: unknown): stri
   return ids && ids.length > 0 ? ids : null;
 }
 
+/** ALP-1144: the names a run writes, under the `startedAt` its claim stamped: a row queued again keeps them, and its next run has not said yet. */
+export function groupInvoiceChildrenNamedByRun(runStartedAt: Date | null, namedChildBookingIds: string[]) {
+  return { namedChildBookingIds, namedByRunStartedAt: runStartedAt?.toISOString() ?? null };
+}
+
 /**
- * ALP-1144: the children a combined-invoice CREATE run says it is about to bill,
- * empty when it bills nobody, or null when it has not said. A key of its own,
+ * ALP-1144: the children the run started at `runStartedAt` says it is about to
+ * bill, empty when it bills nobody, or null when it has not said. A key of its own,
  * because `childBookingIds` belongs to the lines stored beside it, which can be an
  * earlier run's.
  */
-export function namedGroupInvoiceChildBookingIds(requestPayload: unknown): string[] | null {
+export function namedGroupInvoiceChildBookingIds(requestPayload: unknown, runStartedAt: Date | null): string[] | null {
+  if (!runStartedAt || asRecord(requestPayload)?.namedByRunStartedAt !== runStartedAt.toISOString()) return null;
   return storedBookingIds(requestPayload, "namedChildBookingIds");
 }
 

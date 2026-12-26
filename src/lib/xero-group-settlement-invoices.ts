@@ -308,7 +308,7 @@ export async function createXeroInvoiceForGroupSettlement(
     const row = options?.syncOperation
       ? await tx.xeroSyncOperation.findUnique({
           where: { id: options.syncOperation.id },
-          select: { id: true, correlationKey: true, requestPayload: true, responsePayload: true },
+          select: { id: true, correlationKey: true, startedAt: true, requestPayload: true, responsePayload: true },
         })
       : null;
     const current = await currentGroupSettlementInvoiceAttempt(tx, settlementId);

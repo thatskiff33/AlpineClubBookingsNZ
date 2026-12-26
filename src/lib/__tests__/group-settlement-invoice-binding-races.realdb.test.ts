@@ -2142,7 +2142,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           it("the worker starts between that press's claim and its refusal, on a row an earlier run named A on: the joiner is given back, and is not billed", async () => {
             await invoiceQueuedForTheFirstJoiner();
             const queued = await createRow();
-            await prisma.xeroSyncOperation.update({ where: { id: queued.id }, data: { requestPayload: { ...(queued.requestPayload as object), namedChildBookingIds: [CHILD_A], childBookingIds: [CHILD_A] } } });
+            await prisma.xeroSyncOperation.update({ where: { id: queued.id }, data: { requestPayload: { ...(queued.requestPayload as object), namedChildBookingIds: [CHILD_A], namedByRunStartedAt: "2026-06-30T00:00:00.000Z", childBookingIds: [CHILD_A] } } });
             await leaves(CHILD_A)();
             await child(CHILD_B, "PAYMENT_PENDING", 4_500);
             const { createInvoices, start } = await workerReadyToRun();
@@ -2196,11 +2196,15 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             await expect(settleByBankTransfer()).resolves.toMatchObject({ outcome: "invoice_sent", amountCents: 4_500 });
           });
 
-          it("an old worker is starting again on a row that still lists the joiner an earlier run billed, who has left: the press's own joiner of the same total keeps their bed, as that worker will bill them", async () => {
+          it.each([
+            ["lists as billed", {}],
+            ["named", { namedChildBookingIds: [CHILD_A], namedByRunStartedAt: "2026-06-30T00:00:00.000Z" }],
+          ])("an old worker is starting again on a row whose earlier run %s a joiner who has left: the press's own joiner of the same total keeps their bed", async (_label, names) => {
             await invoiceQueuedForTheFirstJoiner();
-            // As main's worker leaves it: built for A, made to wait by Xero, put back in the queue and claimed again. It names nobody first.
+            // As a run that Xero made to wait leaves it, claimed again by main's worker, which names nobody before it writes its request.
             const queued = await createRow();
-            await prisma.xeroSyncOperation.update({ where: { id: queued.id }, data: { status: "RUNNING", requestPayload: { ...(queued.requestPayload as object), childBookingIds: [CHILD_A] } } });
+            const requestPayload = { ...(queued.requestPayload as object), ...names, childBookingIds: [CHILD_A] };
+            await prisma.xeroSyncOperation.update({ where: { id: queued.id }, data: { status: "RUNNING", startedAt: new Date(), requestPayload } });
 
             await pressRefusedAtTheInvoicesOwnTotal();
 
