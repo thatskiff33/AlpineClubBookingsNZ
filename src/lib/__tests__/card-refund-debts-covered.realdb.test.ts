@@ -5,7 +5,7 @@ import { REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn } from "@/lib/card-r
 import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildSupersededPaymentRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
-import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
+import { cleanHistories, createHistoryBooking, deleteDashboardAnswers, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, raiseRaceTransactionBudget, untilBlockedBy } from "./support/race-lock-waits";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
@@ -763,7 +763,7 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
     it("on a row an older release closed with no refund marked on it", async () => {
       const { paid, provider, a, own } = await paidTwice({ recorded: true });
       await db.paymentRecoveryOperation.update({ where: { id: a.id }, data: { allocationPlan: [{ paymentTransactionId: paid.charge.id, amountCents: OWED }] } });
-      await db.cardRefundDashboardAnswer.deleteMany({ where: { paymentId: paid.paymentId } });
+      await deleteDashboardAnswers(db, [paid.paymentId]);
       const b = await owes(paid, "B", 9);
       expect(await run(b)).toBe("failed");
       const held = refundsToCheckIn((await rowOf(b.id)).lastError);
