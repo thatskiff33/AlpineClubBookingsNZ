@@ -49,16 +49,23 @@ describe("offerEmailRowState", () => {
   it.each([
     ["no row", null, "not-sent", false],
     ["SENT", { status: EmailLogStatus.SENT, attempts: 1, ...body(true) }, "sent", true],
-    ["QUEUED on its first attempt (the crash-during-the-provider-call limit)", { status: EmailLogStatus.QUEUED, attempts: 1, ...body(true) }, "sent", true],
+    ["QUEUED on its first attempt (the crash-during-the-provider-call limit)", { status: EmailLogStatus.QUEUED, attempts: 1, ...body(true) }, "unconfirmed", true],
+    // ALP-1141: the Waitlist page's reading is the shared one; the offer's notices and the lapse do not count it as told.
+    ["QUEUED and never handed over", { status: EmailLogStatus.QUEUED, attempts: 1, ...body(true), handoverState: EmailHandoverState.PENDING }, "unconfirmed", false],
+    ["QUEUED and handed over (the app stopped during the send)", { status: EmailLogStatus.QUEUED, attempts: 1, ...body(true), handoverState: EmailHandoverState.STARTED }, "unconfirmed", true],
     ["QUEUED past its first attempt, claimed within the replay window (the retry cron is replaying it)", { status: EmailLogStatus.QUEUED, attempts: 2, ...body(true) }, "retrying", false],
-    ["QUEUED past its first attempt and older than the replay window (a replay whose SENT write failed, or that died: round 3, item 1)", { status: EmailLogStatus.QUEUED, attempts: 2, ...body(true, STALE) }, "sent", true],
+    ["QUEUED past its first attempt and older than the replay window (a replay whose SENT write failed, or that died: round 3, item 1)", { status: EmailLogStatus.QUEUED, attempts: 2, ...body(true, STALE) }, "unconfirmed", true],
     ["withheld by No emails", { status: EmailLogStatus.SKIPPED_NO_EMAILS, attempts: 1, ...body(false) }, "withheld", true],
     ["withheld by a non-production copy", { status: EmailLogStatus.SKIPPED_NON_PRODUCTION, attempts: 1, ...body(false) }, "withheld", true],
     ["FAILED, replayable", { status: EmailLogStatus.FAILED, attempts: 1, ...body(true) }, "retrying", false],
     ["FAILED at the ceiling", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS, ...body(true) }, "undeliverable", false],
     // #5298: a first attempt a crash stranded mid-send reads as it did while QUEUED, since it may have arrived.
-    ["a stranded send flagged UNCONFIRMED at the ceiling", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS, ...body(false), handoverState: EmailHandoverState.UNCONFIRMED }, "sent", true],
-    ["that row once an officer's Try again requeued it", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS - 1, ...body(true), handoverState: EmailHandoverState.UNCONFIRMED }, "retrying", false],
+    ["a stranded send flagged UNCONFIRMED at the ceiling", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS, ...body(false), handoverState: EmailHandoverState.UNCONFIRMED }, "unconfirmed", true],
+    // The retry cron holds it, but the first copy may still have arrived, so the member still counts as told.
+    ["that row once an officer's Try again requeued it", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS - 1, ...body(true), handoverState: EmailHandoverState.UNCONFIRMED }, "retrying", true],
+    // ALP-1141: the second copy never went, but the first may still have arrived.
+    ["that row once \"No emails\" withheld the second copy", { status: EmailLogStatus.SKIPPED_NO_EMAILS, attempts: EMAIL_RETRY_MAX_ATTEMPTS - 1, ...body(false), handoverState: EmailHandoverState.UNCONFIRMED }, "unconfirmed", true],
+    ["that row once a blocked address stopped the second copy", { status: EmailLogStatus.BOUNCED, attempts: EMAIL_RETRY_MAX_ATTEMPTS - 1, ...body(false), handoverState: EmailHandoverState.UNCONFIRMED }, "unconfirmed", true],
     ["a stranded send that never reached the mail server and kept no body", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS, ...body(false), handoverState: EmailHandoverState.PENDING }, "undeliverable", false],
     ["FAILED with no body (an environment fault's copy of a sensitive template)", { status: EmailLogStatus.FAILED, attempts: 1, ...body(false) }, "undeliverable", false],
     ["FAILED with its body after a fail-closed No-emails read (the retry cron's)", { status: EmailLogStatus.FAILED, attempts: 1, ...body(true) }, "retrying", false],
@@ -234,8 +241,8 @@ describe("the retrying window follows the transport timeouts (round 4, item 6)",
     }
   });
 
-  it("reads the same replay as sent with the default timeouts, whose window is 20.5 minutes", () => {
-    expect(offerEmailRowState(queuedAgo(30 * MINUTE), NOW)).toBe("sent");
+  it("reads the same replay as unconfirmed with the default timeouts, whose window is 20.5 minutes", () => {
+    expect(offerEmailRowState(queuedAgo(30 * MINUTE), NOW)).toBe("unconfirmed");
     expect(offerEmailRowState(queuedAgo(20 * MINUTE), NOW)).toBe("retrying");
   });
 });

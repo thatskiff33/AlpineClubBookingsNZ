@@ -24,6 +24,7 @@ import {
   strandedQueuedAfterMs,
   sweepStrandedQueuedEmails,
 } from "@/lib/email/handover";
+import { INTERRUPTED_EMAIL_WORDING } from "@/lib/email/interrupted-email-wording";
 import { EMAIL_RETRY_MAX_ATTEMPTS, RETAINS_REPLAYABLE_EMAIL_BODY, STRANDED_QUEUED_MAX_AGE_MS } from "@/lib/email/retry-selection";
 import { CHECK_FOR_A_NEWER_COPY } from "@/lib/email/withheld-next-step";
 
@@ -272,7 +273,8 @@ describe("sweepStrandedQueuedEmails", () => {
       attempts: EMAIL_RETRY_MAX_ATTEMPTS,
       lastAttemptAt: NOW,
       handoverState: "UNCONFIRMED",
-      errorMessage: expect.stringContaining("may already have reached the recipient"),
+      // ALP-1141: the officers' alert's own words, so the row and the alert cannot differ.
+      errorMessage: `${INTERRUPTED_EMAIL_WORDING.unconfirmed.label}. ${INTERRUPTED_EMAIL_WORDING.unconfirmed.outcome} ${INTERRUPTED_EMAIL_WORDING.unconfirmed.whatToDo} (#5298)`,
     });
     expect(mocks.alert).toHaveBeenCalledWith(expect.objectContaining({ stranded: "unconfirmed" }));
   });
