@@ -248,6 +248,7 @@ describe("a promo code applied before the booking changes", () => {
     await click("Back")
     await click("Two visitors")
     await toReview()
+    await waitFor(() => expect(notice()?.closest("[role=status]")).toHaveFocus())
     await expectCodeDropped("$400.00", 40_000)
   })
 

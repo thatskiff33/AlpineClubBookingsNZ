@@ -33,6 +33,8 @@ files=(
   src/lib/__tests__/card-refund-void-answer.realdb.test.ts
   # ALP-1102: a failed refund's reversal resolved by hand, its invoice made or not, and what the officer is then asked.
   src/lib/__tests__/card-refund-void-hand-resolved-reversal.realdb.test.ts
+  # ALP-1160: that reversal's invoice voided in Xero and made again, its new number recorded, and what each refund is then credited.
+  src/lib/__tests__/card-refund-void-replaced-reversal.realdb.test.ts
   src/lib/__tests__/resolved-voided-refund-note-coverage.realdb.test.ts
   # #4069: cash-cover evidence and snapshot coherence over the real writers.
   src/lib/__tests__/booking-cash-evidence.realdb.test.ts
@@ -158,6 +160,8 @@ files=(
   src/lib/__tests__/stripe-provider-postings.realdb.test.ts
   # #4997: the interim Stripe fee and payout poster, from that evidence to the Xero fake: once, re-dated fees, held payouts.
   src/lib/__tests__/xero-stripe-provider-postings.realdb.test.ts
+  # ALP-1131: a bank transfer after a cancel that settled an earlier one: owed once, or the officers told once, raced both ways.
+  src/lib/__tests__/late-cash-paid-before-cancel.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

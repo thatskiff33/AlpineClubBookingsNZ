@@ -197,6 +197,8 @@ function failedOperation(overrides: Partial<XeroOperation> = {}): XeroOperation 
     resolveCreditNoteAmountCents: null,
     resolveRefusal: null,
     resolveReversalInvoiceAmountCents: null,
+    replaceReversalInvoiceAmountCents: null,
+    reversalReplacedByInvoiceNumber: null,
     reversalSaidNoneMade: false,
     ...overrides,
   }

@@ -122,8 +122,10 @@ what that member receives.
    use it. Add a promo code with the promo field if you have one. If you then
    go back and change the guests, the dates or the lodge, the code comes off and
    the credit box is unticked, because both were worked out for the booking as it
-   was. A note at the top of this step says what came off; apply the code and tick
-   the box again if the booking should still have them.
+   was. The step opens at a note that says what came off; apply the code and
+   tick the box again if the booking should still have them. Members booking for
+   themselves on **Book a Stay** (`/book`) get the same note at the top of their
+   own review step.
 2. Add optional **Notes** and an **Expected Arrival Time** if relevant. The
    arrival time is **information only** — it tells the hut leader roughly when
    to expect people, and it appears on the lodge kiosk and on the lobby display

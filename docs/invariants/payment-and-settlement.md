@@ -1359,14 +1359,48 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   credits automatically, and is owed once** (ALP-1117,
   `oweLaterCashAfterCancel`). When the invoice's cash reads in full, what it
   holds beyond the other bookings' credits and what this cancellation already
-  credited or handed back raises one hand-back task, keyed on the payment and
-  that cash total, and a further PRIMARY receipt. The task is the record; its
-  email is best-effort. Never sized from the payment's own amount
+  credited or handed back ([INV-PAY-184] when neither) raises one hand-back task,
+  keyed on the payment and that cash total, and a further PRIMARY receipt. The
+  task is the record. Never sized from the payment's own amount
   (`later-cash-after-cancel.realdb.test.ts`).
 - Cash-classified evidence that quantifies to zero on a never-settled payment
   alerts as a payload anomaly rather than settling without a credit. A PAID invoice event never
   overwrites a (PARTIALLY_)REFUNDED payment or transaction status to
   SUCCEEDED.
+
+## INV-PAY-184
+
+**Related: `INV-PAY-025`** (what a later transfer raises), **`INV-PAY-107`**,
+**`INV-PAY-108`**, **`INV-PAY-125`**.
+
+- **Money that reaches a cancelled booking's invoice after a cancel that settled
+  an earlier transfer is owed back once** (ALP-1131). With no late credit or
+  hand-back on record, the payment's captured receipts are what was dealt with,
+  never what the policy gave back: a replay, or money the club kept, owes nothing.
+- **Only where the receipts prove it** (`provenReceivedCents`,
+  `invoiceProvesReceipts`): each is a bank-transfer PRIMARY sized from cash, none
+  captured by this delivery; no other payment shares the invoice, and the payment
+  is on no other nor was (retired links count); a part payment recognised at the
+  cancel had no supplementary invoice; the settle did not itself cancel for want
+  of beds; and no notice below is on record.
+- **Otherwise it owes nothing and says so once.** Cash beyond the bank receipts
+  writes a marker (`ib_late_cash_unproved`) in the settle's transaction, one per
+  payment, invoice and rising cash total. Finance editors get its own unmuteable
+  email after the commit, asking only for cash above the highest total already
+  told of (`lateCashNewMoneyCents`). A lost send is tried three times, then shows
+  on Stuck states. A payment told of once is never proved again.
+- **The app's own credit is not cash.** Its allocations are read before the
+  invoice and after it, the larger counting: a return finishing between owes
+  nothing.
+- An incomplete reading decides nothing. A part-payment review answers first
+  ([INV-PAY-108]).
+- **Limits.** The notice is silent where receipts overstate this invoice's cash:
+  a stored figure, a shared invoice's corrections, another (or supplementary)
+  invoice's receipt. Cash paid before the cancel that no receipt took is owed too. A want-of-beds
+  event lost after the commit is not seen.
+- Pinned by `late-cash-paid-before-cancel.realdb.test.ts`,
+  `later-cash-hand-back.test.ts`, `late-cash-notice.test.ts` and
+  `xero-cash-credit-allocation.realdb.test.ts`.
 
 ## INV-PAY-026
 
@@ -4390,8 +4424,8 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   inclusive), paid in full into the Stripe bank account, never emailed, allocated or
   stored on `Payment.xeroInvoiceId`. It is dated the club
   day of the close. A lock on or after that day dates the invoice and its
-  payment the next open day and keeps the close day in the reference. A voided
-  or deleted one is not raised again.
+  payment the next open day and keeps the close day in the reference. The app
+  never re-raises a voided or deleted one.
 - Coverage, and the inbound recount (`INV-PAY-155`), subtract a reversal only
   once its invoice link is active and not voided or deleted. Paying back less than the card note leaves the
   over-coverage the reconciliation report already lists. While the reversal is linked and the bank note is only queued, the
@@ -4424,8 +4458,8 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   reversal takes off nothing.
 - **Never reversed**: through the failure record (`INV-PAY-128`'s
   `failedRefundIds`, or a row of their own), at the refunds' amounts, less
-  every reversal ever raised on the payment, voided ones included, so none
-  comes off twice. Never more
+  the reversal ever raised for each close, voided included, one made again
+  counted once (ALP-1160), so none comes off twice. Never more
   than the payment's refund notes cover above the cash still standing
   (`readRefundNoteCoverageAboveCashCents`, the reader a close's card cover
   shares), with none of the close's adjustments for queued documents: the

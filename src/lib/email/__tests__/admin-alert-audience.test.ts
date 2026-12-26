@@ -877,3 +877,20 @@ it.each(["failed", "suppressed", "sent"])("reports %s through the settlement ale
   }, CLUB_FORMAT_TEST);
   expect(outcome).toBe(status === "sent" ? "sent" : "undelivered");
 });
+
+// ALP-1131: the late-cash notice is the only prompt for its money, so no notification category may silence it.
+it.each(["failed", "suppressed", "sent"])("reports %s for the late-cash notice, with every admin's payment category off", async (status) => {
+  mocks.findMany.mockResolvedValue([{ ...enumRole("finance@club.test", "FINANCE_ADMIN"), notificationPreference: { adminPaymentFailure: false } }]);
+  mocks.recordEscalation.mockResolvedValue(undefined);
+  if (status === "failed") mocks.sendEmail.mockRejectedValue(new Error("transport unavailable"));
+  else mocks.sendEmail.mockResolvedValue({ status });
+  const { sendAdminLateCashAfterCancelAlert } = await import("../admin-alerts-settlement");
+  const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
+  const outcome = await sendAdminLateCashAfterCancelAlert({
+    memberName: "Test Member", bookingId: "abcdefgh-rest", checkIn: new Date("2026-07-10T00:00:00Z"),
+    checkOut: new Date("2026-07-12T00:00:00Z"), invoiceCashCents: 15000, receiptCents: 10000, justRecordedCents: 0,
+    toldOfCents: null, newMoneyCents: 5000, otherInvoice: false, sharedInvoice: false, xeroInvoiceNumber: "INV-TEST", xeroInvoiceUrl: null,
+  }, CLUB_FORMAT_TEST);
+  expect(outcome).toBe(status === "sent" ? "sent" : "undelivered");
+  expect(mocks.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "finance@club.test", templateName: "admin-late-cash-after-cancel" }));
+});

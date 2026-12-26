@@ -18,8 +18,10 @@ import { XERO_OPERATION_REASON_MAX, XERO_OPERATION_REASON_MIN } from "@/lib/xero
 import {
   EXAMPLE_INVOICE_NUMBER,
   HAND_MADE_INVOICE_NUMBER_MAX,
+  replaceReversalQuestionContext,
   resolveReversalAnswerCopy,
   resolveReversalQuestionContext,
+  reversalNumberHelp,
 } from "@/lib/xero-resolve-reversal-copy"
 
 export type ResolveWithReversalAnswer = { reason: string } & ({ reversalInvoiceNumber: string } | { noReversalInvoiceMade: true })
@@ -27,8 +29,13 @@ export type ResolveWithReversalAnswer = { reason: string } & ({ reversalInvoiceN
 export interface ResolveWithReversalRequest {
   /** The reversed amount, formatted for the club. */
   amountLabel: string
-  /** An officer already said none was made: only the invoice's number is left to give. */
-  saidNoneMade: boolean
+  /**
+   * "whether-made": its number, or that none was made. "found-since": an
+   * officer already said none was, so only the number is left to give.
+   * "replacement": the one on record was voided, so only the number of the one
+   * made in its place (ALP-1160).
+   */
+  asks: "whether-made" | "found-since" | "replacement"
   /** As `ResolveWithNoteRequest.submit`: null once recorded, or the route's refusal. */
   submit: (answer: ResolveWithReversalAnswer) => Promise<string | null>
 }
@@ -37,7 +44,8 @@ export interface ResolveWithReversalRequest {
  * ALP-1102 (`INV-INT-054`): "Resolve by hand" on a failed card refund's
  * reversal asks whether its invoice was made in Xero, and for its number if it
  * was. It stays open while the route checks, and shows a refusal in place, as
- * the refund note's dialog does.
+ * the refund note's dialog does. "Record its replacement" asks here for the
+ * number alone.
  */
 export function useResolveWithReversalDialog(): {
   openResolveWithReversal: (request: ResolveWithReversalRequest) => void
@@ -53,7 +61,7 @@ export function useResolveWithReversalDialog(): {
   const id = useId()
 
   const openResolveWithReversal = useCallback((next: ResolveWithReversalRequest) => {
-    setAnswer(next.saidNoneMade ? "made" : null)
+    setAnswer(next.asks === "whether-made" ? null : "made")
     setInvoiceNumber("")
     setReason("Checked in Xero")
     setRefusal(null)
@@ -99,35 +107,39 @@ export function useResolveWithReversalDialog(): {
 
   const amount = request?.amountLabel ?? ""
   const copy = resolveReversalAnswerCopy(amount)
+  const replacing = request?.asks === "replacement"
   const refusalId = `${id}-refusal`
+  const numberHelpId = `${id}-number-help`
 
   const resolveWithReversalDialog = (
     <Dialog open={request !== null} onOpenChange={(nextOpen) => { if (!nextOpen) close() }}>
       <DialogContent className="max-w-md" showCloseButton={false}>
         <DialogHeader>
-          <DialogTitle>Was this reversal invoice made in Xero?</DialogTitle>
-          <DialogDescription>{resolveReversalQuestionContext(amount)}</DialogDescription>
+          <DialogTitle>{replacing ? "Record the replacement invoice" : "Was this reversal invoice made in Xero?"}</DialogTitle>
+          <DialogDescription>{replacing ? replaceReversalQuestionContext(amount) : resolveReversalQuestionContext(amount)}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
-          <fieldset className="space-y-2" disabled={checking}>
-            <legend className="sr-only">Was this reversal invoice made in Xero?</legend>
-            {(request?.saidNoneMade ? (["made"] as const) : (["made", "none"] as const)).map((choice) => (
-              <div key={choice} className="flex items-start gap-2">
-                <Radio
-                  id={`${id}-${choice}`}
-                  name={`${id}-answer`}
-                  className="mt-0.5"
-                  checked={answer === choice}
-                  aria-describedby={`${id}-${choice}-help`}
-                  onChange={() => setAnswer(choice)}
-                />
-                <div className="space-y-0.5">
-                  <Label htmlFor={`${id}-${choice}`}>{copy[choice].label}</Label>
-                  <p id={`${id}-${choice}-help`} className="text-xs text-muted-foreground">{copy[choice].help}</p>
+          {replacing ? null : (
+            <fieldset className="space-y-2" disabled={checking}>
+              <legend className="sr-only">Was this reversal invoice made in Xero?</legend>
+              {(request?.asks === "found-since" ? (["made"] as const) : (["made", "none"] as const)).map((choice) => (
+                <div key={choice} className="flex items-start gap-2">
+                  <Radio
+                    id={`${id}-${choice}`}
+                    name={`${id}-answer`}
+                    className="mt-0.5"
+                    checked={answer === choice}
+                    aria-describedby={`${id}-${choice}-help`}
+                    onChange={() => setAnswer(choice)}
+                  />
+                  <div className="space-y-0.5">
+                    <Label htmlFor={`${id}-${choice}`}>{copy[choice].label}</Label>
+                    <p id={`${id}-${choice}-help`} className="text-xs text-muted-foreground">{copy[choice].help}</p>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </fieldset>
+              ))}
+            </fieldset>
+          )}
           {answer === "made" ? (
             <div className="space-y-1.5">
               <Label htmlFor={`${id}-number`}>Xero invoice number</Label>
@@ -139,10 +151,11 @@ export function useResolveWithReversalDialog(): {
                 value={invoiceNumber}
                 disabled={checking}
                 aria-invalid={refusal !== null}
-                aria-describedby={refusal !== null ? refusalId : undefined}
+                aria-describedby={[replacing ? numberHelpId : "", refusal !== null ? refusalId : ""].filter(Boolean).join(" ") || undefined}
                 onChange={(event) => setInvoiceNumber(event.target.value)}
                 onKeyDown={onEnter}
               />
+              {replacing ? <p id={numberHelpId} className="text-xs text-muted-foreground">{reversalNumberHelp(amount)}</p> : null}
             </div>
           ) : null}
           <div className="space-y-1.5">
@@ -163,7 +176,7 @@ export function useResolveWithReversalDialog(): {
         <DialogFooter>
           <Button type="button" variant="outline" disabled={checking} onClick={close}>Cancel</Button>
           <Button type="button" disabled={!ready} onClick={() => void submit()}>
-            {checking ? "Checking…" : "Record the answer"}
+            {checking ? "Checking…" : replacing ? "Record the invoice" : "Record the answer"}
           </Button>
         </DialogFooter>
       </DialogContent>

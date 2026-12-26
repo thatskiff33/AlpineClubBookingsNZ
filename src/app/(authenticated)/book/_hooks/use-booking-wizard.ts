@@ -358,6 +358,7 @@ export function useBookingWizard() {
     setAppliedPromos,
     useCredit,
     setUseCredit,
+    discarded,
     discardPrice,
     priceLoading,
     startQuote,
@@ -2397,14 +2398,6 @@ export function useBookingWizard() {
     selectDates: (ci, co) => void handleDateSelect(ci, co),
   });
 
-  const wizardSteps: Array<{ id: BookingWizardStep; label: string }> = [
-    { id: "dates", label: "Select Dates" },
-    { id: "guests", label: "Add Guests" },
-    { id: "review", label: "Review & Confirm" },
-    { id: "pay", label: requiresAdminReviewLocal ? "Admin Review" : "Pay" },
-  ];
-  const activeStepIndex = wizardSteps.findIndex((item) => item.id === step);
-
   return {
     step,
     setStep: changeStep,
@@ -2452,6 +2445,7 @@ export function useBookingWizard() {
     roomRequestEnabled,
     useCredit,
     setUseCredit,
+    discarded,
     paymentMethod,
     setPaymentMethod,
     internetBankingEnabled,
@@ -2526,8 +2520,6 @@ export function useBookingWizard() {
     bookingBlockedBySubscription,
     showInviteFamilyGroupMembersLink,
     showPaymentMethodChoice,
-    wizardSteps,
-    activeStepIndex,
     // #2930: the SELECTED lodge's capacity, not the club-identity figure, so
     // the guests step's party ceiling belongs to the lodge being booked. Null
     // means no ceiling — see `partySizeCeiling` for the two ways that happens.

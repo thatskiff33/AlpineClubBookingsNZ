@@ -20,6 +20,7 @@
  * repair re-allocates exactly what was planned instead of re-deriving it from
  * invoices the first attempt already changed.
  */
+import type { Prisma } from "@prisma/client";
 import type { XeroClient } from "xero-node";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi } from "@/lib/xero-api-client";
@@ -97,14 +98,15 @@ export function planClearingAllocations(input: {
  * booking's stored price, so the clearing note is not sized for it.
  */
 export async function findBookingSupplementaryInvoiceIds(
-  bookingId: string
+  bookingId: string,
+  db: Pick<Prisma.TransactionClient, "bookingModification" | "xeroObjectLink"> = prisma
 ): Promise<string[]> {
-  const modifications = await prisma.bookingModification.findMany({
+  const modifications = await db.bookingModification.findMany({
     where: { bookingId },
     select: { id: true },
   });
   if (modifications.length === 0) return [];
-  const links = await prisma.xeroObjectLink.findMany({
+  const links = await db.xeroObjectLink.findMany({
     where: {
       localModel: "BookingModification",
       localId: { in: modifications.map((modification) => modification.id) },
