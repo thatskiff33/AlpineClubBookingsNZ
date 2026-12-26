@@ -1104,17 +1104,19 @@ describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () =>
   });
 
   it.each([
-    ["before the scan", (row: object) => mocks.settlementFindMany.mockResolvedValueOnce([row]).mockResolvedValueOnce([])],
-    ["after the scan, before the lock", (row: object) => {
+    ["before the scan", 0, (row: object) => mocks.settlementFindMany.mockResolvedValueOnce([row]).mockResolvedValueOnce([])],
+    ["after the scan, before the lock", 1, (row: object) => {
       mocks.settlementFindMany.mockResolvedValueOnce([staleSettlement()]).mockResolvedValueOnce([]);
       mocks.settlementFindUnique.mockResolvedValue(row);
     }],
-  ])("leaves the beds and the payment alone when the payment was handed back near its deadline, %s (ALP-1144)", async (_when, reads) => {
+  ])("leaves the beds and the payment alone when the payment was handed back near its deadline, %s (ALP-1144)", async (_when, underLock, reads) => {
     // The deadline was an hour ago, and the organiser was given the payment half an hour before it.
     reads(staleSettlement({ cardPaymentReusedAt: new Date(NOW.getTime() - 1.5 * HOUR) }));
     mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1")]);
 
     expect((await reapStaleGroupSettlements(NOW)).reaped).toBe(0);
+    // Known at the scan, it is not asked about again: nothing reads Xero or takes the lock for it.
+    expect(mocks.settlementFindUnique).toHaveBeenCalledTimes(underLock);
     expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
     expect(mocks.cancelPaymentIntent).not.toHaveBeenCalled();
   });
