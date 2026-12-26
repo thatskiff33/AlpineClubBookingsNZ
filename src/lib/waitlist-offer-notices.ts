@@ -71,6 +71,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { sendAdminWaitlistOfferAlert, sendWaitlistOfferEmail } from "@/lib/email";
 import { sendAdminWaitlistNoticeUnsentAlert } from "@/lib/email/admin-alerts-waitlist-notice-unsent";
 import { KEYED_EMAIL_STATUS_SELECT } from "@/lib/email/keyed-email-state";
+import { isNeverHandedOver } from "@/lib/email/retry-selection";
 import { emailReachability } from "@/lib/email-reachability";
 import { clubSeasonOfStoredDate } from "@/lib/financial-year-server";
 import logger from "@/lib/logger";
@@ -589,7 +590,9 @@ export async function deliverWaitlistOfferNotices(notice: WaitlistOfferNotice, o
  *   whatever else remains. The keyed row exists only for an offer this
  *   release made, so this needs no further evidence; a bounce that arrived
  *   after `SENT` counts here too, and one whose email may already have arrived
- *   (`UNCONFIRMED`) does not (ALP-1124);
+ *   (`UNCONFIRMED`) does not (ALP-1124). A row never handed over, which reads
+ *   as told while the retry job may yet send it, counts here: the offer is over,
+ *   so that job retires it (ALP-1141);
  * - no row: never told when its owed notice still stands or passed its
  *   cut-off unsent (the once-ever alert's claim records that). An offer made
  *   before #5433, which wrote neither, counts as told, as every offer did.
@@ -622,7 +625,7 @@ export async function findNeverToldWaitlistOffers(
     made
       .filter((offer) => {
         const row = rows.get(offer.emailLogId);
-        return row ? !isOfferEmailRowTold(row) : owed.has(offer.markerId) || owed.has(offer.pastCutoffKey);
+        return row ? isNeverHandedOver(row) || !isOfferEmailRowTold(row) : owed.has(offer.markerId) || owed.has(offer.pastCutoffKey);
       })
       .map((offer) => offer.bookingId),
   );

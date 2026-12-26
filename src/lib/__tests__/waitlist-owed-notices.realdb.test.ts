@@ -170,6 +170,7 @@ const CASES = {
   lapseNeverHandedOver: caseIds("nho", 49 + 31),
   secondCopyNoEmails: caseIds("scn", 52 + 31),
   secondCopyBlocked: caseIds("scb", 55 + 31),
+  lapseBeforeHandover: caseIds("lbh", 58 + 31),
 };
 
 /** A case's owner's address: a walk-in placeholder for the one case about it (round 2, item 2). */
@@ -717,11 +718,14 @@ let harnessRole: { restore: () => void } | undefined;
       expect(await unsentAlertsFor(ids)).toBe(0);
     });
 
-    it("still counts a lapsed offer whose email never reached the mail server as never told (ALP-1124)", async () => {
-      const ids = CASES.lapseNeverHandedOver;
+    it.each([
+      ["the stranded-email sweep flagged as never sent (ALP-1124)", "lapseNeverHandedOver", "FAILED", EMAIL_RETRY_MAX_ATTEMPTS],
+      ["that sweep had not reached yet (ALP-1141)", "lapseBeforeHandover", "QUEUED", 1],
+    ] as const)("still counts as never told a lapsed offer whose email never reached the mail server, one %s", async (_label, key, status, attempts) => {
+      const ids = CASES[key];
       const offeredAt = new Date(Date.now() - WINDOW_MS - 2 * HOUR);
       await commitOfferThenStop(ids, offeredAt);
-      await offerEmailRow(ids, offeredAt, "FAILED", EMAIL_RETRY_MAX_ATTEMPTS, "PENDING");
+      await offerEmailRow(ids, offeredAt, status, attempts, "PENDING");
       await prisma.owedNotice.deleteMany({ where: { subjectId: ids.bookingId } });
 
       await waitlist.expireStaleOffers(CLUB_FORMAT_TEST);

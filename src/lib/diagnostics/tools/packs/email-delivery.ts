@@ -52,8 +52,8 @@ import {
 import { shouldPersistEmailHtml } from "@/lib/email/internal";
 import {
   EMAIL_RETRY_MAX_ATTEMPTS,
-  FIRST_EMAIL_ATTEMPT,
   STRANDED_QUEUED_MAX_AGE_MS,
+  isNeverHandedOver,
   isUnconfirmedDeliveryAwaitingOfficer,
 } from "@/lib/email/retry-selection";
 
@@ -215,7 +215,7 @@ const OUTCOME_BY_STATUS: Record<
 > = {
   SENT: () => ACCEPTED_BY_MAIL_SERVER,
   QUEUED: ({ attempts, handoverState }) =>
-    handoverState === "PENDING" && attempts === FIRST_EMAIL_ATTEMPT
+    isNeverHandedOver({ status: "QUEUED", attempts, handoverState })
       ? "waiting_to_send"
       : "handed_over_unconfirmed",
   FAILED: ({ attempts, blocked, handoverState, keepsCopy }) => {

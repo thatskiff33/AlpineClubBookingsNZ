@@ -620,6 +620,7 @@ describe("findNeverToldWaitlistOffers (D2: no offer-expired email for an offer n
     { bookingId: "unconfirmed", offeredAt: OFFERED_AT },
     { bookingId: "second-withheld", offeredAt: OFFERED_AT },
     { bookingId: "second-blocked", offeredAt: OFFERED_AT },
+    { bookingId: "never-handed-over", offeredAt: OFFERED_AT },
     { bookingId: "past-cutoff", offeredAt: OFFERED_AT },
     { bookingId: "legacy", offeredAt: OFFERED_AT },
     { bookingId: "no-offer-time", offeredAt: null },
@@ -650,12 +651,14 @@ describe("findNeverToldWaitlistOffers (D2: no offer-expired email for an offer n
           // ALP-1141: a second copy stopped by "No emails" or a blocked address leaves the first one's doubt.
           { id: emailId("second-withheld"), status: "SKIPPED_NO_EMAILS", attempts: 2, lastAttemptAt: NOW, handoverState: "UNCONFIRMED" },
           { id: emailId("second-blocked"), status: "BOUNCED", attempts: 2, lastAttemptAt: NOW, handoverState: "UNCONFIRMED" },
+          // Recorded, but not handed to the mail server before the offer lapsed: nothing has gone.
+          { id: emailId("never-handed-over"), status: "QUEUED", attempts: 1, lastAttemptAt: NOW, handoverState: "PENDING" },
         ]),
       },
       alertCooldown: { findMany: vi.fn().mockResolvedValue([{ key: `owed-notice-past-cutoff:${memberId("past-cutoff")}` }]) },
     };
     const neverTold = await findNeverToldWaitlistOffers(tx as never, offers);
-    expect([...neverTold].sort()).toEqual(["bounced", "failed", "owed", "past-cutoff", "replaying"]);
+    expect([...neverTold].sort()).toEqual(["bounced", "failed", "never-handed-over", "owed", "past-cutoff", "replaying"]);
     // The read carries the last attempt, which tells a live replay from a stale one (round 3, item 1), and the
     // handover, which tells an email that may have arrived from one never sent (ALP-1124); never the bodies.
     expect(tx.emailLog.findMany).toHaveBeenCalledWith(
