@@ -932,6 +932,8 @@ describe("redact-sensitive-json", () => {
       [`\\"token\\": Bearer \\nnewPassword: ${VALUE} was refused`, '\\"token\\":[REDACTED] \\nnewPassword:[REDACTED] was refused'],
       [`token: Bearer \\r\\n'newPassword': '${VALUE}' was refused`, "token:[REDACTED] \\r\\n'newPassword':[REDACTED] was refused"],
       [`token: Bearer \nnewPassword: ${VALUE} was refused`, "token:[REDACTED] \nnewPassword:[REDACTED] was refused"],
+      [`Authorization: Bearer Basic \\nAuthorization: Basic p@${VALUE} x`, "Authorization: Bearer Basic \\nAuthorization: Basic [REDACTED] x"],
+      [`sent Basic \\nAuthorization: Basic p@${VALUE} x`, "sent Basic \\nAuthorization: Basic [REDACTED] x"],
     ])("reads the name on the line after a scheme with no value: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });

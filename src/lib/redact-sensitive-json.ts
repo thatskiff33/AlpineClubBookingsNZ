@@ -404,10 +404,11 @@ const JSON_CREDENTIAL_PATTERN = new RegExp(
 /**
  * `Basic <value>` or `Bearer <value>`, with an `Authorization` name in front of it
  * when there is one. `redactSchemeValues` decides which of these is a credential.
+ * An `Authorization` after a written `\n` is the next line's own header, not a value.
  */
 const schemeValuePattern = (scheme: string) =>
   new RegExp(
-    `(${AUTHORIZATION}|\\b)(${scheme}\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES})${NOT_JSON}(?=(${WHOLE_WORD}))(${QUOTED_PHRASE}|(?=${VALUE_CHAR})${SCHEME_VALUE})`,
+    `(${AUTHORIZATION}|\\b)(${scheme}\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES}|(?<=\\\\)${BREAK_LETTER}(?:\\\\${BREAK_LETTER})*["'\\\\]*${NEXT_AUTHORIZATION})${NOT_JSON}(?=(${WHOLE_WORD}))(${QUOTED_PHRASE}|(?=${VALUE_CHAR})${SCHEME_VALUE})`,
     "gi"
   );
 /** A scheme whose value is on the next line, with an `Authorization` name when there is one. */
