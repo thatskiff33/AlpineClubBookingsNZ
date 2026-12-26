@@ -289,7 +289,7 @@ const AUTHORIZATION = `${AUTHORIZATION_NAME}["'\\\\]*\\s*${SEPARATOR}[\\s"'\\\\[
 /** The same with its scheme, which the rules for those read wherever it starts. */
 const NEXT_AUTHORIZATION = `${AUTHORIZATION}(?:Basic|Bearer)\\s`;
 /** Where a quote closes a value, and does not open the next one. */
-const VALUE_CLOSED = `(?=["'\\\\.:)}\\]>/!?]*(?:[\\s,;&|<]|(?<=\\\\)[nrt]|$))`;
+const VALUE_CLOSED = `(?=["'\`\\\\.:)}\\]>/!?]*(?:[\\s,;&|<]|(?<=\\\\)[nrt]|$))`;
 /**
  * A quoted value, which may be JSON with its quotes escaped, or hold an escaped quote.
  * A backslash may also be its last character: then it ends at the first quote. Node
@@ -304,15 +304,22 @@ const ESCAPED_QUOTED_VALUE = `(?:\\\\"(?:[^"\\\\]|\\\\\\\\(?:\\\\\\\\|\\\\?[^\\\
 /** A credential's name from inside its quotes. It is no value: what follows it is. */
 const NAME_IN_QUOTES = `(?:${AUTHORIZATION_NAME}|${TEXT_CREDENTIAL_NAMES})["'\\\\]+\\s*${SEPARATOR}`;
 /**
+ * The same after a scheme, for the header alone: a token may hold the word `secret` and
+ * stand before a quote and a colon, as in `"token: Bearer <value>": 401`.
+ */
+const HEADER_IN_QUOTES = `${AUTHORIZATION_NAME}["'\\\\]+\\s*${SEPARATOR}`;
+/** Where a name starts, which may be joined on to a line break written as `\n`. */
+const NAME_START = "(?:\\b|(?<=\\\\[nrt]))";
+/**
  * `name=value` or `name: value` in a sentence. Where the value runs on into another
  * credential's name (`secret: password: x`), that one's value goes too, and a scheme
  * joined on is left to the rules for those. `,`, `;`, `&` and a space end an unquoted
  * value, because they are what separates it from the next pair: a password that
- * holds one keeps what follows it. Text joined on to a quoted value goes with it. A
- * value that is itself an `Authorization` header is left to the scheme rules too.
+ * holds one keeps what follows it. Text joined on to a quoted value goes with it, but
+ * for what `VALUE_CLOSED` takes for the end of one. A value that is itself an `Authorization` header is left to the scheme rules too.
  */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
-  `\\b(${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE})\\s*(${SEPARATOR})\\s*(?:(?!["'\\\\]+${NAME_IN_QUOTES})((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED})|((?:[^,\\s;&]*?\\b${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*)*)(?!["'\\\\]*${NEXT_AUTHORIZATION})(?=(${WHOLE_WORD}))((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE}|[^,\\s;&])(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|\\b${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])*))`,
+  `${NAME_START}(${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE})\\s*(${SEPARATOR})\\s*(?:(?!["'\\\\]+${NAME_IN_QUOTES})((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED})|((?:[^,\\s;&]*?\\b${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*)*)(?!["'\\\\]*${NEXT_AUTHORIZATION})(?=(${WHOLE_WORD}))((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE}|[^,\\s;&])(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|\\b${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])*))`,
   "gi"
 );
 /**
@@ -361,7 +368,7 @@ const QUOTED_PHRASE = ['"', "'"]
  * address.
  */
 const SCHEME_VALUE_PATTERN = new RegExp(
-  `(\\b${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*(?:["'\\\\]*${AUTHORIZATION})?[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?!${NAME_IN_QUOTES})(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))${SCHEME_VALUE}?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!${VALUE_CHAR}|${INNER_QUOTES})))`,
+  `(${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*(?:["'\\\\]*${AUTHORIZATION})?[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES})(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))${SCHEME_VALUE}?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!${VALUE_CHAR}|${INNER_QUOTES})))`,
   "gi"
 );
 /**
@@ -378,7 +385,7 @@ const JSON_CREDENTIAL_PATTERN = new RegExp(
  */
 const schemeValuePattern = (scheme: string) =>
   new RegExp(
-    `(${AUTHORIZATION}|\\b)(${scheme}\\s+["'\\\\]*)(?!${NAME_IN_QUOTES})${NOT_JSON}(?=(${WHOLE_WORD}))(${QUOTED_PHRASE}|(?=${VALUE_CHAR})${SCHEME_VALUE})`,
+    `(${AUTHORIZATION}|\\b)(${scheme}\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES})${NOT_JSON}(?=(${WHOLE_WORD}))(${QUOTED_PHRASE}|(?=${VALUE_CHAR})${SCHEME_VALUE})`,
     "gi"
   );
 /** A scheme whose value is on the next line, with an `Authorization` name when there is one. */

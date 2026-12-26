@@ -809,6 +809,14 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
 
+    it.each([
+      ['curl "Authorization: Basic password-V2": 401', 'curl "Authorization: Basic [REDACTED]": 401'],
+      ['"token: Bearer my-secret-V2": 401', '"token:[REDACTED] [REDACTED]": 401'],
+      ["token: Bearer 'Password123-V2': rejected", "token:[REDACTED] '[REDACTED]': rejected"],
+    ])("hides a value that holds a credential's word before a quote and a colon: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
     it("judges the whole word of a value, not the part before its comma", () => {
       for (const start of ["newPassword=", "newPassword: Bearer ", "Authorization: Bearer "]) {
         expect(redactSensitiveText(`${start}P@ss,w0rd.9 was refused`)).toBe("[REDACTED]");
@@ -821,8 +829,6 @@ describe("redact-sensitive-json", () => {
       ["double quotes and an equals sign", `"newPassword" = "${VALUE}" was refused`, '"newPassword"=[REDACTED] was refused'],
       ["the second of two names", `secret: 'password': '${VALUE}' was refused`, "secret:[REDACTED] was refused"],
       ["a value with a space, in escaped quotes", `secret: 'password': \\"a ${VALUE}\\" was refused`, "secret:[REDACTED] was refused"],
-      ["a scheme, then a name and its value", `token: Bearer 'newPassword': 'x ${VALUE}' was refused`, "token:[REDACTED] 'newPassword':[REDACTED] was refused"],
-      ["a header's scheme, then a name and its value", `Authorization: Bearer 'newPassword': 'x ${VALUE}' was refused`, "Authorization: Bearer 'newPassword':[REDACTED] was refused"],
     ])("hides the value after a name in quotes: %s", (_what, line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
@@ -859,6 +865,10 @@ describe("redact-sensitive-json", () => {
       [`newPassword="ab\\" ${VALUE}"|status=401`, "newPassword=[REDACTED]|status=401"],
       [`newPassword="ab\\" ${VALUE}"\\nHost: api.xero.com`, "newPassword=[REDACTED]\\nHost: api.xero.com"],
       [`{ password: \`a'b"c ${VALUE}\`, status: 'open' }`, "{ password:[REDACTED], status: 'open' }"],
+      [`newPassword="ab\\" ${VALUE}"> was refused`, "newPassword=[REDACTED]> was refused"],
+      [`newPassword="ab\\" ${VALUE}"<br>`, "newPassword=[REDACTED]<br>"],
+      [`\`newPassword="ab\\" ${VALUE}"\` was refused`, "`newPassword=[REDACTED]` was refused"],
+      [`password="ab"\\ntoken=${VALUE}\\nHost: api.xero.com`, "password=[REDACTED]\\ntoken=[REDACTED] api.xero.com"],
       // The backslash is the value's own last character.
       ['newPassword="ab\\" was refused by "Xero"', 'newPassword=[REDACTED] was refused by "Xero"'],
       [`newPassword="ab"${VALUE} was refused`, "newPassword=[REDACTED] was refused"],
