@@ -1,5 +1,5 @@
 /**
- * ALP-1190 (`INV-PAY-032`): the group clean-up cancelling a joiner as something
+ * ALP-1190 (`INV-PAY-033`): the group clean-up cancelling a joiner as something
  * moves them on, on real PostgreSQL.
  *
  * The clean-up judges its joiners from one read and cancels them one write at a
@@ -27,7 +27,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "@/lib/__tests__/helpers/clock";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
-import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
+import { backendPid, raiseRaceTransactionBudget, untilBlockedBy } from "./support/race-lock-waits";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 const OFFICER_ID = "race-alp1190-officer";
@@ -56,6 +56,7 @@ let holdRoute: typeof import("@/app/api/admin/bookings/[id]/capacity-hold/route"
 let rowHolderClient: PrismaClient;
 let observerClient: PrismaClient;
 let cancelledEmail: ReturnType<typeof vi.spyOn>;
+let restoreBudget = () => {};
 
 (RUN ? describe : describe.skip)(
   "the group clean-up cancels a joiner as an officer holds their beds - real PostgreSQL (ALP-1190)",
@@ -90,6 +91,8 @@ let cancelledEmail: ReturnType<typeof vi.spyOn>;
       assertSafeRaceDbUrl(RACE_DB_URL, "group clean-up capacity hold");
       process.env.DATABASE_URL = RACE_DB_URL;
       ({ prisma } = await import("@/lib/prisma"));
+      // The route passes no options, and queues here for as long as the clean-up takes to get to its write.
+      restoreBudget = raiseRaceTransactionBudget(prisma);
       ({ reapStaleGroupSettlements } = await import("@/lib/cron-group-settlement-reaper"));
       holdRoute = await import("@/app/api/admin/bookings/[id]/capacity-hold/route");
 
@@ -137,6 +140,7 @@ let cancelledEmail: ReturnType<typeof vi.spyOn>;
 
     afterAll(async () => {
       if (!prisma) return;
+      restoreBudget();
       await deleteFixtures();
       await Promise.all([rowHolderClient?.$disconnect(), observerClient?.$disconnect()]);
     });

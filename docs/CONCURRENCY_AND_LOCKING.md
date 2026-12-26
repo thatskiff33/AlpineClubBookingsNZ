@@ -7745,8 +7745,9 @@ orders those two, so the row does (ALP-1190). The cancel's guarded `updateMany` 
 requires the joiner's place time to be the one it judged (`groupPlaceUnchangedWhere`),
 and a hold moves that time in its own statement. A hold saved first makes the cancel
 match nothing: the joiner keeps their place, and nothing is recorded, emailed or
-counted for them. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`, so
-one that reaches the row after any cancel answers 409 and is not audited. A release
+counted for them. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`: one
+cancelled between its read and its write answers 409 and is not audited, and one that
+reads the booking already cancelled is refused there. A release
 clears no hold and acts on CONFIRMED children, whom the hold route refuses. Both
 orders run in `group-clean-up-capacity-hold-race.realdb.test.ts`. Two
 settlement writes take no `lock(1)`: the refund flips in
