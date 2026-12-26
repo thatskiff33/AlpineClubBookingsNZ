@@ -8,6 +8,21 @@ import {
   MEMBER_CHANGE_ESTIMATE_FORBIDDEN,
   MEMBER_REQUEST_FORBIDDEN,
 } from "@/lib/member-refusal-copy";
+import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+
+/**
+ * Asking a Booking Officer to allow a booking that breaks a rule. Whoever sends
+ * it, member or officer, finds it in their own list on My Bookings.
+ */
+const EXCEPTION_REQUEST = {
+  failed: "Failed to send the request",
+  outcome: "the request was sent",
+  check:
+    "Copy your explanation, then open My Bookings and look for the request under My booking-rule requests before sending it again.",
+} satisfies WriteWording;
+
+/** For a throw that is not the request's own refusal, such as a bug. */
+export const EXCEPTION_REQUEST_UNVERIFIED = unverifiedWriteMessage(EXCEPTION_REQUEST.outcome, EXCEPTION_REQUEST.check);
 
 /**
  * How the booking page's own controls word a refused or unanswered request
@@ -16,6 +31,8 @@ import {
  * `_lib/booking-detail-viewer.ts`). The switch to Internet Banking is offered to
  * the owner only, so it is always worded for a member; the promo correction on a
  * finished stay is offered to an officer only, so it is always worded for one.
+ * The booking wizard's exception request is always the signed-in member's own,
+ * so it too is always worded for a member.
  *
  * A 4xx keeps the route's sentence, and every one is sent before the booking is
  * changed. (A cancel's or a switch's 409 can follow an unpaid card payment being
@@ -23,10 +40,11 @@ import {
  * unconfirmed. Cancelling commits in steps (card refunds and linked bookings
  * follow the cancel itself), so its last catch can follow a cancelled booking,
  * and its busy 503 asks for the status to be checked rather than saying nothing
- * changed; that sentence is kept, as is the switch's, and the draft confirm's and
- * the deletes', which say nothing was saved. An appeal or change request is
- * recorded before the alerts that follow it, and a second one is refused only
- * while the first is waiting, so neither says that sending again is safe.
+ * changed; that sentence is kept, as is the switch's, and the draft confirm's,
+ * the deletes' and the change exception's, which say nothing was saved. An
+ * appeal, a change request or an exception request is recorded before the alerts
+ * that follow it, and a second one is refused only while the first is waiting, so
+ * none says that sending again is safe.
  */
 const BOOKING_WRITES = {
   notes: {
@@ -87,6 +105,10 @@ const BOOKING_WRITES = {
     outcome: "the request was sent",
     check: "Copy your note, then reload the page and look for the request under Change Requests before sending it again.",
   },
+  /** The edit panel's, on an existing booking. */
+  changeException: { ...EXCEPTION_REQUEST, contended: true },
+  /** The wizard's, whose route has no worded busy 503. */
+  newBookingException: EXCEPTION_REQUEST,
   promoCorrection: {
     failed: "Failed to send the promo correction request",
     outcome: "the promo correction request was sent",
@@ -100,6 +122,8 @@ type BookingWrite = keyof typeof BOOKING_WRITES;
 const MEMBER_FORBIDDEN: Partial<Record<BookingWrite, string>> = {
   refundAppeal: MEMBER_REQUEST_FORBIDDEN,
   changeRequest: MEMBER_REQUEST_FORBIDDEN,
+  changeException: MEMBER_REQUEST_FORBIDDEN,
+  newBookingException: MEMBER_REQUEST_FORBIDDEN,
 };
 
 export const bookingWrite = (audience: RefusalAudience, write: BookingWrite): WriteWording =>

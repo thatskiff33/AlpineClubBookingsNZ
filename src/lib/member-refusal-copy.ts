@@ -75,7 +75,10 @@ export const MEMBER_CANCEL_PREVIEW_FORBIDDEN =
 export const MEMBER_CHANGE_ESTIMATE_FORBIDDEN =
   `The price could not be worked out because access was refused. ${SIGN_IN_AGAIN}`;
 
-/** A refund appeal or a change request, which ask the club for something and change nothing themselves. */
+/**
+ * A refund appeal, a change request or a booking-rule exception request, which
+ * ask the club for something and change nothing themselves.
+ */
 export const MEMBER_REQUEST_FORBIDDEN =
   `Your request was not sent because access was refused. ${SIGN_IN_AGAIN}`;
 

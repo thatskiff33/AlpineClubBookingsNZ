@@ -322,6 +322,14 @@ export function bookingStayHasStarted(
   return storedDateOnly(checkIn) <= today;
 }
 
+/**
+ * ALP-1126 (`INV-PAY-016`): the check-in DAY is over, so the party may already
+ * be at the lodge. `bookingStayHasStarted` is true from the start of that day.
+ */
+export function bookingCheckInDayHasPassed(checkIn: Date, today: Date): boolean {
+  return storedDateOnly(checkIn) < today;
+}
+
 export function canModifyBookingStatusForRole(status: string, role: string): boolean {
   return isFutureEditStatusAllowed(status, role) || isInProgressEditStatusAllowed(status);
 }
