@@ -47,6 +47,7 @@ function makeOperation(overrides: Partial<XeroOperation> = {}): XeroOperation {
     resolveCreditNoteAmountCents: null,
     resolveRefusal: null,
     resolveReversalInvoiceAmountCents: null,
+    replaceReversalInvoiceAmountCents: null,
     reversalSaidNoneMade: false,
     ...overrides,
   };
@@ -56,7 +57,7 @@ const noop = () => {};
 
 function renderItem(
   operation: XeroOperation,
-  { canEdit = true, onMarkFailed = noop, onResolve = noop }: { canEdit?: boolean; onMarkFailed?: () => void; onResolve?: () => void } = {},
+  { canEdit = true, onMarkFailed = noop, onResolve = noop, onRecordReplacement = noop }: { canEdit?: boolean; onMarkFailed?: () => void; onResolve?: () => void; onRecordReplacement?: () => void } = {},
 ) {
   return render(
     <OperationItem
@@ -70,6 +71,7 @@ function renderItem(
       onMarkNonReplayable={noop}
       onResolve={onResolve}
       onMarkFailed={onMarkFailed}
+      onRecordReplacement={onRecordReplacement}
     />,
   );
 }
@@ -115,6 +117,31 @@ describe("OperationItem summary + raw toggle", () => {
   it("a view-only officer cannot answer a resolved reversal's question", () => {
     renderItem(makeOperation({ status: "FAILED", manuallyResolvedAt: "2026-06-30T00:00:00.000Z", resolveReversalInvoiceAmountCents: 3_000 }), { canEdit: false });
     expect(screen.getByRole("button", { name: "Say if it was made" })).toHaveProperty("disabled", true);
+  });
+  // ALP-1160 (`INV-INT-054`): made again in Xero after it was voided there.
+  it.each([
+    ["finished", { status: "SUCCEEDED" }],
+    ["failed", { status: "FAILED" }],
+    ["part-finished", { status: "PARTIAL" }],
+    ["resolved", { status: "PARTIAL", manuallyResolvedAt: "2026-06-30T00:00:00.000Z" }],
+  ] as const)("MUTATION: a %s reversal whose invoice was voided offers to record its replacement, and one whose invoice is live does not", (_state, row) => {
+    const onResolve = vi.fn();
+    const onRecordReplacement = vi.fn();
+    const { unmount } = renderItem(makeOperation({ ...row, replaceReversalInvoiceAmountCents: 3_000 }), { onResolve, onRecordReplacement });
+    expect(screen.getByText(/Its invoice was voided or deleted in Xero/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Record its replacement" }));
+    expect(onRecordReplacement).toHaveBeenCalledTimes(1);
+    expect(onResolve).not.toHaveBeenCalled();
+    // An unresolved one can still be resolved with no replacement.
+    expect(screen.queryAllByRole("button", { name: "Resolve (fixed in Xero)" })).toHaveLength(["failed", "part-finished"].includes(_state) ? 1 : 0);
+    unmount();
+
+    renderItem(makeOperation(row));
+    expect(screen.queryByRole("button", { name: "Record its replacement" })).toBeNull();
+  });
+  it("a view-only officer sees the replacement button disabled", () => {
+    renderItem(makeOperation({ status: "SUCCEEDED", replaceReversalInvoiceAmountCents: 3_000 }), { canEdit: false });
+    expect(screen.getByRole("button", { name: "Record its replacement" })).toHaveProperty("disabled", true);
   });
   it("shows the plain-English summary by default and reveals raw JSON on toggle", () => {
     renderItem(

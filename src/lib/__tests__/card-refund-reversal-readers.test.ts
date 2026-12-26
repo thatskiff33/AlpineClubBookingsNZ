@@ -54,6 +54,22 @@ const READERS: Array<{ file: string; token: string; count: number }> = [
   { file: "src/lib/xero-inbound/invoice.ts", token: "...(retired ?? {}),", count: 1 },
 ];
 
+// ALP-1160 (`INV-INT-054`): whether a voided reversal can be replaced is one
+// rule, on the status Xero gave. Each asker reads it from its one home.
+const STANDING_READERS = [
+  { file: "src/lib/xero-resolve-reversal-invoice.ts", token: "readReversalStandingByClose(", count: 3 },
+  { file: "src/lib/xero-resolve-reversal-invoice.ts", token: "link.active", count: 0 },
+  { file: "src/lib/xero-reversal-invoice-record.ts", token: "isInvoiceLinkCancelledInXero(link.metadata)", count: 1 },
+  { file: "src/lib/xero-reversal-invoice-record.ts", token: "link.active", count: 0 },
+];
+
+describe("census: a voided reversal's replacement is asked for by one rule (ALP-1160)", () => {
+  it.each(STANDING_READERS)("$file has $token $count times", ({ file, token, count }) => {
+    const source = readFileSync(path.join(process.cwd(), file), "utf8");
+    expect(source.split(token).length - 1).toBe(count);
+  });
+});
+
 describe("census: every booking-bill reader excludes the reversal (#5017)", () => {
   it.each(READERS)("$file carries its exclusion", ({ file, token, count }) => {
     const source = readFileSync(path.join(process.cwd(), file), "utf8");

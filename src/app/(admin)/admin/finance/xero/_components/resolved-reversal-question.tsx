@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react"
 import { AlertTriangle } from "lucide-react"
-import { RESOLVE_REVERSAL_NOT_STATED_NOTICE, RESOLVE_REVERSAL_SAID_NONE_NOTICE } from "@/lib/xero-resolve-reversal-copy"
+import { REPLACE_REVERSAL_NOTICE, RESOLVE_REVERSAL_NOT_STATED_NOTICE, RESOLVE_REVERSAL_SAID_NONE_NOTICE } from "@/lib/xero-resolve-reversal-copy"
 import { ToneChip } from "./shared"
 import type { XeroOperation } from "./types"
 
@@ -23,6 +23,25 @@ export function ResolvedReversalQuestion({ operation, children }: {
     <div className="flex flex-wrap items-center gap-2">
       {saidNone ? null : <ToneChip tone="warning" icon={AlertTriangle}>Needs an answer</ToneChip>}
       <p className="text-xs text-muted-foreground">{saidNone ? RESOLVE_REVERSAL_SAID_NONE_NOTICE : RESOLVE_REVERSAL_NOT_STATED_NOTICE}</p>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * ALP-1160 (`INV-INT-054`): under a failed card refund's reversal, failed or
+ * finished, resolved or not, once every invoice on record for it was voided or
+ * deleted in Xero. An officer who made another there records it here. Nothing
+ * under any other row; `children` is the button, as above.
+ */
+export function VoidedReversalNotice({ operation, children }: {
+  operation: Pick<XeroOperation, "replaceReversalInvoiceAmountCents">
+  children: ReactNode
+}) {
+  if (operation.replaceReversalInvoiceAmountCents === null) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="text-xs text-muted-foreground">{REPLACE_REVERSAL_NOTICE}</p>
       {children}
     </div>
   )

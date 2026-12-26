@@ -238,6 +238,26 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     expect(mocks.complete).not.toHaveBeenCalled();
   });
 
+  it("MUTATION: a run left over when an officer recorded an invoice pays nothing onto it and writes nothing, whichever link it finds (ALP-1160)", async () => {
+    const linked = (byHand: boolean) => {
+      mocks.linkFindFirst.mockImplementation(async ({ where }: { where: { role: string } }) =>
+        where.role === "CARD_REFUND_REVERSAL_INVOICE" ? { xeroObjectId: "inv-hand", xeroObjectNumber: "INV-7", active: true, metadata: { documentDate: CLOSED_ON, amountCents: 8_000 } } : null);
+      mocks.linkFindMany.mockImplementation(async ({ where }: { where: { role?: string } }) =>
+        where.role === "CARD_REFUND_REVERSAL_INVOICE" ? [{ metadata: { status: "VOIDED" } }, { metadata: byHand ? { recordedByHand: true } : {} }] : []);
+    };
+    linked(true);
+    await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).resolves.toBeNull();
+    expect(mocks.createInvoices).not.toHaveBeenCalled();
+    expect(mocks.createPayment).not.toHaveBeenCalled();
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.fail).not.toHaveBeenCalled();
+
+    // One the app made itself goes on to its receipt.
+    linked(false);
+    await createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never);
+    expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: "inv-hand" }));
+  });
+
   it("an invoice already linked is not created again, and a voided one is not raised", async () => {
     mocks.linkFindFirst.mockImplementation(async (query: { where: { role: string } }) => {
       if (query.where.role === "CARD_REFUND_REVERSAL_INVOICE") {

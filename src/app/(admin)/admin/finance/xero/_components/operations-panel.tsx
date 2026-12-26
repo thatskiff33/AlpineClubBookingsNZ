@@ -21,7 +21,7 @@ import { AWAITS_REFUND_NOTE_ANSWER_LABEL } from "@/lib/bank-refund-void-follow-u
 import { redactSensitiveText } from "@/lib/redact-sensitive-json"
 import { summarizeXeroOperation } from "@/lib/xero-operation-summaries"
 import { failureStateAfterStatusChange, isResolvedInXero, resolutionLabel } from "@/lib/xero-operation-resolution"
-import { resolvedReversalActionLabel } from "@/lib/xero-resolve-reversal-copy"
+import { REPLACE_REVERSAL_LABEL, resolvedReversalActionLabel } from "@/lib/xero-resolve-reversal-copy"
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app"
 import { resetXeroOperationsDatasetSearchParams } from "@/lib/admin-dataset-reset-state"
 import { useClubTime } from "@/components/club-time-provider"
@@ -43,7 +43,7 @@ import { xeroListQuery } from "./xero-list-query"
 import type { SkippedOperation, XeroOperation } from "./types"
 import { useClubFormat } from "@/components/club-format-provider"
 import { XeroFailureExplanation } from "@/components/admin/xero-failure-explanation"
-import { ResolvedReversalQuestion } from "./resolved-reversal-question"
+import { ResolvedReversalQuestion, VoidedReversalNotice } from "./resolved-reversal-question"
 import { useResolveOperation } from "./use-resolve-operation"
 import {
   ADMIN_LIST_DEFAULT_PAGE_SIZE,
@@ -246,7 +246,7 @@ export function OperationsPanel({
     }
   }, [clearActionError, failAction, operationsQuery])
 
-  const { resolveOperation, resolveDialogs } = useResolveOperation({
+  const { resolveOperation, recordReplacement, resolveDialogs } = useResolveOperation({
     prompt,
     failAction,
     clearActionError,
@@ -474,6 +474,7 @@ export function OperationsPanel({
                 onRetry={() => void retryOperation(operation.id)}
                 onMarkNonReplayable={() => void markNonReplayable(operation.id)}
                 onResolve={() => void resolveOperation(operation)}
+                onRecordReplacement={() => recordReplacement(operation)}
                 onMarkFailed={() => void markFailed(operation.id)}
                 onRecordReceiptAgain={() => void recoverReceipt(operation.id, "record-again")}
                 onWithdrawCredit={() => void recoverReceipt(operation.id, "withdraw")}
@@ -509,6 +510,7 @@ export function OperationItem({
   onMarkNonReplayable,
   onResolve,
   onMarkFailed,
+  onRecordReplacement,
   onRecordReceiptAgain,
   onWithdrawCredit,
 }: {
@@ -524,6 +526,7 @@ export function OperationItem({
   onMarkNonReplayable: () => void
   onResolve: () => void
   onMarkFailed: () => void
+  onRecordReplacement: () => void
   onRecordReceiptAgain?: () => void
   onWithdrawCredit?: () => void
 }) {
@@ -653,6 +656,11 @@ export function OperationItem({
           ) : null}
         </div>
       )}
+      <VoidedReversalNotice operation={operation}>
+        <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onRecordReplacement} disabled={resolving}>
+          {resolving ? "Recording..." : REPLACE_REVERSAL_LABEL}
+        </ViewOnlyActionButton>
+      </VoidedReversalNotice>
       {summary ? (
         <div className="rounded-md bg-muted p-2">
           <div className="flex flex-wrap items-center justify-between gap-2">

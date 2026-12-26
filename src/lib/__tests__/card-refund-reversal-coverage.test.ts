@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   grossLinkedCents: 0,
-  links: [] as Array<{ role?: string; metadata: unknown }>,
+  links: [] as Array<{ localId?: string; role?: string; metadata: unknown }>,
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -28,7 +28,7 @@ import {
   liveCardRefundReversalCents,
   readPendingCardRefundReversalCents,
 } from "@/lib/xero-card-refund-reversal-outbox";
-import { sumRefundCreditNoteCoverageCents, type ResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
+import { readCardRefundReversalCentsByPayment, sumRefundCreditNoteCoverageCents, type ResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
 
 const resolved: ResolvedRefundCreditNoteCoverage = {
   coveredCents: 0,
@@ -94,6 +94,37 @@ describe("net refund-note coverage after a Stripe reversal (#4369)", () => {
     const cardAsk = uncovered - Math.min(uncovered, closeUncovered);
     expect(uncovered).toBe(closeUncovered);
     expect(cardAsk).toBe(0);
+  });
+});
+
+// ALP-1160: a reversal voided in Xero, and the one an officer made in its place.
+describe("a reversal made again counts its failed refund once (ALP-1160)", () => {
+  const link = (amountCents: number | undefined, closeTaskId?: string, status?: string, localId = "pay-1") => ({ localId, role: CARD_REFUND_REVERSAL_INVOICE_ROLE, metadata: { amountCents, closeTaskId, status } });
+  const raised = async () => Object.fromEntries(await readCardRefundReversalCentsByPayment(["pay-1", "pay-2"], undefined, "raised"));
+
+  it("MUTATION: the failures a payment's reversals answered count one per close, at its largest, in either order", async () => {
+    state.links = [link(3_000, "close-1", "VOIDED"), link(3_000, "close-1", "AUTHORISED")];
+    expect(await raised()).toEqual({ "pay-1": 3_000 });
+    state.links = [link(3_000, "close-1", "VOIDED"), link(3_000, "close-1", "DELETED"), link(3_000, "close-1")];
+    expect(await raised()).toEqual({ "pay-1": 3_000 });
+    for (const amounts of [[2_000, 3_000], [3_000, 2_000]]) {
+      state.links = amounts.map((cents) => link(cents, "close-1", "VOIDED"));
+      expect(await raised()).toEqual({ "pay-1": 3_000 });
+    }
+  });
+
+  it("MUTATION: another close, another payment, and a link that names no close each count alone", async () => {
+    state.links = [link(3_000, "close-1", "VOIDED"), link(3_000, "close-1"), link(2_000, "close-2"), link(1_000), link(1_000), link(500, "close-1", undefined, "pay-2"), link(undefined, "close-3")];
+    expect(await raised()).toEqual({ "pay-1": 7_000, "pay-2": 500 });
+  });
+
+  it("MUTATION: cover takes off the live one only, and a late read of the first, its link on again, changes nothing", async () => {
+    // $80 of card notes, the $30 failed refund's reversal voided and made again: $50 covered.
+    state.grossLinkedCents = 8_000;
+    state.links = [link(3_000, "close-1", "VOIDED"), link(3_000, "close-1", "PAID")];
+    expect(await sumRefundCreditNoteCoverageCents("pay-1", resolved)).toBe(5_000);
+    state.links = [link(3_000, "close-1", "VOIDED")];
+    expect(await sumRefundCreditNoteCoverageCents("pay-1", resolved)).toBe(8_000);
   });
 });
 

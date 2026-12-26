@@ -7,7 +7,7 @@
 import type { XeroSyncOperation } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-interface Link { active: boolean; localId: string; xeroObjectType: string; xeroObjectId: string; role: string; metadata: Record<string, unknown> }
+interface Link { active: boolean; localId: string; xeroObjectType: string; xeroObjectId: string; xeroObjectNumber?: string; role: string; metadata: Record<string, unknown> }
 
 const world = vi.hoisted(() => ({
   row: null as unknown,
@@ -84,6 +84,7 @@ vi.mock("@/lib/xero-sync", () => ({ upsertXeroObjectLink: async (link: Link) => 
 
 import { namedReversalInvoiceId, responsePayloadStating, saysNoReversalInvoiceWasMade } from "@/lib/xero-card-refund-reversal-outbox";
 import {
+  REPLACE_REVERSAL_NONE_REFUSED_MESSAGE,
   RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE,
   RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE,
   RESOLVE_REVERSAL_BUSY_MESSAGE,
@@ -103,6 +104,8 @@ const MADE = { invoiceID: "inv-hand", invoiceNumber: "INV-7", status: "AUTHORISE
 const NAMING = { lastErrorCode: CODE, lastErrorMessage: "Do not retry.", responsePayload: responsePayloadStating({ kept: 1 }, { unrecordedInvoiceId: "inv-late" }) };
 
 const reversalLink = (xeroObjectId: string, closeTaskId: string, localId = "pay-1"): Link => ({ active: true, localId, xeroObjectType: "INVOICE", xeroObjectId, role: ROLE, metadata: { closeTaskId } });
+/** As Xero's void leaves it: off, with the status. `active` can come back on by itself. */
+const voided = (xeroObjectId: string, closeTaskId = "close-1", over: { active?: boolean; status?: string } = {}): Link => ({ ...reversalLink(xeroObjectId, closeTaskId), active: over.active ?? false, metadata: { closeTaskId, status: over.status ?? "VOIDED" } });
 const give = (offered: { reversalInvoiceNumber?: string; noReversalInvoiceMade?: true; operationUpdatedAt?: string; creditNoteNumber?: string }) =>
   resolveReversalInvoice({ operation: { ...row() }, offered: { operationUpdatedAt: row().updatedAt.toISOString(), ...offered }, readAt: AT, reason: "Made in Xero", resolvedById: "officer-1" });
 const number = (reversalInvoiceNumber = "INV-7") => give({ reversalInvoiceNumber });
@@ -135,8 +138,8 @@ describe("which rows ask, and for what (ALP-1102)", () => {
     const linked = { ...row(), id: "op-linked", requestPayload: { ...(row().requestPayload as object), closeTaskId: "close-2" } };
     world.links = [reversalLink("inv-2", "close-2")];
     const prompt = await readResolveReversalPrompts([row(), other, saidNone, linked]);
-    expect(prompt("op-1")).toEqual({ resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false });
-    expect(prompt("op-none")).toEqual({ resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: true });
+    expect(prompt("op-1")).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false });
+    expect(prompt("op-none")).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: true });
     for (const id of ["op-other", "op-linked"]) expect(prompt(id).resolveReversalInvoiceAmountCents).toBeNull();
     expect((await readResolveReversalPrompts([other]))("op-other").resolveReversalInvoiceAmountCents).toBeNull();
   });
@@ -148,10 +151,9 @@ describe("which rows ask, and for what (ALP-1102)", () => {
   });
 
   it("leaves one whose invoice is on record to the ordinary resolve, and refuses a second number", async () => {
-    world.links = [reversalLink("inv-1", "close-1")];
-    row().xeroObjectNumber = "INV-1";
+    world.links = [{ ...reversalLink("inv-1", "close-1"), xeroObjectNumber: "INV-1" }];
     expect(await give({})).toBeNull();
-    expect(await number()).toEqual(refusal(/already on record as INV-1, and another number cannot replace it, even if it was voided/));
+    expect(await number()).toEqual(refusal(/already on record as INV-1, and another number can replace it only once the app has heard that it was voided/));
   });
 
   describe("MUTATION: one whose invoice is on record with no Stripe receipt is read in Xero first, as no Retry comes after a resolve", () => {
@@ -168,9 +170,9 @@ describe("which rows ask, and for what (ALP-1102)", () => {
     });
 
     it("tells the officers of one voided in Xero, found by this read or before it", async () => {
-      world.reconcile.mockImplementation(async () => void Object.assign(links()[0]!, { active: false }));
+      world.reconcile.mockImplementation(async () => void Object.assign(links()[0]!, { active: false, metadata: { closeTaskId: "close-1", status: "VOIDED" } }));
       expect(await give({})).toBeNull();
-      expect(report()).toContain("If you made another invoice in its place, void that one too");
+      expect(report()).toContain("If you made another invoice in its place, open the operation under Xero operations and press");
       expect(report()).toContain("xero-success-after-resolution:op-1:voided-before-receipt:inv-1");
       world.reconcile.mockClear();
       world.alert.mockClear();
@@ -392,6 +394,100 @@ describe("recording the answer (ALP-1102)", () => {
     world.busy = () => new Error("broken");
     await expect(number()).rejects.toThrow("broken");
     untouched();
+  });
+});
+
+describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
+  const prompt = async () => (await readResolveReversalPrompts([row()]))("op-1");
+  const REPLACE = { resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false };
+  const NOTHING = { ...REPLACE, replaceReversalInvoiceAmountCents: null };
+  const onRecord = refusal(/another number can replace it only once the app has heard that it was voided/);
+  /** What a finished row keeps, whatever is recorded beside it. */
+  const FINISHED = { status: "SUCCEEDED", xeroObjectType: "INVOICE", xeroObjectId: "inv-app", xeroObjectNumber: "INV-1", manuallyResolvedAt: null, manuallyResolvedReason: null };
+
+  it.each(["FAILED", "PARTIAL", "SUCCEEDED"])("asks a %s row for its replacement, resolved or not, and takes a number only", async (status) => {
+    Object.assign(row(), { status });
+    world.links = [voided("inv-1"), voided("inv-2", "close-1", { status: "DELETED" })];
+    expect(await prompt()).toEqual(REPLACE);
+    row().manuallyResolvedAt = AT;
+    expect(await prompt()).toEqual(REPLACE);
+    expect(await none()).toEqual(refusal(REPLACE_REVERSAL_NONE_REFUSED_MESSAGE));
+    expect(links()).toHaveLength(2);
+    expect(await number()).toMatchObject({ metadata: { reversalInvoiceId: "inv-hand", replacesVoidedInvoice: true } });
+    expect(links()).toHaveLength(3);
+    expect(await prompt()).toEqual(NOTHING);
+    expect(await number()).toEqual(onRecord);
+  });
+
+  it("MUTATION: asks for none, and takes none, while any one on record is live", async () => {
+    world.links = [voided("inv-1"), reversalLink("inv-2", "close-1")];
+    expect(await prompt()).toEqual(NOTHING);
+    expect(await number()).toEqual(onRecord);
+    expect(links()).toHaveLength(2);
+  });
+
+  it("MUTATION: goes by the status Xero gave, never by whether the link is on", async () => {
+    world.links = [voided("inv-1", "close-1", { active: true })];
+    expect(await prompt()).toEqual(REPLACE);
+    world.links = [{ ...reversalLink("inv-1", "close-1"), active: false }];
+    expect(await prompt()).toEqual(NOTHING);
+    expect(await number()).toEqual(onRecord);
+  });
+
+  it.each(["FAILED", "PARTIAL", "SUCCEEDED"])("MUTATION: checks again under the locks: a %s row's replacement recorded meanwhile stands", async (status) => {
+    Object.assign(row(), { status });
+    world.links = [voided("inv-1")];
+    world.beforeClaim = () => void links().push(reversalLink("inv-other", "close-1"));
+    expect(await number()).toEqual(onRecord);
+    expect(links()).toHaveLength(2);
+  });
+
+  it("MUTATION: takes nothing for a finished row with none on record, before the claim or under it", async () => {
+    Object.assign(row(), FINISHED);
+    expect(await prompt()).toEqual(NOTHING);
+    expect(await number()).toEqual(refusal(RESOLVE_REVERSAL_NOT_ASKED_MESSAGE));
+    expect(await none()).toEqual(refusal(RESOLVE_REVERSAL_NOT_ASKED_MESSAGE));
+    world.links = [voided("inv-1")];
+    world.beforeClaim = () => { world.links = []; };
+    expect(await number()).toEqual(refusal(RESOLVE_REVERSAL_NOT_ASKED_MESSAGE));
+    expect(links()).toEqual([]);
+  });
+
+  it("MUTATION: leaves a finished row its status, its own invoice and no resolved mark, and asks none of what guards that mark", async () => {
+    Object.assign(row(), FINISHED);
+    world.links = [voided("inv-app")];
+    world.precheck = "Only a failed operation can be resolved.";
+    expect(await number()).toMatchObject({ metadata: { reversalInvoiceId: "inv-hand" } });
+    expect(row()).toMatchObject(FINISHED);
+    expect(links()[1]).toMatchObject({ xeroObjectId: "inv-hand", metadata: { closeTaskId: "close-1", recordedByHand: true, resolvedOperationId: "op-1" } });
+  });
+
+  it("MUTATION: marks an unresolved failed or part-finished row resolved, so no Retry runs on the replacement", async () => {
+    for (const status of ["FAILED", "PARTIAL"]) {
+      Object.assign(row(), { status, manuallyResolvedAt: null });
+      world.links = [voided("inv-1")];
+      expect(await number()).toMatchObject({ metadata: { reversalInvoiceId: "inv-hand" } });
+      expect(row()).toMatchObject({ status, manuallyResolvedAt: expect.any(Date), manuallyResolvedById: "officer-1" });
+    }
+  });
+
+  it("refuses a retry that ran, a stale page and the voided invoice's own number", async () => {
+    Object.assign(row(), FINISHED);
+    world.links = [voided("inv-hand")];
+    expect(await number()).toEqual(refusal(/already on record for another failed refund|already recorded here/));
+    expect(await give({ reversalInvoiceNumber: "INV-7", operationUpdatedAt: "2026-06-01T00:00:00.000Z" })).toEqual(refusal(RESOLVE_REVERSAL_STALE_MESSAGE));
+    world.links = [voided("inv-1")];
+    world.retrying = true;
+    expect(await number()).toEqual(refusal(RESOLVE_REVERSAL_CHANGED_MESSAGE));
+    expect(links()).toHaveLength(1);
+  });
+
+  it("leaves a finished row with no answer to the ordinary route, and reads nothing", async () => {
+    Object.assign(row(), FINISHED);
+    world.links = [voided("inv-1")];
+    expect(await give({})).toBeNull();
+    expect(world.reconcile).not.toHaveBeenCalled();
+    expect(world.alert).not.toHaveBeenCalled();
   });
 });
 

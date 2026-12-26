@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TEST_XERO_CLAIMED_AT, xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
 type Row = Pick<XeroSyncOperation, "id" | "status" | "startedAt" | "completedAt" | "manuallyResolvedAt" | "lastErrorCode" | "lastErrorMessage" | "xeroObjectId" | "updatedAt"> & { requestPayload: unknown; responsePayload: unknown };
-interface Link { localId: string; xeroObjectId: string; active: boolean; metadata: { closeTaskId: string } }
+interface Link { localId: string; xeroObjectId: string; active: boolean; metadata: { closeTaskId: string; status?: string } }
 
 const world = vi.hoisted(() => ({
   row: null as unknown,
@@ -103,6 +103,7 @@ const REVERSAL = { bookingId: "booking-1", paymentId: "pay-1", closeTaskId: "clo
 const run = () => recordCreatedReversalInvoice({ claim: xeroClaim("op-1"), reversal: REVERSAL, ...LATE, documentDate: "2026-07-01", requestPayload: { sent: true } });
 const failure = async () => run().then(() => null, (error: unknown) => error as Error);
 const linkOf = (xeroObjectId: string, over: Partial<Link> = {}): Link => ({ localId: "pay-1", xeroObjectId, active: true, metadata: { closeTaskId: "close-1" }, ...over });
+const VOIDED = { closeTaskId: "close-1", status: "VOIDED" };
 const failsTheRecord = () => { world.record = () => { throw new Error("canceling statement due to lock timeout"); }; };
 const alertKeys = () => world.alert.mock.calls.map(([alert]) => (alert as { key: string }).key);
 const alerted = () => JSON.stringify(world.alert.mock.calls);
@@ -189,16 +190,21 @@ describe("recording the reversal invoice Xero just made (ALP-1102)", () => {
   });
 
   it.each([
-    ["live", true, "another-invoice", "void this one"],
-    ["voided", false, "voided-invoice", "Ask the treasurer"],
-  ])("stands down beside another of the close's that is %s, and names itself to the officers", async (_state, active, outcome, advice) => {
-    world.links = [linkOf("inv-other", { active })];
+    ["live", [linkOf("inv-other")], "another-invoice", "void this one"],
+    ["live, its link off", [linkOf("inv-other", { active: false })], "another-invoice", "void this one"],
+    ["voided", [linkOf("inv-other", { active: false, metadata: VOIDED })], "voided-invoice", "and give this one's number"],
+    ["voided, its link on again", [linkOf("inv-other", { metadata: VOIDED })], "voided-invoice", "and give this one's number"],
+    // ALP-1160: made again by an officer, and that one voided too or not.
+    ["one voided and one live", [linkOf("inv-first", { active: false, metadata: VOIDED }), linkOf("inv-other")], "another-invoice", "void this one"],
+    ["two voided", [linkOf("inv-first", { active: false, metadata: VOIDED }), linkOf("inv-other", { active: false, metadata: { closeTaskId: "close-1", status: "DELETED" } })], "voided-invoice", "and give this one's number"],
+  ])("MUTATION: stands down beside another of the close's (%s), and names itself to the officers", async (_state, held, outcome, advice) => {
+    world.links = [...held];
     expect(await failure()).toMatchObject({ outcome, closeHasAnother: true });
-    expect(links()).toHaveLength(1);
+    expect(links()).toHaveLength(held.length);
     expect(row().lastErrorCode).toBeNull();
     expect(alerted()).toContain("inv-late");
     expect(alerted()).toContain(advice);
-    expect(alerted()).toContain("press Retry to finish it");
+    expect(alerted().includes("press Retry to finish it")).toBe(outcome === "another-invoice");
   });
 
   it("takes back a none-was-made and names itself, on a row an officer resolved", async () => {
@@ -341,7 +347,7 @@ describe("the look at the row after a record that failed (ALP-1102)", () => {
     it.each([
       { outcome: "same-invoice", link: linkOf("inv-late"), resolved: true, code: null },
       { outcome: "another-invoice", link: linkOf("inv-other"), resolved: true, code: null },
-      { outcome: "voided-invoice", link: linkOf("inv-other", { active: false }), resolved: false, code: null },
+      { outcome: "voided-invoice", link: linkOf("inv-other", { active: false, metadata: VOIDED }), resolved: false, code: null },
       { outcome: "resolved-by-hand", link: null, resolved: true, code: CODE },
     ])("MUTATION: finds it settled meanwhile ($outcome), and tells nobody twice", async ({ outcome, link, resolved, code }) => {
       byTheLastLook(() => {
