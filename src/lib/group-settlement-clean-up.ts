@@ -118,8 +118,9 @@ type GroupPlace = { groupPlaceSince: Date | null; updatedAt: Date };
 
 /**
  * ALP-1164: when a joiner came to stand where they do in the group: joined,
- * approved by an officer, bed claimed, or bed given back. Never `updatedAt` once
- * that is known: any save moves it, so a new arrival time would restart the wait.
+ * booking approved by an officer, bed claimed, or bed given back; or, confirmed
+ * free of charge, when an edit first gave them something to pay. Never `updatedAt`
+ * once that is known: any save moves it, so a new arrival time would restart the wait.
  * A database trigger keeps the column; a joiner not saved since it was added has
  * none, and `updatedAt` is then the best there is.
  */
@@ -142,8 +143,8 @@ export function claimedMomentsAgo(claimedAt: Date | null, now: Date): boolean {
 
 /**
  * Whether a PAYMENT_PENDING joiner of an expired FAILED or REFUNDED settlement
- * has had their own time: a full window since they joined, were approved, or were
- * last given back (`groupPlaceSince`). The row keeps its old clock while people go
+ * has had their own time: a full window since they joined, had their booking
+ * approved, or were last given back (`groupPlaceSince`). The row keeps its old clock while people go
  * on joining the group (ALP-1126, and ALP-1144 for a FAILED one), so on the
  * settlement's deadline alone someone who joined an hour ago would be cancelled at
  * the next run.

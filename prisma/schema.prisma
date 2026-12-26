@@ -2171,9 +2171,10 @@ model Booking {
   // and marks these PAID. Defaults false for every normal (each-pays) booking.
   organiserSettled          Boolean            @default(false)
   // ALP-1164: when an organiserSettled joiner came to stand where they do in the
-  // group (joined, approved, bed claimed or given back). Written ONLY by the
-  // trigger "Booking_stamp_group_place_since" (20270115050000_group_place_since),
-  // never by application code. NULL on every other booking, and on a joiner not
+  // group (joined, booking approved, bed claimed or given back), or, confirmed free
+  // of charge, first had something to pay. The trigger
+  // "Booking_stamp_group_place_since" (20270115050000_group_place_since) is its one
+  // writer: it ignores a value the application supplies. NULL on every other booking, and on a joiner not
   // saved since the column was added: `src/lib/group-settlement-clean-up.ts` is the
   // one reader, and falls back to `updatedAt`.
   groupPlaceSince           DateTime?

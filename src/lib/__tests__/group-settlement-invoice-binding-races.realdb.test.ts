@@ -292,6 +292,14 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
       });
     }
 
+    /** Backdates a joiner. The trigger keeps `groupPlaceSince` to itself, so it is off for this one write. */
+    async function placedInTheGroup(id: string, data: { createdAt?: Date; updatedAt: Date; groupPlaceSince: Date | null }) {
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        await tx.booking.update({ where: { id }, data });
+      });
+    }
+
     async function boundSettlement(fields: { xeroInvoiceId: string | null; amountCents: number }) {
       await prisma.groupBookingSettlement.create({
         data: {
@@ -762,7 +770,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
       const reapAt = new Date();
       const threeDaysAgo = new Date(reapAt.getTime() - 3 * 24 * 60 * 60 * 1000);
       await prisma.$executeRaw`UPDATE "GroupBookingSettlement" SET "updatedAt" = ${threeDaysAgo} WHERE id = ${SETTLEMENT_ID}`;
-      await prisma.booking.update({ where: { id: CHILD_A }, data: { updatedAt: threeDaysAgo, groupPlaceSince: threeDaysAgo } });
+      await placedInTheGroup(CHILD_A, { updatedAt: threeDaysAgo, groupPlaceSince: threeDaysAgo });
 
       const fence = () =>
         prisma.$transaction((tx) =>
@@ -1389,7 +1397,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           (await prisma.booking.findMany({ where: { id: { in: [CHILD_A, CHILD_B, CHILD_C] } }, orderBy: { id: "asc" }, select: { status: true } })).map((row) => row.status);
         const settlementRows = () => prisma.groupBookingSettlement.count({ where: { groupBookingId: GROUP_ID } });
         /** Joined before the club took any money: `@default(now())` is the machine's clock, not the frozen one. */
-        const joinedAt = (id: string, at: Date) => prisma.booking.update({ where: { id }, data: { createdAt: at, updatedAt: at, groupPlaceSince: at } });
+        const joinedAt = (id: string, at: Date) => placedInTheGroup(id, { createdAt: at, updatedAt: at, groupPlaceSince: at });
         /** Given back, then claimed by a press, as the settle writes it: a joiner already CONFIRMED is never claimed again. */
         const claimed = async (db: Pick<PrismaClient, "booking">, id: string) => {
           for (const status of ["PAYMENT_PENDING", "CONFIRMED"] as const) await db.booking.update({ where: { id }, data: { status, updatedAt: new Date() } });
@@ -2362,12 +2370,8 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
 
           describe("ALP-1164: a joiner's booking is saved, and the clean-up's waits run on from the claim, the give-back or the approval", () => {
             const savesArrivalTime = (id: string) => () => prisma.booking.update({ where: { id }, data: { expectedArrivalTime: "18:30", updatedAt: new Date() } });
-            /** As a joiner stood before the column was added: the trigger is off for this one write. */
-            const notStampedYet = (id: string, updatedAt: Date) =>
-              prisma.$transaction(async (tx) => {
-                await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
-                await tx.booking.update({ where: { id }, data: { groupPlaceSince: null, updatedAt } });
-              });
+            /** As a joiner stood before the column was added. */
+            const notStampedYet = (id: string, updatedAt: Date) => placedInTheGroup(id, { updatedAt, groupPlaceSince: null });
             const claimedBeforeTheRelease = async () => {
               await claimedThenStopped();
               await notStampedYet(CHILD_A, new Date(FROZEN_TEST_CLOCK_BASE_ISO));
@@ -2376,6 +2380,12 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
               await paymentFailedLongAgo();
               await notStampedYet(CHILD_A, LONG_AGO);
               await notStampedYet(CHILD_B, LONG_AGO);
+            };
+            const costs = (id: string, finalPriceCents: number) => () => prisma.booking.update({ where: { id }, data: { finalPriceCents, updatedAt: new Date() } });
+            const namesTheTime = () => prisma.booking.update({ where: { id: CHILD_A }, data: { groupPlaceSince: new Date(), updatedAt: new Date() } });
+            const onlyAFreeJoinerClaimed = async () => {
+              await child(CHILD_A, "CONFIRMED", 0);
+              await joinedAt(CHILD_A, new Date(FROZEN_TEST_CLOCK_BASE_ISO));
             };
             const anotherJoinerClaimed = async () => {
               await joins(prisma, CHILD_C, 2_000);
@@ -2386,8 +2396,8 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
               await prisma.booking.update({ where: { id: CHILD_A }, data: { status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", updatedAt: LONG_AGO } });
               await prisma.booking.update({ where: { id: CHILD_B }, data: { status: "CANCELLED" } });
             };
-            /** An edit left this one with no adult, which asks an officer without moving their status. */
-            const flaggedWhereTheyStand = async () => {
+            /** Flagged for an officer by an edit while confirmed, then given back before the answer. */
+            const flaggedThenGivenBack = async () => {
               await paymentFailedLongAgo();
               await prisma.booking.update({ where: { id: CHILD_A }, data: { adminReviewStatus: "PENDING" } });
               await prisma.booking.update({ where: { id: CHILD_B }, data: { status: "CANCELLED" } });
@@ -2401,6 +2411,8 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
               ["an arrival time saved by a joiner whose own time is up", paymentFailedLongAgo, 0, savesArrivalTime(CHILD_A), 1, ["CANCELLED", "CANCELLED"]],
               ["the first save since the release by a joiner whose bed was claimed before it", claimedBeforeTheRelease, 47, savesArrivalTime(CHILD_A), 48, ["PAYMENT_PENDING", "CONFIRMED"]],
               ["the first save since the release by a joiner given back before it", releasedBeforeTheRelease, 0, savesArrivalTime(CHILD_A), 1, ["CANCELLED", "CANCELLED"]],
+              ["a dearer edit by a joiner who already owed for their bed", claimedThenStopped, 47, costs(CHILD_A, 6_000), 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["a save that names the time itself", claimedThenStopped, 47, namesTheTime, 48, ["PAYMENT_PENDING", "CONFIRMED"]],
               ["no save at all since the release", claimedBeforeTheRelease, 47, async () => undefined, 48, ["PAYMENT_PENDING", "CONFIRMED"]],
             ] as const)("the wait is not restarted by %s", async (_save, group, savedAt, save, dueAt, after) => {
               await group();
@@ -2418,14 +2430,16 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
               ["a bed claimed again, with no settlement", claimedThenStopped, 47, () => claimed(prisma, CHILD_A), 95, ["PAYMENT_PENDING", "CONFIRMED"]],
               ["another joiner's bed claimed, with no settlement", claimedThenStopped, 47, anotherJoinerClaimed, 95, ["PAYMENT_PENDING", "CONFIRMED", "PAYMENT_PENDING"]],
               ["a bed claimed again, behind an open payment", anHourBeforeTheDeadline, 47, () => claimed(prisma, CHILD_A), 49, ["PAYMENT_PENDING", "PAYMENT_PENDING"]],
+              ["an edit that gives a joiner confirmed free of charge something to pay", onlyAFreeJoinerClaimed, 100, costs(CHILD_A, 4_500), 148, ["PAYMENT_PENDING"]],
               ["an officer approving the joiner's booking", waitingForAnOfficer, 47, approved, 95, ["CANCELLED", "CANCELLED"]],
-              ["an officer approving an edit that did not move the joiner", flaggedWhereTheyStand, 0, approved, 48, ["CANCELLED", "CANCELLED"]],
+              ["an officer approving a booking flagged before its bed was given back", flaggedThenGivenBack, 0, approved, 48, ["CANCELLED", "CANCELLED"]],
             ] as const)("the wait is restarted by %s", async (_move, group, movedAt, move, dueAt, after) => {
               await group();
               hoursLater(movedAt);
               await move();
               const before = await childStatuses();
-              // An arrival time saved on the way changes neither deadline.
+              // An arrival time saved a quarter of an hour later changes neither deadline.
+              hoursLater(movedAt + 0.25);
               await savesArrivalTime(CHILD_A)();
 
               hoursLater(dueAt - 0.5);

@@ -2144,8 +2144,8 @@ and **`INV-PAY-147`** (slice evidence).
   FAILED settlement; a REFUNDED one on a live group, which stays REFUNDED so the
   refunded payment can never settle it; and beds claimed with no settlement
   recorded, timed from the latest claim, never a later save (ALP-1164). $0.00
-  joiners owe nothing and stay. The last two are kept once check-in day has passed
-  ([INV-PAY-016]).
+  joiners owe nothing and stay; one an edit first charges is timed from that edit.
+  The last two are kept once check-in day has passed ([INV-PAY-016]).
 - **A settle that starts no payment, card or bank transfer, gives back the
   joiners it claimed**, in its own `lock(1)` step, unless the group is cancelled,
   paid, on a payment the claim did not see, on an outstanding payment, or
@@ -2170,8 +2170,8 @@ and **`INV-PAY-147`** (slice evidence).
   always keeps the children alive — both are re-checked on the fresh row
   under the shared lock.
 - **Each joiner has a full window of their own first** (ALP-1144), from when they
-  joined or were last given back or approved, not from any other save of their
-  booking (ALP-1164): the row keeps its old clock while people go on joining, so a
+  joined, were last given back, or had their booking approved by an officer, not
+  from any other save of it (ALP-1164): the row keeps its old clock while people go on joining, so a
   new joiner, or one an officer has just approved, would otherwise be cancelled at
   the next run.
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those

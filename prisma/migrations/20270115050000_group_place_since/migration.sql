@@ -1,8 +1,9 @@
 BEGIN;
 
 -- ALP-1164 (INV-PAY-032, INV-PAY-033): when a joiner the organiser pays for came
--- to stand where they do in the group: joined, approved by an officer, bed
--- claimed, or bed given back. The group settlement clean-up times a bed's claim
+-- to stand where they do in the group: joined, booking approved by an officer, bed
+-- claimed, or bed given back; or, for one confirmed free of charge, when an edit
+-- first gave them something to pay. The group settlement clean-up times a bed's claim
 -- and a joiner's own window from it. It read "updatedAt" before, which any save
 -- moves, so one joiner's new arrival time made the whole group's wait start again.
 --
@@ -20,6 +21,7 @@ BEGIN;
 --
 --    It copies the row's own "updatedAt", never a session clock: that is the time
 --    the clean-up compares with, written by the application (Prisma) on every save.
+--    A value a statement supplies for the column itself is ignored.
 --
 --    A row from before this release has no value. Its first save that does not move
 --    the joiner takes the "updatedAt" the row had until then, so a deploy does not
@@ -40,17 +42,25 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     NEW."groupPlaceSince" := NEW."updatedAt";
   ELSIF NEW."status" IS DISTINCT FROM OLD."status"
-    -- An edit can send a joiner who is waiting to be paid for to an officer
-    -- without moving their status, so their approval does not move it either.
+    -- An edit can flag a confirmed joiner for an officer and leave them confirmed.
+    -- Given back before the officer answers, they are already waiting for payment,
+    -- so the approval does not move their status.
     OR (
       NEW."status" = 'PAYMENT_PENDING'
       AND OLD."adminReviewStatus" = 'PENDING'
       AND NEW."adminReviewStatus" = 'APPROVED'
     )
+    -- The clean-up leaves a free joiner's bed alone however old its claim, so an
+    -- edit that adds a charge would otherwise lose them the bed at its next run.
+    OR (
+      NEW."status" = 'CONFIRMED'
+      AND OLD."finalPriceCents" <= 0
+      AND NEW."finalPriceCents" > 0
+    )
   THEN
     NEW."groupPlaceSince" := NEW."updatedAt";
-  ELSIF NEW."groupPlaceSince" IS NULL THEN
-    NEW."groupPlaceSince" := OLD."updatedAt";
+  ELSE
+    NEW."groupPlaceSince" := COALESCE(OLD."groupPlaceSince", OLD."updatedAt");
   END IF;
   RETURN NEW;
 END
