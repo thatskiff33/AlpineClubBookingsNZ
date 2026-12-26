@@ -479,7 +479,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/late-capture-refund-hold.ts::holdLateCaptureForTreasurerIfRequired#0": {"category":"payment","sink":"logAudit","action":"booking.payment.late_capture_refund_held"},
   "src/lib/late-capture-refund-setting-change.ts::auditLateCaptureSettingChange#0": {"category":"payment","sink":"logAudit","action":"booking-defaults.late_capture_refund_approval.changed"},
   "src/lib/late-capture-unrecorded-refunds.ts::readUnrecordedLateCaptureRefund#0": {"category":"payment","sink":"logAudit","action":"booking.payment.late_capture_refunded_outside_app","reviewed":["2581-applied"]},
-  "src/lib/manual-refund-task-audit.ts::recordManualRefundTaskClosureAudit#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) resolution === \"completed\" ? \"booking-payment.manual-refund-task.complete\" : \"booking-payment.manual-refund-task.dismiss\""},
+  "src/lib/manual-refund-task-audit.ts::recordManualRefundTaskClosureAudit#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) resolution === \"completed\" ? \"booking-payment.manual-refund-task.complete\" : DISMISS_ACTION"},
   "src/lib/manual-refund-task-dispute-reduction.ts::reduceDisputedHandBackOnce#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.manual-refund-task.reduce-by-lost-dispute"},
   "src/lib/manual-refund-task-reopen-audit.ts::recordManualRefundTaskReopenAudit#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.manual-refund-task.reopen"},
   "src/lib/manual-refund-task-set-aside.ts::setAsideManualRefundTaskOnce#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.manual-refund-task.set-aside"},
