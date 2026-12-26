@@ -3138,8 +3138,13 @@ on `manuallyResolvedAt`.
   the route checks. The route checks the note with the hand-made answer's own
   `verifyHandMadeRefundNote` before any transaction - approved or paid, a sales
   credit note for the booking's contact (the invoice the note names, else the
-  payment's, else the owner's), allocated to no other invoice and exactly the
-  row's recorded amount. Then, in one transaction under `lock(1)` and the
+  payment's, else the owner's), allocated to no other invoice, in the refund's
+  currency and exactly the row's recorded amount. The currency (ALP-1123,
+  `refuseHandMadeDocumentInAnotherCurrency`, shared by every hand-made credit
+  note and reversal invoice) is that invoice's; only with no invoice is it the
+  connected organisation's base currency, and never the club's own setting,
+  which may differ from Xero. When either currency is missing or not a code, or
+  the organisation cannot be read (logged), that one check is skipped. Then, in one transaction under `lock(1)` and the
   Payment row, it re-reads the row and refuses with a 409, writing nothing,
   when a retry of the row ran since the route read it (`findRetryRunningOrSince`:
   a FAILED refund note's retry runs on its own REQUEUE row and never claims the
@@ -3722,7 +3727,7 @@ today. "Already in Xero" reads the hand-made note by number before the
 transaction (`getCreditNotes`, and the payment's invoice for its contact,
 `bank-refund-void-answer.ts`; one retry, 5s wait, "Xero is busy" on a rate
 limit, "try again tomorrow" on the daily limit), checks it is an `ACCRECCREDIT` that is AUTHORISED or PAID, for the
-amount, for the invoice's contact (else the owner's), allocated to no other
+amount, in the refund's currency (ALP-1123, above), for the invoice's contact (else the owner's), allocated to no other
 invoice, tracked by nothing else here (this payment's own inactive,
 non-voided link is reactivated) and named by no credit-note create, on any
 payment, that is resolved by hand or not yet SUCCEEDED (#4321: with no live
@@ -3844,7 +3849,7 @@ also refused unless the note still holds the amount the officer was shown.
 hold it, for a refund with no Xero invoice or receipt to credit, and while
 another note for the payment is on its way in its place. **I've already made
 one** reads the officer's note from Xero first (`verifyHandMadeRefundNote`):
-authorised or paid, for the invoice's contact, for exactly the held amount and
+authorised or paid, for the invoice's contact, in its currency, for exactly the held amount and
 allocated to no other invoice, not one the app already holds. It is read again after the commit,
 so a later void is caught. A new note that fails is raised as any failed note
 is; one that is itself voided is asked about again. Every refusal records
