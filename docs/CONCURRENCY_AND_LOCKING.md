@@ -11188,7 +11188,9 @@ the invoice it holds, its own, which Xero refuses once it is voided. Neither tha
 failure nor its skip lands on the row the answer resolved, nor the skip on a
 finished row (`keepResolvedByHand`), and nobody is asked to finish that receipt.
 Where the officer resolved the row with no number, as its own invoice is live,
-they are told of a receipt that then fails (`replacedByHand`).
+they are told of a receipt that then fails (`replacedByHand`). A receipt that
+landed before the officer voided its invoice lands nowhere either: the links are
+read once more before the outcome is written, and the row keeps the replacement.
 
 A late read of the first invoice can turn its link's `active` on again, but not
 change its recorded status, so cover still counts one reversal

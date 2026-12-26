@@ -100,7 +100,7 @@ export class ReversalInvoiceNotRecordedError extends Error {
     this.invoiceId = invoice.invoiceId;
   }
 
-  /** The close has a different reversal on record: a Retry finishes that one and makes no other. */
+  /** The close has a different reversal on record, live or voided: a Retry makes no other, and finishes that one only while it is live. */
   get closeHasAnother(): boolean {
     return this.outcome === "another-invoice" || this.outcome === "voided-invoice";
   }

@@ -724,7 +724,8 @@ attempt's claim. Two callers can share one row (#1354).
   (#4374): the mark stays; a recorded object alerts once per
   operation after commit, re-sent until out (`INV-INT-042`).
   Late notes under `INV-INT-028` and `INV-INT-034` keep out: audited and
-  alerted. A reversal's skip and PARTIAL keep out (`keepResolvedByHand`).
+  alerted. A reversal's skip and PARTIAL keep out (`keepResolvedByHand`), and its
+  success once an officer replaced its invoice.
 - **A refused write leaves the row:** null; the outbox counts refused
   failures skipped. A missing row throws, or logs if guarded. A
   success refused for a later claim records its links, warned.
@@ -1501,7 +1502,7 @@ record is named on its row, and no run of the app makes another.
   takes the FAILED row back. One that replaces a different name reports it;
   another refund's invoice never replaces one.
 - **Read in Xero before every receipt**, or a resolve without one: a voided one
-  takes none; officers are told. Nor does one an officer gave.
+  takes none; officers are told. An officer's own takes none from a run.
 - **A run whose close has another reversal on record** links nothing, reports
   its invoice and fails its row; Retry finishes the one on record, unless voided.
 

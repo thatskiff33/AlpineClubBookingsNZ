@@ -460,6 +460,26 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       expect(await standsAt()).toEqual({ xero: 80, app: 80 });
     });
 
+    it("MUTATION: a run that stalls once its receipt landed keeps the row as the officer's replacement left it, and alerts nobody", async () => {
+      const { rowId, claim } = await madeByTheApp();
+      await f.prisma.xeroObjectLink.deleteMany({ where: { localId: f.paymentId, role: "CARD_REFUND_REVERSAL_PAYMENT" } });
+      await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { status: "FAILED" } });
+      let replaced: unknown;
+      receipts.mockReset().mockImplementation(async () => {
+        await voided(FIRST);
+        expect(await answer(rowId, madeInXero(SECOND))).toMatchObject(TAKEN);
+        replaced = await rowOf(rowId);
+        return `${P}-receipt`;
+      });
+      const alerts = vi.spyOn(await import("@/lib/admin-alert-once-replayable"), "sendReplayableAdminAlertOnceEver");
+
+      expect((await run(claim, THIRD)).invoiceId).toBe("stood-down");
+      expect(replaced).toMatchObject({ status: "FAILED", xeroObjectId: SECOND, manuallyResolvedReason: REASON });
+      expect(await rowOf(rowId)).toEqual(replaced);
+      expect(alerts).not.toHaveBeenCalled();
+      expect(await standsAt()).toEqual({ xero: 80, app: 80 });
+    });
+
     it("MUTATION: a stalled run that read the first invoice as voided leaves a finished row its status and its invoice", async () => {
       const { rowId } = await madeByTheApp();
       await voided(FIRST);
@@ -557,7 +577,8 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       await expect(claim(second)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already on record") });
       // Voided as well, a number would be taken but "none was made" still is not.
       await f.prisma.xeroObjectLink.updateMany({ where: { localId: f.paymentId, xeroObjectId: THIRD }, data: { metadata: { closeTaskId: reversal.closeTaskId, amountCents: 3_000, status: "DELETED" } } });
-      await expect(claim(null)).rejects.toMatchObject({ status: 409 });
+      const { REPLACE_REVERSAL_NONE_REFUSED_MESSAGE } = await import("@/lib/xero-resolve-reversal-copy");
+      await expect(claim(null)).rejects.toMatchObject({ status: 409, message: REPLACE_REVERSAL_NONE_REFUSED_MESSAGE });
       expect(await rowOf(rowId)).toEqual(operation);
     });
 
