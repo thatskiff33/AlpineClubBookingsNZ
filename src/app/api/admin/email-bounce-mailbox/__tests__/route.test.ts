@@ -187,10 +187,11 @@ describe("the answer after a Google sign-in is removed (ALP-1172)", () => {
   it.each([
     ["PUT", () => mocks.saveBounceMailboxSettings.mockResolvedValue({ changedFields: [], passwordReplaced: true, readPositionReset: true, googleAccess: "not-confirmed" }), () => PUT(request("PUT", VALID))],
     ["DELETE", () => mocks.turnOffBounceMailbox.mockResolvedValue({ googleAccess: "not-confirmed" }), () => DELETE(request("DELETE"))],
-  ])("%s succeeds, and says Google did not confirm", async (_method, arrange, send) => {
+  ])("%s succeeds, and says Google did not confirm, even when the status cannot be read just then", async (_method, arrange, send) => {
     arrange();
+    mocks.getBounceMailboxStatus.mockRejectedValue(new Error("database unavailable"));
     const response = await send();
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({ settings: null, googleAccess: "not-confirmed" });
+    await expect(response.json()).resolves.toMatchObject({ googleAccess: "not-confirmed" });
   });
 });

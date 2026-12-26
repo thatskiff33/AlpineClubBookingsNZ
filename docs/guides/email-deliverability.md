@@ -270,7 +270,7 @@ mailbox instead. What happens at the provider differs:
 
 - **Google.** The site then asks Google to cancel the access, and the card says
   whether Google confirmed. If it did not, sign in to the Google account that
-  was connected before, not the one the card shows now, go to
+  was connected before, which may not be the one the card shows now, go to
   [myaccount.google.com/permissions](https://myaccount.google.com/permissions)
   and remove your club's app. The [audit log](audit-log.md) names the account.
   Bounce reading is off, or changed, either way.

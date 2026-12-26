@@ -220,17 +220,19 @@ export function BounceMailboxSection() {
   const signInFailure = useActionFailure();
   const signInResult = useSignInResult();
 
+  async function loadStatus(signal?: AbortSignal): Promise<Draft> {
+    const res = await fetch(ENDPOINT, { signal });
+    if (!res.ok) {
+      throw await loadRefusalFromResponse(res, LOAD_FALLBACK, BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON);
+    }
+    const payload = (await res.json()) as BounceMailboxStatus;
+    setStatus(payload);
+    return toDraft(payload);
+  }
+
   const section = useSectionEditState<Draft>({
     initial: EMPTY_DRAFT,
-    load: async (signal) => {
-      const res = await fetch(ENDPOINT, { signal });
-      if (!res.ok) {
-        throw await loadRefusalFromResponse(res, LOAD_FALLBACK, BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON);
-      }
-      const payload = (await res.json()) as BounceMailboxStatus;
-      setStatus(payload);
-      return toDraft(payload);
-    },
+    load: loadStatus,
     save: async (draft) => {
       const res = await fetchWithRecentAuth(ENDPOINT, {
         method: "PUT",
@@ -245,10 +247,9 @@ export function BounceMailboxSection() {
         }),
       });
       if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
-      const payload = (await res.json()) as BounceMailboxStatus & { googleAccess?: unknown };
-      setStatus(payload);
-      signInResult.showGoogleAccess(payload.googleAccess);
-      return toDraft(payload);
+      // Shown before the status is read again: a read that fails must not lose it.
+      signInResult.showGoogleAccess(((await res.json()) as { googleAccess?: unknown }).googleAccess);
+      return loadStatus();
     },
     successMessage: "Bounce mailbox saved. It is read within 30 minutes.",
     loadErrorFallback: LOAD_FALLBACK,

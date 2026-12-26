@@ -6,7 +6,7 @@ import { createAuditLog } from "@/lib/audit";
 import { readIntegrationCredentialRow } from "@/lib/integration-credentials";
 import logger from "@/lib/logger";
 import { revokeGoogleGrant, type ProviderFetch } from "./bounce-mailbox-oauth";
-import type { BounceMailboxGoogleAccess } from "./bounce-mailbox-oauth-shared";
+import { GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY, type BounceMailboxGoogleAccess } from "./bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_PROVIDER,
   BOUNCE_MAILBOX_REFRESH_TOKEN_KEY,
@@ -84,7 +84,7 @@ export async function cancelGoogleGrant(params: {
     entityId: BOUNCE_MAILBOX_SETTINGS_ID,
     summary: confirmed
       ? "Cancelled the bounce mailbox's earlier access at Google"
-      : "Could not confirm the bounce mailbox's earlier access is cancelled at Google",
+      : GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY,
     details: `mailbox ${grant.address ?? "unknown"}; ${result}`,
   }).catch((err: unknown) => {
     logger.error({ err, confirmed }, "Failed to record whether Google cancelled a bounce mailbox's access (ALP-1172)");

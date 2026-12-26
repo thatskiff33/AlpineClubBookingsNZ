@@ -201,9 +201,10 @@ finishes or fails — so a restore is always traceable even if it dies part-way.
 
 If the club reads bounces from a Google mailbox, check the **Bounce mailbox**
 card after a restore. An access cancelled at Google since the backup does not
-come back, so sign in again if the card says it could not. If a different
-Google account was connected until the restore, remove your club's app from it
-at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+come back, so sign in again if the card says it could not. If the
+club was signed in with Google until the restore and the card no longer shows
+that sign-in, remove your club's app from that Google account at
+[myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 
 ### Run a backup now
 

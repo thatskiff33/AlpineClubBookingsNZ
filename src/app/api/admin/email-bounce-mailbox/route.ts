@@ -34,9 +34,10 @@ import { requireAdmin } from "@/lib/session-guards";
  *          Microsoft sign-in, finished or not (#5518). The same gate. With
  *          no mailbox named it cancels an unfinished sign-in.
  *
- * PUT and DELETE also answer `googleAccess`: whether Google confirmed that a
+ * PUT and DELETE answer `googleAccess`: whether Google confirmed that a
  * Google sign-in they removed is cancelled there too, or null when there was
- * none (ALP-1172).
+ * none (ALP-1172). They read nothing afterwards, so a failed read cannot lose
+ * that answer: the card asks GET for the new status.
  *
  * WHY FULL ADMIN, as for the video-meeting server: the server named here is
  * where the stored password is sent, so whoever can name it could collect the
@@ -95,11 +96,7 @@ export async function PUT(request: Request) {
       actor: { kind: "admin", memberId: guard.session.user.id },
       request: getAuditRequestContext(request),
     });
-    return NextResponse.json({
-      ...(await getBounceMailboxStatus()),
-      readPositionReset: saved.readPositionReset,
-      googleAccess: saved.googleAccess,
-    });
+    return NextResponse.json({ readPositionReset: saved.readPositionReset, googleAccess: saved.googleAccess });
   } catch (error) {
     if (error instanceof BounceMailboxPasswordRequiredError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
@@ -123,7 +120,7 @@ export async function DELETE(request: Request) {
       actor: { kind: "admin", memberId: guard.session.user.id },
       request: getAuditRequestContext(request),
     });
-    return NextResponse.json({ ...(await getBounceMailboxStatus()), googleAccess });
+    return NextResponse.json({ googleAccess });
   } catch (error) {
     // A first-ever setup racing this turn-off made the settings row first.
     if (error instanceof BounceMailboxChangedError) {

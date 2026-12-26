@@ -209,18 +209,22 @@ export function isBounceMailboxSignInError(value: unknown): value is BounceMailb
 /** Where a person removes an app's access to their own Google account. */
 const GOOGLE_APP_ACCESS_PAGE = "myaccount.google.com/permissions";
 
+/** The audit entry that names the account an administrator must remove access from; the instruction below quotes it. */
+export const GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY = "Could not confirm the bounce mailbox's earlier access is cancelled at Google";
+
 /**
  * What became of the Google access a mailbox had before it was turned off or
  * changed (ALP-1172), in the screen's words. A closed list, for the same
  * reason. "not-confirmed" always asks the administrator to act: it covers a
  * refusal, no answer, and a saved access that could not be read. The card may
- * by then show another account, and the callback puts no address in the page's
- * own, so it points to the audit log for which account to look in.
+ * by then show another account, a second change may have followed, and the
+ * callback puts no address in the page's own, so the instruction names the
+ * audit entry that says which account to look in.
  */
 export const BOUNCE_MAILBOX_GOOGLE_ACCESS = {
   "cancelled": "Google confirmed that this site's earlier access to the mailbox is cancelled.",
   "not-confirmed":
-    `Google did not confirm that this site's earlier access to the mailbox is cancelled. Remove it yourself: sign in to the Google account that was connected before this change (the audit log names it), go to ${GOOGLE_APP_ACCESS_PAGE} and remove your club's app.`,
+    `Google did not confirm that this site's earlier access to a mailbox is cancelled. Remove it yourself: find “${GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY}” in the audit log, sign in to the Google account it names, go to ${GOOGLE_APP_ACCESS_PAGE} and remove your club's app. If there is a second new entry, do the same for its account.`,
   // Google cancels per account and Cloud project, so where both share a project the old one takes the new with it.
   "kept-same-account":
     `The earlier access for this Google account was not cancelled, because that could cancel this new sign-in too. If you changed to an app in a different Google Cloud project, remove the old app at ${GOOGLE_APP_ACCESS_PAGE}.`,
