@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
-import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
+import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildSupersededPaymentRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
@@ -305,6 +305,17 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       const b = await owes(paid, "B", 9, OWED, paid.other);
       await expectHeld(provider, b, [own]);
       expect([provider.out(), await stillOwed(paid, b.id)]).toEqual([2 * OWED, OWED]);
+    });
+
+    it("MUTATION: case 2 on the refund of a card payment an edit replaced, whose row keeps no plan", async () => {
+      const { paid, provider, own } = await paidTwice();
+      const { id: chargeId, intentId } = paid.other;
+      const b = await db.paymentRecoveryOperation.create({ data: {
+        type: "REFUND_SUPERSEDED_PAYMENT", bookingId: paid.id, paymentId: paid.paymentId, paymentTransactionId: chargeId, paymentIntentId: intentId, amountCents: OWED,
+        idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey(chargeId, intentId), nextRetryAt: null, createdAt: new Date(seconds(9) * 1000),
+      } });
+      await expectHeld(provider, b, [own]);
+      expect(provider.out()).toBe(2 * OWED);
     });
 
     it("case 3: the first debt was paid by two dashboard refunds made before the second was raised", async () => {
