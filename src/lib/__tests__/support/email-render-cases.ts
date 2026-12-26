@@ -1191,7 +1191,9 @@ const GENERATED_CASES: EmailRenderCase[] = [
   { id: "adminBookingConfirmationUnsentTemplate:minimal", fn: "adminBookingConfirmationUnsentTemplate", render: () =>
     adminBookingConfirmationUnsentTemplate({ memberName: "memberName-1 <b>", bookingId: "bookingId-2", bookingUrl: "https://example.test/bookings/bookingId-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z") }) },
   { id: "adminBookingMoneyCensusTemplate:minimal", fn: "adminBookingMoneyCensusTemplate", render: () =>
-    adminBookingMoneyCensusTemplate({ newFindings: 101, classes: [{ label: "label-2 <b>", findings: "3 (bookingId-4 <b>, bookingId-5, and 1 more)" }, { label: "label-6", findings: "1" }], reviewUrl: "https://example.test/admin/system/stuck-states" }) },
+    adminBookingMoneyCensusTemplate({ newFindings: 101, classes: [{ label: "label-2 <b>", findings: "3 (bookingId-4 <b>, bookingId-5, and 1 more)" }, { label: "label-6", findings: "1" }], actions: [], reviewUrl: "https://example.test/admin/system/stuck-states" }) },
+  { id: "adminBookingMoneyCensusTemplate:actions", fn: "adminBookingMoneyCensusTemplate", render: () =>
+    adminBookingMoneyCensusTemplate({ newFindings: 101, classes: [{ label: "label-2", findings: "1" }], actions: ["action-3 <b>", "action-4"], reviewUrl: "https://example.test/admin/system/stuck-states" }) },
   { id: "adminBookingNoticeUnsentTemplate:request-hold-cancelled", fn: "adminBookingNoticeUnsentTemplate", render: () =>
     adminBookingNoticeUnsentTemplate({ notice: "request-hold-cancelled", memberName: "memberName-1 <b>", bookingId: "bookingId-2", bookingUrl: "https://example.test/bookings/bookingId-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z") }) },
   { id: "adminBookingNoticeUnsentTemplate:split-guest-cancelled", fn: "adminBookingNoticeUnsentTemplate", render: () =>

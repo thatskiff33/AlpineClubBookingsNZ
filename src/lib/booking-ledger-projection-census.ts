@@ -84,7 +84,7 @@ import {
   plannedGroupChildLines,
 } from "@/lib/booking-ledger-projection-census-group";
 import { reviewAdjustmentEvidence, type ReviewAdjustmentEvidence } from "@/lib/booking-ledger-projection-census-review-adjustments";
-import { HAND_BACK_CENSUS_CLASSES } from "@/lib/member-money";
+import { HAND_BACK_CENSUS_CLASSES, type UnbalancedRefundFinding } from "@/lib/member-money";
 import { isCancellationCreditRestoreOf } from "@/lib/member-credit-booking-rows";
 
 /**
@@ -145,6 +145,8 @@ export const BOOKING_LEDGER_INTEGRITY_KINDS = [
   "JOURNAL_INACTIVE",
   // #5185 (M4d): the hand-back classes, defined once with the refund census.
   ...HAND_BACK_CENSUS_CLASSES,
+  // #5668: a refund debt out of balance between its members (#5438), the refund census's own finding.
+  "REFUND_PAYABLE_UNBALANCED",
 ] as const;
 export type BookingLedgerIntegrityKind = (typeof BOOKING_LEDGER_INTEGRITY_KINDS)[number];
 
@@ -153,7 +155,7 @@ export type BookingLedgerIntegrityFinding = {
   lineId: string;
   kind: BookingLedgerIntegrityKind;
   detail: string;
-};
+} & Partial<Pick<UnbalancedRefundFinding, "cents" | "repairable" | "nets">>; // #5668: set on `REFUND_PAYABLE_UNBALANCED`; its `lineId` is the family's root key
 
 export type BookingLedgerEvaluation = {
   bookingId: string;

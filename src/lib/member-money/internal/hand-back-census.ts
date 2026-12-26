@@ -68,6 +68,8 @@ export interface BookingHandBackJournal {
   keeps: ReadonlyMap<string, boolean>;
   /** The booking's open refund payable: every refund debt's refund-payable lines, credits less debits. */
   openRefundPayableCents: number;
+  /** #5668: whether any one refund debt's own lines on this booking do not net 0. The total above can be 0 while two of them cancel out. */
+  hasUnsettledRefundDebt: boolean;
   /** The idempotency keys of the booking's open card refund rows whose debt is live in the journal (the live end of its chain). */
   journalCardRefundKeys: ReadonlySet<string>;
   /** Each capture intent whose capture-return debt the journal holds (an R05 posted, even if reversed since). */
@@ -173,14 +175,17 @@ export async function readBookingHandBackJournal(db: Db, bookingIds: readonly st
     const own = tasks.filter((task) => task.bookingId === bookingId);
     const bookingLines = lines.filter((candidate) => candidate.bookingId === bookingId);
     const debtLines = new Map<string, typeof bookingLines>();
+    const linesByDebt = new Map<string, typeof bookingLines>();
     const captureReturnDebts = new Set<string>();
     for (const line of bookingLines) {
+      if (line.obligation) linesByDebt.set(line.obligation.obligationKey, [...(linesByDebt.get(line.obligation.obligationKey) ?? []), line]);
       const door = line.obligation ? refundDoorOfObligationKey(line.obligation.obligationKey) : null;
       if (door?.scope === "hand-back") debtLines.set(door.id, [...(debtLines.get(door.id) ?? []), line]);
       if (door?.scope === "capture-return") captureReturnDebts.add(door.id);
     }
     const debts = new Map([...debtLines].map(([taskId, own]) => [taskId, refundPayableOpenCents(own)]));
     const openRefundPayableCents = refundPayableOpenCents(bookingLines);
+    const hasUnsettledRefundDebt = [...linesByDebt.values()].some((own) => refundPayableOpenCents(own) !== 0);
     const payments = new Map<string, { applied: boolean }>();
     for (const task of own.filter((candidate) => candidate.status === "COMPLETED" && isPopulationTask(candidate))) {
       const event = await liveEvent(db, memberMoneyEventKeys.handBackPaid(task.id));
@@ -193,7 +198,7 @@ export async function readBookingHandBackJournal(db: Db, bookingIds: readonly st
       keeps.set(intent, Boolean((await liveEvent(db, memberMoneyEventKeys.keptCapture(intent)))?.journal));
     }
     const card = cards.get(bookingId);
-    result.set(bookingId, { handBackSince, tasks: own, debts, payments, keeps, openRefundPayableCents,
+    result.set(bookingId, { handBackSince, tasks: own, debts, payments, keeps, openRefundPayableCents, hasUnsettledRefundDebt,
       journalCardRefundKeys: card?.keys ?? new Set(), captureReturnDebts, captureReturnsWithRow: card?.captureReturns ?? new Set() });
   }
   return result;

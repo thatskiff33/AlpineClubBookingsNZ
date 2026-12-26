@@ -24,6 +24,13 @@
  *   booking with the operator command. Known history, not a new emergency, and
  *   never emailed (owner decision, 28 Nov 2026).
  * Classes the census only lists (`classGateRule` `OPEN`) are not findings.
+ *
+ * ONE CLASS IS FOUND PER REFUND DEBT, NOT PER BOOKING (#5668):
+ * `REFUND_PAYABLE_UNBALANCED` is a refund debt out of balance between the
+ * members who have held it. One booking can hold two such debts, so each has
+ * its own finding, and one debt seen from two bookings is still one. The
+ * summary keeps those the owner's repair can close apart from those that need
+ * a person, and says what to do about each.
  */
 import { z } from "zod";
 
@@ -31,6 +38,7 @@ import {
   BOOKING_LEDGER_CENSUS_CLASSES,
   BOOKING_LEDGER_COVERAGE_KINDS,
 } from "@/lib/booking-ledger-projection-census-classes";
+import { REFUND_FAMILY_CENSUS_COMMAND, REFUND_FAMILY_REPAIR_COMMAND } from "@/lib/booking-money-census-job";
 import type { BookingLedgerCensusReport } from "@/lib/booking-ledger-projection-census-report";
 import {
   BOOKING_MONEY_RECONCILIATION_REASON_ORDER,
@@ -53,6 +61,8 @@ export type BookingMoneyCensusFinding = {
   class: string;
   /** Empty for a finding about the club, not one booking (`JOURNAL_INACTIVE`). */
   bookingId: string;
+  /** `REFUND_PAYABLE_UNBALANCED` only: the debt's root key and whether the owner's repair can close it. */
+  refundDebt?: { rootKey: string; repairable: boolean };
 };
 
 /** Whether a finding is drift: the records disagree, not a known class awaiting the owner. */
@@ -61,16 +71,16 @@ export function isBookingMoneyCensusDrift(finding: Pick<BookingMoneyCensusFindin
 }
 
 /**
- * Every finding in a booking-ledger census report, one per class and booking,
- * in the report's own order. Reads the report; decides nothing. A closed gate
+ * Every finding in a booking-ledger census report, one per class and booking
+ * (per debt, for a refund debt out of balance), in the report's own order. Reads the report; decides nothing. A closed gate
  * with no other finding becomes one `gate` finding per `gateClosedBecause`
  * reason, so this list is empty exactly when the census's verdict is open.
  */
 export function listBookingMoneyCensusFindings(report: BookingLedgerCensusReport): BookingMoneyCensusFinding[] {
   const seen = new Set<string>();
   const findings: BookingMoneyCensusFinding[] = [];
-  const add = (group: BookingMoneyCensusFindingGroup, name: string, bookingId: string) => {
-    const finding = { group, class: `${group}:${name}`, bookingId };
+  const add = (group: BookingMoneyCensusFindingGroup, name: string, bookingId: string, refundDebt?: BookingMoneyCensusFinding["refundDebt"]) => {
+    const finding = { group, class: `${group}:${name}`, bookingId, ...(refundDebt ? { refundDebt } : {}) };
     const key = bookingMoneyCensusAlertKey(finding);
     if (seen.has(key)) return;
     seen.add(key);
@@ -80,7 +90,10 @@ export function listBookingMoneyCensusFindings(report: BookingLedgerCensusReport
   for (const kind of BOOKING_LEDGER_COVERAGE_KINDS) {
     for (const bookingId of report.coverage[kind]) add("coverage", kind, bookingId);
   }
-  for (const finding of report.integrity.findings) add("integrity", finding.kind, finding.bookingId);
+  for (const finding of report.integrity.findings) {
+    add("integrity", finding.kind, finding.bookingId,
+      finding.kind === "REFUND_PAYABLE_UNBALANCED" ? { rootKey: finding.lineId, repairable: finding.repairable === true } : undefined);
+  }
   for (const name of BOOKING_LEDGER_CENSUS_CLASSES) {
     const censusClass = report.classes[name];
     if (!censusClass.holdsGate) continue;
@@ -97,15 +110,19 @@ export function listBookingMoneyCensusFindings(report: BookingLedgerCensusReport
 /**
  * The once-ever alert key for one finding (`AlertCooldown.key`): the class and
  * the booking, so a finding alerts the first night it is seen and never again.
+ * A refund debt out of balance is keyed by the debt instead, whatever booking
+ * it is seen from and whether or not it can be repaired.
  */
-export function bookingMoneyCensusAlertKey(finding: Pick<BookingMoneyCensusFinding, "class" | "bookingId">): string {
-  return `booking-money-census:${finding.class}:${finding.bookingId || "club"}`;
+export function bookingMoneyCensusAlertKey(finding: Pick<BookingMoneyCensusFinding, "class" | "bookingId" | "refundDebt">): string {
+  return `booking-money-census:${finding.class}:${finding.refundDebt?.rootKey ?? (finding.bookingId || "club")}`;
 }
 
 const classSummarySchema = z.object({
   class: z.string().min(1),
   group: z.enum(FINDING_GROUPS),
-  /** Findings in this class: bookings, or 1 for a finding about the club. */
+  /** `REFUND_PAYABLE_UNBALANCED` only, which has an entry for each: whether the owner's repair can close these debts. */
+  repairable: z.boolean().optional(),
+  /** Findings in this class: bookings (or refund debts), or 1 for a finding about the club. */
   count: z.number().int().nonnegative(),
   /** The first `BOOKING_MONEY_CENSUS_IDS_PER_CLASS` booking ids, never more. */
   bookingIds: z.array(z.string().min(1)).max(BOOKING_MONEY_CENSUS_IDS_PER_CLASS),
@@ -140,19 +157,21 @@ const summarySchema = z.object({
 export type BookingMoneyCensusSummary = z.infer<typeof summarySchema>;
 export type BookingMoneyCensusClassSummary = z.infer<typeof classSummarySchema>;
 
-/** Findings grouped by class in their given order, each cut to the ids one class may name. */
+/** Findings grouped by class in their given order, each cut to the ids one class may name, and each id named once. */
 export function summarizeBookingMoneyCensusClasses(
   findings: readonly BookingMoneyCensusFinding[],
 ): BookingMoneyCensusClassSummary[] {
   const byClass = new Map<string, BookingMoneyCensusClassSummary>();
   for (const finding of findings) {
-    let entry = byClass.get(finding.class);
+    const repairable = finding.refundDebt?.repairable;
+    const key = `${finding.class}:${repairable ?? ""}`;
+    let entry = byClass.get(key);
     if (!entry) {
-      entry = { class: finding.class, group: finding.group, count: 0, bookingIds: [] };
-      byClass.set(finding.class, entry);
+      entry = { class: finding.class, group: finding.group, ...(repairable === undefined ? {} : { repairable }), count: 0, bookingIds: [] };
+      byClass.set(key, entry);
     }
     entry.count += 1;
-    if (finding.bookingId && entry.bookingIds.length < BOOKING_MONEY_CENSUS_IDS_PER_CLASS) {
+    if (finding.bookingId && !entry.bookingIds.includes(finding.bookingId) && entry.bookingIds.length < BOOKING_MONEY_CENSUS_IDS_PER_CLASS) {
       entry.bookingIds.push(finding.bookingId);
     }
   }
@@ -195,10 +214,13 @@ export function parseBookingMoneyCensusSummary(value: unknown): BookingMoneyCens
   return parsed.success ? parsed.data : null;
 }
 
-/** One class's count and the ids it names, saying how many more there are: `3 (id1, id2, and 1 more)`. */
+/**
+ * One class's count and the ids it names, saying how many more there are: `21 (id1, ..., id20, and 1 more)`. Ids short
+ * of the cap are all there are: a booking with two refund debts out of balance counts twice and is named once.
+ */
 export function bookingMoneyCensusClassFindings(entry: Pick<BookingMoneyCensusClassSummary, "count" | "bookingIds">): string {
   if (entry.bookingIds.length === 0) return String(entry.count);
-  const more = entry.count - entry.bookingIds.length;
+  const more = entry.bookingIds.length < BOOKING_MONEY_CENSUS_IDS_PER_CLASS ? 0 : entry.count - entry.bookingIds.length;
   return `${entry.count} (${entry.bookingIds.join(", ")}${more > 0 ? `, and ${more} more` : ""})`;
 }
 
@@ -207,11 +229,23 @@ export function bookingMoneyCensusClassLine(entry: BookingMoneyCensusClassSummar
   return `${describeBookingMoneyCensusClass(entry)}: ${bookingMoneyCensusClassFindings(entry)}`;
 }
 
-/** `disagreement:CAPTURED` as an admin reads it: `CAPTURED disagreement`; a known class by its name alone; a gate reason after `census gate closed:`. */
-export function describeBookingMoneyCensusClass(entry: Pick<BookingMoneyCensusClassSummary, "class" | "group">): string {
+/**
+ * `disagreement:CAPTURED` as an admin reads it: `CAPTURED disagreement`; a known class by its name alone; a gate reason
+ * after `census gate closed:`; a refund debt out of balance with whether it can be repaired.
+ */
+export function describeBookingMoneyCensusClass(entry: Pick<BookingMoneyCensusClassSummary, "class" | "group" | "repairable">): string {
   const name = entry.class.slice(entry.group.length + 1);
   if (entry.group === "class") return name;
   if (entry.group === "gate") return `census gate closed: ${name}`;
   if (entry.group === "coverage") return `${name} coverage gap`;
+  if (entry.repairable !== undefined) return `${name} ${entry.repairable ? "that can be repaired" : "that needs a person"}`;
   return `${name} ${entry.group}`;
+}
+
+/** What is wrong and what to do, for a class that says so itself; null for the rest, which the full report explains. */
+export function bookingMoneyCensusClassAction(entry: Pick<BookingMoneyCensusClassSummary, "repairable">): string | null {
+  if (entry.repairable === undefined) return null;
+  return entry.repairable
+    ? `To repair: after a member merge, a withdrawn refund debt was left on both member records, one owing less than nothing and the other owing the same amount. Nobody is paid or charged to put it right. The owner runs ${REFUND_FAMILY_CENSUS_COMMAND} on the server to see it, then ${REFUND_FAMILY_REPAIR_COMMAND} to close it.`
+    : `Needs a person: a refund debt does not balance between the members who have held it, and the owner's repair cannot close it. Do not pay or charge anyone because of this alert alone. Run ${REFUND_FAMILY_CENSUS_COMMAND} on the server to see each member's share, and report it to the developer as a defect.`;
 }

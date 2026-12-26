@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { decodeRawRows } from "../../raw-sql-rows";
-import { MemberMoneyApplicationState, type ApplicationState } from "./application-state";
+import { MemberMoneyApplicationState, type ApplicationObligation, type ApplicationState } from "./application-state";
 import { MemberMoneyPlanError } from "./plan";
 type Db = Prisma.TransactionClient;
 
@@ -24,3 +24,20 @@ export async function readMemberMoneyApplicationState(db: Db, bookingId: string)
   return decodeRawRows(rows, z.object({ state: MemberMoneyApplicationState }), "member money application state")[0]!.state;
 }
 
+/**
+ * #5668: the refund debts of many bookings in one read, by booking, each as `readMemberMoneyApplicationState` gives it
+ * (a debt is a booking's when one of its lines is). That function scans the whole journal per call, so the nightly
+ * check cannot ask it booking by booking. A debt with lines on two of the bookings is under both.
+ */
+export async function readRefundObligationsOfBookings(db: Pick<Db, "memberMoneyObligation">, bookingIds: readonly string[]): Promise<Map<string, ApplicationObligation[]>> {
+  const onBookings = { bookingId: { in: [...bookingIds] } };
+  const rows = await db.memberMoneyObligation.findMany({ where: { kind: "REFUND", lines: { some: onBookings } }, orderBy: { id: "asc" },
+    select: { id: true, obligationKey: true, kind: true, faceCents: true, debtorKind: true, memberId: true, organisationId: true,
+      journal: { select: { currency: true } }, lines: { where: onBookings, select: { bookingId: true } } } });
+  const result = new Map<string, ApplicationObligation[]>(bookingIds.map((id) => [id, []]));
+  for (const { obligationKey, journal, lines, ...row } of rows) {
+    const obligation = { ...row, key: obligationKey, currency: journal.currency };
+    for (const bookingId of new Set(lines.map((line) => line.bookingId))) if (bookingId !== null) result.get(bookingId)!.push(obligation);
+  }
+  return result;
+}

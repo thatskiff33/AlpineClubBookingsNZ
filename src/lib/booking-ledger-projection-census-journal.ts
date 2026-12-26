@@ -182,7 +182,9 @@ function keptByCloseOutRecord(task: BookingLedgerCensusRow["tasks"][number]): nu
  * disagrees. Identity `JOURNAL_REFUND_PAYABLE`: `columnCents` = the journal's
  * figure, `ledgerCents` = the legacy one, the census's acknowledgement format.
  * The hand-back classes (`classifyHandBacks`) are its integrity findings, each
- * naming its task as the finding's `lineId`. A booking with no R01, or read
+ * naming its task as the finding's `lineId`. So is `REFUND_PAYABLE_UNBALANCED`
+ * (#5668): this identity is the booking's total, so a debt at minus $30 on one
+ * member and plus $30 on another agrees here, and only that finding shows it. A booking with no R01, or read
  * without hand-back facts (the back-post's own judgement), is NOT_APPLICABLE.
  */
 export function journalRefundPayableComparison(row: BookingLedgerCensusRow): {
@@ -201,7 +203,13 @@ export function journalRefundPayableComparison(row: BookingLedgerCensusRow): {
   return {
     identity: { identity: "JOURNAL_REFUND_PAYABLE", status: columnCents === ledgerCents ? "AGREE" : "DISAGREE", columnCents, ledgerCents,
       deltaCents: columnCents - ledgerCents, explainedBy: [] },
-    integrity: classifyHandBacks(row.booking.id, facts).map((finding) => ({ bookingId: finding.bookingId, lineId: finding.identity, kind: finding.kind, detail: finding.detail })),
+    integrity: [
+      ...classifyHandBacks(row.booking.id, facts).map((finding) => ({ bookingId: finding.bookingId, lineId: finding.identity, kind: finding.kind, detail: finding.detail })),
+      ...(row.unbalancedRefunds ?? []).map(({ identity, ...finding }) => ({ ...finding, lineId: identity,
+        detail: finding.repairable
+          ? "a refund debt withdrawn after a member merge was left on both member records; the owner's repair closes it"
+          : "a refund debt does not balance between its members and the owner's repair cannot close it, so it needs a person" })),
+    ],
   };
 }
 

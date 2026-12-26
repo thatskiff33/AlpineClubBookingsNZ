@@ -24,8 +24,9 @@ import {
   type CardRefundObligationRef,
 } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems, type ApplicationObligation } from "@/lib/member-money/internal/application-state";
-import { isRefundReservationOpen, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator, repairBookingRefundFamilies } from "@/lib/member-money/internal/refund-census";
+import { isRefundReservationOpen, readBookingRefundCensus, readUnbalancedRefundFindings, reconcileMadeRefundReservations, releaseReservationByOperator, repairBookingRefundFamilies } from "@/lib/member-money/internal/refund-census";
 import { isMemberMoneyCapProblem, MEMBER_MONEY_CAP_PROBLEMS } from "@/lib/member-money/internal/cap-problems";
+import { readBookingHandBackJournal } from "@/lib/member-money/internal/hand-back-census";
 import { closeWithdrawnRefundFamily, planRefundFamilyClose, refundFamilyTip, reservationGenerationKey, stripeKeyOfReservation } from "@/lib/member-money/internal/refund-family";
 import { reverseMemberMoneyJournal } from "@/lib/member-money/internal/post";
 import { buildLateCaptureRefundStripeKeyPrefix, isStripeKeyOfSenderPrefix, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
@@ -102,6 +103,12 @@ async function setup(input: { owner?: MemberMoneyDebtor; db?: MemberMoneyMemoryD
   const release = (attemptKey: string) => { const r = reservation(attemptKey); return r ? db.rows("memberMoneyRefundReservationRelease", { reservationId: r.id })[0] ?? null : null; };
   return { db, id, owner, capture, cancel, r05, reserve, refund, state, family, event, journalOf, reversed, reservation, release,
     caps: () => memberMoneyConservationProblems(state()), census: () => readBookingRefundCensus(db.tx, `${id}-payment`) };
+}
+
+/** #5668: what the nightly booking money check reads of these bookings' refund families, as `censusRows` asks for it. */
+async function nightly(db: MemberMoneyMemoryDb, bookingIds: string[]) {
+  const facts = await readBookingHandBackJournal(db.tx, bookingIds);
+  return readUnbalancedRefundFindings(db.tx, bookingIds.filter((id) => facts.get(id)!.hasUnsettledRefundDebt));
 }
 
 /** A card booking cancelled keeping 2000, its 8000 card refund owed (R05). */
@@ -991,6 +998,88 @@ describe("which debt a recovery row pays", () => {
     await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
     await t.refund(t.row, "re_answered", 8_000, "succeeded", t.key); // answered later
     expect(await resolveCardRefundObligation(t.db.tx, row("card_refund_failed_later_re_answered"))).toEqual({ scope: "cancellation", id: t.id });
+  });
+});
+
+/** A cancelled booking's debt, carried to B by a merge and then withdrawn whole on A alone, as before #5438: A at -8000, B at +8000. */
+async function withdrawnAfterMerge(input: Parameters<typeof setup>[0] = {}) {
+  const t = await cancelled(input);
+  t.db.rows("booking", { id: t.id })[0]!.memberId = B;
+  await refundFamilyTip(t.db.tx, context, { bookingId: t.id, lodgeId: LODGE }, t.root, { kind: "MEMBER", memberId: B });
+  await reverseMemberMoneyJournal(t.db.tx, context, { reversesJournalId: t.journalOf(t.root)!.id as string, origin: "OFFICER", source: { kind: "BOOKING", id: t.id, version: "legacy" }, reason: "legacy withdrawal" });
+  return t;
+}
+
+describe("#5668: the nightly booking money check reads the owner's report's unbalanced refund families", () => {
+  it("MUTATION: a debt at minus 8000 on one member and plus 8000 on the other, which the booking's total cannot show, is found with the report's own fields", async () => {
+    const t = await withdrawnAfterMerge();
+    const facts = (await readBookingHandBackJournal(t.db.tx, [t.id])).get(t.id)!;
+    expect([facts.openRefundPayableCents, facts.hasUnsettledRefundDebt]).toEqual([0, true]);
+    const report = await t.census();
+    expect(report).toEqual([expect.objectContaining({ kind: "REFUND_PAYABLE_UNBALANCED", identity: t.root, cents: 8_000, repairable: true })]);
+    expect((await nightly(t.db, [t.id])).get(t.id)).toEqual(report);
+    // The owner's repair closes it, and the next night reads nothing more of it.
+    expect(await repairBookingRefundFamilies(t.db.tx, context, t.id)).toHaveLength(1);
+    expect((await nightly(t.db, [t.id])).size).toBe(0);
+  });
+
+  it("one the repair cannot close is found too, marked not repairable: a withdrawn family that does not sum to 0, and a live debt below 0", async () => {
+    const t = await withdrawnAfterMerge();
+    const credit = t.db.rows("memberMoneyLine", { account: "REFUND_PAYABLE", side: "CREDIT" })[0]!;
+    t.db.seed("memberMoneyLine", { ...credit, id: "stray-credit", amountCents: 1_000 });
+    const live = await cancelled({ db: t.db, id: "live" });
+    const own = t.db.rows("memberMoneyLine", { account: "REFUND_PAYABLE", bookingId: "live" })[0]!;
+    t.db.seed("memberMoneyLine", { ...own, id: "stray-debit", side: "DEBIT", amountCents: 9_000 });
+    const found = await nightly(t.db, [t.id, live.id]);
+    expect([...found.values()].flat().map((f) => [f.bookingId, f.repairable])).toEqual([[t.id, false], ["live", false]]);
+    expect([found.get(t.id), found.get("live")]).toEqual([await t.census(), await live.census()]);
+  });
+
+  it("a balanced debt is not found: one still owed, and one refunded in full, which is not even read", async () => {
+    const owed = await cancelled();
+    expect((await nightly(owed.db, [owed.id])).get(owed.id)).toEqual([]);
+    const paid = await cancelled({ db: owed.db, id: "paid" });
+    await paid.reserve(paid.row, { scope: "cancellation", id: paid.id }, paid.key, 8_000);
+    await paid.refund(paid.row, "re_paid", 8_000, "succeeded", paid.key);
+    expect((await readBookingHandBackJournal(paid.db.tx, [paid.id])).get(paid.id)!.hasUnsettledRefundDebt).toBe(false);
+  });
+
+  it("one family with lines on two bookings is listed on each, by the one root key the alert is held under", async () => {
+    const t = await withdrawnAfterMerge();
+    const other = await setup({ db: t.db, id: "other" });
+    // Part of each member's share sits on the other booking, so both bookings hold an unsettled part of the one family.
+    for (const line of t.db.rows("memberMoneyLine", { account: "REFUND_PAYABLE", bookingId: t.id })) {
+      t.db.seed("memberMoneyLine", { ...line, id: `${line.id}-other`, bookingId: other.id, amountCents: 500 });
+    }
+    const found = await nightly(t.db, [t.id, other.id]);
+    expect(found.get(t.id)).toEqual(await t.census());
+    expect(found.get(other.id)).toEqual(await other.census());
+    expect([...found].map(([id, own]) => [id, own.map((f) => f.identity)])).toEqual([[t.id, [t.root]], [other.id, [t.root]]]);
+  });
+
+  it("each booking is judged on its own debts, whatever else is on the page, as the report and the repair judge it", async () => {
+    const t = await withdrawnAfterMerge();
+    const other = await setup({ db: t.db, id: "other" });
+    // The successor's lines sit on the other booking alone: neither booking's repair can see the whole family.
+    for (const line of t.db.rows("memberMoneyLine", { account: "REFUND_PAYABLE", memberId: B })) line.bookingId = other.id;
+    const found = await nightly(t.db, [t.id, other.id]);
+    expect([found.get(t.id), found.get(other.id)]).toEqual([await t.census(), await other.census()]);
+    expect([...found.values()].flat().map((f) => f.repairable)).toEqual([false]);
+    expect(await repairBookingRefundFamilies(t.db.tx, context, t.id)).toEqual([]);
+  });
+
+  it("MUTATION: makes the same four reads for one unbalanced booking as for eight, and none for a page with every debt settled", async () => {
+    const db = new MemberMoneyMemoryDb();
+    const ids: string[] = [];
+    for (let n = 0; n < 8; n++) ids.push((await withdrawnAfterMerge({ db, id: `b${n}` })).id);
+    const reads: string[] = [];
+    const counting = (model: "memberMoneyObligation" | "memberMoneyLine" | "memberMoneyJournal") =>
+      ({ findMany: (args: never) => { reads.push(model); return db.tx[model].findMany(args); } });
+    const tx = { memberMoneyObligation: counting("memberMoneyObligation"), memberMoneyLine: counting("memberMoneyLine"), memberMoneyJournal: counting("memberMoneyJournal") } as unknown as typeof db.tx;
+    const count = async (bookingIds: string[]) => { reads.length = 0; const found = await readUnbalancedRefundFindings(tx, bookingIds); return [found.size, reads.length]; };
+    expect(await count(["b0"])).toEqual([1, 4]);
+    expect(await count(ids)).toEqual([8, 4]);
+    expect(await count([])).toEqual([0, 0]);
   });
 });
 

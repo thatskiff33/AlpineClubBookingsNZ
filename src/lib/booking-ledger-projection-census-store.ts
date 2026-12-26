@@ -30,7 +30,7 @@ import type { CancellationEventSnapshot } from "@/lib/booking-events";
 import { INTERNET_BANKING_SETTLEMENT_EVIDENCE_SELECT } from "@/lib/internet-banking-settlement-evidence";
 import { bookingIdOfCreditRow, bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
-import { readBookingHandBackJournal, readBookingJournalCharges, type BookingHandBackJournal, type BookingJournalCharges } from "@/lib/member-money";
+import { readBookingHandBackJournal, readBookingJournalCharges, readUnbalancedRefundFindings, type BookingHandBackJournal, type BookingJournalCharges, type UnbalancedRefundFinding } from "@/lib/member-money";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
@@ -262,6 +262,7 @@ export function toCensusRow(
   appeals: ReadonlyMap<string, BookingLedgerCensusRow["appeals"]> = new Map(),
   journal: ReadonlyMap<string, BookingJournalCharges> = new Map(),
   handBacks: ReadonlyMap<string, BookingHandBackJournal> = new Map(),
+  unbalancedRefunds: ReadonlyMap<string, readonly UnbalancedRefundFinding[]> = new Map(),
 ): BookingLedgerCensusRow {
   const { payment } = booking;
   const settlement = booking.organiserSettled ? (booking.parentBooking?.groupBookingAsOrganiser?.settlement ?? null) : null;
@@ -315,6 +316,7 @@ export function toCensusRow(
     lines: booking.ledgerLines,
     journal: journal.get(booking.id) ?? null,
     handBacks: handBacks.get(booking.id) ?? null,
+    unbalancedRefunds: unbalancedRefunds.get(booking.id) ?? [],
   };
 }
 
@@ -346,7 +348,7 @@ async function readLedgerTableStatistics(tx: Prisma.TransactionClient): Promise<
  * written, inside its own transaction and under its locks, by the same row and
  * the same evaluation the census uses. Null where the booking does not exist.
  * It reads no hand-back facts (#5185): refund debts are not the back-post's to
- * fill, so the hand-back classes and report v3 never refuse its lines.
+ * fill, so the hand-back classes, `REFUND_PAYABLE_UNBALANCED` (#5668) and report v3 never refuse its lines.
  */
 export async function readBookingLedgerCensusRow(
   tx: CensusReadStore,
@@ -371,7 +373,7 @@ export const CENSUS_PAGE_SIZE = 500;
 type CensusReadStore = Pick<
   Prisma.TransactionClient,
   "booking" | "memberCredit" | "paymentRecoveryOperation" | "payment" | "auditLog" | "manualRefundTask"
-  | "memberMoneyEvent" | "memberMoneyLine" | "memberMoneySourceLink" | "paymentTransaction" | "cardRefundDashboardAnswer"
+  | "memberMoneyEvent" | "memberMoneyJournal" | "memberMoneyLine" | "memberMoneyObligation" | "memberMoneySourceLink" | "paymentTransaction" | "cardRefundDashboardAnswer"
 >;
 
 /**
@@ -452,11 +454,13 @@ async function censusRows(
   const handBacks = options.handBacks
     ? await readBookingHandBackJournal(tx, page.flatMap((booking) => (journal.get(booking.id)?.charged ? [booking.id] : [])))
     : new Map<string, BookingHandBackJournal>();
-  const rows = page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, new Map(), appeals, journal, handBacks));
+  // #5668: a booking's total cannot show a debt split between two members, so its refund families are read as well.
+  const unbalancedRefunds = await readUnbalancedRefundFindings(tx, [...handBacks].filter(([, facts]) => facts.hasUnsettledRefundDebt).map(([bookingId]) => bookingId));
+  const rows = page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, new Map(), appeals, journal, handBacks, unbalancedRefunds));
   const candidates = page.filter((_, index) => rows[index]!.groupSettlement !== null && isGroupSettlementOffLedger(rows[index]!));
   if (candidates.length === 0) return rows;
   const groupChildren = await groupChildEvidence(tx, candidates);
-  return page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, groupChildren, appeals, journal, handBacks));
+  return page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, groupChildren, appeals, journal, handBacks, unbalancedRefunds));
 }
 
 /**
