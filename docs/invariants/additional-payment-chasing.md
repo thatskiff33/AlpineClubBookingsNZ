@@ -434,8 +434,8 @@ is no longer a valid non-login contact (login enabled, archived, deactivated,
 role changed), approval still succeeds with a fresh non-login contact
 substituted, and a durable admin-attention audit row
 (`booking_request.owner_substituted`) and an active `admin-owner-substitution`
-email alert (gated by `adminXeroSyncError`, #1377) are raised post-commit. With
-the Xero module off, the manual-invoice notification names the school's record
+email alert (gated by `adminXeroSyncError`, #1377) are raised post-commit. The
+manual-invoice notification (Xero module off or unreadable) names the school's record
 and the resolved contact's address, else the request's.
 
 Headcount or tier changes go through the admin re-quote flow, and unconfirmed

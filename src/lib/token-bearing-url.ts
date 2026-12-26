@@ -1,3 +1,5 @@
+import { OAUTH_TOKEN_KEYS } from "@/lib/sensitive-json-keys";
+
 /**
  * The addresses that carry a credential, as a path segment or a query
  * parameter. They can land in webserver, proxy, callbackUrl and observability
@@ -37,9 +39,7 @@ export const TOKEN_PATH_PREFIXES = [
  * stands for `_`, `-` or nothing, and case never matters.
  */
 const CREDENTIAL_NAMES = [
-  "access_token",
-  "refresh_token",
-  "id_token",
+  ...OAUTH_TOKEN_KEYS,
   "client_secret",
   "payment_intent_client_secret",
   "setup_intent_client_secret",
@@ -59,10 +59,10 @@ const CREDENTIAL_NAMES = [
 export const TOKEN_QUERY_KEYS = [...CREDENTIAL_NAMES, "state", "code"] as const;
 
 /** `names` as a regular expression's alternatives, in every spelling. */
-const alternatives = (names: readonly string[]) => names.join("|").replaceAll("_", "[_-]?");
+export const nameAlternatives = (names: readonly string[]) => names.join("|").replaceAll("_", "[_-]?");
 
 /** `CREDENTIAL_NAMES` as a regular expression's alternatives. */
-export const CREDENTIAL_NAME_ALTERNATIVES = alternatives(CREDENTIAL_NAMES);
+export const CREDENTIAL_NAME_ALTERNATIVES = nameAlternatives(CREDENTIAL_NAMES);
 
 const PREFIXES = TOKEN_PATH_PREFIXES.join("|");
 /** A slash encoded any number of times: `%2F`, `%252F`, `%25252F`. */
@@ -73,7 +73,7 @@ const ENCODED_TOKEN_PATH_PATTERN = new RegExp(
   "gi"
 );
 
-const QUERY_KEYS = alternatives(TOKEN_QUERY_KEYS);
+const QUERY_KEYS = nameAlternatives(TOKEN_QUERY_KEYS);
 const TOKEN_QUERY_KEY_PATTERN = new RegExp(`^(?:${QUERY_KEYS})$`, "i");
 /**
  * `?`, `&` and `=` may each be URL-encoded any number of times. In an encoded
