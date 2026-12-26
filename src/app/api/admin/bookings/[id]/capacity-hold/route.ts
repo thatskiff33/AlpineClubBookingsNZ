@@ -159,10 +159,14 @@ export async function POST(
         };
       }
 
-      const updated = await tx.booking.update({
-        where: { id: booking.id },
+      // Claimed on what was read above (ALP-1190): the group clean-up cancels
+      // under lock(1), not this lodge's key, so it can cancel the booking after
+      // that read. A lost claim is not audited.
+      const heldAt = new Date();
+      const claimed = await tx.booking.updateMany({
+        where: { id: booking.id, deletedAt: null, status: BookingStatus.PAYMENT_PENDING, adminCapacityHoldAt: null },
         data: {
-          adminCapacityHoldAt: new Date(),
+          adminCapacityHoldAt: heldAt,
           adminCapacityHoldByMemberId: session.user.id,
           // Persisted capacity override (#1771): a hold placed over the ceiling
           // (allowOverbook past the gate) also records the durable override so a
@@ -175,8 +179,14 @@ export async function POST(
               }
             : {}),
         },
-        select: { adminCapacityHoldAt: true },
       });
+      if (claimed.count === 0) {
+        return {
+          error:
+            "This booking changed while its beds were being held, so the hold was not placed. Refresh the page to see where it stands.",
+          status: 409 as const,
+        };
+      }
 
       const overbooked = !capacity.available;
       await createAuditLog(
@@ -221,7 +231,7 @@ export async function POST(
         success: true as const,
         overbooked,
         overbookDates,
-        adminCapacityHoldAt: updated.adminCapacityHoldAt,
+        adminCapacityHoldAt: heldAt,
       };
     });
 

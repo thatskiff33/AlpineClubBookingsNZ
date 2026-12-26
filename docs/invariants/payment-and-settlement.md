@@ -2206,7 +2206,9 @@ and **`INV-PAY-147`** (slice evidence).
   at the next run. It runs from when they joined, were last given back or were
   released from review by an officer's approval, or, while they wait for payment,
   from an approval or an officer's capacity hold; the clean-up clears a hold with
-  the place it cancels. Releasing a hold starts no window.
+  the place it cancels, but one saved between its read and that write
+  keeps the place (ALP-1190; `group-clean-up-capacity-hold-race.realdb.test.ts`).
+  Releasing a hold starts no window.
 - **A save that does not move them on restarts no wait** (ALP-1164), a dearer edit
   included: the organiser pays. The exception is an edit that first charges for a
   free place, held or waited for. Behind an expired settlement a held bed then has
