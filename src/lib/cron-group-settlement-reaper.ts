@@ -902,11 +902,8 @@ async function cancelReapedChildren(
 
     const claimedChildren: typeof children = [];
     for (const child of children) {
-      // Status-guarded cancel (#1881): PAYMENT_PENDING -> CANCELLED only, so a
-      // concurrent settle retry that moved a child on cannot be clobbered.
-      // ALP-1190: and only while the time judged above still stands. An officer's
-      // capacity hold takes the lodge's key, not lock(1), so it can be saved
-      // between that read and this write: the joiner then keeps their place.
+      // Guarded on the status (#1881) and the time judged above (ALP-1190), so a
+      // settle retry or an officer's hold saved since that read keeps the child.
       const cancelled = await tx.booking.updateMany({
         where: { id: child.id, status: BookingStatus.PAYMENT_PENDING, ...groupPlaceUnchangedWhere(child) },
         data: {
@@ -918,8 +915,7 @@ async function cancelReapedChildren(
           ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
         },
       });
-      if (cancelled.count === 0) continue;
-      claimedChildren.push(child);
+      if (cancelled.count > 0) claimedChildren.push(child);
     }
 
     return claimedChildren.map(toReleasedChild);
