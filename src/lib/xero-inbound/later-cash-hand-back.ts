@@ -1,22 +1,29 @@
 /**
  * A LATER bank transfer on the invoice of a cancelled booking (ALP-1117,
- * `INV-PAY-025`).
+ * ALP-1131, `INV-PAY-025`).
  *
- * The first transfer to reach a booking that cannot be kept is credited to its
- * member, or owed back to its organisation by a hand-back task, for the cash
- * Xero then reported. The payment is settled from then on, so more cash on the
- * same invoice reaches no arm that credits or owes anything. This rule owes it:
- * whoever owned the booking, by one `ManualRefundTask`, never by account credit,
- * because an officer has to see what was already put right by hand.
+ * An earlier payment was dealt with: credited or owed back because it came
+ * after the cancel, or settled by the cancel under its policy because it came
+ * before. The payment is settled from then on, so more cash on the same invoice
+ * reaches no arm that credits or owes anything. This rule owes it: whoever owned
+ * the booking, by one `ManualRefundTask`, never by account credit, because an
+ * officer has to see what was already put right by hand.
  *
  * WHAT IS OWED. The invoice's cash, once Xero gives it in full, less what other
- * bookings on the invoice were credited, less what this cancellation already
- * credited or handed back. Never a figure capped at the payment's own amount:
- * the first settle may have written that amount down to the first transfer.
+ * bookings on the invoice were credited, less what was already dealt with.
+ * Never a figure capped at the payment's own amount: the first settle may have
+ * written that amount down to the first transfer.
  *
- * ONLY LATE CASH. It acts only when an earlier transfer is on record as late: a
- * late-cash credit, or a late-cash task. A booking paid and then cancelled has
- * neither, so its replayed invoice is old money the cancel settled under policy.
+ * WHAT WAS DEALT WITH. After a late-cash credit or task, what this cancellation
+ * credited or handed back (`lateCashHandledCents`). With neither on record, the
+ * money came before the cancel: its receipts, and never the policy's refund, so
+ * what the club kept is never owed back. A replay of that invoice then holds no
+ * more than its receipts, and owes nothing.
+ *
+ * ONLY WHERE PROVED. Receipts answer only when every one is this invoice's own
+ * bank-transfer cash (`provenReceivedCents`, `invoiceProvesReceipts`). Otherwise
+ * no figure can be proved: nothing is owed, and cash beyond what the receipts
+ * hold is told to the officers once (`late-cash-notice.ts`).
  *
  * ONCE. A task is keyed on the payment and the invoice's cash total, looked up
  * in any status, so the same total raises one task ever; and what a task was
@@ -42,8 +49,19 @@ import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment
 import { postHandBackObligation, type resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { reconcilePaymentAggregates } from "@/lib/payment-transactions";
+import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-reason";
+import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { formatCents } from "@/lib/utils";
-import { IB_LATER_CASH_REASON, isCapturedInternetBankingPrimary, isStoredFigureBankReceipt, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
+import { paymentHasAnotherInvoice } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
+import {
+  IB_LATER_CASH_REASON,
+  isCapturedInternetBankingPrimary,
+  isCashSizedBankReceipt,
+  isInternetBankingPrimary,
+  isStoredFigureBankReceipt,
+  receiptCountsInvoiceCorrections,
+} from "@/lib/xero-inbound/ib-receipt-reasons";
+import { lateCashTotalsNoticed, recordLateCashNoticeInTransaction } from "@/lib/xero-inbound/late-cash-notice";
 import { ORGANISATION_LATE_CASH_MARK } from "@/lib/xero-inbound/organisation-hand-back";
 import type { AppliedCreditNote, InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
@@ -101,20 +119,94 @@ export function lateCashHandledCents(input: { creditedCents: number; tasks: read
 const receivedCents = (receipts: readonly ReceiptRow[]) => sumCents(receipts.filter(isCapturedInternetBankingPrimary).map((row) => row.amountCents));
 
 /**
- * The part of this booking's cash no receipt holds yet. A receipt kept at the
- * stored figure still includes the invoice corrections, which are no cash.
+ * What was paid before the cancel, by the payment's own receipts, or null when
+ * they cannot prove it: none is captured, or one is not a bank transfer sized
+ * from the invoice's cash (a stored figure, a card, an officer's cash).
  */
+export function provenReceivedCents(receipts: readonly ReceiptRow[]): number | null {
+  const captured = receipts.filter((row) => isCapturedTransactionStatus(row.status));
+  return captured.length > 0 && captured.every(isCashSizedBankReceipt) ? receivedCents(captured) : null;
+}
+
+/** The cash the bank-transfer receipts hold. One kept at the stored figure still includes the invoice corrections, which are no cash. */
+function receiptedCashCents(receipts: readonly ReceiptRow[], listedCorrectionCents: number): number {
+  return Math.max(0, receivedCents(receipts) - (receiptCountsInvoiceCorrections(receipts) ? listedCorrectionCents : 0));
+}
+
+/** The part of this booking's cash no receipt holds yet. */
 export function unreceiptedCents(input: { bookingCashCents: number; receipts: readonly ReceiptRow[]; listedCorrectionCents: number }): number {
-  const correctionCents = receiptCountsInvoiceCorrections(input.receipts) ? input.listedCorrectionCents : 0;
-  return Math.max(0, input.bookingCashCents - Math.max(0, receivedCents(input.receipts) - correctionCents));
+  return Math.max(0, input.bookingCashCents - receiptedCashCents(input.receipts, input.listedCorrectionCents));
 }
 
 function taskReason(bookingId: string): string {
-  return `Booking ${storedShortBookingId(bookingId)} was cancelled, and an earlier bank transfer for it was already credited or owed back. Its Xero invoice now shows more money than was dealt with: this task is for the difference. Return it by hand. Check the invoice in Xero and the bank statement first. If the extra was already sent back, close this task as "${HAND_BACK_DISMISS_REASON_COPY["paid-another-way"].label}"; if it was already added as account credit by hand, as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}".`.slice(
+  return `Booking ${storedShortBookingId(bookingId)} was cancelled, and an earlier payment for it was already dealt with. Its Xero invoice now shows more money than was dealt with: this task is for the difference. Return it by hand. Check the invoice in Xero and the bank statement first. If the extra was already sent back, close this task as "${HAND_BACK_DISMISS_REASON_COPY["paid-another-way"].label}"; if it was already added as account credit by hand, as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}".`.slice(
     0,
     MANUAL_REFUND_TASK_REASON_MAX,
   );
 }
+
+/** The settle's own facts about the delivery, for a payment with no late cash on record. */
+export type LateCashDelivery = {
+  /** Every bank-transfer payment matched to this invoice, this one included. */
+  invoicePaymentIds: readonly string[];
+  /** The receipts this delivery captured: they are its own cash, not what was held before it. */
+  newReceiptIds: readonly string[];
+  /** The invoice the payment was stamped with before this delivery. */
+  stampedInvoiceId: string | null;
+};
+
+type HeldBefore = { provedCents: number } | { provedCents: null; receiptedCents: number; spokenForCents: number };
+
+/**
+ * Whether the payment's receipts can only hold THIS invoice's cash: it is on no
+ * other invoice, no other payment shares this one, and a part payment the cancel
+ * recognised (one row for all the booking's invoices) had only this one to read.
+ */
+async function invoiceProvesReceipts(
+  tx: Prisma.TransactionClient,
+  input: { payment: { id: string; bookingId: string }; invoiceId: string; delivery: LateCashDelivery; receipts: readonly ReceiptRow[] },
+): Promise<boolean> {
+  const { payment, invoiceId, delivery, receipts } = input;
+  if (delivery.invoicePaymentIds.some((id) => id !== payment.id) || delivery.newReceiptIds.length > 0) return false;
+  if (delivery.stampedInvoiceId !== null && delivery.stampedInvoiceId !== invoiceId) return false;
+  if (await paymentHasAnotherInvoice(payment.id, invoiceId, tx)) return false;
+  if (!receipts.some((row) => row.reason === PART_PAYMENT_RECOGNISED_REASON)) return true;
+  const edits = await tx.bookingModification.findMany({ where: { bookingId: payment.bookingId }, select: { id: true } });
+  const supplementary = await tx.xeroObjectLink.findFirst({
+    where: { localModel: "BookingModification", localId: { in: edits.map((edit) => edit.id) }, xeroObjectType: "INVOICE", role: "SUPPLEMENTARY_INVOICE" },
+    select: { id: true },
+  });
+  return supplementary === null;
+}
+
+/** What the invoice held before this delivery, for a payment with no late cash on record: proved, or only what the receipts say. */
+async function heldBeforeDelivery(
+  tx: Prisma.TransactionClient,
+  input: {
+    payment: { id: string; bookingId: string };
+    invoiceId: string;
+    delivery: LateCashDelivery;
+    receipts: readonly (ReceiptRow & { id: string })[];
+    listedCorrectionCents: number;
+    /** An officer was told of this payment once: what they then did is not on its receipts. */
+    noticed: boolean;
+  },
+): Promise<HeldBefore> {
+  const { payment, delivery } = input;
+  const provedCents = provenReceivedCents(input.receipts);
+  if (provedCents !== null && !input.noticed && (await invoiceProvesReceipts(tx, input))) return { provedCents };
+  const sharedIds = delivery.invoicePaymentIds.filter((id) => id !== payment.id);
+  const shared = sharedIds.length === 0
+    ? []
+    : await tx.paymentTransaction.findMany({ where: { paymentId: { in: sharedIds } }, select: RECEIPT_SELECT, orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
+  const rows = [...input.receipts, ...shared].filter((row) => !delivery.newReceiptIds.includes(row.id));
+  // Another booking's transfer still to be recorded is in this cash too, and its own turn deals with it.
+  const waiting = shared.filter((row) => isInternetBankingPrimary(row) && row.status === PaymentStatus.PENDING);
+  const receiptedCents = receiptedCashCents(rows, input.listedCorrectionCents);
+  return { provedCents: null, receiptedCents, spokenForCents: receiptedCents + sumCents(waiting.map((row) => row.amountCents)) };
+}
+
+const RECEIPT_SELECT = { id: true, kind: true, source: true, status: true, reason: true, amountCents: true } as const;
 
 /**
  * Owe a later transfer back, or answer null when nothing new is owed. Runs in
@@ -133,9 +225,10 @@ export async function oweLaterCashAfterCancel(
     /** Credited for the other bookings matched to this invoice, out of the same cash. */
     otherBookingsCents: number;
     listedCorrections: readonly AppliedCreditNote[];
+    delivery: LateCashDelivery;
   },
 ): Promise<LaterCash | null> {
-  const { payment, journal, invoice, cash } = input;
+  const { payment, journal, invoice, cash, delivery } = input;
   if (!cash.complete) return null;
   const bookingCashCents = cash.knownCents - input.otherBookingsCents;
   const tasks = await tx.manualRefundTask.findMany({
@@ -144,17 +237,28 @@ export async function oweLaterCashAfterCancel(
   });
   const receipts = await tx.paymentTransaction.findMany({
     where: { paymentId: payment.id },
-    select: { kind: true, source: true, status: true, reason: true, amountCents: true },
+    select: RECEIPT_SELECT,
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
   const creditedCents = await sumInternetBankingMintedCentsForBookings(tx, [payment.bookingId]);
-  const alreadyHandledCents = lateCashHandledCents({ creditedCents, tasks, receipts });
-  if (alreadyHandledCents === null) return null;
+  const listedCorrectionCents = sumCents(input.listedCorrections.map((note) => note.appliedCents));
+  let alreadyHandledCents = lateCashHandledCents({ creditedCents, tasks, receipts });
+  if (alreadyHandledCents === null) {
+    const noticed = await lateCashTotalsNoticed(tx, payment);
+    const held = await heldBeforeDelivery(tx, { payment, invoiceId: invoice.id, delivery, receipts, listedCorrectionCents, noticed: noticed.length > 0 });
+    if (held.provedCents === null) {
+      if (cash.knownCents > held.spokenForCents && !noticed.includes(cash.knownCents)) {
+        await recordLateCashNoticeInTransaction(tx, { payment, invoice, invoiceCashCents: cash.knownCents, receiptCents: held.receiptedCents });
+      }
+      return null;
+    }
+    alreadyHandledCents = held.provedCents;
+  }
   const cents = bookingCashCents - alreadyHandledCents;
   const occurrenceKey = laterCashHandBackOccurrenceKey(payment.id, cash.knownCents);
   if (cents <= 0 || tasks.some((task) => task.occurrenceKey === occurrenceKey)) return null;
 
-  const receiptCents = unreceiptedCents({ bookingCashCents, receipts, listedCorrectionCents: sumCents(input.listedCorrections.map((note) => note.appliedCents)) });
+  const receiptCents = unreceiptedCents({ bookingCashCents, receipts, listedCorrectionCents });
   const receipt = receiptCents > 0
     ? await tx.paymentTransaction.create({
         data: {
@@ -195,7 +299,7 @@ export async function oweLaterCashAfterCancel(
   }
   logger.warn(
     { invoiceId: invoice.id, paymentId: payment.id, bookingId: payment.bookingId, invoiceCashCents: cash.knownCents, alreadyHandledCents, handBackCents: cents },
-    "More Internet Banking cash arrived on a cancelled booking's invoice after an earlier transfer was credited or owed back; a hand-back task carries the difference (ALP-1117).",
+    "More Internet Banking cash arrived on a cancelled booking's invoice after an earlier payment was dealt with; a hand-back task carries the difference (ALP-1117, ALP-1131).",
   );
   return { cents, invoiceCashCents: cash.knownCents, alreadyHandledCents, receiptId: receipt?.id ?? null };
 }

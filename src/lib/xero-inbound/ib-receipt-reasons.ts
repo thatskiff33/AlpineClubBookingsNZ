@@ -7,6 +7,7 @@
  * imports another for it.
  */
 import { PaymentSource, PaymentTransactionKind, type PaymentStatus } from "@prisma/client";
+import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-reason";
 import { isCapturedTransactionStatus, LEGACY_PRIMARY_BACKFILL_REASON } from "@/lib/payment-transaction-status";
 
 /**
@@ -101,4 +102,22 @@ export function isStoredFigureBankReceipt(row: {
   reason: string | null;
 }): boolean {
   return isCapturedInternetBankingPrimary(row) && STORED_FIGURE_RECEIPT_REASONS.has(row.reason);
+}
+
+/**
+ * The reasons a bank-transfer PRIMARY receipt carries when its figure IS cash
+ * read from Xero: the paid invoice's, a part payment's the cancel recognised,
+ * a later transfer's. An allowlist of its own, not the rest of the one above: a
+ * reason neither names says nothing about what the invoice held.
+ */
+const CASH_SIZED_RECEIPT_REASONS: ReadonlySet<string | null> = new Set([IB_RECEIPT_FROM_CASH_REASON, PART_PAYMENT_RECOGNISED_REASON, IB_LATER_CASH_REASON]);
+
+/** ALP-1131 (`INV-PAY-025`): a captured bank-transfer PRIMARY receipt whose figure is proved to be cash. */
+export function isCashSizedBankReceipt(row: {
+  kind: PaymentTransactionKind;
+  source: PaymentSource;
+  status: PaymentStatus;
+  reason: string | null;
+}): boolean {
+  return isCapturedInternetBankingPrimary(row) && CASH_SIZED_RECEIPT_REASONS.has(row.reason);
 }
