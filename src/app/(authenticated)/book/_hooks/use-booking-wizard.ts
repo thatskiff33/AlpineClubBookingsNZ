@@ -1480,19 +1480,15 @@ export function useBookingWizard() {
       const others = (item: BookingMemberNightConflict) =>
         item.bookingId !== conflict.bookingId || item.guestId !== conflict.guestId;
       setMemberNightConflicts((current) => current.filter(others));
-      // The party priced below is the one at the press, and so is the message.
-      if (!ownsQuote()) {
-        setError((current) => (current === error ? "" : current));
-        return;
-      }
-      const nextConflicts = memberNightConflicts.filter(others);
-      setError(
-        nextConflicts.length > 0
-          ? buildBookingMemberNightConflictSummary(nextConflicts, format)
-          : "",
-      );
+      // The party and conflicts below are the ones at the press, and so is the
+      // message: a newer refusal is not this answer's to replace.
+      const nextConflicts = ownsQuote() ? memberNightConflicts.filter(others) : [];
+      const nextError =
+        nextConflicts.length > 0 ? buildBookingMemberNightConflictSummary(nextConflicts, format) : "";
+      setError((current) => (current === error ? nextError : current));
 
-      if (nextConflicts.length === 0 && step !== "review") {
+      // Only the guests step was waiting on a price.
+      if (ownsQuote() && nextConflicts.length === 0 && step === "guests") {
         void handleGuestsDone();
       }
     } catch {

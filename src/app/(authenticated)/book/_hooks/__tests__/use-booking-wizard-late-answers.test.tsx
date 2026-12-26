@@ -50,6 +50,8 @@ const conflictOn = (night: string, id: string) => ({
 
 let quotes: Array<{ guests: unknown[] }>
 let quoteRefusals: Response[]
+/** What each press of Confirm is refused with, in turn. */
+let confirmRefusals: Response[]
 /** While set, the next request at that address waits for `release`. */
 let held: { address: string; until: Promise<void> } | null
 
@@ -65,6 +67,7 @@ function holdNext(address: string) {
 beforeEach(() => {
   quotes = []
   quoteRefusals = []
+  confirmRefusals = []
   held = null
   vi.stubGlobal(
     "fetch",
@@ -83,13 +86,17 @@ beforeEach(() => {
           Response.json({ totalPriceCents: 20_000, availableCreditCents: 0, guests: [] })
         )
       }
+      if (url === "/api/bookings") return confirmRefusals.shift()!
       if (url.includes("/api/payments/options")) {
-        // Too close to the first of August for a bank transfer.
+        // Too close to the first of August for a bank transfer. No date passes, as on the server.
         return Response.json({
           methods: {
             stripe: { enabled: true, default: true },
-            internetBanking: { enabled: !url.includes("2026-08-01") },
+            internetBanking: url.includes("2026-08-01")
+              ? { enabled: false, unavailableReason: "Too close to check-in." }
+              : { enabled: true, holdPolicy: { summary: "Held for five days." } },
           },
+          groupBookingsEnabled: true,
         })
       }
       if (url.includes("/api/work-parties/active")) {
@@ -121,6 +128,21 @@ type Wizard = Awaited<ReturnType<typeof wizard>>
 const pick = (page: Wizard, checkIn: string, checkOut: string) =>
   act(async () => page.current.handleDateSelect(checkIn, checkOut))
 const price = (page: Wizard) => act(async () => page.current.handleGuestsDone())
+const confirm = (page: Wizard) => act(async () => page.current.handleSubmit())
+
+const alreadyBooked = (...conflicts: ReturnType<typeof conflictOn>[]) =>
+  Response.json({ code: "BOOKING_MEMBER_NIGHT_CONFLICT", error: "Already booked.", conflicts }, { status: 409 })
+
+/** Everything the page says about Internet Banking, and whether group trips are offered. */
+const offered = (page: Wizard) => ({
+  enabled: page.current.internetBankingEnabled,
+  reason: page.current.internetBankingUnavailableReason,
+  hold: page.current.internetBankingHoldSummary,
+  groupTrips: page.current.groupBookingsEnabled,
+})
+const NOT_ANSWERED = { enabled: false, reason: null, hold: null, groupTrips: true }
+const AVAILABLE = { ...NOT_ANSWERED, enabled: true, hold: "Held for five days." }
+const TOO_CLOSE = { ...NOT_ANSWERED, reason: "Too close to check-in." }
 
 describe("answers that arrive after the booking has changed (ALP-1132)", () => {
   it("does not offer Internet Banking because an earlier check-in could use it", async () => {
@@ -134,6 +156,51 @@ describe("answers that arrive after the booking has changed (ALP-1132)", () => {
 
     await pick(page, "2026-09-01", "2026-09-03")
     await waitFor(() => expect(page.current.internetBankingEnabled).toBe(true))
+  })
+
+  it("does not take Internet Banking away because an earlier check-in could not use it", async () => {
+    const page = await wizard()
+    const release = holdNext("/api/payments/options?checkIn=2026-08-01")
+    await pick(page, "2026-08-01", "2026-08-03")
+    await pick(page, "2026-09-01", "2026-09-03")
+    expect(offered(page)).toEqual(AVAILABLE)
+    await release()
+    expect(offered(page)).toEqual(AVAILABLE)
+  })
+
+  it("does not offer Internet Banking on the review from an earlier check-in's answer", async () => {
+    const page = await wizard()
+    await pick(page, "2026-09-01", "2026-09-03")
+    act(() => page.current.handleGuestsChange([ADULT]))
+    await price(page)
+    act(() => page.current.setPaymentMethod("internet_banking"))
+    expect(page.current.paymentMethod).toBe("internet_banking")
+    expect(offered(page)).toEqual(AVAILABLE)
+
+    act(() => page.current.setStep("dates"))
+    const release = holdNext("/api/payments/options?checkIn=2026-08-01")
+    await pick(page, "2026-08-01", "2026-08-03")
+    await price(page)
+    expect(page.current.step).toBe("review")
+    expect(page.current.showPaymentMethodChoice).toBe(true)
+    expect(offered(page)).toEqual(NOT_ANSWERED)
+    expect(page.current.paymentMethod).toBe("stripe")
+    // Nor can it be left chosen while it is not on offer.
+    act(() => page.current.setPaymentMethod("internet_banking"))
+    expect(page.current.paymentMethod).toBe("stripe")
+
+    await release()
+    expect(offered(page)).toEqual(TOO_CLOSE)
+  })
+
+  it("does not offer Internet Banking from the answer given before any date was picked", async () => {
+    const page = await wizard()
+    await waitFor(() => expect(page.current.groupBookingsEnabled).toBe(true))
+    const release = holdNext("/api/payments/options?checkIn=2026-08-01")
+    await pick(page, "2026-08-01", "2026-08-03")
+    expect(offered(page)).toEqual(NOT_ANSWERED)
+    await release()
+    expect(offered(page)).toEqual(TOO_CLOSE)
   })
 
   it("does not offer the work party of dates since changed", async () => {
@@ -153,9 +220,7 @@ describe("answers that arrive after the booking has changed (ALP-1132)", () => {
 
   describe("removing the member from another booking", () => {
     async function removing(...conflicts: ReturnType<typeof conflictOn>[]) {
-      quoteRefusals.push(
-        Response.json({ code: "BOOKING_MEMBER_NIGHT_CONFLICT", error: "Already booked.", conflicts }, { status: 409 }),
-      )
+      quoteRefusals.push(alreadyBooked(...conflicts))
       const page = await wizard()
       await pick(page, "2026-08-01", "2026-08-03")
       act(() => page.current.handleGuestsChange([ADULT]))
@@ -193,6 +258,44 @@ describe("answers that arrive after the booking has changed (ALP-1132)", () => {
       await release()
       expect(page.current.step).toBe("dates")
       expect(page.current.memberNightConflicts).toEqual([])
+      expect(quotes).toHaveLength(1)
+    })
+
+    it("leaves a member who pressed it on the dates step there", async () => {
+      quoteRefusals.push(alreadyBooked(conflictOn("2026-08-01", "a")))
+      const page = await wizard()
+      await pick(page, "2026-08-01", "2026-08-03")
+      act(() => page.current.handleGuestsChange([ADULT]))
+      await price(page)
+      act(() => page.current.setStep("dates"))
+      expect(page.current.error).not.toBe("")
+
+      await act(async () => page.current.handleRemoveConflictGuest(page.current.memberNightConflicts[0]!))
+      expect(page.current.step).toBe("dates")
+      expect(page.current.memberNightConflicts).toEqual([])
+      expect(page.current.error).toBe("")
+      expect(quotes).toHaveLength(1)
+    })
+
+    it.each([
+      ["keeps a newer refusal", () => Response.json({ error: "A newer refusal." }, { status: 400 }), "A newer refusal."],
+      ["clears the same refusal given again", () => alreadyBooked(conflictOn("2026-08-01", "a")), ""],
+    ])("on the review, %s", async (_name, secondRefusal, message) => {
+      const page = await wizard()
+      await pick(page, "2026-08-01", "2026-08-03")
+      act(() => page.current.handleGuestsChange([ADULT]))
+      await price(page)
+      confirmRefusals.push(alreadyBooked(conflictOn("2026-08-01", "a")), secondRefusal())
+      await confirm(page)
+      expect(page.current.memberNightConflicts).toHaveLength(1)
+      const release = holdNext("/guests/guest-")
+      act(() => void page.current.handleRemoveConflictGuest(page.current.memberNightConflicts[0]!))
+      await confirm(page)
+      expect(page.current.error).not.toBe("")
+      await release()
+      expect(page.current.memberNightConflicts).toEqual([])
+      expect(page.current.error).toBe(message)
+      expect(page.current.step).toBe("review")
       expect(quotes).toHaveLength(1)
     })
   })
