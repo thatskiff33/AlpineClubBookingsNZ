@@ -136,6 +136,9 @@ async function readPendingReversalRows(
 export const reversalInvoiceLinksWhere = (localId?: Prisma.XeroObjectLinkWhereInput["localId"]) =>
   ({ localModel: "Payment", ...(localId === undefined ? {} : { localId }), xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE }) satisfies Prisma.XeroObjectLinkWhereInput;
 
+/** The close a reversal's link answers, or null where it names none. */
+export const reversalLinkCloseId = (metadata: unknown): string | null => readString(asRecord(metadata)?.closeTaskId);
+
 /** The closes a reversal invoice is on record for, live, voided or deleted. */
 export async function readReversalLinkedCloses(
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
@@ -145,7 +148,7 @@ export async function readReversalLinkedCloses(
     where: reversalInvoiceLinksWhere(localId),
     select: { metadata: true },
   });
-  return new Set(links.flatMap((link) => readString(asRecord(link.metadata)?.closeTaskId) ?? []));
+  return new Set(links.flatMap((link) => reversalLinkCloseId(link.metadata) ?? []));
 }
 
 /** What a close has on record: a reversal invoice not known to be cancelled, or only voided and deleted ones. */
@@ -169,7 +172,7 @@ export async function readReversalStandingByClose(db: Pick<Prisma.TransactionCli
   });
   const byClose = new Map<string, typeof links>();
   for (const link of links) {
-    const closeTaskId = readString(asRecord(link.metadata)?.closeTaskId);
+    const closeTaskId = reversalLinkCloseId(link.metadata);
     if (closeTaskId) byClose.set(closeTaskId, [...(byClose.get(closeTaskId) ?? []), link]);
   }
   return new Map([...byClose].map(([closeTaskId, ofClose]) => {

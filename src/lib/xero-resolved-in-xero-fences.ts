@@ -10,8 +10,8 @@ import {
   NOT_CARD_REFUND_REVERSAL_INVOICE,
   raisedCardRefundReversalCents,
   reversalInvoiceLinksWhere,
+  reversalLinkCloseId,
 } from "@/lib/xero-card-refund-reversal-outbox";
-import { asRecord, readString } from "@/lib/xero-json";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import { countsTowardRefundNoteCoverage, refundNoteIdSets } from "@/lib/xero-refund-note-status";
@@ -313,9 +313,9 @@ export async function readLiveCardRefundReversalCentsByClose(
   });
   const centsByClose = new Map<string, number>();
   for (const link of links ?? []) {
-    const closeTaskId = (link.metadata as { closeTaskId?: unknown } | null)?.closeTaskId;
+    const closeTaskId = reversalLinkCloseId(link.metadata);
     const cents = reversalLinkCents(link);
-    if (typeof closeTaskId === "string" && closeTaskId.length > 0 && cents > 0) {
+    if (closeTaskId && cents > 0) {
       centsByClose.set(closeTaskId, (centsByClose.get(closeTaskId) ?? 0) + cents);
     }
   }
@@ -376,7 +376,7 @@ export async function readCardRefundReversalCentsByPayment(
   const raisedByClose = new Map<string, number>();
   for (const link of links) {
     let cents = reversalLinkCents(link, which === "raised" ? raisedCardRefundReversalCents : liveCardRefundReversalCents);
-    const closeTaskId = which === "raised" ? readString(asRecord(link.metadata)?.closeTaskId) : null;
+    const closeTaskId = which === "raised" ? reversalLinkCloseId(link.metadata) : null;
     if (closeTaskId) {
       const close = `${link.localId}:${closeTaskId}`;
       const counted = raisedByClose.get(close) ?? 0;
