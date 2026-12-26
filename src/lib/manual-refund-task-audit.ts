@@ -173,3 +173,7 @@ export async function recordManualRefundTaskClosureAudit({
     store,
   );
 }
+
+/** ALP-1136: a reopen's entry records the cents it put back on a receipt set to 0 because its money never arrived. */
+export const receiptPutBackMetadata = (task: { neverArrivedReceiptCents: number | null }): Record<string, number> =>
+  task.neverArrivedReceiptCents == null ? {} : { receiptPutBackCents: task.neverArrivedReceiptCents };

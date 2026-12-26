@@ -150,10 +150,6 @@ export async function putNeverArrivedReceiptBack(
   await recount(tx, journal, paymentId);
 }
 
-/** The reopen's audit entry: the cents it put back on a receipt set to 0 because its money never arrived. */
-export const receiptPutBackMetadata = (task: { neverArrivedReceiptCents: number | null }): Record<string, number> =>
-  task.neverArrivedReceiptCents == null ? {} : { receiptPutBackCents: task.neverArrivedReceiptCents };
-
 /**
  * Whether a newer task may hold the same money as this one, closed as never
  * arrived before it was raised, so the two can't both be owed.
