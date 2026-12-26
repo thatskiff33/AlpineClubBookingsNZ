@@ -26,7 +26,11 @@ vi.mock("@/components/admin/admin-preview-provider", async (importOriginal) => (
 }));
 
 import { itWordsABareForbiddenLoad } from "@/lib/__tests__/support/failed-write-cases";
-import { BOUNCE_MAILBOX_GOOGLE_ACCESS, BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR } from "@/lib/email/bounce-mailbox-oauth-shared";
+import {
+  BOUNCE_MAILBOX_GOOGLE_ACCESS,
+  BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR,
+  BOUNCE_MAILBOX_SIGN_IN_ERRORS,
+} from "@/lib/email/bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON,
   BounceMailboxSection,
@@ -374,6 +378,21 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     stubApi(CONFIGURED);
     renderSection();
     expect(await screen.findByText(/remove your club's app from the account at myaccount\.google\.com\/permissions\.$/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["stays, because nothing else records that access,", "changed-google", true],
+    ["goes when it says nothing of Google access", "changed", false],
+  ] as const)("a lost sign-in's message %s after a turn-off", async (_label, code, stays) => {
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxError=${code}`);
+    stubApi(CONFIGURED, [{ status: 200, body: { ...NOT_CONFIGURED, googleAccess: "cancelled" } }]);
+    renderSection();
+    await screen.findByText(BOUNCE_MAILBOX_SIGN_IN_ERRORS[code]);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await screen.findByText(BOUNCE_MAILBOX_GOOGLE_ACCESS.cancelled);
+    expect(screen.queryAllByText(BOUNCE_MAILBOX_SIGN_IN_ERRORS[code])).toHaveLength(stays ? 1 : 0);
   });
 
   it("keeps the instruction when only the sign-in's own message is dismissed", async () => {

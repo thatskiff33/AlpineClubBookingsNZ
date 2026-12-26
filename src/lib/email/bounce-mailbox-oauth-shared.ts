@@ -189,7 +189,7 @@ const CHANGED = "Someone else changed the bounce mailbox at the same time. Reloa
  * saved (ALP-1172): the site holds no token to cancel it with. Google cancels
  * a grant for every site and sign-in that uses it, hence the two conditions.
  */
-const UNSAVED_GOOGLE_ACCESS = `Google still allows the access you just gave. If you will not sign in with that Google account again, no other site uses that access and this card does not show that mailbox, remove your club's app from the account at ${GOOGLE_APP_ACCESS_PAGE}.`;
+export const UNSAVED_GOOGLE_ACCESS = `Google still allows the access you just gave. If you will not sign in with that Google account again, no other site uses that access and this card does not show that mailbox, remove your club's app from the account at ${GOOGLE_APP_ACCESS_PAGE}.`;
 
 /**
  * Why a sign-in did not finish, as the callback tells the screen. A closed

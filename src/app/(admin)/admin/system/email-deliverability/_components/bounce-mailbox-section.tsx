@@ -80,6 +80,35 @@ async function sendChange(init: RequestInit, refused: string): Promise<unknown> 
   return answer.googleAccess;
 }
 
+/**
+ * Send a save or a turn-off and show Google's answer in place of the last one.
+ * With no answer the last one goes too, or it would read as this one's.
+ */
+async function changeMailbox(init: RequestInit, refused: string, showGoogleAccess: (answer: unknown) => void): Promise<void> {
+  try {
+    showGoogleAccess(await sendChange(init, refused));
+  } catch (err) {
+    if (err instanceof UnansweredChangeError) showGoogleAccess(null);
+    throw err;
+  }
+}
+
+/** The save's request; an empty password is left out, which keeps the saved one. */
+function passwordMailboxRequest(draft: Draft): RequestInit {
+  return {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      host: draft.host,
+      port: draft.port,
+      tls: draft.tls,
+      username: draft.username,
+      folder: draft.folder,
+      ...(draft.password ? { password: draft.password } : {}),
+    }),
+  };
+}
+
 const EMPTY_DRAFT: Draft = {
   host: "",
   username: "",
@@ -252,39 +281,12 @@ export function BounceMailboxSection() {
     return toDraft(payload);
   }
 
-  /**
-   * Send a save or a turn-off and show Google's answer in place of the last
-   * one. With no answer the last one goes too, or it would read as this one's.
-   */
-  async function changeMailbox(init: RequestInit, refused: string): Promise<void> {
-    try {
-      signInResult.showGoogleAccess(await sendChange(init, refused));
-    } catch (err) {
-      if (err instanceof UnansweredChangeError) signInResult.showGoogleAccess(null);
-      throw err;
-    }
-  }
-
   const section = useSectionEditState<Draft>({
     initial: EMPTY_DRAFT,
     load: loadStatus,
     save: async (draft) => {
       // Google's answer is shown before the status is read again: a read that fails must not lose it.
-      await changeMailbox(
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            host: draft.host,
-            port: draft.port,
-            tls: draft.tls,
-            username: draft.username,
-            folder: draft.folder,
-            ...(draft.password ? { password: draft.password } : {}),
-          }),
-        },
-        SAVE_FALLBACK,
-      );
+      await changeMailbox(passwordMailboxRequest(draft), SAVE_FALLBACK, signInResult.showGoogleAccess);
       return loadStatus().catch(() => {
         throw new ApiRefusalError(SAVED_NOT_READ);
       });
@@ -311,7 +313,7 @@ export function BounceMailboxSection() {
     turnOffFailure.clear();
     setTurningOff(true);
     try {
-      await changeMailbox({ method: "DELETE" }, TURN_OFF_FALLBACK);
+      await changeMailbox({ method: "DELETE" }, TURN_OFF_FALLBACK, signInResult.showGoogleAccess);
       setConfirmingTurnOff(false);
       await section.reload();
       section.setSuccess(

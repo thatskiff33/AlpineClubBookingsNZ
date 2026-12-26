@@ -20,6 +20,7 @@ import {
   BOUNCE_MAILBOX_PROVIDER_LABEL,
   BOUNCE_MAILBOX_SIGN_IN_ERRORS,
   BOUNCE_MAILBOX_SIGN_IN_QUERY,
+  UNSAVED_GOOGLE_ACCESS,
   isBounceMailboxGoogleAccess,
   isBounceMailboxOAuthProvider,
   isBounceMailboxSignInError,
@@ -107,7 +108,8 @@ export function useSignInResult(): SignInResult & {
    * Show a save's or turn-off's answer in place of the sign-in's result. An
    * instruction to remove access by hand stays until it is dismissed or the
    * page is reloaded: the next change's answer is about another access, or
-   * none. The lasting record is the audit log.
+   * none. So does one for a sign-in that was not saved, which no audit entry
+   * records; for the others the lasting record is the audit log.
    */
   showGoogleAccess: (answer: unknown) => void;
 } {
@@ -142,7 +144,8 @@ export function useSignInResult(): SignInResult & {
     showGoogleAccess: (answer) =>
       setResult((current) => {
         const googleAccess = isBounceMailboxGoogleAccess(answer) ? answer : null;
-        return { ...NO_SIGN_IN_RESULT, googleAccess: current.googleAccess === "not-confirmed" ? current.googleAccess : googleAccess };
+        const error = current.error.includes(UNSAVED_GOOGLE_ACCESS) ? current.error : "";
+        return { ...NO_SIGN_IN_RESULT, error, googleAccess: current.googleAccess === "not-confirmed" ? current.googleAccess : googleAccess };
       }),
   };
 }
