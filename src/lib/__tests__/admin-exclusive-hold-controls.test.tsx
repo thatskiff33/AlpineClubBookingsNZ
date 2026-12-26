@@ -210,7 +210,16 @@ describe("exclusive hold toasts report the bed-assignment change (#2285 review)"
     mockRoute({
       success: true,
       wholeLodgeHold: true,
-      conflicts: [{ id: "other-1" }],
+      conflicts: [
+        {
+          id: "other-1",
+          memberName: "Jane Doe",
+          checkIn: "2026-07-01",
+          checkOut: "2026-07-03",
+          guestCount: 2,
+          status: "CONFIRMED",
+        },
+      ],
       bedAllocationReconcile: {
         enabled: true,
         deletedCount: 3,
@@ -227,7 +236,7 @@ describe("exclusive hold toasts report the bed-assignment change (#2285 review)"
 
     await waitFor(() =>
       expect(toastMocks.warning).toHaveBeenCalledWith(
-        "Exclusive hold set. 3 bed assignments removed. 1 existing booking overlap these nights — resolve manually.",
+        "Exclusive hold set. 3 bed assignments removed. 1 existing booking overlaps these nights and was NOT cancelled: Jane Doe (1 Jul 2026 to 3 Jul 2026). Sort it out with the people involved.",
       ),
     );
   });

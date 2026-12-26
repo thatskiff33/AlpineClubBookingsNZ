@@ -1171,12 +1171,12 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   reduced yet) but NOT against one asking for LESS, the shape a hand edit in Xero
   produces. Pay the smaller of the two; route the disagreement to the club either
   way.
-- **One number, every message on the send site.** With the Xero module OFF there
-  is no invoice object and no allocation op, so
+- **One number, every message on the send site.** With the Xero module OFF, or
+  its setting unreadable at approval (ALP-1143), there is no invoice object and no allocation op, so
   `sendAdminWholeLodgeManualInvoiceEmail` takes the same ledger read and quotes
   the same figure (`wholeLodgeManualInvoiceAmountCents`). The PENDING receivable
   the conversion writes is the booking's price, which equals that figure only
-  while the path applies no credit — and the LEGACY branch (either module off)
+  while the path applies no credit — and the LEGACY branch (either module off or unreadable)
   still applies none, which the #2328 module guard now pins by position: the
   module's one `applyCreditToBooking` call sits inside the member-choice branch,
   before the legacy mint. The member-choice branch (#4019) mints no receivable

@@ -370,8 +370,19 @@ then Save or Cancel.
    booking's lodge ticks **A teacher on the booking** under **Who can be hut
    leader for school bookings**). It does not confirm email
    delivery: check invoice progress separately, and ask a support officer to
-   review [Email Deliverability](email-deliverability.md). If the Xero module
-   is off, arrange manual invoicing.
+   review [Email Deliverability](email-deliverability.md). If the message says
+   the Xero module is off, arrange manual invoicing. If it says the Xero setting
+   could not be read, no Xero invoice was raised either: make one by hand. In
+   both cases admins are emailed to invoice the school, and the email gives the
+   same reason. The approval is saved whichever message you get.
+
+   If the booking holds the whole lodge and other bookings are already on those
+   nights, the message becomes a warning that names them (up to five, then how
+   many more) with their dates, and stays until you close it. None of them is
+   cancelled or moved, so sort them out with the people involved. The school's
+   own booking is never listed. If the check for other bookings fails, the
+   message says so: open the booking to see any that overlap. A member's
+   whole-lodge approval gives the same warning.
 
 #### Correcting a request before you convert it
 
@@ -533,6 +544,10 @@ and they pay only the remainder; credit that covers the whole price settles the
 booking as paid on the spot. With either module off there is no choice to
 offer, so the approval works as it always did: a pay-on-account receivable is
 created and invoiced through Xero, or admins are emailed to invoice by hand.
+If the module settings cannot be read when you approve, the approval still goes
+ahead as if both were off: no Xero invoice is raised, and your message and the
+admins' email say that the Xero setting could not be read and an invoice has to
+be made by hand.
 
 The queue describes credit against the **current** payment modules. If either
 was turned off after the member submitted their choice, the row says credit

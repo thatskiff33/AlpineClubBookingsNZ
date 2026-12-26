@@ -12,15 +12,10 @@ import {
   adminOwnerSubstitutionTemplate,
   adminPartnerShareSweptTemplate,
   adminPendingDeadlineTemplate,
-  adminSchoolManualInvoiceTemplate,
   adminSplitSettlementCancelledTemplate,
   adminSplitSettlementUnpaidTemplate,
   adminWaitlistOfferTemplate,
-  adminWholeLodgeManualInvoiceTemplate,
 } from "@/lib/email-templates/admin-booking";
-import {
-  wholeLodgeManualInvoiceAmountCents,
-} from "@/lib/booking-money-lines";
 import {
   adminSplitSettlementCancelledLeadParagraph,
   adminSplitSettlementUnpaidLeadParagraph,
@@ -585,116 +580,5 @@ export async function sendAdminSplitSettlementCancelledAlert(data: {
       parentUnpaid: data.parentUnpaid,
     },
     preferenceKey: "adminPaymentFailure",
-  });
-}
-
-export async function sendAdminSchoolManualInvoiceEmail(data: {
-  schoolName: string;
-  contactEmail: string;
-  checkIn: Date;
-  checkOut: Date;
-  guestCount: number;
-  totalCents: number;
-},
-  format: ClubFormat,
-) {
-  const baseUrl = getAppBaseUrl();
-  const reviewUrl = `${baseUrl}${buildBookingRequestsHref("public", {})}`;
-
-  await sendToAdmins({
-    subject: `School booking needs a manual invoice: ${data.schoolName}`,
-    html: await renderEmailHtml(() => adminSchoolManualInvoiceTemplate({
-      schoolName: data.schoolName,
-      contactEmail: data.contactEmail,
-      checkIn: data.checkIn,
-      checkOut: data.checkOut,
-      guestCount: data.guestCount,
-      totalCents: data.totalCents,
-      reviewUrl,
-    }, format)),
-    templateName: "admin-school-manual-invoice",
-    templateData: {
-      schoolName: data.schoolName,
-      contactEmail: data.contactEmail,
-      checkIn: emailCalendarDay(data.checkIn),
-      checkOut: emailCalendarDay(data.checkOut),
-      guestCount: data.guestCount,
-      totalCents: data.totalCents,
-      amount: formatMoneyCents(data.totalCents, format),
-      reviewUrl,
-    },
-    preferenceKey: "adminBookingRequest",
-  });
-}
-
-/**
- * #2263 — approved MEMBER whole-lodge request confirmed with an unpaid Internet
- * Banking receivable while the Xero module is off. Sibling of
- * sendAdminSchoolManualInvoiceEmail with member-appropriate wording (the owner
- * is a real signed-in member, not a non-login school contact) and carrying the
- * payment reference the member was told to quote, so the hand-written invoice
- * matches what they will pay against.
- *
- * #2483 extends "matches what they will pay against" to the FIGURE: the amount
- * is netted against the club's own applied-credit ledger by the same resolver
- * the member's confirmation uses, so this branch — which has no Xero invoice
- * and no allocation op to reconcile the two afterwards — cannot ask the admin
- * for one number and the member for another. See
- * `adminWholeLodgeManualInvoiceTemplate`.
- */
-export async function sendAdminWholeLodgeManualInvoiceEmail(data: {
-  memberName: string;
-  contactEmail: string;
-  checkIn: Date;
-  checkOut: Date;
-  guestCount: number;
-  totalCents: number;
-  /**
-   * #2483 — account credit the club's ledger has applied to this booking.
-   * Zero (or omitted) is every send on today's live path and renders the
-   * pre-#2483 email byte-for-byte.
-   */
-  appliedCreditCents?: number;
-  paymentReference: string;
-},
-  format: ClubFormat,
-) {
-  const baseUrl = getAppBaseUrl();
-  const reviewUrl = `${baseUrl}${buildBookingRequestsHref("public", {})}`;
-
-  await sendToAdmins({
-    subject: `Whole-lodge booking needs a manual invoice: ${data.memberName}`,
-    html: await renderEmailHtml(() => adminWholeLodgeManualInvoiceTemplate({
-      memberName: data.memberName,
-      contactEmail: data.contactEmail,
-      checkIn: data.checkIn,
-      checkOut: data.checkOut,
-      guestCount: data.guestCount,
-      totalCents: data.totalCents,
-      appliedCreditCents: data.appliedCreditCents ?? 0,
-      paymentReference: data.paymentReference,
-      reviewUrl,
-    }, format)),
-    templateName: "admin-whole-lodge-manual-invoice",
-    templateData: {
-      memberName: data.memberName,
-      contactEmail: data.contactEmail,
-      checkIn: emailCalendarDay(data.checkIn),
-      checkOut: emailCalendarDay(data.checkOut),
-      guestCount: data.guestCount,
-      // #2483: the amount to INVOICE, from the shared resolver the hand-built
-      // HTML above and the member's own confirmation both use — so an admin
-      // override of this body cannot ask for a different figure either.
-      amount: formatMoneyCents(
-        wholeLodgeManualInvoiceAmountCents(
-          data.totalCents,
-          data.appliedCreditCents ?? 0,
-        ),
-        format,
-      ),
-      paymentReference: data.paymentReference,
-      reviewUrl,
-    },
-    preferenceKey: "adminBookingRequest",
   });
 }

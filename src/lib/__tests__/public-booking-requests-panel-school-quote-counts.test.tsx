@@ -21,7 +21,7 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
 // Radix Select needs jsdom polyfills this suite does not provide, so it stands
@@ -607,6 +607,38 @@ describe("PublicBookingRequestsPanel school approval result (#3785)", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
       `School booking confirmed. ${assignments} ${invoice}`,
     ));
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  // ALP-1143: the school branch used to drop this list. Mutation: read the
+  // overlaps only in the member branch and this goes red. It stays until closed:
+  // drop the options and it is gone before the names can be read.
+  it("warns with the names of the bookings the approved school's hold overlaps", async () => {
+    const overlap = (id: string, memberName: string) => ({
+      id, memberName, checkIn: "2026-08-01", checkOut: "2026-08-02", guestCount: 2, status: "CONFIRMED",
+    });
+    global.fetch = vi.fn().mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => String(url).endsWith("/approve")
+        ? {
+            type: "SCHOOL",
+            invoiceMode: "manual",
+            manualInvoiceReason: "xero_unreadable",
+            teacherHutLeaderAssignmentsCreated: false,
+            alreadyConverted: false,
+            exclusiveHoldConflicts: [overlap("b-1", "Jane Doe"), overlap("b-2", "Sam Roe")],
+          }
+        : { data: [baseSchoolRequest] },
+    })) as unknown as typeof fetch;
+    render(<PublicBookingRequestsPanel />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Approve & invoice school" }));
+
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+      "School booking confirmed and the lodge is now held for this group. 2 existing bookings overlap these nights and were NOT cancelled: Jane Doe (1 Aug 2026 to 2 Aug 2026) and Sam Roe (1 Aug 2026 to 2 Aug 2026). Sort them out with the people involved. Teacher hut-leader assignments were not created. The Xero setting could not be read, so no Xero invoice was raised. One has to be made by hand. Check email delivery.",
+      { duration: Infinity, closeButton: true },
+    ));
+    expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
   });
 

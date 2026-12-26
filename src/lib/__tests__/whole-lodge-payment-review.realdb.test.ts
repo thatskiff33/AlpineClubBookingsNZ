@@ -156,6 +156,10 @@ async function readBooking() {
     const realFlags = modules.loadEffectiveModuleFlags;
     const flagsSpy = vi.spyOn(modules, "loadEffectiveModuleFlags").mockImplementation(async () => ({ ...await realFlags(), xeroIntegration: true, internetBankingPayments: true }));
     restore.push(() => flagsSpy.mockRestore());
+    // ALP-1143: the approval reads the payment modules through the strict loader.
+    const realStrictFlags = modules.loadEffectiveModuleFlagsStrict;
+    const strictFlagsSpy = vi.spyOn(modules, "loadEffectiveModuleFlagsStrict").mockImplementation(async (db) => ({ ...await realStrictFlags(db), xeroIntegration: true, internetBankingPayments: true }));
+    restore.push(() => strictFlagsSpy.mockRestore());
     const xero = await import("@/lib/xero-token-store");
     const connected = vi.spyOn(xero, "isXeroConnected").mockResolvedValue(false);
     restore.push(() => connected.mockRestore());

@@ -8,6 +8,7 @@ import { useConfirm } from "@/components/confirm-dialog";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
+import { overlappingBookingsSentence } from "@/lib/overlapping-bookings-sentence";
 import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
 import {
   EXCLUSIVE_HOLD_UNCONFIRMED,
@@ -125,6 +126,7 @@ export function AdminExclusiveHoldControls({
   conflicts = [],
 }: AdminExclusiveHoldControlsProps) {
   const formatHoldStamp = useHoldStampFormatter();
+  const { format } = useClubTime();
   const router = useRouter();
   // Set/clear writes /api/admin/bookings/[id]/exclusive-hold (bookings area).
   // A view-only bookings admin sees the controls disabled (#1997).
@@ -159,12 +161,11 @@ export function AdminExclusiveHoldControls({
         );
         // Conflict surfacing (issue #119): the set succeeded (decision 1); warn
         // if existing bookings overlap so the officer resolves them manually.
-        if (hold && data.conflicts && data.conflicts.length > 0) {
-          toast.warning(
-            `Exclusive hold set.${bedNote} ${data.conflicts.length} existing booking${
-              data.conflicts.length === 1 ? "" : "s"
-            } overlap these nights — resolve manually.`,
-          );
+        const overlap = hold
+          ? overlappingBookingsSentence(data.conflicts, format)
+          : null;
+        if (overlap) {
+          toast.warning(`Exclusive hold set.${bedNote} ${overlap}`);
         } else {
           toast.success(
             hold
