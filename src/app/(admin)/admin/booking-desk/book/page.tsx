@@ -873,7 +873,7 @@ export default function AdminBookPage() {
               The wording here used to say they "may CONTINUE" with a failed
               list. They may not, and have not since this branch: the quote and
               the create both hard-refuse without a resolved lodge (see
-              `startQuote` above). The notice explains the outage; it does not
+              `handleGuestsDone` above). The notice explains the outage; it does not
               offer a way past it.
             */}
             <LodgeOptionsUnavailableNotice

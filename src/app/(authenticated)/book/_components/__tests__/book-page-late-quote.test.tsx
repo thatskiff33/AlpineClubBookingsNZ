@@ -62,6 +62,8 @@ interface Quote {
 }
 
 let quotes: Quote[]
+/** What a removal from another booking waits for. */
+let removal: Promise<void> | undefined
 /** The quotes still to be held back, each until its own `release`. */
 let holding: Array<{ until: Promise<void>; honourAbort: boolean; answer?: () => Response }>
 
@@ -84,11 +86,16 @@ const nightsOf = (stay: { checkIn: string; checkOut: string }) =>
 beforeEach(() => {
   quotes = []
   holding = []
+  removal = undefined
   vi.stubGlobal("scrollTo", vi.fn())
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input)
+      if (init?.method === "DELETE") {
+        await removal
+        return Response.json({})
+      }
       if (url.includes("/api/lodges")) {
         return Response.json({ lodges: [{ id: "lodge-1", name: "Alpine Lodge", active: true }] })
       }
@@ -231,6 +238,47 @@ describe("a price that arrives after the booking has changed (ALP-1132)", () => 
     await release()
     expectStillOnGuests()
     expect(screen.getByRole("alert")).toBeEmptyDOMElement()
+  })
+
+  it("is not asked for while the member is being taken out of another booking", async () => {
+    const conflictOn = (night: string) => ({
+      memberId: "member-1",
+      memberName: "Alex Member",
+      bookingId: `booking-${night}`,
+      guestId: `guest-${night}`,
+      conflictingNights: [night],
+      isOwnBooking: true,
+      canOpenBooking: true,
+      canSelfRemove: true,
+      isSelfGuest: true,
+    })
+    const release = holdNextQuote({
+      answer: () =>
+        Response.json(
+          { code: "BOOKING_MEMBER_NIGHT_CONFLICT", conflicts: [conflictOn("2026-08-10"), conflictOn("2026-08-11")] },
+          { status: 409 },
+        ),
+    })
+    await askForPrice()
+    await release()
+    let removed = () => {}
+    removal = new Promise<void>((resolve) => {
+      removed = resolve
+    })
+    const removals = () => screen.queryAllByRole("button", { name: "Remove me from this booking" })
+    expect(removals()).toHaveLength(2)
+
+    // The first removal has the page: neither Continue nor the other one can run beside it.
+    fireEvent.click(removals()[0]!)
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled()
+    expect(removals()).toHaveLength(1)
+    expect(removals()[0]).toBeDisabled()
+
+    await act(async () => removed())
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
+    fireEvent.click(removals()[0]!)
+    expect(await total()).toHaveTextContent("$200.00")
+    expect(quotes).toHaveLength(2)
   })
 
   it("is asked for again after going back from the review", async () => {

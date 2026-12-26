@@ -178,10 +178,12 @@ describe("answers that arrive after the booking has changed (ALP-1132)", () => {
       ["one of two conflicts", [conflictOn("2026-08-01", "a"), conflictOn("2026-08-02", "b")]],
     ])("does not price, or warn about, a party changed meanwhile: %s", async (_name, conflicts) => {
       const { page, release } = await removing(...conflicts)
+      expect(page.current.error).not.toBe("")
       act(() => page.current.handleGuestsChange([ADULT, VISITOR]))
       await release()
       expect(page.current.memberNightConflicts).toEqual([])
       expect(page.current.removingConflictGuestId).toBeNull()
+      expect(page.current.error).toBe("")
       expect(quotes).toHaveLength(1)
     })
 

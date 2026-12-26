@@ -1339,7 +1339,10 @@ export function useBookingWizard() {
       ? []
       : dependantIdentity.heldDeclarations;
     if (declarationInvalid) dependantIdentity.clearDeclarations();
+    const ownsQuote = watchQuote();
     void loadFamilyMembers().then((fresh) => {
+      // The refused party has since changed, or is being priced again.
+      if (!ownsQuote()) return;
       if (!fresh) {
         setError(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE);
         return;
@@ -1477,8 +1480,11 @@ export function useBookingWizard() {
       const others = (item: BookingMemberNightConflict) =>
         item.bookingId !== conflict.bookingId || item.guestId !== conflict.guestId;
       setMemberNightConflicts((current) => current.filter(others));
-      // The message and the party priced below are the ones at the press.
-      if (!ownsQuote()) return;
+      // The party priced below is the one at the press, and so is the message.
+      if (!ownsQuote()) {
+        setError((current) => (current === error ? "" : current));
+        return;
+      }
       const nextConflicts = memberNightConflicts.filter(others);
       setError(
         nextConflicts.length > 0
