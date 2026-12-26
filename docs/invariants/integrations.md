@@ -1386,7 +1386,8 @@ club's own app registration, never a shared one (`INV-CONFIG-001`).
 - **Refresh.** Each run turns the refresh token into an access token first.
   Revoked or expired access records `SIGN_IN_FAILED`; a refresh token
   Microsoft replaces is stored, claimed on the one spent, or the run stops.
-- **One method.** A password save or turn-off removes every OAuth secret.
+- **One method.** A password save or turn-off removes every OAuth secret; a
+  dropped Google grant is then cancelled (`INV-INT-056`).
 - **Screen.** Never shows a secret; the callback's result is a fixed code.
 
 Pinned by `bounce-mailbox-oauth.test.ts`, `bounce-mailbox-sign-in.test.ts`,
@@ -1511,3 +1512,38 @@ Pinned by `xero-reversal-invoice-record.test.ts`,
 `xero-resolve-reversal-invoice.test.ts`, `xero-operation-retry.test.ts`,
 `xero-failure-explanation.test.ts` and
 `card-refund-void-hand-resolved-reversal.realdb.test.ts`.
+
+## Cancelling a bounce mailbox's Google access (ALP-1172)
+
+### INV-INT-056
+
+Deleting the stored refresh token (`INV-INT-052`) does not end a Google grant:
+an old backup's copy, with its key, would still work. So a turn-off, password
+save, or finished sign-in to another account or Microsoft that drops a stored
+Google grant asks Google to revoke it.
+
+- **Only the live site** (`INV-CONFIG-003`). A restored copy holds the live
+  site's grant, so a copy or undeclared site never asks, and says so.
+- **After the commit.** The token is read under the settings row's lock before
+  deletion. Google is asked once, holding no lock, five seconds at most.
+- **The change stands whatever Google answers.** Only HTTP 200 is confirmed.
+  The change's audit row names the account; a second, and the screen, give the
+  answer; no second row means not confirmed. Unless confirmed, the screen says
+  to remove the access at Google; where Google was not asked, only if no other
+  site uses it.
+- **Never for the same account.** Google revokes an account's whole grant to a
+  Google Cloud project, whichever app holds it, so when the same address signs
+  in again nothing is revoked, and the screen says so.
+- **The token** goes in the request body only: never an address, log, audit
+  row or error.
+- **Limits.** Not revoked: a sign-in that lost its claim, gave no verified
+  address or failed here after Google's exchange (its token was never stored,
+  and may share a live grant), and a grant a database restore replaces. A new
+  access may be cancelled, until signing in again, when Google has renamed the
+  account, or it reconnects during a revocation.
+- **Microsoft** offers no equivalent: the club removes that itself.
+
+Google's rule:
+["Token revocation"](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke).
+Pinned by `bounce-mailbox-oauth.test.ts`, `bounce-mailbox-config.test.ts`,
+`bounce-mailbox-sign-in.test.ts` and `bounce-mailbox.realdb.test.ts`.

@@ -21,6 +21,7 @@ import {
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
+import { ApiRefusalError } from "@/lib/api-error-message";
 import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_LIMITS,
@@ -41,6 +42,7 @@ import {
   BounceMailboxMethodChooser,
   BounceMailboxOAuthFields,
   BounceMailboxSignedIn,
+  SignInResultFeedback,
   markSignInStarted,
   useSignInResult,
   type Draft,
@@ -50,12 +52,62 @@ import {
 const ENDPOINT = "/api/admin/email-bounce-mailbox";
 const LOAD_FALLBACK = "Failed to load the bounce mailbox settings";
 const SAVE_FALLBACK = "Failed to save the bounce mailbox";
+const SAVED_NOT_READ = "The bounce mailbox was saved, but this card could not be read again. Follow any Google instruction shown here, then reload the page.";
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
+/** A lost reply also loses what Google answered, and a retry has nothing left to say of it (ALP-1172). */
+const CHANGE_UNANSWERED =
+  "The site could not confirm whether this change was made. If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed. Follow any Google instruction shown here, then reload the page and check what this card shows before you try again.";
 const SIGN_IN_ENDPOINT = BOUNCE_MAILBOX_SIGN_IN_PATH;
 const SIGN_IN_FALLBACK = "Failed to start the sign-in";
 // A bare 403 on the load: a sentence about viewing, not the raw word (#5347).
 export const BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON =
   "Your admin role cannot view the bounce mailbox settings. Support view access is required. Refresh the page to see the latest permissions.";
+
+/** Thrown when it is not known whether a change was made. */
+class UnansweredChangeError extends ApiRefusalError {}
+
+/**
+ * Send a save or a turn-off, and return what became of any Google access it
+ * removed. A dropped connection, a reply cut short and a server or proxy error
+ * can each follow a change that was made, so none is reported as a failure.
+ */
+async function sendChange(init: RequestInit, refused: string): Promise<unknown> {
+  const res = await fetchWithRecentAuth(ENDPOINT, init).catch(() => null);
+  if (res === null || res.status >= 500) throw new UnansweredChangeError(CHANGE_UNANSWERED);
+  if (!res.ok) throw await saveRefusalFromResponse(res, refused);
+  const answer = (await res.json().catch(() => null)) as { googleAccess?: unknown } | null;
+  if (answer === null) throw new UnansweredChangeError(CHANGE_UNANSWERED);
+  return answer.googleAccess;
+}
+
+/**
+ * Send a save or a turn-off and show Google's answer in place of the last one.
+ * With no answer the last one goes too, or it would read as this one's.
+ */
+async function changeMailbox(init: RequestInit, refused: string, showGoogleAccess: (answer: unknown) => void): Promise<void> {
+  try {
+    showGoogleAccess(await sendChange(init, refused));
+  } catch (err) {
+    if (err instanceof UnansweredChangeError) showGoogleAccess(null);
+    throw err;
+  }
+}
+
+/** The save's request; an empty password is left out, which keeps the saved one. */
+function passwordMailboxRequest(draft: Draft): RequestInit {
+  return {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      host: draft.host,
+      port: draft.port,
+      tls: draft.tls,
+      username: draft.username,
+      folder: draft.folder,
+      ...(draft.password ? { password: draft.password } : {}),
+    }),
+  };
+}
 
 const EMPTY_DRAFT: Draft = {
   host: "",
@@ -219,34 +271,25 @@ export function BounceMailboxSection() {
   const signInFailure = useActionFailure();
   const signInResult = useSignInResult();
 
+  async function loadStatus(signal?: AbortSignal): Promise<Draft> {
+    const res = await fetch(ENDPOINT, { signal });
+    if (!res.ok) {
+      throw await loadRefusalFromResponse(res, LOAD_FALLBACK, BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON);
+    }
+    const payload = (await res.json()) as BounceMailboxStatus;
+    setStatus(payload);
+    return toDraft(payload);
+  }
+
   const section = useSectionEditState<Draft>({
     initial: EMPTY_DRAFT,
-    load: async (signal) => {
-      const res = await fetch(ENDPOINT, { signal });
-      if (!res.ok) {
-        throw await loadRefusalFromResponse(res, LOAD_FALLBACK, BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON);
-      }
-      const payload = (await res.json()) as BounceMailboxStatus;
-      setStatus(payload);
-      return toDraft(payload);
-    },
+    load: loadStatus,
     save: async (draft) => {
-      const res = await fetchWithRecentAuth(ENDPOINT, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          host: draft.host,
-          port: draft.port,
-          tls: draft.tls,
-          username: draft.username,
-          folder: draft.folder,
-          ...(draft.password ? { password: draft.password } : {}),
-        }),
+      // Google's answer is shown before the status is read again: a read that fails must not lose it.
+      await changeMailbox(passwordMailboxRequest(draft), SAVE_FALLBACK, signInResult.showGoogleAccess);
+      return loadStatus().catch(() => {
+        throw new ApiRefusalError(SAVED_NOT_READ);
       });
-      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
-      const payload = (await res.json()) as BounceMailboxStatus;
-      setStatus(payload);
-      return toDraft(payload);
     },
     successMessage: "Bounce mailbox saved. It is read within 30 minutes.",
     loadErrorFallback: LOAD_FALLBACK,
@@ -270,8 +313,7 @@ export function BounceMailboxSection() {
     turnOffFailure.clear();
     setTurningOff(true);
     try {
-      const res = await fetchWithRecentAuth(ENDPOINT, { method: "DELETE" });
-      if (!res.ok) throw await saveRefusalFromResponse(res, TURN_OFF_FALLBACK);
+      await changeMailbox({ method: "DELETE" }, TURN_OFF_FALLBACK, signInResult.showGoogleAccess);
       setConfirmingTurnOff(false);
       await section.reload();
       section.setSuccess(
@@ -280,6 +322,10 @@ export function BounceMailboxSection() {
           : "Bounce reading turned off and the saved password or sign-in removed.",
       );
     } catch (err) {
+      if (err instanceof UnansweredChangeError) {
+        setConfirmingTurnOff(false);
+        await section.reload();
+      }
       turnOffFailure.fail(saveErrorMessage(err, TURN_OFF_FALLBACK));
     } finally {
       setTurningOff(false);
@@ -311,6 +357,8 @@ export function BounceMailboxSection() {
       if (!res.ok) throw await saveRefusalFromResponse(res, SIGN_IN_FALLBACK);
       const { authorizationUrl } = (await res.json()) as { authorizationUrl: string };
       if (new URL(authorizationUrl).protocol !== "https:") throw new Error(SIGN_IN_FALLBACK);
+      // Only now: a refused start, or a cancelled identity check, must not lose what to do about the last one's access.
+      signInResult.clearUnsavedGoogleAccess();
       markSignInStarted();
       window.location.assign(authorizationUrl);
     } catch (err) {
@@ -344,12 +392,7 @@ export function BounceMailboxSection() {
         onClearError={() => section.setError("")}
         onClearSuccess={() => section.setSuccess("")}
       />
-      <PolicyFeedback
-        error={signInResult.error}
-        success={signInResult.success}
-        onClearError={signInResult.clear}
-        onClearSuccess={signInResult.clear}
-      />
+      <SignInResultFeedback result={signInResult} />
       <FocusedActionError
         id="bounce-mailbox-turn-off-error"
         error={turnOffFailure.error}
