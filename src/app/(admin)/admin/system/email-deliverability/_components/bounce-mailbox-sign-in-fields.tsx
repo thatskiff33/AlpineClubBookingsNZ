@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedback";
 import { useClubTime } from "@/components/club-time-provider";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,13 +14,20 @@ import {
   type BounceMailboxStatus,
 } from "@/lib/email/bounce-mailbox-settings-shared";
 import {
+  BOUNCE_MAILBOX_GOOGLE_ACCESS,
   BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR,
   BOUNCE_MAILBOX_OAUTH_LIMITS,
   BOUNCE_MAILBOX_PROVIDER_LABEL,
   BOUNCE_MAILBOX_SIGN_IN_ERRORS,
   BOUNCE_MAILBOX_SIGN_IN_QUERY,
+  UNSAVED_GOOGLE_ACCESS,
+  isBounceMailboxGoogleAccess,
   isBounceMailboxOAuthProvider,
   isBounceMailboxSignInError,
+  leavesGoogleAccess,
+  mayNeedRemovalAtGoogle,
+  staysUntilDismissed,
+  type BounceMailboxGoogleAccess,
   type BounceMailboxOAuthProvider,
   type BounceMailboxSignInMethod,
 } from "@/lib/email/bounce-mailbox-oauth-shared";
@@ -78,6 +86,29 @@ export function markSignInStarted(): void {
   window.sessionStorage.setItem(SIGN_IN_STARTED_KEY, "1");
 }
 
+type SignInResult = {
+  success: string;
+  error: string;
+  /** Google gave this sign-in access and it was not saved, so someone may have to remove it (ALP-1172). */
+  unsavedGoogleAccess: boolean;
+  /** What became of the Google access that sign-ins, saves and turn-offs removed (ALP-1172). */
+  googleAccess: readonly BounceMailboxGoogleAccess[];
+};
+
+const NO_SIGN_IN_RESULT: SignInResult = { success: "", error: "", unsavedGoogleAccess: false, googleAccess: [] };
+
+/**
+ * What is on show once `answer` arrives. An instruction to remove access by
+ * hand stays until it is dismissed: the next change's answer is about another
+ * access, or none. Confirmation gives way to the new answer, and is not shown
+ * beside an alert that says access may be left.
+ */
+function withGoogleAnswer(shown: SignInResult["googleAccess"], answer: unknown): SignInResult["googleAccess"] {
+  const standing = shown.filter(staysUntilDismissed);
+  if (!isBounceMailboxGoogleAccess(answer) || standing.includes(answer)) return standing;
+  return standing.some(mayNeedRemovalAtGoogle) && !staysUntilDismissed(answer) ? standing : [...standing, answer];
+}
+
 /**
  * The result the sign-in callback put in the address (#5518), read once and
  * then taken out of it, so a reload does not show it again. It is shown only
@@ -87,8 +118,19 @@ export function markSignInStarted(): void {
  * sign-in this tab started and never came back from, so a crafted link opened
  * later in the tab is not taken for its result.
  */
-export function useSignInResult(): { success: string; error: string; clear: () => void } {
-  const [result, setResult] = useState({ success: "", error: "" });
+export function useSignInResult(): SignInResult & {
+  /** Drop the sign-in's own message; never an instruction about Google access. */
+  clear: () => void;
+  clearUnsavedGoogleAccess: () => void;
+  clearGoogleAccess: (access: BounceMailboxGoogleAccess) => void;
+  /**
+   * Show a save's or turn-off's answer in place of the sign-in's result. The
+   * instruction for a sign-in that was not saved stays, as no audit entry
+   * records which account gave that access.
+   */
+  showGoogleAccess: (answer: unknown) => void;
+} {
+  const [result, setResult] = useState<SignInResult>(NO_SIGN_IN_RESULT);
   useEffect(() => {
     const url = new URL(window.location.href);
     const connected = url.searchParams.get(BOUNCE_MAILBOX_SIGN_IN_QUERY.connected);
@@ -97,8 +139,8 @@ export function useSignInResult(): { success: string; error: string; clear: () =
       window.sessionStorage.removeItem(SIGN_IN_STARTED_KEY);
       return;
     }
-    url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.connected);
-    url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.error);
+    const googleAccess = url.searchParams.get(BOUNCE_MAILBOX_SIGN_IN_QUERY.googleAccess);
+    for (const name of Object.values(BOUNCE_MAILBOX_SIGN_IN_QUERY)) url.searchParams.delete(name);
     window.history.replaceState(window.history.state, "", url.toString());
     const startedHere = window.sessionStorage.getItem(SIGN_IN_STARTED_KEY) !== null;
     window.sessionStorage.removeItem(SIGN_IN_STARTED_KEY);
@@ -108,9 +150,53 @@ export function useSignInResult(): { success: string; error: string; clear: () =
         ? `Signed in with ${BOUNCE_MAILBOX_PROVIDER_LABEL[connected]}. The mailbox is read within 30 minutes.`
         : "",
       error: isBounceMailboxSignInError(error) ? BOUNCE_MAILBOX_SIGN_IN_ERRORS[error] : "",
+      unsavedGoogleAccess: isBounceMailboxSignInError(error) && leavesGoogleAccess(error),
+      googleAccess: withGoogleAnswer([], googleAccess),
     });
   }, []);
-  return { ...result, clear: () => setResult({ success: "", error: "" }) };
+  return {
+    ...result,
+    clear: () => setResult((current) => ({ ...current, success: "", error: "" })),
+    clearUnsavedGoogleAccess: () => setResult((current) => ({ ...current, unsavedGoogleAccess: false })),
+    clearGoogleAccess: (access) =>
+      setResult((current) => ({ ...current, googleAccess: current.googleAccess.filter((shown) => shown !== access) })),
+    showGoogleAccess: (answer) =>
+      setResult((current) => ({ ...current, success: "", error: "", googleAccess: withGoogleAnswer(current.googleAccess, answer) })),
+  };
+}
+
+/**
+ * The sign-in's own message, then what it and later changes left at Google.
+ * Each has its own dismissal, and is an alert when someone may have to remove
+ * access by hand. One live region per answer, always there, so that each is
+ * announced when it arrives.
+ */
+export function SignInResultFeedback({ result }: { result: ReturnType<typeof useSignInResult> }) {
+  return (
+    <>
+      <PolicyFeedback error={result.error} success={result.success} onClearError={result.clear} onClearSuccess={result.clear} />
+      <PolicyFeedback
+        error={result.unsavedGoogleAccess ? UNSAVED_GOOGLE_ACCESS : ""}
+        success=""
+        onClearError={result.clearUnsavedGoogleAccess}
+        onClearSuccess={result.clearUnsavedGoogleAccess}
+      />
+      {(Object.keys(BOUNCE_MAILBOX_GOOGLE_ACCESS) as BounceMailboxGoogleAccess[]).map((access) => {
+        const message = result.googleAccess.includes(access) ? BOUNCE_MAILBOX_GOOGLE_ACCESS[access] : "";
+        const isAlert = mayNeedRemovalAtGoogle(access);
+        const dismiss = () => result.clearGoogleAccess(access);
+        return (
+          <PolicyFeedback
+            key={access}
+            error={isAlert ? message : ""}
+            success={isAlert ? "" : message}
+            onClearError={dismiss}
+            onClearSuccess={dismiss}
+          />
+        );
+      })}
+    </>
+  );
 }
 
 /**

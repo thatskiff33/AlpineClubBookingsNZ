@@ -1044,6 +1044,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-053` | Stripe fees and payouts post once; locked fees re-date, payouts hold |
 | `INV-INT-054` | A reversal resolved by hand says whether its invoice was made |
 | `INV-INT-055` | An unrecorded reversal invoice is named on its row, never retried |
+| `INV-INT-056` | A dropped Google bounce mailbox grant is revoked, never the same account's |
 
 ## Operations
 
