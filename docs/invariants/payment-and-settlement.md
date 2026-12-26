@@ -2098,28 +2098,29 @@ and **`INV-PAY-147`** (slice evidence).
 
 - Committing organiser-pays group children to CONFIRMED before payment has an
   expiry path: the `group-settlement-reaper` cron releases the beds when the
-  group stays unpaid past its window (never past check-in, but for the waits
+  group stays unpaid past its window (never past check-in, bar the waits
   below), voids the open intent, and notifies the organiser and joiners,
   idempotently. A payment that
   lands first always wins. So does one just recorded, or a bed claimed in the
-  last two hours: both are asked again under the lock (ALP-1126).
+  last two hours: both asked again under the lock (ALP-1126).
 - **A press given back the outstanding card payment never restarts that window**
   (ALP-1144): the release waits two hours from the press, never more than two
   past the deadline.
 - **Unpaid covers every way beds are held for no money** (ALP-1126): a PENDING or
   FAILED settlement; a REFUNDED one on a live group, which stays REFUNDED so the
   refunded payment can never settle it; and beds claimed with no settlement
-  recorded, timed from the latest claim. $0.00 joiners owe nothing and stay.
-  The last two are kept once check-in day has passed ([INV-PAY-016]).
+  recorded, timed from the latest claim, never a later save (ALP-1164). $0.00
+  joiners owe nothing and stay. The last two are kept once check-in day has passed
+  ([INV-PAY-016]).
 - **A settle that starts no payment, card or bank transfer, gives back the
   joiners it claimed**, in its own `lock(1)` step, unless the group is cancelled,
-  paid, on a payment the claim did not see, or on an outstanding payment, or
+  paid, on a payment the claim did not see, on an outstanding payment, or
   an invoice nobody has started on, for this total. An invoice started or raised
   since the claim that names joiners keeps them; the rest go back. Its worker
   names them first, and bills nobody else (ALP-1144).
 - Stuck States counts the groups this clean-up still has work for.
-- The organiser's email gives the released places' own total and never says that
-  no money was taken: a payment can be taken and not yet recorded.
+- The organiser's email gives the released places' total and never says no
+  money was taken: a payment can be taken and not yet recorded.
 - Pinned by `cron-group-settlement-reaper.test.ts`,
   `group-settlement-clean-up.test.ts`, `group-settlement-release.test.ts`,
   `stuck-state-group-settlements.test.ts` and
@@ -2134,14 +2135,18 @@ and **`INV-PAY-147`** (slice evidence).
   settlement retry (which flips the row back to PENDING and resets its clock)
   always keeps the children alive — both are re-checked on the fresh row
   under the shared lock.
-- **Each joiner has a full window of their own first**, from when their booking
-  last changed (ALP-1144): the row keeps its old clock while people go on joining,
-  so a new joiner, or one an officer has just approved, would otherwise be
-  cancelled at the next run.
+- **Each joiner has a full window of their own first** (ALP-1144), from when they
+  joined or were last given back or approved, not from any other save of their
+  booking (ALP-1164): the row keeps its old clock while people go on joining, so a
+  new joiner, or one an officer has just approved, would otherwise be cancelled at
+  the next run.
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
   who joined before its clock last started: the row stays REFUNDED for good. Not
   once check-in day has passed ([INV-PAY-016]).
 - A retry that starts no payment and gives its joiners back restarts the clock.
+- `Booking.groupPlaceSince` holds that time, and a claim's ([INV-PAY-032]). Only a
+  database trigger writes it. A joiner not saved since it was added has none, and
+  their booking's last change stands in.
 
 ## INV-PAY-034
 

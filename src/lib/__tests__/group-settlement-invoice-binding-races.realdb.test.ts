@@ -50,6 +50,10 @@
  * handed back just before its deadline, and a joiner claimed as the worker builds
  * an invoice that does not name them; and that Stuck States counts a group exactly
  * when a clean-up run then acts on it, or keeps it for a person.
+ *
+ * ALP-1164: a save that does not move a joiner on (an arrival time) leaves the
+ * clean-up's waits alone, and a claim, a give-back or an approval restarts them, by
+ * the trigger that stamps `groupPlaceSince`, which only a real database runs.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -758,7 +762,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
       const reapAt = new Date();
       const threeDaysAgo = new Date(reapAt.getTime() - 3 * 24 * 60 * 60 * 1000);
       await prisma.$executeRaw`UPDATE "GroupBookingSettlement" SET "updatedAt" = ${threeDaysAgo} WHERE id = ${SETTLEMENT_ID}`;
-      await prisma.booking.update({ where: { id: CHILD_A }, data: { updatedAt: threeDaysAgo } });
+      await prisma.booking.update({ where: { id: CHILD_A }, data: { updatedAt: threeDaysAgo, groupPlaceSince: threeDaysAgo } });
 
       const fence = () =>
         prisma.$transaction((tx) =>
@@ -1385,7 +1389,11 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           (await prisma.booking.findMany({ where: { id: { in: [CHILD_A, CHILD_B, CHILD_C] } }, orderBy: { id: "asc" }, select: { status: true } })).map((row) => row.status);
         const settlementRows = () => prisma.groupBookingSettlement.count({ where: { groupBookingId: GROUP_ID } });
         /** Joined before the club took any money: `@default(now())` is the machine's clock, not the frozen one. */
-        const joinedAt = (id: string, at: Date) => prisma.booking.update({ where: { id }, data: { createdAt: at, updatedAt: at } });
+        const joinedAt = (id: string, at: Date) => prisma.booking.update({ where: { id }, data: { createdAt: at, updatedAt: at, groupPlaceSince: at } });
+        /** Given back, then claimed by a press, as the settle writes it: a joiner already CONFIRMED is never claimed again. */
+        const claimed = async (db: Pick<PrismaClient, "booking">, id: string) => {
+          for (const status of ["PAYMENT_PENDING", "CONFIRMED"] as const) await db.booking.update({ where: { id }, data: { status, updatedAt: new Date() } });
+        };
         const LONG_AGO = new Date(Date.parse(FROZEN_TEST_CLOCK_BASE_ISO) - 30 * 86_400_000);
 
         /** Stripe fails the next press once it has claimed its joiners; `fail` lets the failure through. */
@@ -1812,7 +1820,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           hoursLater(72);
 
           const [run] = await raceBehindLockOne([cleanUp], 1, "The clean-up should queue on lock(1).", async (tx) => {
-            await tx.booking.update({ where: { id: CHILD_B }, data: { status: "CONFIRMED", updatedAt: new Date() } });
+            await claimed(tx, CHILD_B);
           });
 
           expect(run).toMatchObject({ status: "fulfilled", value: { reaped: 0 } });
@@ -1867,7 +1875,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           await claimedThenStopped();
           hoursLater(49);
           await raceBehindLockOne([cleanUp], 1, "The clean-up should queue on lock(1).", async (tx) => {
-            await tx.booking.update({ where: { id: CHILD_A }, data: { status: "CONFIRMED", updatedAt: new Date() } });
+            await claimed(tx, CHILD_A);
           });
           expect(await childStatuses()).toEqual(["CONFIRMED", "CONFIRMED"]);
         });
@@ -2281,7 +2289,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             await prisma.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { status: "FAILED" } });
             await joinedAt(CHILD_A, LONG_AGO);
             hoursLater(71);
-            await joinedAt(CHILD_B, new Date());
+            await claimed(prisma, CHILD_B);
           };
           const joinedAFailedGroup = async () => {
             await joins(prisma, CHILD_C, 2_000);
@@ -2350,6 +2358,86 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             expect(run.heldForStartedStay).toBe(expected === "kept" ? 1 : 0);
             expect((await bedsAndBill()) !== before).toBe(expected === "work");
             expect(await countedOverdue()).toBe(expected === "kept" ? 1 : 0);
+          });
+
+          describe("ALP-1164: a joiner's booking is saved, and the clean-up's waits run on from the claim, the give-back or the approval", () => {
+            const savesArrivalTime = (id: string) => () => prisma.booking.update({ where: { id }, data: { expectedArrivalTime: "18:30", updatedAt: new Date() } });
+            /** As a joiner stood before the column was added: the trigger is off for this one write. */
+            const notStampedYet = (id: string, updatedAt: Date) =>
+              prisma.$transaction(async (tx) => {
+                await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+                await tx.booking.update({ where: { id }, data: { groupPlaceSince: null, updatedAt } });
+              });
+            const claimedBeforeTheRelease = async () => {
+              await claimedThenStopped();
+              await notStampedYet(CHILD_A, new Date(FROZEN_TEST_CLOCK_BASE_ISO));
+            };
+            const releasedBeforeTheRelease = async () => {
+              await paymentFailedLongAgo();
+              await notStampedYet(CHILD_A, LONG_AGO);
+              await notStampedYet(CHILD_B, LONG_AGO);
+            };
+            const anotherJoinerClaimed = async () => {
+              await joins(prisma, CHILD_C, 2_000);
+              await claimed(prisma, CHILD_C);
+            };
+            const waitingForAnOfficer = async () => {
+              await paymentFailedLongAgo();
+              await prisma.booking.update({ where: { id: CHILD_A }, data: { status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", updatedAt: LONG_AGO } });
+              await prisma.booking.update({ where: { id: CHILD_B }, data: { status: "CANCELLED" } });
+            };
+            /** An edit left this one with no adult, which asks an officer without moving their status. */
+            const flaggedWhereTheyStand = async () => {
+              await paymentFailedLongAgo();
+              await prisma.booking.update({ where: { id: CHILD_A }, data: { adminReviewStatus: "PENDING" } });
+              await prisma.booking.update({ where: { id: CHILD_B }, data: { status: "CANCELLED" } });
+            };
+            const approved = () => prisma.booking.update({ where: { id: CHILD_A }, data: { status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED", updatedAt: new Date() } });
+
+            it.each([
+              ["an arrival time saved an hour before the deadline, on beds claimed with no settlement", claimedThenStopped, 47, savesArrivalTime(CHILD_A), 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["an arrival time saved an hour before the deadline, on beds behind an open payment", anHourBeforeTheDeadline, 47, savesArrivalTime(CHILD_A), 48, ["PAYMENT_PENDING", "PAYMENT_PENDING"]],
+              ["an arrival time saved an hour before the clean-up, on beds behind a refunded payment", refundedPayment, 71, savesArrivalTime(CHILD_A), 72, ["PAYMENT_PENDING", "PAYMENT_PENDING"]],
+              ["an arrival time saved by a joiner whose own time is up", paymentFailedLongAgo, 0, savesArrivalTime(CHILD_A), 1, ["CANCELLED", "CANCELLED"]],
+              ["the first save since the release by a joiner whose bed was claimed before it", claimedBeforeTheRelease, 47, savesArrivalTime(CHILD_A), 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["the first save since the release by a joiner given back before it", releasedBeforeTheRelease, 0, savesArrivalTime(CHILD_A), 1, ["CANCELLED", "CANCELLED"]],
+              ["no save at all since the release", claimedBeforeTheRelease, 47, async () => undefined, 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+            ] as const)("the wait is not restarted by %s", async (_save, group, savedAt, save, dueAt, after) => {
+              await group();
+              hoursLater(savedAt);
+              await save();
+              hoursLater(dueAt);
+
+              expect(await countedOverdue()).toBe(1);
+              await cleanUp();
+              expect(await childStatuses()).toEqual(after);
+              expect(await countedOverdue()).toBe(0);
+            });
+
+            it.each([
+              ["a bed claimed again, with no settlement", claimedThenStopped, 47, () => claimed(prisma, CHILD_A), 95, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["another joiner's bed claimed, with no settlement", claimedThenStopped, 47, anotherJoinerClaimed, 95, ["PAYMENT_PENDING", "CONFIRMED", "PAYMENT_PENDING"]],
+              ["a bed claimed again, behind an open payment", anHourBeforeTheDeadline, 47, () => claimed(prisma, CHILD_A), 49, ["PAYMENT_PENDING", "PAYMENT_PENDING"]],
+              ["an officer approving the joiner's booking", waitingForAnOfficer, 47, approved, 95, ["CANCELLED", "CANCELLED"]],
+              ["an officer approving an edit that did not move the joiner", flaggedWhereTheyStand, 0, approved, 48, ["CANCELLED", "CANCELLED"]],
+            ] as const)("the wait is restarted by %s", async (_move, group, movedAt, move, dueAt, after) => {
+              await group();
+              hoursLater(movedAt);
+              await move();
+              const before = await childStatuses();
+              // An arrival time saved on the way changes neither deadline.
+              await savesArrivalTime(CHILD_A)();
+
+              hoursLater(dueAt - 0.5);
+              expect(await countedOverdue()).toBe(0);
+              await cleanUp();
+              expect(await childStatuses()).toEqual(before);
+
+              hoursLater(dueAt);
+              expect(await countedOverdue()).toBe(1);
+              await cleanUp();
+              expect(await childStatuses()).toEqual(after);
+            });
           });
         });
       });

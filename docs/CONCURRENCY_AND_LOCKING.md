@@ -7711,7 +7711,10 @@ lines it then builds bill a joiner it did not name. After a release it writes a
 FAILED or REFUNDED row
 back as it is, which restarts the expiry clock. It never throws, and the reaper
 is its backstop. The second re-reads that there is still no settlement and that
-the latest claim is past the deadline. The reaper's own release asks
+the latest claim is past the deadline. A claim's time is `Booking.groupPlaceSince`,
+which the trigger `Booking_stamp_group_place_since` copies from the row's own
+`updatedAt` in the statement that moves the joiner (ALP-1164): it takes no lock,
+and no writer has to remember it. The reaper's own release asks
 `groupSettlementReleaseDeadline` again of the row it has locked, leaves a group
 whose latest claim is under two hours old, and cancels the payment on that
 locked row, so a settle that got the lock first keeps its beds. It asks about the

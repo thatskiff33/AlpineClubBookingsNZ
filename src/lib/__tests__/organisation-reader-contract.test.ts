@@ -72,8 +72,10 @@ const LATER_REQUEST_COLUMNS = ["applyAccountCredit", "pendingAdultCount"];
 // Columns added to Booking independently of the organisation rollout, in
 // schema order, each reviewed: `savedCardClaimAt` is the durable saved-card
 // charge claim marker (#4993, `INV-PAY-158`), nullable with no default, so a
-// booking read by old code is unchanged once it is dropped.
-const LATER_BOOKING_COLUMNS = ["savedCardClaimAt"];
+// booking read by old code is unchanged once it is dropped. `groupPlaceSince`
+// is when a group joiner came to stand where they do (ALP-1164, `INV-PAY-033`),
+// on the same terms: nullable, no default.
+const LATER_BOOKING_COLUMNS = ["savedCardClaimAt", "groupPlaceSince"];
 
 /**
  * `Booking`'s scalar columns as the PRE-STAGE schema declared them, in order.
