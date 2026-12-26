@@ -20,6 +20,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NEVER_ARRIVED_REREAD_SOURCE } from "@/lib/late-cash-reread";
 import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
@@ -166,6 +167,29 @@ async function raisedByOlderServer(mistakeId: string, real: ListedPayment, taskC
   });
 }
 
+/** The readings of this payment's invoice that closes as never arrived have stored, oldest first. */
+const rereadsNow = () =>
+  prisma.xeroInboundEvent.findMany({
+    where: { source: NEVER_ARRIVED_REREAD_SOURCE, payload: { path: ["paymentId"], equals: PAYMENT_ID } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, status: true, eventCategory: true, resourceId: true, correlationKey: true, payload: true },
+  });
+
+async function cleanRereads(): Promise<void> {
+  const keys = (await rereadsNow()).map((event) => event.correlationKey);
+  await prisma.xeroSyncOperation.deleteMany({ where: { correlationKey: { in: keys } } });
+  await prisma.processedWebhookEvent.deleteMany({ where: { eventId: { in: keys }, source: "xero" } });
+  await prisma.xeroInboundEvent.deleteMany({ where: { correlationKey: { in: keys } } });
+}
+
+/** The inbound job's own run: whatever stored events it finds to take, none named. */
+async function inboundJob(): Promise<unknown> {
+  const { processStoredXeroInboundEvents } = await import("@/lib/xero-inbound/event-processing");
+  return processStoredXeroInboundEvents({ limit: 50 });
+}
+
+const invoiceId = async () => (await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroInvoiceId: true } })).xeroInvoiceId!;
+
 async function putBack(taskId: string): Promise<unknown> {
   const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
   return reopenManualRefundTask({ taskId, note: "The money is on the statement after all", actingMemberId: OFFICER_ID });
@@ -193,6 +217,7 @@ async function putBack(taskId: string): Promise<unknown> {
   }, 60_000);
 
   beforeEach(async () => {
+    await cleanRereads();
     await clean();
     const email = await import("@/lib/email");
     alert = vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue(DELIVERED as never);
@@ -209,6 +234,7 @@ async function putBack(taskId: string): Promise<unknown> {
   });
 
   afterAll(async () => {
+    await cleanRereads();
     await fixture.removeAll();
     await prisma?.organisation.deleteMany({ where: { id: ORGANISATION_ID } });
     await prisma?.member.deleteMany({ where: { id: OFFICER_ID } });
@@ -280,18 +306,91 @@ async function putBack(taskId: string): Promise<unknown> {
       await deliverPayments([FIRST, REAL]);
       expect(await tasksNow()).toHaveLength(1);
       reread.mockImplementation((async () => ({ ...(await deliverPayments([FIRST, REAL])) as object })) as never);
-      await close(mistakeId, "never-arrived");
-      expect(reread).toHaveBeenCalledExactlyOnceWith((await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).xeroInvoiceId, expect.anything(), { read: HAND_MADE_DOCUMENT_READ });
+      await expect(close(mistakeId, "never-arrived")).resolves.toMatchObject({ invoiceReread: "read" });
+      expect(reread).toHaveBeenCalledExactlyOnceWith(await invoiceId(), expect.anything(), { yearEndMonth: expect.any(Number), read: HAND_MADE_DOCUMENT_READ });
+      const [stored] = await rereadsNow();
+      expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED", eventCategory: "INVOICE", resourceId: await invoiceId(), payload: { manualRefundTaskId: mistakeId, paymentId: PAYMENT_ID } }]);
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
+      // REPEATED: the job's next run, and the same reading asked for again, find it done.
+      const { rereadInvoiceOfNeverArrivedTask } = await import("@/lib/late-cash-reread");
+      await inboundJob();
+      await expect(rereadInvoiceOfNeverArrivedTask({ taskId: mistakeId, eventId: stored!.id })).resolves.toBe("read");
+      expect(reread).toHaveBeenCalledTimes(1);
+      expect(await tasksNow()).toHaveLength(2);
+      expect(alertedCents()).toEqual([12_000, 18_000, 18_000]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("MUTATION STOPPED AFTER THE COMMIT: the app stops before it reads the invoice, and the inbound job raises the real transfer, once", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await deliverPayments([FIRST, REAL]);
+      const stopped = vi.spyOn(await import("@/lib/late-cash-reread"), "rereadInvoiceOfNeverArrivedTask").mockRejectedValueOnce(new Error("race-1136: the process stopped"));
+      try {
+        await expect(close(mistakeId, "never-arrived")).rejects.toThrow("the process stopped");
+      } finally {
+        stopped.mockRestore();
+      }
+      // The close committed, and the reading with it: stored as the job selects it, never run.
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "DISMISSED", neverArrivedReceiptCents: 18_000 });
+      const [stored] = await rereadsNow();
+      expect(await rereadsNow()).toMatchObject([{ status: "RECEIVED", eventCategory: "INVOICE", resourceId: await invoiceId() }]);
+      expect(reread).not.toHaveBeenCalled();
+      expect(await tasksNow()).toHaveLength(1);
+
+      // Two runs of the job and the door's own reading, all at once: one claims the event, and Xero is asked once.
+      reread.mockImplementation((async () => ({ ...(await deliverPayments([FIRST, REAL])) as object })) as never);
+      const { rereadInvoiceOfNeverArrivedTask } = await import("@/lib/late-cash-reread");
+      await Promise.all([inboundJob(), rereadInvoiceOfNeverArrivedTask({ taskId: mistakeId, eventId: stored!.id }), inboundJob()]);
+      expect(reread).toHaveBeenCalledTimes(1);
+      expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
+      await inboundJob();
+      expect(reread).toHaveBeenCalledTimes(1);
+      expect(await tasksNow()).toHaveLength(2);
+      expect(alertedCents()).toEqual([12_000, 18_000, 18_000]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("MUTATION MISTAKE STILL IN XERO: the stored reading finds the mistake still listed and raises nothing for it", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      reread.mockImplementation((async () => ({ ...(await deliverPayments([FIRST, MISTAKE])) as object })) as never);
+      await expect(close(mistakeId, "never-arrived")).resolves.toMatchObject({ invoiceReread: "read" });
+      await inboundJob();
+      expect(reread).toHaveBeenCalledTimes(1);
+      expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000]]);
+      expect(alertedCents()).toEqual([12_000, 18_000]);
+      expect(noticesSent()).toEqual([]);
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
+    });
+
+    it("MUTATION XERO NOT REACHED: the close stands, the officer is told the app will try again, and the job's later run raises the real transfer", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await deliverPayments([FIRST, REAL]);
+      reread.mockRejectedValue(new Error("Xero is not connected"));
+      await expect(close(mistakeId, "never-arrived")).resolves.toMatchObject({ invoiceReread: "retrying" });
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "DISMISSED", neverArrivedReceiptCents: 18_000 });
+      expect(await rereadsNow()).toMatchObject([{ status: "FAILED" }]);
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
+
+      // Not before its wait is over; then the job tries it again and Xero answers.
+      reread.mockImplementation((async () => ({ ...(await deliverPayments([FIRST, REAL])) as object })) as never);
+      await inboundJob();
+      expect(reread).toHaveBeenCalledTimes(1);
+      await prisma.$executeRaw`UPDATE "XeroInboundEvent" SET "updatedAt" = "updatedAt" - interval '1 day' WHERE "source" = ${NEVER_ARRIVED_REREAD_SOURCE} AND "payload"->>'paymentId' = ${PAYMENT_ID}`;
+      await inboundJob();
+      expect(reread).toHaveBeenCalledTimes(2);
+      expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
       expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
       await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
     });
 
-    it("the close stands when the invoice cannot be read again", async () => {
-      const mistakeId = await mistakeRaised("MEMBER");
-      reread.mockRejectedValue(new Error("Xero is not connected"));
-      await close(mistakeId, "never-arrived");
-      expect(await taskNow(mistakeId)).toMatchObject({ status: "DISMISSED", neverArrivedReceiptCents: 18_000 });
-      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
+    it("CONTROL: a task with no payments recorded stores no reading, so a mistake still in Xero is not read as new money", async () => {
+      await cancelledUnpaid("ORGANISATION");
+      await deliverCash(null);
+      await expect(close((await newestTask()).id, "never-arrived")).resolves.toMatchObject({ invoiceReread: "not-read" });
+      expect(await rereadsNow()).toEqual([]);
+      expect(reread).not.toHaveBeenCalled();
     });
 
     it("the first payment itself retyped as 300 dollars: the real 180 is still owed once the mistake is put right", async () => {
@@ -698,6 +797,8 @@ async function putBack(taskId: string): Promise<unknown> {
       await expect(markPaid(mistakeId)).rejects.toMatchObject({ status: 409 });
       expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: mistakeId } })).toMatchObject({ status: "DISMISSED", completedAt: new Date("2026-07-01T00:00:00.000Z"), completedByMemberId: null, neverArrivedReceiptCents: 18_000 });
       expect(reread).toHaveBeenCalledTimes(1);
+      // The app's own close stores its reading as an officer's does.
+      expect((await rereadsNow()).map((event) => event.status)).toEqual(["PROCESSED", "PROCESSED"]);
       await expect(putBack(mistakeId)).rejects.toThrow(REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE);
       await expectBooks({ netCents: 18_000, receivedCents: 31_000, refundedCents: 0, owedCents: 1_000 });
       // The app closed it again after that task was raised, and the 180 dollars that task left out are still owed.

@@ -39,9 +39,9 @@ type Tasks = Parameters<typeof lateCashHandledCents>[0]["tasks"];
 type Receipts = Parameters<typeof lateCashHandledCents>[0]["receipts"];
 
 const task = (cents: number, overrides: Record<string, unknown> = {}) =>
-  ({ id: "task-1", createdAt: new Date("2026-06-01T00:00:00.000Z"), completedAt: null, dismissalOutcome: null, lateCashXeroPaymentIds: [], lateCashReceiptId: null, neverArrivedReceiptCents: null, kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", occurrenceKey: null, partPaymentReviewPaymentId: null, amountCents: cents, raisedAmountCents: cents, reason: `Booking X. So return the money ${ORGANISATION_LATE_CASH_MARK}.`, ...overrides }) as Tasks[number];
+  ({ id: "task-1", createdAt: new Date("2026-06-01T00:00:00.000Z"), completedAt: null, completedByMemberId: null, dismissalOutcome: null, lateCashXeroPaymentIds: [], lateCashReceiptId: null, neverArrivedReceiptCents: null, kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", occurrenceKey: null, partPaymentReviewPaymentId: null, amountCents: cents, raisedAmountCents: cents, reason: `Booking X. So return the money ${ORGANISATION_LATE_CASH_MARK}.`, ...overrides }) as Tasks[number];
 const receipt = (amountCents: number, reason: string | null = IB_RECEIPT_FROM_CASH_REASON, overrides: Record<string, unknown> = {}) =>
-  ({ kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", reason, amountCents, ...overrides }) as Receipts[number];
+  ({ id: `receipt-${amountCents}`, createdAt: new Date("2026-06-01T00:00:00.000Z"), kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", reason, amountCents, ...overrides }) as Receipts[number];
 const handled = (creditedCents: number, tasks: Tasks, receipts: Receipts = []) => lateCashHandledCents({ creditedCents, tasks, receipts });
 
 describe("what a cancellation already credited or handed back (ALP-1117)", () => {
@@ -90,6 +90,21 @@ describe("what a cancellation already credited or handed back (ALP-1117)", () =>
   it("MUTATION: never reads less than receipts sized from the cash, but a receipt kept at the stored figure cannot say", () => {
     expect(handled(0, [task(4_000)], [receipt(12_000)])).toBe(12_000);
     expect(handled(0, [task(4_000)], [receipt(12_000, IB_RECEIPT_KEPT_REASON)])).toBe(4_000);
+  });
+
+  it("MUTATION: ALP-1136: the receipts do not count what an older server took as dealt with: 120 credited, a mistaken 180 never arrived, its 10 dollar task for a real 190", () => {
+    const hour = (h: number) => new Date(Date.UTC(2026, 5, 30, h));
+    const later = (id: string, cents: number, overrides: Record<string, unknown>) => task(cents, { id, occurrenceKey: `later-cash-hand-back:payment-1:${id}`, reason: "A later transfer", ...overrides });
+    const mistake = later("mistake", 18_000, { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: 18_000, lateCashXeroPaymentIds: ["xero-mistake"], lateCashReceiptId: "receipt-mistake", createdAt: hour(4), completedAt: hour(5), completedByMemberId: "officer-1" });
+    const receipts = [
+      receipt(12_000, IB_RECEIPT_FROM_CASH_REASON, { id: "receipt-first", createdAt: hour(1) }),
+      receipt(0, `xero_invoice_cash_never_arrived:${IB_LATER_CASH_REASON}`, { id: "receipt-mistake", createdAt: hour(4) }),
+      receipt(19_000, IB_LATER_CASH_REASON, { id: "receipt-real", createdAt: hour(8) }),
+    ];
+    // 120 credited + its 10: the 180 dollars the receipt holds beyond them are still to be owed.
+    expect(handled(12_000, [mistake, later("real", 1_000, { createdAt: hour(8) })], receipts)).toBe(13_000);
+    // CONTROL: this release's own task names its receipt, so the receipts count in full, as after a reopen lowered it.
+    expect(handled(12_000, [mistake, later("real", 1_000, { createdAt: hour(8), lateCashReceiptId: "receipt-real", lateCashXeroPaymentIds: ["xero-real"] })], receipts)).toBe(31_000);
   });
 });
 

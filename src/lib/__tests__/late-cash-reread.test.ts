@@ -1,57 +1,94 @@
 /**
  * The reading of a late bank transfer's invoice after its task is closed as never
- * arrived (ALP-1136, `INV-PAY-186`). What the reading then raises is proved on
+ * arrived (ALP-1136, `INV-PAY-186`): stored with the close, then run. What the
+ * reading raises, and that a stored one survives a restart, is proved on
  * PostgreSQL in `late-cash-never-arrived.realdb.test.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
-const mocks = vi.hoisted(() => ({ paymentFind: vi.fn(), reconcileXeroInvoice: vi.fn(), clubFormatValues: vi.fn(), warn: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { payment: { findUnique: mocks.paymentFind } } }));
-vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: mocks.clubFormatValues }));
+const mocks = vi.hoisted(() => ({ paymentFind: vi.fn(), eventCreate: vi.fn(), eventFind: vi.fn(), processStored: vi.fn(), warn: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: { xeroInboundEvent: { findUnique: mocks.eventFind } } }));
 vi.mock("@/lib/logger", () => ({ default: { warn: mocks.warn } }));
-vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: mocks.reconcileXeroInvoice }));
+vi.mock("@/lib/xero-inbound/event-processing", () => ({ processStoredXeroInboundEvents: mocks.processStored }));
 
-import { rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
+import { NEVER_ARRIVED_REREAD_SOURCE, queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
 
 const TASK = { id: "task-1", paymentId: "payment-1", lateCashXeroPaymentIds: ["xero-1", "xero-2"] };
+const tx = { payment: { findUnique: mocks.paymentFind }, xeroInboundEvent: { create: mocks.eventCreate } } as never;
+const QUEUED = { taskId: "task-1", eventId: "event-1" };
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.clubFormatValues.mockResolvedValue(CLUB_FORMAT_TEST);
   mocks.paymentFind.mockResolvedValue({ xeroInvoiceId: "invoice-1" });
-  mocks.reconcileXeroInvoice.mockResolvedValue({});
+  mocks.eventCreate.mockResolvedValue({ id: "event-1" });
+  mocks.processStored.mockResolvedValue({ found: 1, processed: 1, succeeded: 1, failed: 0, skipped: 0 });
+  mocks.eventFind.mockResolvedValue({ status: "PROCESSED" });
 });
 
-describe("reading the invoice again after a late transfer's task is closed as never arrived", () => {
-  it("MUTATION: reads the payment's own invoice once, asking Xero only as long as an officer can wait", async () => {
-    await expect(rereadInvoiceOfNeverArrivedTask(TASK)).resolves.toBe(true);
+describe("storing the reading with the close", () => {
+  it("MUTATION: stores one invoice event for the payment's own invoice, in the close's transaction, for the inbound job to take", async () => {
+    await expect(queueNeverArrivedReread(tx, TASK)).resolves.toEqual(QUEUED);
     expect(mocks.paymentFind).toHaveBeenCalledExactlyOnceWith({ where: { id: "payment-1" }, select: { xeroInvoiceId: true } });
-    expect(mocks.reconcileXeroInvoice).toHaveBeenCalledExactlyOnceWith("invoice-1", CLUB_FORMAT_TEST, { read: HAND_MADE_DOCUMENT_READ });
+    expect(mocks.eventCreate).toHaveBeenCalledExactlyOnceWith({
+      data: {
+        source: NEVER_ARRIVED_REREAD_SOURCE,
+        eventCategory: "INVOICE",
+        eventType: "REREAD",
+        resourceId: "invoice-1",
+        correlationKey: expect.stringMatching(/^late-transfer-never-arrived:task-1:[0-9a-f-]{36}$/),
+        payload: { manualRefundTaskId: "task-1", paymentId: "payment-1" },
+      },
+      select: { id: true },
+    });
+    // No status: the column's own default, RECEIVED, is what the inbound job selects.
+  });
+
+  it("MUTATION: a second close of the same task stores its own reading, never the first one's key", async () => {
+    await queueNeverArrivedReread(tx, TASK);
+    await queueNeverArrivedReread(tx, TASK);
+    const [first, second] = mocks.eventCreate.mock.calls.map(([args]) => args.data.correlationKey);
+    expect(first).not.toBe(second);
   });
 
   it("MUTATION: never for a task that recorded no payments, whose mistake may still be in Xero and would read as new money", async () => {
-    await expect(rereadInvoiceOfNeverArrivedTask({ ...TASK, lateCashXeroPaymentIds: [] })).resolves.toBe(false);
-    expect(mocks.reconcileXeroInvoice).not.toHaveBeenCalled();
+    await expect(queueNeverArrivedReread(tx, { ...TASK, lateCashXeroPaymentIds: [] })).resolves.toEqual({ taskId: "task-1", eventId: null });
+    expect(mocks.eventCreate).not.toHaveBeenCalled();
   });
 
-  it("MUTATION: reads nothing with no payment, or no invoice in Xero", async () => {
-    await expect(rereadInvoiceOfNeverArrivedTask({ ...TASK, paymentId: null })).resolves.toBe(false);
+  it("MUTATION: stores nothing with no payment, or no invoice in Xero", async () => {
+    await expect(queueNeverArrivedReread(tx, { ...TASK, paymentId: null })).resolves.toEqual({ taskId: "task-1", eventId: null });
     mocks.paymentFind.mockResolvedValue({ xeroInvoiceId: null });
-    await expect(rereadInvoiceOfNeverArrivedTask(TASK)).resolves.toBe(false);
-    expect(mocks.reconcileXeroInvoice).not.toHaveBeenCalled();
+    await expect(queueNeverArrivedReread(tx, TASK)).resolves.toEqual({ taskId: "task-1", eventId: null });
+    expect(mocks.eventCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("running the stored reading after the commit", () => {
+  it("MUTATION: runs that event alone, asking Xero only as long as an officer can wait", async () => {
+    await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("read");
+    expect(mocks.processStored).toHaveBeenCalledExactlyOnceWith({ eventIds: ["event-1"], limit: 1, read: HAND_MADE_DOCUMENT_READ });
+    expect(mocks.eventFind).toHaveBeenCalledExactlyOnceWith({ where: { id: "event-1" }, select: { status: true } });
   });
 
-  it("MUTATION: the close stands when Xero cannot be reached: the failure is logged, never thrown", async () => {
-    mocks.reconcileXeroInvoice.mockRejectedValue(new Error("Xero is not connected"));
-    await expect(rereadInvoiceOfNeverArrivedTask(TASK)).resolves.toBe(false);
-    expect(mocks.warn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: "task-1", paymentId: "payment-1" }), expect.any(String));
+  it("MUTATION: with nothing stored it reads nothing, and says the app cannot", async () => {
+    await expect(rereadInvoiceOfNeverArrivedTask({ taskId: "task-1", eventId: null })).resolves.toBe("not-read");
+    expect(mocks.processStored).not.toHaveBeenCalled();
   });
 
-  it("MUTATION: a reading that could not finish the count is not a reading", async () => {
-    mocks.reconcileXeroInvoice.mockResolvedValue({ recountLeftUnsettled: "The payment changed while it was counted" });
-    await expect(rereadInvoiceOfNeverArrivedTask(TASK)).resolves.toBe(false);
-    expect(mocks.warn).toHaveBeenCalledTimes(1);
+  it.each(["FAILED", "RECEIVED", "PROCESSING"])("MUTATION: an event left %s is still to be read, whatever this run counted", async (status) => {
+    mocks.eventFind.mockResolvedValue({ status });
+    await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("retrying");
+  });
+
+  it("MUTATION: the inbound job took the event first and finished it: it is read", async () => {
+    mocks.processStored.mockResolvedValue({ found: 0, processed: 0, succeeded: 0, failed: 0, skipped: 0 });
+    await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("read");
+  });
+
+  it("MUTATION: the close stands when the reading cannot run: the failure is logged, never thrown, and the event is left for the job", async () => {
+    mocks.processStored.mockRejectedValue(new Error("Xero is not connected"));
+    await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("retrying");
+    expect(mocks.warn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: "task-1", eventId: "event-1" }), expect.any(String));
   });
 });

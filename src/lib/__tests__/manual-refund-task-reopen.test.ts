@@ -84,6 +84,7 @@ const mocks = vi.hoisted(() => ({
   refuseIfNewerLateCashTask: vi.fn(),
   newerLateCashTaskMayHoldMoneyOf: vi.fn(),
   rereadInvoiceOfNeverArrivedTask: vi.fn(),
+  queueNeverArrivedReread: vi.fn(),
   withdrawRefundObligation: vi.fn(),
 }));
 
@@ -115,6 +116,10 @@ vi.mock("@/lib/late-cash-never-arrived", () => ({
   newerLateCashTaskMayHoldMoneyOf: async (...a: unknown[]) => (await mocks.newerLateCashTaskMayHoldMoneyOf(...a)) ?? false,
 }));
 vi.mock("@/lib/late-cash-reread", () => ({
+  queueNeverArrivedReread: async (...a: unknown[]) => {
+    calls.push("store reread");
+    return (await mocks.queueNeverArrivedReread(...a)) ?? { taskId: "task-1", eventId: "event-1" };
+  },
   rereadInvoiceOfNeverArrivedTask: async (...a: unknown[]) => {
     calls.push("reread");
     return mocks.rereadInvoiceOfNeverArrivedTask(...a);
@@ -163,7 +168,7 @@ import {
   reopenManualRefundTask,
 } from "@/lib/manual-refund-task-reopen";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import { HAND_BACK_NEVER_ARRIVED_NOT_READ, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { HAND_BACK_NEVER_ARRIVED_NOT_READ, HAND_BACK_NEVER_ARRIVED_RETRYING, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
 
@@ -1614,18 +1619,21 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
       where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: null, neverArrivedReceiptCents: 18_000 },
     }));
     expect(mocks.newerLateCashTaskMayHoldMoneyOf).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ id: "task-1" }));
+    expect(mocks.queueNeverArrivedReread).not.toHaveBeenCalled();
     expect(mocks.rereadInvoiceOfNeverArrivedTask).not.toHaveBeenCalled();
   });
 
-  it("ALP-1136: where a newer task may hold the money, it is closed again as never arrived, by no officer, so no server puts it back: the debt withdrawn, the receipt left at 0, then its invoice read again", async () => {
+  it("ALP-1136: where a newer task may hold the money, it is closed again as never arrived, by no officer, so no server puts it back: the debt withdrawn, the receipt left at 0, the reading of its invoice stored with it, then read", async () => {
     mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
     mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
 
     await finishing(closureDoor());
 
     expect(calls).toEqual([
-      "door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany", "withdraw", "audit", "reread", "door",
+      "door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany", "withdraw", "audit", "store reread", "reread", "door",
     ]);
+    expect(mocks.queueNeverArrivedReread).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ id: "task-1" }));
+    expect(mocks.rereadInvoiceOfNeverArrivedTask).toHaveBeenCalledExactlyOnceWith({ taskId: "task-1", eventId: "event-1" });
     expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
       where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: null, neverArrivedReceiptCents: 18_000 },
       data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: new Date("2026-07-01T00:00:00.000Z"), completedByMemberId: null, dismissalOutcome: "RAISED_IN_ERROR", setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
@@ -1635,9 +1643,10 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
   });
 
   it.each([
-    [false, `This refund task has already been closed. ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`],
-    [true, "This refund task has already been closed."],
-  ])("MUTATION: ALP-1136: closed again by the app, its invoice read again %s: the door's refusal says what is left to do", async (read, message) => {
+    ["not-read", `This refund task has already been closed. ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`],
+    ["retrying", `This refund task has already been closed. ${HAND_BACK_NEVER_ARRIVED_RETRYING}`],
+    ["read", "This refund task has already been closed."],
+  ] as const)("MUTATION: ALP-1136: closed again by the app, its invoice %s: the door's refusal says what is left to do", async (read, message) => {
     mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
     mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
     mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValueOnce(read);
@@ -1645,6 +1654,19 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     door.mockImplementationOnce(async () => { throw new ManualBookingPaymentError("This refund task has already been closed.", 409); });
 
     await expect(finishing(door)).rejects.toMatchObject({ status: 409, message });
+  });
+
+  it("MUTATION: ALP-1136: the app's re-close lost its claim: nothing withdrawn, no audit entry, and no reading stored or run", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
+    mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+
+    await finishing(closureDoor());
+
+    expect(calls).toEqual(["door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany", "door"]);
+    expect(mocks.withdrawRefundObligation).not.toHaveBeenCalled();
+    expect(mocks.queueNeverArrivedReread).not.toHaveBeenCalled();
+    expect(mocks.rereadInvoiceOfNeverArrivedTask).not.toHaveBeenCalled();
   });
 
   it("a kept hand-back with no payment takes no Payment row", async () => {

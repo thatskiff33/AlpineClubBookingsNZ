@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   /** The payment has no other open task, unless a test names their receipts. */
   receiptsOfOtherUnpaidTasks: vi.fn(async (): Promise<string[] | undefined> => undefined),
   rereadInvoiceOfNeverArrivedTask: vi.fn(),
+  queueNeverArrivedReread: vi.fn(),
   createAuditLog: vi.fn(),
   recordBookingEvent: vi.fn(),
   // #3032: the two canonical settlement paths a confirmed review amount is
@@ -132,7 +133,7 @@ vi.mock("@/lib/late-cash-never-arrived", () => ({
   takeNeverArrivedReceiptOut: mocks.takeNeverArrivedReceiptOut,
   receiptsOfOtherUnpaidTasks: mocks.receiptsOfOtherUnpaidTasks,
 }));
-vi.mock("@/lib/late-cash-reread", () => ({ rereadInvoiceOfNeverArrivedTask: mocks.rereadInvoiceOfNeverArrivedTask }));
+vi.mock("@/lib/late-cash-reread", () => ({ rereadInvoiceOfNeverArrivedTask: mocks.rereadInvoiceOfNeverArrivedTask, queueNeverArrivedReread: mocks.queueNeverArrivedReread }));
 vi.mock("@/lib/refundable-card-intent", () => ({
   readRefundableCardIntentId: vi.fn(async () => "pi_recorded"),
   paymentHasRefundableCardIntent: vi.fn(async () => true),
@@ -1261,21 +1262,24 @@ describe("resolveManualRefundTask", () => {
     describe("a late bank transfer whose money never arrived", () => {
       const LATE = { occurrenceKey: "later-cash-hand-back:payment-1:30000", lateCashXeroPaymentIds: ["xero-1"], lateCashReceiptId: "receipt-2" };
 
-      it("records the receipt's cents in the claim, withdraws the debt, takes the receipt out, then reads its invoice again", async () => {
+      it("records the receipt's cents in the claim, withdraws the debt, takes the receipt out and stores the reading of its invoice, then reads it", async () => {
         await withFacts(LATE);
         mocks.findNeverArrivedReceipt.mockResolvedValue({ receiptId: "receipt-2", cents: 18_000 });
+        const queued = { taskId: "task-1", eventId: "event-1" };
+        mocks.queueNeverArrivedReread.mockResolvedValue(queued);
+        mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValue("retrying");
 
-        mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValue(false);
-
-        await expect(dismissTask("never-arrived")).resolves.toMatchObject({ invoiceReadAgain: false });
+        await expect(dismissTask("never-arrived")).resolves.toMatchObject({ invoiceReread: "retrying" });
 
         expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
           data: expect.objectContaining({ status: ManualRefundTaskStatus.DISMISSED, dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: 18_000, lateCashReceiptId: "receipt-2" }),
         }));
         expect(vi.mocked(withdrawRefundObligation)).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ id: "task-1", reason: expect.stringMatching(/never arrived/) }));
         expect(mocks.takeNeverArrivedReceiptOut).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ receipt: { receiptId: "receipt-2", cents: 18_000 } }));
-        expect(mocks.rereadInvoiceOfNeverArrivedTask).toHaveBeenCalledExactlyOnceWith({ id: "task-1", paymentId: expect.any(String), lateCashXeroPaymentIds: ["xero-1"] });
-        const order = [mocks.lockPaymentForRefundedTotal, mocks.findNeverArrivedReceipt, mocks.manualRefundTaskUpdateMany, vi.mocked(withdrawRefundObligation), mocks.takeNeverArrivedReceiptOut, mocks.rereadInvoiceOfNeverArrivedTask]
+        // Stored in the close's own transaction, so a restart before the reading loses nothing; read only after it.
+        expect(mocks.queueNeverArrivedReread).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ id: "task-1", paymentId: expect.any(String), lateCashXeroPaymentIds: ["xero-1"] }));
+        expect(mocks.rereadInvoiceOfNeverArrivedTask).toHaveBeenCalledExactlyOnceWith(queued);
+        const order = [mocks.lockPaymentForRefundedTotal, mocks.findNeverArrivedReceipt, mocks.manualRefundTaskUpdateMany, vi.mocked(withdrawRefundObligation), mocks.takeNeverArrivedReceiptOut, mocks.queueNeverArrivedReread, mocks.rereadInvoiceOfNeverArrivedTask]
           .map((step) => step.mock.invocationCallOrder[0]!);
         expect(order).toEqual([...order].sort((a, b) => a - b));
       });
@@ -1290,15 +1294,17 @@ describe("resolveManualRefundTask", () => {
         mocks.manualRefundTaskUpdateMany.mockResolvedValueOnce({ count: 0 });
         await expect(dismissTask("never-arrived")).rejects.toMatchObject({ status: 409 });
         expect(mocks.takeNeverArrivedReceiptOut).not.toHaveBeenCalled();
+        expect(mocks.queueNeverArrivedReread).not.toHaveBeenCalled();
         expect(mocks.rereadInvoiceOfNeverArrivedTask).not.toHaveBeenCalled();
         expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
       });
 
       it("CONTROL: closed as raised in error, its receipt is never touched and its invoice is not read", async () => {
         await withFacts(LATE);
-        await expect(dismissTask("raised-in-error")).resolves.toMatchObject({ invoiceReadAgain: null });
+        await expect(dismissTask("raised-in-error")).resolves.toMatchObject({ invoiceReread: null });
         expect(mocks.findNeverArrivedReceipt).not.toHaveBeenCalled();
         expect(mocks.takeNeverArrivedReceiptOut).not.toHaveBeenCalled();
+        expect(mocks.queueNeverArrivedReread).not.toHaveBeenCalled();
         expect(mocks.rereadInvoiceOfNeverArrivedTask).not.toHaveBeenCalled();
       });
     });
