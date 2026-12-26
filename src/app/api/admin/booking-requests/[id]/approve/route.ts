@@ -119,6 +119,8 @@ export async function POST(
         // so the officer's toast can say which (school parity). Null on an
         // idempotent replay — this call raised nothing.
         invoiceMode: result.invoiceMode,
+        // Why they were asked to invoice by hand: Xero off, or not readable.
+        manualInvoiceReason: result.manualInvoiceReason,
         // ADMIN-ONLY (ADR-001 decision 6): overlapping capacity-holding bookings
         // the officer must resolve by hand. This reaches the admin caller and
         // nothing else — no member surface reads this response.
@@ -164,13 +166,15 @@ export async function POST(
         memberId: result.schoolMemberId,
         priceCents: result.priceCents,
         invoiceMode: result.invoiceMode,
+        manualInvoiceReason: result.manualInvoiceReason,
         teacherCount: result.teacherCount,
         teacherHutLeaderAssignmentsCreated:
           result.teacherHutLeaderAssignmentsCreated,
         alreadyConverted: result.alreadyConverted,
         // Overlapping capacity-holding bookings when an exclusive whole-lodge
         // hold was set at approval (issue #119); the officer resolves them
-        // manually (decision 1). Empty when no hold was set or nights are clear.
+        // manually (decision 1). Empty when no hold was set or nights are
+        // clear; null when they could not be read.
         exclusiveHoldConflicts: result.exclusiveHoldConflicts,
       };
       return connectionJson(req, answer, ADMIN_BOOKING_REQUEST_APPROVAL_CONNECTION_SHAPE);

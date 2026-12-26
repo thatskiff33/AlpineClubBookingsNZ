@@ -51,6 +51,18 @@ describe("email message registry", () => {
     }
   });
 
+  // ALP-1143: a saved override written before the token still claims "the Xero
+  // module is off", so the email page has to flag it, and refuse it at save.
+  it.each(["admin-school-manual-invoice", "admin-whole-lodge-manual-invoice"] as const)("requires {{manualInvoiceNote}} in %s", (templateName) => {
+    const definition = getEmailTemplateDefinition(templateName)!;
+    const content = { templateName, subject: definition.defaultSubject, bodyText: definition.defaultBody };
+    expect(definition.defaultBody).not.toContain("Xero");
+    expect(validateEmailTemplateContent(content).valid).toBe(true);
+    expect(
+      validateEmailTemplateContent({ ...content, bodyText: content.bodyText.replace("{{manualInvoiceNote}}", "The Xero module is currently off.") }).missingRequiredTokens,
+    ).toEqual(["manualInvoiceNote"]);
+  });
+
   it("uses content-only defaults for noisy scheduled report emails", () => {
     expect(getDefaultDeliveryMode("admin-daily-digest")).toBe("content_only");
     expect(getDefaultDeliveryMode("admin-xero-reconciliation-report")).toBe(
