@@ -3027,9 +3027,10 @@ Nobody should be paid or charged because of the alert alone.
      missing money with **Paid another way**. On its own, this leaves the member
      paid the right amount.
 
-   Then check what the member was paid. Take the amounts as right only where
-   another refund debt on that booking is open by the same cents. No command
-   prints that other debt, so look for both of these signs of it:
+   Then check what the member was paid. The amounts can be taken as right only
+   where another refund debt on that booking, or another member's share of this
+   one in `nets`, is open by the same cents. No command prints another debt, so
+   rely on both of these being true:
 
    - `pnpm run booking-ledger:census --json`, run without `--acknowledged`, does
      not list the booking under `disagreements` as `JOURNAL_REFUND_PAYABLE`;
@@ -3038,8 +3039,10 @@ Nobody should be paid or charged because of the alert alone.
 
    Otherwise add up what the member has had back by card, by bank and as account
    credit, and compare it with what was due to them. They may have been overpaid.
-   A booking that fails this check can still be right, as in the third cause;
-   only adding up shows which.
+   Include any bank payment an officer wrote only in **Comments** on the member's
+   record, as [some held refunds](#a-card-refund-held-after-a-stripe-check-4359)
+   require: no command or list shows it. A booking that fails the check above can
+   still be right, as in the third cause; only adding up shows which.
 
 A debt that was alerted as one kind and later becomes the other is not emailed
 again; Stuck States shows its present kind.

@@ -16,5 +16,5 @@
   own card refund was counted toward another debt, and a debt refunded by card and
   then also closed with **Paid another way**. In some of them the member was paid
   the right amount; in others they may have been overpaid.
-  [What to do about each, and how to check what the member was paid](../docs/MAINTENANCE.md#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668),
+  [What to do about each, and how to check what the member was paid](../docs/MAINTENANCE.md#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668)
   is in the maintenance guide.

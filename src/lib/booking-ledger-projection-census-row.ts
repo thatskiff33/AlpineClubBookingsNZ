@@ -220,6 +220,6 @@ export type BookingLedgerCensusRow = {
    * v3; read only for a booking whose R01 is in the journal, absent otherwise.
    */
   handBacks?: BookingHandBackJournal | null;
-  /** #5668: its refund debts out of balance between their members (`readUnbalancedRefundFindings`), read with `handBacks`. */
+  /** #5668: its refund debts below zero or out of balance between their members (`readUnbalancedRefundFindings`), read with `handBacks`. */
   unbalancedRefunds?: readonly UnbalancedRefundFinding[];
 };

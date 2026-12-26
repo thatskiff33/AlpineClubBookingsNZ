@@ -145,7 +145,7 @@ export const BOOKING_LEDGER_INTEGRITY_KINDS = [
   "JOURNAL_INACTIVE",
   // #5185 (M4d): the hand-back classes, defined once with the refund census.
   ...HAND_BACK_CENSUS_CLASSES,
-  // #5668: a refund debt out of balance between its members (#5438), the refund census's own finding.
+  // #5668: a refund debt below zero or out of balance between its members (#5438), the refund census's own finding.
   "REFUND_PAYABLE_UNBALANCED",
 ] as const;
 export type BookingLedgerIntegrityKind = (typeof BOOKING_LEDGER_INTEGRITY_KINDS)[number];
