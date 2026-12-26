@@ -1,6 +1,7 @@
 import { stripePaymentAlertSampleValue } from "@/lib/email-message-stripe-payment-samples";
 import { bookingChangeSampleValue } from "@/lib/email-message-booking-change-samples";
 import { EXTERNAL_ALERT_REQUIRED_TOKENS, EXTERNAL_ALERT_TOKENS, EXTERNAL_ALERT_TRIGGERS, externalAlertSampleValue } from "@/lib/email-message-external-alerts";
+import { BANK_TRANSFER_ALERT_REQUIRED_TOKENS, BANK_TRANSFER_ALERT_TOKENS, BANK_TRANSFER_ALERT_TRIGGERS, bankTransferAlertSampleValue } from "@/lib/email-message-bank-transfer-alerts";
 import { INVOICE_NOTICE_REQUIRED_TOKENS, INVOICE_NOTICE_TRIGGERS } from "@/lib/email-message-invoice-notices";
 import { MANUAL_INVOICE_ALERT_REQUIRED_TOKENS, MANUAL_INVOICE_ALERT_TRIGGERS } from "@/lib/email-message-manual-invoice-alerts";
 import { SERVER_VERSION_PAUSE_SUMMARY } from "@/lib/servernz-api-version";
@@ -13,7 +14,6 @@ import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { creditReleaseCadenceSummary } from "@/lib/additional-payment-chase";
 import { paymentRequestCauseSentence } from "@/lib/additional-ask-cause";
 import { bankTransferNoteText, SAMPLE_BANK_TRANSFER_OFFER } from "@/lib/credit-release-bank-transfer";
-import { ibSettlementFigureParagraph } from "@/lib/ib-settlement-figure-note";
 import { duplicateCaptureKeptAction, duplicateCaptureKeptParagraph } from "@/lib/duplicate-capture-kept-note";
 import { supersededCaptureRefusedAction, supersededCaptureRefusedParagraph } from "@/lib/superseded-capture-refused-note";
 import {
@@ -466,14 +466,7 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
     "secondInstrumentConflictNote",
     "xeroObjectUrl",
   ],
-  // #3979: {{settlementFigureNote}} says what needs a person (the figure kept,
-  // the member over- or under-paid) and who corrects a recorded figure.
-  "admin-bank-transfer-settlement-figure": [
-    "memberName",
-    "reviewUrl",
-    "settlementFigureNote",
-    "xeroObjectUrl",
-  ],
+  ...BANK_TRANSFER_ALERT_REQUIRED_TOKENS,
   // #4211: {{duplicateCaptureKeptNote}} says why nothing was refunded (no record,
   // or a recorded settler that no longer holds money) and names the other payment.
   "admin-duplicate-capture-kept": ["memberName", "reviewUrl", "duplicateCaptureKeptNote", "duplicateCaptureKeptAction"],
@@ -796,12 +789,7 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
     frequency:
       "On the inbound second-instrument check firing — rare; throttled per payment and invoice by a cross-instance cooldown so webhook replays do not re-send",
   },
-  "admin-bank-transfer-settlement-figure": {
-    triggerSummary:
-      "Xero reported a booking's bank-transfer invoice paid, and the app either kept the amount it had recorded instead of the cash the invoice collected, or the cash is not what the booking owes; or a Xero credit note the app had counted as refunded on the transfer stopped counting and left the recorded amount above the booking",
-    frequency:
-      "Once per booking and invoice, when the payment is first recorded - the record is written with the payment, and the email is re-sent on a later Xero delivery only if it had not gone out. For a credit note that stopped counting, once each time that leaves the recorded amount above the booking, from the Xero inbound job, usually within half an hour",
-  },
+  ...BANK_TRANSFER_ALERT_TRIGGERS,
   "admin-duplicate-capture-kept": {
     triggerSummary:
       "A card payment arrived on a booking that was already paid and the app had no usable record of which payment settled it - while another payment on it still held money, because the recorded payment no longer holds money, or (a payment the app had never recorded) with no other payment holding money - so it kept the payment and refunded nothing. The last kind is sent again if undelivered, then saying if the booking was cancelled since (with what the payment still holds) or another payment has arrived",
@@ -1458,11 +1446,8 @@ export function sampleValue(token: string): string {
   if (token === "secondInstrumentConflictNote") {
     return secondInstrumentConflictOutcomeParagraph("settled");
   }
-  // #3979: previewed as the kept-figure arm - the case the alert exists for;
-  // the owed-only arm is the sender's other branch.
-  if (token === "settlementFigureNote") {
-    return ibSettlementFigureParagraph({ keptReason: "folded-refund", owed: null, hasSupplementaryInvoice: false });
-  }
+  const bankTransferAlertSample = bankTransferAlertSampleValue(token);
+  if (bankTransferAlertSample !== undefined) return bankTransferAlertSample;
   const stripePaymentSample = stripePaymentAlertSampleValue(token);
   if (stripePaymentSample !== undefined) return stripePaymentSample;
   // #4211: previewed as the no-record arm, the case every booking paid before
@@ -1992,8 +1977,7 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "handBackAmountLabel",
   // #3638: the second-instrument alert's live-versus-cancelled sentence.
   "secondInstrumentConflictNote",
-  // #3979: the bank-transfer settlement alert's what-needs-a-person sentence.
-  "settlementFigureNote",
+  ...BANK_TRANSFER_ALERT_TOKENS,
   // #4211: the kept-capture alert's why-nothing-was-refunded sentence.
   "duplicateCaptureKeptNote",
   "duplicateCaptureKeptAction",

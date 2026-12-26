@@ -43,16 +43,19 @@ by watching **data** — see [`ARCHITECTURE.md`](../ARCHITECTURE.md)
    owner, and a count. Click **Open** to go straight to the screen that resolves
    it. An empty queue shows "No stuck states found."
 
-### Bank transfer amount alerts not delivered
+### Bank transfer alerts not delivered
 
-This critical Finance item means a bank-transfer settlement figure alert failed
-three times. The existing Xero inbound job retries unsent markers older than ten
-minutes, using the same cooldown claim as invoice deliveries. After three failed
-sends it stops emailing; the item remains visible in Stuck States. Each row
-under the signal names the booking and its owner (#4959): open the booking, check
-the amount against Xero, and read its staff timeline for the settlement figure
-marker. **Open** goes to Payments. No payment amount or booking status is changed
-by the retry (#4446).
+This critical Finance item means one of two emails about a bank transfer failed
+three times: *Bank transfer amount needs checking*, or *Money on a cancelled
+booking's invoice* (ALP-1131). The existing Xero inbound job retries unsent
+markers older than ten minutes, using the same claim as invoice deliveries. After
+three failed sends it stops emailing; the item remains visible in Stuck States.
+Each row under the signal names the booking and its owner (#4959): open the
+booking, check the amount against Xero, and read its staff timeline for the
+marker. The timeline gives the amount to check and the invoice, not everything the
+email said, so for a cancelled booking check everything its invoice shows in Xero
+and return by hand what arrived after the cancellation. **Open** goes to Payments. No payment amount
+or booking status is changed by the retry (#4446).
 
 ### Close a card refund Stripe gave up on
 

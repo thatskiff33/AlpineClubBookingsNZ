@@ -1,0 +1,124 @@
+/**
+ * THE OFFICERS' NOTICE THAT A CANCELLED BOOKING'S INVOICE HOLDS MONEY THE APP
+ * CANNOT PLACE (ALP-1131, `INV-PAY-184`).
+ *
+ * `later-cash-hand-back.ts` owes a later bank transfer back only where it can
+ * prove what the invoice held before. Where it cannot, and the cash is more than
+ * the app's bank receipts hold, it raises no task and credits nothing: it writes
+ * this notice's marker (`IB_LATE_CASH_UNPROVED_EVENT_KIND`) in the settle's
+ * transaction, and the officers are told after the commit
+ * (`owed-marker-alerts.ts`), by a later delivery or the inbound cron if that
+ * send is lost.
+ *
+ * ONCE for each payment, invoice and higher cash total. The marker is looked up and
+ * written under the settle's locks (`lock(1)` and the Payment row), so two
+ * deliveries of one report take turns and the second finds the first's.
+ *
+ * THE AMOUNT is what no earlier notice asked about: the cash above the highest
+ * total already told of for the invoice, or above the receipts on a first notice
+ * (`lateCashNewMoneyCents`). The notice names both totals and never says the
+ * earlier one was read or acted on.
+ */
+import { BookingEventType, Prisma } from "@prisma/client";
+import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
+import type { ClubFormat } from "@/lib/club-format";
+import { sendAdminLateCashAfterCancelAlert } from "@/lib/email";
+import logger from "@/lib/logger";
+import {
+  asIbLateCashUnprovedSnapshot,
+  CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
+  IB_LATE_CASH_UNPROVED_EVENT_KIND,
+  IB_LATE_CASH_UNPROVED_EVENT_REASON,
+  type IbLateCashUnprovedEventSnapshot,
+} from "@/lib/manual-settlement-reversal-event";
+import { prisma } from "@/lib/prisma";
+import { buildXeroInvoiceUrl } from "@/lib/xero-links";
+import { type OwedAlertScope, type OwedMarkerAlert, sendOwedMarkerAlerts } from "./owed-marker-alerts";
+
+/** The notices this payment already has, whether or not the email has gone: each names its invoice and the cash total told of. */
+export async function lateCashNoticesOf(tx: Prisma.TransactionClient, payment: { id: string; bookingId: string }): Promise<IbLateCashUnprovedEventSnapshot[]> {
+  const markers = await tx.bookingEvent.findMany({
+    where: {
+      bookingId: payment.bookingId,
+      type: BookingEventType.CANCELLED,
+      snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND },
+      AND: [{ snapshot: { path: ["paymentId"], equals: payment.id } }],
+    },
+    select: { snapshot: true },
+  });
+  return markers.flatMap((marker) => asIbLateCashUnprovedSnapshot(marker.snapshot) ?? []);
+}
+
+type LateCashFigures = Pick<IbLateCashUnprovedEventSnapshot, "invoiceCashCents" | "receiptCents" | "toldOfCents">;
+
+/** What the officers are asked to check, on the marker and in the email. */
+export function lateCashNewMoneyCents({ invoiceCashCents, receiptCents, toldOfCents }: LateCashFigures): number {
+  return invoiceCashCents - (toldOfCents ?? receiptCents);
+}
+
+/** In the settle's transaction: the notice, its alert owed. The caller has asked `lateCashNoticesOf` first. */
+export async function recordLateCashNoticeInTransaction(
+  tx: Prisma.TransactionClient,
+  input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number; toldOfCents: number | null; justRecordedCents: number; otherInvoice: boolean; sharedInvoice: boolean },
+): Promise<void> {
+  const { payment, invoice, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents, otherInvoice, sharedInvoice } = input;
+  const snapshot: IbLateCashUnprovedEventSnapshot = {
+    kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
+    paymentId: payment.id,
+    invoiceId: invoice.id,
+    invoiceNumber: invoice.number,
+    invoiceCashCents,
+    receiptCents,
+    toldOfCents,
+    justRecordedCents,
+    otherInvoice,
+    sharedInvoice,
+    alertClaimedAt: null,
+    alertSentAt: null,
+  };
+  await tx.bookingEvent.create({
+    data: {
+      bookingId: payment.bookingId,
+      type: BookingEventType.CANCELLED,
+      actorMemberId: null,
+      amountCents: lateCashNewMoneyCents(snapshot),
+      reason: IB_LATE_CASH_UNPROVED_EVENT_REASON,
+      snapshot: snapshot as unknown as Prisma.InputJsonValue,
+    },
+  });
+  logger.warn(
+    { invoiceId: invoice.id, paymentId: payment.id, bookingId: payment.bookingId, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents },
+    "A cancelled booking's invoice holds more Internet Banking cash than its receipts, and what it held before the cancel is not proved; no task is raised and the officers are told once (ALP-1131).",
+  );
+}
+
+const lateCashNotice = (format: ClubFormat): OwedMarkerAlert<IbLateCashUnprovedEventSnapshot> => ({
+  kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
+  name: "the notice of unplaced bank-transfer money on a cancelled booking's invoice (ALP-1131)",
+  asSnapshot: asIbLateCashUnprovedSnapshot,
+  maxUndelivered: CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
+  send: async ({ bookingId, snapshot }) => {
+    const booking = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { checkIn: true, checkOut: true, ...BOOKING_OWNER_NAME_SELECT } });
+    return sendAdminLateCashAfterCancelAlert(
+      {
+        memberName: bookingOwnerName(booking),
+        checkIn: booking.checkIn,
+        checkOut: booking.checkOut,
+        bookingId,
+        invoiceCashCents: snapshot.invoiceCashCents,
+        receiptCents: snapshot.receiptCents,
+        justRecordedCents: snapshot.justRecordedCents ?? 0,
+        toldOfCents: snapshot.toldOfCents ?? null,
+        newMoneyCents: lateCashNewMoneyCents(snapshot),
+        otherInvoice: snapshot.otherInvoice ?? false,
+        sharedInvoice: snapshot.sharedInvoice ?? false,
+        xeroInvoiceNumber: snapshot.invoiceNumber,
+        xeroInvoiceUrl: buildXeroInvoiceUrl(snapshot.invoiceId),
+      },
+      format,
+    );
+  },
+});
+
+/** Send every owed notice in `scope`; answers how many it recorded sent. */
+export const sendOwedLateCashNotices = (scope: OwedAlertScope, format: ClubFormat): Promise<number> => sendOwedMarkerAlerts(lateCashNotice(format), scope);

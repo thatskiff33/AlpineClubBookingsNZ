@@ -213,6 +213,7 @@ it("stops both delivery and sweep retries at three failures and counts the durab
   mocks.count.mockResolvedValue(1);
   expect(await countExhaustedCashSettlementAlerts()).toBe(1);
   expect(mocks.count).toHaveBeenCalledWith({ where: expect.objectContaining({
+    reason: { not: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON },
     AND: [
       { snapshot: { path: ["alertSentAt"], equals: Prisma.JsonNull } },
       { snapshot: { path: ["alertUndeliveredCount"], gte: 3 } },

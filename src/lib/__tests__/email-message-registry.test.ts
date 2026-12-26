@@ -539,6 +539,21 @@ describe("newly-registered hardcoded email templates (#1797)", () => {
     );
   });
 
+  it("keeps the late-cash notice admin-audience, delivery-locked and pinned to its note, booking and invoice (ALP-1131)", () => {
+    // No board lists this money and nothing was refunded; this mail is the only
+    // prompt. MUTATION PROOF: drop it from LOCKED_DELIVERY_TEMPLATE_NAMES and this fails.
+    const definition = getEmailTemplateDefinition("admin-late-cash-after-cancel");
+    if (!definition) throw new Error("missing admin-late-cash-after-cancel");
+    expect(definition.audience).toBe("admin");
+    expect(definition.deliveryEditable).toBe(false);
+    expect(getDefaultDeliveryMode("admin-late-cash-after-cancel")).toBe("always");
+    expect(definition.defaultSubject).toBe("Money on a cancelled booking's invoice: {{memberName}}");
+    expect(`${definition.defaultSubject} ${definition.defaultBody}`).not.toMatch(/failed/i);
+    expect(definition.requiredTokens).toEqual(
+      expect.arrayContaining(["lateCashNote", "bookingReference", "xeroInvoiceNumber", "xeroObjectUrl", "memberName", "reviewUrl"]),
+    );
+  });
+
   it("keeps the kept-capture alert admin-audience, delivery-locked and pinned to its reason note (#4211)", () => {
     // Nothing was refunded automatically and the club may hold the price twice;
     // this mail is the only thing that pulls a person to it. MUTATION PROOF: drop
