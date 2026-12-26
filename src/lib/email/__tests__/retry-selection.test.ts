@@ -6,7 +6,13 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { EMAIL_RETRY_MAX_ATTEMPTS, isReplayableFailedEmail, REPLAYABLE_FAILED_EMAIL_WHERE } from "@/lib/email/retry-selection";
+import {
+  EMAIL_RETRY_MAX_ATTEMPTS,
+  isNeverHandedOver,
+  isReplayableFailedEmail,
+  NEVER_HANDED_OVER,
+  REPLAYABLE_FAILED_EMAIL_WHERE,
+} from "@/lib/email/retry-selection";
 
 type Row = { status: string; attempts: number; htmlBody: string | null; bookingRetryHtmlBody: string | null };
 
@@ -40,5 +46,18 @@ describe("the replayable-row rule", () => {
       "FAILED, first attempt, legacy body",
       "FAILED, booking retry body",
     ]);
+  });
+});
+
+/** The waitlist offer alert waits on this rule (ALP-1141); the sweep and the sender's guard use its constant. */
+describe("the never-handed-over rule", () => {
+  it.each([
+    ["the row as its sender recorded it", {}, true],
+    ["one a sender has started", { handoverState: "STARTED" as const }, false],
+    ["a legacy row, which recorded no hand-over", { handoverState: null }, false],
+    ["one the previous release's retry job claimed", { attempts: 2 }, false],
+    ["one that has since failed", { status: "FAILED" }, false],
+  ])("%s", (_case, change, expected) => {
+    expect(isNeverHandedOver({ ...NEVER_HANDED_OVER, ...change })).toBe(expected);
   });
 });

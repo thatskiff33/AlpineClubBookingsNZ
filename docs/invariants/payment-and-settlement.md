@@ -808,7 +808,15 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   `skippedStarted` and alerted to finance once, for reconciliation by hand,
   under the same claim rule as `INV-PAY-109` (`sendAdminAlertOnceEver`). An
   Internet Banking organiser-pays group with an invoice, past its deadline,
-  follows it too, whatever Xero shows of it ([INV-PAY-105]). Pinned by `internet-banking-payment-cron.test.ts` and
+  follows it too, whatever Xero shows of it ([INV-PAY-105]).
+- An organiser-pays group with a REFUNDED settlement, or beds claimed with none
+  recorded, follows it from the day AFTER check-in
+  (`bookingCheckInDayHasPassed`, ALP-1126): neither released nor expired, counted
+  `heldForStartedStay`, and alerted once per group. The organiser may have paid
+  the club directly, which cannot be recorded on their joiners. Not on check-in
+  day itself: the deadline is clamped to it, so a group refunded in its last two
+  days would never be released. PENDING and FAILED card groups are still released.
+- Pinned by `internet-banking-payment-cron.test.ts` and
   `cron-group-settlement-reaper.test.ts`.
 
 ## INV-PAY-017
@@ -2075,14 +2083,37 @@ and **`INV-PAY-147`** (slice evidence).
   auto-settle at the stale total. Mismatches go to operator review: Stripe
   captures are auto-refunded with an admin alert; paid Internet Banking
   invoices stay PENDING with an admin alert.
+- The webhook asks the apply again just before that refund, and refunds nothing
+  if the group settles or has settled (ALP-1126). A group paid during the Stripe
+  call itself is alerted once per payment, by whichever delivery finds it: marked
+  paid, but refunded. If that refund failed and the group is already paid, staff
+  are not told to make it; otherwise they are told to check first. Pinned by
+  `stripe-webhook-alerts.test.ts` and
+  `group-settlement-invoice-binding-races.realdb.test.ts`.
 
 ## INV-PAY-032
 
 - Committing organiser-pays group children to CONFIRMED before payment has an
   expiry path: the `group-settlement-reaper` cron releases the beds when the
-  settlement stays unpaid past its window (never past check-in), voids the
-  open intent, and notifies the organiser and joiners — idempotently, and a
-  payment that lands first always wins under the shared lock.
+  group stays unpaid past its window (never past check-in), voids the open
+  intent, and notifies the organiser and joiners, idempotently. A payment that
+  lands first always wins. So does one just recorded, or a bed claimed in the
+  last two hours: both are asked again under the lock (ALP-1126).
+- **Unpaid covers every way beds are held for no money** (ALP-1126): a PENDING or
+  FAILED settlement; a REFUNDED one on a live group, which stays REFUNDED so the
+  refunded payment can never settle it; and beds claimed with no settlement
+  recorded, timed from the latest claim. $0.00 joiners owe nothing and stay.
+  The last two are kept once check-in day has passed ([INV-PAY-016]).
+- **A settle that starts no payment, card or bank transfer, gives back the
+  joiners it claimed**, in its own `lock(1)` step, unless the group is cancelled,
+  paid, on a payment the claim did not see, or on an outstanding payment, or
+  an invoice not yet raised, for this total. An invoice raised since the claim
+  keeps the joiners it names; the rest go back.
+- The organiser's email gives the released places' own total and never says that
+  no money was taken: a payment can be taken and not yet recorded.
+- Pinned by `cron-group-settlement-reaper.test.ts`,
+  `group-settlement-release.test.ts` and
+  `group-settlement-invoice-binding-races.realdb.test.ts`.
 
 ## INV-PAY-033
 
@@ -2093,6 +2124,12 @@ and **`INV-PAY-147`** (slice evidence).
   settlement retry (which flips the row back to PENDING and resets its clock)
   always keeps the children alive — both are re-checked on the fresh row
   under the shared lock.
+- A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
+  who joined before its clock last started and whose own booking has sat a full
+  window: the row stays REFUNDED, so a later joiner, or one an officer approves
+  later, would otherwise be cancelled on an old deadline. Not once check-in day
+  has passed ([INV-PAY-016]).
+- A retry that starts no payment and gives its joiners back restarts the clock.
 
 ## INV-PAY-034
 
@@ -2296,15 +2333,15 @@ booking).
   settled", nothing written. One this attempt did not read, or its own since
   refunded: a 409. The card's child commit refuses only once it has claimed a
   joiner; that claim rolls back. A card payment not attached is cancelled.
-- **The card attach re-totals the group.** A changed total is a 409 with no
-  client secret, but the row is still written: the reaper releases claimed beds
-  only through a PENDING or FAILED row, and the next key must differ. It
-  replaces PENDING, FAILED and REFUNDED rows, never SUCCEEDED or
+- **Each re-totals the group.** A changed total is a 409 with no client secret;
+  the card row is written, so the next key differs. A payment is handed back
+  only while the row is PENDING on it for that total.
+  The attach replaces PENDING, FAILED and REFUNDED rows, never SUCCEEDED or
   PARTIALLY_REFUNDED.
 - **Every new attempt has its own idempotency key** (`settlementAttempt`: the
   row's intent and `updatedAt`). Two presses of one attempt share it.
 - **Left to the webhook's refund:** a payment processing or captured after the
-  read, once the settlement has left it or its total has changed.
+  read, once the settlement has left it or its total changed.
 - Pinned by `group-settlement.test.ts` and
   `group-settlement-invoice-binding-races.realdb.test.ts`.
 

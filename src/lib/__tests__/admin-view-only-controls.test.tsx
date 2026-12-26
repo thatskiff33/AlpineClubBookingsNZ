@@ -2546,7 +2546,7 @@ describe("NonMemberContactForm view-only gating (#1997, bookings)", () => {
 
   it("disables Create new & continue for a bookings:view admin", () => {
     sessionMatrix = matrix("view", { bookings: "view" });
-    render(<NonMemberContactForm onSelected={vi.fn()} />);
+    render(<NonMemberContactForm onSelected={vi.fn()} onMadeAfterLeaving={vi.fn()} />);
 
     expect(
       screen.getByRole("button", { name: /Create new & continue/i }),
@@ -2555,7 +2555,7 @@ describe("NonMemberContactForm view-only gating (#1997, bookings)", () => {
 
   it("enables Create new & continue for a bookings:edit admin", () => {
     sessionMatrix = matrix("view", { bookings: "edit" });
-    render(<NonMemberContactForm onSelected={vi.fn()} />);
+    render(<NonMemberContactForm onSelected={vi.fn()} onMadeAfterLeaving={vi.fn()} />);
 
     expect(
       screen.getByRole("button", { name: /Create new & continue/i }),

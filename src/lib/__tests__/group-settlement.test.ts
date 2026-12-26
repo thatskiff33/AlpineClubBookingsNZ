@@ -57,6 +57,8 @@ const mocks = vi.hoisted(() => ({
   // operator alert when it has started being paid.
   readInvoiceState: vi.fn(),
   alertInvoice: vi.fn(),
+  // ALP-1126: a card settle that fails gives its beds to the waitlist.
+  processWaitlistForDates: vi.fn(),
 }));
 
 // The transaction client exposes the same nested method mocks; the callback runs
@@ -132,6 +134,9 @@ vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
 }));
 vi.mock("@/lib/booking-events", () => ({
   recordBookingEvent: mocks.recordBookingEvent,
+}));
+vi.mock("@/lib/waitlist", () => ({
+  processWaitlistForDates: mocks.processWaitlistForDates,
 }));
 // #3854: the children's ledger lines are proved in booking-ledger-group-settlement-posting.test.ts and against
 // PostgreSQL (booking-ledger-group-settlement.realdb.test.ts); here only the call is observed.
@@ -302,6 +307,7 @@ beforeEach(() => {
   mocks.bookingSwitchPayer.mockResolvedValue([]);
   mocks.bookingEventCreateMany.mockResolvedValue({ count: 0 });
   mocks.cancelPaymentIntent.mockResolvedValue(null);
+  mocks.processWaitlistForDates.mockResolvedValue(undefined);
 });
 
 describe("createGroupSettlementIntent", () => {
@@ -465,7 +471,8 @@ describe("createGroupSettlementIntent", () => {
       ])
       // 2) commitChildrenToConfirmed's pre-lock lodge read
       .mockResolvedValueOnce([{ lodgeId: CHILD_LODGE }])
-      // 3) the attach's re-total
+      // 3) and 4) the claim's re-total, then the attach's
+      .mockResolvedValueOnce([{ id: "child-1", finalPriceCents: 4500 }])
       .mockResolvedValueOnce([{ id: "child-1", finalPriceCents: 4500 }]);
     mocks.bookingFindUnique.mockResolvedValue({
       id: "child-1",
@@ -1367,6 +1374,26 @@ describe("markGroupSettlementIntentRefunded", () => {
       },
       data: { status: PaymentStatus.REFUNDED },
     });
+  });
+
+  it.each([
+    ["recorded", 1, null, { outcome: "recorded" }],
+    ["a group this same payment has since paid", 0, "SUCCEEDED", { outcome: "group_paid", organiserBookingId: "org-booking-1" }],
+    ["one it paid that has since returned part of it", 0, "PARTIALLY_REFUNDED", { outcome: "group_paid", organiserBookingId: "org-booking-1" }],
+    ["a refund already recorded", 0, "REFUNDED", { outcome: "unchanged" }],
+    ["a payment no settlement carries any more", 0, null, { outcome: "unchanged" }],
+  ])("ALP-1126: answers what it found: %s", async (_label, count, status, answer) => {
+    mocks.settlementUpdateMany.mockResolvedValue({ count });
+    mocks.settlementFindUnique.mockResolvedValue(
+      status && { status, groupBooking: { organiserBookingId: "org-booking-1" } },
+    );
+
+    await expect(markGroupSettlementIntentRefunded("pi_settle_1")).resolves.toEqual(answer);
+    // Read in the mark's own transaction, by this payment, and only when it changed nothing.
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.settlementFindUnique.mock.calls.map(([args]) => args.where)).toEqual(
+      count ? [] : [{ stripePaymentIntentId: "pi_settle_1" }],
+    );
   });
 });
 
@@ -2881,17 +2908,21 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
       checkIn: new Date("2026-07-01"),
       checkOut: new Date("2026-07-03"),
       guests: [],
+      member: { id: `member-of-${row.id}`, email: `${row.id}@example.com`, firstName: "Jo" },
     }));
     mocks.groupBookingFindUnique.mockResolvedValue(
       organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: requested })
     );
-    // The apply path asks for CONFIRMED children only; every other read is by
-    // id or by the settleable statuses.
+    // The apply path asks for CONFIRMED children only, as does giving back a
+    // failed claim, which names its own (ALP-1126); every other read is by id
+    // or by the settleable statuses.
     mocks.bookingFindMany.mockImplementation(
-      async ({ where }: { where: { status?: unknown } }) =>
-        where.status === BookingStatus.CONFIRMED
-          ? rows.filter((row) => row.status === BookingStatus.CONFIRMED)
-          : rows
+      async ({ where }: { where: { status?: unknown; AND?: Array<{ id?: { in: string[] } }> } }) => {
+        const only = where.AND?.[0]?.id?.in;
+        return where.status === BookingStatus.CONFIRMED
+          ? rows.filter((row) => row.status === BookingStatus.CONFIRMED && (only?.includes(row.id) ?? true))
+          : rows;
+      }
     );
     mocks.bookingFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
       rows.find((row) => row.id === where.id)
@@ -3190,6 +3221,36 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
     });
   });
 
+  // ALP-1126: a claimed joiner no payment was started for gives their bed back.
+  const revertsToAwaitingPayment = () =>
+    mocks.bookingUpdateMany.mock.calls
+      .filter(([args]) => args.data.status === BookingStatus.PAYMENT_PENDING)
+      .map(([args]) => args.where);
+
+  it("raises no invoice for a joiner whose bed was given back since it was claimed: $110.00 asked for, $90.00 held", async () => {
+    groupWithCardPayment(
+      { status: "requires_payment_method" },
+      { requested: null, underLock: [null], joined: [{ id: "child-3", cents: 2000 }] }
+    );
+    const read = mocks.bookingFindMany.getMockImplementation();
+    let confirmedReads = 0;
+    mocks.bookingFindMany.mockImplementation(async (args: { where: { status?: unknown } }) => {
+      const rows = await read?.(args);
+      // The claim's own re-total sees all three; the invoice's sees two.
+      return args.where.status === BookingStatus.CONFIRMED && ++confirmedReads > 1 ? rows.slice(0, 2) : rows;
+    });
+
+    await expect(settleByBankTransfer()).rejects.toMatchObject({
+      status: 409,
+      code: "GROUP_SETTLEMENT_TOTAL_CHANGED",
+    });
+
+    expect(mocks.enqueueSettlementInvoice).not.toHaveBeenCalled();
+    expect(mocks.settlementUpsert).not.toHaveBeenCalled();
+    // Nothing was invoiced for the bed this settle claimed, so it gives it back.
+    expect(revertsToAwaitingPayment()).toEqual([{ id: "child-3", status: BookingStatus.CONFIRMED }]);
+  });
+
   // ALP-1113: the same rules when the organiser settles by card again.
   describe("by card", () => {
     const settleByCard = () => createGroupSettlementIntent("ABCD2345", ORGANISER, "stripe");
@@ -3339,9 +3400,10 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
       ["a joiner who left since", () => null],
     ])("gives nobody a payment whose total %s has changed: the $90.00 payment is recorded, the old one cancelled", async (_label, arrival) => {
       // The open payment is for an earlier $80.00 total, so this one replaces it.
+      const open = { ...CARD, amountCents: 8000 };
       groupWithCardPayment(
         { status: "requires_payment_method", amount: 8000 },
-        { requested: { ...CARD, amountCents: 8000 } }
+        { requested: open, underLock: [open] }
       );
       const settled = [
         { id: "child-1", finalPriceCents: 4500 },
@@ -3361,7 +3423,7 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
         status: 409,
         code: "GROUP_SETTLEMENT_TOTAL_CHANGED",
         message:
-          "This group's bookings changed while the card payment was being started, so it can't be paid. Reload this page, then choose how to pay again.",
+          "This group's bookings changed while the payment was being started, so it can't be paid. Reload this page, then choose how to pay again.",
       });
 
       // Recorded, so the clean-up can release the beds and the next press asks
@@ -3386,6 +3448,95 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
           },
         })
       );
+    });
+
+    it("gives the $20.00 joiner's bed back, and nobody else's, when Stripe cannot start the payment", async () => {
+      groupWithCardPayment({ status: "requires_payment_method" }, LATE_JOINER);
+      const down = new Error("Stripe is unavailable");
+      mocks.createPaymentIntent.mockRejectedValue(down);
+
+      await expect(settleByCard()).rejects.toBe(down);
+
+      expect(revertsToAwaitingPayment()).toEqual([{ id: "child-3", status: BookingStatus.CONFIRMED }]);
+      expect(mocks.processWaitlistForDates).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives the bed back when the clean-up closed the payment it read before the claim, though its total still matches", async () => {
+      const read = { ...CARD, amountCents: 11000 };
+      const closed = { ...read, status: PaymentStatus.FAILED };
+      groupWithCardPayment(
+        { status: "requires_payment_method", amount: 11000 },
+        { ...LATE_JOINER, requested: read, underLock: [closed] }
+      );
+      mocks.groupBookingFindUnique
+        .mockResolvedValue(organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: closed }))
+        .mockResolvedValueOnce(organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: read }));
+      mocks.createPaymentIntent.mockRejectedValue(new Error("Stripe is unavailable"));
+
+      await expect(settleByCard()).rejects.toThrow("Stripe is unavailable");
+
+      expect(revertsToAwaitingPayment()).toEqual([{ id: "child-3", status: BookingStatus.CONFIRMED }]);
+    });
+
+    it("gives no bed back when Stripe cannot start a payment that claimed nobody", async () => {
+      const open = { ...CARD, amountCents: 8000 };
+      groupWithCardPayment(
+        { status: "requires_payment_method", amount: 8000 },
+        { requested: open, underLock: [open] }
+      );
+      mocks.createPaymentIntent.mockRejectedValue(new Error("Stripe is unavailable"));
+
+      await expect(settleByCard()).rejects.toThrow("Stripe is unavailable");
+
+      expect(revertsToAwaitingPayment()).toEqual([]);
+      expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    });
+
+    describe("handing back the outstanding $90.00 payment (ALP-1126)", () => {
+      it("gives it again while the settlement and the joiners still match it", async () => {
+        groupWithCardPayment({ status: "requires_payment_method" });
+
+        await expect(settleByCard()).resolves.toMatchObject({
+          outcome: "ready",
+          amountCents: 9000,
+          paymentIntentId: "pi_card",
+          clientSecret: "cs_card",
+        });
+
+        expect(mocks.createPaymentIntent).not.toHaveBeenCalled();
+      });
+
+      it("refuses once another window has confirmed a $20.00 joiner it does not cover, and replaces nothing", async () => {
+        groupWithCardPayment({ status: "requires_payment_method" });
+        const read = mocks.bookingFindMany.getMockImplementation();
+        mocks.bookingFindMany.mockImplementation(async (args: { where: { status?: unknown } }) => [
+          ...(await read?.(args)),
+          ...(args.where.status === BookingStatus.CONFIRMED ? [{ id: "child-3", finalPriceCents: 2000 }] : []),
+        ]);
+
+        await expect(settleByCard()).rejects.toMatchObject({
+          status: 409,
+          code: "GROUP_SETTLEMENT_TOTAL_CHANGED",
+        });
+
+        expect(mocks.createPaymentIntent).not.toHaveBeenCalled();
+        expect(mocks.cancelPaymentIntent).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["another window has replaced it", ANOTHER_CARD, "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED"],
+        ["it was taken and refunded", { ...CARD, status: PaymentStatus.REFUNDED }, null],
+        ["the clean-up released the group and is cancelling it", { ...CARD, status: PaymentStatus.FAILED }, null],
+        ["the settlement is for another total", { ...CARD, amountCents: 8000 }, null],
+      ])("does not give it when %s since: a payment of its own is asked for", async (_label, underLock, refusal) => {
+        groupWithCardPayment({ status: "requires_payment_method" }, { underLock: [underLock] });
+
+        const pressed = expect(settleByCard());
+        if (refusal) await pressed.rejects.toMatchObject({ status: 409, code: refusal });
+        else await pressed.resolves.toMatchObject({ outcome: "ready", paymentIntentId: "pi_settle_1" });
+
+        expect(mocks.createPaymentIntent).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("lets the second of two presses attach the one payment both were given: one $90.00 payment", async () => {
@@ -3529,7 +3680,7 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
       await expect(captured()).resolves.toEqual({
         outcome: "refunded",
         settledBookingIds: [],
-        refundRecorded: true,
+        refundMark: { outcome: "recorded" },
       });
 
       expect(mocks.paymentUpsert).not.toHaveBeenCalled();
@@ -3558,7 +3709,7 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
 
       await expect(captured()).resolves.toMatchObject({
         outcome: "refunded",
-        refundRecorded: false,
+        refundMark: { outcome: "unchanged" },
       });
     });
 

@@ -120,6 +120,7 @@ function stubFetch({
   subscriptionStatus = "PAID",
   rooms = null,
   bookingsReply = null,
+  exceptionReply = null,
   availabilityDelayMs = 0,
   workPartyJoin = null,
 }: {
@@ -134,6 +135,7 @@ function stubFetch({
   rooms?: Array<{ id: string; name: string; bedCount: number }> | null;
   /** Replaces the answer to every create, waitlist and draft call. */
   bookingsReply?: Response | null;
+  exceptionReply?: (() => Response | Promise<Response>) | null;
 } = {}) {
   const calls: Array<{ url: string; body: unknown }> = [];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -216,7 +218,9 @@ function stubFetch({
       );
     }
     if (u.includes("/api/bookings/exception-requests")) {
-      return jsonResponse({ id: "request-1", proposal: {}, capacityHeld: false });
+      return exceptionReply
+        ? exceptionReply()
+        : jsonResponse({ id: "request-1", proposal: {}, capacityHeld: false });
     }
     return jsonResponse({}, false);
   });
@@ -739,6 +743,28 @@ describe("the booking wizard keeps the member's work in this tab (#4950)", () =>
     });
 
     expect(storedRecord()).toBeNull();
+  });
+
+  // The request may be recorded or not, so the member is told to look for it
+  // and may still have to send it again (#5347).
+  it.each([
+    ["is refused", () => jsonResponse({ error: "Forbidden" }, false)],
+    ["meets a server fault", () => ({ ok: false, status: 500, json: async () => ({}) }) as unknown as Response],
+    ["gets an unreadable body", () => ({ ok: true, status: 200, json: async () => { throw new Error("not json"); } }) as unknown as Response],
+    ["gets no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("keeps the work when an exception request %s", async (_name, exceptionReply) => {
+    saveWizardWork(savedWork({ step: "review" }));
+    stubFetch({ exceptionReply });
+    const { result } = renderHook(() => useBookingWizard());
+    await waitFor(() => expect(result.current.priceQuote).toBeTruthy());
+
+    await act(async () => {
+      await result.current
+        .submitExceptionRequest({ memberMessage: "Please review", supersedeRequestId: null })
+        .catch(() => {});
+    });
+
+    expect(storedRecord()).toMatchObject({ lodgeId: "lodge-b", guests: [SELF, FRIEND] });
   });
 
   // A reply the browser cannot verify leaves the member in the wizard to try

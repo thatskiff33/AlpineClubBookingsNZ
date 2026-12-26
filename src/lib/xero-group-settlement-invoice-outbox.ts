@@ -28,6 +28,7 @@ import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { GROUP_SETTLEMENT_INVOICE_ROLE } from "@/lib/group-settlement-invoice-binding";
 import { GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } from "@/lib/xero-operation-error-codes";
+import { storedGroupInvoiceChildBookingIds } from "@/lib/xero-group-settlement-invoice-children";
 import { asRecord } from "@/lib/xero-json";
 import { scanSpacesWaitCode } from "@/lib/xero-operation-wait-spacing";
 
@@ -195,6 +196,29 @@ export async function currentGroupSettlementInvoiceAttempt(
     if (attempt !== null && (current === null || attempt > current)) current = attempt;
   }
   return current;
+}
+
+/**
+ * ALP-1126: the joiners the invoice now on this settlement bills, read under
+ * `lock(1)`. A bind takes only the current attempt's invoice, and its worker
+ * records whom it bills on that attempt's CREATE row before it asks Xero. Null
+ * when no row names them (a request written before #4525).
+ */
+export async function childBookingIdsOnBoundGroupInvoice(
+  tx: Prisma.TransactionClient,
+  settlementId: string
+): Promise<string[] | null> {
+  const attempt = await currentGroupSettlementInvoiceAttempt(tx, settlementId);
+  if (attempt === null) return null;
+  const rows = await tx.xeroSyncOperation.findMany({
+    where: {
+      ...createRowsOf(settlementId),
+      correlationKey: groupSettlementInvoiceCreateKey(settlementId, attempt),
+    },
+    select: { requestPayload: true },
+  });
+  const billed = rows.flatMap((row) => storedGroupInvoiceChildBookingIds(row.requestPayload) ?? []);
+  return billed.length > 0 ? billed : null;
 }
 
 /**

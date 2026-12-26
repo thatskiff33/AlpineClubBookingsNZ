@@ -85,7 +85,7 @@ describe("NonMemberContactForm — reuse-by-pick contract (#1935)", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const onSelected = vi.fn();
-    render(<NonMemberContactForm onSelected={onSelected} />);
+    render(<NonMemberContactForm onSelected={onSelected} onMadeAfterLeaving={vi.fn()} />);
 
     // Type an email so the debounced suggestion fetch fires.
     fireEvent.change(screen.getByLabelText("Email"), {

@@ -249,6 +249,21 @@ describe("an offer email that may already have arrived is not shown as one that 
   });
 
   it.each([
+    ["\"No emails\" withheld", "SKIPPED_NO_EMAILS"],
+    ["a blocked address stopped", "BOUNCED"],
+  ])("MUTATION: still reads a row as unconfirmed when %s the second copy, keeping the status that says why (ALP-1141)", async (_case, status) => {
+    answerSelectedColumnsOf(emailLog({ status, attempts: 2, handoverState: "UNCONFIRMED", bookingRetryHtmlBody: null }));
+
+    expect(await read()).toMatchObject({ status, retryState: "unconfirmed", needsOperatorAction: true });
+  });
+
+  it("still reads a first attempt in progress as queued", async () => {
+    answerSelectedColumnsOf(emailLog({ status: "QUEUED", attempts: 1, handoverState: "STARTED" }));
+
+    expect(await read()).toMatchObject({ retryState: "queued", needsOperatorAction: false });
+  });
+
+  it.each([
     ["once an officer's Try again has requeued it, as retrying", { attempts: 2, handoverState: "UNCONFIRMED", bookingRetryHtmlBody: "<p>offer</p>" }, "retrying", false],
     ["that ran out of retries having never reached the mail server, as exhausted", { attempts: 3, handoverState: "PENDING" }, "exhausted", true],
   ])("reads a row %s", async (_case, row, retryState, needsOperatorAction) => {

@@ -32,8 +32,9 @@
  * The attempt right after the commit sends with the window the offer was made
  * with and never moves it (`MEMBER_RIGHT_AFTER_OFFER`). The sweep's send
  * (`sendOfferEmailFromSweep`) first reads the offer email's state
- * (`OfferEmailState`, review B): told, it clears; the email retry cron's, it
- * waits; undeliverable, or to an address no email can reach (none, a
+ * (`OfferEmailState`, review B): told, it clears; the email retry cron's, or
+ * recorded but not yet handed to the mail server (ALP-1141), it waits;
+ * undeliverable, or to an address no email can reach (none, a
  * placeholder, or suppressed: round 2, item 6), it alerts the officers.
  * Only an email that never reached its row is sent by the sweep, in order:
  * 1. restart the window in its own locked transaction
@@ -96,12 +97,14 @@ import {
 import type { WaitlistNoticeUnsent } from "@/lib/waitlist-notice-unsent-note";
 import {
   isOfferEmailRowTold,
+  isOfferEmailWithRetryJob,
   isToldOfferEmailState,
   offerEmailLogId,
-  readOfferEmailState,
+  readOfferEmail,
   retireOfferEmailIfReplayable,
   waitlistOfferEmailKey,
   waitlistOfferMovedOn,
+  type OfferEmailState,
 } from "@/lib/waitlist-offer-email-state";
 import { WAITLIST_NOTICE_SWEEP_AFTER_MS, waitlistOfferRestartCap } from "@/lib/waitlist-offer-window";
 import { restartWaitlistOfferWindow } from "@/lib/waitlist-offer-window-restart";
@@ -271,8 +274,8 @@ async function offerRateNotice(notice: WaitlistOfferNotice, mode: SubscriptionLo
   }
 }
 
-/** The marker's offer email state: its subject is the booking and its event the offer. */
-const offerEmailStateOf = (marker: OwedNoticeMarker) => readOfferEmailState(marker.subjectId, marker.eventAt);
+/** The marker's offer email: its subject is the booking and its event the offer. */
+const offerEmailOf = (marker: OwedNoticeMarker) => readOfferEmail(marker.subjectId, marker.eventAt);
 
 /**
  * The member's offer email, stating `expiresAt`, with the offer's event key;
@@ -281,7 +284,8 @@ const offerEmailStateOf = (marker: OwedNoticeMarker) => readOfferEmailState(mark
  * a suppressed address (`BOUNCED`), for a fail-closed "No emails" read or an
  * environment fault (`FAILED`, keeping its body, so the retry cron's), and for
  * an empty or placeholder address (no row at all). So the row decides: told, settled; the
- * retry cron's, kept for it; undeliverable, or nothing recorded, the officers
+ * retry cron's, or never handed over (a failed hand-over claim: ALP-1141),
+ * kept for that cron; undeliverable, or nothing recorded, the officers
  * are alerted once through the shared claim. Never throws.
  */
 async function sendOfferEmail(
@@ -316,10 +320,10 @@ async function sendOfferEmail(
     return "threw";
   }
   try {
-    const state = await offerEmailStateOf(marker);
+    const { state } = await offerEmailOf(marker);
     if (isToldOfferEmailState(state)) return "settled";
-    if (state === "retrying") {
-      logger.info({ bookingId: notice.bookingId, job }, "The email retry cron holds this waitlist offer email; the owed notice waits for it");
+    if (isOfferEmailWithRetryJob(state)) {
+      logger.info({ bookingId: notice.bookingId, job, state }, "The email retry cron holds this waitlist offer email; the owed notice waits for it");
       return "threw";
     }
     logger.warn(
@@ -370,7 +374,9 @@ function auditWindowRestart(notice: WaitlistOfferNotice, previousExpiresAt: Date
 
 /**
  * The sweep's send (D2), by the offer email's state: told, nothing to do; the
- * retry cron's, wait for it; undeliverable, or the address cannot be emailed,
+ * retry cron's, or never handed over (the app stopped before the hand-over;
+ * that cron's own sweep settles the row, and this one runs first: ALP-1141),
+ * wait for it, with no restart and no second send; undeliverable, or the address cannot be emailed,
  * tell the officers; never sent, restart the window (once per offer) and send
  * with the deadline in force, or tell the officers when too little window is
  * left. Never throws.
@@ -382,13 +388,13 @@ async function sendOfferEmailFromSweep(
 ): Promise<OwedNoticeOutcome> {
   const log = { bookingId: notice.bookingId, key: marker.id, job: context.job };
   try {
-    const state = await offerEmailStateOf(marker);
+    const { state } = await offerEmailOf(marker);
     if (isToldOfferEmailState(state)) {
       logger.info(log, "The waitlist offer email was already recorded; clearing its owed notice without restarting the window");
       return "settled";
     }
-    if (state === "retrying") {
-      logger.info(log, "The email retry cron holds this waitlist offer email; the owed notice waits for it");
+    if (isOfferEmailWithRetryJob(state)) {
+      logger.info({ ...log, state }, "The email retry cron holds this waitlist offer email; the owed notice waits for it");
       return "threw";
     }
     const reach = state === "undeliverable" ? "unreachable" : await memberReachability(notice);
@@ -439,9 +445,11 @@ async function offerEmailStillOwed(marker: OwedNoticeMarker): Promise<boolean> {
 
 /**
  * The officers' routine offer alert, which states what became of the offer
- * email (sent, withheld, or not delivered) and the deadline in force (round 2,
+ * email (sent, unconfirmed, withheld, or not delivered) and the deadline in force (round 2,
  * item 7). It waits only while that is not yet known: the email is the retry
- * cron's, or never sent and still owed (review L). Then it always goes, as it
+ * cron's, recorded but not yet handed to the mail server (that cron's sweep
+ * settles it: ALP-1141), or never sent and still owed (review L). The offer
+ * ending or the alert's own cut-off ends the wait. Then it always goes, as it
  * did before #5433, including when the email cannot reach the member or its
  * notice ended with no row (an owner with no address, say): the officers then
  * also get the "not sent" alert, which says what to do. Settled once an
@@ -455,10 +463,10 @@ async function alertOfficersOfOffer(notice: WaitlistOfferNotice, marker: OwedNot
     return "settled";
   }
   const log = { bookingId: notice.bookingId, job };
-  let state: Awaited<ReturnType<typeof offerEmailStateOf>>;
+  let state: OfferEmailState;
   try {
-    state = await offerEmailStateOf(marker);
-    if (state === "retrying") return "threw";
+    ({ state } = await offerEmailOf(marker));
+    if (isOfferEmailWithRetryJob(state)) return "threw";
     if (state === "not-sent" && (await offerEmailStillOwed(marker))) return "threw";
   } catch (err) {
     logger.error({ err, ...log }, "Failed to send admin waitlist offer alert");
@@ -506,11 +514,16 @@ export function alertOfficersWaitlistNoticeUnsent(
 
 /**
  * Past the offer email's cut-off: alert the officers once, unless the email
- * did reach the member after all (review G).
+ * did reach the member after all (review G), or may have: one an officer's Try
+ * again requeued is told here though the retry cron still holds it (ALP-1141).
+ * One never handed over is neither yet: the notice stays owed until the retry
+ * job settles the row, so that this alert still goes if every try is refused.
  */
 async function offerEmailPastCutoff(notice: WaitlistOfferNotice, marker: OwedNoticeMarker, run: OwedNoticeRun): Promise<OwedNoticeOutcome> {
   try {
-    if (isToldOfferEmailState(await offerEmailStateOf(marker))) return "settled";
+    const { state, told } = await offerEmailOf(marker);
+    if (state === "not-handed-over") return "threw";
+    if (told) return "settled";
   } catch (err) {
     logger.error({ err, key: marker.id, job: run.job }, "Failed to read the waitlist offer email's state past its cut-off");
     return "threw";
@@ -582,7 +595,8 @@ export async function deliverWaitlistOfferNotices(notice: WaitlistOfferNotice, o
  *   whatever else remains. The keyed row exists only for an offer this
  *   release made, so this needs no further evidence; a bounce that arrived
  *   after `SENT` counts here too, and one whose email may already have arrived
- *   (`UNCONFIRMED`) does not (ALP-1124);
+ *   (`UNCONFIRMED`) does not (ALP-1124). A row never handed over counts here
+ *   too: the offer is over, so the retry job retires it (ALP-1141);
  * - no row: never told when its owed notice still stands or passed its
  *   cut-off unsent (the once-ever alert's claim records that). An offer made
  *   before #5433, which wrote neither, counts as told, as every offer did.

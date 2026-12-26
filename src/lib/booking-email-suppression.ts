@@ -1,4 +1,5 @@
 import { EmailLogStatus } from "@prisma/client";
+import { firstCopyMayHaveArrived } from "@/lib/email/retry-selection";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
@@ -429,6 +430,11 @@ export interface WithheldBookingEmailGroup {
   latestAt: Date;
   /** What the officer actually has to do about it (see the map above). */
   remedy: WithheldEmailRemedy;
+  /**
+   * ALP-1141: for at least one of them only a SECOND copy was withheld, and the
+   * first may already have arrived (`INV-INT-043`): the member may have it.
+   */
+  earlierCopyMayHaveArrived: boolean;
 }
 
 export interface WithheldBookingEmailSummary {
@@ -466,9 +472,10 @@ const WITHHELD_SUBJECT_READ_LIMIT = 256;
  * withheld row for the booking and deduping client-side, exactly the unbounded
  * read the removed `take: 100` had been hiding. The groups now come from a
  * database-side `groupBy`, which returns one row per distinct template and
- * nothing else; subjects are then fetched by matching those maxima under an
- * explicit cap. A group is never dropped for want of a subject, because the
- * aggregate — not the row read — is what produces the list.
+ * hand-over state (at most four each), folded back to one group per template;
+ * subjects are then fetched by matching those maxima under an explicit cap. A
+ * group is never dropped for want of a subject, because the aggregate — not the
+ * row read — is what produces the list.
  */
 export async function getWithheldBookingEmailSummary(
   bookingId: string,
@@ -478,18 +485,30 @@ export async function getWithheldBookingEmailSummary(
     status: EmailLogStatus.SKIPPED_NO_EMAILS,
   } as const;
 
-  const [total, grouped] = await Promise.all([
+  const [total, aggregates] = await Promise.all([
     prisma.emailLog.count({ where }),
     prisma.emailLog.groupBy({
-      by: ["templateName"],
+      by: ["templateName", "handoverState"],
       where,
       _count: { _all: true },
       _max: { createdAt: true },
     }),
   ]);
 
-  const latestAts = grouped
-    .map((row) => row._max.createdAt)
+  // One entry per template again.
+  const byTemplate = new Map<string, { count: number; latestAt: Date | null; earlierCopyMayHaveArrived: boolean }>();
+  for (const { templateName, handoverState, _count, _max } of aggregates) {
+    const group = byTemplate.get(templateName) ?? { count: 0, latestAt: null, earlierCopyMayHaveArrived: false };
+    byTemplate.set(templateName, {
+      // Fall back to 1 rather than 0: the aggregate row proves at least one
+      // exists, so a count that came back empty must not render "×0".
+      count: group.count + (_count._all || 1),
+      latestAt: !group.latestAt || (_max.createdAt && _max.createdAt > group.latestAt) ? _max.createdAt : group.latestAt,
+      earlierCopyMayHaveArrived: group.earlierCopyMayHaveArrived || firstCopyMayHaveArrived({ handoverState }),
+    });
+  }
+  const latestAts = [...byTemplate.values()]
+    .map((group) => group.latestAt)
     .filter((value): value is Date => value != null);
 
   // Representative subjects: only rows sitting on a per-template maximum.
@@ -509,16 +528,15 @@ export async function getWithheldBookingEmailSummary(
 
   return {
     total,
-    groups: grouped
-      .map((row) => ({
-        templateName: row.templateName,
-        label: withheldEmailDisplayName(row.templateName),
-        // Fall back to 1 rather than 0: the aggregate row proves at least one
-        // exists, so a count that came back empty must not render "×0".
-        count: row._count._all || 1,
-        subject: subjectByTemplate.get(row.templateName) ?? "",
-        latestAt: row._max.createdAt ?? new Date(0),
-        remedy: WITHHELD_EMAIL_REMEDIES.get(row.templateName) ?? "relay",
+    groups: [...byTemplate]
+      .map(([templateName, { count, latestAt, earlierCopyMayHaveArrived }]) => ({
+        templateName,
+        label: withheldEmailDisplayName(templateName),
+        count,
+        subject: subjectByTemplate.get(templateName) ?? "",
+        latestAt: latestAt ?? new Date(0),
+        remedy: WITHHELD_EMAIL_REMEDIES.get(templateName) ?? "relay",
+        earlierCopyMayHaveArrived,
       }))
       // groupBy makes no ordering promise; the banner reads newest-first.
       .sort((a, b) => b.latestAt.getTime() - a.latestAt.getTime()),

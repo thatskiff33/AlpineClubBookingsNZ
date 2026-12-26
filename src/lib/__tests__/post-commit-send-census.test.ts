@@ -90,6 +90,8 @@ const SAVED_CARD_RETRY =
   "Not a notice a committed change owes: a refused or failed saved-card charge leaves the booking PENDING (or its claim handed back), so a later run reaches it again and alerts on the refusal cadence (`shouldAlertOnSavedCardChargeRefusal`). #5433's plan traced this as not this shape.";
 const MARK_PAID_ALERTS =
   "to trace under #5433: the card settle's officer alerts after it commits (payment failure, a capture kept with no recorded settler, a capacity-race refund shortfall, a refund failure; payment-reconciliation.ts). Its duplicate-capture alert is already recovered: an owed marker in the settle transaction, drained by the payments job (duplicate-capture-guard.ts, #5433 plan).";
+const GROUP_KEPT =
+  "Not a notice a committed change owes (ALP-1126): the transaction kept the group and wrote nothing; the once-ever claim (#3663) keeps, holds or gives back by the send's result, and a later run finds the group again while its joiners are still unpaid.";
 const HOSTING_COVER =
   "to trace under #5433: the hosting-coverage drain's loss-of-cover email to an owner after a re-evaluation commits (adult-member-hosting-coverage-drain.ts). Its docblock says a failure leaves the queue row unprocessed for the general cron; whether a stop after the commit and before the email is covered is what to trace.";
 const LATE_CAPTURE_HOLD =
@@ -151,12 +153,30 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
       "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): refunding a superseded group settlement intent after the settlement applied, whose alert is listed under its own unit.",
   },
   "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent#alertSupersededGroupSettlementIntent": {
+    calls: 2,
+    after: ["applyGroupSettlementSucceeded", "markGroupSettlementIntentRefunded"],
+    reason:
+      "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): the officers' alert after a superseded group settlement intent is marked refunded. The first call, that the refund failed, follows an apply that settled nothing and committed nothing (ALP-1126), and rethrows so Stripe redelivers.",
+  },
+  "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent#alertGroupSettlementFoundRefunded": {
+    calls: 1,
+    after: ["applyGroupSettlementSucceeded"],
+    reason:
+      "ALP-1126, to be traced with #5433 PR 7 (group settlement): the same alert as handlePaymentIntentSucceeded's below, for a refund found when the apply is asked again just before the refund.",
+  },
+  "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent#alertPaidGroupSettlementRefundedOnce": {
     calls: 1,
     after: ["markGroupSettlementIntentRefunded"],
     reason:
-      "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): the officers' alert after a superseded group settlement intent is marked refunded.",
+      "ALP-1126, to be traced with #5433 PR 7 (group settlement): the officers' alert that a group was marked paid with a payment as it was refunded. Stored for the sweep before it is sent, and a stop before that store is recovered by the redelivery (alertPaidGroupIfAlreadyRefunded, below).",
   },
-  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#alertGroupSettlementRefundFoundInStripe": {
+  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#alertPaidGroupIfAlreadyRefunded": {
+    calls: 1,
+    after: ["applyGroupSettlementSucceeded"],
+    reason:
+      "Not a notice a committed change owes (ALP-1126): the apply found the group already paid and committed nothing. This is the recovery itself, for a delivery that stopped between its refund and its alert; a failure rethrows, so Stripe redelivers.",
+  },
+  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#alertGroupSettlementFoundRefunded": {
     calls: 1,
     after: ["applyGroupSettlementSucceeded"],
     reason:
@@ -280,23 +300,37 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
       "Not a notice a committed change owes: the release skipped a started stay and committed nothing; the once-ever claim keeps, holds or gives back by the send's result (#3663), and the hold is selected again on a later run.",
   },
 
-  // cron-group-settlement-reaper.ts, group-settlement.ts, group-late-joiner.ts
+  // cron-group-settlement-reaper.ts, group-settlement-release.ts, group-settlement.ts, group-late-joiner.ts
   "src/lib/cron-group-settlement-reaper.ts#reapAndResume#finishReap": {
     calls: 1,
     after: ["releaseSettlementChildren"],
     reason: "#5433 PR 7 (RP-1): the organiser's and joiners' emails after a stale settlement is reaped.",
   },
+  "src/lib/cron-group-settlement-reaper.ts#releaseClaimsWithNoSettlement#finishReap": {
+    calls: 1,
+    after: ["releaseClaimWithNoSettlement"],
+    reason: "#5433 PR 7 (RP-1), ALP-1126: the same emails after beds claimed with no settlement recorded are released.",
+  },
+  "src/lib/cron-group-settlement-reaper.ts#reapAndResume#releaseClaimsWithNoSettlement": {
+    calls: 1,
+    after: ["releaseSettlementChildren"],
+    reason:
+      "Wrapper: the sends are releaseClaimsWithNoSettlement's own (listed under it, ALP-1126); the commit before it is the settlement phase's, whose emails are listed under finishReap.",
+  },
+  "src/lib/cron-group-settlement-reaper.ts#reapAndResume#keepAfterCheckIn": { calls: 1, after: ["releaseSettlementChildren"], reason: GROUP_KEPT },
+  "src/lib/cron-group-settlement-reaper.ts#releaseClaimsWithNoSettlement#keepAfterCheckIn": { calls: 1, after: ["releaseClaimWithNoSettlement"], reason: GROUP_KEPT },
+  "src/lib/cron-group-settlement-reaper.ts#expireReapedChildren#keepAfterCheckIn": { calls: 1, after: ["cancelReapedChildren"], reason: GROUP_KEPT },
   "src/lib/cron-group-settlement-reaper.ts#finishReap#sendGroupSettlementExpiredEmail": {
     calls: 1,
-    after: ["processWaitlistForDates"],
+    after: ["settleHostingCoverageAfterCommit"],
     reason:
-      "#5433 PR 7 (RP-1): the organiser's email. Its real commit is the release in reapAndResume (listed); inside finishReap the census sees the waitlist pass before it.",
+      "#5433 PR 7 (RP-1): the organiser's email. Its real commit is the release in the caller (listed); inside finishReap the census sees the hosting pass before it.",
   },
   "src/lib/cron-group-settlement-reaper.ts#finishReap#sendGroupJoinReleasedEmail": {
     calls: 1,
-    after: ["processWaitlistForDates"],
+    after: ["settleHostingCoverageAfterCommit"],
     reason:
-      "#5433 PR 7 (RP-1): the joiners' emails. Their real commit is the release in reapAndResume (listed); inside finishReap the census sees the waitlist pass before them.",
+      "#5433 PR 7 (RP-1): the joiners' emails. Their real commit is the release in the caller (listed); inside finishReap the census sees the hosting pass before them.",
   },
   "src/lib/cron-group-settlement-reaper.ts#reapAndResume#expireReapedChildren": {
     calls: 1,
@@ -397,7 +431,8 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason: MARK_PAID_ALERTS,
   },
   "src/lib/cron-confirm-pending.ts#confirmPendingBookings#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
-  "src/lib/cron-group-settlement-reaper.ts#reapAndResume#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
+  "src/lib/cron-group-settlement-reaper.ts#finishReap#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
+  "src/lib/group-settlement-release.ts#releaseFailedSettleClaim#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#createGroupSettlementIntent#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#createGroupSettlementInvoice#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#settleConfirmedChildrenAndNotify#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },

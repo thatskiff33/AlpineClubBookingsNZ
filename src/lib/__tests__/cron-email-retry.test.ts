@@ -596,6 +596,23 @@ describe("retryFailedEmails (issue #820)", () => {
     expect(alert.html).not.toMatch(/failed after \d+ attempts/);
   });
 
+  it.each([
+    ["\"No emails\" withholds", "SKIPPED_NO_EMAILS"],
+    ["a blocked address stops", "BOUNCED"],
+  ])("MUTATION: keeps the mark that the first copy may have arrived when %s the second (ALP-1141)", async (_case, status) => {
+    mocks.findMany.mockResolvedValue([failedEmail({ ...REQUEUED_UNCONFIRMED, bookingId: "bk_1" })]);
+    if (status === "BOUNCED") mocks.getActiveEmailSuppression.mockResolvedValue({ id: "sup-1", reason: "BOUNCE" });
+    else mocks.bookingFindUnique.mockResolvedValue({ noEmails: true });
+
+    await retryFailedEmails();
+
+    expect(mocks.sendMail).not.toHaveBeenCalled();
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    const { data } = mocks.updateMany.mock.calls[0]![0];
+    expect(data.status).toBe(status);
+    expect(data).not.toHaveProperty("handoverState");
+  });
+
   it("still tells officers when the database refuses the failed Try again's write (ALP-1121)", async () => {
     mocks.findMany.mockResolvedValue([failedEmail(REQUEUED_UNCONFIRMED)]);
     mocks.sendMail.mockRejectedValue(new Error("smtp 550"));
