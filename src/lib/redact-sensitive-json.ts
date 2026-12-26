@@ -319,11 +319,11 @@ const WRITTEN_BREAK_AT_END = new RegExp(`\\\\${BREAK_LETTER}$`);
  * joined on is left to the rules for those. `,`, `;`, `&` and a space end an unquoted
  * value, because they are what separates it from the next pair: a password that
  * holds one keeps what follows it. Text joined on to a quoted value goes with it, but
- * for what `VALUE_CLOSED` takes for the end of one, and is judged as a word of its own,
- * because the quoted part may hold a space. A value that is itself an `Authorization` header is left to the scheme rules too.
+ * for what `VALUE_CLOSED` takes for the end of one, and is judged with it to the
+ * end of the word, because the quoted part may hold a space. A value that is itself an `Authorization` header is left to the scheme rules too.
  */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
-  `${NAME_START}(${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE})\\s*(${SEPARATOR})\\s*(?:(?!["'\\\\]+${NAME_IN_QUOTES})((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED})|((?:[^,\\s;&]*?${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*)*)(?!["'\\\\]*${NEXT_AUTHORIZATION})(?=(${WHOLE_WORD}))((?:(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})(?=(${WHOLE_WORD}))|[^,\\s;&])(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])*))`,
+  `${NAME_START}(${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE})\\s*(${SEPARATOR})\\s*(?:(?!["'\\\\]+${NAME_IN_QUOTES})((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED})|((?:[^,\\s;&]*?${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*)*)(?!["'\\\\]*${NEXT_AUTHORIZATION})(?=(${WHOLE_WORD}))((?:(${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})(?=(${WHOLE_WORD}))|[^,\\s;&])(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])*))`,
   "gi"
 );
 /**
@@ -346,7 +346,7 @@ const HIDDEN_ADDRESS = "<hidden@address.invalid>";
 /** A character of an unquoted value. */
 const VALUE_CHAR = `[^\\s,;&"'\\\\]`;
 /** Where another credential starts, which a rule of its own reads. */
-const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES})\\s*${SEPARATOR}|${AUTHORIZATION}|(?:Basic|Bearer)\\s)`;
+const NEXT_CREDENTIAL = `${NAME_START}(?:(?:${WHOLE_CREDENTIAL_NAMES})\\s*${SEPARATOR}|${AUTHORIZATION}|(?:Basic|Bearer)\\s)`;
 /**
  * Quotes and backslashes inside a value, with a letter or digit after them. Before
  * another `Authorization` and its scheme, or in a written `\n`, they end it instead.
@@ -850,11 +850,11 @@ function redactSecretsInText(value: string, hideJson = true): string {
     )
     .replace(
       TOKEN_KEY_VALUE_PATTERN,
-      (_match, name: string, separator: string, quoted = "", next = "", word = "", rest = "", tail = "", at = 0, text = "") => {
+      (_match, name: string, separator: string, quoted = "", next = "", word = "", rest = "", start = "", tail = "", at = 0, text = "") => {
         const afterWrittenBreak = WRITTEN_BREAK_AT_END.test(text.slice(Math.max(at - 2, 0), at));
         const inSentence =
-          !next && !tail && !afterWrittenBreak && separator !== ARROW && !/\\["']/.test(quoted || rest) && SENTENCE_NAME_PATTERN.test(name);
-        if (isSensitiveStringValue(tail)) return `${name}${separator}${HIDDEN_ADDRESS}`;
+          !next && !afterWrittenBreak && separator !== ARROW && !/\\["']/.test(quoted || rest) && SENTENCE_NAME_PATTERN.test(name);
+        if (tail && isSensitiveStringValue(start + tail)) return `${name}${separator}${HIDDEN_ADDRESS}`;
         return `${name}${separator}${inSentence ? REDACTED_SECRET : markFor(quoted || next + rest, quoted ? "" : next + word)}`;
       }
     )
