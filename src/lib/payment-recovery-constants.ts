@@ -41,6 +41,11 @@ export function isUntouchedPrePersistedRow(row: { status: PaymentRecoveryOperati
   return row.status === UNTOUCHED_PRE_PERSISTED_ROW.status && row.attempts === UNTOUCHED_PRE_PERSISTED_ROW.attempts;
 }
 
+/** #4104: a row someone may be writing: a worker's attempt, or one no worker has claimed yet, whose door may still be closing or re-planning it. */
+export function isRowBeingWorked(row: { status: PaymentRecoveryOperationStatus; attempts: number }): boolean {
+  return row.status === "PROCESSING" || isUntouchedPrePersistedRow(row);
+}
+
 /**
  * #4675 (`INV-PAY-120`, `INV-SSOT`): THE CLAIM ONE RECOVERY ATTEMPT HOLDS - the
  * `attempts` and `processingStartedAt` its claim wrote

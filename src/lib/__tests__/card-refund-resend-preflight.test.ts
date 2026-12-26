@@ -359,6 +359,8 @@ describe("card refund preflight", () => {
       // Stripe refunds alone would hide a bank transfer made for another row, and pay the member twice.
       expect(message).toContain("Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States");
       expect(message).toContain("write what you paid in Comments on the member's record");
+      // A transfer already made and recorded nowhere is recorded, or the next officer pays it again.
+      expect(message).toMatch(/no card refund records that money yet, do not pay it again: record it with Paid another way\. .* Otherwise, if they have already had it all, .* never use Paid another way: /);
       expect(heldOnAppRefund(message)).toBe(true);
       expect(updateMany).not.toHaveBeenCalled();
       expect(list).toHaveBeenCalledTimes(1);

@@ -28,6 +28,7 @@ import {
   isOpenCardRefundOperationStatus,
   isOwnUnstampedCardRefund,
   parseRefundAllocationPlan,
+  recordedAfterClose,
   type CardRefundAttributionRow,
 } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
@@ -222,7 +223,7 @@ export function refundSpentOnAnotherRow({
   const countedAtClose = new Map<string, number>();
   attributeRecordedRefunds(withPlan(plan), (refund, row, _sliceIndex, cents) => {
     if (row.id === operationId || isOpenCardRefundOperationStatus(row.status)) return;
-    if (row.succeededAt !== null && refund.createdAt.getTime() > row.succeededAt.getTime()) return;
+    if (recordedAfterClose(row, refund.createdAt)) return;
     countedAtClose.set(row.id, (countedAtClose.get(row.id) ?? 0) + cents);
   });
   const filledAfter = new Map<string, number>();

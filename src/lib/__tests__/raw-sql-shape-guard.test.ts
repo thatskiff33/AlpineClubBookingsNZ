@@ -91,6 +91,10 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // (#4876). The row is schema-decoded before the merge decides to refuse.
   // Its held check (#4929) asks through `advisory-key-held.ts` below.
   "src/lib/lodge-capacity-lock.ts": 1,
+  // The global try-lock (#5535) reads the one boolean `pg_try_advisory_xact_lock`
+  // returns, schema-decoded before the failed-later card refund writer decides.
+  // The held check beside it asks through `advisory-key-held.ts` below.
+  "src/lib/global-lock-held.ts": 1,
   // #5265: the owner-run audit expiry backfill's refusal to apply on a
   // connection that may not change an expiry: one `has_column_privilege` call,
   // a catalog function no Prisma model exposes. Its one boolean is
