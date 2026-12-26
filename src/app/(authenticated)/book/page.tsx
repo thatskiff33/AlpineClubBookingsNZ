@@ -549,7 +549,7 @@ export default function BookPage() {
           setGroupPaymentMode={setGroupPaymentMode}
           setStep={setStep}
           handleGuestsDone={handleGuestsDone}
-          pending={{ price: priceLoading, removal: removingConflictGuestId !== null }}
+          pending={priceLoading ? "Calculating price..." : removingConflictGuestId && "Leaving the other booking..."}
           memberGuestEnabled={memberGuestConfig.enabled}
           memberGuestOpenSearchEnabled={memberGuestConfig.openSearchEnabled}
           addMemberGuest={addMemberGuest}

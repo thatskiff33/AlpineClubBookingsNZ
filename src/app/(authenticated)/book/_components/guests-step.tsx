@@ -61,8 +61,8 @@ interface GuestsStepProps {
   setGroupPaymentMode: (mode: GroupPaymentMode) => void;
   setStep: (step: "dates" | "guests" | "review" | "pay") => void;
   handleGuestsDone: () => void | Promise<void>;
-  /** What Continue waits for: a price, or the member being taken out of another booking (ALP-1132). */
-  pending: { price: boolean; removal: boolean };
+  /** What Continue says while it waits for a price or a removal from another booking (ALP-1132). */
+  pending: string | null;
   // "+ Add Member Guest" (MG3 #2308). `memberGuestEnabled` is the server's
   // answer, not the browser's guess — see `MemberGuestConfig` in the wizard hook.
   memberGuestEnabled: boolean;
@@ -590,12 +590,8 @@ export function GuestsStep({
             full range is NOT a reason to disable it — that block is what made
             the waitlist unreachable.
           */}
-          <Button onClick={handleGuestsDone} disabled={pending.price || pending.removal || guests.length === 0}>
-            {pending.price
-              ? "Calculating price..."
-              : capacityShortMessage
-                ? "Continue to waitlist"
-                : "Continue"}
+          <Button onClick={handleGuestsDone} disabled={pending !== null || guests.length === 0}>
+            {pending ?? (capacityShortMessage ? "Continue to waitlist" : "Continue")}
           </Button>
         </div>
       </CardContent>

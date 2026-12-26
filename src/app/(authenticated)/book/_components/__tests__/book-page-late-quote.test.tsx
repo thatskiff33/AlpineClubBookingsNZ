@@ -270,7 +270,7 @@ describe("a price that arrives after the booking has changed (ALP-1132)", () => 
 
     // The first removal has the page: neither Continue nor the other one can run beside it.
     fireEvent.click(removals()[0]!)
-    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Leaving the other booking..." })).toBeDisabled()
     expect(removals()).toHaveLength(1)
     expect(removals()[0]).toBeDisabled()
 
