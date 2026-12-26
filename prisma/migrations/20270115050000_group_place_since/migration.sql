@@ -1,11 +1,13 @@
 BEGIN;
 
 -- ALP-1164 (INV-PAY-032, INV-PAY-033): when a joiner the organiser pays for came
--- to stand where they do in the group: joined, booking approved by an officer, bed
--- claimed, or bed given back; or, for one confirmed free of charge, when an edit
--- first gave them something to pay. The group settlement clean-up times a bed's claim
--- and a joiner's own window from it. It read "updatedAt" before, which any save
--- moves, so one joiner's new arrival time made the whole group's wait start again.
+-- to stand where they do in the group: joined, bed claimed, or bed given back;
+-- approved by an officer while waiting for payment, or released from review by the
+-- approval; given an officer's capacity hold while waiting for payment; or, holding or
+-- waiting for a free place, first given something to pay by an edit. The group
+-- settlement clean-up times a bed's claim and a joiner's own window from it. It read
+-- "updatedAt" before, which any save moves, so one joiner's new arrival time made the
+-- whole group's wait start again.
 --
 -- THREE STATEMENTS, one transaction: the column, its trigger function, and the
 -- trigger. No DML and no backfill.
@@ -14,8 +16,8 @@ BEGIN;
 --    is "not known yet", and the clean-up then reads "updatedAt", as before.
 --
 -- 2. The trigger is the column's ONE writer. It covers every path that moves a
---    joiner on (the join, the claim, the release, the approval, an edit, a
---    waitlist offer), the draining release during the deploy, and the old release
+--    joiner on (the join, the claim, the release, the approval, the hold, an edit,
+--    a waitlist offer), the draining release during the deploy, and the old release
 --    after a rollback. An application stamp would go stale under either of those:
 --    the old code would claim a bed and leave the column on an earlier claim.
 --
@@ -44,18 +46,24 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     NEW."groupPlaceSince" := NEW."updatedAt";
   ELSIF NEW."status" IS DISTINCT FROM OLD."status"
-    -- An edit can flag a confirmed joiner for an officer and leave them confirmed.
-    -- Given back before the officer answers, they are already waiting for payment,
-    -- so the approval does not move their status.
+    -- What an officer does for a joiner who is waiting for payment, without moving
+    -- their status. The approval: an edit can flag a confirmed joiner for an officer,
+    -- and their bed can be given back before the answer. The capacity hold: it keeps
+    -- beds for them, and the clean-up that cancels them would clear it. A hold buys
+    -- one new wait; releasing it buys none.
     OR (
       NEW."status" = 'PAYMENT_PENDING'
-      AND OLD."adminReviewStatus" = 'PENDING'
-      AND NEW."adminReviewStatus" = 'APPROVED'
+      AND (
+        (OLD."adminReviewStatus" = 'PENDING' AND NEW."adminReviewStatus" = 'APPROVED')
+        OR (OLD."adminCapacityHoldAt" IS NULL AND NEW."adminCapacityHoldAt" IS NOT NULL)
+      )
     )
-    -- The clean-up leaves a free joiner's bed alone however old its claim, so an
-    -- edit that adds a charge would otherwise lose them the bed at its next run.
+    -- The first charge on a free place, held or waiting. The clean-up leaves a free
+    -- joiner's bed alone however old its claim, so without this the charge would lose
+    -- them the bed at its next run. A dearer edit by a joiner who already owes is not
+    -- timed: the organiser pays, and an edit must not hold the beds for longer.
     OR (
-      NEW."status" = 'CONFIRMED'
+      NEW."status" IN ('CONFIRMED', 'PAYMENT_PENDING')
       AND OLD."finalPriceCents" <= 0
       AND NEW."finalPriceCents" > 0
     )

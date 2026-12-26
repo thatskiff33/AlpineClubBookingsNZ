@@ -2142,15 +2142,14 @@ and **`INV-PAY-147`** (slice evidence).
 - **Unpaid covers every way beds are held for no money** (ALP-1126): a PENDING or
   FAILED settlement; a REFUNDED one on a live group, which stays REFUNDED so the
   refunded payment can never settle it; and beds claimed with no settlement,
-  timed from the latest claim, never a later save (ALP-1164). $0.00 joiners
-  stay; one an edit first charges is timed from then. The last two are kept once
-  check-in day has passed ([INV-PAY-016]).
-- **A settle that starts no payment gives back the joiners it claimed**, in its
-  own `lock(1)` step, unless the group is cancelled, paid, on a payment the claim
-  did not see, on an outstanding payment, or an invoice nobody has started on, for
-  this total. An invoice started or raised
-  since the claim that names joiners keeps them; the rest go back. Its worker
-  names them first, and bills nobody else (ALP-1144).
+  timed from the latest claim ([INV-PAY-033] says when that moves). $0.00 joiners
+  stay. The last two are kept once check-in day has passed ([INV-PAY-016]).
+- **A settle that starts no payment, card or bank transfer, gives back the joiners
+  it claimed**, in its own `lock(1)` step, unless the group is cancelled, paid, on
+  a payment the claim did not see, or, for this total, on an outstanding payment or
+  an invoice nobody has started on. An invoice started or raised since the claim
+  that names joiners keeps them; the rest go back. Its worker names them first, and
+  bills nobody else (ALP-1144).
 - Stuck States counts the groups this clean-up still has work for.
 - The organiser's email gives the released places' total and never says no
   money was taken: a payment can be taken and not yet recorded.
@@ -2168,11 +2167,14 @@ and **`INV-PAY-147`** (slice evidence).
   settlement retry (which flips the row back to PENDING and resets its clock)
   always keeps the children alive — both are re-checked on the fresh row
   under the shared lock.
-- **Each joiner has a full window of their own first** (ALP-1144), from when they
-  joined, were last given back, or had their booking approved by an officer, not
-  from any other save of it (ALP-1164): the row keeps its old clock while people go on joining, so a
-  new joiner, or one an officer has just approved, would otherwise be cancelled at
-  the next run.
+- **Each joiner has a full window of their own first** (ALP-1144): the row keeps its
+  old clock while people go on joining, so a new joiner would otherwise be cancelled
+  at the next run. It runs from when they joined or were last given back, or, while
+  they wait for payment, from an officer's approval or capacity hold; the clean-up
+  clears a hold with the place it cancels. Releasing a hold starts no window.
+- **A save that does not move them on restarts no wait** (ALP-1164), a dearer edit
+  included: the organiser pays. The exception is an edit that first charges for a
+  free place, held or waited for.
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
   who joined before its clock last started: the row stays REFUNDED for good. Not
   once check-in day has passed ([INV-PAY-016]).
