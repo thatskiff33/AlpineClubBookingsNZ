@@ -49,6 +49,7 @@ import {
 import { readPlanlessRowCardPlanHeldBack } from "@/lib/card-plan-held-back";
 // #3372: the one plan parser, shared with the "Refunds owed" net-out.
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
@@ -1744,9 +1745,7 @@ async function claimPaymentRecoveryOperation(operationId: string) {
  * and a terminal failure raises it to the ceiling as it sets FAILED and clears it.
  */
 async function resetStaleProcessingOperations(format: ClubFormat) {
-  const staleBefore = new Date(
-    Date.now() - PAYMENT_RECOVERY_STALE_PROCESSING_MS
-  );
+  const staleBefore = new Date(Date.now() - PAYMENT_RECOVERY_STALE_PROCESSING_MS);
 
   const stale = await prisma.paymentRecoveryOperation.findMany({
     where: {
@@ -1767,14 +1766,14 @@ async function resetStaleProcessingOperations(format: ClubFormat) {
   });
 
   for (const operation of stale) {
-    const terminal = operation.attempts >= MAX_PAYMENT_RECOVERY_ATTEMPTS;
+    // `INV-PAY-186`: the worker had already decided to hold it, and said why. Finish that hold: its refunds are not another row's now.
+    const held = refundsToCheckIn(operation.lastError).length > 0 ? operation.lastError : null;
+    const terminal = held !== null || operation.attempts >= MAX_PAYMENT_RECOVERY_ATTEMPTS;
 
     await markPaymentRecoveryOperationFailed({
       operation,
       format,
-      message: terminal
-        ? "Payment recovery worker timed out on the final attempt before completion."
-        : "Payment recovery worker timed out before completion.",
+      message: held ?? (terminal ? "Payment recovery worker timed out on the final attempt before completion." : "Payment recovery worker timed out before completion."),
       terminal,
       nextRetryAt: new Date(),
       fromStatuses: STALE_PROCESSING_RECOVERY_STATUSES,

@@ -148,6 +148,8 @@ async function run(debt: { id: string }) {
 }
 /** It failed once and waits for its retry, which takes the reading: nobody is sending it now. A row as raised may be its door's. */
 const waits = (debt: { id: string }) => db.paymentRecoveryOperation.update({ where: { id: debt.id }, data: { status: "FAILED", attempts: 1, nextRetryAt: new Date(seconds(600) * 1000) } });
+/** The stale sweep, by the cron's own door. */
+const sweepStale = () => recovery.processPaymentRecoveryOperations({ limit: 1 });
 const rowOf = (id: string) => db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id }, select: { status: true, allocationPlan: true, lastError: true } });
 const stillOwed = async (paid: Paid, id: string) =>
   deadRow.deadCardRefundStillOwed(await db.payment.findUniqueOrThrow({ where: { id: paid.paymentId }, select: deadRow.DEAD_CARD_REFUND_PAYMENT_SELECT }), id).owedCents;
@@ -513,26 +515,42 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       const { paid, provider } = await paidTwice();
       const b = await owes(paid, "B", 8);
       const c = await owes(paid, "C", 9);
-      if (order !== "both") await Promise.all([waits(b), waits(c)]);
       const outcomes = order === "both" ? await Promise.all([run(b), run(c)]) : order === "BC" ? [await run(b), await run(c)] : [await run(c), await run(b)];
       expect([...outcomes].sort()).toEqual(["failed", "succeeded"]);
       expect(provider.out()).toBe(3 * OWED);
-      // The newest raised is the one held, where each is sure to ask. At once, it is the first to ask.
-      if (order !== "both") expect([(await rowOf(b.id)).status, (await rowOf(c.id)).status]).toEqual(["SUCCEEDED", "FAILED"]);
+      // The first to ask is the one held.
+      if (order !== "both") expect((await rowOf((order === "BC" ? b : c).id)).status).toBe("FAILED");
     });
 
-    it("both at once, each past its claim before either has asked: the second finds the first's hold", async () => {
-      const { paid, provider } = await paidTwice();
-      const debts = [await owes(paid, "B", 8), await owes(paid, "C", 9)];
-      await Promise.all(debts.map(waits));
+    /** Runs the first, and starts the second once the first is reading: it queues behind that reading, and reads before the first's own failure is written. */
+    async function readInTurn(first: Owed, second: Owed) {
       const real = origin.cardRefundCarriedTo;
-      // The first reading waits until the other worker is queued behind it for the payment row.
+      let other: ReturnType<typeof run> | undefined;
+      let done = () => {};
+      const asked = new Promise<void>((resolve) => { done = resolve; });
       vi.spyOn(origin, "cardRefundCarriedTo").mockImplementationOnce(async (tx, rows) => {
+        other = run(second);
         await untilBlockedBy(db, [await backendPid(tx as never)]);
         return real(tx, rows);
+      }).mockImplementationOnce(async (tx, rows) => {
+        expect(await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: first.id }, select: { status: true } })).toEqual({ status: "PROCESSING" });
+        done();
+        return real(tx, rows);
       });
-      expect((await Promise.all(debts.map(run))).sort()).toEqual(["failed", "succeeded"]);
-      expect(provider.out()).toBe(3 * OWED);
+      const { updateMany } = db.paymentRecoveryOperation;
+      vi.spyOn(db.paymentRecoveryOperation, "updateMany").mockImplementation((async (query: Parameters<typeof updateMany>[0]) => {
+        if (query.where?.id === first.id && query.data.status === "FAILED") await asked;
+        return updateMany(query);
+      }) as never);
+      const outcomes = [await run(first), await other!];
+      vi.mocked(db.paymentRecoveryOperation.updateMany).mockRestore();
+      return outcomes;
+    }
+
+    it("both at once, the second reading before the first has written that it failed: it finds the first's hold", async () => {
+      const { paid, provider } = await paidTwice();
+      const [b, c] = [await owes(paid, "B", 8), await owes(paid, "C", 9)];
+      expect([await readInTurn(b, c), provider.out()]).toEqual([["failed", "succeeded"], 3 * OWED]);
     });
 
     it.each([["equal", OWED], ["covered only in part", 13_000]] as const)("a debt already held on it (%s) keeps it, and one raised since is sent", async (_what, cents) => {
@@ -567,15 +585,7 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       await expectHeld(provider, c, [own]);
     });
 
-    it("a newer debt its door may be sending now is not left to take it, and once held it frees that one", async () => {
-      const { paid, provider, own } = await paidTwice();
-      const b = await owes(paid, "B", 8);
-      const c = await owes(paid, "C", 9);
-      await expectHeld(provider, b, [own]);
-      expect([await run(c), provider.out()]).toEqual(["succeeded", 3 * OWED]);
-    });
-
-    it("a newer debt the app gave up on is not left to take it: an officer would pay that one by bank", async () => {
+    it("another debt the app gave up on is not left to take it: an officer would pay that one by bank", async () => {
       const { paid, provider, own } = await paidTwice();
       const b = await owes(paid, "B", 8);
       const c = await owes(paid, "C", 9);
@@ -583,6 +593,21 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       await expectHeld(provider, b, [own]);
       await paidByBank(paid, c);
       expect(provider.out()).toBe(2 * OWED);
+    });
+
+    it("a worker that stopped after writing why it holds a debt, and before holding it: the stale sweep finishes that hold", async () => {
+      const { paid, provider, own } = await paidTwice();
+      const b = await owes(paid, "B", 8);
+      await expectHeld(provider, b, [own]);
+      const { lastError } = await rowOf(b.id);
+      await db.paymentRecoveryOperation.update({ where: { id: b.id }, data: { status: "PROCESSING", attempts: 1, processingStartedAt: new Date(seconds(-600) * 1000) } });
+      const c = await owes(paid, "C", 11);
+      clock(12);
+      expect([await run(c), provider.out()]).toEqual(["succeeded", 3 * OWED]);
+      await sweepStale();
+      expect(await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: b.id }, select: { status: true, nextRetryAt: true, lastError: true } })).toEqual({ status: "FAILED", nextRetryAt: null, lastError });
+      // The sweep's door also runs the oldest row waiting, which can be another booking's.
+      expect(provider.kept.filter((each) => each.payment_intent === paid.charge.intentId)).toHaveLength(3);
     });
 
     it("a card payment an edit replaced has nothing left to refund, so it takes none of it and is not held", async () => {
@@ -602,7 +627,7 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       expect(provider.out()).toBe(2 * OWED);
     });
 
-    it.each(orders)("the refund was made between them, so the owed figure puts it on the older: %s", async (_what, order) => {
+    it.each([...orders, ["B then C, C reading before B's failure is written", "BC, forced"]] as const)("the refund was made between them, so the owed figure puts it on the older: %s", async (_what, order) => {
       const paid = await paidByCard();
       const provider = stripe(paid);
       const a = await owes(paid, "A", 0);
@@ -619,22 +644,21 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       clock(4);
       await webhook(paid, [own, x]);
       const c = await owes(paid, "C", 9);
-      if (order !== "both") await Promise.all([waits(b), waits(c)]);
       clock(10);
-      const outcomes = order === "both" ? await Promise.all([run(b), run(c)]) : order === "BC" ? [await run(b), await run(c)] : [await run(c), await run(b)];
+      const outcomes = order === "BC, forced" ? await readInTurn(b, c) : order === "both" ? await Promise.all([run(b), run(c)]) : order === "BC" ? [await run(b), await run(c)] : [await run(c), await run(b)];
       expect([...outcomes].sort()).toEqual(["failed", "succeeded"]);
       expect(provider.out()).toBe(3 * OWED);
-      if (order !== "both") expect([(await rowOf(b.id)).status, (await rowOf(c.id)).status]).toEqual(["FAILED", "SUCCEEDED"]);
+      const settled = [(await rowOf(b.id)).status, (await rowOf(c.id)).status];
+      // A row nobody has started may be its door's, so C asked first is held; else the refund is B's.
+      if (order !== "both") expect(settled).toEqual(order === "CB" ? ["SUCCEEDED", "FAILED"] : ["FAILED", "SUCCEEDED"]);
     });
 
-    it("the debt of exactly its amount, not a newer and larger one", async () => {
+    it.each([["the $80.00 one first", 2 * OWED + 26_000], ["the $260.00 one first, held whole: an officer pays the $180.00 still owed", 3 * OWED]] as const)("debts of $80.00 and $260.00, %s", async (what, out) => {
       const { paid, provider, own } = await paidTwice();
-      const b = await owes(paid, "B", 8);
-      const c = await owes(paid, "C", 9, 26_000);
-      await Promise.all([waits(b), waits(c)]);
-      expect(await run(c)).toBe("succeeded");
-      await expectHeld(provider, b, [own]);
-      expect(provider.out()).toBe(2 * OWED + 26_000);
+      const debts = [await owes(paid, "B", 8), await owes(paid, "C", 9, 26_000)];
+      const [first, second] = what.startsWith("the $80.00") ? debts : [...debts].reverse();
+      await expectHeld(provider, first!, [own]);
+      expect([await run(second!), provider.out()]).toEqual(["succeeded", out]);
     });
 
     it("a $40.00 spare holds an $80.00 debt whole: an officer pays the $40.00 still owed", async () => {

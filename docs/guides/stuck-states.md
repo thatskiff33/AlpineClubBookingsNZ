@@ -648,7 +648,10 @@ and compare it with everything they were owed. Then:
   close it (ALP-1139).
 - **They have had part of it.** Pay the rest by bank transfer, record that amount
   with **Paid another way**, and choose **The club keeps the rest**. The member
-  already has the rest by card.
+  already has the rest by card. A refund that replaces a superseded card payment
+  closes only in full, so its part cannot be recorded: leave the row there, and
+  write what you paid in **Comments** on the member's page, as step 3 of "When
+  this row does not offer Paid another way" says.
 - **They have had none of it.** Pay them and close it with **Paid another way**.
 
 If Stripe later fails one of the refunds named, the debt it was for is owed again.

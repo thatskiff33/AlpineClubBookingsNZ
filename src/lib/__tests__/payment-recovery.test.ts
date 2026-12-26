@@ -550,6 +550,7 @@ import {
   runPaymentRecoveryOperationNow,
   queueSupersededPaymentIntentRefundRecovery,
 } from "@/lib/payment-recovery";
+import { REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import {
@@ -1088,6 +1089,31 @@ describe("payment recovery worker", () => {
       },
     });
     expect(mockSendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: finishes a hold a stale worker had written, in its own words, with attempts left (INV-PAY-186)", async () => {
+    // Re-armed, its next claim would clear the words, and with them which refund it was held on.
+    const lastError = `${refundsToCheckSentence(["re_app"])} ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}`;
+    const staleHeld = makeOperation({
+      id: "recovery-stale-held",
+      attempts: 1,
+      lastError,
+      status: PaymentRecoveryOperationStatus.PROCESSING,
+      processingStartedAt: new Date("2026-05-01T00:00:00.000Z"),
+    });
+
+    mockPaymentRecoveryFindMany.mockResolvedValueOnce([staleHeld]).mockResolvedValueOnce([]);
+
+    await processPaymentRecoveryOperations({ limit: 1 });
+
+    expect(mockPaymentRecoveryUpdateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "recovery-stale-held" }),
+      data: expect.objectContaining({ status: PaymentRecoveryOperationStatus.FAILED, nextRetryAt: null, lastError }),
+    });
+    expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ errorMessage: expect.stringContaining(REFUNDS_BEYOND_DEBTS_HOLD_REASON) }),
+      CLUB_FORMAT_TEST,
+    );
   });
 
   it("marks stale PROCESSING rows at max attempts terminally failed and alerts admins", async () => {

@@ -5512,8 +5512,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   (`debtEnds`). One fitting no debt, or already counted by a cancellation that
   kept nothing, covers none.
 - **One refund never holds two rows.** A row held on it keeps it, once closed too
-  for what the club kept. The rest falls on this row or on others waiting to
-  retry, never on one being sent now or given up on.
+  for what the club kept. The rest holds the first row to ask since, whole: one
+  left to another could go unasked.
 - The preflight first lists and records the payment's other captured charges.
 - The reading takes the Payment row alone, and writes the hold's reason on this
   run's claim before letting go (`INV-LOCK-001` to `INV-LOCK-003`). The hold is

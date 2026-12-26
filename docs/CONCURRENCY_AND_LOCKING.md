@@ -9698,24 +9698,31 @@ lists no refund that counts, it takes no reading either.
 These writers hold the Payment row: the refund recorder and the failed-later
 writer inside it, an automatic or an officer's dashboard answer and its Undo,
 "Paid another way", "Nothing left owed" and a cancellation. Each has committed
-and is read, or waits. Two do not take it. The runner's own claims, closes and
-failure writes change a row's status only, on a status-guarded claim. The hand-off
-of a superseded payment that was taken after all
-(`handoffSucceededSupersededIntentToRefund`) raises its refund row after its own
-transaction: a debt raised just after the reading takes nothing from the answer
-already given, and asks for itself when it runs.
+and is read, or waits. Two kinds do not take it. The first writes only the row it
+has claimed or raised, on a status guard, and raises no debt: the runner's claim
+(which clears `lastError`), its close, its failure write, the stale sweep, the
+plan writers that move a refused slice to a fresh key or record a re-send, and a
+door closing, re-planning or noting an error on the row it raised itself. The
+second is the hand-off of a superseded payment that was taken after all
+(`handoffSucceededSupersededIntentToRefund`), which raises its refund row after
+its own transaction: a debt raised just after the reading takes nothing from the
+answer already given, and asks for itself when it runs.
 
-Two rows of one payment read in turn. A row already held on a refund keeps it.
-What is left over is shared, in one fixed order, over this row and the rows that
-have failed once and wait for their retry, because those are certain to ask
-before they send. A row its door may be sending now (`PENDING`, no attempt), one
-another worker has claimed, and one the app has given up on are not certain to be
-held, so they take none. One spare refund therefore holds one row, whichever runs
-first or if both run at once.
+Two rows of one payment read in turn. A row already held on a refund keeps it,
+from the moment its reason is written. Otherwise the first row to ask is held,
+whole. The refund is never left for another waiting row: a door may send that row,
+or the app may give up on it, without this reading. The one exception is a refund
+the owed figure already places on another open row that nobody can be sending: it
+is that row's. One spare refund therefore holds one row, whichever runs first or
+if both run at once. A worker that stops after writing the reason and before the
+failure leaves a `PROCESSING` row that names its refunds: the stale sweep finishes
+that hold with its own words, and does not queue it again, because the next claim
+would clear the names.
 
 Forced on real PostgreSQL in `card-refund-debts-covered.realdb.test.ts`: each
-writer waiting for the reading, both row orders, two workers past their claims
-before either has asked, and the gap below, where the recorder, a later failure,
+writer waiting for the reading, both row orders, a second worker reading after the
+first has written its reason and before it has failed, the stale sweep finishing
+that hold, and the gap below, where the recorder, a later failure,
 an Undo of another debt's match, another debt's "Paid another way" and a
 cancellation each commit, and "Paid another way" of the row being sent is refused.
 

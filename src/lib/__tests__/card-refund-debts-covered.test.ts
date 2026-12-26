@@ -221,56 +221,22 @@ describe("whose debt what is left over falls on", () => {
   const C = row("C", 12);
   const sizes = (amountCents: number) => ({ amountCents, allocationPlan: [slice(undefined, { amountCents })] as unknown as Prisma.JsonArray });
 
-  it("MUTATION: the newest raised of equal debts, whichever is sent, and never both", () => {
-    expect(holding([A, B, C], [X, Y], { sending: "C" })).toEqual(["re_y"]);
-    expect(holding([A, B, C], [X, Y], { sending: "B" })).toEqual([]);
-  });
-
-  it("MUTATION: a debt of exactly its cents before a newer one of another amount", () => {
-    const larger = row("C", 12, sizes(13_000));
-    expect(holding([A, B, larger], [X, Y], { sending: "B" })).toEqual(["re_y"]);
-    expect(holding([A, B, larger], [X, Y], { sending: "C" })).toEqual([]);
+  it("MUTATION: the one being sent, whichever it is: another may be sent, or given up on, without asking", () => {
+    for (const over of [{}, { status: "PENDING", attempts: 0 }, { status: "PROCESSING", attempts: 1 }, { attempts: 5, nextRetryAt: null }, sizes(13_000)] as const) {
+      expect(holding([A, B, row("C", 12, over)], [X, Y], { sending: "B" })).toEqual(["re_y"]);
+      expect(holding([A, row("B", 9, over), C], [X, Y])).toEqual(["re_y"]);
+    }
   });
 
   it("MUTATION: a debt it covers only in part is held whole", () => {
     expect(holding([A, row("B", 9, sizes(13_000))], [X, Y])).toEqual(["re_y"]);
   });
 
-  it("MUTATION: what one debt does not use goes on to the next", () => {
-    const small = row("C", 12, sizes(1_000));
-    const large = row("B", 9, sizes(13_000));
-    expect(holding([A, large, small], [X, Y], { sending: "C" })).toEqual(["re_y"]);
-    expect(holding([A, large, small], [X, Y], { sending: "B" })).toEqual(["re_y"]);
-    expect(holding([A, large, row("C", 12, sizes(5_000))], [X, Y], { sending: "B" })).toEqual([]);
-  });
-
-  it("MUTATION: a closed debt, and one a refund already pays, take none of it", () => {
-    const done = closed("C", 12, 14);
-    expect(holding([A, B, done], [X, Y], { sending: "B" })).toEqual(["re_y"]);
-    // C's own refund was recorded and its reply lost: C is still listed, and nothing of it is unsent.
-    const filled = refund("re_c", 13);
-    expect(holding([A, B, C], [X, Y, filled], { sending: "B", made: { re_c: sentFor(C) } })).toEqual(["re_y"]);
-  });
-
-  it("MUTATION: an open row with no stored plan counts by its own amount; sent itself, it is held only for what is unsent", () => {
+  it("MUTATION: a superseded charge with nothing left to refund sends nothing, so it is not held", () => {
     const planless = row("C", 12, { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-2" });
-    expect(holding([A, B, planless], [X, Y], { sending: "B" })).toEqual([]);
-    expect(holding([A, B, planless], [X, Y], { sending: "C", planless: true })).toEqual(["re_y"]);
-    expect(holding([A, B, planless], [X, Y, refund("re_c", 13, { paymentTransactionId: "txn-2" })], { sending: "C", planless: true })).toEqual([]);
-  });
-
-  it("MUTATION: where the owed figure places it on the debt being sent, that debt is held, newer ones or not", () => {
-    const older = row("B", 1);
-    expect(holding([A, older, C], [X, Y], { sending: "B", made: { re_y: sentFor(A) } })).toEqual(["re_y"]);
-  });
-
-  it("MUTATION: a superseded charge with nothing left to refund sends nothing, so it is not held and takes none of it", () => {
-    const planless = row("C", 12, { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-2" });
-    const spent = { unsentOnLedger: new Map([["C", 0]]) };
-    expect(holding([A, B, planless], [X, Y], { sending: "B", ...spent })).toEqual(["re_y"]);
-    expect(holding([A, B, planless], [X, Y], { sending: "C", planless: true, ...spent })).toEqual([]);
-    // 10.00 left on it takes 10.00, and 30.00 falls on B.
-    expect(holding([A, B, planless], [X, Y], { sending: "B", unsentOnLedger: new Map([["C", 1_000]]) })).toEqual(["re_y"]);
+    expect(holding([A, planless], [X, Y], { planless: true })).toEqual(["re_y"]);
+    expect(holding([A, planless], [X, Y], { planless: true, unsentOnLedger: new Map([["C", 1_000]]) })).toEqual(["re_y"]);
+    expect(holding([A, planless], [X, Y], { planless: true, unsentOnLedger: new Map([["C", 0]]) })).toEqual([]);
   });
 
   /** The words a held row stores, and its attempts spent. */
@@ -290,6 +256,16 @@ describe("whose debt what is left over falls on", () => {
     expect(holding([A, held("B", 9, ["re_y", "re_z"]), C], [X, Y, refund("re_z", 4)])).toEqual(["re_z"]);
   });
 
+  it("MUTATION: a held debt needs only what is still unsent of it, by its slices, its charge's ledger or a refund that pays it", () => {
+    const names = (over: Partial<PaymentRecoveryOperation>) => holding([A, held("B", 9, ["re_y"], over), C], [X, Y]);
+    expect(names({ ...sizes(5_000), allocationPlan: [slice(undefined, { amountCents: 1_000 }), slice("re_b"), slice(undefined, { owedAgain: true })] as unknown as Prisma.JsonArray })).toEqual(["re_y"]);
+    const planless = held("B", 9, ["re_y"], { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-2" });
+    expect(holding([A, planless, C], [X, Y])).toEqual([]);
+    expect(holding([A, planless, C], [X, Y], { unsentOnLedger: new Map([["B", 1_000]]) })).toEqual(["re_y"]);
+    // B's own refund was recorded and its reply lost: it is held still, and nothing of it is unsent.
+    expect(holding([A, held("B", 9, ["re_y"]), C], [X, Y, refund("re_b", 10)], { made: { re_b: sentFor(B) } })).toEqual(["re_y"]);
+  });
+
   it("MUTATION: a held debt keeps the refund the amounts place on the one being sent", () => {
     expect(holding([A, row("B", 1), held("D", 9, ["re_y"])], [X, Y], { sending: "B", made: { re_y: sentFor(A) } })).toEqual([]);
   });
@@ -305,18 +281,13 @@ describe("whose debt what is left over falls on", () => {
     expect(holding([A, { ...byBank, lastError: closedAfterHold("card_declined", "Closed.") }, C], [X, Y], { ...bank, keptAtClose: new Map([["B", OWED]]) })).toEqual(["re_y"]);
   });
 
-  it.each([
-    ["a door may be sending", { status: "PENDING", attempts: 0 }],
-    ["another worker holds", { status: "PROCESSING", attempts: 1 }],
-    ["the app has given up on", { attempts: 5, nextRetryAt: null }],
-  ] as const)("MUTATION: a debt %s takes none of it, as nothing makes sure that one is held", (_what, over) => {
-    expect(holding([A, B, row("C", 12, over)], [X, Y], { sending: "B" })).toEqual(["re_y"]);
-  });
-
-  it("MUTATION: nor does one a door may be sending keep a refund the amounts place on it", () => {
+  it("MUTATION: a debt a door may be sending does not keep a refund the amounts place on it, until it is held on it", () => {
     const made = { re_y: sentFor(A) };
     expect(holding([A, row("C", 1, { status: "PENDING", attempts: 0 }), B], [X, Y], { made })).toEqual(["re_y"]);
     expect(holding([A, row("C", 1, { attempts: 5, nextRetryAt: null }), B], [X, Y], { made })).toEqual([]);
+    // Its worker has written why it is held, and not yet that it is: it keeps the refund.
+    expect(holding([A, held("C", 1, ["re_y"], { status: "PROCESSING", attempts: 1 }), B], [X, Y], { made })).toEqual([]);
+    expect(holding([A, held("C", 1, ["re_other"], { status: "PROCESSING", attempts: 1 }), B], [X, Y], { made })).toEqual(["re_y"]);
   });
 
   it("MUTATION: slices of the plan being sent that are already made take none of it, and the plan is this run's, not the stored one", () => {
