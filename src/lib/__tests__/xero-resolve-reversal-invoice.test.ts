@@ -87,6 +87,8 @@ vi.mock("@/lib/xero-sync", () => ({ upsertXeroObjectLink: async (link: Link) => 
 
 import { namedReversalInvoiceId, responsePayloadStating, saysNoReversalInvoiceWasMade } from "@/lib/xero-card-refund-reversal-outbox";
 import {
+  NO_LIVE_REVERSAL_ADVICE,
+  REPLACE_REVERSAL_BEFORE_VOIDING_NOTES,
   REPLACE_REVERSAL_NONE_REFUSED_MESSAGE,
   REPLACE_REVERSAL_NOTICE,
   RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE,
@@ -97,6 +99,7 @@ import {
   RESOLVE_REVERSAL_NOT_ASKED_MESSAGE,
   RESOLVE_REVERSAL_NUMBER_EDGE_SPACE_MESSAGE,
   RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE,
+  RESOLVE_REVERSAL_SAID_NONE_MESSAGE,
   RESOLVE_REVERSAL_STALE_MESSAGE,
 } from "@/lib/xero-resolve-reversal-copy";
 import { answerReversalResolve, readResolveReversalPrompts, resolveReversalInvoice } from "@/lib/xero-resolve-reversal-invoice";
@@ -177,7 +180,7 @@ describe("which rows ask, and for what (ALP-1102)", () => {
     it("tells the officers of one voided in Xero, found by this read or before it", async () => {
       world.reconcile.mockImplementation(async () => void Object.assign(links()[0]!, { active: false, metadata: { closeTaskId: "close-1", status: "VOIDED" } }));
       expect(await give({})).toBeNull();
-      expect(report()).toMatch(/If you made another invoice in its place, open the operation under Xero operations and press.*If none is live there, Xero stays over-credited/);
+      expect(report()).toMatch(/counts again, unless it was voided too\. If you made another invoice in its place, open the operation under Xero operations and press.*If none is live there, .*Xero stays over-credited/);
       expect(report()).toContain("xero-success-after-resolution:op-1:voided-before-receipt:inv-1");
       world.reconcile.mockClear();
       world.alert.mockClear();
@@ -411,7 +414,21 @@ describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
   const FINISHED = { status: "SUCCEEDED", xeroObjectType: "INVOICE", xeroObjectId: "inv-app", xeroObjectNumber: "INV-1", manuallyResolvedAt: null, manuallyResolvedReason: null };
 
   it("MUTATION: says a reversal voided and not made again leaves Xero over-credited, wherever it is met", () => {
-    for (const said of [REPLACE_REVERSAL_NOTICE, REPLACE_REVERSAL_NONE_REFUSED_MESSAGE]) expect(said).toMatch(/Xero stays over-credited by that refund: make a new reversal invoice .* or ask the treasurer\.$/);
+    for (const said of [REPLACE_REVERSAL_NOTICE, REPLACE_REVERSAL_NONE_REFUSED_MESSAGE]) expect(said).toMatch(/If that note is still live, Xero stays over-credited by that refund: make a new reversal invoice .* or ask the treasurer\. /);
+  });
+
+  // The failed refund's own note voided too: Xero is right already, and a new invoice would leave it short.
+  it("MUTATION: says to make no reversal invoice where the failed refund's own credit note is gone too, wherever one is asked for", () => {
+    for (const said of [REPLACE_REVERSAL_NOTICE, REPLACE_REVERSAL_NONE_REFUSED_MESSAGE]) {
+      expect(said).toMatch(/credit note (already )?counts again, unless it was voided too\. /);
+      expect(said).toMatch(/If that note is no longer live either, make no invoice: there is nothing to put back\.$/);
+    }
+    expect(NO_LIVE_REVERSAL_ADVICE).not.toMatch(/void/i);
+    expect(REPLACE_REVERSAL_BEFORE_VOIDING_NOTES).toMatch(/and that refund's own credit note is still live in Xero, do that first/);
+  });
+
+  it("MUTATION: the answer that none was made says what to do if Xero then shows too much given back", () => {
+    expect(RESOLVE_REVERSAL_SAID_NONE_MESSAGE).toMatch(/If Xero then shows more given back on this payment than the member received, make the invoice there and record it here, or ask the treasurer\.$/);
   });
 
   it.each(["FAILED", "PARTIAL", "SUCCEEDED"])("asks a %s row for its replacement, resolved or not, and takes a number only", async (status) => {

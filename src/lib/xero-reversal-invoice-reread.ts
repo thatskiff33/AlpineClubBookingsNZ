@@ -71,7 +71,7 @@ interface RecordedReversalInvoice { operationId: string; invoiceId: string; book
 const reportVoided = (invoice: RecordedReversalInvoice) =>
   tellOfficersOnce(invoice, {
     later: "voided-before-receipt",
-    message: `The invoice the app made in Xero for a failed card refund, ${nameReversalInvoice(invoice.invoiceId)}, was voided or deleted there before its Stripe receipt was recorded. Open it in Xero: ${buildXeroInvoiceUrl(invoice.invoiceId)}. The app makes no other, and the refund's credit note counts again. If you made another invoice in its place, open the operation under Xero operations and press "${REPLACE_REVERSAL_LABEL}". ${NO_LIVE_REVERSAL_ADVICE}`,
+    message: `The invoice the app made in Xero for a failed card refund, ${nameReversalInvoice(invoice.invoiceId)}, was voided or deleted there before its Stripe receipt was recorded. Open it in Xero: ${buildXeroInvoiceUrl(invoice.invoiceId)}. The app makes no other, and the refund's credit note counts again, unless it was voided too. If you made another invoice in its place, open the operation under Xero operations and press "${REPLACE_REVERSAL_LABEL}". ${NO_LIVE_REVERSAL_ADVICE}`,
     warning: "Failed card refund's reversal invoice was voided in Xero before its receipt (ALP-1102)",
   });
 

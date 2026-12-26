@@ -3256,7 +3256,10 @@ on `manuallyResolvedAt`.
   short. The button's notice, the refusal of "none was made" and the alert all
   say to make a new one and record it, or to ask the treasurer
   (`NO_LIVE_REVERSAL_ADVICE`). Making one is right after such a refund too: it
-  uncovers that refund, whose own note is then raised.
+  uncovers that refund, whose own note is then raised. It is wrong where the
+  failed refund's own $30 note was voided too: Xero and the app then both read
+  $80, which is right, and a new $30 invoice would leave $50. So each of those
+  texts says to make none there.
 
   A finished or part-finished row keeps the voided invoice as its own, so the
   list names the live one beside it, "Replaced by INV-2"
@@ -3272,9 +3275,9 @@ on `manuallyResolvedAt`.
   "raised", the largest link for each close). No alert is sent for a voided
   reversal nobody replaces. While one made again is not recorded, the
   reconciliation report can list the payment under "Stripe refund coverage above
-  the refunded total". While the job offers "Record its replacement", that comes
-  first: voiding a note there would leave Xero short. Once no job offers it, a
-  note still listed is a duplicate to void.
+  the refunded total". While the job offers "Record its replacement" and the failed
+  refund's note is live, that comes first: voiding a note there would leave Xero
+  short. Once no job offers it, a note still listed is a duplicate to void.
 
   The app's own run can stall in Xero past the stale reset, or past "Mark
   failed", and come back with its invoice after the row was resolved.
@@ -3687,7 +3690,8 @@ document automatically** — that judgement stays with the operator.
    notes (and remove their refund payments) so exactly the notes matching the
    real refund deltas survive. **No code path ever does this for you.** Void
    none on a payment while a failed card refund's job there still offers **Record
-   its replacement** (ALP-1160): until that is done the coverage reads too high.
+   its replacement** and that refund's own note is live (ALP-1160): until that
+   is done the coverage reads too high.
 3. **Re-run `--record-statuses` and review again**: the voided notes are now
    recorded VOIDED (their still-active mirrors land inactive on recording,
    exactly as the inbound webhook would record them) and the previously

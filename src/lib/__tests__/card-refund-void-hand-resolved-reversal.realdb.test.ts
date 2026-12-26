@@ -967,7 +967,7 @@ let f: CardRefundVoidRaceFixture;
         for (let looks = 0; looks < 4; looks += 1) look.mockRejectedValueOnce(new Error("Can't reach database server"));
 
         expect((await run.comesBack()).error?.message).toContain(NAMED);
-        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/another that is live in Xero, void this one; if that one was voided, record this one's number with "Record its replacement"/)]);
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/another that is live in Xero, void this one; if that one was voided, press "Record its replacement" and give the number of the one you are keeping, .* then void any other that is still live/)]);
         expect(await linkedInvoices()).toEqual([]);
       });
 

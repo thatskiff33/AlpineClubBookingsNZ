@@ -1115,9 +1115,10 @@ cannot be changed.
 
 An invoice sometimes has to be voided in Xero and made again, for example to fix
 its coding. Ask the treasurer before you void one the app has on record. The
-failed refund's credit note then counts again, so tell the app about the new
-invoice, or a later refund on the payment can end up with too little credit in
-Xero. This works whether you made the first invoice or the app did.
+failed refund's credit note then counts again, unless it was voided too, so tell
+the app about the new invoice, or a later refund on the payment can end up with
+too little credit in Xero. This works whether you made the first invoice or the
+app did.
 
 1. In Xero, void the first invoice (remove any payment on it first) and make the
    new one. Record the new one as paid into the club's Stripe account yourself:
@@ -1133,19 +1134,24 @@ was voided. If it does not, open **Inbound Events** and replay the notice for th
 invoice. If no notice is listed, try **Sync from Xero now** on the member's page,
 which reads the member's invoices from Xero again.
 
-Voiding the invoice and stopping there is not finished, and you cannot answer
-here that none was made. If no live invoice takes its place, Xero stays
-over-credited by that refund, and the Stripe account in Xero stays short by the
-same amount. For example, with a $50 card refund and a failed $30 one that was
-paid by bank instead, the club has paid back $80 and Xero shows $110. Make a new
-reversal invoice and record it here, or ask the treasurer. The app sends no
-reminder.
+While the failed refund's own credit note is still live in Xero, voiding the
+invoice and stopping there is not finished, and you cannot answer here that none
+was made. If no live invoice takes its place, Xero stays over-credited by that
+refund, and the Stripe account in Xero stays short by the same amount. For
+example, with a $50 card refund and a failed $30 one that was paid by bank
+instead, the club has paid back $80 and Xero shows $110. Make a new reversal
+invoice and record it here, or ask the treasurer. The app sends no reminder.
+
+If that credit note was voided too, make no invoice: there is nothing to put
+back. In the example Xero then shows $80 and is right, and a new $30 invoice
+would leave it at $50. The job keeps the button; leave it.
 
 Until you record the new invoice, the Xero reconciliation report can list the
 payment under "Stripe refund coverage above the refunded total". While the job
-still offers **Record its replacement**, do that first and void no credit note:
-that would leave Xero short. If the payment is still listed once it is recorded,
-check for a duplicate credit note in Xero, as the report says.
+still offers **Record its replacement** and that credit note is still live, do
+that first and void no credit note: that would leave Xero short. If the payment
+is still listed once it is recorded, check for a duplicate credit note in Xero,
+as the report says.
 
 #### When Xero made the invoice and the app could not record it
 
@@ -1176,7 +1182,7 @@ refund. If the alert says the job already has another reversal invoice and the
 job shows as failed, press **Retry** to finish it: it makes no second invoice. If
 an alert says its invoice was voided before its Stripe receipt, press **Record
 its replacement** and give the number of the one made in its place, making one
-first if none is live.
+first if none is live and the failed refund's own credit note still is.
 
 If the app cannot read the job's refund amount, Resolve says so before you type
 anything, and Retry refuses it too. Use **Mark non-replayable** on it, which
