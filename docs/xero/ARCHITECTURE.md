@@ -1091,7 +1091,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-refund-note-status-recorder` | Read-only provider GETs that record each linked refund credit note's live Xero status onto ALL of its local links, active or not (`--record-statuses`; run automatically before `--apply`). Exists because inbound reconciliation structurally cannot stamp a status onto an inactive link, and the repair never reactivates an unknown-status note. |
 | `xero-refund-note-status` | The one home for "does this credit-note status still count as refund coverage?" (`VOIDED`/`DELETED` do not) and for reading a link's recorded status — shared by the inbound contribution math, `sumCoveredRefundCreditNoteCents`, cleanup, the drift report and the operator repair so no path can disagree (#2901). Also "does this create row count toward coverage?" (`countsTowardRefundNoteCoverage`, #4265): only its own note, never a refund request's. |
 | `xero-resolve-refund-note` | "Resolve by hand" on a FAILED payment refund-note create that names no note (#4421, `INV-INT-028`): which rows ask for the Xero note's number (`refundNoteResolveShape`, `resolveCreditNotePrompt`), the note's check (reusing `verifyHandMadeRefundNote`), the `lock(1)`-then-Payment-row claim that records it on the row and as the payment's link (`writeHandMadeRefundNoteLink`), refusing a retry that ran or a note any other create row or link records, and the withdrawal that retires both (alerting if it fails). It also carries the resolve route's refund-note half (`resolveRecordingRefundNote`, `withdrawRecordedNoteOrAlert`, `answerExistingResolveMark`), and `xero-operation-resolve-guards.ts` its other pre-mark checks and plain mark writes, so the route stays a thin handler. Its words live in `bank-refund-void-follow-up-copy.ts`; the operator reason bounds in `xero-operation-resolution.ts`. |
-| `xero-resolve-reversal-invoice` | "Resolve by hand" on a failed card refund's reversal invoice (ALP-1102, `INV-INT-054`): the operations list's question (`readResolveReversalPrompts`), the check of the invoice the officer made (`verifyHandMadeReversalInvoice`, sharing its reading rules with the refund note's in `xero-hand-made-document`), and the `lock(1)`-then-Payment-row claim that links it or records that none was made. Its words live in `xero-resolve-reversal-copy.ts`; which rows are still unsaid is `xero-card-refund-reversal-outbox.ts`'s. |
+| `xero-resolve-reversal-invoice` | "Resolve by hand" on a failed card refund's reversal invoice (ALP-1102, `INV-INT-054`): the operations list's question (`readResolveReversalPrompts`), the check of the invoice the officer made (`verifyHandMadeReversalInvoice`, sharing its reading rules with the refund note's in `xero-hand-made-document`), and the `lock(1)`-then-Payment-row claim that links it or records that none was made. The same claim records the invoice made in place of one voided in Xero, on a finished row too (ALP-1160). Its words live in `xero-resolve-reversal-copy.ts`; which rows are still unsaid is `xero-card-refund-reversal-outbox.ts`'s. |
 | `xero-credit-sync-checker` | #2501 detect-and-warn reconciliation of **applied account credit**: compares each booking's stamped `BOOKING_APPLIED` sum (BookingApp's known credit, the same figure the #2483 email nets from) against its live Xero invoice `amountCredited`, and warns admins on drift with the exact per-booking amount. Read-only, idempotent, fail-safe. See "Credit-sync drift checker" below. |
 | `xero-cash-credit-conversion`, `xero-cash-credit-backing`, `xero-cash-credit-mismatches`, `xero-cash-credit-deductions` | #5204: turning a document into credit (the cap, the fresh Xero read, the document key), what each document still backs, the queue's out-of-step flags, and an officer's deduction of backed credit. See "Turning a document into credit (#5204)" below. |
 | `own-money-receipt`, `own-money-overpayment-payload`, `xero-own-money-overpayment`, `own-money-receipt-findings` | #5527: a member's own money recorded as a Xero receive overpayment: the waiting-lot rule and the queueing, the outbox payload, the worker that creates or adopts the receipt and stamps the lot, and the unmatched and possible-duplicate checks. See "A member's own money recorded as a receipt (#5527)" below. |
@@ -3214,11 +3214,35 @@ on `manuallyResolvedAt`.
   nothing raises it by itself. The invoice is read once more after the commit, so
   a void that landed in between retires its link.
 
+  *A reversal voided in Xero and made again (ALP-1160).* The app never raises it
+  again. Once every reversal invoice on record for the close is voided or
+  deleted, by the status its link recorded (`readReversalStandingByClose`), the
+  operations list offers "Record its replacement"
+  (`replaceReversalInvoiceAmountCents`), on a FAILED, PARTIAL or SUCCEEDED row,
+  resolved or not: the app may have made the voided one itself. It takes a number
+  only, checked and linked as above. With $50 and $30 card refunds noted, the $30
+  failed and paid by bank, and its reversal voided:
+
+  | The voided $30 reversal | Xero | The app | The next $30 card refund |
+  | --- | --- | --- | --- |
+  | Made again and not recorded | $80 | $110 | gets no note, so Xero ends $30 short |
+  | Made again and recorded | $80 | $80 | gets its $30 note |
+
+  A FAILED or PARTIAL row is marked resolved, so no Retry puts a second Stripe
+  receipt on the officer's invoice; a SUCCEEDED one keeps its status, its own
+  invoice and no mark, as nothing can run it again. The officer records that
+  receipt in Xero. A void the app has not heard of leaves the button hidden and
+  another number refused: a missed notice is replayed under Inbound Events. The
+  inbound recount counts the failure once (`readCardRefundReversalCentsByPayment`,
+  "raised", the largest link for each close). No alert is sent for a voided
+  reversal nobody replaces.
+
   The app's own run can stall in Xero past the stale reset, or past "Mark
   failed", and come back with its invoice after the row was resolved.
   `recordCreatedReversalInvoice` (`xero-reversal-invoice-record.ts`) never links
   that invoice over an officer's answer: two would reverse one refund twice.
-  After a number, the officer's invoice stands. After "none was made", that
+  After a number, the officer's invoice stands; if every one on record was voided
+  since, the alert says how to record the run's as the replacement. After "none was made", that
   answer is taken back and the row asks again, naming the invoice. The officers
   are alerted and an audit row is written, as for a late credit note
   (`traceLateXeroObject`), and the queue counts the run as skipped. Neither is

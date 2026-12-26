@@ -5833,9 +5833,15 @@ FAILED/PARTIAL -> officer marks it resolved in Xero -> done: status unchanged,
   is running, or the invoice is recorded for something else. Resolved without
   either (an older release) -> still on the active failure list, still counted
   as on its way, until an officer says. None made -> a number, if the invoice
-  turns up; a number is final; the first mark and reason stay. None made ->
+  turns up; the first mark and reason stay. A number -> another number, once
+  every reversal invoice on record for the refund was voided or deleted in Xero
+  (ALP-1160), by its recorded status; never "none was made". None made ->
   neither, when the app's own stalled run comes back with an invoice: the row
   asks again, naming it (`recordCreatedReversalInvoice`)
+SUCCEEDED -> SUCCEEDED (ALP-1160): a failed card refund's reversal invoice whose
+  every invoice on record was voided or deleted takes the number of the one made
+  in its place. Only its link and an audit entry say so: the row keeps its
+  status, its own invoice and no resolved mark, and no Retry runs it
 RUNNING -> FAILED with REVERSAL_INVOICE_UNRECORDED (INV-INT-055), written by the
   run whose invoice Xero made and the app could not record, in the write that
   names it; another run's claim on the row ends there. No Retry, Requeue or Retry

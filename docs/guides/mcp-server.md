@@ -812,7 +812,7 @@ never to confirm on a preview it received only in part.
 | `retry_xero_operation`, `requeue_xero_operation` | Runs one operation again | destructive | `POST /api/admin/xero/operations/[id]/retry`, `…/requeue` |
 | `mark_xero_operation_failed` | Marks a stuck running operation failed | destructive | `POST /api/admin/xero/operations/[id]/mark-failed` |
 | `mark_xero_operation_non_replayable` | Marks an operation as never to be replayed | destructive | `POST /api/admin/xero/operations/[id]/mark-non-replayable` |
-| `resolve_xero_operation` | Records that an operation was put right in Xero by hand; a failed card refund's reversal invoice also needs its number, or that none was made | destructive | `POST /api/admin/xero/operations/[id]/resolve` |
+| `resolve_xero_operation` | Records that an operation was put right in Xero by hand; a failed card refund's reversal invoice also needs its number, or that none was made; and records the invoice made in place of one voided in Xero | destructive | `POST /api/admin/xero/operations/[id]/resolve` |
 | `reset_stale_running_xero_operations` | Resets every stuck running operation | destructive | `POST /api/admin/xero/operations/reset-stale-running` |
 | `retry_all_failed_xero_operations` | Queues every active failed operation again | destructive | `POST /api/admin/xero/operations/retry-all` |
 | `list_xero_inbound_events` | Events Xero sent the site | read | `GET /api/admin/xero/inbound-events` |

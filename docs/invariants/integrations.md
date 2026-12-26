@@ -1444,31 +1444,33 @@ Pinned by `stripe-xero-posting-plan.test.ts`,
 "Resolved by hand" does not say whether a failed card refund's reversal invoice
 was made in Xero, so an officer says so.
 
-- **One of two answers.** The invoice's number, or that none was made. A number
-  links the invoice as the worker does, so the failed refund's credit note stops
-  covering other refunds. None made: that note still stands, and goes on
-  covering.
-- **Unsaid is pending.** A row resolved without saying, as older releases did,
-  counts as a reversal still on its way. It stays on the active failure list and
-  in its counts, and no voided note on that payment is answered.
+- **One of two answers.** The invoice's number links it as the worker does, so
+  the failed refund's credit note stops covering other refunds. None made: it
+  goes on covering.
+- **Unsaid is pending.** A row resolved without saying (older releases) counts
+  as still on its way, stays on the active failure list and in its counts, and
+  blocks answers on that payment's voided notes.
 - **Checked first.** `verifyHandMadeReversalInvoice`, before any transaction:
-  approved or paid, a sales invoice, the booking's contact, exactly the reversed
-  cents in the refund's currency, not the booking's own, and recorded here for nothing else.
+  an approved or paid sales invoice, the booking's contact, exactly the reversed
+  cents and currency, not the booking's own, recorded here for nothing else.
 - **Uncovered money is asked about, not raised** (limits: `card-refund-void-settle.ts`). In the same transaction the
   payment's voided notes take it (`askAgainForReturnedMoney`), whatever was
-  answered, each up to its own amount less what earlier answers noted
+  answered, each up to its amount less what earlier answers noted
   (`cardRefundVoidSettledCents`, which never comes down). "None needed" is asked
   again whole; a new or recorded note, for the rest only. Other money is raised
   as any missing note.
 - **Once.** Under `lock(1)`, then the Payment row; any change to the row since
-  it was read refuses with a 409, and so does one since the officer opened it
-  (`operationUpdatedAt`). "None" may give way to a number; a number is
-  final, voided since or not. A resolved row keeps its first officer, time and
-  reason. Refusals are audited.
+  the officer opened it (`operationUpdatedAt`) refuses with a 409. "None" may
+  give way to a number. A resolved row keeps its first officer, time and reason.
+  Refusals are audited.
+- **Replaced only once voided** (ALP-1160). Once every invoice recorded for the
+  close has status voided or deleted (never by `active`), another number is
+  taken, not "none". A finished row keeps its status, invoice and mark.
 - **The app's own late invoice is never linked over an answer**:
   `INV-INT-055`.
 
 Pinned by `card-refund-void-hand-resolved-reversal.realdb.test.ts`,
+`card-refund-void-replaced-reversal.realdb.test.ts`,
 `xero-resolve-reversal-invoice.test.ts`, `card-refund-void-settle.test.ts` and
 `xero-operation-routes.test.ts`.
 
@@ -1493,16 +1495,15 @@ record is named on its row, and no run of the app makes another.
   `getXeroOperationRetryMeta` and in the write that queues the row. Mark failed
   and the stale reset keep the code.
 - **An officer ends it.** The named invoice's own number is accepted, unless it
-  is another refund's. "None was made", or another number, only once Xero shows
-  the named one voided or deleted, or it is another refund's.
-  Unread is refused.
-- **Cleared** by the officer's claim, or by a run that records its invoice, which
-  takes the FAILED row back. A run that replaces a different name reports it;
+  is another refund's. Any other answer, only once Xero shows
+  it voided or deleted, or it is another refund's. Unread is refused.
+- **Cleared** by the officer's claim, or a run that records its invoice, which
+  takes the FAILED row back. One that replaces a different name reports it;
   another refund's invoice never replaces one.
 - **Read in Xero before every receipt**, or a resolve without one: a voided one
-  takes none; officers are told.
+  takes none; officers are told. Nor does one an officer gave.
 - **A run whose close has another reversal on record** links nothing, reports
-  its invoice and fails its row; Retry then finishes the one on record.
+  its invoice and fails its row; Retry finishes the one on record, unless voided.
 
 Limits: `docs/CONCURRENCY_AND_LOCKING.md`.
 

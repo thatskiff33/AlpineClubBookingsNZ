@@ -247,13 +247,7 @@ export function OperationsPanel({
   }, [clearActionError, failAction, operationsQuery])
 
   const { resolveOperation, recordReplacement, resolveDialogs } = useResolveOperation({
-    prompt,
-    failAction,
-    clearActionError,
-    onMessage,
-    setResolvingOperationId,
-    fetchOperations,
-    onRefreshDiagnostics,
+    prompt, failAction, clearActionError, onMessage, setResolvingOperationId, fetchOperations, onRefreshDiagnostics,
   })
 
   // One automatic load per opening, and again when the page's refresh token
