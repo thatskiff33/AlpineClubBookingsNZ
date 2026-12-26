@@ -76,6 +76,7 @@ vi.mock("@/components/booking-calendar", () => ({
   BookingCalendar: ({ onDateSelect }: { onDateSelect: (checkIn: string, checkOut: string) => Promise<void> }) => (
     <>
       <button onClick={() => void onDateSelect("2026-08-10", "2026-08-12")}>Two nights</button>
+      <button onClick={() => void onDateSelect("2026-08-20", "2026-08-22")}>Two later nights</button>
       <button onClick={() => void onDateSelect("2026-06-10", "2026-06-12")}>Two past nights</button>
     </>
   ),
@@ -137,6 +138,8 @@ let presses: Press[]
 let familyReads: string[]
 let familyFails: boolean
 let datesFail: boolean
+/** While set, what the check for free beds answers instead of 20 free of 30. */
+let datesAnswer: (() => Response) | null
 /** While set, the next answer at that address waits for its release. */
 let held: { address: string; until: Promise<void> } | null
 
@@ -167,6 +170,7 @@ beforeEach(() => {
   familyReads = []
   familyFails = false
   datesFail = false
+  datesAnswer = null
   held = null
   vi.stubGlobal(
     "fetch",
@@ -196,6 +200,7 @@ beforeEach(() => {
       }
       if (url.includes("/api/availability/check")) {
         if (datesFail) return lost()
+        if (datesAnswer) return datesAnswer()
         return Response.json({ minAvailable: 20, lodgeCapacity: 30, nightDetails: [{ occupiedBeds: 10, availableBeds: 20 }] })
       }
       if (url.includes("/api/payments/options")) {
@@ -485,6 +490,113 @@ describe("a dropped connection while the dates are checked", () => {
     await click("Pick Bo")
     await release()
     expect(banner()).toBeEmptyDOMElement()
+  })
+})
+
+const FAULT = reply({ error: "Internal server error" }, 500)
+const expectStillOnDates = async () => {
+  await waitFor(() => expect(banner()?.textContent).toBe(DATES_NOT_CHECKED))
+  expect(await datesStep()).toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "One visitor" })).not.toBeInTheDocument()
+}
+
+describe("a refused check of the dates", () => {
+  it.each<[string, () => Response]>([
+    ["a server fault", FAULT],
+    ["too many requests", reply({ error: "Too many requests" }, 429)],
+    ["a refusal", reply({ error: "This member cannot book the selected lodge." }, 403)],
+    ["a proxy's error page", () => new Response("<html>Bad gateway</html>", { status: 502 })],
+  ])("%s says so, and the same dates can be chosen again", async (_name, answer) => {
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    datesAnswer = answer
+    await click("Two nights")
+    await expectStillOnDates()
+    datesAnswer = null
+    await click("Two nights")
+    expect(await guestsStep()).toBeInTheDocument()
+    expect(banner()).toBeEmptyDOMElement()
+  })
+
+  it("never leaves the last dates' free beds beside the new dates", async () => {
+    const short = /This booking exceeds the 0 beds available for these dates/
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    datesAnswer = reply({ minAvailable: 0, lodgeCapacity: 30, nightDetails: [] }, 200)
+    await click("Two nights")
+    await click("One visitor")
+    expect(await screen.findByText(short)).toBeInTheDocument()
+    await click("Back")
+    datesAnswer = FAULT
+    await click("Two later nights")
+    await expectStillOnDates()
+    expect(screen.queryByText(short)).not.toBeInTheDocument()
+
+    // Once those dates are checked, the party is measured against their beds.
+    datesAnswer = null
+    await click("Two later nights")
+    expect(await guestsStep()).toBeInTheDocument()
+    expect(screen.queryByText(short)).not.toBeInTheDocument()
+    await click("Continue")
+    await reviewStep()
+    expect(screen.getByRole("button", { name: "Save as Draft" })).toBeEnabled()
+  })
+
+  it("goes when unticking the past stay clears the dates it was about", async () => {
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    const past = await screen.findByRole("checkbox", { name: /Record a past stay/ })
+    fireEvent.click(past)
+    datesAnswer = FAULT
+    await click("Two past nights")
+    await expectStillOnDates()
+    fireEvent.click(past)
+    expect(banner()).toBeEmptyDOMElement()
+  })
+
+  it("unticking the past stay keeps the warning that a booking may have been made", async () => {
+    answers = [lost]
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Record a past stay/ }))
+    await click("Two past nights")
+    await click("One visitor")
+    await click("Continue")
+    await reviewStep()
+    await press()
+    await waitFor(() => expect(banner()).toHaveTextContent(CREATE_UNCONFIRMED))
+    await click("Back")
+    await click("Back")
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Record a past stay/ }))
+    expect(banner()).toHaveTextContent(CREATE_UNCONFIRMED)
+  })
+
+  it("says nothing about dates the officer has since left", async () => {
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    datesAnswer = FAULT
+    const release = holdNext("/api/availability/check")
+    await click("Two nights")
+    await click("Pick Bo")
+    await release()
+    expect(banner()).toBeEmptyDOMElement()
+  })
+
+  it("drops an answer whose body arrives after the officer has moved to another member", async () => {
+    let arrive: (body: unknown) => void = () => {}
+    const late = Response.json({})
+    const readBody = vi
+      .spyOn(late, "json")
+      .mockReturnValue(new Promise<unknown>((resolve) => (arrive = resolve)))
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    datesAnswer = () => late
+    await click("Two nights")
+    await waitFor(() => expect(readBody).toHaveBeenCalled())
+    await click("Pick Bo")
+    await act(async () => arrive({ minAvailable: 0, lodgeCapacity: 30, nightDetails: [] }))
+    expect(await datesStep()).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "One visitor" })).not.toBeInTheDocument()
   })
 })
 
