@@ -349,7 +349,7 @@ describe("the bank-transfer part", () => {
     expect(outcome).toMatchObject({ handBackOwedCents: 0, handBackDismissedCents: 8_700, handBackDeclinedCents: 8_000 });
     expect(approvedAppealRefundedCents(20_000, outcome ?? {})).toBe(11_300);
     expect(refundAppealOutstandingLines(outcome ?? {}, (cents) => `$${cents / 100}`)).toEqual([
-      "$80 was declined by the member, so its bank transfer was not sent.",
+      "$80 was declined by the person it was owed to, so its bank transfer was not sent.",
       "$7 was not refunded: its bank-transfer task was dismissed.",
     ]);
   });
