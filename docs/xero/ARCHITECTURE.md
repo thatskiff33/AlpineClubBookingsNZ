@@ -2478,7 +2478,9 @@ Two never-settled payments on one invoice each mint no more than the invoice's
 cash NOT already minted for the other (a defensive invariant — no app flow
 produces that shape: `Payment.xeroInvoiceId` is unique and the settle writes it,
 so the second payment's settle is refused, rolls back and fails the event for an
-operator; the remaining-cash read-back happens inside each payment's
+operator; the payment already holding the invoice settles first, then the rest by
+id, so a refused one never keeps the holder from settling (ALP-1153); the
+remaining-cash read-back happens inside each payment's
 reconcile transaction under the shared advisory lock, so it stays idempotent
 under retry, and a capped mint raises the same loud alert, never a silent
 overmint). An organisation's booking is credited by neither arm: both raise one
