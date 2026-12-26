@@ -3,6 +3,7 @@ import { sendToAdmins } from "./admin-alerts-shared";
 import type { AdminAlertRecipientsResult } from "./admin-alert-send-result";
 import { adminHref } from "@/lib/admin-hubs";
 import {
+  bookingMoneyCensusClassAction,
   bookingMoneyCensusClassFindings,
   bookingMoneyCensusClassLine,
   describeBookingMoneyCensusClass,
@@ -25,6 +26,8 @@ export async function sendAdminBookingMoneyCensusAlert(data: {
   classes: readonly BookingMoneyCensusClassSummary[];
 }): Promise<AdminAlertRecipientsResult> {
   const baseUrl = getAppBaseUrl();
+  // #5668: what to do about a class that says so itself, one paragraph each.
+  const actions = data.classes.flatMap((entry) => bookingMoneyCensusClassAction(entry) ?? []);
   const reviewUrl = `${baseUrl}${adminHref("stuck-states")}`;
   return sendToAdmins({
     subject: `Booking money check: ${data.newFindings} new`,
@@ -35,13 +38,14 @@ export async function sendAdminBookingMoneyCensusAlert(data: {
           label: describeBookingMoneyCensusClass(entry),
           findings: bookingMoneyCensusClassFindings(entry),
         })),
+        actions,
         reviewUrl,
       }),
     ),
     templateName: "admin-booking-money-census",
     templateData: {
       count: String(data.newFindings),
-      details: data.classes.map(bookingMoneyCensusClassLine).join("\n"),
+      details: [...data.classes.map(bookingMoneyCensusClassLine), ...actions].join("\n"),
       reviewUrl,
     },
     preferenceKey: "adminPaymentFailure",

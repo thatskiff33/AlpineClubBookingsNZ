@@ -565,6 +565,14 @@ async function resentTwice(debt: Debt) {
       // would reverse cash already posted, so the census names it for a person and nothing repairs it.
       expect(await owedInJournal(debt, [first.id, other.id])).toEqual([-OWED, OWED]);
       expect(await db.$transaction((tx) => readBookingRefundCensus(tx, debt.paymentId))).toMatchObject([{ kind: "REFUND_PAYABLE_UNBALANCED", cents: OWED, repairable: false }]);
+      // #5668: the nightly check raises the same finding, once, as one that needs a person.
+      const { censusBookingLedgerProjection } = await import("@/lib/booking-ledger-projection-census-store");
+      const { listBookingMoneyCensusFindings } = await import("@/lib/booking-money-census-summary");
+      const report = await censusBookingLedgerProjection(db);
+      expect(report.integrity.findings.filter((finding) => finding.bookingId === debt.id && finding.kind === "REFUND_PAYABLE_UNBALANCED"))
+        .toMatchObject([{ cents: OWED, repairable: false, detail: expect.stringContaining("needs a person") }]);
+      expect(listBookingMoneyCensusFindings(report).filter((finding) => finding.bookingId === debt.id && finding.refundDebt))
+        .toMatchObject([{ class: "integrity:REFUND_PAYABLE_UNBALANCED", refundDebt: { repairable: false } }]);
     });
 
     it("FORCED ORDER: an officer's close that commits first is read, and holds this row", async () => {
