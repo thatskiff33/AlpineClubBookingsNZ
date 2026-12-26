@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   claimedMomentsAgo,
+  groupPlaceUnchangedWhere,
   groupSettlementReapDeadline,
   groupSettlementReleaseDeadline,
   joinerHasHadTheirTime,
@@ -76,4 +77,19 @@ it("a claim is moments old for two hours", () => {
   expect(claimedMomentsAgo(null, START)).toBe(false);
   expect(claimedMomentsAgo(START, after(1.99))).toBe(true);
   expect(claimedMomentsAgo(START, after(2))).toBe(false);
+});
+
+/** ALP-1190: what the clean-up's cancel is written on. The trigger's part of it is proved on a real database. */
+describe("whether a joiner still stands where they did when they were judged", () => {
+  it("goes by the time they came to stand there, not by their last save", () => {
+    expect(groupPlaceUnchangedWhere({ groupPlaceSince: after(1), updatedAt: after(90) })).toEqual({
+      OR: [{ groupPlaceSince: after(1) }, { groupPlaceSince: null, updatedAt: after(1) }],
+    });
+  });
+
+  it("goes by the last save while nothing says when, whether or not a save has since stamped it", () => {
+    expect(groupPlaceUnchangedWhere({ groupPlaceSince: null, updatedAt: after(3) })).toEqual({
+      OR: [{ groupPlaceSince: after(3) }, { groupPlaceSince: null, updatedAt: after(3) }],
+    });
+  });
 });
