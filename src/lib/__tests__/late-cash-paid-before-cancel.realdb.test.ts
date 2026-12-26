@@ -455,6 +455,15 @@ const CASES = [
       expect(noticesSent()).toMatchObject([{ otherInvoice: true }]);
     });
 
+    it("MUTATION RESERVED ROW: a row the repair tool only reserved for another invoice moved no money, so the late 100 dollars is still owed", async () => {
+      await paidThenCancelled(50);
+      // As `xero-booking-repair-passes.ts` reserves it: an allocation's role, switched off.
+      await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "INVOICE", xeroObjectId: OLD_INVOICE_ID, role: "ALLOCATION", active: false } });
+      await deliverCash(40_000);
+      expect(await tasksNow()).toMatchObject([{ amountCents: 10_000 }]);
+      expect(await noticesNow()).toEqual([]);
+    });
+
     it("MUTATION OLD MONEY: a stored receipt says nothing while the cash is no more than it holds, its correction taken off", async () => {
       await fixture.keptWithCorrection(20_000);
       await cancelledAtPolicy(50);

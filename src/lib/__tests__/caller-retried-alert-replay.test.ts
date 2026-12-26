@@ -446,7 +446,9 @@ const settlementOwner: Owner = {
 
 /** ALP-1131: the marker's own sender, whose retry is a later delivery or the inbound cron. */
 const LATE_CASH_MARKER_ID = "marker_1131";
-const raiseLateCash = () => sendOwedLateCashNotices({ paymentId: "payment_4669" }, CLUB_FORMAT_TEST);
+const raiseLateCash = async () => {
+  await sendOwedLateCashNotices({ paymentId: "payment_4669" }, CLUB_FORMAT_TEST);
+};
 const lateCashOwner: Owner = {
   name: "the notice of late cash on a cancelled booking's invoice (ALP-1131)",
   template: "admin-late-cash-after-cancel",

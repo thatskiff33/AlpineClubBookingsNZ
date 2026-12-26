@@ -167,8 +167,9 @@ async function onAnotherInvoice(tx: Prisma.TransactionClient, input: { payment: 
 
 /**
  * Whether the payment's receipts can only hold THIS invoice's cash: it is on no
- * other invoice and never was, no other payment shares this one, and a part payment the cancel
- * recognised (one row for all the booking's invoices) had only this one to read.
+ * other invoice and never was, no other payment shares this one, and a part
+ * payment the cancel recognised (one row for all the booking's invoices) had only
+ * this one to read.
  * Nor may the settle itself have cancelled the booking for want of beds: its
  * credit or task would be on record, so an organisation's transfer that has
  * neither (v0.15.0 and older, ALP-1111) was received and never dealt with.
@@ -179,7 +180,7 @@ async function invoiceProvesReceipts(
   tx: Prisma.TransactionClient,
   input: { payment: { id: string; bookingId: string }; invoiceId: string; delivery: LateCashDelivery; receipts: readonly ReceiptRow[] },
 ): Promise<boolean> {
-  const { payment, invoiceId, delivery, receipts } = input;
+  const { payment, delivery, receipts } = input;
   if (delivery.invoicePaymentIds.some((id) => id !== payment.id) || delivery.newReceiptIds.length > 0) return false;
   if (await onAnotherInvoice(tx, input)) return false;
   const cancelsForBeds = await tx.bookingEvent.count({
