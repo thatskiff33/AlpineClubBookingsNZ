@@ -166,7 +166,7 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
     const recorded = { creditNoteId: "cn-hand", amountCents: 3_000 };
     const REFUSED = {
       status: 409,
-      message: "Credit note CN-0123 is in USD in Xero, not NZD, so it does not record this refund. Check the number. If it is the right one, void it in Xero and make one in NZD.",
+      message: "Credit note CN-0123 is in USD in Xero, not NZD, so it does not record this refund. Check the number. If it is the right one, void it in Xero (remove any payment on it first) and make one in NZD.",
     };
     beforeEach(() => organisationIn("USD"));
 

@@ -222,7 +222,7 @@ describe("the officer's invoice, read from Xero (ALP-1102)", () => {
     ["it is a bill", { type: "ACCPAY" }, /is not a sales invoice/],
     ["it is for another contact", { contact: { contactID: "someone-else" } }, /different contact/],
     ["it has no contact", { contact: undefined }, /different contact/],
-    ["it is for two refunds together", { total: 45 }, /is for \$45\.00 in Xero, not \$30\.00.*void it in Xero and make one for each/],
+    ["it is for two refunds together", { total: 45 }, /is for \$45\.00 in Xero, not \$30\.00.*void it in Xero \(remove any payment on it first\) and make one for each/],
     ["its amount cannot be read", { total: undefined }, /an amount the app cannot read/],
   ])("refuses it when %s", async (_why, over, message) => {
     world.invoices.mockResolvedValue({ body: { invoices: [{ ...MADE, ...over }] } });
@@ -258,7 +258,7 @@ describe("the currency of the officer's invoice (ALP-1123)", () => {
     world.invoice.mockResolvedValue({ body: { invoices: [{ contact: { contactID: "contact-owner" }, currencyCode }] } });
   };
   const organisationIn = (baseCurrency: string | null, readFailure: object | null = null) => world.organisation.mockResolvedValue({ baseCurrency, readFailure });
-  const REFUSED = refusal("Invoice INV-7 is in USD in Xero, not NZD, so it does not reverse this refund. Check the number. If it is the right one, void it in Xero and make one in NZD.");
+  const REFUSED = refusal("Invoice INV-7 is in USD in Xero, not NZD, so it does not reverse this refund. Check the number. If it is the right one, void it in Xero (remove any payment on it first) and make one in NZD.");
   const recorded = { metadata: { reversalInvoiceId: "inv-hand" } };
 
   it("MUTATION: refuses a US$30 invoice for an NZ$30 refund, naming both currencies, before its amount", async () => {

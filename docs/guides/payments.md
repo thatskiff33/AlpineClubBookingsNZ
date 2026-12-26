@@ -1070,8 +1070,8 @@ Operations**. Fix what the error names and retry it if you can. Otherwise choose
   of them, the app checks everything else and leaves the currency to you. Also
   record it as paid into the club's Stripe account in Xero; the app does not
   check that part. If you made one invoice for two failed
-  refunds, its amount matches neither job: void it in Xero and make one invoice
-  for each.
+  refunds, its amount matches neither job: void it in Xero (remove any payment
+  on it first) and make one invoice for each.
 - **No invoice was made.** Look in Xero first, on the member's contact: the app
   may have made it before the job failed. The failed refund's credit note then
   stays counted.

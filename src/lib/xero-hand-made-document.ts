@@ -85,6 +85,9 @@ export function theLiveHandMadeDocument<T>(
   return { document, status };
 }
 
+/** A hand-made document may be PAID, and Xero's help says to remove a payment before voiding one (help.xero.com/us/CreditNote-DeleteVoid). */
+const VOID_IT_IN_XERO = "void it in Xero (remove any payment on it first)";
+
 /**
  * ALP-1123: refuse a document in another currency than the refund, where US$30
  * would pass as NZ$30. `paymentInvoice` is the Xero invoice the check read, or
@@ -98,7 +101,7 @@ export async function refuseHandMadeDocumentInAnotherCurrency(asked: HandMadeDoc
   if (currency === null) return;
   const expected = paymentInvoice ? normaliseXeroCurrencyCode(paymentInvoice.currencyCode) : await organisationCurrency(asked);
   if (expected === null || currency === expected) return;
-  throw new ManualBookingPaymentError(`${named(asked)} is in ${currency} in Xero, not ${expected}, so it does not ${asked.purpose}. Check the number. If it is the right one, void it in Xero and make one in ${expected}.`, 409);
+  throw new ManualBookingPaymentError(`${named(asked)} is in ${currency} in Xero, not ${expected}, so it does not ${asked.purpose}. Check the number. If it is the right one, ${VOID_IT_IN_XERO} and make one in ${expected}.`, 409);
 }
 
 /**
@@ -121,5 +124,5 @@ async function organisationCurrency({ number, kind }: HandMadeDocumentAsked): Pr
  */
 export function wrongHandMadeAmountMessage(asked: HandMadeDocumentAsked, amountCents: number | null, expected: string, format: ClubFormat): string {
   const shown = amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, format);
-  return `${named(asked)} is for ${shown} in Xero, not ${expected}, so it does not ${asked.purpose}.${asked.purpose === "reverse this refund" ? " If you made one invoice for two failed refunds, void it in Xero and make one for each." : ""}`;
+  return `${named(asked)} is for ${shown} in Xero, not ${expected}, so it does not ${asked.purpose}.${asked.purpose === "reverse this refund" ? ` If you made one invoice for two failed refunds, ${VOID_IT_IN_XERO} and make one for each.` : ""}`;
 }
