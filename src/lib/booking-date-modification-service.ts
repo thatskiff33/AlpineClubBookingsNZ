@@ -121,7 +121,6 @@ import {
 } from "@/lib/pricing";
 import {
   assertMembershipTypeBookingAllowed,
-  MembershipTypeBookingPolicyError,
   priceBookingGuestsWithMembershipTypePolicy,
 } from "@/lib/membership-type-policy";
 import {
@@ -129,6 +128,7 @@ import {
   toEditTimeGroupDiscountConfig,
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
+import { isPricingRefusal } from "@/lib/booking-pricing-refusal";
 import {
   lockRosterDateRangesAndDates,
   rosterOperationalDayRange,
@@ -575,9 +575,7 @@ export async function modifyBookingDates({
         skipAuthorization: actor.role === "ADMIN",
       });
     } catch (error) {
-      if (error instanceof MembershipTypeBookingPolicyError) {
-        throw error;
-      }
+      if (isPricingRefusal(error)) throw error;
       throw new ApiError(
         "No season rate found for the requested dates",
         400,

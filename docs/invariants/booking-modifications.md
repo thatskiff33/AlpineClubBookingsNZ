@@ -962,9 +962,9 @@ stay that runs to the booking's check-out. It names the check-out that would
 work: the morning after the last night anybody holds, clamped at
 `editableFrom`, because an earlier one is refused by the function's first guard
 and by `resolveTargetDates`. Removing every guest yields the original sentence.
-Both routes replace the string before the operator sees it (#1888), so the
-officer sees "Unable to price the requested future-night changes"; showing the
-date is a separate UI change.
+Both routes replace it (#1888), with "Unable to price the requested future-night
+changes" (preview) or "No season rate found for the requested dates" (save);
+showing the date is UI work.
 
 **Disclosure.** The quote emits one aggregate line for all existing guests —
 `"Future-night date change"` or `"Future-night guest range change"`, carrying

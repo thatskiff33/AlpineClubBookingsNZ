@@ -704,6 +704,17 @@ describe("executeApprovedProposal — modification", () => {
     return { result, outcome, tx };
   }
 
+  it("refuses in the officer's words when a night has no rate, so the approval rolls back (ALP-1138)", async () => {
+    modifyBookingBatch.mockRejectedValueOnce(
+      new MissingNightlyRateError("ADULT", "type-full", new Date("2026-07-01T00:00:00.000Z")),
+    );
+    await expect(runExecution(MIN_STAY_OVERRIDE)).rejects.toMatchObject({
+      name: "ApiError",
+      status: 400,
+      message: missingNightlyRateOfficerMessage(),
+    });
+  });
+
   it("runs the canonical service on the approval transaction with a HARD capacity refusal", async () => {
     await runExecution(MIN_STAY_OVERRIDE);
     const call = modifyBookingBatch.mock.calls[0][0];

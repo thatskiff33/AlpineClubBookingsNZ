@@ -44,7 +44,13 @@ const mockPlanStripeRefundAllocation = vi.hoisted(() => vi.fn());
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireCalendarDate } from "@/lib/club-time";
+import {
+  MISSING_NIGHTLY_RATE_MESSAGE,
+  MissingNightlyRateError,
+  missingNightlyRateOfficerMessage,
+} from "@/lib/policies/missing-nightly-rate";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { expectNothingWritten } from "./support/expect-nothing-written";
 import { ORGANISER_REFUND_DEBT_STATES, primeOrganiserRefundDebt } from "./support/organiser-refund-debt-reread";
 import { expectPrePersistedEditRefund, ownCardRefundPlan, OWN_CARD_REFUND_STATES, primeOwnCardRefund } from "./support/own-card-refund-outcome";
 
@@ -3567,6 +3573,54 @@ describe("PUT /api/bookings/[id]/modify", () => {
           recordPayment: true,
         }
       );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // ALP-1138: both of the planner's pricing passes, told apart by the day. `today`
+  // on the 20th puts the stay under way; on the 1st it has not started.
+  it.each([
+    { stay: "under way", today: "2026-08-20", reader: "the member", accessRole: "USER", words: MISSING_NIGHTLY_RATE_MESSAGE },
+    { stay: "under way", today: "2026-08-20", reader: "an officer", accessRole: "ADMIN", words: missingNightlyRateOfficerMessage() },
+    { stay: "not started", today: "2026-08-01", reader: "the member", accessRole: "USER", words: MISSING_NIGHTLY_RATE_MESSAGE },
+    { stay: "not started", today: "2026-08-01", reader: "an officer", accessRole: "ADMIN", words: missingNightlyRateOfficerMessage() },
+  ])("refuses an edit that meets a missing nightly rate on a stay $stay, tells $reader why and writes nothing", async ({ today, accessRole, words }) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(`${today}T12:00:00.000Z`));
+
+    try {
+      mockAuth.mockResolvedValue({
+        user: { id: "m1", role: "MEMBER", accessRoles: [{ role: accessRole }], email: "alice@example.com" },
+      });
+      const tx = makeTx(withSoldNightProvenance(makeBooking({
+        checkIn: new Date("2026-08-20T00:00:00.000Z"),
+        checkOut: new Date("2026-08-24T00:00:00.000Z"),
+        guests: makeBooking().guests.map((guest) => ({
+          ...guest,
+          stayStart: new Date("2026-08-20T00:00:00.000Z"),
+          stayEnd: new Date("2026-08-24T00:00:00.000Z"),
+          nights: undefined,
+        })),
+      })));
+      mockTransaction.mockImplementation((fn: (innerTx: typeof tx) => unknown) => fn(tx));
+      mockCalculateBookingPrice.mockImplementation(() => {
+        throw new MissingNightlyRateError("ADULT", "type-nonmember", new Date("2026-08-22T00:00:00.000Z"));
+      });
+
+      const { PUT } = await import("@/app/api/bookings/[id]/modify/route");
+      const response = await PUT(
+        new NextRequest("http://localhost/api/bookings/bk1/modify", {
+          method: "PUT",
+          body: JSON.stringify({ addGuests: [{ firstName: "Bob", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
+        }),
+        { params: Promise.resolve({ id: "bk1" }) },
+      );
+
+      expect(mockCalculateBookingPrice).toHaveBeenCalled();
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: words });
+      expectNothingWritten(tx);
     } finally {
       vi.useRealTimers();
     }
