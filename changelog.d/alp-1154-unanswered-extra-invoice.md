@@ -5,15 +5,22 @@
   minutes later, the app could send a second one: $210 asked for a $120 change.
   This closes the shorter time-outs that ALP-1125 left open.
 
-  The app now repeats only that same request, and only for the first 5 minutes,
-  while Xero still recognises it. After that, and for any other amount on the
-  same change, it sends nothing. An amount that settles meanwhile is recorded for
-  an officer to bill, not billed by the app.
+  The app now repeats only that same request, and only for the first 5 minutes
+  after Xero first heard it, while Xero still recognises it. After that, and for
+  any other amount on the same change, it sends nothing. An amount that settles
+  meanwhile is recorded for an officer to bill, not billed by the app. The app
+  also ends an extra invoice's request itself after 30 seconds without an
+  answer, so a slow one cannot arrive at Xero minutes later.
 
   Each message and record gives the way out. Look in Xero for the invoice, raise
   by hand only what is missing, and only once the full amount is billed mark every
   failed operation for that change resolved under **Xero Operations**. You may see
-  this more often than before, because a short time-out now counts too.
+  this more often than before, because a short time-out now counts too. The
+  explanation on an extra invoice that timed out, or that failed on Xero's side,
+  no longer says to resolve it as soon as an invoice is found: that row can be
+  the only sign that part of the charge is still unbilled. Where an earlier try
+  is still in the queue, the message says to wait for it before raising anything
+  by hand.
 
   While this version is being installed, the old version can still send, raise or
   mark an extra invoice without these checks. Avoid pressing **Retry** on one
