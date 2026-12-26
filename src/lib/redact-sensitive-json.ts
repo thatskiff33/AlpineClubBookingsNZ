@@ -457,7 +457,7 @@ const VALUE_LEFT_BEHIND = `(?:"(?:[^"\\\\]|\\\\.)*(?:(?="${JSON_NAME}"\\s*${SEPA
 /**
  * The two together, and the rest of the word, which may hold an address. Where the value
  * ends in a scheme, what follows that goes too. An object or a list is a reply about the
- * name. This runs last, on what the other rules leave, so it undoes nothing they hid.
+ * name. This runs on what the other rules leave, so it undoes nothing they hid.
  */
 const LEFT_BEHIND_PATTERN = new RegExp(
   `(${NAME_LEFT_BEHIND})\\s*(?![{[]|"${MARK}")(${VALUE_LEFT_BEHIND}(?:(?<=\\b(?:Basic|Bearer))\\s+${NOT_JSON}${VALUE_LEFT_BEHIND})*)(?=(${WHOLE_WORD}))`,
@@ -906,9 +906,10 @@ function redactJsonCredentials(text: string): string {
 function redactSecretsInText(value: string, hideJson = true): string {
   const pairs = redactAddressSecrets(value).replace(
     JSON_TEXT_KEY_VALUE_PATTERN,
-    (match, quote: string, key: string, next?: string) =>
-      (isSensitiveJsonKey(key) ? `${quote}${key}${quote}:"${REDACTED_SECRET}"` : match) +
-      (next && isSensitiveJsonKey(next) ? '"' : "")
+    (match, quote: string, key: string) =>
+      isSensitiveJsonKey(key)
+        ? `${quote}${key}${quote}:"${REDACTED_SECRET}"`
+        : match
   );
   const redacted = (hideJson ? redactJsonCredentials(pairs) : pairs)
     .replace(
@@ -934,7 +935,12 @@ function redactSecretsInText(value: string, hideJson = true): string {
     redactSchemeValues(redacted, BASIC_VALUE_PATTERN, isBasicCredential),
     BEARER_VALUE_PATTERN,
     isBearerCredential
-  ).replace(LEFT_BEHIND_PATTERN, (_match, name: string, value: string, after: string) => `${name}${markFor(value + after)}`);
+  )
+    .replace(LEFT_BEHIND_PATTERN, (_match, name: string, value: string, after: string) => `${name}${markFor(value + after)}`)
+    // Last, because a quote put back sooner changes what the rules above read as quoted.
+    .replace(JSON_TEXT_KEY_VALUE_PATTERN, (match, _quote: string, _key: string, next?: string) =>
+      next && isSensitiveJsonKey(next) ? `${match}"` : match
+    );
 }
 
 /**

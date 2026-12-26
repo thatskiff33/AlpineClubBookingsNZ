@@ -1035,6 +1035,17 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(redactSensitiveText(line))).toBe(redacted);
     });
 
+    // The quote put back for the next pass must not change what the first one reads as quoted.
+    it.each([
+      [`password={"note":"ab,"secret":"cd"} ${VALUE}`, "password=[REDACTED]"],
+      [`password={"note":"ab,"secret":Hu9}${VALUE}} x`, "password=[REDACTED]"],
+      [`Key ${VALUE} {"message":"bad token:"Authorization":password: jane@example.test"} x`, "[REDACTED]"],
+    ])("hides what follows a credential's JSON with a quote missing, over one pass and two: %s", (line, redacted) => {
+      const once = redactSensitiveText(line);
+      expect(once).toBe(redacted);
+      expect(redactSensitiveText(once)).toBe(redacted);
+    });
+
     it.each([
       [`token: Bearer 'password': '${VALUE}' x`, "token:[REDACTED] '[REDACTED]':[REDACTED] x"],
       [`token: Bearer "newPassword": 'ab ${VALUE}' x`, 'token:[REDACTED] "[REDACTED]":[REDACTED] x'],
