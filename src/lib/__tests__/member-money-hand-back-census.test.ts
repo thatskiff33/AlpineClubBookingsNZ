@@ -5,9 +5,10 @@
  */
 import { describe, expect, it } from "vitest";
 import { journalRefundPayableComparison, withJournalChargeComparison } from "@/lib/booking-ledger-projection-census-journal";
-import type { BookingLedgerEvaluation } from "@/lib/booking-ledger-projection-census";
+import { BOOKING_LEDGER_INTEGRITY_KINDS, type BookingLedgerEvaluation } from "@/lib/booking-ledger-projection-census";
+import { summarizeBookingLedgerCensus } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
-import { classifyHandBacks, HAND_BACK_CENSUS_CLASSES, type BookingHandBackJournal, type HandBackCensusClass } from "@/lib/member-money";
+import { classifyHandBacks, HAND_BACK_CENSUS_CLASSES, type BookingHandBackJournal, type HandBackCensusClass, type UnbalancedRefundFinding } from "@/lib/member-money";
 
 const B = "census-5185";
 const ERA = new Date("2026-06-15T00:00:00.000Z");
@@ -27,7 +28,7 @@ const lateCapture = (id: string, intent: string, overrides: Partial<Task> = {}) 
   task(id, { kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: intent, status: "DISMISSED", completedAt: AFTER, amountCents: 2_500, ...overrides });
 
 function facts(overrides: Partial<BookingHandBackJournal> = {}): BookingHandBackJournal {
-  return { handBackSince: ERA, tasks: [], debts: new Map(), payments: new Map(), keeps: new Map(), openRefundPayableCents: 0, journalCardRefundKeys: new Set(),
+  return { handBackSince: ERA, tasks: [], debts: new Map(), payments: new Map(), keeps: new Map(), openRefundPayableCents: 0, hasUnsettledRefundDebt: false, journalCardRefundKeys: new Set(),
     captureReturnDebts: new Set(), captureReturnsWithRow: new Set(), ...overrides };
 }
 const kinds = (input: BookingHandBackJournal) => classifyHandBacks(B, input).map((finding) => `${finding.kind} ${finding.identity}`);
@@ -212,6 +213,27 @@ describe("comparison report v3: JOURNAL_REFUND_PAYABLE (#5185)", () => {
     const orphan = journalRefundPayableComparison(row(facts({ debts: new Map([["gone", 8_000]]), openRefundPayableCents: 8_000 })));
     expect(orphan.identity).toMatchObject({ status: "DISAGREE", columnCents: 8_000, ledgerCents: 0 });
     expect(orphan.integrity).toEqual([expect.objectContaining({ bookingId: B, lineId: "gone", kind: "HAND_BACK_OBLIGATION_DRIFT" })]);
+  });
+
+  it("MUTATION (#5668 census contract): a refund debt out of balance between its members is a finding of its own, with the owner's report's fields, though the total agrees", () => {
+    expect(BOOKING_LEDGER_INTEGRITY_KINDS).toContain("REFUND_PAYABLE_UNBALANCED");
+    const root = "refund-obligation|cancellation|synthetic";
+    const finding: UnbalancedRefundFinding = { bookingId: B, identity: root, kind: "REFUND_PAYABLE_UNBALANCED", cents: 3_000, repairable: true,
+      nets: [{ obligationKey: root, memberId: "member-a", cents: -3_000 }, { obligationKey: `${root}|for|MEMBER|member-b`, memberId: "member-b", cents: 3_000 }] };
+    const evaluation: BookingLedgerEvaluation = { bookingId: B, lineCount: 0, identities: [], coverage: [], bookingClass: null, bookingInstances: [], integrity: [],
+      info: { unkeyedLines: 0, retainedCollectedCents: 0, ibUnallocatedAppliedCredit: null, groupSettlementUnpostable: null } };
+    for (const repairable of [true, false]) {
+      const judged = withJournalChargeComparison(evaluation, row(facts(), { unbalancedRefunds: [{ ...finding, repairable }] }));
+      expect(judged.identities.find((identity) => identity.identity === "JOURNAL_REFUND_PAYABLE")).toMatchObject({ status: "AGREE", columnCents: 0, ledgerCents: 0 });
+      const { identity, ...fields } = finding;
+      expect(judged.integrity).toEqual([{ ...fields, repairable, lineId: identity, detail: expect.stringContaining(repairable ? "the owner's repair closes it" : "it needs a person") }]);
+      // It is held by the census's gate like every integrity finding, repairable or not.
+      const report = summarizeBookingLedgerCensus([judged], null);
+      expect([report.verdict, report.integrity.findings]).toEqual(["GATE_CLOSED", judged.integrity]);
+    }
+    // A booking with none, or one the page did not read, adds nothing.
+    expect(withJournalChargeComparison(evaluation, row(facts(), { unbalancedRefunds: [] })).integrity).toEqual([]);
+    expect(withJournalChargeComparison(evaluation, row(facts())).integrity).toEqual([]);
   });
 
   it("adds v3 and the hand-back classes beside the charge identity, each finding naming its task", () => {

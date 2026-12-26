@@ -24,7 +24,7 @@ import type {
 
 import type { ConfirmationPostingBooking } from "@/lib/booking-ledger-confirmation-posting";
 import type { GroupChildSibling } from "@/lib/booking-ledger-group-child-plan";
-import type { BookingHandBackJournal, BookingJournalCharges } from "@/lib/member-money";
+import type { BookingHandBackJournal, BookingJournalCharges, UnbalancedRefundFinding } from "@/lib/member-money";
 
 // ---------------------------------------------------------------------------
 // The snapshot one booking is judged from
@@ -220,4 +220,6 @@ export type BookingLedgerCensusRow = {
    * v3; read only for a booking whose R01 is in the journal, absent otherwise.
    */
   handBacks?: BookingHandBackJournal | null;
+  /** #5668: its refund debts below zero or out of balance between their members (`readUnbalancedRefundFindings`), read with `handBacks`. */
+  unbalancedRefunds?: readonly UnbalancedRefundFinding[];
 };

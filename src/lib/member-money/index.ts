@@ -51,6 +51,8 @@ export { isRefundReservationOpen, readOpenRefundReservationsOnCharges, readBooki
 // #5438: the unbalanced refund families a whole withdrawal after a merge left, and their owner-run repair.
 export { repairBookingRefundFamilies } from "./internal/refund-census";
 export type { RefundFamilyClose } from "./internal/refund-family";
+// #5668: the same families for a page of bookings, for the nightly booking money check.
+export { readUnbalancedRefundFindings, type UnbalancedRefundFinding } from "./internal/refund-census";
 // M4d (#5185): the hand-back classes, defined once, and their read for the booking-ledger census and its report v3.
 export { HAND_BACK_CENSUS_CLASSES, type HandBackCensusClass } from "./internal/refund-census";
 export { classifyHandBacks, heldCaptureReturnOwedCents, heldHandBackOwedCents, readBookingHandBackJournal, type BookingHandBackJournal } from "./internal/hand-back-census";
