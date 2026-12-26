@@ -371,7 +371,6 @@ async function enqueueSupplementaryInvoiceForAnchor(
       // Raised only where this row is the one attempt there is, was queued for
       // exactly these changes and has not been claimed. Anything else is left as
       // it is, and covers the request only where it already asks for all of it.
-      // The restate itself leaves alone one that may have been sent (ALP-1154).
       const raisable =
         otherActive.length === 0 &&
         active.localId === localId &&
@@ -440,8 +439,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
     }
 
     // ALP-1125: a send Xero never answered may have raised its invoice, so nothing
-    // is queued beside it, however short a time ago it went and for the same
-    // amount too (ALP-1154). Not `short-sent`: no one knows that it did.
+    // is queued beside it, at any age or amount (ALP-1154). Not `short-sent`: no one knows that it did.
     const maybeSent = attempts.rows.find((row) => unansweredSend(row, attempts.rows) !== "none");
     if (maybeSent) {
       logger.warn({ bookingId, localModel, localId, operationId: maybeSent.id, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued: an earlier attempt for this booking change may already be in Xero (ALP-1125)");
@@ -567,13 +565,9 @@ async function enqueueSupplementaryInvoiceForAnchor(
  * `alreadyCovering` instead: nothing is written, and the caller still knows not
  * to queue a second invoice behind it.
  *
- * NOR DOES IT CHANGE ONE THAT MAY HAVE BEEN SENT (ALP-1154, `INV-PAY-183`). A
- * waiting row is not always one that never ran: a cooldown can give back a row
- * whose earlier send Xero never answered, and Xero may hold that invoice. Raised,
- * it would go again under the new amount's key, as a second invoice for all of
- * it. So it is left as it is (`queuedRowMayHaveBeenSent`) and counted in neither.
- * The write asks for the whole request it read, because the caller that holds no
- * key can meet a claim, a lost reply and a give-back between its two statements.
+ * NOR ONE THAT MAY HAVE BEEN SENT (ALP-1154, `INV-PAY-183`): a cooldown can give
+ * back a row whose earlier send Xero never answered, and a raise would send it
+ * again under a new key. It is left as it is, and counted in neither.
  *
  * The correlation key moves with the amount, because it is built FROM the amount:
  * leaving it stale would let a later enqueue for the new total find no match and
@@ -645,9 +639,7 @@ export async function restatePendingSupplementaryInvoiceAmount({
   });
 
   const requestedNetCents = priceDiffCents + changeFeeCents;
-
   const attempts = operations.length > 0 ? await readSupplementaryInvoiceAttempts(store, { localModel, changeIds: billedChangeIds }) : null;
-
   let restated = 0;
   let alreadyCovering = 0;
   for (const operation of operations) {
@@ -657,8 +649,7 @@ export async function restatePendingSupplementaryInvoiceAmount({
     // one reading of it). Comparing the net rather than one component is what
     // makes "never lower" mean what it says on a queued row carrying a change
     // fee. An unreadable row bills nothing, so it is raised to this total.
-    const queuedNetCents =
-      supplementaryInvoiceBilledCents(operation.requestPayload) ?? 0;
+    const queuedNetCents = supplementaryInvoiceBilledCents(operation.requestPayload) ?? 0;
     if (queuedNetCents >= requestedNetCents) {
       // Already asking for at least this much: an exact replay, or a stale,
       // smaller total arriving after a larger one. Neither may write.
@@ -673,8 +664,7 @@ export async function restatePendingSupplementaryInvoiceAmount({
       where: {
         id: operation.id,
         status: { in: [...RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES] },
-        // #3403 review (C1): still waiting on the request it was read on; an invoice a supersession moved since is not written back.
-        // ALP-1154: the whole of it, so neither is one sent and given back since.
+        // The whole request it read: not one a supersession moved since (#3403, C1), nor one claimed, sent and given back since (ALP-1154).
         requestPayload: sameStoredRequest(operation.requestPayload),
       },
       data: {

@@ -25,7 +25,7 @@ const h = vi.hoisted(() => ({
   audits: [] as Array<{ action: string; targetId?: string | null; summary?: string | null; details?: unknown; metadata?: unknown }>,
 }));
 vi.mock("@/lib/xero-supplementary-invoice-attempts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/xero-supplementary-invoice-attempts")>()),
+  ...((await importOriginal()) as typeof import("@/lib/xero-supplementary-invoice-attempts")),
   readSupplementaryInvoiceAttempts: vi.fn(async () => ({ rows: h.attempts, covers: h.covers })),
 }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn(async (row: (typeof h.audits)[number]) => { h.audits.push(row); }) }));

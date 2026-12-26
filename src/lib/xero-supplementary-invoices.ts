@@ -419,13 +419,7 @@ export async function createXeroSupplementaryInvoice(params: {
       callXeroApi(
         () =>
           eachTry(() =>
-            xero.accountingApi.createInvoices(
-              tenantId,
-              { invoices: [buildInvoice(resolvedContactId)] },
-              undefined,
-              undefined,
-              invoiceIdempotencyKey
-            )
+            xero.accountingApi.createInvoices(tenantId, { invoices: [buildInvoice(resolvedContactId)] }, undefined, undefined, invoiceIdempotencyKey)
           ),
         {
           operation: "createInvoices",
