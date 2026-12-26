@@ -237,13 +237,13 @@ describe("xeroCashCreditMismatches", () => {
     // A $300 overpayment, a $100 grant for it, $200 converted: $100 held back, to be resolved in Xero.
     const granted = backing({ freeCentsByMember: new Map([["m1", 20_000]]), earlierGrants: earlierGrants(10_000) });
     expect(xeroCashCreditMismatches(document(30_000), granted, contacts)[0]!.parts).toEqual([
-      { cents: 10_000, message: expect.stringMatching(/resolve this part of the overpayment in Xero\. Once it is resolved there, this entry may ask for a deduction instead: do not deduct for it, mark it as sorted in Xero\./) },
+      { cents: 10_000, message: expect.stringMatching(/resolve this part of the overpayment in Xero\. Once it is resolved there, this entry may ask for a deduction instead: unless the member was paid it back, do not deduct for it, mark it as sorted in Xero\./) },
     ]);
     // Finance resolves it: Xero holds $200. The member rightly holds $200 + $100, yet the entry now reads as
     // more than the hold-back covers; its advice says not to deduct again in that case.
     const [after] = xeroCashCreditMismatches(document(20_000), granted, contacts);
     expect(after!.parts).toEqual([
-      { cents: 10_000, message: expect.stringMatching(/^More than the hold-back covers, from an approved grant.*First check the member's credit history\. If finance already resolved the overlap in Xero, do not deduct: mark it as sorted in Xero, and a second officer approves that\..*Otherwise, if the grant was for this overpayment, deduct this amount once/), grants: [duplicateFrom(10_000)] },
+      { cents: 10_000, message: expect.stringMatching(/^More than the hold-back covers, from an approved grant.*First check the member's credit history\. If finance already resolved the overlap in Xero and the member was not paid it back, do not deduct: mark it as sorted in Xero, and a second officer approves that\..*Otherwise, if the grant was for this overpayment, deduct this amount once/), grants: [duplicateFrom(10_000)] },
     ]);
     expect(backedCentsXeroHolds(granted) + grantedCents(granted)).toBe(30_000);
   });

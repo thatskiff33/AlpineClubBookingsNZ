@@ -8896,17 +8896,19 @@ changes. Order is member, then document (`INV-LOCK-002`), and no key is new.
 - **A correction completing or cancelling** takes the grant's member key. Only
   completion adds room to convert.
 - **A refresh** takes no member key. Approval uses its own Xero reading.
-- **A booking's use of the document, or its return**, is stamped on its slice
-  without a key a mark takes. So a mark is refused when a slice changed at or
-  after the reading, or credit is still returning. Do not pass `allocatedSince`
-  here as a conversion does: it would count a spend already out of Xero's
-  balance as still there and let the mark through for too much. A spend made
-  in Xero before the reading and stamped only after the approval is not seen,
-  as on the page; the mark can be withdrawn.
+- **A booking's use of the document, or its return.** The use is stamped on its
+  slice without a key. A return is recorded under the credit holder's member
+  key, but only after Xero has changed. So a mark is refused when a slice
+  changed at or after the reading, or credit is still returning
+  (`member-credit.test.ts`). Do not pass `allocatedSince` here as a conversion
+  does: it would count a spend already out of Xero's balance as still there and
+  let the mark through for too much. A spend made in Xero before the reading
+  and stamped only after the approval is not seen, as on the page; the mark
+  can be withdrawn.
 
 Registered in `advisory-lock-guard.test.ts`'s scoped inventory
-(`INV-LOCK-003`). Each case is proved against real PostgreSQL by
-`xero-cash-credit-duplicate-warnings.realdb.test.ts`.
+(`INV-LOCK-003`). Every case but a booking's use is proved against real
+PostgreSQL by `xero-cash-credit-duplicate-warnings.realdb.test.ts`.
 
 ## A member's own money as a Xero receipt: the owner's key, then the document's key (#5527)
 

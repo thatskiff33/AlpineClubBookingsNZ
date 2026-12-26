@@ -195,7 +195,7 @@ function earlierGrantMismatch(word: string, heldBack: { approved: number; pendin
   };
   add({
     cents: heldBack.approved,
-    message: `Held back from conversion to cover an approved grant. If the grant was for this ${word}, the member already has this money: do not convert it, and resolve this part of the ${word} in Xero. Once it is resolved there, this entry may ask for a deduction instead: do not deduct for it, mark it as sorted in Xero. If the grant was for other money, apply this part of the ${word} by hand in Xero; the app cannot convert it.`,
+    message: `Held back from conversion to cover an approved grant. If the grant was for this ${word}, the member already has this money: do not convert it, and resolve this part of the ${word} in Xero. Once it is resolved there, this entry may ask for a deduction instead: unless the member was paid it back, do not deduct for it, mark it as sorted in Xero. If the grant was for other money, apply this part of the ${word} by hand in Xero; the app cannot convert it.`,
   });
   add({
     cents: heldBack.pending,
@@ -203,7 +203,7 @@ function earlierGrantMismatch(word: string, heldBack: { approved: number; pendin
   });
   add({
     cents: duplicate?.approvedCents ?? 0,
-    message: `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. First check the member's credit history. If finance already resolved the overlap in Xero, do not deduct: mark it as sorted in Xero, and a second officer approves that. If it was already deducted but the deduction came off credit converted from another overpayment or prepayment, do not deduct again; this stays listed. Otherwise, if the grant was for this ${word}, deduct this amount once (after a re-link or merge, from the member who holds the converted credit). A deduction takes other credit first and converted credit last, oldest first: this clears once it has come off that grant's own credit, or off credit converted from this ${word}. If the grant was for other money, nothing needs changing; this stays listed while the converted credit lasts.`,
+    message: `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. First check the member's credit history. If finance already resolved the overlap in Xero and the member was not paid it back, do not deduct: mark it as sorted in Xero, and a second officer approves that. If it was already deducted but the deduction came off credit converted from another overpayment or prepayment, do not deduct again; this stays listed. Otherwise, if the grant was for this ${word}, deduct this amount once (after a re-link or merge, from the member who holds the converted credit). A deduction takes other credit first and converted credit last, oldest first: this clears once it has come off that grant's own credit, or off credit converted from this ${word}. If the grant was for other money, nothing needs changing; this stays listed while the converted credit lasts.`,
     grants: duplicate?.approvedGrants.map(({ grant, cents }) => ({ requestId: grant.requestId, memberId: grant.memberId, grantedOn: grant.grantedOn, amountCents: grant.amountCents, duplicateCents: cents })),
   });
   add({

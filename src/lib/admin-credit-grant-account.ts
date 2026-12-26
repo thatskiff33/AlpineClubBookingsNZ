@@ -225,10 +225,10 @@ export const OVERLAP_MARK_SOURCE_LABEL = "No credit is added: overlap sorted in 
 /**
  * #5682: when a mark is right, on every screen that asks for or approves one
  * (`INV-PAY-186`): it follows "Mark it" or "Approve". Money paid back to a
- * member who still holds it as credit is a real duplicate, which is deducted.
+ * member as well as credited is a real duplicate, which is deducted.
  */
 export const OVERLAP_MARK_WHEN_TEXT =
-  "only if finance already settled this money in Xero and the member does not hold it twice. If the member was paid it back and still holds this credit, deduct the credit instead.";
+  "only if finance already settled this money in Xero and the member does not hold it twice. If the member was paid it back, deduct the credit instead, even if the grant itself was spent.";
 
 /**
  * Whether a request is such a mark: it names a grant's request, for a positive

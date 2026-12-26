@@ -702,8 +702,9 @@ exactly that much to convert (#5682).
 
 - If the grant was for this payment, the member already has the credit: do
   not convert the document, and resolve it in Xero. Once it is resolved, the
-  entry may ask for a deduction: do not deduct for it, mark it as sorted in
-  Xero ([below](#marking-an-overlap-as-sorted-in-xero)).
+  entry may ask for a deduction: unless the member was paid it back, do not
+  deduct for it, mark it as sorted in Xero
+  ([below](#marking-an-overlap-as-sorted-in-xero)).
 - If it is a request still waiting for approval, the member does not have
   that money yet, and a request from before #5527 can no longer be approved:
   reject it. If it was for this payment, convert what the page then offers;
@@ -787,13 +788,14 @@ whose credit in the app no longer matches Xero:
   - the part **held back from conversion**: if an approved grant was for this
     document, the member already has that money, so do not convert it and
     resolve it in Xero. Once it is resolved there, Xero holds less, so the
-    same cents may read as a part beyond the hold-back: do not deduct for
-    them, [mark them as sorted in Xero](#marking-an-overlap-as-sorted-in-xero).
-    For other money, apply that part by hand in Xero. A
-    request **still waiting for approval** is not their money yet and can no
-    longer be approved: reject it; if it was for this document, convert what
-    the page then offers; if it was for other money, ask for it again choosing
-    where it arrived;
+    same cents may read as a part beyond the hold-back: unless the member was
+    paid them back, do not deduct for them,
+    [mark them as sorted in Xero](#marking-an-overlap-as-sorted-in-xero).
+    For other money, apply that part by hand in Xero. A request **still
+    waiting for approval** is not their money yet and can no longer be
+    approved: reject it; if it was for this document, convert what the page
+    then offers; if it was for other money, ask for it again choosing where it
+    arrived;
   - any part of the grant **beyond the hold-back**, up to the credit converted
     from the document that is still in the app: if an approved grant was for
     this document, the same money may be credited twice, so deduct that amount
@@ -859,8 +861,8 @@ Finance then settles the last $100 in Xero. The page asks for $100 to be
 deducted, but the member rightly holds $300. Mark it instead (#5682).
 
 Mark it only if the member does not hold the money twice. If the $100 was
-paid back to the member, who still holds it as credit, that is a real
-duplicate: deduct the credit, and do not mark it.
+also paid back to the member, that is a real duplicate, even if the member has
+spent the grant itself: deduct the credit, and do not mark it.
 
 1. Under the advice, find the grant and click **Mark as sorted in Xero**. The
    amount starts at the most that may be credited twice. Give a reason and
