@@ -113,9 +113,26 @@ export const HAND_BACK_DISMISS_REASON_MESSAGE: Readonly<Record<HandBackDismissal
   "not-now": "Noted. The refund stays on the list as owed.",
 };
 
-/** ALP-1136: added to "The money never arrived" when the invoice was not read again after the close. */
+/**
+ * ALP-1136: what became of the reading of the invoice after a close as never arrived: done, still to be done by the app
+ * itself, or not one the app can make (`late-cash-reread.ts`).
+ */
+export type NeverArrivedReread = "read" | "retrying" | "not-read";
+
+/** Added to "The money never arrived" when the app cannot read the invoice again by itself. */
 export const HAND_BACK_NEVER_ARRIVED_NOT_READ =
   "The app has not checked the invoice for another payment. Once the mistake is out of Xero, open the booking and choose Sync from Xero now.";
+/** ...and when it has not finished reading it. */
+export const HAND_BACK_NEVER_ARRIVED_RETRYING =
+  "The app has not finished checking the invoice for another payment. It will try again by itself, and raise a new refund task if it finds one.";
+
+const NEVER_ARRIVED_REREAD_NOTE: Readonly<Record<NeverArrivedReread, string | null>> = { read: null, retrying: HAND_BACK_NEVER_ARRIVED_RETRYING, "not-read": HAND_BACK_NEVER_ARRIVED_NOT_READ };
+
+/** The officer's message, with what is still to be known of the invoice. `reread` is null when no reading was due. */
+export function withNeverArrivedReread(message: string, reread: NeverArrivedReread | null): string {
+  const note = reread && NEVER_ARRIVED_REREAD_NOTE[reread];
+  return note ? `${message} ${note}` : message;
+}
 
 /** The line the queue shows for a task an officer set aside. */
 export function setAsideLine(input: { on: string; byName: string | null; note: string }): string {

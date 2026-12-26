@@ -41,6 +41,7 @@ export const LATE_CASH_TASK_SELECT = {
   reason: true,
   createdAt: true,
   completedAt: true,
+  completedByMemberId: true,
   dismissalOutcome: true,
   lateCashXeroPaymentIds: true,
   lateCashReceiptId: true,
@@ -58,6 +59,7 @@ export type LateCashTaskRow = {
   reason: string;
   createdAt: Date;
   completedAt: Date | null;
+  completedByMemberId: string | null;
   dismissalOutcome: ManualRefundTaskDismissalOutcome | null;
   lateCashXeroPaymentIds: string[];
   lateCashReceiptId: string | null;

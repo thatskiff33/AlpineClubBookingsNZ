@@ -82,7 +82,7 @@ import {
 } from "@/lib/late-capture-kept-xero";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { assertNoUnfinishedReopen, CLEARED_SET_ASIDE } from "@/lib/manual-refund-task-four-way-state";
-import { rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
+import { queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
 /** A lost claim, or (ALP-1047 review) a task whose late-capture marker moved under the completion: one sentence. */
@@ -644,7 +644,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
         : null,
       status: resolution === "completed" ? ManualRefundTaskStatus.COMPLETED : ManualRefundTaskStatus.DISMISSED,
       keptLateCaptureXeroPlan, chargeInvoice, // #3947: the invoice route's queued invoice
-      neverArrivedTask: neverArrived ? { id: task.id, paymentId: task.paymentId, lateCashXeroPaymentIds: task.lateCashXeroPaymentIds } : null, // ALP-1136: its invoice is read again below
+      neverArrivedReread: neverArrived ? await queueNeverArrivedReread(tx, task) : null, // ALP-1136: its invoice is read again below, or by the inbound job
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET));
 
@@ -690,9 +690,9 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     });
 
   // #3635: the kept capture's Xero record, after the commit; never returned.
-  const { keptLateCaptureXeroPlan, neverArrivedTask, ...closed } = result;
+  const { keptLateCaptureXeroPlan, neverArrivedReread, ...closed } = result;
   await finishKeptLateCaptureXeroRecord(keptLateCaptureXeroPlan);
-  const invoiceReadAgain = neverArrivedTask ? await rereadInvoiceOfNeverArrivedTask(neverArrivedTask) : null; // ALP-1136: null when none was due
+  const invoiceReread = neverArrivedReread ? await rereadInvoiceOfNeverArrivedTask(neverArrivedReread) : null; // ALP-1136: null when none was due
 
-  return { ...closed, invoiceReadAgain, stripeRefundId, additionalPaymentIntentId, chargeBookingCancelled };
+  return { ...closed, invoiceReread, stripeRefundId, additionalPaymentIntentId, chargeBookingCancelled };
 }

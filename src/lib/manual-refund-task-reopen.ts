@@ -12,7 +12,7 @@ import {
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isDisputeLossHandBack, recordHandBackDismissal, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
 import { newerLateCashTaskMayHoldMoneyOf, putNeverArrivedReceiptBack, refuseIfNewerLateCashTask } from "@/lib/late-cash-never-arrived";
-import { rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
+import { queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask, type QueuedReread } from "@/lib/late-cash-reread";
 import { isCancellationOwnHandBack, isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
@@ -24,7 +24,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { bankTransferRefundPayee } from "@/lib/group-organiser-paid";
-import { HAND_BACK_NEVER_ARRIVED_NOT_READ, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { type NeverArrivedReread, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE, withNeverArrivedReread } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { bankRefundVoidFollowUpReopenAfterCancelMessage, editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import {
   MANUAL_PAYMENT_NOTE_MAX,
@@ -90,8 +90,8 @@ import { CLEARED_FOUR_WAY_STATE, CLEARED_SET_ASIDE, hasUnfinishedReopen, Unfinis
  *
  * It takes and pays no money, writes no allocation, sends no email, touches no
  * provider, and does not re-price the booking. What it does undo is the
- * dismissal's own journal record (#5355, `restoreReopenedHandBackDebt`): a
- * withdrawn debt is restored and a "club keeps" close-out is reversed. A cancellation's own hand-back whose payment
+ * dismissal's own record: a withdrawn debt is restored and a "club keeps" close-out reversed (#5355,
+ * `restoreReopenedHandBackDebt`), and a receipt set to 0 holds its cents again (ALP-1136, `INV-PAY-186`). A cancellation's own hand-back whose payment
  * has less cash still free than it was dismissed at goes back for that smaller amount (ALP-907, `reopenForLess`); no
  * other reopen changes an amount. The closure's own `note` is left exactly as
  * the dismissing officer wrote it - it is their record of why, and overwriting
@@ -334,13 +334,13 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
   } catch (error) {
     if (!(error instanceof UnfinishedReopenError)) throw error;
   }
-  const invoiceReadAgain = await finishUnfinishedReopen(taskId, actingMemberId);
+  const invoiceReread = await finishUnfinishedReopen(taskId, actingMemberId);
   try {
     return await door();
   } catch (error) {
     if (error instanceof UnfinishedReopenError) throw new ManualBookingPaymentError(UNFINISHED_REOPEN_RACED_MESSAGE, 409);
-    // ALP-1136: the door only says the task is closed, so the officer is told here that its invoice was not read.
-    if (invoiceReadAgain === false && error instanceof ManualBookingPaymentError) throw new ManualBookingPaymentError(`${error.message} ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`, error.status);
+    // ALP-1136: the door only says the task is closed, so the officer is told here when its invoice is not read yet.
+    if (invoiceReread && error instanceof ManualBookingPaymentError) throw new ManualBookingPaymentError(withNeverArrivedReread(error.message, invoiceReread), error.status);
     throw error;
   }
 }
@@ -354,10 +354,10 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
  * close-out reversed; a debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry
  * says so. ALP-1136: a late transfer's receipt gets its cents back too. But where a newer task may hold the same money, which
  * this release's own reopen refuses, the task is closed again as never arrived instead (`recloseReplacedLateCash`), and its
- * invoice is read again after the commit, as after an officer's own such close. Answers whether it was read, or null when none
- * was due.
+ * invoice is read again after the commit, as after an officer's own such close. Answers what became of that reading, or null
+ * when none was due.
  */
-async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<boolean | null> {
+async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<NeverArrivedReread | null> {
   const { journal } = await resolveBookingDoorClock();
   const reclosed = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -394,12 +394,12 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
  * same money, so the member would be owed it twice. Closed again as it was, under the same locks and claim: the debt
  * that reopen restored is withdrawn and the receipt stays at 0. The door that found it then answers that it is closed.
  * No officer is named as closing it, because none did: no server, an older one included, puts such a task back again
- * (`REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE`). The audit entry names who was acting. Answers the task it closed, or null
+ * (`REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE`). The audit entry names who was acting. Answers the reading it stored, or null
  * when another run did.
  */
 async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: BookingJournalContext, { task, unfinished, actingMemberId }: {
   task: ReopenTask; unfinished: Prisma.ManualRefundTaskWhereInput; actingMemberId: string;
-}): Promise<ReopenTask | null> {
+}): Promise<QueuedReread | null> {
   const outcome = ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR;
   const claimed = await tx.manualRefundTask.updateMany({
     where: unfinished,
@@ -411,7 +411,7 @@ async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: Bo
     task, resolution: "dismissed", actingMemberId, settlement: null, settlementRoute: null, settlementDirection: "REFUND_TO_MEMBER", dismissReason: "never-arrived", store: tx,
     note: "Closed again by the app: an older server put this refund back on the queue during an upgrade, but a newer refund task may be for the same money.",
   });
-  return task;
+  return queueNeverArrivedReread(tx, task);
 }
 
 /**

@@ -81,6 +81,7 @@ import {
   toldPaymentGone,
 } from "@/lib/xero-inbound/late-cash-closed-tasks";
 import { lateCashNoticesOf, recordLateCashNoticeInTransaction } from "@/lib/xero-inbound/late-cash-notice";
+import { countedByOlderServerCents } from "@/lib/xero-inbound/late-cash-older-server";
 import type { AppliedCreditNote, InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
 export type LaterCash = {
@@ -92,7 +93,7 @@ export type LaterCash = {
   receiptId: string | null;
 };
 
-type ReceiptRow = { kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus; reason: string | null; amountCents: number };
+type ReceiptRow = { id: string; kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus; reason: string | null; amountCents: number; createdAt: Date };
 
 const sumCents = (cents: readonly number[]) => cents.reduce((sum, value) => sum + value, 0);
 
@@ -107,7 +108,8 @@ const sumCents = (cents: readonly number[]) => cents.reduce((sum, value) => sum 
  * dismissed hand-back's money after all, so of those two only the larger counts.
  * An officer's reopen may have lowered a task, with the rest already returned,
  * so when every receipt was sized from the invoice's cash the figure is never
- * less than those receipts. (A receipt kept at the stored figure cannot say.)
+ * less than those receipts, but for what an older server counted as dealt with
+ * that nobody dealt with. (A receipt kept at the stored figure cannot say.)
  */
 export function lateCashHandledCents(input: { creditedCents: number; tasks: readonly LateCashTaskRow[]; receipts: readonly ReceiptRow[] }): number | null {
   const { creditedCents, tasks, receipts } = input;
@@ -115,7 +117,7 @@ export function lateCashHandledCents(input: { creditedCents: number; tasks: read
   if (creditedCents === 0 && !own.some(isLateCashTask)) return null;
   const dismissed = own.filter((task) => isDismissed(task) && !isClosedAsNeverArrived(task));
   const recorded = creditedCents + raisedCentsOf(own.filter((task) => !isDismissed(task))) + Math.max(raisedCentsOf(dismissed), raisedCentsOf(approvedAppeals(tasks)));
-  return receipts.some(isStoredFigureBankReceipt) ? recorded : Math.max(recorded, receivedCents(receipts));
+  return receipts.some(isStoredFigureBankReceipt) ? recorded : Math.max(recorded, receivedCents(receipts) - countedByOlderServerCents(tasks, receipts));
 }
 
 /** Whether another booking's payment is matched to this invoice too, so its cash may be that booking's. */
@@ -201,7 +203,7 @@ async function heldBeforeDelivery(
     payment: { id: string; bookingId: string };
     invoiceId: string;
     delivery: LateCashDelivery;
-    receipts: readonly (ReceiptRow & { id: string })[];
+    receipts: readonly ReceiptRow[];
     listedCorrectionCents: number;
     /** An officer was told of this payment once: what they then did is not on its receipts. */
     noticed: boolean;
@@ -221,7 +223,7 @@ async function heldBeforeDelivery(
   return { provedCents: null, receiptedCents, spokenForCents: receiptedCents + sumCents(waiting.map((row) => row.amountCents)) };
 }
 
-const RECEIPT_SELECT = { id: true, kind: true, source: true, status: true, reason: true, amountCents: true } as const;
+const RECEIPT_SELECT = { id: true, kind: true, source: true, status: true, reason: true, amountCents: true, createdAt: true } as const;
 
 /**
  * Owe a later transfer back, or answer null when nothing new is owed. Runs in
