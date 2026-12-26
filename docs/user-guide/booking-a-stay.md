@@ -185,6 +185,13 @@ accepted their place, your club only tells them, or an officer added them); you
 will then see them when you edit the booking. You only ever see a code and what
 it gives.
 
+**If you change the booking after adding a code or credit.** Going back and
+changing your guests, dates or lodge takes your promo codes off and unticks
+**Apply credit to this booking**, because both were worked out for the booking
+as it was. The review step then opens at a note that names each code that came
+off and says if credit was unticked. Apply the code and tick the box again if you
+still want them; each part of the note goes as you do.
+
 **If the club can't take the booking as it stands**, pressing the button moves
 the page up to a message saying why, with a button to fix it where there is one
 (complete a guest's details, open the clashing booking, pay a subscription). If

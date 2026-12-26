@@ -3,6 +3,7 @@
 import { useCallback, useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { BookingCalendar } from "@/components/booking-calendar";
+import { DiscardedChoicesNotice } from "@/components/booking/discarded-choices-notice";
 import { useLodgeCapacitySettingsHref } from "@/components/admin/lodge-capacity-settings-link";
 import { GuestForm, type GuestData } from "@/components/guest-form";
 import { partyNeedsSupervisionJustification } from "@/components/book/member-guest-preview";
@@ -61,7 +62,6 @@ import {
   QUOTE_FAILED,
   type RefusedBookingReply,
 } from "./_lib/booking-create-refusals";
-import { DiscardedChoicesNotice } from "./_components/discarded-choices-notice";
 import { DeskQuestionPanel } from "./_components/desk-question-panel";
 import { LateContactNotice } from "./_components/late-contact-notice";
 import type { DeskPress } from "./_lib/desk-questions";
