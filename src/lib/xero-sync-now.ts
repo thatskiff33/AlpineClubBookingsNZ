@@ -18,6 +18,7 @@ import type { CreditNote, Invoice } from "xero-node";
 import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
 import { type MissingRefundNote, readRetiredNotFoundInXero, retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { isStandingRetirement } from "@/lib/xero-refund-note-retirement-claim";
 import { CARD_REFUND_REVERSAL_INVOICE_ROLE } from "@/lib/xero-card-refund-reversal-outbox";
 
 export const XERO_SYNC_NOW_RATE_LIMIT = { id: "xero-sync-now", limit: 3, windowSeconds: 60 };
@@ -272,7 +273,7 @@ async function refundLinksOfPayment(paymentId: string | undefined): Promise<Refu
     const recountOwed = !row.active && retired !== null && !retired.recounted;
     if (!role || (!row.active && !retired)) return [];
     const note: MissingRefundNote = { creditNoteId: row.xeroObjectId, number: row.xeroObjectNumber, role, paymentId, countedCents: getRefundContributionCentsFromCreditNoteMetadata(row.metadata), recountOwed };
-    return [{ active: row.active, recountOwed, note, retired: retired ? { ...note, linkId: row.id, retiredAt: retired.retiredAt } : null }];
+    return [{ active: row.active, recountOwed, note, retired: retired && isStandingRetirement(row) ? { ...note, linkId: row.id, retiredAt: retired.retiredAt } : null }];
   });
 }
 

@@ -5498,7 +5498,6 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `card-refund-failed-later.test.ts`, `card-refund-failed-later-held.test.ts` and
   `card-refund-earlier-key.realdb.test.ts`.
 
-
 ## INV-PAY-188
 
 **Related:** **`INV-PAY-172`** (retirement), **`INV-ADDPAY-042`** (follow-up).
