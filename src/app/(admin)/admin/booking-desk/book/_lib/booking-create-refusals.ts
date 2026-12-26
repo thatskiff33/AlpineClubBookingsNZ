@@ -48,9 +48,24 @@ const draftRefusal = (status: number, body: unknown) =>
  * sentence says it could not be confirmed. A 403 is a refusal, never a question,
  * so callers read a confirm code with `apiQuestionCodeFromBody(status, data)`.
  */
-export type BookingReply =
-  | { kind: "saved"; id: string }
-  | { kind: "refused"; status: number; data: Record<string, unknown>; message: string };
+export type RefusedBookingReply = { kind: "refused"; status: number; data: Record<string, unknown>; message: string };
+export type BookingReply = { kind: "saved"; id: string } | RefusedBookingReply;
+
+/**
+ * A refusal that lands after the officer has left the booking it is about. It
+ * names that booking, because another may be on the page, and says the buttons
+ * act on what is shown now, because `message` may ask for another press. It gives no advice
+ * of its own: `message` may say to check for the booking first (`INV-PAY-182`).
+ */
+export function lateRefusal(
+  message: string,
+  action: "confirm" | "draft",
+  bookedFor: string,
+  stay: string,
+): string {
+  const [tried, it] = action === "draft" ? ["save a draft", "draft"] : ["make a booking", "booking"];
+  return `The page has changed since you tried to ${tried} for ${bookedFor}, ${stay}, and its buttons act on what it shows now. About that ${it}: ${message}`;
+}
 
 /** Posts a create (`draft` false) or a draft. */
 export async function postBooking(payload: unknown, draft: boolean): Promise<BookingReply> {
