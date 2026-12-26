@@ -53,6 +53,7 @@ const CENSUS: Record<string, { quoted: string; procedure: copy.DeadCardRefundRep
   SUPERSEDED_CHARGE_GAP_HINT: { quoted: "Paid another way cannot close it either, so", procedure: "A" },
   SUPERSEDED_PAYMENT_SHORT_HINT: { quoted: "Paid another way cannot close it either, because its payment as a whole reads as holding less than both this refund and its charge", procedure: "C" },
   NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL: { quoted: "No Stripe refund on this payment is matched to this card refund", procedure: "B" },
+  HELD_ROW_ALREADY_PAID_ADVICE: { quoted: "never use Paid another way: close it with Nothing left owed where Stuck States offers that", procedure: null },
   HELD_ROW_NOTHING_LEFT_OWED_ADVICE: { quoted: "If nothing is left owed, there is nothing to close there", procedure: "B" },
   EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT: { quoted: "Nothing is left owed on it, so no button closes it", procedure: "B" },
   DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL: { quoted: "This card refund is recorded against a different booking from its payment, which should not happen", procedure: "C" },
@@ -129,6 +130,20 @@ describe("the guide: the census table in docs/guides/stuck-states.md", () => {
     expect(census).toMatch(/dry run first/);
     expect(census).toMatch(/never moves money/);
     expect(census).toMatch(/never writes to Xero/);
+  });
+
+  it("MUTATION: never says not to use Paid another way before it says to record a bank transfer nobody has recorded (#5535)", () => {
+    expect(copy.HELD_ROW_ALREADY_PAID_ADVICE).toMatch(/no card refund records that money yet, do not pay it again: record it with Paid another way\. If one transfer paid more than one card refund, record on each only its own share\. If it was for only part and they are still short, write it in Comments on the member's record now, .* choose that the club keeps the rest\. .*never use Paid another way/);
+    // A list's bullets, each on one line: both lists of the guide that say when never to use it, and the repair's own text.
+    const flat = (document: string) => document.replace(/\n(?![\n|#-])\s*/g, " ").split("\n");
+    const bullets = flat(guide).filter((line) => line.startsWith("- "));
+    const never = bullets.flatMap((line, at) => (line.includes("never use **Paid another way**") ? [at] : []));
+    expect(never).toHaveLength(2);
+    for (const at of never) {
+      expect(bullets[at]).toContain("including by a transfer another row records:");
+      expect(bullets.slice(at - 2, at).join(" ")).toMatch(/no row records that money:\*\* do not pay it again\. Record it with \*\*Paid another way\*\*\. If one transfer paid more than one row, record on each only its own share.* still short, write it in \*\*Comments\*\* .*\*\*The club keeps the rest\*\*/);
+    }
+    expect(flat(read("docs/MAINTENANCE.md")).find((line) => line.includes("never **Paid another way**: it stays in Refunds owed"))).toContain("no row records it, the officer records it with **Paid another way**");
   });
 
   it("MUTATION: quotes every sentence on a row that names the same procedure and says whether it can still happen", () => {

@@ -14,9 +14,10 @@
  *   answered yet): through the failure record - the refunds the ledger writer
  *   recorded as failed after they counted (`failedRefundIds` on a card refund
  *   row's slices, or a row of its own, `card_refund_failed_later_<refund>`),
- *   at their `PaymentRefund` amounts, less every reversal ever raised on the
- *   payment, voided ones included, so a failure a reversal answered is never
- *   taken off a second time. Never more than the payment's refund notes cover
+ *   at their `PaymentRefund` amounts, less the reversal ever raised for each
+ *   close on the payment, voided ones included and one made again counted
+ *   once, so a failure a reversal answered is never taken off a second time,
+ *   nor another failure hidden by the replacement (ALP-1160). Never more than the payment's refund notes cover
  *   above the cash still standing (`readRefundNoteCoverageAboveCashCents`, the
  *   reader a "Paid another way" close's card cover shares), with none of the
  *   close's adjustments for documents still queued: this follows what Xero

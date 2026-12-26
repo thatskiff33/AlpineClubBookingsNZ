@@ -2132,6 +2132,7 @@ describe("outcome writes never replace a recorded success (#4356, INV-INT-029)",
     startedAt?: Date | null;
     status?: StatusFilter;
     lastErrorCode?: CodeFilter;
+    manuallyResolvedAt?: null;
     OR?: Where[];
     AND?: Where[];
   };
@@ -2154,6 +2155,7 @@ describe("outcome writes never replace a recorded success (#4356, INV-INT-029)",
       (where.startedAt === null ? row.startedAt === null : where.startedAt.getTime() === row.startedAt?.getTime())) &&
     (where.status === undefined || statusMatches(row.status, where.status)) &&
     (where.lastErrorCode === undefined || codeMatches(row.lastErrorCode, where.lastErrorCode)) &&
+    (where.manuallyResolvedAt === undefined || !row.manuallyResolvedAt) &&
     (where.OR === undefined || where.OR.some((branch) => whereMatches(row, branch))) &&
     (where.AND === undefined || where.AND.every((branch) => whereMatches(row, branch)));
 
@@ -2198,7 +2200,7 @@ describe("outcome writes never replace a recorded success (#4356, INV-INT-029)",
     mocks.operationFindUniqueOrThrow.mockImplementation(xeroSyncOperation.findUniqueOrThrow);
     return {
       row,
-      store: { xeroSyncOperation } as never,
+      store: { xeroSyncOperation, $executeRaw: mocks.txExecuteRaw } as never,
       remove: () => {
         present = false;
       },
@@ -2496,6 +2498,79 @@ describe("outcome writes never replace a recorded success (#4356, INV-INT-029)",
       expect(mocks.txLinkUpsert).not.toHaveBeenCalled();
       expect(trace).toHaveBeenCalledTimes(1);
       expect(trace).toHaveBeenCalledWith({ id: "op_shared", startedAt: claimedAt }, expect.objectContaining(lateObject), false, false);
+    });
+
+    it.each(["PARTIAL", "SUCCEEDED"])("MUTATION: `keepResolvedByHand` leaves a row an officer resolved as it is; without it a late %s lands (ALP-1160)", async (status) => {
+      const resolved = () => {
+        const one = oneRow("FAILED", "inv_officer");
+        one.row.manuallyResolvedAt = new Date("2026-07-01T00:00:00.000Z");
+        onModuleClient(one.store);
+        return one;
+      };
+      const kept = resolved();
+      await expect(
+        completeXeroSyncOperation(xeroClaim("op_shared"), { status, ...lateObject }, { keepResolvedByHand: true }),
+      ).resolves.toBeNull();
+      expect(kept.row).toMatchObject({ status: "FAILED", xeroObjectId: "inv_officer" });
+
+      const written = resolved();
+      await completeXeroSyncOperation(xeroClaim("op_shared"), { status, ...lateObject });
+      expect(written.row).toMatchObject({ status, xeroObjectId: "inv_late" });
+
+      const nobodyResolved = oneRow("RUNNING");
+      onModuleClient(nobodyResolved.store);
+      await completeXeroSyncOperation(xeroClaim("op_shared"), { status, ...lateObject }, { keepResolvedByHand: true });
+      expect(nobodyResolved.row).toMatchObject({ status, xeroObjectId: "inv_late" });
+    });
+
+    it("MUTATION: a success with `keepResolvedByHand` lands on no finished row, whose invoice stays; without it one does (ALP-1160)", async () => {
+      const finished = oneRow("SUCCEEDED", "inv_first");
+      onModuleClient(finished.store);
+      await expect(completeXeroSyncOperation(xeroClaim("op_shared", EARLIER), { responsePayload: { skipped: true } }, { keepResolvedByHand: true })).resolves.toBeNull();
+      expect(finished.row).toMatchObject({ status: "SUCCEEDED", xeroObjectId: "inv_first" });
+      await completeXeroSyncOperation(xeroClaim("op_shared", EARLIER), { responsePayload: { skipped: true } });
+      expect(finished.row).toMatchObject({ status: "SUCCEEDED", xeroObjectId: null });
+    });
+
+    it("MUTATION: a success with `keepResolvedByHand` writes nothing on a later claim's RUNNING row (ALP-1160)", async () => {
+      const { row, store } = oneRow("RUNNING");
+      const before = { ...row };
+      onModuleClient(store);
+      await expect(completeXeroSyncOperation(xeroClaim("op_shared", EARLIER), { responsePayload: { skipped: true } }, { keepResolvedByHand: true })).resolves.toBeNull();
+      expect(row).toEqual(before);
+    });
+
+    it.each([
+      { state: "resolved", row: () => oneRow("FAILED", "inv_officer"), resolved: true },
+      { state: "finished", row: () => oneRow("SUCCEEDED", "inv_first"), resolved: false },
+    ])("MUTATION: a success given `replacedByHand` keeps off a $state row only where an officer gave another object, asked under the row's lock (ALP-1160)", async ({ row: make, resolved }) => {
+      const trace = await traced();
+      for (const replaced of [true, false]) {
+        const { row, store } = make();
+        if (resolved) row.manuallyResolvedAt = new Date("2026-07-01T00:00:00.000Z");
+        const before = { ...row };
+        onModuleClient(store);
+        mocks.txExecuteRaw.mockClear();
+        const replacedByHand = vi.fn(async () => replaced);
+        await completeXeroSyncOperation(xeroClaim("op_shared"), { ...lateObject }, { replacedByHand });
+        const [sql, lockedId] = mocks.txExecuteRaw.mock.calls[0] as unknown as [TemplateStringsArray, string];
+        expect([sql.join("?"), lockedId]).toEqual([expect.stringMatching(/FROM "XeroSyncOperation" WHERE "id" = \? FOR UPDATE/), "op_shared"]);
+        expect(mocks.txExecuteRaw.mock.invocationCallOrder[0]!).toBeLessThan(replacedByHand.mock.invocationCallOrder[0]!);
+        if (replaced) expect(row).toEqual(before);
+        else expect(row).toMatchObject({ status: "SUCCEEDED", xeroObjectId: "inv_late" });
+      }
+      expect(trace).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: a PARTIAL kept off a resolved row is traced, unless an officer gave another object in its place (ALP-1160)", async () => {
+      const trace = await traced();
+      for (const replaced of [true, false]) {
+        const { row, store } = oneRow("FAILED");
+        row.manuallyResolvedAt = new Date("2026-07-01T00:00:00.000Z");
+        onModuleClient(store);
+        await completeXeroSyncOperation(xeroClaim("op_shared"), { status: "PARTIAL", ...lateObject }, { keepResolvedByHand: true, replacedByHand: async () => replaced });
+        expect(trace).toHaveBeenCalledTimes(replaced ? 0 : 1);
+      }
     });
 
     it("warns inside the refused write, naming the object and both claims", async () => {

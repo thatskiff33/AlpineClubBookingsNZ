@@ -50,6 +50,7 @@ import { nextRefusedRefundKeySuffix } from "@/lib/payment-recovery-keys";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { PartialRefundError, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
+import { sameCardDebt } from "@/lib/refund-slice-evidence";
 import { isSettledPrePersistedDoorKey } from "@/lib/settled-pre-persisted-doors";
 import { formatCents } from "@/lib/utils";
 
@@ -135,8 +136,7 @@ export function sliceAfterRecordedRefusals(
 ): RefundAllocationSlice {
   let stripeKeySuffix: string | undefined;
   for (const refund of recorded) {
-    const same = refund.paymentTransactionId === slice.paymentTransactionId && refund.amountCents === slice.amountCents;
-    if (same && isRefusedRefundStatus(refund.status)) stripeKeySuffix = nextRefusedRefundKeySuffix(stripeKeySuffix);
+    if (sameCardDebt(refund, slice) && isRefusedRefundStatus(refund.status)) stripeKeySuffix = nextRefusedRefundKeySuffix(stripeKeySuffix);
   }
   return stripeKeySuffix ? { ...slice, stripeKeySuffix } : slice;
 }

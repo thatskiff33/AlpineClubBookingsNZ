@@ -33,6 +33,8 @@ files=(
   src/lib/__tests__/card-refund-void-answer.realdb.test.ts
   # ALP-1102: a failed refund's reversal resolved by hand, its invoice made or not, and what the officer is then asked.
   src/lib/__tests__/card-refund-void-hand-resolved-reversal.realdb.test.ts
+  # ALP-1160: that reversal's invoice voided in Xero and made again, its new number recorded, and what each refund is then credited.
+  src/lib/__tests__/card-refund-void-replaced-reversal.realdb.test.ts
   src/lib/__tests__/resolved-voided-refund-note-coverage.realdb.test.ts
   # #4069: cash-cover evidence and snapshot coherence over the real writers.
   src/lib/__tests__/booking-cash-evidence.realdb.test.ts
