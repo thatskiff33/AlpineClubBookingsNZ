@@ -118,6 +118,18 @@ describe.skipIf(!RUN)("caller-held advisory key checks in PostgreSQL", () => {
     }, { timeout: 15_000 });
   });
 
+  // #5535: the failed-later card refund writer asks for key 1 under the Payment row, so it must never wait for it.
+  it("the global try-lock is refused at once while another connection holds key 1, and holds it to the end of the transaction otherwise", async () => {
+    const { assertGlobalLockHeld, tryAcquireGlobalLock } = await import("@/lib/global-lock-held");
+    await db.$transaction(async (holder) => {
+      expect(await tryAcquireGlobalLock(holder)).toBe(true);
+      expect(await tryAcquireGlobalLock(holder)).toBe(true);
+      await expect(assertGlobalLockHeld(holder, "proof")).resolves.toBeUndefined();
+      await db.$transaction(async (other) => { expect(await tryAcquireGlobalLock(other)).toBe(false); });
+    }, { timeout: 15_000 });
+    await db.$transaction(async (tx) => { await expect(assertGlobalLockHeld(tx, "proof")).rejects.toMatchObject({ name: "GlobalLockNotHeldError" }); });
+  });
+
   // Losing one half of a two-int key, or the identity of lock 1, must still refuse.
   it("refuses member B when this transaction holds only member A's credit-ledger key", async () => {
     const { assertMemberCreditLedgerLockHeld, lockMemberCreditLedger } = await import("@/lib/member-credit-ledger-lock");
