@@ -141,7 +141,10 @@ what that member receives.
    **Payment method** (Card or Internet Banking).
 4. Click **Confirm Booking** (or **Save as Draft** to hold it without
    confirming). Over-capacity bookings must be confirmed with the explicit
-   over-capacity button and cannot be saved as drafts.
+   over-capacity button and cannot be saved as drafts. A booking that also has
+   non-member guests on nights with no adult member staying needs a reason as
+   well: the page asks one question at a time, and remembers your answer to the
+   first while you answer the second.
 5. In the **Email the member about this booking?** dialog, choose **Create and
    email member** or **Create without emailing**. Your choice is recorded in the
    audit log.
@@ -218,6 +221,11 @@ This is a wizard, not a settings page. The inputs it collects:
 | The whole page shows a view-only notice | Your admin role can view booking tools but not create bookings | Ask a full admin for bookings edit access |
 | Only the lodge kiosk matched the member search | You searched a term that only matches the shared kiosk login | Search by the member's own name or email — the kiosk cannot own bookings |
 | "Some nights are over lodge capacity" panel | The booking exceeds available beds | Review the per-night list and press **Confirm over-capacity and create**, or reduce guests/dates |
+| "No adult member is staying with these guests" panel | The club's hosting rule applies: non-member guests are staying on a night with no adult member | Type the reason and press **Record the reason and create** (or **Record the reason and save the draft**), or change the guests or dates. The reason and your name are recorded with the booking |
+| A panel says "This has changed since you answered" | You had already answered, but the nights, the number over capacity or the club's hosting rule are not what they were | Read the panel again and answer it again. The page keeps an answer only for the booking on it: another member, party, stay or lodge, or going back a step, starts again |
+| "The free beds for these dates could not be checked" | The connection dropped while the dates were being checked, so the page stays on Step 1 | Check your connection, then choose the dates again |
+| "Still waiting for an answer about the earlier booking for …" (or draft) at the end of the review | You moved on before the page had an answer to **Confirm Booking** or **Save as Draft**. The buttons stay blocked so that one press is dealt with at a time | Wait. The buttons come back when the answer arrives, or the page opens the earlier booking if it was made |
+| "… was saved as a non-member contact" | You pressed **Create new & continue**, then left the form before the answer came. The contact was made, but the page stayed on what you had moved on to | Carry on. To book for them later, start a **Non-member booking**, type their name and press **Use existing** |
 | Confirm fails with a XERO_PERIOD_LOCKED error | The Xero accounting period for that date is locked | Choose a date outside the locked period, or unlock the period in Xero |
 | "An earlier press on this page already made a booking in …'s name for …" (or saved a draft) | An earlier **Confirm Booking** or **Save as Draft** on this page went through but its reply was lost, and this press was not the same: the member, party, dates, price, options or the choice about emailing the member have changed, or it was the other button | The name is the member the earlier booking is for, who may not be the one picked now. Press **Open that booking** to check it. To make a separate booking, press the button again |
 | "An earlier press on this page went through, but what it made in …'s name has since been changed" (or cancelled, or removed) | The booking or draft an earlier press made is no longer as it was left | The name is the member that booking was for, who may not be the one picked now; a deleted draft shows no name. If it was changed it still stands: press **Open that booking** to check it. To make a new one, press the button again |

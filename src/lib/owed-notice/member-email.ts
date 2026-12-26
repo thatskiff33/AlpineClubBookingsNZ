@@ -12,7 +12,8 @@
  * payment link's first attempt does not: it decides from what the send
  * returned, as before #5433, revoking a link whose email was not delivered so
  * the job's next extension sends a fresh one (`split-guest-payment-link-notice.ts`);
- * - told (sent, or withheld by "No emails" or a non-production copy): settled;
+ * - told (sent, may already have arrived, or withheld by "No emails" or a
+ *   non-production copy): settled;
  * - held back by the installation's environment gate (an undeclared role, a
  *   misplaced capture transport): settled, as before #5433, because the gate
  *   writes that row to the retry ceiling and it waits in the email-failure
@@ -107,7 +108,8 @@ export async function owedMemberEmailOutcome({ emailLogId, label, log, alertOffi
  * false. The hard ceiling (`OWED_NOTICE_HARD_CEILING_MULTIPLE`) still clears
  * it, and once the cron gives up the row reads undeliverable and the alert
  * goes, unless the first copy may have arrived: that row reads as told
- * (`isUnconfirmedDeliveryAwaitingOfficer`). A template whose body is never kept
+ * (`unconfirmed`), even when the copy the cron gave up on was withheld or its
+ * address blocked (ALP-1141). A template whose body is never kept
  * (`booking-confirmed`) is never `retrying`. Never throws.
  */
 export async function owedMemberEmailPastCutoff({ emailLogId, label, log, alertOfficers }: OwedMemberEmail): Promise<OwedNoticeOutcome> {
