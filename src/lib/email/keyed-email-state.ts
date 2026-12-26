@@ -15,12 +15,15 @@
  * - `unconfirmed`: it may already have arrived, and nobody can say
  *   (`INV-INT-043`). `QUEUED` on its first attempt (the stated
  *   crash-during-the-provider-call limit: the provider may have it), or a row
- *   the stranded-email sweep has since flagged `UNCONFIRMED` (#5298). Nothing
- *   that then happens to a SECOND copy takes that back: an officer's Try again
- *   that fails (ALP-1121), that the booking's "No emails" withholds or that a
- *   blocked address stops (ALP-1141) leaves the first copy as likely to have
- *   arrived as before. Told, so nobody is told that nothing reached the member,
- *   but never reported as sent;
+ *   the stranded-email sweep has since flagged `UNCONFIRMED` (#5298). A SECOND
+ *   copy stopped before it is sent does not take that back: an officer's Try
+ *   again that fails (ALP-1121), that the booking's "No emails" withholds or
+ *   that a blocked address stops (ALP-1141) leaves the first copy as likely to
+ *   have arrived as before. Told, so nobody is told that nothing reached the
+ *   member, but never reported as sent. Stated limit: a second copy the mail
+ *   server ACCEPTS replaces the mark (the retry job's claim), so if that copy
+ *   then bounces the row reads `undeliverable`, although the first copy may
+ *   have arrived;
  * - `withheld`: held back by design, the booking's "No emails" or a
  *   non-production copy. Told, for every decision but the admin waitlist page,
  *   which still shows a live offer nobody was told about;
@@ -53,7 +56,6 @@ import { EmailLogStatus, type EmailHandoverState } from "@prisma/client";
 
 import { replayInFlightWindowMs } from "@/lib/email/replay-in-flight";
 import { firstCopyMayHaveArrived, isReplayableFailedEmail } from "@/lib/email/retry-selection";
-import { prisma } from "@/lib/prisma";
 
 export type KeyedEmailState = "sent" | "unconfirmed" | "withheld" | "retrying" | "undeliverable" | "not-sent";
 
@@ -139,15 +141,3 @@ export const KEYED_EMAIL_ROW_SELECT = {
   htmlBody: true,
   bookingRetryHtmlBody: true,
 } as const;
-
-/** The state of the keyed email at `emailLogId`, read outside any transaction. */
-export async function readKeyedEmailState(emailLogId: string): Promise<KeyedEmailState> {
-  const row = await prisma.emailLog.findUnique({ where: { id: emailLogId }, select: KEYED_EMAIL_ROW_SELECT });
-  return keyedEmailRowState(row);
-}
-
-/** `isKeyedEmailRowTold` for the keyed email at `emailLogId`; false for no row. */
-export async function readKeyedEmailTold(emailLogId: string): Promise<boolean> {
-  const row = await prisma.emailLog.findUnique({ where: { id: emailLogId }, select: KEYED_EMAIL_STATUS_SELECT });
-  return row !== null && isKeyedEmailRowTold(row);
-}

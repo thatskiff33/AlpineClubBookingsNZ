@@ -2,7 +2,9 @@
   member was not told, when the offer email may only have arrived (ALP-1141).**
   If the app stops while it is sending an offer email, nobody can say whether
   the member has it. The **Admin Waitlist Offer** alert now says so and asks for
-  a check with the member, instead of saying the offer has been sent. If an
+  a check with the member, instead of saying the offer has been sent. It also
+  waits while the offer email is recorded but not yet handed to the mail server,
+  and is not sent if the offer ends during that wait. If an
   officer then presses **Try again** while **No emails** is on for the booking,
   or the member's address is blocked, the Waitlist page keeps **Offer email may
   already have arrived** and says why the second copy was not sent. The booking

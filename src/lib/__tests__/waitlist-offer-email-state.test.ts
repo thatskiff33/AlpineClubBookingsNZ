@@ -50,6 +50,9 @@ describe("offerEmailRowState", () => {
     ["no row", null, "not-sent", false],
     ["SENT", { status: EmailLogStatus.SENT, attempts: 1, ...body(true) }, "sent", true],
     ["QUEUED on its first attempt (the crash-during-the-provider-call limit)", { status: EmailLogStatus.QUEUED, attempts: 1, ...body(true) }, "unconfirmed", true],
+    // ALP-1141: the Waitlist page's reading is the shared one; the offer's notices and the lapse do not count it as told.
+    ["QUEUED and never handed over", { status: EmailLogStatus.QUEUED, attempts: 1, ...body(true), handoverState: EmailHandoverState.PENDING }, "unconfirmed", false],
+    ["QUEUED and handed over (the app stopped during the send)", { status: EmailLogStatus.QUEUED, attempts: 1, ...body(true), handoverState: EmailHandoverState.STARTED }, "unconfirmed", true],
     ["QUEUED past its first attempt, claimed within the replay window (the retry cron is replaying it)", { status: EmailLogStatus.QUEUED, attempts: 2, ...body(true) }, "retrying", false],
     ["QUEUED past its first attempt and older than the replay window (a replay whose SENT write failed, or that died: round 3, item 1)", { status: EmailLogStatus.QUEUED, attempts: 2, ...body(true, STALE) }, "unconfirmed", true],
     ["withheld by No emails", { status: EmailLogStatus.SKIPPED_NO_EMAILS, attempts: 1, ...body(false) }, "withheld", true],

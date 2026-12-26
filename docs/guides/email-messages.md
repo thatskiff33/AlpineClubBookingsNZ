@@ -571,12 +571,12 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > them. It goes to officers who receive waitlist offer alerts (the **Waitlist
 > offers** preference, which mutes both), and its wording is editable like the
 > others. Its `{{noticeNote}}` token holds the whole instruction for that
-> email. The **Admin Waitlist Offer** alert still goes for every offer, once
-> what became of the offer email is known (it may wait while a failed send is
-> retried). It says which in the new `{{offerNote}}` token: sent, possibly
-> delivered (the app stopped while sending it, so check with the member before
-> anyone sends it again), withheld by
-> the booking's **No emails** switch, or not delivered (alongside the
+> email. The **Admin Waitlist Offer** alert goes once what became of the offer
+> email is known. It waits while a failed send is retried, and while the email
+> is recorded but not yet handed to the mail server; if the offer ends during
+> either wait, it is not sent. It says which in the new `{{offerNote}}` token:
+> sent, possibly delivered (the app stopped while sending it, so check with the
+> member before anyone sends it again), withheld by the booking's **No emails** switch, or not delivered (alongside the
 > **Waitlist email not sent** alert). It states the deadline in force with
 > `{{expiresAt}}`, in place of a fixed "48 hours". `{{offerNote}}` is now a
 > required token. A saved copy of that template written before this version

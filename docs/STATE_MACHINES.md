@@ -3800,8 +3800,13 @@ the row is the cron's while the cron can still replay it, and reads as
 stopped by a blocked address (ALP-1141). Any other `FAILED` row or a `BOUNCED`
 one is undeliverable; no row is never sent. The officers' routine offer alert
 says an `unconfirmed` email may or may not have been delivered, never that the
-offer was sent (`waitlist-offer-alert-note.ts`), and waits while the row is
-recorded but not yet handed to the mail server (`isNeverHandedOver`). Both the first attempt
+offer was sent (`waitlist-offer-alert-note.ts`). **One exception to the first
+attempt's `QUEUED`:** a row recorded but not yet handed to the mail server
+(`isNeverHandedOver`) is not told, since nothing of it has gone. Both the
+officers' alert and the member's own notice wait while the row is so: after the
+first attempt, in the sweep and past the cut-off, with no restart and no second
+send, because the retry job, which runs that sweep first, has yet to send the
+email or give up on it (ALP-1141). Both the first attempt
 and the sweep read the row again after their send, because a send can return
 without reaching the member: a suppressed address is recorded `BOUNCED`, and
 an empty or placeholder address is recorded nowhere. Told, the notice clears;
@@ -3833,6 +3838,7 @@ recorded as withheld, which counts as told.
 WAITLIST_OFFERED, offer email owed -> first attempt sends -> window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email told -> cleared, window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email the retry cron's -> kept, window unchanged
+WAITLIST_OFFERED, offer email owed -> any reading, past the cut-off too: email never handed over -> kept, window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email undeliverable, or the address cannot be emailed -> officers alerted once, window unchanged
 WAITLIST_OFFERED, offer email owed -> any send returns, row not told -> officers alerted once (or kept while the retry cron has it)
 WAITLIST_OFFERED, offer email owed -> sweep: never sent -> restart once (lock(1) + lodge, guarded) -> send with the deadline in force

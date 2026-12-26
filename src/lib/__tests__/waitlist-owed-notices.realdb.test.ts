@@ -29,11 +29,14 @@
  * as not told, and the officers hear once; a suppressed address gets no
  * restart; a replayable `FAILED` offer email is retired once the offer is over.
  *
- * ALP-1141 adds the real Try again and the real email retry job, the only case
- * that runs as a live site (`liveSite`, with a mail transport that must never
- * be called): an offer email that may already have arrived, whose second copy
- * the booking's "No emails" or a blocked address stops, still reads as one that
- * may have arrived on the Waitlist page and in the lapse.
+ * ALP-1141 adds the real Try again and the real email retry job, in the only
+ * two cases that run as a live site (`liveSite`, whose mail transport is a
+ * double). An offer email that may already have arrived, whose second copy the
+ * booking's "No emails" or a blocked address stops (the transport is never
+ * called for it), still reads as one that may have arrived on the Waitlist page
+ * and in the lapse. And an offer email recorded but never handed over, which
+ * the mail server then refuses until the retry job gives up, leaves the
+ * officers with both their alerts, once each.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -86,9 +89,20 @@ vi.mock("@/lib/email/admin-alerts-waitlist-notice-unsent", async (importOriginal
   };
 });
 // ALP-1141: the retry job sends nothing at all on a non-production copy, so its
-// one case answers as a live site would while `on` is set, and hands out a
-// transport that only counts. Every other case reads the real policy.
-const liveSite = vi.hoisted(() => ({ on: false, sendMail: vi.fn(async () => ({ messageId: "race-5433w-fake" })) }));
+// cases answer as a live site would while `on` is set, and hand out a transport
+// that only counts, and refuses every message to `refuses`. Every other case
+// reads the real policy.
+const liveSite = vi.hoisted(() => {
+  const site = {
+    on: false,
+    refuses: null as string | null,
+    sendMail: vi.fn(async (message: { to: string }) => {
+      if (message.to === site.refuses) throw new Error("550 race-5433w refused");
+      return { messageId: "race-5433w-fake" };
+    }),
+  };
+  return site;
+});
 vi.mock("@/lib/environment-delivery-policy", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/environment-delivery-policy");
   return {
@@ -171,6 +185,7 @@ const CASES = {
   secondCopyNoEmails: caseIds("scn", 52 + 31),
   secondCopyBlocked: caseIds("scb", 55 + 31),
   lapseBeforeHandover: caseIds("lbh", 58 + 31),
+  handoverRefused: caseIds("hrf", 61 + 31),
 };
 
 /** A case's owner's address: a walk-in placeholder for the one case about it (round 2, item 2). */
@@ -407,6 +422,7 @@ let harnessRole: { restore: () => void } | undefined;
       resetStripeRaceHooks();
       outage.down = false;
       liveSite.on = false;
+      liveSite.refuses = null;
       liveSite.sendMail.mockClear();
       vi.mocked(email.sendWaitlistOfferEmail).mockClear();
       vi.mocked(email.sendWaitlistOfferExpiredEmail).mockClear();
@@ -760,7 +776,7 @@ let harnessRole: { restore: () => void } | undefined;
       await retryFailedEmails();
       liveSite.on = false;
 
-      expect(liveSite.sendMail.mock.calls.filter(([message]: unknown[]) => (message as { to: string }).to === ownerEmail(ids))).toEqual([]);
+      expect(liveSite.sendMail.mock.calls.filter(([message]) => message.to === ownerEmail(ids))).toEqual([]);
       expect(await prisma.emailLog.update({ where: { id: emailLogId }, data: { createdAt: offeredAt }, select: { status: true, handoverState: true } })).toEqual({
         status: stoppedAs,
         handoverState: "UNCONFIRMED",
@@ -778,6 +794,55 @@ let harnessRole: { restore: () => void } | undefined;
       expect((await readBooking(ids)).status).toBe("WAITLISTED");
       expect(await unsentAlertsFor(ids)).toBe(0);
       expect((await rows(ids)).expiredEmails).toHaveLength(1);
+    });
+
+    it("MUTATION: an offer email recorded but never handed over, then refused until the retry job gives up, leaves the officers with both alerts, once each, and no second send or window restart (ALP-1141)", async () => {
+      const ids = CASES.handoverRefused;
+      const offeredAt = new Date(Date.now() - 3 * HOUR);
+      const emailLogId = offerEmailId(ids, offeredAt);
+      const deliverers = notices.WAITLIST_OFFER_NOTICE_DELIVERERS;
+      // The app stopped after recording the email and before the hand-over.
+      await commitOfferThenStop(ids, offeredAt);
+      await offerEmailRow(ids, offeredAt, "QUEUED", 1, "PENDING");
+      await prisma.emailLog.update({
+        where: { id: emailLogId },
+        data: {
+          lastAttemptAt: offeredAt,
+          // Created first, so the retry job's batch of 50 oldest rows always holds it.
+          createdAt: new Date(Date.UTC(2000, 0, 1)),
+          // Who the email core recorded it for, without which the retry job retires it unsent (#2362).
+          bookingRecipientMemberId: ids.ownerId,
+          bookingBodyOverrideApplied: false,
+          bookingDetailLinkIncluded: false,
+        },
+      });
+
+      // Each run of the email retry job: the owed notices first, then the replay.
+      await drainOwedNotices(new Date(), { deliverers });
+      expect((await rows(ids)).markers).toHaveLength(2);
+      expect([await unsentAlertsFor(ids), await routineOfferAlertsFor(ids)]).toEqual([0, 0]);
+
+      liveSite.on = true;
+      liveSite.refuses = ownerEmail(ids);
+      for (let run = 1; run <= EMAIL_RETRY_MAX_ATTEMPTS + 1; run += 1) {
+        await retryFailedEmails();
+        // Past the backoff, for the next run.
+        await prisma.emailLog.update({ where: { id: emailLogId }, data: { lastAttemptAt: new Date(Date.now() - HOUR) } });
+      }
+      liveSite.on = false;
+      expect(await offerEmailRowAfter(ids, offeredAt)).toMatchObject({ status: "FAILED", attempts: EMAIL_RETRY_MAX_ATTEMPTS });
+      // The replays' own copies, every one refused; the first attempt never reached the server.
+      expect(liveSite.sendMail.mock.calls.filter(([message]) => message.to === ownerEmail(ids))).toHaveLength(EMAIL_RETRY_MAX_ATTEMPTS - 1);
+
+      await drainOwedNotices(new Date(Date.now() + HOUR), { deliverers });
+      await drainOwedNotices(new Date(Date.now() + 26 * HOUR), { deliverers });
+
+      expect([await unsentAlertsFor(ids), await routineOfferAlertsFor(ids)]).toEqual([1, 1]);
+      expect((await rows(ids)).markers).toEqual([]);
+      expect(offerSendsFor(ids)).toHaveLength(0);
+      expect((await rows(ids)).offerEmails).toEqual([{ id: emailLogId }]);
+      expect((await readBooking(ids)).waitlistOfferExpiresAt).toEqual(new Date(offeredAt.getTime() + WINDOW_MS));
+      expect(await prisma.auditLog.count({ where: { targetId: ids.bookingId, action: "waitlist.offer_window_restarted" } })).toBe(0);
     });
 
     it("retires a replayable FAILED offer email when the sweep finds the offer over, and sends and restarts nothing (round 2, item 4)", async () => {
