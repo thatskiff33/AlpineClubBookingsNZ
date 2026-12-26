@@ -1081,6 +1081,11 @@ describe("redact-sensitive-json", () => {
       [`password=\\"ab\\"\\ntoken=${VALUE} x`, "password=[REDACTED]token=[REDACTED] x"],
       [`password=\\"ab\\"|"token": ${VALUE} x`, 'password=[REDACTED]"token":[REDACTED] x'],
       [`password=\\"ab\\"|'token': '${VALUE}' x`, "password=[REDACTED]'token':[REDACTED] x"],
+      // The sign-in header's name keeps its opening quote too, or that would close the value around it.
+      [
+        `Authorization: Basic "ab c/token=\\"ab\\"|d"Authorization": Bearer 'ab ${VALUE}' x`,
+        `Authorization: Basic "[REDACTED] c/token=[REDACTED]"Authorization": Bearer '[REDACTED]' x`,
+      ],
       // So does a value that this one is inside of.
       [`Authorization=Bearer ' ${VALUE} secret=\`ab\`|cd' x`, "Authorization=Bearer '[REDACTED]' x"],
       [`Authorization: Bearer "ab ${VALUE} secret=\`ab\`|cd"} x`, 'Authorization: Bearer "[REDACTED]"} x'],

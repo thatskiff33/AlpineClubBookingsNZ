@@ -329,7 +329,7 @@ const NO_EMPTY_SCHEME = `(?!\\\\*["'\`](?:Basic|Bearer)(?=[\\s\\\\])(?:\\s|\\\\$
 /** A character of text joined on to a value: it stops at the next credential. */
 const JOINED_CHAR = `(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])`;
 /** Text joined on after a closed quote. It leaves a quote that closes one around it, and the next name's own opening quote. */
-const JOINED_ON = `(?:(?!\\\\?["'\`](?!\\w)|\\\\?["'\`]${TEXT_CREDENTIAL_NAMES}(?:"\\s*:|${NAME_QUOTE}\\s*${SEPARATOR}))${JOINED_CHAR})*`;
+const JOINED_ON = `(?:(?!\\\\?["'\`](?!\\w)|\\\\?["'\`](?:${HEADER_IN_QUOTES}|${TEXT_CREDENTIAL_NAMES}(?:"\\s*:|${NAME_QUOTE}\\s*${SEPARATOR})))${JOINED_CHAR})*`;
 /**
  * After a value in escaped quotes or backticks, where `|`, `<` or a written break joins on
  * more of it. After a plain quote or a bracket those start the next column or line, which
