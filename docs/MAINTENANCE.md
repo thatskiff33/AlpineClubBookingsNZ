@@ -2968,8 +2968,8 @@ It is the same code, read-only, with no acknowledgement file, so every finding
 is reported. It records a bounded summary on its `CronJobRun` row (verdict,
 counts per class, up to 20 booking ids per class, the reconciliation totals)
 and emails admins who receive payment failure alerts once per new drift finding
-(a census class on a booking whose records disagree, or a refund debt out of
-balance between its members); known classes are never
+(a census class on a booking whose records disagree, or a refund debt below
+zero or out of balance between its members); known classes are never
 emailed, and a night with no new drift sends nothing. Stuck States
 shows the latest good run: drift as **Booking money records disagree**, known
 classes as **Known booking money classes not acknowledged**, and **Money check

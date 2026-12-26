@@ -4910,19 +4910,19 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 ## INV-PAY-166
 
 **Related:** **`INV-MONEY-037`**, **`INV-MONEY-031`** (the censuses),
-**`INV-PAY-047`** point (3), **`INV-LOCK-001`** (no lock).
+**`INV-PAY-047`** point (3), **`INV-LOCK-001`**.
 
 - **Both booking money censuses run nightly, read-only** (#4910). The
   `booking-money-census` job (05:30 club time) calls
   `censusBookingLedgerProjection` and `censusBookingMoneyReconciliation` as
   they are. It reads the zone and `journalInactive` outside the snapshots,
-  takes no lock, repairs nothing. It writes only its `CronJobRun` row
+  takes no lock, repairs nothing, writes only its `CronJobRun` row
   (verdict, counts, up to 20 booking ids per class), alert claims in
   `AlertCooldown`, and email rows.
 - **Only drift is emailed, once** (owner decision, 28 Nov 2026). A finding
   is a census class on a booking, or one refund debt below zero or unbalanced
-  between members (`REFUND_PAYABLE_UNBALANCED`, #5668), keyed by the debt and marked
-  repairable or not; one admin email names each new drift finding, never
+  between members (`REFUND_PAYABLE_UNBALANCED`, #5668), keyed by the debt and
+  marked repairable or not; one admin email names each new drift finding, never
   again. One instance at a time runs the alert step; another skips it. Known
   classes are never emailed. A send that reached nobody is retried; its run
   warns on Background Jobs.
