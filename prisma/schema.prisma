@@ -3769,6 +3769,24 @@ model ManualRefundTask {
   setAsideAt          DateTime?
   setAsideNote        String?                @db.VarChar(500)
   setAsideByMemberId  String?
+  /// ALP-1136 (`INV-PAY-184`): the Xero ids of every payment the invoice listed
+  /// when this task was raised for a late bank transfer, or, on a part-payment
+  /// review, every id its notes have seen. Ids and nothing else: they say whether
+  /// the payments on the invoice have changed since. An empty list, which is how a
+  /// NULL reads, means not recorded: every row before ALP-1136, one an older
+  /// server raised, and a reading that did not list the payments in full. No
+  /// CHECK, so the previous app version, which never names it, still writes.
+  lateCashXeroPaymentIds   String[]
+  /// ALP-1136 (`INV-PAY-184`): the `PaymentTransaction` recorded with this task's
+  /// transfer, for "the money never arrived" to take out again. NULL with ids
+  /// recorded means none was written, as the receipts held the cash already. A
+  /// plain id with no foreign key, as `occurrenceKey` is.
+  lateCashReceiptId        String?
+  /// ALP-1136 (`INV-PAY-184`): set only when an officer dismissed this task as
+  /// "the money never arrived" (stored as RAISED_IN_ERROR): what its receipt held
+  /// before it was set to 0, or 0 when none was written. A reopen puts the
+  /// receipt back to it and clears it.
+  neverArrivedReceiptCents Int?
   createdAt           DateTime               @default(now())
   updatedAt           DateTime               @updatedAt
 
