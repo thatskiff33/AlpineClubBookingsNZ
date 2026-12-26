@@ -5855,9 +5855,15 @@ FAILED/PARTIAL -> officer marks it resolved in Xero -> done: status unchanged,
   is running, or the invoice is recorded for something else. Resolved without
   either (an older release) -> still on the active failure list, still counted
   as on its way, until an officer says. None made -> a number, if the invoice
-  turns up; a number is final; the first mark and reason stay. None made ->
+  turns up; the first mark and reason stay. A number -> another number, once
+  every reversal invoice on record for the refund was voided or deleted in Xero
+  (ALP-1160), by its recorded status; never "none was made". None made ->
   neither, when the app's own stalled run comes back with an invoice: the row
   asks again, naming it (`recordCreatedReversalInvoice`)
+SUCCEEDED -> SUCCEEDED (ALP-1160): a failed card refund's reversal invoice whose
+  every invoice on record was voided or deleted takes the number of the one made
+  in its place. Only its link and an audit entry say so: the row keeps its
+  status, its own invoice and no resolved mark, and no Retry runs it
 RUNNING -> FAILED with REVERSAL_INVOICE_UNRECORDED (INV-INT-055), written by the
   run whose invoice Xero made and the app could not record, in the write that
   names it; another run's claim on the row ends there. No Retry, Requeue or Retry
@@ -6692,6 +6698,33 @@ PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        debt already closed stays closed, and the failure is owed on
                        card_refund_failed_later_<refund>, made by that debt:
                        held if it was closed "Paid another way"; INV-PAY-142)
+(none)                (#5535 one of two refunds of one debt failing later while
+                       the one the debt closed on counts, or while a row already owes it:
+                       no row changes and none is raised, only an audit row,
+                       except on a held row (below).
+                       But the open row that alone can have sent it is
+                       re-planned on its next key, and owes nothing where
+                       another refund answered that debt and still pays it. One
+                       that had counted it owes that again by itself, and the
+                       officers are told of both;
+                       INV-PAY-185)
+(none) -> PENDING     (#5535 the same, where the app cannot tell what is still
+                       owed: card_refund_failed_later_<refund> is raised with
+                       its attempts spent, never sent, and the officers are
+                       told (raised-may-be-paid). An open row it had counted on
+                       has its slice marked with it and is not re-planned;
+                       INV-PAY-185)
+FAILED -> same        (#5535 an open row with its attempts spent that had counted
+                       on it, where another refund now pays the freed slice: the
+                       slice is re-planned, nothing is sent, and the officers are
+                       told the debt may be paid (re-planned-may-be-paid);
+                       INV-PAY-185)
+FAILED -> same        (#5535 a row held for a person that still owes, when a
+                       refund it was held for fails too: only its lastError
+                       changes, and the slice's next key where the row had
+                       counted that refund itself. It is never re-armed, and the
+                       officers are told
+                       (owed-on-held-row); INV-PAY-185)
 (none)                (#5535 a refund recorded as paying none, or whose match
                        was undone, failing later: no row changes and none is
                        raised. The officers are emailed once

@@ -752,7 +752,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
   it.each(["PENDING", "FAILED", "SUCCEEDED"])("MUTATION: #5535: a row held on the app's own refund beside a %s failed-later sibling is told what to do instead of waiting", (status) => {
     const held = deadOperation({ lastError: `Stripe refund to check: re_own. ${APP_REFUND_HOLD_REASON} The app sent nothing.` });
     expect(refuse(held, [later({ status })])).toBe(
-      "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. Pay only that, write it in Comments on the member's record, and tell whoever looks after the site.",
+      "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. If a transfer already made is not in Comments on the member's record, write it there and do not pay it again. Pay only what is short, write that there too, and tell whoever looks after the site.",
     );
     expect(refuse(held, [])).toBeNull();
   });

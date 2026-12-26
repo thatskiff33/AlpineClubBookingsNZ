@@ -47,6 +47,8 @@ export function cardRefundFailedLaterRefundId(key: string): string | null {
     ? key.slice(CARD_REFUND_FAILED_LATER_RECOVERY_PREFIX.length)
     : null;
 }
+/** Whether a row, open or closed, was raised to owe this failed refund: its key names it. */
+export const isRowOfFailedCardRefund = (row: { idempotencyKey: string }, stripeRefundId: string) => cardRefundFailedLaterRefundId(row.idempotencyKey) === stripeRefundId;
 /** The Stripe `reason` metadata of that retry; a failed refund carrying it was itself a retry. */
 export const CARD_REFUND_FAILED_LATER_REASON = "card_refund_failed_later";
 export { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, CARD_REFUND_STILL_OWED_REASON, buildCardRefundStillOwedRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys"; // #4516: a part close's still-owed rest; #5535: a closed match's debt after its Undo

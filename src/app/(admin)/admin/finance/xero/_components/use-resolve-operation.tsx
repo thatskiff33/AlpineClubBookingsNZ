@@ -8,7 +8,7 @@ import { formatCents } from "@/lib/utils"
 import { postJson } from "./api"
 import { resolveDialogDescription } from "./resolve-dialog-copy"
 import { useResolveWithNoteDialog } from "./resolve-with-note-dialog"
-import { useResolveWithReversalDialog, type ResolveWithReversalAnswer } from "./resolve-with-reversal-dialog"
+import { useResolveWithReversalDialog, type ResolveWithReversalAnswer, type ResolveWithReversalRequest } from "./resolve-with-reversal-dialog"
 import type { XeroOperation } from "./types"
 
 /**
@@ -18,7 +18,8 @@ import type { XeroOperation } from "./types"
  * resolved with the number of the note made in Xero, through a dialog that
  * stays open while the route checks it; a failed card refund's reversal asks
  * whether its invoice was made (ALP-1102); every other row asks only for a
- * reason. Its own module so the panel stays within its file-size budget.
+ * reason. "Record its replacement" gives the number of the invoice made in
+ * place of a voided reversal (ALP-1160). Its own module so the panel stays within its file-size budget.
  */
 export function useResolveOperation(input: {
   prompt: (options: PromptOptions) => Promise<string | null>
@@ -28,7 +29,7 @@ export function useResolveOperation(input: {
   setResolvingOperationId: (operationId: string | null) => void
   fetchOperations: () => Promise<void>
   onRefreshDiagnostics: () => void
-}): { resolveOperation: (operation: XeroOperation) => Promise<void>; resolveDialogs: ReactNode } {
+}): { resolveOperation: (operation: XeroOperation) => Promise<void>; recordReplacement: (operation: XeroOperation) => void; resolveDialogs: ReactNode } {
   const { prompt, failAction, clearActionError, onMessage, setResolvingOperationId, fetchOperations, onRefreshDiagnostics } = input
   const { openResolveWithNote, resolveWithNoteDialog } = useResolveWithNoteDialog()
   const { openResolveWithReversal, resolveWithReversalDialog } = useResolveWithReversalDialog()
@@ -56,6 +57,18 @@ export function useResolveOperation(input: {
     }
   }
 
+  const openReversal = (operation: XeroOperation, amountCents: number, asks: ResolveWithReversalRequest["asks"]) =>
+    openResolveWithReversal({
+      amountLabel: formatCents(amountCents, clubFormat),
+      asks,
+      submit: (answer) => send(operation.id, { ...answer, operationUpdatedAt: operation.updatedAt }),
+    })
+
+  /** Its own way in, on finished rows too: what refuses a resolve does not refuse this. */
+  const recordReplacement = (operation: XeroOperation) => {
+    if (operation.replaceReversalInvoiceAmountCents !== null) openReversal(operation, operation.replaceReversalInvoiceAmountCents, "replacement")
+  }
+
   const resolveOperation = async (operation: XeroOperation) => {
     // #4421: a row the route will refuse says why before anything is typed.
     if (operation.resolveRefusal) {
@@ -73,11 +86,7 @@ export function useResolveOperation(input: {
       return
     }
     if (operation.resolveReversalInvoiceAmountCents !== null) {
-      openResolveWithReversal({
-        amountLabel: formatCents(operation.resolveReversalInvoiceAmountCents, clubFormat),
-        saidNoneMade: operation.reversalSaidNoneMade,
-        submit: (answer) => send(operation.id, { ...answer, operationUpdatedAt: operation.updatedAt }),
-      })
+      openReversal(operation, operation.resolveReversalInvoiceAmountCents, operation.reversalSaidNoneMade ? "found-since" : "whether-made")
       return
     }
     const reason = await prompt({
@@ -92,5 +101,5 @@ export function useResolveOperation(input: {
     if (refused !== null) failAction(refused)
   }
 
-  return { resolveOperation, resolveDialogs: <>{resolveWithNoteDialog}{resolveWithReversalDialog}</> }
+  return { resolveOperation, recordReplacement, resolveDialogs: <>{resolveWithNoteDialog}{resolveWithReversalDialog}</> }
 }

@@ -4,13 +4,13 @@
 // admin system-email delivery policy. Extracted verbatim from xero-hardening.ts
 // (#1208 item 5); buildXeroReconciliationReport is kept whole (~610 lines) as
 // the single largest function, so this module runs over the ~700-line target by
-// design. Import xero source modules directly, never the @/lib/xero facade
-// (#1208).
+// design. Import xero source modules directly, never the @/lib/xero facade.
 import type { XeroInboundEvent, XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { sendAdminXeroReconciliationReportAlert } from "@/lib/email";
 import { shouldSendAdminSystemEmail } from "@/lib/notification-delivery-policies";
+import { STRIPE_REFUND_OVER_COVERAGE_TITLE } from "@/lib/card-refund-failed-later-copy";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { buildXeroObjectUrl } from "@/lib/xero-links";
 import { buildLocalAdminUrl } from "@/lib/xero-record-links";
@@ -42,6 +42,7 @@ import {
   sumRefundCreditNoteCoverageCents,
 } from "@/lib/xero-resolved-in-xero-fences";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { REPLACE_REVERSAL_BEFORE_VOIDING_NOTES } from "@/lib/xero-resolve-reversal-copy";
 import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -1001,13 +1002,13 @@ export async function buildXeroReconciliationReport(
       ? [
           {
             id: "stripe-refund-over-coverage",
-            title: "Stripe refund coverage above the refunded total",
+            title: STRIPE_REFUND_OVER_COVERAGE_TITLE,
             severity: "critical" as const,
             count: overCoveredStripeRefundPayments,
             whatWentWrong:
               "A Stripe payment's active refund credit-note links total MORE than the money actually refunded, so Xero over-credits the member — and every later refund on that payment is silently capped to no credit note at all.",
             howToFix:
-              'Verify the notes in Xero and void the surplus duplicates THERE (nothing is ever voided automatically, and deleting local rows fixes nothing). Inbound reconciliation and the nightly link-cleanup then deactivate the voided mirrors and coverage returns to the refunded total. Runbook: docs/xero/ARCHITECTURE.md, "Repairing Stripe refund-note links (#2901)".',
+              `${REPLACE_REVERSAL_BEFORE_VOIDING_NOTES} Otherwise verify the notes in Xero and void the surplus duplicates THERE (nothing is ever voided automatically, and deleting local rows fixes nothing). Inbound reconciliation and the nightly link-cleanup then deactivate the voided mirrors and coverage returns to the refunded total. Runbook: docs/xero/ARCHITECTURE.md, "Repairing Stripe refund-note links (#2901)".`,
             items: overCoveredStripeRefundItems.slice(0, topLimit),
           },
         ]
