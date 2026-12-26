@@ -1386,9 +1386,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - A reading that is not complete decides nothing. A part-payment review answers
   first ([INV-PAY-108]).
 - **Limits.** The notice stays silent where receipts may overstate this
-  invoice's cash: a stored figure, a shared invoice's corrections, a recognised
-  part payment with a supplementary invoice's. Cash paid before the cancel that
-  no receipt took is owed too.
+  invoice's cash: a stored figure, a shared invoice's corrections, a payment's
+  receipt from another invoice, a recognised part payment with a supplementary
+  invoice's. Cash paid before the cancel that no receipt took is owed too.
 - Pinned by `late-cash-paid-before-cancel.realdb.test.ts`,
   `later-cash-hand-back.test.ts` and `late-cash-notice.test.ts`.
 

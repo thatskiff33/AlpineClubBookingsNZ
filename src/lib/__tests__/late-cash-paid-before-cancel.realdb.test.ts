@@ -587,6 +587,8 @@ const CASES = [
       expect(alertsNow()).toEqual([]);
       await prisma.bookingEvent.updateMany({ where: { bookingId: BOOKING_ID }, data: { createdAt: new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS) } });
       await Promise.all([retryCashSettlementAlerts(CLUB_FORMAT_TEST), retryCashSettlementAlerts(CLUB_FORMAT_TEST)]);
+      // Before another delivery, which would send it too.
+      expect(alertsNow()).toHaveLength(1);
       await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
       await deliverCash(40_000);
       expect(alertsNow().map((sent) => sent.errorMessage)).toEqual([noticeText("$400.00", "$300.00")]);
