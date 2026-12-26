@@ -5633,8 +5633,29 @@ describe("releaseXeroSupplementaryInvoiceForCapturedPaymentIntent (#3641)", () =
   let retired: unknown[] = [];
   /** #3403 review (M2): invoices naming the capture already released or sent. */
   let alreadyNaming: unknown[] = [];
+  /** ALP-1125: every other invoice create of the booking's changes, as the one reader of attempts finds them. */
+  let otherAttempts: unknown[] = [];
+  const attempt = (overrides: Record<string, unknown> = {}) => ({
+    id: "op_other",
+    direction: "OUTBOUND",
+    entityType: "INVOICE",
+    operationType: "CREATE",
+    queueType: "SUPPLEMENTARY_INVOICE",
+    status: "PENDING",
+    localModel: "BookingModification",
+    localId: "mod_1",
+    correlationKey: "other-ask",
+    xeroObjectId: null,
+    requestPayload: { ...payload(3000), paymentIntentId: "pi_other" },
+    ...overrides,
+  });
   beforeEach(() => {
     vi.clearAllMocks();
+    otherAttempts = [];
+    mocks.findManyModifications.mockReset();
+    mocks.findManyModifications.mockResolvedValue([{ id: "mod_1", priceDiffCents: 12000, changeFeeCents: 0 }]);
+    mocks.findManyLinks.mockReset();
+    mocks.findManyLinks.mockResolvedValue([]);
     waiting = [];
     retired = [];
     alreadyNaming = [];
@@ -5643,9 +5664,11 @@ describe("releaseXeroSupplementaryInvoiceForCapturedPaymentIntent (#3641)", () =
       async (args: { where: { status: unknown; id?: unknown } }) =>
         namesTheCapture(args.where)
           ? [...alreadyNaming, ...waiting]
-          : (args.where.status as { not?: string }).not
-            ? alreadyNaming
-            : retired,
+          : args.where.status === undefined
+            ? otherAttempts
+            : (args.where.status as { not?: string }).not
+              ? alreadyNaming
+              : retired,
     );
     mocks.updateManyOperation.mockReset();
     mocks.updateManyOperation.mockResolvedValue({ count: 1 });
@@ -6029,16 +6052,16 @@ describe("releaseXeroSupplementaryInvoiceForCapturedPaymentIntent (#3641)", () =
 
   it("alerts instead of re-issuing when the change already has another supplementary invoice in Xero", async () => {
     retired = [retiredOperation()];
-    mocks.findFirstLink.mockResolvedValue({ id: "link_existing" });
+    mocks.findManyLinks.mockResolvedValue([{ localId: "mod_1", xeroObjectId: "inv_existing", metadata: null }]);
 
     const result =
       await releaseXeroSupplementaryInvoiceForCapturedPaymentIntent("pi_late");
 
-    expect(mocks.findFirstLink).toHaveBeenCalledWith(
+    expect(mocks.findManyLinks).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           localModel: "BookingModification",
-          localId: "mod_1",
+          localId: { in: ["mod_1"] },
           role: "SUPPLEMENTARY_INVOICE",
           active: true,
         }),
@@ -6051,9 +6074,7 @@ describe("releaseXeroSupplementaryInvoiceForCapturedPaymentIntent (#3641)", () =
 
   it("alerts instead of re-issuing when another ask's invoice is already queued for the change", async () => {
     retired = [retiredOperation()];
-    mocks.findFirstOperation
-      .mockResolvedValueOnce(null) // nothing for THIS request
-      .mockResolvedValueOnce({ id: "op_other" }); // another ask outstanding
+    otherAttempts = [attempt()];
 
     const result =
       await releaseXeroSupplementaryInvoiceForCapturedPaymentIntent("pi_late");
@@ -6061,6 +6082,33 @@ describe("releaseXeroSupplementaryInvoiceForCapturedPaymentIntent (#3641)", () =
     expect(reviveCalls()).toEqual([]);
     expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledTimes(1);
     expect(result.outcome).toBe("alerted");
+  });
+
+  it.each([
+    ["an officer's retry being sent, whose row has no queue type", { status: "RUNNING", queueType: null, requestPayload: { supplementaryRetry: { cents: 3000, billedChangeIds: ["mod_1"] } } }],
+    ["a combined invoice on another change that bills this one", { localId: "mod_2", requestPayload: { ...payload(9000), bookingModificationId: "mod_2", paymentIntentId: null, primaryInvoiceGap: true, billedChangeIds: ["mod_1", "mod_2"] } }],
+  ])("MUTATION ALP-1125: alerts an officer once instead of re-issuing beside %s", async (_label, overrides) => {
+    retired = [retiredOperation()];
+    otherAttempts = [attempt(overrides)];
+    mocks.findManyModifications.mockResolvedValue(["mod_1", "mod_2"].map((id) => ({ id, priceDiffCents: 6000, changeFeeCents: 0 })));
+
+    const result = await releaseXeroSupplementaryInvoiceForCapturedPaymentIntent("pi_late");
+
+    expect(reviveCalls()).toEqual([]);
+    expect(capturedStamps().map((args) => args.where.id)).toEqual(["op_retired"]);
+    expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledTimes(1);
+    expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ errorType: "SUPPLEMENTARY_INVOICE_NOT_ISSUED_ON_CAPTURE", errorMessage: expect.stringContaining("queued or being sent") }),
+    );
+    expect(result.outcome).toBe("alerted");
+  });
+
+  it("ALP-1125: another attempt that is over does not stand in the way of the revival", async () => {
+    retired = [retiredOperation()];
+    otherAttempts = [attempt({ status: "CANCELLED" })];
+    const result = await releaseXeroSupplementaryInvoiceForCapturedPaymentIntent("pi_late");
+    expect(reviveCalls()).toHaveLength(1);
+    expect(result.outcome).toBe("requeued");
   });
 
   it("an invoice for this same request already queued or SENT covers the capture: no alert, even with its link in place", async () => {

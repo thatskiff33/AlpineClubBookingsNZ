@@ -23,6 +23,7 @@ import { applyPaidAnotherWayCloseReceiptAction } from "./xero-booking-repair-pai
 import type { ClubFormat } from "@/lib/club-format";
 import { readModificationNoteWording } from "@/lib/xero-refund-method";
 import { applyHistoricalOrganiserInvoiceRepair } from "./xero-booking-repair-organiser-billing";
+import { queuedTheInvoice } from "./xero-supplementary-invoice-statuses";
 import { recordHistoricalCardRefundNote } from "./xero-booking-repair-historical-card-refund-record";
 import { offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 export function buildPassReport(pass: number, bookings: BookingXeroRepairBookingSummary[]): BookingXeroRepairPassReport {
@@ -477,8 +478,7 @@ async function applyQueuedAction(
           paymentIntentId,
         }
       );
-      // ALP-1125: `short-in-flight` names an invoice that does not hold this money, so nothing was queued and nothing is released.
-      const queued = Boolean(result.queueOperationId) && result.outcome !== "short-in-flight";
+      const queued = queuedTheInvoice(result); // ALP-1125: where nothing was queued, nothing is released.
       action.status = queued ? "queued" : "skipped";
       action.resultMessage = result.message;
 

@@ -533,6 +533,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     message: string,
     racing?: ReturnType<typeof racingReductionSettlement>,
     keptInvoiceBillsAnchorId?: string,
+    anotherInvoiceForChange = false,
   ) => {
     const figures = racing
       ? { ...context, reductionModificationIds: racing.modificationIds, reductionsSettledBy: racing.settledBy }
@@ -548,6 +549,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
       figures,
       settledBy: racing?.settledBy,
       keptInvoiceBillsChange: keptInvoiceBillsAnchorId !== undefined,
+      anotherInvoiceForChange,
       createdByMemberId: input.createdByMemberId,
     });
     return { ...NO_GAP, gapCents, reviewOperationId: review.operationId };
@@ -664,6 +666,9 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     return raiseReview(
       "UNDERBILLED",
       "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and another invoice for an edit that would carry the remainder is being sent or was sent, so the remainder was not queued; a Xero Operations task asks the treasurer to bill what is still due (#3980, ALP-1125)",
+      undefined,
+      undefined,
+      true,
     );
   }
   // No earlier operation on any anchor, so "covers-total" is the fresh one

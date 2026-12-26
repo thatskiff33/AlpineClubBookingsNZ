@@ -821,8 +821,14 @@ describe("the primary invoice's worth gap (#3980)", () => {
       mocks.enqueue.mockResolvedValue({ queueOperationId: "op_other", outcome });
       await expect(run()).resolves.toMatchObject({ gapCents: 8_000, queueOperationId: null, alreadyQueued: false, reviewOperationId: "op_review" });
       expect(mocks.review).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ kind: "UNDERBILLED", bookingId: "booking_1", xeroInvoiceId: "inv_1", gapCents: 8_000 }),
+        expect.objectContaining({ kind: "UNDERBILLED", bookingId: "booking_1", xeroInvoiceId: "inv_1", gapCents: 8_000, anotherInvoiceForChange: true, keptInvoiceBillsChange: false }),
       );
+    });
+
+    it("no change to carry the shortfall is not told of another invoice", async () => {
+      mocks.bookingModification.findMany.mockResolvedValue([]);
+      await expect(run()).resolves.toMatchObject({ reviewOperationId: "op_review" });
+      expect(mocks.review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "UNDERBILLED", anotherInvoiceForChange: false }));
     });
 
     it("MUTATION: this gap's own invoice, queued by another run, is the gap's: no task, and its cash is counted", async () => {

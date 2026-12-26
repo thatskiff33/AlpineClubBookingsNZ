@@ -12,8 +12,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
  * cannot have its amount changed, but it is very much still an invoice.
  *
  * Its own leaf (#3502) so the primary booking invoice can read it without
- * importing `xero-operation-outbox.ts`, which imports the primary invoice;
- * that module re-exports it, so no importer moved.
+ * importing `xero-operation-outbox.ts`, which imports the primary invoice.
  */
 export const OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES = XERO_ACTIVE_OPERATION_STATUSES;
 
@@ -341,3 +340,10 @@ export type XeroSupplementaryInvoiceEnqueueOutcome =
   | "short-sent"
   | "short-in-flight"
   | "none";
+
+/**
+ * ALP-1125: whether an enqueue left an operation holding the money it was asked
+ * for. `short-in-flight` can name one that does not, so nothing was queued.
+ */
+export const queuedTheInvoice = (result: { queueOperationId: string | null; outcome: XeroSupplementaryInvoiceEnqueueOutcome }): boolean =>
+  Boolean(result.queueOperationId) && result.outcome !== "short-in-flight";

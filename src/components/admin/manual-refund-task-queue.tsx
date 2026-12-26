@@ -796,7 +796,11 @@ export function ManualRefundTaskQueue() {
                 still come back and go out at the full amount, and a second one
                 raised now could bill the member twice. Check the booking&apos;s
                 invoices in Xero first — if they already come to the settled
-                total, nothing is owed and you can close the item saying so.
+                total, nothing is owed and you can close the item saying so. If
+                they fall short, bill the difference by hand. Only once the full
+                total for the booking change is billed, mark every failed
+                operation for that change resolved in Xero Operations: a failed
+                one retried later would bill the member again.
               </p>
             ) : null}
             {hasLateCaptureRows ? (

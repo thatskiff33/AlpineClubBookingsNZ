@@ -122,7 +122,7 @@ import {
 } from "@/lib/xero-operation-outbox-payload";
 import { honouredNoteScope, linkReviewTaskId, queuedReviewTaskId, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { supplementaryInvoicePayload } from "@/lib/xero-supplementary-invoice-enqueue";
-import { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES, stillWaitingOnIntentWhere, waitingSupplementaryInvoiceOperationsWhere } from "@/lib/xero-supplementary-invoice-statuses";
+import { stillWaitingOnIntentWhere, waitingSupplementaryInvoiceOperationsWhere } from "@/lib/xero-supplementary-invoice-statuses";
 import { formatDateOnly } from "@/lib/date-only";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { adoptExistingRefundNote, adoptExistingRefundNoteUnderRow } from "@/lib/xero-existing-refund-note";
@@ -1164,9 +1164,6 @@ export async function enqueueXeroAccountCreditNoteOperation(
 }
 
 // `RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES` moved to its leaf with its read (#3947).
-
-// #3502: moved to its own leaf; re-exported so no importer moved.
-export { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES };
 
 /**
  * Whether any supplementary-invoice outbox operation tied to this

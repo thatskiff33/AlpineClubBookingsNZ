@@ -167,6 +167,11 @@ describe("#3213 — a withheld share on the finance queue", () => {
     const intro = screen.getByTestId("manual-refund-task-withheld-share-intro");
     expect(intro).toHaveTextContent(/could bill the member twice/i);
     expect(intro).toHaveTextContent(/Check the booking's invoices in Xero first/i);
+    // ALP-1125: a failed invoice left on the list can be retried on top of one raised by hand, but it is cleared only at the end.
+    expect(intro).toHaveTextContent(
+      /Only once the full total for the booking change is billed, mark every failed operation for that change resolved in Xero Operations/,
+    );
+    expect(intro.textContent!.indexOf("in Xero first")).toBeLessThan(intro.textContent!.indexOf("mark every failed operation"));
 
     const instruction = screen.getByTestId(
       "manual-refund-task-withheld-share-instruction",

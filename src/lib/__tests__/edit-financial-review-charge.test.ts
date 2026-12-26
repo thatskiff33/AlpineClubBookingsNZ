@@ -1949,6 +1949,13 @@ describe("a share that could not join the Xero invoice (#3170 fix round, F2)", (
         metadata: expect.objectContaining({ leg: "xero-invoice", secondAsk: "withheld" }),
       }),
     );
+    // An officer who bills it by hand must stop the failed smaller one being retried, but only once ALL of it is billed.
+    const { details } = mocks.createAuditLog.mock.calls
+      .map((call) => call[0] as { action: string; details: string })
+      .find((entry) => entry.action === "booking.editFinancialReview.chargeShareUncollected")!;
+    expect(details).toMatch(
+      /If they fall short, bill the difference by hand\. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then would stop a later share joining it\. Record what was done\.$/,
+    );
   });
 
   /**
