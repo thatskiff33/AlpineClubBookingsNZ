@@ -11,10 +11,11 @@ import {
 } from "@/lib/manual-refund-task-copy";
 import {
   isPartPaymentReviewTask,
+  isRefundRequestHandBackTask,
   manualRefundTaskKindAllowsSettlement,
 } from "@/lib/manual-refund-task-settlement-rules";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
-import type { HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { memberDeclinedWords, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import type { SettlementDirectionValue } from "@/lib/stored-night-price-repair";
 
 /**
@@ -58,6 +59,8 @@ export async function recordManualRefundTaskClosureAudit({
     kind: ManualRefundTaskKind | null;
     /** #3643: set on a part-payment review. Required, so no caller can forget it. */
     partPaymentReviewPaymentId: string | null;
+    /** #5740: an approved appeal's bank part is worded differently when the member declined it. */
+    occurrenceKey: string | null;
     /**
      * The booking OWNER, null when it is owned by an Organisation (#3369), and (#5197) its status as the closure
      * read it under its locks: a dismissal on a cancelled booking is what lets a late win reopen an edit's refund.
@@ -116,7 +119,7 @@ export async function recordManualRefundTaskClosureAudit({
         resolution === "completed"
           ? completionSummary(completionSettlementShape(settlementRoute))
           : dismissReason === "club-keeps"
-            ? "Bank or cash refund closed: the member declined it, so the club keeps it"
+            ? memberDeclinedWords(isRefundRequestHandBackTask(task)).auditSummary
           : dismissReason === "raised-in-error"
             ? "Bank or cash refund cancelled as raised in error"
           : isPartPaymentReviewTask(task)

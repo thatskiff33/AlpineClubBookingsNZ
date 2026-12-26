@@ -4,7 +4,9 @@
  *
  * - `paid-another-way`: the member already has the money, by bank transfer or in cash. Recorded as a payment, exactly
  *   as Mark paid records one (the task is COMPLETED).
- * - `club-keeps`: the member declined it, so the club keeps it. Its refund debt is closed out to booking revenue.
+ * - `club-keeps`: the member declined it, so the club keeps it. Its refund debt is closed out to booking revenue. An
+ *   approved appeal's bank part declined (#5740, owner decision, 26 Dec 2026) is cancelled instead: its goodwill and its
+ *   debt are reversed together, as if it had not been agreed (`memberDeclinedWords`).
  * - `raised-in-error`: a duplicate, or a refund recorded elsewhere. Its refund debt is withdrawn exactly. A refund
  *   the member was never owed is refused here (Q2): the cancellation's figure is corrected instead.
  * - `not-now`: nothing is recorded in the money records and the task stays open; the reason and note are audited
@@ -55,19 +57,15 @@ export const HAND_BACK_DISMISS_REASON_NOT_THIS_TASK =
  * Why "the club keeps it" is not offered on a task (`clubKeepsExclusion`), one message each, so no refusal names a
  * reason that is not the task's (review LOW 4):
  * - `edit`: an edit's refund. Owner decision, 14 Nov 2026, Q3 on #4516: the edit promised it back on a live booking.
- * - `appeal`: an approved appeal's bank part. A lane decision, not the owner's (#5355; the owner's question is #5740):
- *   an appeal's refund is a concession, posted against goodwill. Closing it out to booking revenue would record
- *   goodwill given and revenue kept for the same money.
  * - `other-refund`: any other refund that is not a cancellation's own (a card refund paid another way, a bank refund's
  *   follow-up): its money was promised by the refund it follows. Defensive only: neither is offered the four-way
  *   Dismiss today, so no officer sees this sentence unless the rule's population is widened.
  * - `no-amount`: nothing recorded to keep.
  */
-export type ClubKeepsExclusion = "edit" | "appeal" | "other-refund" | "no-amount";
+export type ClubKeepsExclusion = "edit" | "other-refund" | "no-amount";
 
 export const HAND_BACK_CLUB_KEEPS_NOT_OFFERED: Readonly<Record<ClubKeepsExclusion, string>> = {
   edit: "The club can't keep this refund: a change to the booking promised it back. Mark it paid once the money has gone back, or choose Not now.",
-  appeal: "The club can't keep this refund: an approved refund request promised it back. Mark it paid once the money has gone back, or choose Not now.",
   "other-refund": "The club can't keep this refund: it follows another refund that promised it back. Mark it paid once the money has gone back, or choose Not now.",
   "no-amount": "This refund has no amount recorded, so there is nothing for the club to keep. Check the booking's payments, or choose Not now.",
 };
@@ -98,11 +96,43 @@ export function setAsideLine(input: { on: string; byName: string | null; note: s
   return `Set aside ${input.on}${input.byName ? ` by ${input.byName}` : ""}: ${input.note}`;
 }
 
-/** How the recently dismissed list names what a four-way dismissal recorded, by its outcome. */
-export const DISMISSAL_OUTCOME_LABEL: Readonly<Record<HandBackDismissalOutcome, string>> = {
-  CLUB_KEEPS: "Member declined: the club kept it",
-  RAISED_IN_ERROR: "Raised in error",
+/** Everything the screens and the audit say when the member declined a refund. */
+type MemberDeclinedWords = { label: string; description: string; confirm: string; message: string; auditSummary: string; outcomeLabel: string };
+
+const DECLINED_AND_KEPT: MemberDeclinedWords = {
+  ...HAND_BACK_DISMISS_REASON_COPY["club-keeps"],
+  confirm: "The club keeps it",
+  message: HAND_BACK_DISMISS_REASON_MESSAGE["club-keeps"],
+  auditSummary: "Bank or cash refund closed: the member declined it, so the club keeps it",
+  outcomeLabel: "Member declined: the club kept it",
 };
+
+const DECLINED_APPEAL: MemberDeclinedWords = {
+  label: "The member declined it",
+  description: "The approved refund is cancelled in the club's books, as if it had not been agreed. It is not recorded as booking income. The member's booking page says it was declined.",
+  confirm: "Record as declined",
+  message: "Refund cancelled: the member declined it.",
+  auditSummary: "Approved refund cancelled: the member declined it",
+  outcomeLabel: "Member declined: the approved refund was cancelled",
+};
+
+/**
+ * #5740 (owner decision, 26 Dec 2026): what "the member declined it" is called. An approved appeal's bank part is a
+ * concession, posted against goodwill, so the club keeps nothing by it: declining cancels it, and it is said so. The
+ * choice, its button, the toast, the audit entry and the dismissed list all ask here (`INV-SSOT`).
+ */
+export const memberDeclinedWords = (isAppealHandBack: boolean): MemberDeclinedWords => (isAppealHandBack ? DECLINED_APPEAL : DECLINED_AND_KEPT);
+
+/** How the recently dismissed list names what a four-way dismissal recorded, an appeal's in its own words. */
+export const dismissalOutcomeLabel = (outcome: HandBackDismissalOutcome, isAppealHandBack: boolean): string =>
+  outcome === "CLUB_KEEPS" ? memberDeclinedWords(isAppealHandBack).outcomeLabel : "Raised in error";
+
+/**
+ * #5740: the journal refused to cancel a declined appeal's debt whole, as it does one already paid in part. No door
+ * leaves one on an open task today, so this answers a journal that disagrees with the task.
+ */
+export const APPEAL_DECLINED_DEBT_DIFFERS =
+  "The club's books don't show this refund as still owed in full, so it can't be cancelled from here. Ask the treasurer to check the booking's money records, or choose Not now.";
 
 /**
  * Q1 (owner decision, 14 Nov 2026): the member's booking page for a refund they declined and the club kept, a

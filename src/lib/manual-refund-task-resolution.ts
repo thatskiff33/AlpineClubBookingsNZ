@@ -38,7 +38,7 @@ import { decideJournalHandBackDismissal, dismissOffersRaisedInError, lockCancell
 import { editRefundHandBackDismissAfterCancelMessage, zeroCompletionRefusal } from "@/lib/manual-refund-task-copy";
 import { recordBankRefundVoidAnswerInTransaction } from "@/lib/bank-refund-void-answer";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
-import { isEditRefundHandBackTask, isNonCancellationHandBackTask, refundRequestIdOfHandBack,
+import { isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask, refundRequestIdOfHandBack,
   isPartPaymentReviewTask, nonCancellationHandBackCompletedSnapshot, manualRefundTaskSettlementRefusal } from "@/lib/manual-refund-task-settlement-rules";
 import { groupOrganiserHandBackRefusal, isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 // #3498: what a settle MAY repair is the plan module's; the writes are the store's.
@@ -564,6 +564,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       kind: task.kind,
       /** #3643: a part-payment review, for the dismissal's wording. */
       partPaymentReview: isPartPaymentReviewTask(task),
+      /** #5740: an approved appeal's bank part, for the declined toast (`memberDeclinedWords`). */
+      refundRequestHandBack: isRefundRequestHandBackTask(task),
       /**
        * #3191: how many of this booking's blank nights this decision filled in,
        * so the operator's receipt can say it happened. Zero when none were sent,

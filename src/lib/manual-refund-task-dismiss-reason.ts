@@ -4,7 +4,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { completionMessage } from "@/lib/manual-refund-task-copy";
 import {
-  HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_MESSAGE, HAND_BACK_PAID_WAY_REQUIRED, type HandBackDismissReason,
+  HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_MESSAGE, HAND_BACK_PAID_WAY_REQUIRED, memberDeclinedWords, type HandBackDismissReason,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
 import { setAsideManualRefundTask } from "@/lib/manual-refund-task-set-aside";
@@ -24,7 +24,8 @@ import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
  *   already queued the credit note); a booking with no Xero invoice, nothing. A follow-up about this answer's Xero
  *   record is tracked as #5739 and is not built here. The officer records a transfer already made.
  * - "the member declined, so the club keeps it" and "raised in error": a dismissal (`resolveManualRefundTask`),
- *   claimed on status OPEN, whose journal entry (a close-out, or the debt withdrawn exactly) posts after a won claim.
+ *   claimed on status OPEN, whose journal entry (a close-out, or the debt withdrawn exactly) posts after a won claim. An
+ *   approved appeal's bank part the member declined is withdrawn with its goodwill, never closed out (#5740).
  * - "not now": nothing in the money records; the task stays OPEN (`setAsideManualRefundTask`).
  *
  * Every answer needs a note. Which answers a task is offered is `handBackDismissReasons`, asked again by each door
@@ -53,10 +54,9 @@ export async function dismissHandBackWithReason(request: HandBackDismissRequest,
         recordedNightPrices: null, handedBackInCash: request.handedBackInCash, dismissReason: "paid-another-way" }, format);
       return { task, message: completionMessage(task, format) };
     }
-    default:
-      return {
-        task: await resolveManualRefundTask({ taskId, resolution: "dismissed", note, actingMemberId, recordedNightPrices: null, dismissReason: request.reason }, format),
-        message: HAND_BACK_DISMISS_REASON_MESSAGE[request.reason],
-      };
+    default: {
+      const task = await resolveManualRefundTask({ taskId, resolution: "dismissed", note, actingMemberId, recordedNightPrices: null, dismissReason: request.reason }, format);
+      return { task, message: request.reason === "club-keeps" ? memberDeclinedWords(task.refundRequestHandBack).message : HAND_BACK_DISMISS_REASON_MESSAGE[request.reason] };
+    }
   }
 }

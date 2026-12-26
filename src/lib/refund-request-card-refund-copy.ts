@@ -27,8 +27,10 @@ export interface ApprovedAppealOutcome {
   cardRefundUnansweredCents: number
   /** Promised back by bank transfer, its task still open. */
   handBackOwedCents: number
-  /** Promised back by bank transfer, its task dismissed: the club kept it. */
+  /** Promised back by bank transfer, its task dismissed: it never went back. */
   handBackDismissedCents: number
+  /** #5740: of that, what the member declined, whose approval was cancelled. */
+  handBackDeclinedCents: number
   /** #4120: its card refund closed as paid another way in part - the part not paid back. */
   cardRefundClosedUnpaidCents: number
 }
@@ -104,10 +106,24 @@ export function refundAppealOutstandingLines(
   if ((outcome.cardRefundClosedUnpaidCents ?? 0) > 0) {
     lines.push(`${formatAmount(outcome.cardRefundClosedUnpaidCents ?? 0)} of the card refund was closed without being paid back.`)
   }
-  if ((outcome.handBackDismissedCents ?? 0) > 0) {
-    lines.push(`${formatAmount(outcome.handBackDismissedCents ?? 0)} was not refunded: its bank-transfer task was dismissed.`)
-  }
+  const declined = outcome.handBackDeclinedCents ?? 0
+  if (declined > 0) lines.push(`${formatAmount(declined)} was declined by the member, so its bank transfer was not sent.`)
+  const otherwiseDismissed = (outcome.handBackDismissedCents ?? 0) - declined
+  if (otherwiseDismissed > 0) lines.push(`${formatAmount(otherwiseDismissed)} was not refunded: its bank-transfer task was dismissed.`)
   return lines
+}
+
+/**
+ * #5740 (`INV-PAY-118`): an approved appeal on the member's own screens, where its "Refunded" is what was approved less
+ * what was declined, and this line says so. Never "you": a group organiser may be the reader. The line
+ * is null when nothing was declined, or on an answer that does not carry the figure (a request just sent).
+ */
+export function memberAppealRefundedCents(approvedAmountCents: number, declinedAmountCents: number | undefined): number {
+  return Math.max(0, approvedAmountCents - (declinedAmountCents ?? 0))
+}
+
+export function declinedAppealRefundLine(declinedAmountCents: number | undefined, formatAmount: (cents: number) => string): string | null {
+  return declinedAmountCents ? `${formatAmount(declinedAmountCents)} was declined, so it was not refunded.` : null
 }
 
 /**

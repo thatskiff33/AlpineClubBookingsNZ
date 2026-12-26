@@ -15,6 +15,7 @@ import { deletedBookingRefusalResponse } from "@/lib/deleted-booking-refusal";
 import { clubFormat } from "@/lib/club-format-server";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
 import { ORGANISER_CARD_APPEAL_PENDING_MEMBER_NOTE } from "@/lib/group-organiser-paid";
+import { readDeclinedAppealCents } from "@/lib/refund-appeal-outcome";
 import { refundAppealRequestSchema } from "@/lib/refund-appeal-request";
 import {
   REFUND_APPEAL_CONNECTION_SHAPE,
@@ -303,13 +304,16 @@ export async function GET(
     return deletedBookingRefusalResponse();
   }
 
-  const requests = await prisma.refundRequest.findMany({
+  const rows = await prisma.refundRequest.findMany({
     where: { bookingId },
     orderBy: { createdAt: "desc" },
   });
+  // #5740: what the member declined of each, beside the approved amount, which stays as it was approved.
+  const declined = await readDeclinedAppealCents(prisma, rows);
+  const requests = rows.map((row) => ({ ...row, declinedAmountCents: declined.get(row.id) ?? 0 }));
 
   // A connection is answered `{ refundReviews }`, an object its allow-list can
-  // project; the website's answer is the bare list, unchanged.
+  // project; the website's answer is the bare list.
   if (arrivesAsMcpConnection(req)) {
     return connectionJson(req, { refundReviews: requests }, REFUND_APPEAL_LIST_CONNECTION_SHAPE);
   }

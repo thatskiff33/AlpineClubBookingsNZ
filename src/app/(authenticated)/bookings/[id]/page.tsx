@@ -464,6 +464,7 @@ export default async function BookingDetailPage({
         booking={booking}
         money={money}
         payment={payment}
+        declinedAppealCents={history.declinedAppealCents}
       />
 
       <BookingNotesAndHistory booking={booking} viewer={viewer} club={club} access={access} history={history} />

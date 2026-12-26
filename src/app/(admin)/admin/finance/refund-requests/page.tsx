@@ -96,6 +96,7 @@ interface RefundRequestData {
   cardRefundUnansweredCents?: number
   handBackOwedCents?: number
   handBackDismissedCents?: number
+  handBackDeclinedCents?: number
   cardRefundClosedUnpaidCents?: number
   booking: {
     id: string
