@@ -166,6 +166,8 @@ type HeldBefore = { provedCents: number } | { provedCents: null; receiptedCents:
  * Nor may the settle itself have cancelled the booking for want of beds: its
  * credit or task would be on record, so an organisation's transfer that has
  * neither (v0.15.0 and older, ALP-1111) was received and never dealt with.
+ * That event is written after the settle commits, so one a crash lost is missed:
+ * a stated limit, and only such an old booking can be without a task here.
  */
 async function invoiceProvesReceipts(
   tx: Prisma.TransactionClient,

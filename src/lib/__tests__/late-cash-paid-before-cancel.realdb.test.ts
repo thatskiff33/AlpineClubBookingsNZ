@@ -431,10 +431,11 @@ const CASES = [
     it("MUTATION SHARED INVOICE: another booking's money on the invoice is counted, so only what neither booking's receipts hold is told", async () => {
       await paidThenCancelled(50);
       await otherBookingOnTheInvoice("SUCCEEDED");
+      // This payment holds the invoice, so its turn is first; the settle then refuses to stamp the invoice on the other one (ALP-1153).
       const together = { alsoFor: [OTHER_PAYMENT_ID] };
-      await deliverCash(40_000, together).catch(() => undefined);
+      await expect(deliverCash(40_000, together)).rejects.toMatchObject({ code: "P2002" });
       expect(await noticesNow()).toEqual([]);
-      await deliverCash(45_000, together).catch(() => undefined);
+      await expect(deliverCash(45_000, together)).rejects.toMatchObject({ code: "P2002" });
       expect(await noticesNow()).toMatchObject([{ invoiceCashCents: 45_000, receiptCents: 40_000, amountCents: 5_000 }]);
       expect(await tasksNow()).toEqual([]);
     });
@@ -442,7 +443,7 @@ const CASES = [
     it("MUTATION SHARED, STILL TO SETTLE: another booking's transfer waiting on the invoice is not this booking's late money", async () => {
       await paidThenCancelled(50);
       await otherBookingOnTheInvoice("PENDING");
-      await deliverCash(40_000, { alsoFor: [OTHER_PAYMENT_ID] }).catch(() => undefined);
+      await expect(deliverCash(40_000, { alsoFor: [OTHER_PAYMENT_ID] })).rejects.toMatchObject({ code: "P2002" });
       expect(await noticesNow()).toEqual([]);
       expect(await tasksNow()).toEqual([]);
     });

@@ -43,7 +43,9 @@ export const IB_LATE_CAPACITY_CANCEL_REASON = "Internet Banking payment reconcil
  * when it keeps the stored figure (`xero_invoice_paid_reconciliation`), the
  * legacy backfill, and none. An explicit allowlist (#3979 final review): any
  * other reason - the cash marker above, a part payment recognised at cancel
- * (`PART_PAYMENT_RECOGNISED_REASON`), an officer's cash - is cash-sized.
+ * (`PART_PAYMENT_RECOGNISED_REASON`), an officer's cash - is not a stored
+ * figure. Whether it is proved to be the invoice's own bank-transfer cash is
+ * `isCashSizedBankReceipt`'s question.
  */
 const STORED_FIGURE_RECEIPT_REASONS: ReadonlySet<string | null> = new Set([
   null,
