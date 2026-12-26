@@ -93,7 +93,7 @@ const CENSUS_SELECT = {
       lateCaptureApprovalIntentId: true,
       occurrenceKey: true,
       raisedAmountCents: true,
-      // #5355: a declined hand-back's close-out keeps its whole amount.
+      // #5355: a declined hand-back's close-out keeps its whole amount (an approved appeal's has none, #5740).
       dismissalOutcome: true,
       // #4848: a NULL kind is a late capture only with a frozen sentence (`isLateCaptureHandBackTask`).
       reason: true,

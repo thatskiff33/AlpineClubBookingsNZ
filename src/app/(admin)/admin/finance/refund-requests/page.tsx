@@ -56,7 +56,7 @@ import {
   refundAppealApprovedNotice,
   refundAppealOutstandingLines,
   approvedAppealRefundedCents,
-  type AppealCardRefundState,
+  type ApprovedAppealOutcome,
 } from "@/lib/refund-request-card-refund-copy"
 import { useClubFormat } from "@/components/club-format-provider"
 import {
@@ -78,7 +78,8 @@ function isReviewFilter(value: string | null): value is ReviewFilter {
   return reviewFilters.has(value as ReviewFilter)
 }
 
-interface RefundRequestData {
+// #4117: what an approved appeal has still to give back (`readApprovedAppealOutcomes`).
+interface RefundRequestData extends Partial<ApprovedAppealOutcome> {
   id: string
   bookingId: string
   memberId: string
@@ -89,14 +90,6 @@ interface RefundRequestData {
   approvedAmountCents: number | null
   reviewedAt: string | null
   createdAt: string
-  // #4117: what an approved appeal has still to give back (`readApprovedAppealOutcomes`).
-  cardRefundState?: AppealCardRefundState
-  cardRefundOwedCents?: number
-  cardRefundRefusedCents?: number
-  cardRefundUnansweredCents?: number
-  handBackOwedCents?: number
-  handBackDismissedCents?: number
-  cardRefundClosedUnpaidCents?: number
   booking: {
     id: string
     checkIn: string

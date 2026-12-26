@@ -27,6 +27,31 @@ async function openForm(cardRefundOwedCents?: number) {
   fireEvent.click(await screen.findByRole("button", { name: "Request Refund Appeal" }));
 }
 
+// #5740 (`INV-PAY-118`): what the member declined is taken off "Refunded" and said. The words name nobody, because
+// the booking page says them to its guests too, and stay the same where the card is an organiser's (`organiserCardRefund`).
+describe("an approved appeal whose bank refund was declined (#5740)", () => {
+  const APPROVED = { id: "rr-1", status: "APPROVED", reason: "Snow closed the road", requestedAmountCents: null, approvedAmountCents: 20_000, adminNotes: null, createdAt: "2026-06-20T00:00:00.000Z", reviewedAt: "2026-06-21T00:00:00.000Z" };
+  async function refundedFor(row: object, organiserCardRefund = false) {
+    fetchMock.mockResolvedValue({ json: async () => [{ ...APPROVED, ...row }] });
+    render(<RefundAppealButton audience="member" bookingId="booking-1" maxRefundableCents={0} organiserCardRefund={organiserCardRefund} />);
+    return (await screen.findByText(/^Refunded:/)).textContent;
+  }
+
+  it.each([[false], [true]])("in part: Refunded is what was given, and the rest is named (organiser's card %s)", async (organiser) => {
+    expect(await refundedFor({ declinedAmountCents: 8_000 }, organiser)).toBe("Refunded: $120.00");
+    expect(screen.getByText("$80.00 was not refunded because the person it was owed to declined it.")).toBeTruthy();
+  });
+
+  it("whole: Refunded $0.00", async () => {
+    expect(await refundedFor({ approvedAmountCents: 8_000, declinedAmountCents: 8_000 })).toBe("Refunded: $0.00");
+  });
+
+  it.each([[{ declinedAmountCents: 0 }], [{}]])("CONTROL: nothing declined (%o) reads as before, with no line", async (row) => {
+    expect(await refundedFor(row)).toBe("Refunded: $200.00");
+    expect(screen.queryByText(/declined/)).toBeNull();
+  });
+});
+
 describe("refund appeal form, a card refund not yet made (#4124)", () => {
   it("says how much is still being refunded to the card beside the maximum", async () => {
     await openForm(2500);

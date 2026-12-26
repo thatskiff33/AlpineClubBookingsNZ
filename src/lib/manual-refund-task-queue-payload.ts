@@ -129,6 +129,8 @@ export type DismissedManualRefundTaskRow = {
   bookingId: string;
   amountCents: number | null;
   kind: string | null;
+  /** #5740: with the kind, whether it was an approved appeal's bank part. */
+  occurrenceKey: string | null;
   reason: string;
   note: string | null;
   completedAt: Date | null;
@@ -376,6 +378,8 @@ export type DismissedManualRefundTaskPayload = {
   dismissedAt: string | null;
   /** #5355: what a four-way dismissal recorded, or null. */
   dismissalOutcome: HandBackDismissalOutcome | null;
+  /** #5740: an approved appeal's bank part, whose declined refund was cancelled rather than kept. */
+  refundRequestHandBack: boolean;
   bookingDeleted: boolean;
   memberName: string;
   checkIn: string;
@@ -394,6 +398,7 @@ export function toDismissedManualRefundTaskPayload(
     note: task.note,
     dismissedAt: task.completedAt ? task.completedAt.toISOString() : null,
     dismissalOutcome: task.dismissalOutcome,
+    refundRequestHandBack: isRefundRequestHandBackTask(task),
     bookingDeleted: task.booking.deletedAt !== null,
     memberName: memberName(task.booking),
     checkIn: task.booking.checkIn.toISOString(),

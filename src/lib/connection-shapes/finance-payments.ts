@@ -385,6 +385,7 @@ export const MANUAL_REFUND_TASKS_CONNECTION_SHAPE = connectionShapeFor<{
     note: true,
     dismissedAt: true,
     dismissalOutcome: true,
+    refundRequestHandBack: true,
     bookingDeleted: true,
     memberName: true,
     checkIn: true,
@@ -416,6 +417,7 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
     cardRefundUnansweredCents: number;
     handBackOwedCents: number;
     handBackDismissedCents: number;
+    handBackDeclinedCents: number;
     cardRefundClosedUnpaidCents: number;
     member: { id: string; firstName: string; lastName: string };
     booking: {
@@ -463,6 +465,7 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
     cardRefundUnansweredCents: true,
     handBackOwedCents: true,
     handBackDismissedCents: true,
+    handBackDeclinedCents: true,
     cardRefundClosedUnpaidCents: true,
     member: { id: true, firstName: true, lastName: true },
     booking: {
