@@ -489,16 +489,17 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   describe("every shape a note can be retired in", () => {
     /** The Payment's modification-note twin: the booking change's own link, and its allocation to the invoice. */
     async function alsoModificationNote(noteId: string) {
+      const { buildSyntheticAllocationLinkId } = await import("@/lib/xero-inbound/amounts");
       await db.xeroObjectLink.create({ data: {
         localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: NUMBER, role: "MODIFICATION_CREDIT_NOTE", active: true,
         metadata: { status: "AUTHORISED", total: REFUND / 100, appliedAmount: REFUND / 100, remainingCredit: 0 },
       } });
       await db.xeroObjectLink.create({ data: {
-        localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "ALLOCATION", xeroObjectId: `${noteId}:${invoiceId}`, role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", active: true,
+        localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "ALLOCATION", xeroObjectId: buildSyntheticAllocationLinkId(noteId, invoiceId, REFUND), role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", active: true,
         metadata: { creditNoteId: noteId, invoiceId, amountCents: REFUND },
       } });
     }
-    const activeRoles = async (noteId: string) => (await db.xeroObjectLink.findMany({ where: { OR: [{ xeroObjectId: noteId }, { xeroObjectId: { startsWith: `${noteId}:` } }], active: true }, orderBy: { role: "asc" }, select: { role: true } })).map((row) => row.role);
+    const activeRoles = async (noteId: string) => (await db.xeroObjectLink.findMany({ where: { OR: [{ xeroObjectId: noteId }, { xeroObjectType: "ALLOCATION", metadata: { path: ["creditNoteId"], equals: noteId } }], active: true }, orderBy: { role: "asc" }, select: { role: true } })).map((row) => row.role);
 
     it.each([["with", true], ["without", false]] as const)("MUTATION: a booking change's note, %s an open item, comes back on both records with its allocation", async (_name, followedUp) => {
       const noteId = await alexsRefund();
@@ -511,7 +512,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await connectClub();
       const xero = club.snapshot();
       await undoLink(noteId);
-      expect(await activeRoles(noteId)).toEqual(["MODIFICATION_CREDIT_NOTE", "MODIFICATION_CREDIT_NOTE_ALLOCATION", "REFUND_CREDIT_NOTE"]);
+      expect(await activeRoles(noteId)).toEqual(["CREDIT_NOTE_ALLOCATION", "MODIFICATION_CREDIT_NOTE", "MODIFICATION_CREDIT_NOTE_ALLOCATION", "REFUND_CREDIT_NOTE"]);
       expect(await books()).toEqual({ refunded: REFUND, status: "PARTIALLY_REFUNDED", detail: REFUND, bankLines: -REFUND, noted: REFUND, liveNotes: [noteId], followUps: followedUp ? ["COMPLETED"] : [] });
       expect(club.snapshot()).toEqual(xero);
     });
