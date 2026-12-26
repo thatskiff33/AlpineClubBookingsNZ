@@ -435,8 +435,8 @@ role changed), approval still succeeds with a fresh non-login contact
 substituted, and a durable admin-attention audit row
 (`booking_request.owner_substituted`) and an active `admin-owner-substitution`
 email alert (gated by `adminXeroSyncError`, #1377) are raised post-commit. With
-the Xero module off, the manual-invoice admin notification names the resolved
-booking owner, not the raw request school/contact.
+the Xero module off, the manual-invoice notification names the school's record
+and the resolved contact's address, else the request's.
 
 Headcount or tier changes go through the admin re-quote flow, and unconfirmed
 lists inside the prompt window surface on the stuck-state dashboard. Standard
