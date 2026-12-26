@@ -314,7 +314,7 @@ describe("ALP-1125: the re-issued ask's invoice was not queued, because another 
       metadata: { bookingModificationId: "mod_reduction", paymentIntentId: "pi_reissued", invoiceCents: 3_000 },
     });
     expect(h.audits[0]!.summary).toContain("$30.00");
-    expect(h.audits[0]!.details).toMatch(/Check the Xero invoices for this booking\..*bill what is missing by hand\. Only once everything owed for this booking change is billed, mark every failed operation for it resolved/);
+    expect(h.audits[0]!.details).toMatch(/Check the Xero invoices for this booking\..*bill what is missing by hand\. Where an invoice for it was voided, find out why first: it may have been voided on purpose\. Only once everything owed for this booking change is billed, mark every failed operation for it resolved/);
     expect(h.audits[0]!.details).toContain("already paid this charge by card");
   });
 
@@ -379,7 +379,7 @@ describe("ALP-1125: the re-issued ask's invoice was not queued, because another 
         summary: "No Xero invoice was queued for the $30.00 a change to this booking added",
         metadata: { bookingModificationId: "mod_increase", paymentIntentId: "pi_later", invoiceCents: 3_000 },
       });
-      expect(h.audits[0]!.details).toMatch(/^A booking change added \$30\.00 for the member to pay, .*Check the Xero invoices for this booking\..*bill what is missing by hand\. Only once everything owed for this booking change is billed, mark every failed operation for it resolved/);
+      expect(h.audits[0]!.details).toMatch(/^A booking change added \$30\.00 for the member to pay, .*Check the Xero invoices for this booking\..*bill what is missing by hand\. Where an invoice for it was voided, find out why first: it may have been voided on purpose\. Only once everything owed for this booking change is billed, mark every failed operation for it resolved/);
     });
 
     it("MUTATION: a queued one records nothing, and a record that fails is logged, never thrown", async () => {

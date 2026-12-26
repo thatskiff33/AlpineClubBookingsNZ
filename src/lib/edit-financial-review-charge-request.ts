@@ -405,9 +405,9 @@ export async function recordShortEditReviewChargeInvoice({
     bookingModificationId,
     memberId,
     derivedTotalCents: totalCents,
-    // Unknowable by design - the handler replaces this ask's payload with the
-    // Xero invoice body when it sends - so the record says "short of this total"
-    // rather than inventing the difference.
+    // Not read here. The row keeps its queued amounts when it is sent (the Xero
+    // body is added beside them and replaces nothing), but this leg has never
+    // read them, so the record says "short of this total" rather than a difference.
     requestedTotalCents: null,
   });
   return true;
@@ -591,11 +591,11 @@ export async function recordUncollectedEditReviewChargeShare({
   memberId: string | null;
   derivedTotalCents: number;
   /**
-   * What the ask actually holds, when that is knowable. The card leg reads it
-   * off the `ADDITIONAL` ledger row; the accounting leg CANNOT, because
-   * `createXeroSupplementaryInvoice` replaces THIS ask's `requestPayload` with
-   * the Xero invoice body at dispatch, so once the row is claimed the queued
-   * amount is gone. (A second ask keeps its own; a different row, not this one.) Null says "short by an amount this record cannot
+   * What the ask actually holds, where the caller read it. The card leg reads it
+   * off the `ADDITIONAL` ledger row; the accounting leg passes null. Its row
+   * keeps the queued amounts when it is sent (`createXeroSupplementaryInvoice`
+   * adds the Xero body beside them and replaces nothing), but that leg does not
+   * read them. (A second ask keeps its own; a different row, not this one.) Null says "short by an amount this record does not
    * state" rather than inventing one.
    */
   requestedTotalCents: number | null;

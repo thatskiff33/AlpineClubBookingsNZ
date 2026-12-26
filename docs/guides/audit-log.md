@@ -989,9 +989,10 @@ change, category `payment`, severity `important`, with the amount
 (`invoiceCents`) and the booking change. The same entry is written, with its own
 wording, for an extra a booking change added, where a later change or a recovered
 card request finds its invoice held back (ALP-1154). Check the booking's invoices
-in Xero and bill by hand only what none of them bills. Only once everything owed
-for that change is billed, mark every failed operation for it resolved in
-**Xero Operations**.
+in Xero and bill by hand only what none of them bills. An invoice you find voided
+may have been voided on purpose: find out why before you bill it again. Only once
+everything owed for that change is billed, mark every failed operation for it
+resolved in **Xero Operations**.
 
 **A refund of card money the booking's Xero invoice never received (#4322).**
 Some card payments never reach the booking's Xero invoice: a second payment

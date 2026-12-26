@@ -77,7 +77,7 @@ export async function recordReissuedAskInvoiceNotQueued(ask: {
     outcome: "failure",
     summary: `No Xero invoice was queued for ${WORDING[ask.kind].summary(amount)}`,
     // The ask is always a card request, so an officer billing it by hand is told to look for its payment.
-    details: withCard(`${WORDING[ask.kind].details(amount)}, and its own Xero invoice was not queued. Another Xero invoice for the same booking change is on its way, was already sent, or may be in Xero from an attempt Xero never answered, and a second one beside it could bill the same money twice. Check the Xero invoices for this booking. If one of them bills the ${amount}, nothing is missing. If not, bill what is missing by hand. Only once everything owed for this booking change is billed, mark every failed operation for it resolved in Xero Operations: a failed one retried later would bill the member again. Record what was done.`),
+    details: withCard(`${WORDING[ask.kind].details(amount)}, and its own Xero invoice was not queued. Another Xero invoice for the same booking change is on its way, was already sent, or may be in Xero from an attempt Xero never answered, and a second one beside it could bill the same money twice. Check the Xero invoices for this booking. If one of them bills the ${amount}, nothing is missing. If not, bill what is missing by hand. Where an invoice for it was voided, find out why first: it may have been voided on purpose. Only once everything owed for this booking change is billed, mark every failed operation for it resolved in Xero Operations: a failed one retried later would bill the member again. Record what was done.`),
     metadata: { bookingModificationId, paymentIntentId, invoiceCents, enqueueOutcome: ask.outcome },
   });
   return true;
