@@ -217,7 +217,8 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     expect(alerts()).toEqual([]);
   });
 
-  it.each([null, "<b>anything</b>"])("says nothing of Google for %s", async (googleAccess) => {
+  // "__proto__" is on every object: looked up unchecked, it is a sentence that is not one.
+  it.each([null, "<b>anything</b>", "__proto__"])("says nothing of Google for %s", async (googleAccess) => {
     await turnOff(googleAccess);
     expect(screen.queryByText(/earlier access|anything/)).not.toBeInTheDocument();
   });
@@ -236,6 +237,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     ["shows it beside a sign-in this tab started", true, "kept-same-account", BOUNCE_MAILBOX_GOOGLE_ACCESS["kept-same-account"]],
     ["ignores a crafted link's", false, "kept-same-account", null],
     ["ignores a code it does not know,", true, "%3Cb%3Eanything%3C%2Fb%3E", null],
+    ["ignores a name every object has,", true, "__proto__", null],
   ])("%s callback result", async (_label, startedHere, code, shown) => {
     if (startedHere) window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
     else window.sessionStorage.clear();

@@ -15,7 +15,7 @@ import {
 
 /**
  * ALP-1172: CANCELLING A GOOGLE GRANT THE SITE NO LONGER USES
- * (`INV-INT-052`). Deleting the stored refresh token does not end the grant:
+ * (`INV-INT-056`). Deleting the stored refresh token does not end the grant:
  * a copy in an old database backup, with its key, would go on working. So
  * each writer that drops or replaces a Google sign-in (a turn-off, a password
  * save, a finished sign-in to another mailbox) does this in two steps:

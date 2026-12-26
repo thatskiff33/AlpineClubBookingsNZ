@@ -440,7 +440,7 @@ describe("a Google or Microsoft mailbox (#5518)", () => {
 });
 
 /**
- * ALP-1172 (INV-INT-052): a turn-off, or a password saved over a Google
+ * ALP-1172 (INV-INT-056): a turn-off, or a password saved over a Google
  * sign-in, asks Google to cancel the access once everything stored has gone,
  * and says whether Google confirmed. Google is stubbed throughout.
  */

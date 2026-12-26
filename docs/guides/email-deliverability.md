@@ -263,9 +263,27 @@ too late, keeps that secret saved until the next sign-in replaces it, a
 password is saved, or bounce reading is turned off. With no mailbox set up
 the card says a sign-in was left unfinished and offers **Cancel the
 unfinished sign-in**, which removes it.
-**Turn off bounce reading** removes them from the site. The provider still
-lists the app as having access until you remove it in the account's security
-settings.
+
+**When you turn it off or change it.** **Turn off bounce reading** removes the
+client secret and the access from the site, and so does saving a password
+mailbox instead. What happens at the provider differs:
+
+- **Google.** The site then asks Google to cancel the access, and the card says
+  whether Google confirmed. If it did not, sign in to that mailbox's Google
+  account, go to
+  [myaccount.google.com/permissions](https://myaccount.google.com/permissions)
+  and remove your club's app. Bounce reading is off, or changed, either way.
+  Google cancels everything that account allowed under the same Google Cloud
+  project, so an app of yours that shares the project asks that account to sign
+  in again.
+- **Google, when you sign in again.** Signing in as a different Google account,
+  or with Microsoft instead, cancels the earlier Google access in the same way.
+  Signing in again as the same account does not, because Google would cancel
+  the new access too. If you changed to a different Google app, remove the old
+  one at the address above.
+- **Microsoft.** Microsoft gives the site no way to cancel only its own access,
+  so its app keeps its access until you remove it in the account's security
+  settings.
 
 **When the card says it could not sign in,** the access was removed or has
 run out. Choose **Edit** and sign in again. This happens when someone removes
@@ -474,6 +492,7 @@ shows:
 | The **Bounce mailbox** card says it could not reach the server | Wrong server name or port, the server is down, or the name points at a private network address, which is refused | Check the details with your mail host |
 | The **Bounce mailbox** card says a Google or Microsoft mailbox could not sign in | The app's access was removed or ran out, or its client secret expired | Choose **Edit** and sign in again; enter a new client secret if it expired |
 | Signing in with Google or Microsoft returns "The provider would not finish the sign-in" | The client id, client secret or redirect URI in the app registration does not match the card | Copy the redirect URI from the card into the app registration exactly, and enter the client id and secret again |
+| The **Bounce mailbox** card says Google did not confirm that the earlier access is cancelled | Google refused the request (the access may already have been removed there), did not answer in time, or the saved access could no longer be read | Sign in to that mailbox's Google account, go to [myaccount.google.com/permissions](https://myaccount.google.com/permissions) and remove your club's app if it is listed |
 | A bounce arrived but nothing changed | It was a delay warning, was not a standard delivery-failure report, or was about an email sent more than 30 days ago or to a different address | Nothing to fix; clear or block the address by hand if needed |
 
 ## Related links
