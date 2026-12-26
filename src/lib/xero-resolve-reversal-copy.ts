@@ -45,6 +45,8 @@ export const resolvedReversalActionLabel = (saidNoneMade: boolean) => (saidNoneM
 
 /** ALP-1160: the button on a row whose every reversal invoice was voided or deleted in Xero. */
 export const REPLACE_REVERSAL_LABEL = "Record its replacement";
+/** Beside the voided invoice a finished or part-finished job made, once its replacement is on record. */
+export const reversalReplacedByLabel = (invoiceNumber: string) => `Replaced by ${invoiceNumber}`;
 /** Beside that button. */
 export const REPLACE_REVERSAL_NOTICE = "Its invoice was voided or deleted in Xero, so the failed refund's credit note counts again. If another invoice was made in its place, record it here.";
 /** Where refund notes read as too much: a reversal made again and not recorded is why, and voiding a note for it leaves Xero short. */

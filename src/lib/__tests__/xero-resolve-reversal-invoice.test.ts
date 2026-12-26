@@ -17,6 +17,8 @@ const world = vi.hoisted(() => ({
   /** Another session's write, between the read of Xero and the claim. */
   beforeClaim: undefined as undefined | (() => void),
   loseClaim: false,
+  /** What the row's guarded claim asked to match. */
+  claimedWhere: vi.fn(),
   target: null as unknown,
   invoices: vi.fn(),
   invoice: vi.fn(),
@@ -39,7 +41,8 @@ vi.mock("@/lib/prisma", () => {
       findUnique: async () => world.row && { ...row() },
       findUniqueOrThrow: async () => ({ ...row() }),
       findFirst: usedBy("operation"),
-      updateMany: async ({ data }: { data: Record<string, unknown> }) => {
+      updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        world.claimedWhere(where);
         if (world.loseClaim) return { count: 0 };
         Object.assign(row(), data);
         return { count: 1 };
@@ -129,6 +132,7 @@ beforeEach(() => {
   world.organisation.mockReset().mockResolvedValue({ baseCurrency: "USD", readFailure: null });
   world.reconcile.mockReset().mockResolvedValue(undefined);
   world.alert.mockReset();
+  world.claimedWhere.mockReset();
 });
 
 describe("which rows ask, and for what (ALP-1102)", () => {
@@ -138,8 +142,8 @@ describe("which rows ask, and for what (ALP-1102)", () => {
     const linked = { ...row(), id: "op-linked", requestPayload: { ...(row().requestPayload as object), closeTaskId: "close-2" } };
     world.links = [reversalLink("inv-2", "close-2")];
     const prompt = await readResolveReversalPrompts([row(), other, saidNone, linked]);
-    expect(prompt("op-1")).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false });
-    expect(prompt("op-none")).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: true });
+    expect(prompt("op-1")).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false, reversalReplacedByInvoiceNumber: null });
+    expect(prompt("op-none")).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: true, reversalReplacedByInvoiceNumber: null });
     for (const id of ["op-other", "op-linked"]) expect(prompt(id).resolveReversalInvoiceAmountCents).toBeNull();
     expect((await readResolveReversalPrompts([other]))("op-other").resolveReversalInvoiceAmountCents).toBeNull();
   });
@@ -399,7 +403,7 @@ describe("recording the answer (ALP-1102)", () => {
 
 describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
   const prompt = async () => (await readResolveReversalPrompts([row()]))("op-1");
-  const REPLACE = { resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false };
+  const REPLACE = { resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false, reversalReplacedByInvoiceNumber: null };
   const NOTHING = { ...REPLACE, replaceReversalInvoiceAmountCents: null };
   const onRecord = refusal(/another number can replace it only once the app has heard that it was voided/);
   /** What a finished row keeps, whatever is recorded beside it. */
@@ -424,6 +428,43 @@ describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
     expect(await prompt()).toEqual(NOTHING);
     expect(await number()).toEqual(onRecord);
     expect(links()).toHaveLength(2);
+  });
+
+  it("MUTATION: judges each close on its own links: another close's live one does not stand for a voided one, nor its void for a live one", async () => {
+    world.links = [voided("inv-1"), reversalLink("inv-2", "close-2")];
+    expect(await prompt()).toEqual(REPLACE);
+    expect(await number()).toMatchObject({ metadata: { reversalInvoiceId: "inv-hand", replacesVoidedInvoice: true } });
+    world.links = [reversalLink("inv-1", "close-1"), voided("inv-2", "close-2")];
+    expect(await prompt()).toEqual(NOTHING);
+    expect(await number()).toEqual(onRecord);
+  });
+
+  it.each([
+    ["FAILED", null],
+    ["PARTIAL", AT],
+    ["SUCCEEDED", null],
+  ])("MUTATION: claims a %s row only as it was read: its status, its last change and its resolved mark (%s)", async (status, manuallyResolvedAt) => {
+    Object.assign(row(), { status, manuallyResolvedAt });
+    world.links = [voided("inv-1")];
+    expect(await number()).toMatchObject({ metadata: { reversalInvoiceId: "inv-hand" } });
+    expect(world.claimedWhere.mock.calls).toEqual([[{ id: "op-1", status, updatedAt: AT, manuallyResolvedAt }]]);
+  });
+
+  it.each(["PARTIAL", "SUCCEEDED"])("MUTATION: a %s row names the live invoice only where its own was voided and replaced", async (status) => {
+    const live = (xeroObjectId: string, closeTaskId = "close-1") => ({ ...reversalLink(xeroObjectId, closeTaskId), xeroObjectNumber: `INV-of-${xeroObjectId}` });
+    Object.assign(row(), { status, xeroObjectId: "inv-app" });
+    world.links = [voided("inv-app"), live("inv-2")];
+    expect(await prompt()).toEqual({ ...NOTHING, reversalReplacedByInvoiceNumber: "INV-of-inv-2" });
+    // Another failed refund's live invoice replaced nothing here.
+    world.links = [voided("inv-app"), live("inv-2", "close-2")];
+    expect(await prompt()).toEqual(REPLACE);
+    // The row's own is the live one, whether or not another was voided before it.
+    world.links = [voided("inv-old"), live("inv-app")];
+    expect(await prompt()).toEqual(NOTHING);
+    // A row that names no invoice has none to be replaced.
+    row().xeroObjectId = null;
+    world.links = [voided("inv-app"), live("inv-2")];
+    expect(await prompt()).toEqual(NOTHING);
   });
 
   it("MUTATION: goes by the status Xero gave, never by whether the link is on", async () => {

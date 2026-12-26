@@ -430,6 +430,8 @@ export interface XeroOperation {
   replaceReversalInvoiceAmountCents: number | null
   /** ALP-1102: an officer said none was made; its number can still be recorded. */
   reversalSaidNoneMade: boolean
+  /** ALP-1160: the live invoice recorded in place of the voided one this row made. */
+  reversalReplacedByInvoiceNumber: string | null
 }
 
 export interface XeroInboundEvent {

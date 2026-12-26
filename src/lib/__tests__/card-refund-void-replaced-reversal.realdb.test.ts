@@ -352,6 +352,7 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       expect(await standsAt()).toEqual({ xero: 80, app: 80 });
       const { status, xeroObjectId, xeroObjectNumber, manuallyResolvedAt, manuallyResolvedReason } = before;
       expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: FIRST });
+      expect(await promptOf(rowId)).toMatchObject({ replaceReversalInvoiceAmountCents: null, reversalReplacedByInvoiceNumber: `INV-${SECOND}` });
       expect(await rowOf(rowId)).toMatchObject({ status, xeroObjectId, xeroObjectNumber, manuallyResolvedAt, manuallyResolvedReason });
       expect(await audits(rowId)).toContainEqual({ outcome: "success", metadata: expect.objectContaining({ previousStatus: "SUCCEEDED", replacesVoidedInvoice: true }) });
     });

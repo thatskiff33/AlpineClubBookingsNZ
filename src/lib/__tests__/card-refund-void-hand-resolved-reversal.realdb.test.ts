@@ -533,11 +533,11 @@ let f: CardRefundVoidRaceFixture;
       const { readResolveReversalPrompts } = await import("@/lib/xero-resolve-reversal-invoice");
       const prompt = async (rowId: string) => (await readResolveReversalPrompts([await rowOf(rowId)]))(rowId);
       const rowId = await failedThirtyBesideVoidedFifty();
-      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false });
+      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false, reversalReplacedByInvoiceNumber: null });
       await resolve(rowId, { noReversalInvoiceMade: true });
-      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: true });
+      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: true, reversalReplacedByInvoiceNumber: null });
       await linkedByTheWorker(rowId);
-      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false });
+      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false, reversalReplacedByInvoiceNumber: null });
     });
 
     it("MUTATION: a statement left on a row nobody has resolved says nothing: the reversal is still pending", async () => {

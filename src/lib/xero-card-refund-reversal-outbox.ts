@@ -151,8 +151,8 @@ export async function readReversalLinkedCloses(
   return new Set(links.flatMap((link) => reversalLinkCloseId(link.metadata) ?? []));
 }
 
-/** What a close has on record: a reversal invoice not known to be cancelled, or only voided and deleted ones. */
-export type CloseReversalStanding = { live: true; invoiceNumber: string | null } | { live: false };
+/** What a close has on record: a reversal invoice not known to be cancelled, with the ids of any it stands in place of, or only voided and deleted ones. */
+export type CloseReversalStanding = { live: true; invoiceNumber: string | null; inPlaceOf: string[] } | { live: false };
 
 /**
  * ALP-1160 (`INV-INT-054`): the first of a close's reversal links that is not
@@ -168,7 +168,7 @@ export function liveReversalLink<T extends { metadata: unknown }>(links: readonl
 export async function readReversalStandingByClose(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, localId: string | { in: string[] }): Promise<Map<string, CloseReversalStanding>> {
   const links = await db.xeroObjectLink.findMany({
     where: reversalInvoiceLinksWhere(localId),
-    select: { xeroObjectNumber: true, metadata: true },
+    select: { xeroObjectId: true, xeroObjectNumber: true, metadata: true },
   });
   const byClose = new Map<string, typeof links>();
   for (const link of links) {
@@ -177,7 +177,9 @@ export async function readReversalStandingByClose(db: Pick<Prisma.TransactionCli
   }
   return new Map([...byClose].map(([closeTaskId, ofClose]) => {
     const live = liveReversalLink(ofClose);
-    return [closeTaskId, live ? { live: true, invoiceNumber: live.xeroObjectNumber } : { live: false }];
+    if (!live) return [closeTaskId, { live: false }];
+    const inPlaceOf = ofClose.filter((link) => isInvoiceLinkCancelledInXero(link.metadata)).map((link) => link.xeroObjectId);
+    return [closeTaskId, { live: true, invoiceNumber: live.xeroObjectNumber, inPlaceOf }];
   }));
 }
 

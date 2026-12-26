@@ -132,13 +132,15 @@ export interface ResolveReversalPrompt {
   /** Set once every reversal invoice on record was voided or deleted in Xero. */
   replaceReversalInvoiceAmountCents: number | null;
   reversalSaidNoneMade: boolean;
+  /** The live reversal invoice's number, where the row's own invoice is a voided or deleted one it stands in place of. */
+  reversalReplacedByInvoiceNumber: string | null;
 }
 
-const NO_REVERSAL_PROMPT: ResolveReversalPrompt = { resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false };
+const NO_REVERSAL_PROMPT: ResolveReversalPrompt = { resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: null, reversalSaidNoneMade: false, reversalReplacedByInvoiceNumber: null };
 
 /** The prompt for each of a page of rows. One read, and none when the page has no reversal. */
 export async function readResolveReversalPrompts(
-  rows: ReadonlyArray<ReversalRow & { id: string; manuallyResolvedAt: Date | null; responsePayload: unknown }>,
+  rows: ReadonlyArray<ReversalRow & { id: string; manuallyResolvedAt: Date | null; responsePayload: unknown; xeroObjectId: string | null }>,
 ): Promise<(rowId: string) => ResolveReversalPrompt> {
   const asking = rows.flatMap((row) => {
     const reversal = readReversalToResolve(row);
@@ -148,9 +150,11 @@ export async function readResolveReversalPrompts(
   const standings = await readReversalStandingByClose(prisma, { in: asking.map(({ reversal }) => reversal.paymentId) });
   const prompts = new Map(
     asking.map(({ row, reversal }): [string, ResolveReversalPrompt] => {
-      const ask = reversalAsk(row, standings.get(reversal.closeTaskId));
+      const onRecord = standings.get(reversal.closeTaskId);
+      const ask = reversalAsk(row, onRecord);
       if (ask === "replacement") return [row.id, { ...NO_REVERSAL_PROMPT, replaceReversalInvoiceAmountCents: reversal.amountCents }];
-      if (ask === null) return [row.id, NO_REVERSAL_PROMPT];
+      const replaced = onRecord?.live && row.xeroObjectId !== null && onRecord.inPlaceOf.includes(row.xeroObjectId);
+      if (ask === null) return [row.id, replaced ? { ...NO_REVERSAL_PROMPT, reversalReplacedByInvoiceNumber: onRecord.invoiceNumber } : NO_REVERSAL_PROMPT];
       return [row.id, { ...NO_REVERSAL_PROMPT, resolveReversalInvoiceAmountCents: reversal.amountCents, reversalSaidNoneMade: saysNoReversalInvoiceWasMade(row) }];
     }),
   );

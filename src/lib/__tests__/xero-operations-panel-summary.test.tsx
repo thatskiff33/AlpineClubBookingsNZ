@@ -48,6 +48,7 @@ function makeOperation(overrides: Partial<XeroOperation> = {}): XeroOperation {
     resolveRefusal: null,
     resolveReversalInvoiceAmountCents: null,
     replaceReversalInvoiceAmountCents: null,
+    reversalReplacedByInvoiceNumber: null,
     reversalSaidNoneMade: false,
     ...overrides,
   };
@@ -142,6 +143,15 @@ describe("OperationItem summary + raw toggle", () => {
   it("a view-only officer sees the replacement button disabled", () => {
     renderItem(makeOperation({ status: "SUCCEEDED", replaceReversalInvoiceAmountCents: 3_000 }), { canEdit: false });
     expect(screen.getByRole("button", { name: "Record its replacement" })).toHaveProperty("disabled", true);
+  });
+  it.each(["SUCCEEDED", "PARTIAL"] as const)("MUTATION: a %s reversal whose voided invoice was replaced names the live one beside it", (status) => {
+    const made = { status, xeroObjectId: "inv-1", xeroObjectNumber: "INV-1" };
+    const { unmount } = renderItem(makeOperation({ ...made, reversalReplacedByInvoiceNumber: "INV-2" }));
+    expect(screen.getByText("Replaced by INV-2")).toBeDefined();
+    expect(screen.getByText(/INV-1/)).toBeDefined();
+    unmount();
+    renderItem(makeOperation(made));
+    expect(screen.queryByText(/Replaced by/)).toBeNull();
   });
   it("shows the plain-English summary by default and reveals raw JSON on toggle", () => {
     renderItem(

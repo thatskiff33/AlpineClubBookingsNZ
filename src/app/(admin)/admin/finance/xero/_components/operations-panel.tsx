@@ -22,7 +22,7 @@ import { redactSensitiveText } from "@/lib/redact-sensitive-json"
 import { summarizeXeroOperation } from "@/lib/xero-operation-summaries"
 import { isSupplementaryInvoiceCreate } from "@/lib/xero-supplementary-invoice-statuses"
 import { failureStateAfterStatusChange, isResolvedInXero, resolutionLabel } from "@/lib/xero-operation-resolution"
-import { REPLACE_REVERSAL_LABEL, resolvedReversalActionLabel } from "@/lib/xero-resolve-reversal-copy"
+import { REPLACE_REVERSAL_LABEL, resolvedReversalActionLabel, reversalReplacedByLabel } from "@/lib/xero-resolve-reversal-copy"
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app"
 import { resetXeroOperationsDatasetSearchParams } from "@/lib/admin-dataset-reset-state"
 import { useClubTime } from "@/components/club-time-provider"
@@ -590,6 +590,7 @@ export function OperationItem({
             )}
           </span>
         ) : null}
+        {operation.reversalReplacedByInvoiceNumber ? <span>{reversalReplacedByLabel(operation.reversalReplacedByInvoiceNumber)}</span> : null}
       </div>
       {/* #4049: a SUCCEEDED row's leftover wait or error code describes an attempt that is over. */}
       {operation.lastErrorMessage && operation.status !== "SUCCEEDED" ? (
