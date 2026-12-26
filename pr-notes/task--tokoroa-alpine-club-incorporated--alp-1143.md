@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-None. Recorded for review, not an owner decision: four small additions, none of which adds a table, a money path, a provider call or a rule. Both approval messages say so when the check for overlapping bookings itself fails, which before read the same as "nothing overlaps". The whole-lodge hold control on a booking uses the shared sentence in place of its own copy. The approval answer, which AI app connections also read, gains `manualInvoiceReason`, which is how the page learns whether Xero was off or unreadable. And to stay inside the file and function size limits, the check for overlapping bookings, the two manual-invoice email senders and those emails' registry entries moved to files of their own.
+None
 
 ## Concurrency And Lock Impact
 
