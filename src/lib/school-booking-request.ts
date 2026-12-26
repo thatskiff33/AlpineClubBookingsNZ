@@ -1937,7 +1937,10 @@ export async function approveSchoolBookingRequest(input: {
     // one audit vocabulary. Only fires when the request asked for exclusivity
     // and the conversion actually ran (not on the idempotent replay path).
     if (request.exclusivityRequested) {
-      exclusiveHoldConflicts = await readApprovalHoldOverlaps(conversion, request);
+      exclusiveHoldConflicts = await readApprovalHoldOverlaps(
+        { lodgeId: conversion.lodgeId, bookingId: conversion.bookingId },
+        request,
+      );
 
       logAudit({
         action: "booking.exclusiveHold.set",
@@ -2887,7 +2890,10 @@ export async function approveMemberWholeLodgeRequest(input: {
       },
     });
 
-    exclusiveHoldConflicts = await readApprovalHoldOverlaps(conversion, request);
+    exclusiveHoldConflicts = await readApprovalHoldOverlaps(
+      { lodgeId: conversion.lodgeId, bookingId: conversion.bookingId },
+      request,
+    );
 
     logAudit({
       action: "booking.exclusiveHold.set",
