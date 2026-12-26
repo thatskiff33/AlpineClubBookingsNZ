@@ -128,6 +128,24 @@ function groupPlaceSince(joiner: GroupPlace): Date {
   return joiner.groupPlaceSince ?? joiner.updatedAt;
 }
 
+/**
+ * ALP-1190: still standing where they stood when this copy of them was read. The
+ * clean-up's cancel writes on this condition, because an officer's capacity hold
+ * waits for none of its locks and one saved after the read has moved the joiner on.
+ *
+ * The second branch is a joiner with no stamp, whom nothing has saved since. The
+ * first also covers such a joiner given a save that moves nobody on: the trigger
+ * stamps them with the `updatedAt` read here, so a new arrival time saves nobody.
+ *
+ * Equality is exact: both columns keep milliseconds, as a JavaScript date does.
+ */
+export function groupPlaceUnchangedWhere(joiner: GroupPlace) {
+  const since = groupPlaceSince(joiner);
+  return {
+    OR: [{ groupPlaceSince: since }, { groupPlaceSince: null, updatedAt: since }],
+  } satisfies Prisma.BookingWhereInput;
+}
+
 /** When the last of these beds was claimed, or null when there are none. Hand it `OWING_CHILD_WHERE` joiners only. */
 export function latestClaim(holdingBeds: GroupPlace[]): Date | null {
   return holdingBeds.map(groupPlaceSince).reduce<Date | null>(

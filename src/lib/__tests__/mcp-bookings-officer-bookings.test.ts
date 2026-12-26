@@ -755,7 +755,7 @@ describe("place_admin_capacity_hold", () => {
           },
     );
     h.checkCapacity.mockResolvedValue(overbookedCapacity("2026-08-01"));
-    h.prisma.booking.update.mockResolvedValue({ adminCapacityHoldAt: new Date("2026-07-01T00:00:00.000Z") });
+    h.prisma.booking.updateMany.mockResolvedValue({ count: 1 });
 
     const { connection, browser } = await expectActionContract({
       actionId: "place_admin_capacity_hold",
@@ -765,7 +765,7 @@ describe("place_admin_capacity_hold", () => {
 
     expect(h.requireAdmin).toHaveBeenCalledWith(BOOKINGS_EDIT);
     expect(h.acquireLodgeCapacityLock).toHaveBeenCalledWith(h.prisma, "lodge-1");
-    expect(h.prisma.booking.update).toHaveBeenCalledWith(
+    expect(h.prisma.booking.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ adminCapacityHoldByMemberId: OFFICER, capacityOverriddenByMemberId: OFFICER }),
       }),
