@@ -1484,12 +1484,14 @@ export function useBookingWizard() {
       const others = (item: BookingMemberNightConflict) =>
         item.bookingId !== conflict.bookingId || item.guestId !== conflict.guestId;
       setMemberNightConflicts((current) => current.filter(others));
-      // Only the message from the press is replaced, never a newer refusal, and
-      // by what is on the page now: a changed party has cleared its conflicts.
+      // Only the message from the press, or the one listing the conflicts on the
+      // page, is replaced, never another newer refusal, and by what is on the
+      // page now: a changed party has cleared its conflicts.
       const nextConflicts = memberNightConflictsRef.current.filter(others);
-      const nextError =
-        nextConflicts.length > 0 ? buildBookingMemberNightConflictSummary(nextConflicts, format) : "";
-      setError((current) => (current === error ? nextError : current));
+      const messageFor = (conflicts: BookingMemberNightConflict[]) =>
+        conflicts.length > 0 ? buildBookingMemberNightConflictSummary(conflicts, format) : "";
+      const replaced = [error, messageFor(memberNightConflictsRef.current)];
+      setError((current) => (replaced.includes(current) ? messageFor(nextConflicts) : current));
 
       // Only the guests step was waiting on a price, for the party at the press.
       if (ownsQuote() && nextConflicts.length === 0 && step === "guests") {

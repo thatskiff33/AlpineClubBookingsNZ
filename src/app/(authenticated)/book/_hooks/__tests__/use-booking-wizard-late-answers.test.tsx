@@ -52,6 +52,8 @@ let quotes: Array<{ guests: unknown[] }>
 let quoteRefusals: Response[]
 /** What each press of Confirm is refused with, in turn. */
 let confirmRefusals: Response[]
+/** What each removal is refused with, in turn. None left: it works. */
+let removalRefusals: Response[]
 /** Set to have payment options answered with a server fault. */
 let optionsFail: boolean
 /** While set, the next request at that address waits for `release`. */
@@ -70,6 +72,7 @@ beforeEach(() => {
   quotes = []
   quoteRefusals = []
   confirmRefusals = []
+  removalRefusals = []
   optionsFail = false
   held = null
   vi.stubGlobal(
@@ -81,7 +84,7 @@ beforeEach(() => {
         held = null
         await until
       }
-      if (init?.method === "DELETE") return Response.json({})
+      if (init?.method === "DELETE") return removalRefusals.shift() ?? Response.json({})
       if (url.includes("/api/bookings/quote")) {
         quotes.push(JSON.parse(String(init?.body)))
         return (
@@ -322,6 +325,27 @@ describe("answers that arrive after the booking has changed (ALP-1132)", () => {
       expect(page.current.error).toBe(message)
       expect(page.current.step).toBe("review")
       expect(quotes).toHaveLength(1)
+    })
+
+    it("clears a conflict's message given while a failed removal was tried again", async () => {
+      const page = await wizard()
+      await pick(page, "2026-08-01", "2026-08-03")
+      act(() => page.current.handleGuestsChange([ADULT]))
+      await price(page)
+      confirmRefusals.push(alreadyBooked(conflictOn("2026-08-01", "a")), alreadyBooked(conflictOn("2026-08-01", "a")))
+      await confirm(page)
+      const conflict = page.current.memberNightConflicts[0]!
+      removalRefusals.push(Response.json({ error: "Not removed." }, { status: 500 }))
+      await act(async () => page.current.handleRemoveConflictGuest(conflict))
+      expect(page.current.error).toBe("Not removed.")
+
+      const release = holdNext("/guests/guest-")
+      act(() => void page.current.handleRemoveConflictGuest(conflict))
+      await confirm(page)
+      expect(page.current.error).toContain("already")
+      await release()
+      expect(page.current.memberNightConflicts).toEqual([])
+      expect(page.current.error).toBe("")
     })
   })
 })
