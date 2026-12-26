@@ -120,7 +120,7 @@ function summary(report: BookingLedgerCensusReport, format: ClubFormat): string 
     "  JOURNAL_PENDING (#4628), in place of JOURNAL for a bank-transfer booking charged at its binding moment and not yet confirmed on the ledger: the journal's live charge against the booking's final price plus the change fees on its payment, or, once cancelled, the kept figure its CANCELLED snapshot froze; acknowledge a disagreement to the cent with identity JOURNAL_PENDING",
   );
   out.push(
-    "  JOURNAL_REFUND_PAYABLE (#5185, report v3): the journal's open refund payable against what the legacy records still owe back on the debts it holds - each hand-back task whose debt posted, at what it still owes, plus each open card refund row whose debt is still live, at its slices not yet made (a row left on a debt since reversed, such as a kept late capture's, counts nothing), plus each late capture held open for the treasurer whose capture-return debt posted and no such row pays, at its task's amount; the hand-back classes (HAND_BACK_*, KEEP_WITHOUT_EVENT) are listed under integrity",
+    "  JOURNAL_REFUND_PAYABLE (#5185, report v3): the journal's open refund payable against what the legacy records still owe back on the debts it holds - each hand-back task whose debt posted, at what it still owes, plus each open card refund row whose debt is still live, at its slices not yet made (a row left on a debt since reversed, such as a kept late capture's, counts nothing), plus each late capture held open for the treasurer whose capture-return debt posted and no such row pays, at its task's amount; the hand-back classes (HAND_BACK_*, KEEP_WITHOUT_EVENT) are listed under integrity, and so is REFUND_PAYABLE_UNBALANCED (#5668), a refund debt below zero or out of balance between its members, which this total cannot always show (member-money:refund-reservations --dry-run lists each member's share)",
   );
   const strands = report.info.ibUnallocatedAppliedCredit;
   out.push(
@@ -137,7 +137,7 @@ function summary(report: BookingLedgerCensusReport, format: ClubFormat): string 
   }
   out.push("");
   out.push("Integrity (holds the gate):");
-  for (const [kind, count] of Object.entries(report.integrity.counts)) out.push(`  ${kind.padEnd(24)} ${count}`);
+  for (const [kind, count] of Object.entries(report.integrity.counts)) out.push(`  ${kind.padEnd(25)} ${count}`);
   const stats = report.integrity.info.tableStatistics;
   out.push(`  information: ${report.integrity.info.unkeyedLines} line(s) posted before keys existed; table statistics ${stats ? `inserted ${stats.inserts}, updated ${stats.updates}, deleted ${stats.deletes}` : "unavailable"}`);
   out.push("");

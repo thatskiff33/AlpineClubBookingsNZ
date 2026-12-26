@@ -1282,6 +1282,8 @@ lists a family left unbalanced before #5438 (`REFUND_PAYABLE_UNBALANCED`, one
 row per family with each member's net and whether it is `repairable`), and the
 owner-run `member-money:refund-reservations --repair-refund-families` closes
 each repairable one the same way, one booking per transaction, idempotently.
+`booking-ledger:census` and the nightly money check report the same finding as
+an integrity finding, repairable or not (#5668, `INV-PAY-166`).
 
 A successor is only ever posted for the current owner, from the chain's one
 live tip, with the face the chain still has to collect: the live charge less
