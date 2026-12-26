@@ -3117,9 +3117,10 @@ hand-back's Dismiss asks why.** A task the member-money journal records as a
 hand-back debt, other than a card shortfall's part to check and a disputed card
 payment's hand-back (`handBackDismissReasons`: a cash cancellation's, a card
 shortfall's bank part, an edit's, an approved appeal's, an organisation's late
-cash), is dismissed only with one of four reasons and a note. "Already paid
-another way" is OPEN -> COMPLETED exactly as Mark paid back. "The member
-declined, so the club keeps it" (only where there is an amount, and never on an
+cash), is dismissed only with one of four reasons and a note; a late bank
+transfer's has a fifth, "The money never arrived" (ALP-1136, `INV-PAY-186`).
+"Already paid another way" is OPEN -> COMPLETED exactly as Mark paid back. "The
+member declined, so the club keeps it" (only where there is an amount, and never on an
 edit's, owner decision Q3) and "raised in error" (not on an
 edit's once its booking is cancelled) are OPEN -> DISMISSED: `lock(1)`, the
 booking row and the Payment row, then the status-guarded claim writing

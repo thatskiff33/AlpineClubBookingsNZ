@@ -120,6 +120,7 @@ export async function handBackOrganisationLateCash(
 ): Promise<OrganisationHandBack> {
   const { arm, payment, delivery, owed, cents, mint, review } = input;
   if (!owed) return { outcome: "notOwed" };
+  const severalReceipts = delivery.newReceiptIds.length > 1;
 
   const figure: FigureRead = mint.cashUnread ? "assumed" : mint.cashUnverified ? "partlyRead" : "read";
   const owesTask = !review.routed && cents > 0;
@@ -147,8 +148,10 @@ export async function handBackOrganisationLateCash(
         raisedAmountCents: cents,
         reason: taskReason(arm, payment.bookingId, figure),
         // Only a full reading's list says which payments this task is for (`late-cash-closed-tasks.ts`).
-        lateCashXeroPaymentIds: delivery.cash.complete ? [...(delivery.cash.listedIds ?? [])] : [],
-        lateCashReceiptId: delivery.newReceiptIds[0] ?? null,
+        // Neither is kept when the delivery captured several receipts: no one of them is this money's, so closing the
+        // task as never arrived is refused (`findNeverArrivedReceipt`) rather than leaving the others counted.
+        lateCashXeroPaymentIds: delivery.cash.complete && !severalReceipts ? [...(delivery.cash.listedIds ?? [])] : [],
+        lateCashReceiptId: severalReceipts ? null : (delivery.newReceiptIds[0] ?? null),
       },
       select: { id: true },
     });

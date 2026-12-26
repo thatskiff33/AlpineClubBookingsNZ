@@ -457,12 +457,12 @@ describe("owing a later transfer back (ALP-1117)", () => {
 describe("an organisation's late cash that Xero did not give in full (ALP-1136)", () => {
   const taskCreate = vi.fn();
   const tx = { manualRefundTask: { findFirst: vi.fn(), create: taskCreate } } as never;
-  const raise = async (arm: "alreadyCancelled" | "noBedsLeft", mint: { cashUnverified: boolean; cashUnread: boolean }, complete = false) => {
+  const raise = async (arm: "alreadyCancelled" | "noBedsLeft", mint: { cashUnverified: boolean; cashUnread: boolean }, complete = false, newReceiptIds = ["receipt-1"]) => {
     taskCreate.mockReset().mockResolvedValue({ id: "task-1" });
     await handBackOrganisationLateCash(tx, {
       arm, owed: true, cents: 30_000, journal: null, review: { routed: false }, mint: { ...mint, aggregateCapped: false },
       payment: { id: "payment-1", bookingId: "clxbooking0000000000000001", xeroRefundCreditNoteId: null, booking: { organisationId: "organisation-1" } },
-      delivery: { invoiceId: "invoice-1", cash: { knownCents: 30_000, complete, listedIds: ["xero-1"] }, newReceiptIds: ["receipt-1"] },
+      delivery: { invoiceId: "invoice-1", cash: { knownCents: 30_000, complete, listedIds: ["xero-1"] }, newReceiptIds },
     });
     return (taskCreate.mock.calls[0]![0] as { data: { reason: string; lateCashXeroPaymentIds: string[]; lateCashReceiptId: string | null } }).data;
   };
@@ -481,6 +481,10 @@ describe("an organisation's late cash that Xero did not give in full (ALP-1136)"
   it("MUTATION: records the payments only from a full reading, and the receipt from any", async () => {
     await expect(raise("alreadyCancelled", { cashUnverified: false, cashUnread: true })).resolves.toMatchObject({ lateCashXeroPaymentIds: [], lateCashReceiptId: "receipt-1" });
     await expect(raise("alreadyCancelled", { cashUnverified: false, cashUnread: false }, true)).resolves.toMatchObject({ lateCashXeroPaymentIds: ["xero-1"], lateCashReceiptId: "receipt-1" });
+  });
+
+  it("MUTATION: records neither when the delivery captured several receipts, so a close as never arrived is refused, not half done", async () => {
+    await expect(raise("alreadyCancelled", { cashUnverified: false, cashUnread: false }, true, ["receipt-1", "receipt-2"])).resolves.toMatchObject({ lateCashXeroPaymentIds: [], lateCashReceiptId: null });
   });
 });
 

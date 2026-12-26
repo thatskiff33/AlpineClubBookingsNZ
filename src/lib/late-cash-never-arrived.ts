@@ -145,8 +145,10 @@ export async function putNeverArrivedReceiptBack(
     where: { id: lateCashReceiptId },
     data: { amountCents: neverArrivedReceiptCents, status: PaymentStatus.SUCCEEDED, reason: reasonBeforeNeverArrived(reason) },
   });
-  await reconcilePaymentAggregates({ paymentId, store: tx });
-  if (!isLaterTransfersTask(task)) await foldCorrectionBesideHandBack(tx, { paymentId, handBackCents: task.amountCents ?? 0 });
+  if (!isLaterTransfersTask(task)) {
+    await reconcilePaymentAggregates({ paymentId, store: tx });
+    await foldCorrectionBesideHandBack(tx, { paymentId, handBackCents: task.amountCents ?? 0 });
+  }
   await recount(tx, journal, paymentId);
 }
 

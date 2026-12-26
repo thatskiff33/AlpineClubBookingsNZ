@@ -29,7 +29,7 @@ export async function rereadInvoiceOfNeverArrivedTask(task: { id: string; paymen
     failIfRecountLeftUnsettled(await reconcileXeroInvoice(payment.xeroInvoiceId, await clubFormatValues(), { read: HAND_MADE_DOCUMENT_READ }));
     return true;
   } catch (error) {
-    logger.warn({ err: error, taskId: task.id, paymentId: task.paymentId }, "Could not re-read the invoice of a late bank transfer closed as never arrived; the next Xero sync reads it (ALP-1136)");
+    logger.warn({ err: error, taskId: task.id, paymentId: task.paymentId }, "Could not re-read the invoice of a late bank transfer closed as never arrived; the officer is told to choose Sync from Xero now (ALP-1136)");
     return false;
   }
 }
