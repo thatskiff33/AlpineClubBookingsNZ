@@ -1114,7 +1114,8 @@ did.
 
 The button appears only once the app has heard from Xero that the first invoice
 was voided. If it does not, open **Inbound Events** and replay the notice for that
-invoice. You cannot answer that none was made here: if you made no other invoice,
+invoice. If no notice is listed, try **Sync from Xero now** on the member's page,
+which reads the member's invoices from Xero again. You cannot answer that none was made here: if you made no other invoice,
 there is nothing to record. The app sends no reminder. Until you record the new
 invoice, the Xero reconciliation report can list the payment under "Stripe refund
 coverage above the refunded total". Record the replacement: do not void a credit
@@ -1143,7 +1144,9 @@ said none was made, the job asks again: record the invoice it links to. If
 you had given another invoice's number, Xero now holds two for one refund, so
 void the one the alert links to. If the one you gave was voided since and you made
 no other, keep the one the alert links to and press **Record its replacement**
-with its number. If the alert says the job already has another
+with its number. If you made another in its place, record that one instead, and
+ask the treasurer before you void the one the alert links to. If the alert says
+the job already has another
 reversal invoice and the job shows as failed, press **Retry** to finish it: it
 makes no second invoice. If an alert says its invoice was voided before its
 Stripe receipt and you made another in its place, press **Record its replacement**

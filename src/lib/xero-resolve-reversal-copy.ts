@@ -86,7 +86,7 @@ export const REPLACE_REVERSAL_NONE_REFUSED_MESSAGE = "A reversal invoice was mad
 
 /** An invoice that is already the reversal of another failed refund, on any payment. */
 export function reversalInvoiceForAnotherRefundMessage(invoiceNumber: string): string {
-  return `Invoice ${invoiceNumber} is already on record for another failed refund. One invoice reverses one refund, so this one needs its own: make another in Xero and give its number. If none was made for this refund, do not give this one.`;
+  return `Invoice ${invoiceNumber} is already on record for another failed refund. One invoice reverses one refund, so this one needs its own: make another in Xero and give its number.`;
 }
 
 export function reversalInvoiceUsedElsewhereMessage(invoiceNumber: string): string {

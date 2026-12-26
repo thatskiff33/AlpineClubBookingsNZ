@@ -61,7 +61,7 @@ export async function rereadTellingOfficers({ operationId, invoiceId, bookingId 
   if (await rereadRecordedReversalInvoice(invoiceId)) return;
   await tellOfficersOnce({ operationId, invoiceId, bookingId }, {
     later: "unread",
-    message: `The invoice on record as a failed card refund's reversal, ${nameReversalInvoice(invoiceId)}, could not be read again from Xero. Open it there and check it is still approved or paid: ${buildXeroInvoiceUrl(invoiceId)}. If it was voided, the app still counts it: ask the treasurer.`,
+    message: `The invoice on record as a failed card refund's reversal, ${nameReversalInvoice(invoiceId)}, could not be read again from Xero. Open it there and check it is still approved or paid: ${buildXeroInvoiceUrl(invoiceId)}. If it was voided, the app still counts it: replay its notice under Inbound Events. If another was made in its place, then press "${REPLACE_REVERSAL_LABEL}" on the operation.`,
     warning: "Failed card refund's reversal invoice could not be read again (ALP-1102)",
   });
 }
