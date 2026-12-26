@@ -1451,7 +1451,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         }, format).catch((err) =>
           logger.error(
             { err, bookingId: outcome.payment.bookingId, paymentId: outcome.payment.id },
-            "Failed to alert admins about later cash on an already-credited cancelled booking"
+            "Failed to alert admins about later cash on a cancelled booking whose earlier payment was dealt with"
           )
         );
       } else if (organisationAlert) {
