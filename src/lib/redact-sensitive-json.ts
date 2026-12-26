@@ -310,8 +310,19 @@ const NAME_IN_QUOTES = `(?:${AUTHORIZATION_NAME}|${TEXT_CREDENTIAL_NAMES})["'\\\
  * stand before a quote and a colon, as in `"token: Bearer <value>": 401`.
  */
 const HEADER_IN_QUOTES = `${AUTHORIZATION_NAME}["'\\\\]+\\s*${SEPARATOR}`;
+/**
+ * A quoted value from its first quote. A name inside it is part of it, but a name alone in
+ * its quotes is no value. A quote right after a name and its separator opens a value, so
+ * the text before it is not a whole one.
+ */
+const WHOLE_QUOTED_VALUE = `(?!\\\\*["']${NAME_IN_QUOTES})(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})(?<!(?:${WHOLE_CREDENTIAL_NAMES})\\s*${SEPARATOR}\\s*\\\\*["'\`])`;
 /** Where a name starts, which may be joined on to a line break written as `\n`. */
 const NAME_START = `(?:\\b|(?<=\\\\${BREAK_LETTER}))`;
+/**
+ * Not a quote and a scheme with no value, before a name that opens a quote or has a scheme.
+ * The next value's quote would close the first one, and the name would be lost with it.
+ */
+const NO_EMPTY_SCHEME = `(?!\\\\*["'\`](?:Basic|Bearer)(?=[\\s\\\\])(?:\\s|\\\\${BREAK_LETTER}|["'\\\\])*(?:${NEXT_AUTHORIZATION}|${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*\\\\*["'\`]))`;
 const WRITTEN_BREAK_AT_END = new RegExp(`\\\\${BREAK_LETTER}$`);
 /**
  * `name=value` or `name: value` in a sentence. Where the value runs on into another
@@ -319,11 +330,12 @@ const WRITTEN_BREAK_AT_END = new RegExp(`\\\\${BREAK_LETTER}$`);
  * joined on is left to the rules for those. `,`, `;`, `&` and a space end an unquoted
  * value, because they are what separates it from the next pair: a password that
  * holds one keeps what follows it. Text joined on to a quoted value goes with it, but
- * for what `VALUE_CLOSED` takes for the end of one, and is judged with it to the
- * end of the word, because the quoted part may hold a space. A value that is itself an `Authorization` header is left to the scheme rules too.
+ * for what `VALUE_CLOSED` takes for the end of one, and is judged with it to the end of
+ * the word, because the quoted part may hold a space. A value that is itself an
+ * `Authorization` header is left to the scheme rules too, unless it is quoted whole.
  */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
-  `${NAME_START}(${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE})\\s*(${SEPARATOR})\\s*(?:(?!["'\\\\]+${NAME_IN_QUOTES})((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED})|((?:[^,\\s;&]*?${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*)*)(?!["'\\\\]*${NEXT_AUTHORIZATION})(?=(${WHOLE_WORD}))((?:(${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})(?=(${WHOLE_WORD}))|[^,\\s;&])(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])*))`,
+  `${NAME_START}(${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE})\\s*(${SEPARATOR})\\s*(?:(${WHOLE_QUOTED_VALUE}${VALUE_CLOSED})|((?:(?!${WHOLE_QUOTED_VALUE})[^,\\s;&]*?${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*)*)(?!(?!${WHOLE_QUOTED_VALUE})["'\\\\]*${NEXT_AUTHORIZATION})${NO_EMPTY_SCHEME}(?=(${WHOLE_WORD}))((?:(${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})(?=(${WHOLE_WORD}))|[^,\\s;&])(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])*))`,
   "gi"
 );
 /**
@@ -347,6 +359,11 @@ const HIDDEN_ADDRESS = "<hidden@address.invalid>";
 const VALUE_CHAR = `[^\\s,;&"'\\\\]`;
 /** Where another credential starts, which a rule of its own reads. */
 const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES})\\s*${SEPARATOR}|${AUTHORIZATION}|(?:Basic|Bearer)\\s)`;
+/**
+ * A name on the line after a scheme that has no value, as in `Bearer \n<name>`. The break
+ * may be written out: the quotes before a value take its backslash, so its letter is next.
+ */
+const NAME_ON_NEXT_LINE = `(?:(?<=\\\\)${BREAK_LETTER}(?:\\\\${BREAK_LETTER})*|(?<=\\n["'\\\\]*))["'\\\\]*(?:${AUTHORIZATION}|${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})`;
 /**
  * Quotes and backslashes inside a value, with a letter or digit after them. Before
  * another `Authorization` and its scheme, or in a written `\n`, they end it instead.
@@ -373,7 +390,7 @@ const QUOTED_PHRASE = ['"', "'"]
  * address.
  */
 const SCHEME_VALUE_PATTERN = new RegExp(
-  `(${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*(?:["'\\\\]*${AUTHORIZATION})?[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES})(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))${SCHEME_VALUE}?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!${VALUE_CHAR}|${INNER_QUOTES})))`,
+  `(${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*(?:["'\\\\]*${AUTHORIZATION})?[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES})(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL}|${NAME_ON_NEXT_LINE})${NOT_JSON}(?=(\\S+))${SCHEME_VALUE}?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!${VALUE_CHAR}|${INNER_QUOTES})))`,
   "gi"
 );
 /**
@@ -397,6 +414,15 @@ const schemeValuePattern = (scheme: string) =>
 const SCHEME_AT_END = new RegExp(`(?:${AUTHORIZATION}|\\b)(?:Basic|Bearer)\\s*$`, "i");
 const BASIC_VALUE_PATTERN = schemeValuePattern("Basic");
 const BEARER_VALUE_PATTERN = schemeValuePattern("Bearer");
+/**
+ * `Bearer <token>`. In `Bearer Basic <value>` the second scheme is no token: the rule for
+ * it reads the value, and a header after it is no token either. In `Bearer Bearer <value>`
+ * a number still decides for the whole line.
+ */
+const BEARER_TOKEN_PATTERN = new RegExp(
+  `\\b(Bearer\\s+)?Bearer\\s+(?!${NEXT_AUTHORIZATION}|(?:Basic|Bearer)\\s)([A-Za-z0-9\\-._~+/]+=*)\\b`,
+  "gi"
+);
 /** `membership`, `Oil`, `ACCESS`: a word, though its letters are base64 too. */
 const PLAIN_WORD = /^[A-Z]*[a-z]*$/;
 /**
@@ -859,7 +885,10 @@ function redactSecretsInText(value: string, hideJson = true): string {
       }
     )
     .replace(STRIPE_SECRET_VALUE_PATTERN, REDACTED_SECRET)
-    .replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b/gi, `Bearer ${REDACTED_SECRET}`);
+    .replace(
+      BEARER_TOKEN_PATTERN,
+      (_match, first = "", value: string) => `${first}Bearer ${first ? markFor(value) : REDACTED_SECRET}`
+    );
   return redactSchemeValues(
     redactSchemeValues(redacted, BASIC_VALUE_PATTERN, isBasicCredential),
     BEARER_VALUE_PATTERN,

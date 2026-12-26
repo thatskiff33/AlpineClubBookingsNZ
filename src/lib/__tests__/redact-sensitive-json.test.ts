@@ -928,9 +928,64 @@ describe("redact-sensitive-json", () => {
     });
 
     it.each([
+      [`secret=Bearer \\nAuthorization: Basic p@${VALUE} x`, "secret=[REDACTED] \\nAuthorization: Basic [REDACTED] x"],
+      [`\\"token\\": Bearer \\nnewPassword: ${VALUE} was refused`, '\\"token\\":[REDACTED] \\nnewPassword:[REDACTED] was refused'],
+      [`token: Bearer \\r\\n'newPassword': '${VALUE}' was refused`, "token:[REDACTED] \\r\\n'newPassword':[REDACTED] was refused"],
+      [`token: Bearer \nnewPassword: ${VALUE} was refused`, "token:[REDACTED] \nnewPassword:[REDACTED] was refused"],
+    ])("reads the name on the line after a scheme with no value: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    // The quote before the scheme would be closed by the one that opens the next value.
+    it.each([
+      `newPassword="Bearer \nAuthorization="Basic p@${VALUE}" x`,
+      `password => 'Basic\\n\\n\\'Authorization'='Basic p@${VALUE}' x`,
+      `x-mcp-principal:'Bearer  \\r\\n\\authorization:'Basic p@${VALUE}' x`,
+      `password: \\"bearer \nAuthorization: \\"Basic p@${VALUE}\\" x`,
+      `passwordHash="Basic \ntoken = "ab ${VALUE}" x`,
+      `secret: 'Basic \\napi_key: 'Bearer x,${VALUE}' x`,
+    ])("reads the name on the line after a quoted scheme with no value: %s", (line) => {
+      const redacted = redactSensitiveText(line);
+      expect(redacted).not.toContain(VALUE);
+      expect(redacted).toMatch(/ x$/);
+    });
+
+    it.each([
+      [`password='secret=ab ${VALUE}'+x`, "password=[REDACTED]"],
+      [`password="secret=ab ${VALUE}"+x was refused`, "password=[REDACTED] was refused"],
+      [`password=\\"token: ab ${VALUE}\\"+x was refused`, "password=[REDACTED] was refused"],
+      // The first name stands in other quotes than the value.
+      [`password: '\\"password\\": ab ${VALUE} more' was refused`, "password:[REDACTED] was refused"],
+      [`password="Authorization: Bearer x,${VALUE}"+x was refused`, "password=[REDACTED] was refused"],
+      [`password='Authorization: Basic x ${VALUE}'+x was refused`, "password=[REDACTED] was refused"],
+      // The second quote opens the inner value.
+      [`"api_key"="{secret=x token: "ab ${VALUE}"" x`, '"api_key"=[REDACTED] token:[REDACTED]" x'],
+      [`"api_key"='{secret=x token: 'ab ${VALUE}'' x`, "\"api_key\"=[REDACTED] token:[REDACTED]' x"],
+    ])("hides a quoted value whole, though it holds a credential's name: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it.each(["(", '"', "'", '\\"', "x("])("hides the value after two schemes in a row behind %s", (open) => {
+      for (const schemes of ["Bearer Basic", "Bearer Bearer Basic", "Basic Basic"]) {
+        const redacted = redactSensitiveText(`token=${open}${schemes} ${BASIC} was refused`);
+        expect(redacted).not.toContain(BASIC);
+        expect(redacted).toMatch(/ was refused$/);
+      }
+      expect(redactSensitiveText(`token=${open}Bearer Bearer ${VALUE} was refused`)).toBe("token=[REDACTED]Bearer Bearer [REDACTED] was refused");
+    });
+
+    it("still judges the line by an address or a number after two schemes", () => {
+      for (const value of ["0211234567", "jane@example.test"]) {
+        expect(redactSensitiveText(`sent Bearer Bearer ${value} used by Jane`)).toBe("[REDACTED]");
+      }
+    });
+
+    it.each([
       "a-", "a-a", "newPassword", "password-", "secretary-", "x-newPassword: ", "secret: ", "secret={", "password=a[", "password: password:,",
       'Bearer "a.', "token: Bearer p@ss", 'token: Bearer "', "token: Bearer (", "token=a.", "'authorization", "authorization'", '"', "'", "\\",
       'Basic "Basic \'a ', 'Basic "x Basic a:b ', "'password': ", '\\"password\\":\\"a b\\",', 'newPassword="a\\"', "newPassword => ", "newPassword=a,",
+      "token: Bearer \\n", "token: Bearer \n'", "\\n", "password='secret=ab '", 'token="token="', "Bearer ", "Bearer Basic ", "token=(Bearer Bearer ",
+      'token="Bearer ', "token='Basic \\n",
     ])("reads a long line of %j without stalling", (part) => {
       const started = process.hrtime.bigint();
       for (const start of ["", "token: Bearer ", 'Authorization: Bearer "', "newPassword="]) {

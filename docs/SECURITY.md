@@ -1457,10 +1457,9 @@ millisecond timestamp costs Sentry that line, because each event is redacted twi
 JSON that is itself the value of a credential, as in `password={...}` or `password =>
 {...}`, is hidden whole, and so is a bracket that is part of one, as in
 `password=abc[1]`, when it closes on the same line within 1,000 characters. The words
-inside it go too. A bracket that follows a scheme, or a `:` or `=` inside the value,
-is read as any other character, so the value still ends at its first space or comma
-and what follows it stays. After a colon, JSON standing alone is a provider's reply
-about that name, and it stays.
+inside it go too. Otherwise a value ends at its first space or comma, with or without a
+bracket. After a colon, JSON standing alone is a provider's reply about that name, and
+it stays.
 
 ### Operator checklist
 
