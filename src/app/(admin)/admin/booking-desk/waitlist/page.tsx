@@ -182,6 +182,10 @@ function getWaitlistActionContext(clubTime: BoundClubTime, entry: WaitlistEntry)
   return "Waiting for capacity";
 }
 
+function offerEmailDetail(clubTime: BoundClubTime, delivery: WaitlistOfferEmailDelivery) {
+  return formatOfferEmailDetail(delivery, formatDateTime(clubTime, delivery.lastAttemptAt));
+}
+
 function buildForceConfirmAuditPath(report: ForceConfirmReport) {
   const params = new URLSearchParams({
     eventType: report.auditAction ?? "waitlist.force_confirmed_overbook",
@@ -787,14 +791,7 @@ export default function AdminWaitlistPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {entries.map((entry) => {
-                const offerEmailDetail =
-                  entry.offerEmailDelivery &&
-                  formatOfferEmailDetail(
-                    entry.offerEmailDelivery,
-                    formatDateTime(clubTime, entry.offerEmailDelivery.lastAttemptAt),
-                  );
-                return (
+              {entries.map((entry) => (
                 <TableRow key={entry.id}>
                   <TableCell>{entry.waitlistPosition ?? "-"}</TableCell>
                   <TableCell>
@@ -867,9 +864,9 @@ export default function AdminWaitlistPage() {
                         >
                           {getOfferEmailSummary(entry.offerEmailDelivery)}
                         </Badge>
-                        {offerEmailDetail && (
+                        {offerEmailDetail(clubTime, entry.offerEmailDelivery) && (
                           <p className="max-w-xs text-xs text-muted-foreground">
-                            {offerEmailDetail}
+                            {offerEmailDetail(clubTime, entry.offerEmailDelivery)}
                           </p>
                         )}
                         {entry.offerEmailDelivery.needsOperatorAction &&
@@ -924,8 +921,7 @@ export default function AdminWaitlistPage() {
                     </ViewOnlyActionButton>
                   </TableCell>
                 </TableRow>
-                );
-              })}
+              ))}
             </TableBody>
           </AdminDataTable>
         </div>
