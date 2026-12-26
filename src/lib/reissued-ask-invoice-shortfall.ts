@@ -37,8 +37,9 @@ const WORDING = {
 /**
  * Records it once for a change. Not where the invoice in the way is this ask's
  * own, sent or failed: it bills the same money and is on the operations list
- * itself. Nor where one queued or in Xero already bills the figure. The door and its recovery's replay both ask, one after the other: the
- * recovery's claim keeps them apart. Returns whether a record was written.
+ * itself. Nor where one queued or in Xero already bills the figure. The door and
+ * its recovery's replay both ask, one after the other: the recovery's claim
+ * keeps them apart. Returns whether a record was written.
  */
 export async function recordReissuedAskInvoiceNotQueued(ask: {
   kind: keyof typeof WORDING;

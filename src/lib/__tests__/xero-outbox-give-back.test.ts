@@ -14,7 +14,7 @@ const stamp = (firstSentAt: string | null) => ({
 });
 
 /** What the row holds once it is given back; `stored` where the request was not written. */
-async function givenBack(row: { queueType: string | null; requestPayload: unknown; startedAt?: Date; responsePayload?: unknown }, request: Parameters<typeof returnOutboxRowToPending>[0]["request"]) {
+async function givenBack(row: { queueType: string | null; status?: string; requestPayload: unknown; startedAt?: Date; responsePayload?: unknown }, request: Parameters<typeof returnOutboxRowToPending>[0]["request"]) {
   db.row = { id: "op_1", status: "FAILED", correlationKey: "k", startedAt: new Date(CLAIMED_AT), ...row };
   db.updateMany.mockReset().mockResolvedValue({ count: 1 });
   const answer = await returnOutboxRowToPending({ operationId: "op_1", where: { status: "FAILED" }, data: UNCLAIMED, request });
@@ -48,6 +48,11 @@ describe("returnOutboxRowToPending on a supplementary invoice (ALP-1125)", () =>
   it("MUTATION: a body beside another claim's stamp is the previous version's send too, and both stay (ALP-1154)", async () => {
     const stored = { ...QUEUED, ...BODY, ...stamp(null) };
     expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: stored, startedAt: new Date("2026-06-30T01:00:00.000Z") }, { keep: true })).toEqual(stored);
+  });
+
+  it.each([["no stamp", {}], ["another claim's stamp", stamp(null)]])("MUTATION: a body with %s stays on a row our cooldown gives back from its own run (ALP-1154)", async (_which, sending) => {
+    const stored = { ...QUEUED, ...BODY, ...sending };
+    expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", status: "RUNNING", requestPayload: stored, startedAt: new Date("2026-06-30T01:00:00.000Z") }, { keep: true })).toEqual(stored);
   });
 
   it("MUTATION: a body with no stamp that Xero itself refused raised nothing, so it goes and the row can be sent (ALP-1154)", async () => {

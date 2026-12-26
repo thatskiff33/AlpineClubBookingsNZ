@@ -1885,7 +1885,7 @@ release).
 **Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-139`** (one recorder).
 
 - **One change, one invoice on its way** (ALP-1125). The enqueue, a Retry and
-  every send read the same attempts and links of each change billed
+  every send read the attempts and links of each change billed
   (`readSupplementaryInvoiceAttempts`), under those changes' keys. A retry's row
   and another change's combined invoice count.
 - **A share or re-issued ask settling meanwhile** goes to an officer unless a
@@ -1897,21 +1897,19 @@ release).
   stands, or another attempt is sending or may be in Xero, else stamps
   `createSending`; refusal by Xero or our cooldown restores it. An unsent row
   back on PENDING keeps neither stamp nor body.
-- **May be in Xero:** an unanswered send, reset as stale or whose run lasted 14
-  minutes. Xero
+- **May be in Xero:** an unanswered send. Xero
   [forgets keys](https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/)
-  after 6. An officer checks Xero; the app invoices that change no more, even
-  once resolved.
+  after 6 minutes, so its own may go again for 5, checked before each try.
+  Nothing else is queued, raised or sent for that change, even once resolved: an
+  officer checks Xero, bills what is missing, then resolves the row.
 - **A Retry is refused** also where one was marked made by hand, its key reached
-  Xero, the request was withdrawn, a larger one stands, another's send went
-  unanswered, or amounts are lost.
+  Xero, the request was withdrawn, a larger one stands, or amounts are lost.
 - **Rebuilt from the change** only where no queued row survives and its key
   matches.
-- **Limits** (ALP-1154). A reply lost under 14 minutes: a larger share still
-  queues beside it, a queued row is still raised, a retry after 6 minutes
-  sends. A mark after a Retry claims is missed. A gap invoice naming no
-  changes is seen on its anchor only, an unmarked hand-made one never.
-  Old-version sends pass no gate.
+- **Limits** (ALP-1179). No later share is billed inside those 5 minutes. A mark
+  or resolve can miss a Retry: both bill. A gap invoice naming no changes is
+  seen on its anchor only, an unmarked hand-made one never. Old-version sends,
+  raises and marks pass no guard.
 - Pinned by `xero-supplementary-invoice-races.realdb.test.ts`,
   `xero-supplementary-invoice-retry.realdb.test.ts`,
   `xero-supplementary-invoice-retry-source.test.ts` and

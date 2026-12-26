@@ -430,6 +430,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
   });
 
   it("MUTATION: another request's retry is not sent beside it, however quick it was, unless Xero refused it", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 60_000 });
     attempt("other", FIRST, 5_000, unanswered(5_000, 1));
     const larger = queued("larger", FIRST, 7_000);
     expect(await refusal(larger)).toContain("operation other");

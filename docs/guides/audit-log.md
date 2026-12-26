@@ -980,14 +980,18 @@ nightly check sends it. No Xero credit note is raised for it, because
 Xero never received that payment; record it by hand only if it was recorded
 there. A refund the app's own repair tool made is not one of these.
 
-**A smaller extra whose Xero invoice was held back (ALP-1125).** When a price
+**An extra whose Xero invoice was held back (ALP-1125).** When a price
 reduction leaves a member a smaller extra to pay, that amount normally gets its
 own Xero invoice. Where another invoice for the same booking change is on its
 way, was already sent, or may be in Xero, the app does not send a second one
 beside it. It writes one `booking.reissuedAsk.invoiceNotQueued` entry for that
 change, category `payment`, severity `important`, with the amount
-(`invoiceCents`) and the booking change. Check the booking's invoices in Xero and
-bill by hand only what none of them bills.
+(`invoiceCents`) and the booking change. The same entry is written, with its own
+wording, for an extra a booking change added, where a later change or a recovered
+card request finds its invoice held back (ALP-1154). Check the booking's invoices
+in Xero and bill by hand only what none of them bills. Only once everything owed
+for that change is billed, mark every failed operation for it resolved in
+**Xero Operations**.
 
 **A refund of card money the booking's Xero invoice never received (#4322).**
 Some card payments never reach the booking's Xero invoice: a second payment

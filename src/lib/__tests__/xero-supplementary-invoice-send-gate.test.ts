@@ -45,7 +45,7 @@ vi.mock("@/lib/prisma", () => {
 
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
 import { readCreateSendingStamp, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
-import { GATE_NOT_PASSED_REASON } from "@/lib/xero-supplementary-invoice-refusals";
+import { GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { onlyWhileXeroKnowsKey, passSupplementaryInvoiceSendGate, sendThroughSupplementaryInvoiceGate, SupplementaryInvoiceSendStoppedError, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 
@@ -298,6 +298,25 @@ describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
   it("MUTATION: no answer at all leaves the send on the row", async () => {
     await expect(send(() => undefined, new Error("socket hang up"))).rejects.toThrow("socket hang up");
     expect(mine().requestPayload).toMatchObject({ createSending: { sentAt: expect.any(String) } });
+  });
+
+  it("MUTATION: what an earlier send left unanswered is counted at every try of this one (ALP-1154)", async () => {
+    vi.useFakeTimers({ now: STARTED });
+    const firstSentAt = minutesAgo(4).toISOString();
+    unsent = { ...unsent, firstSentAt, earlierSendUnanswered: true };
+    mine().requestPayload = { ...body, createSending: { ...unsent } };
+    const tries = vi.fn().mockRejectedValue(refusal);
+    const sent = sendThroughSupplementaryInvoiceGate(
+      { claim, bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null },
+      { unsent, create: async (eachTry) => {
+        await eachTry(tries).catch(() => undefined);
+        vi.setSystemTime(STARTED.getTime() + 60_000);
+        return eachTry(tries);
+      } },
+    );
+    await expect(sent).rejects.toThrow(MAY_BE_IN_XERO_REASON("op_mine"));
+    expect(tries).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
 
   it("MUTATION: Xero's answer is reported even where the row cannot be written", async () => {
