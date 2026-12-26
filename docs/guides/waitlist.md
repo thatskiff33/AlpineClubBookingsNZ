@@ -187,6 +187,10 @@ differently on this board, and the badges say which case you are looking at:
   original place, and those behind it move back down.
 - **"Offer email withheld (No emails)"** — an offer email was withheld, and that
   offer has since lapsed. Nothing needs doing.
+- **"Offer email may already have arrived"** — the app stopped while it was
+  sending the offer email, and **No emails** then withheld the second copy an
+  officer asked for. The first copy may still have reached the member, so ask
+  them.
 - **"Offer live but emails are off — member not told"** — the entry has an offer
   that is still running, and the member will get no expiry warning and no
   confirmation if they accept. An offer does not count against the lodge's
@@ -208,6 +212,7 @@ Force-confirming any of these skips the email choice, as described above.
 | **Force Confirm** is disabled | Your admin role is view-only for bookings | Ask a full admin for bookings edit access |
 | "Offer email log missing" / "undeliverable" badge | The waitlist offer email did not send | Click **Review email recovery** to open the email deliverability page (`/admin/system/email-deliverability`) and re-send |
 | "Offer email may already have arrived" badge | The app stopped while it was sending the offer email, so nobody can say whether it was delivered. It is not sent again by itself | Ask the member whether they have it before the offer runs out. If they do, choose **Archive** on [Email Deliverability](email-deliverability.md); the badge stays until the offer is accepted or ends. If they do not, choose **Try again** there. Trying again without asking could send it to them twice |
+| The same badge, saying a second copy was not sent | Somebody chose **Try again**, but **No emails** was on for the booking, or the member's address was blocked, so only the first copy can have arrived | Ask the member whether they have the offer. If they do not, contact them directly: this email is not sent again |
 | "Offer email held back (not the live site)" badge | This copy is not the club's live site, so it records emails and never sends them | Nothing to do: on the live site the email goes |
 | Confirming warns about overbooking | The lodge is full for those nights | Use **Confirm Anyway (Overbook)** only when you intend to overbook; it is audited |
 | "Unpaid finished stay created" after confirming | The confirmed stay is in the past and unpaid | Chase it from the **Unpaid Finished Stays** queue on the [Bookings](bookings.md) list |

@@ -15,6 +15,9 @@ import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unv
 export const QUOTE_FORBIDDEN =
   "Your admin role cannot work out the price of a booking for a member. Bookings edit access is required. Refresh the page to see the latest permissions.";
 export const QUOTE_FAILED = "Failed to calculate price";
+/** The check for free beds got no answer, so the page stays on the dates. */
+export const DATES_NOT_CHECKED =
+  "The free beds for these dates could not be checked. Check your connection, then choose the dates again.";
 export const CREATE_FAILED = "Failed to create booking";
 export const DRAFT_FAILED = "Failed to save draft";
 

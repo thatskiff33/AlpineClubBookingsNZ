@@ -124,6 +124,23 @@ describe("getWithheldBookingEmailSummary (#2259)", () => {
     expect(args.where.createdAt).toEqual({ in: [AT_1, AT_2] });
   });
 
+  it("MUTATION: folds one kind's rows together and says when an earlier copy of any may have arrived (ALP-1141)", async () => {
+    mocks.count.mockResolvedValue(4);
+    mocks.groupBy.mockResolvedValue([
+      { templateName: "waitlist-offer", handoverState: "PENDING", _count: { _all: 2 }, _max: { createdAt: AT_2 } },
+      { templateName: "waitlist-offer", handoverState: "UNCONFIRMED", _count: { _all: 1 }, _max: { createdAt: AT_1 } },
+      { templateName: "booking-cancelled", handoverState: null, _count: { _all: 1 }, _max: { createdAt: AT_2 } },
+    ]);
+    mocks.findMany.mockResolvedValue([]);
+
+    const { groups } = await getWithheldBookingEmailSummary("bk-1");
+
+    expect(mocks.groupBy).toHaveBeenCalledWith(expect.objectContaining({ by: ["templateName", "handoverState"] }));
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toMatchObject({ templateName: "waitlist-offer", count: 3, latestAt: AT_1, earlierCopyMayHaveArrived: true });
+    expect(groups[1]).toMatchObject({ templateName: "booking-cancelled", count: 1, earlierCopyMayHaveArrived: false });
+  });
+
   it("keeps a group even when its subject was not read", async () => {
     // The aggregate produces the list, so a capped subject read can cost a
     // subject but must never drop a whole kind from the officer's list.

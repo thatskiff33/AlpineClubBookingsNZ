@@ -496,7 +496,17 @@ Organiser-pays group children add one cron-driven back path: the
 `group-settlement-reaper` reverts CONFIRMED-unpaid children to
 `PAYMENT_PENDING` when the settlement expires, and cancels those reverted
 children (`PAYMENT_PENDING -> CANCELLED`, #1094) if the settlement is still
-FAILED after a second full window — a settlement retry always wins.
+FAILED after a second full window — a settlement retry always wins. A `REFUNDED`
+settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children
+confirmed with no settlement recorded, which are reverted but, with no
+settlement to time a second window from, not cancelled. Once check-in day has
+passed, neither of those two is reverted or cancelled: the group is kept and the
+treasurer told once (`INV-PAY-016`). A kept `REFUNDED` group whose joiners still
+hold beds stays in Stuck States' stale group settlements until it is paid, those
+joiners are cancelled, or its check-out passes; one with no settlement, or whose
+beds were released before it arrived, is not in that count. A settle that could not
+start a payment, card or bank transfer, reverts the children it had just
+confirmed itself (`INV-PAY-032`).
 
 The same cron also resumes an organiser-cancel group cleanup interrupted by a
 crash (#1236). Cancelling the organiser booking is single-flight, so a
@@ -584,8 +594,10 @@ owes, and the admins are alerted by the delivery that recorded it. A card settle
 whose group total changed before its payment was attached leaves the settlement
 `PENDING` on that payment, and that request gives no means to pay it. If an
 earlier press of the same attempt already did, and it is paid at the wrong total,
-the webhook refunds it. The next settle reuses that payment if the total matches
-it again, and otherwise replaces it.
+the webhook refunds it, unless asking the group again just before the refund
+settles it. The next settle reuses that payment if the total matches
+it again, and otherwise replaces it. A bank-transfer settle whose total changed
+before its invoice was queued writes nothing and refuses (ALP-1126).
 
 A transient Stripe failure during that settlement refund no longer abandons it
 (#1351, owner-decided durable auto-retry). A recovery operation is persisted
@@ -3726,15 +3738,20 @@ offered-lodge fields.
 
 The admin waitlist view decorates active `WAITLIST_OFFERED` rows with the latest
 `waitlist-offer` EmailLog status, read by the same rule the owed notices use
-(`offerEmailRowState`, #5433). Failed, exhausted, bounced, or missing delivery
+(`offerEmailRowState`, #5433), except that the notices and the lapse do not count
+a row never handed to the mail server as told (ALP-1141). Failed, exhausted, bounced, or missing delivery
 records are surfaced beside the offer with a link to email-deliverability
 recovery, so state changes are not hidden behind best-effort email delivery; a
 `QUEUED` row past its first attempt shows as retrying, a `FAILED` row with no
 body to replay as exhausted, and a non-production copy's withheld email as held
-back, needing nothing. An email that may already have arrived (`UNCONFIRMED` at
-the retry ceiling, `INV-INT-043`) shows as `unconfirmed`: told, but with
+back, needing nothing. An email that may already have arrived (`UNCONFIRMED`,
+`INV-INT-043`) shows as `unconfirmed`: told, but with
 `needsOperatorAction: true`, because an officer must check with the member
-before pressing Try again (ALP-1124).
+before pressing Try again (ALP-1124). It stays so when "No emails" withholds the
+second copy an officer asked for, or a blocked address stops it: the page says
+the second copy was not sent, never that the member was not told (ALP-1141). One
+an officer's Try again has handed back, still waiting for the retry job, shows as
+retrying.
 A booking carrying the per-booking "No emails" switch (#2258) is excluded from
 waitlist candidacy, so no NEW offer is made to a member who would not be told.
 The exclusion is not retroactive: a switch turned on while an offer is already
@@ -3784,7 +3801,8 @@ email and the officers' alert as owed notices in the offer's own transaction,
 and sends them after the commit; the lapse records its "offer expired" email
 the same way (Email Retry Lifecycle, below). Whether the member was told is
 read from the offer email's own row, one definition everywhere
-(`OfferEmailState`): `SENT`, `QUEUED` on its first attempt and a withhold by
+(`OfferEmailState`): `SENT`, `QUEUED` on its first attempt (`unconfirmed`: it may
+have arrived) and a withhold by
 design ("No emails", a non-production copy) are told; a `FAILED` row the retry
 cron can still replay (`isReplayableFailedEmail`, the cron's own rule, which
 includes a fail-closed "No emails" read: it keeps its body) or a `QUEUED` row
@@ -3795,9 +3813,20 @@ ten inactivity timeouts, one per server reply after setup, never under
 an older such `QUEUED` row (a replay whose `SENT` write failed after the
 provider accepted it, or that died mid-send) counts as told, the same limit as
 a first attempt, and so does such a row once the stranded-email sweep has
-flagged it `UNCONFIRMED` at the retry ceiling (#5298, `INV-INT-043`), until an
-officer's Try again requeues it, and again if that try fails (ALP-1121); any other `FAILED` row or a `BOUNCED`
-one is undeliverable; no row is never sent. Both the first attempt
+flagged it `UNCONFIRMED` at the retry ceiling (#5298, `INV-INT-043`). That mark is
+about the first copy, so it outlives a second one an officer's Try again asks for:
+the row is the cron's while the cron can still replay it, and reads as
+`unconfirmed` again if that try fails (ALP-1121), is withheld by "No emails" or is
+stopped by a blocked address (ALP-1141). Any other `FAILED` row or a `BOUNCED`
+one is undeliverable; no row is never sent. The officers' routine offer alert
+says an `unconfirmed` email may or may not have been delivered, never that the
+offer was sent (`waitlist-offer-alert-note.ts`). **One exception to the first
+attempt's `QUEUED`:** a row recorded but not yet handed to the mail server
+(`isNeverHandedOver`) is not told, since nothing of it has gone. Both the
+officers' alert and the member's own notice wait while the row is so: after the
+first attempt, in the sweep and past the cut-off, with no restart and no second
+send, because the retry job, which runs that sweep first, has yet to send the
+email or give up on it (ALP-1141). Both the first attempt
 and the sweep read the row again after their send, because a send can return
 without reaching the member: a suppressed address is recorded `BOUNCED`, and
 an empty or placeholder address is recorded nowhere. Told, the notice clears;
@@ -3829,6 +3858,7 @@ recorded as withheld, which counts as told.
 WAITLIST_OFFERED, offer email owed -> first attempt sends -> window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email told -> cleared, window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email the retry cron's -> kept, window unchanged
+WAITLIST_OFFERED, offer email owed -> any reading, past the cut-off too: email never handed over -> kept, window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email undeliverable, or the address cannot be emailed -> officers alerted once, window unchanged
 WAITLIST_OFFERED, offer email owed -> any send returns, row not told -> officers alerted once (or kept while the retry cron has it)
 WAITLIST_OFFERED, offer email owed -> sweep: never sent -> restart once (lock(1) + lodge, guarded) -> send with the deadline in force
@@ -3859,7 +3889,9 @@ told when its offer email's row is not told, whatever else remains (a
 (`UNCONFIRMED` at the ceiling, ALP-1124; this includes one an officer's Try
 again had requeued and nothing had sent again, because the lapse retires it to
 the ceiling first and the first copy may still have arrived), or a bounce
-reported for that email after `SENT`), or, with
+reported for that email after `SENT`), when that row was never handed to the
+mail server (`isNeverHandedOver`: the retry job retires it once the offer is
+over, ALP-1141), or, with
 no row, when its notice still stands or passed its cut-off unsent; an offer
 made before #5433, which wrote neither, counts as told. Such a lapse sends no
 "offer expired" email; the revert, the re-offer pass and its rotation are
@@ -4795,6 +4827,11 @@ the ceiling and `UNCONFIRMED`, with the new attempt's error (ALP-1121). The clai
 `STARTED` over that state, so the job restores it from the row as it read it, and the
 claim is guarded on `handoverState` as well, so that reading is never out of date. One
 interrupted again is left `QUEUED`, and the next sweep flags it `UNCONFIRMED` as before.
+A Try again this job withholds for "No emails", or stops for a blocked address, before
+its claim leaves `handoverState` as it is, so the row still says the first copy may have
+arrived (ALP-1141). A bounce report that names the row's own message clears it
+(`markEmailBounced`). A row cut off mid-send normally stored no message id, so a report
+about that first copy matches no row and the mark stays.
 
 Three templates are asked whether they are still wanted before this job sends them
 (`email/retry-still-wanted.ts`): `waitlist-offer`, `admin-email-complaint`

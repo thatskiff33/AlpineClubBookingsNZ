@@ -8,11 +8,19 @@
  *
  * The offer email carries the event key `<bookingId>:<offeredAtMs>`, so an
  * offer made by this release has at most one row, at a known id. What that
- * row's status says (`sent`, `withheld`, `retrying`, `undeliverable`,
- * `not-sent`; told means `sent` or `withheld`, and nothing else) is the rule
+ * row says (`sent`, `unconfirmed`, `withheld`, `retrying`, `undeliverable`,
+ * `not-sent`), and which of those count as told, is the rule
  * every keyed notice shares, in `email/keyed-email-state.ts` (#5433 PR 3);
  * this module adds what only an offer has, under the names the offer's code
  * has always used.
+ *
+ * One reading is the offer's own (ALP-1141): a row recorded but never handed
+ * to the mail server (`isNeverHandedOver`) is NOT told, though the shared rule
+ * reads it as `unconfirmed`. Nothing of it has gone, and the email retry job
+ * has yet to send it or give up on it. The offer's notices and the lapse all
+ * read it so (`readOfferEmail`, `isOfferEmailRowTold`): were one of them to
+ * read it as told, it would clear a notice another still counts on. Only the
+ * admin waitlist page keeps the shared reading (`offerEmailRowState`).
  *
  * An offer made by the release before #5433 has no keyed row: its email was
  * sent with no key, under a random id. Every reading here is by the keyed id,
@@ -28,17 +36,18 @@ import {
   isToldKeyedEmailState,
   KEYED_EMAIL_ROW_SELECT,
   keyedEmailRowState,
-  readKeyedEmailState,
+  type KeyedEmailRowStatus,
   type KeyedEmailState,
 } from "@/lib/email/keyed-email-state";
 import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
-import { isReplayableFailedEmail } from "@/lib/email/retry-selection";
+import { isNeverHandedOver, isReplayableFailedEmail } from "@/lib/email/retry-selection";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
 import logger from "@/lib/logger";
 import { owedNoticeEventKey } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
 
-export type OfferEmailState = KeyedEmailState;
+/** The shared states, and `not-handed-over`: recorded, and nothing of it has gone yet. */
+export type OfferEmailState = KeyedEmailState | "not-handed-over";
 
 /** The offer email's event key: one `EmailLog` row per offer, however often it is sent. */
 export function waitlistOfferEmailKey(bookingId: string, offeredAt: Date): string {
@@ -93,19 +102,35 @@ export function waitlistOfferMovedOn(
   return null;
 }
 
-/** Whether a row says the member was told: its status alone decides (`isKeyedEmailRowTold`). */
-export const isOfferEmailRowTold = isKeyedEmailRowTold;
+/** Whether a row says the member was, or may have been, told (`isKeyedEmailRowTold`); never one not yet handed over. */
+export function isOfferEmailRowTold(row: KeyedEmailRowStatus, now: Date = new Date()): boolean {
+  return !isNeverHandedOver(row) && isKeyedEmailRowTold(row, now);
+}
 
-/** A row's full state, or `not-sent` for none (`keyedEmailRowState`). */
+/** A row's full state by the shared rule, or `not-sent` for none (`keyedEmailRowState`), as the admin waitlist page shows it. */
 export const offerEmailRowState = keyedEmailRowState;
 
-export const isToldOfferEmailState = isToldKeyedEmailState;
+export const isToldOfferEmailState = (state: OfferEmailState): state is "sent" | "unconfirmed" | "withheld" =>
+  state !== "not-handed-over" && isToldKeyedEmailState(state);
+
+/** The email retry job still has the email: it is replaying it, or has yet to settle a row never handed over. */
+export const isOfferEmailWithRetryJob = (state: OfferEmailState): boolean => state === "retrying" || state === "not-handed-over";
 
 const OFFER_EMAIL_ROW_SELECT = KEYED_EMAIL_ROW_SELECT;
 
-/** The offer email's state, read outside any transaction. */
-export function readOfferEmailState(bookingId: string, offeredAt: Date): Promise<OfferEmailState> {
-  return readKeyedEmailState(offerEmailLogId(bookingId, offeredAt));
+/**
+ * THE reading of an offer's email that its owed notices act on, outside any
+ * transaction. `told` differs from `isToldOfferEmailState(state)` for one row:
+ * an email that may have arrived and that an officer's Try again requeued is
+ * `retrying`, and told.
+ */
+export async function readOfferEmail(bookingId: string, offeredAt: Date): Promise<{ state: OfferEmailState; told: boolean }> {
+  const row = await prisma.emailLog.findUnique({
+    where: { id: offerEmailLogId(bookingId, offeredAt) },
+    select: OFFER_EMAIL_ROW_SELECT,
+  });
+  if (row && isNeverHandedOver(row)) return { state: "not-handed-over", told: false };
+  return { state: offerEmailRowState(row), told: row !== null && isOfferEmailRowTold(row) };
 }
 
 const retiredMessage = (why: string) => `Not replayed: the waitlist offer is over (${why}) (#5433)`;

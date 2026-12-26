@@ -19,10 +19,13 @@ import {
 import type { MemberGuestCandidate } from "@/lib/member-guest-find";
 import { BookingNoEmailsNotice, SilentEditPaymentNotice } from "@/components/booking-no-emails-notice";
 import { HostingCoverageOverridePrompt } from "@/components/hosting-coverage-override-prompt";
+import { bookingWrite } from "@/components/booking-control-refusals";
+import { RequestOfficerApprovalCard } from "@/components/booking/request-officer-approval-card";
 import {
-  RequestOfficerApprovalCard,
+  ExceptionRequestRefusal,
+  sendExceptionRequest,
   type ExceptionRequestSubmitResult,
-} from "@/components/booking/request-officer-approval-card";
+} from "@/components/booking/send-exception-request";
 import {
   readExceptionOffer,
   type ExceptionOffer,
@@ -363,7 +366,8 @@ export function EditBookingPanel({
   const [savedPromoChangeNotApplied, setSavedPromoChangeNotApplied] = useState<
     string | null
   >(null);
-  const changeRequest = useChangeRequestSubmission(booking.id, booking.refusalAudience ?? "member");
+  const refusalAudience = booking.refusalAudience ?? "member";
+  const changeRequest = useChangeRequestSubmission(booking.id, refusalAudience);
 
   const today = booking.editPolicy.today;
   const minEditableDate = booking.editPolicy.editableFrom ?? today;
@@ -1219,9 +1223,8 @@ export function EditBookingPanel({
    * the change that was actually refused; the fields a proposal cannot carry are
    * named to the member on the card before they submit.
    *
-   * Throws an Error carrying the server's own sentence, plus its `code` where it
-   * sent one, so the card can name the right next step for the two 409s whose
-   * remedy is not "try again".
+   * Throws an `ExceptionRequestRefusal` worded for whoever is reading (#5347),
+   * which the card shows.
    */
   async function submitExceptionRequest(input: {
     memberMessage: string;
@@ -1230,41 +1233,23 @@ export function EditBookingPanel({
     const { payload } = exceptionRequestPayloadFromModification(
       buildModificationPayload(),
     );
-    const res = await fetch(`/api/bookings/${booking.id}/exception-requests`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...payload,
-        memberMessage: input.memberMessage,
-        supersedeRequestId: input.supersedeRequestId ?? undefined,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const failure = new Error(
-        typeof data?.error === "string" && data.error
-          ? data.error
-          : "The request could not be sent. Try again.",
-      ) as Error & { code?: string };
-      if (typeof data?.code === "string") failure.code = data.code;
+    try {
+      return await sendExceptionRequest(
+        `/api/bookings/${booking.id}/exception-requests`,
+        {
+          ...payload,
+          memberMessage: input.memberMessage,
+          supersedeRequestId: input.supersedeRequestId ?? undefined,
+        },
+        bookingWrite(refusalAudience, "changeException"),
+      );
+    } catch (err) {
       // #3451: put the own-dependant question back, as the quote and save do.
-      if (isDependantIdentityRefusalCode(data?.code)) {
-        dependantIdentity.handleRefusal(data.code);
+      if (err instanceof ExceptionRequestRefusal && isDependantIdentityRefusalCode(err.code)) {
+        dependantIdentity.handleRefusal(err.code);
       }
-      throw failure;
+      throw err;
     }
-    return {
-      id: String(data.id),
-      proposal: data.proposal,
-      capacityHeld: data.capacityHeld === true,
-      // The frozen aggregate, for the receipt's capacity sentence: on this path
-      // "nothing held" means "needs nothing" only under HOLD.
-      capacityMode:
-        data.aggregateCapacityMode === "HOLD" ||
-        data.aggregateCapacityMode === "NO_HOLD"
-          ? data.aggregateCapacityMode
-          : null,
-    };
   }
 
   async function handleSave(

@@ -6,8 +6,6 @@ import { replaceOwnSearch } from "@/hooks/own-address";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { formatCents } from "@/lib/utils";
-import { INTERRUPTED_EMAIL_WORDING } from "@/lib/email/interrupted-email-wording";
-import { EMAIL_RETRY_MAX_ATTEMPTS } from "@/lib/email/retry-selection";
 import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -60,6 +58,13 @@ import {
   parseAdminListPageParam,
   setAdminListPageParam,
 } from "@/lib/admin-list-page";
+import {
+  formatOfferEmailDetail,
+  getOfferEmailBadgeClass,
+  getOfferEmailSummary,
+  heldBackByNoEmails,
+  withheldOfferNextStep,
+} from "./offer-email-wording";
 
 // #2668: a capacity write whose outcome is unknown says so once, in the shared builder's words.
 const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
@@ -177,79 +182,8 @@ function getWaitlistActionContext(clubTime: BoundClubTime, entry: WaitlistEntry)
   return "Waiting for capacity";
 }
 
-function getOfferEmailSummary(delivery: WaitlistOfferEmailDelivery) {
-  switch (delivery.retryState) {
-    case "delivered":
-      return "Offer email sent";
-    case "queued":
-      return "Offer email queued";
-    case "retrying":
-      return `Offer email retrying (${delivery.attempts ?? "?"}/${EMAIL_RETRY_MAX_ATTEMPTS})`;
-    case "exhausted":
-      return "Offer email retry exhausted";
-    case "undeliverable":
-      return "Offer email undeliverable";
-    case "suppressed":
-      return "Offer email withheld (No emails)";
-    case "suppressed_live_offer":
-      return "Offer live but emails are off — member not told";
-    case "withheld_non_production":
-      return "Offer email held back (not the live site)";
-    case "unconfirmed":
-      return "Offer email may already have arrived";
-    case "missing":
-      return "Offer email log missing";
-  }
-}
-
-const withheldOfferNextStep = (delivery: WaitlistOfferEmailDelivery) => delivery.status === "MISSING" ? "Open the booking — turning emails back on lets a still-owed offer email go; otherwise contact the member directly or retract the offer" : "Open the booking — turning emails back on will not send the withheld offer email; contact the member directly or retract the offer";
-function getOfferEmailBadgeClass(delivery: WaitlistOfferEmailDelivery) {
-  // ALP-1124: an officer must check, but it is not known to have failed.
-  if (delivery.retryState === "unconfirmed") {
-    return "bg-warning-muted text-warning";
-  }
-
-  if (delivery.needsOperatorAction) {
-    return "bg-danger-muted text-danger";
-  }
-
-  if (delivery.retryState === "retrying" || delivery.retryState === "queued") {
-    return "bg-warning-muted text-warning";
-  }
-
-  // #2258: deliberate silence is neither a success nor a problem — render it
-  // neutral so it never reads as "the member was told".
-  if (delivery.retryState === "suppressed" || delivery.retryState === "withheld_non_production") {
-    return "bg-muted text-muted-foreground";
-  }
-
-  return "bg-success-muted text-success";
-}
-
-function formatOfferEmailDetail(clubTime: BoundClubTime, delivery: WaitlistOfferEmailDelivery) {
-  if (delivery.retryState === "delivered" && delivery.lastAttemptAt) {
-    return `Last delivery ${formatDateTime(clubTime, delivery.lastAttemptAt)}`;
-  }
-
-  if (delivery.retryState === "queued" && delivery.lastAttemptAt) {
-    return `Queued ${formatDateTime(clubTime, delivery.lastAttemptAt)}`;
-  }
-
-  // ALP-1124: the alert's own advice, not the row's error, which after a failed
-  // Try again is that attempt's.
-  if (delivery.retryState === "unconfirmed") {
-    return INTERRUPTED_EMAIL_WORDING.unconfirmed.whatToDo;
-  }
-
-  if (delivery.errorMessage) {
-    return delivery.errorMessage;
-  }
-
-  if (delivery.lastAttemptAt) {
-    return `Last attempt ${formatDateTime(clubTime, delivery.lastAttemptAt)}`;
-  }
-
-  return null;
+function offerEmailDetail(clubTime: BoundClubTime, delivery: WaitlistOfferEmailDelivery) {
+  return formatOfferEmailDetail(delivery, formatDateTime(clubTime, delivery.lastAttemptAt));
 }
 
 function buildForceConfirmAuditPath(report: ForceConfirmReport) {
@@ -930,17 +864,13 @@ export default function AdminWaitlistPage() {
                         >
                           {getOfferEmailSummary(entry.offerEmailDelivery)}
                         </Badge>
-                        {formatOfferEmailDetail(clubTime, entry.offerEmailDelivery) && (
+                        {offerEmailDetail(clubTime, entry.offerEmailDelivery) && (
                           <p className="max-w-xs text-xs text-muted-foreground">
-                            {formatOfferEmailDetail(clubTime, entry.offerEmailDelivery)}
+                            {offerEmailDetail(clubTime, entry.offerEmailDelivery)}
                           </p>
                         )}
                         {entry.offerEmailDelivery.needsOperatorAction &&
-                          (entry.offerEmailDelivery.retryState ===
-                          "suppressed_live_offer" ? (
-                            // #2258: nothing failed to deliver, so email
-                            // recovery is the wrong place to send an officer.
-                            // #5433: a withheld email is never sent later; no row yet can still go.
+                          (heldBackByNoEmails(entry.offerEmailDelivery) ? (
                             <Link
                               href={buildHrefWithReturnTo(
                                 buildBookingDetailPath(entry.id),

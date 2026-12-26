@@ -17,6 +17,7 @@ const migratedAdminChrome = [
   "src/components/admin/family-groups/family-suggestions-panel.tsx",
   "src/app/(admin)/admin/system/stuck-states/page.tsx",
   "src/app/(admin)/admin/booking-desk/waitlist/page.tsx",
+  "src/app/(admin)/admin/booking-desk/waitlist/offer-email-wording.ts",
 ];
 
 describe("#1819 final accessibility presentation contract", () => {

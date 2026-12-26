@@ -25,6 +25,27 @@ export const EMAIL_RETRY_MAX_ATTEMPTS = 3;
  */
 export const HANDED_OVER = { status: "QUEUED", handoverState: "STARTED" } as const;
 
+/** `EmailLog.attempts`'s default: a row no retry has claimed yet. */
+export const FIRST_EMAIL_ATTEMPT = 1;
+
+/**
+ * A row recorded and never handed over: `PENDING`, and still at its first
+ * attempt. The attempts matter while the previous release is draining: its
+ * retry job claims a row the sweep handed back without moving it off
+ * `PENDING`, and raises attempts as it does, so neither a sender that stalled
+ * nor the sweep may take that row for one nobody has sent.
+ */
+export const NEVER_HANDED_OVER = { status: "QUEUED", handoverState: "PENDING", attempts: FIRST_EMAIL_ATTEMPT } as const;
+
+/** `NEVER_HANDED_OVER` for a caller that holds the row: nothing of it has gone, and the stranded-email sweep settles it. */
+export function isNeverHandedOver(row: { status: string; attempts: number; handoverState: EmailHandoverState | null }): boolean {
+  return (
+    row.status === NEVER_HANDED_OVER.status &&
+    row.handoverState === NEVER_HANDED_OVER.handoverState &&
+    row.attempts === NEVER_HANDED_OVER.attempts
+  );
+}
+
 /**
  * A `FAILED` row exactly as a caller read it: its attempts and both bodies.
  * The guard on the email retry job's pre-send claim (F33, #1885), which adds
@@ -49,15 +70,21 @@ export function emailRetryClaimWhere(row: {
   };
 }
 
-/** `EmailLog.attempts`'s default: a row no retry has claimed yet. */
-export const FIRST_EMAIL_ATTEMPT = 1;
-
 /**
  * How old a stranded `QUEUED` row may be and still be swept up (`handover.ts`).
  * Older ones are left alone: a week-old email is stale news, and flagging months
  * of history at the first run would bury the review queue.
  */
 export const STRANDED_QUEUED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * THE rule for "an earlier copy of this email may already have arrived"
+ * (`INV-INT-043`, ALP-1141), whatever the row's status says of the last one.
+ * The stranded-email sweep sets the mark; stopping a second copy leaves it.
+ */
+export function firstCopyMayHaveArrived(row: { handoverState: EmailHandoverState | null }): boolean {
+  return row.handoverState === "UNCONFIRMED";
+}
 
 /**
  * #5298 (INV-INT-043): a `FAILED` row the stranded-email sweep flagged as
@@ -70,7 +97,7 @@ export function isUnconfirmedDeliveryAwaitingOfficer(row: {
   attempts: number;
   handoverState: EmailHandoverState | null;
 }): boolean {
-  return row.handoverState === "UNCONFIRMED" && row.attempts >= EMAIL_RETRY_MAX_ATTEMPTS;
+  return firstCopyMayHaveArrived(row) && row.attempts >= EMAIL_RETRY_MAX_ATTEMPTS;
 }
 
 /**

@@ -4,6 +4,8 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { describe, expect, it, vi } from "vitest";
 
+import { EXCEPTION_REQUEST_UNVERIFIED } from "@/components/booking-control-refusals";
+import { ExceptionRequestRefusal } from "@/components/booking/send-exception-request";
 import {
   RequestOfficerApprovalCard,
   type ExceptionRequestProposalView,
@@ -377,10 +379,10 @@ describe("RequestOfficerApprovalCard — submitting", () => {
   });
 
   it("points an already-open-request conflict at the replace flow, not at retrying", async () => {
-    const failure = new Error(
+    const failure = new ExceptionRequestRefusal(
       "A booking-policy exception request is already open.",
-    ) as Error & { code?: string };
-    failure.code = "OPEN_EXCEPTION_REQUEST";
+      "OPEN_EXCEPTION_REQUEST",
+    );
     renderCard({ onSubmit: vi.fn().mockRejectedValue(failure) });
     fireEvent.change(screen.getByLabelText(/Why are you asking/i), {
       target: { value: "Please." },
@@ -394,10 +396,10 @@ describe("RequestOfficerApprovalCard — submitting", () => {
   });
 
   it("explains a lost supersede claim as 'nothing new was sent'", async () => {
-    const failure = new Error(
+    const failure = new ExceptionRequestRefusal(
       "The request you tried to replace is no longer open.",
-    ) as Error & { code?: string };
-    failure.code = "LOST_SUPERSEDE_CLAIM";
+      "LOST_SUPERSEDE_CLAIM",
+    );
     renderCard({
       replaceRequestId: "req-old",
       onSubmit: vi.fn().mockRejectedValue(failure),
@@ -415,7 +417,7 @@ describe("RequestOfficerApprovalCard — submitting", () => {
     renderCard({
       onSubmit: vi
         .fn()
-        .mockRejectedValue(new Error("The lodge does not currently have room.")),
+        .mockRejectedValue(new ExceptionRequestRefusal("The lodge does not currently have room.", null)),
     });
     fireEvent.change(screen.getByLabelText(/Why are you asking/i), {
       target: { value: "Please." },
@@ -428,5 +430,17 @@ describe("RequestOfficerApprovalCard — submitting", () => {
     ).toBeInTheDocument();
     // Not a success state: the form is still there to try again from.
     expect(screen.queryByTestId("exception-request-sent")).toBeNull();
+  });
+
+  it("never shows a stray error's own words, and does not say the request was not sent (#5347)", async () => {
+    renderCard({ onSubmit: vi.fn().mockRejectedValue(new TypeError("Failed to fetch")) });
+    fireEvent.change(screen.getByLabelText(/Why are you asking/i), {
+      target: { value: "Please." },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Request Booking Officer approval/i }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(EXCEPTION_REQUEST_UNVERIFIED);
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
   });
 });

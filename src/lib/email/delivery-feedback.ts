@@ -112,7 +112,7 @@ export type ComplaintFeedbackEvent = Extract<DeliveryFeedbackEvent, { kind: "com
 /**
  * Statuses a bounce may move to `BOUNCED`. A row already `BOUNCED` is not
  * matched, so a repeat of the same report writes nothing (`INV-INT-039`); a
- * withheld row was never sent and keeps saying so.
+ * withheld row's last copy was never sent, and it keeps saying so.
  */
 export const BOUNCE_MARKABLE_STATUSES = ["QUEUED", "SENT", "FAILED"] as const;
 
@@ -179,6 +179,13 @@ async function markEmailBounced(db: Pick<Prisma.TransactionClient, "emailLog">, 
     where: { id, status: { in: [...BOUNCE_MARKABLE_STATUSES] } },
     data: {
       status: "BOUNCED",
+      // ALP-1141: a report naming this row's own message says what became of it,
+      // so it is no longer one that may have arrived. A row cut off mid-send
+      // normally stored no message id, so a report about that copy never gets here.
+      // Stated limit: when an officer's Try again sent a SECOND copy, that retry's
+      // claim had already replaced the mark, so a bounce of the second copy leaves
+      // the row undeliverable although the first copy may have arrived.
+      handoverState: null,
       errorMessage: `${event.kind === "permanent-bounce" ? "Permanent" : "Temporary"} bounce reported by ${DELIVERY_FEEDBACK_SOURCE_LABEL[event.service]}`,
     },
   });

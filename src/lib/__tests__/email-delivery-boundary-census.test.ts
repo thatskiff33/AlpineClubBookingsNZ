@@ -690,7 +690,7 @@ describe("email delivery boundary census (INV-CONFIG-004)", () => {
    */
   const EMAIL_RETRY_CEILING_MODULE = "src/lib/email/retry-selection.ts";
   const EMAIL_RETRY_CEILING_READERS = [
-    "src/app/(admin)/admin/booking-desk/waitlist/page.tsx",
+    "src/app/(admin)/admin/booking-desk/waitlist/offer-email-wording.ts",
     "src/lib/cron-email-retry.ts",
     "src/lib/email-failure-review.ts",
     "src/lib/email/environment-gate.ts",

@@ -1,6 +1,7 @@
 import { BookingStatus } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import {
+  bookingCheckInDayHasPassed,
   bookingStayHasStarted,
   canModifyBookingStatusForRole,
   getBookingEditPolicy,
@@ -162,6 +163,15 @@ describe("bookingStayHasStarted (#2029)", () => {
     const checkIn = new Date("2026-07-18T00:00:00.000Z");
     expect(bookingStayHasStarted(checkIn, new Date("2026-07-17T00:00:00.000Z"))).toBe(false);
     expect(bookingStayHasStarted(checkIn, new Date("2026-07-18T00:00:00.000Z"))).toBe(true);
+  });
+});
+
+describe("bookingCheckInDayHasPassed (ALP-1126)", () => {
+  it("is true only once the check-in day is before the club's today, never on the day itself", () => {
+    const clubToday = new Date("2026-08-24T00:00:00.000Z");
+    expect(bookingCheckInDayHasPassed(new Date("2026-08-23T00:00:00.000Z"), clubToday)).toBe(true);
+    expect(bookingCheckInDayHasPassed(new Date("2026-08-24T00:00:00.000Z"), clubToday)).toBe(false);
+    expect(bookingCheckInDayHasPassed(new Date("2026-08-25T00:00:00.000Z"), clubToday)).toBe(false);
   });
 });
 

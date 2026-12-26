@@ -39,10 +39,8 @@ import {
 import { type PromoResult } from "@/components/promo-code-input";
 import { BookingPromoCodes, PromoAdjustmentRows } from "@/components/booking-promo-codes";
 import { TimePicker } from "@/components/time-picker";
-import {
-  RequestOfficerApprovalCard,
-  type ExceptionRequestSubmitResult,
-} from "@/components/booking/request-officer-approval-card";
+import { RequestOfficerApprovalCard } from "@/components/booking/request-officer-approval-card";
+import type { ExceptionRequestSubmitResult } from "@/components/booking/send-exception-request";
 import {
   newBookingExceptionOmittedChanges,
   newBookingExceptionOmitsPricedChoice,

@@ -45,6 +45,7 @@ import Link from "next/link";
 import { clubTime } from "@/lib/club-time/server";
 import type { WithheldEmailRemedy } from "@/lib/booking-email-suppression";
 import { adminHref } from "@/lib/admin-hubs";
+import { EARLIER_COPY_MAY_HAVE_ARRIVED } from "@/lib/email/interrupted-email-wording";
 
 export interface WithheldEmailGroupView {
   templateName: string;
@@ -62,6 +63,8 @@ export interface WithheldEmailGroupView {
   latestAt: string;
   /** What the officer has to do about this kind. */
   remedy: WithheldEmailRemedy;
+  /** ALP-1141: only a second copy was withheld for at least one; the first may have arrived. */
+  earlierCopyMayHaveArrived: boolean;
 }
 
 /**
@@ -130,7 +133,9 @@ export async function BookingWithheldEmailsBanner({
         <p className="font-medium">
           {noEmails
             ? "Emails are turned off for this booking"
-            : "Some emails for this booking were never sent"}
+            : groups.some((group) => group.earlierCopyMayHaveArrived)
+              ? "Some emails for this booking were withheld"
+              : "Some emails for this booking were never sent"}
         </p>
         <p>
           {noEmails
@@ -183,6 +188,11 @@ export async function BookingWithheldEmailsBanner({
                 {remedyNote(group.remedy) ? (
                   <span className="mt-0.5 block pl-5 italic">
                     {remedyNote(group.remedy)}
+                  </span>
+                ) : null}
+                {group.earlierCopyMayHaveArrived ? (
+                  <span className="mt-0.5 block pl-5 italic">
+                    {EARLIER_COPY_MAY_HAVE_ARRIVED}
                   </span>
                 ) : null}
               </li>

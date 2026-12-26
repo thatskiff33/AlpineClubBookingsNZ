@@ -49,13 +49,18 @@ interface Suggestion {
 
 interface Props {
   onSelected: (owner: NonMemberOwner) => void;
+  /**
+   * A new contact was made, but the officer had left the form before the answer
+   * came. They may be on another booking, so this must not move the page.
+   */
+  onMadeAfterLeaving: (owner: NonMemberOwner) => void;
 }
 
 const ENDPOINT = "/api/admin/bookings/non-member-contact";
 const REUSE_FALLBACK = "Could not use that contact";
 const CREATE_FALLBACK = "Could not create the contact";
 
-export function NonMemberContactForm({ onSelected }: Props) {
+export function NonMemberContactForm({ onSelected, onMadeAfterLeaving }: Props) {
   // Reuse/create writes /api/admin/bookings/non-member-contact (bookings area,
   // route already enforces bookings:edit). Mirror that in the UI (#1997).
   const canEdit = useAdminAreaEditAccess("bookings");
@@ -71,6 +76,13 @@ export function NonMemberContactForm({ onSelected }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openRef = useRef(false);
+  useEffect(() => {
+    openRef.current = true;
+    return () => {
+      openRef.current = false;
+    };
+  }, []);
 
   // Suggest existing contacts as the officer types an email or a last name.
   useEffect(() => {
@@ -118,7 +130,8 @@ export function NonMemberContactForm({ onSelected }: Props) {
       });
       if (!res.ok) throw await saveRefusalFromResponse(res, REUSE_FALLBACK);
       const data = await res.json();
-      onSelected(data.contact as NonMemberOwner);
+      // Nothing was made, so a late answer has nothing to tell.
+      if (openRef.current) onSelected(data.contact as NonMemberOwner);
     } catch (err) {
       setError(saveErrorMessage(err, REUSE_FALLBACK));
     } finally {
@@ -152,7 +165,7 @@ export function NonMemberContactForm({ onSelected }: Props) {
       });
       if (!res.ok) throw await saveRefusalFromResponse(res, CREATE_FALLBACK);
       const data = await res.json();
-      onSelected(data.contact as NonMemberOwner);
+      (openRef.current ? onSelected : onMadeAfterLeaving)(data.contact as NonMemberOwner);
     } catch (err) {
       setError(saveErrorMessage(err, CREATE_FALLBACK));
     } finally {

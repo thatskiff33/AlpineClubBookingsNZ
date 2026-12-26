@@ -1086,12 +1086,12 @@ resent automatically (#5298).
   `strandedQueuedAfterMs()`, ignoring rows older than seven days. Guarding each write
   against the row as read, it releases unclaimed first attempts for owner-retried alerts
   to their owner; otherwise it queues retained bodies for replay or flags **Never sent**
-  without one. All other cases, including legacy rows and ambiguous commits, are flagged
+  without one. All others, including legacy rows and ambiguous commits, are flagged
   `UNCONFIRMED`. Both flags alert officers. Only an officer's **Try again** resends
   unconfirmed mail, with a duplicate warning; failure repeats flag and alert (ALP-1121).
-  Unconfirmed keyed mail counts as told.
-- **Callers.** Normally `handover_lost` counts as owed to the retry job. For
-  owner-retried alerts it does not. If another recipient received the alert or the job
+  Unconfirmed keyed mail counts as told, not sent, whatever stops a second copy.
+- **Callers.** `handover_lost` counts as owed to the retry job, except for
+  owner-retried alerts. If another recipient received the alert or the job
   holds another copy, the sender hands lost copies to the job because the owner stops
   retrying.
 - **No new lock** (`INV-LOCK-001`); in the writer index (`INV-LOCK-003`).
@@ -1100,7 +1100,7 @@ resent automatically (#5298).
   mail-server id; their bounces match no row. Release depends on the owner retrying: a
   past-cutoff marker beyond its hard ceiling clears unsent. `owedOfficerAlertOutcome`
   alerts (bump, waitlist, hold-ended cancellation, saved-card-unusable) may arrive twice
-  after a crash under their at-least-once contract. Classifying them as owner-retried
+  after a crash (at-least-once). Classifying them as owner-retried
   would lose alerts when every hand-over fails without a crash.
 
 Pinned by `handover.test.ts`, `durable-email-idempotency.test.ts`,
