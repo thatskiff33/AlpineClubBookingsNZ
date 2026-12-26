@@ -107,8 +107,8 @@ export async function raiseDeferredSupplementaryInvoiceForRecoveredIntent(params
   }
   try {
     // Dynamic import: keeps the Xero outbox's provider-client import graph out of
-    // every module that imports this worker, exactly as the two dynamic imports
-    // below it do for their own modules.
+    // every module that imports the recovery worker, as its other dynamic imports
+    // do for their own modules.
     //
     // INSIDE the try, and that is load-bearing rather than tidy (#3181 fix
     // round). A module that fails to load throws exactly like a call that fails,
