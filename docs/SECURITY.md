@@ -1454,8 +1454,8 @@ redacted before, phone-like numbers and secrets in keys go from the JSON too, an
 Sentry gets `[REDACTED]` for the whole line when either half still holds an email
 address or a phone-like number. So a bearer token before JSON that holds a
 millisecond timestamp costs Sentry that line, because each event is redacted twice.
-JSON that is itself the value of a credential, as in `password={...}`, is hidden
-whole, and so is a bracket that is part of one, as in `password=abc[1]`, when it closes
+JSON that is itself the value of a credential, as in `password={...}` or
+`password => {...}`, is hidden whole, and so is a bracket that is part of one, as in `password=abc[1]`, when it closes
 on the same line within 1,000 characters. The words inside it go too. A bracket that
 follows a scheme, or a `:` or `=` inside the value, is read as any other character, so
 the value still ends at its first space or comma and what follows it stays. After a

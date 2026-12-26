@@ -822,6 +822,7 @@ describe("redact-sensitive-json", () => {
       ["the second of two names", `secret: 'password': '${VALUE}' was refused`, "secret:[REDACTED] was refused"],
       ["a value with a space, in escaped quotes", `secret: 'password': \\"a ${VALUE}\\" was refused`, "secret:[REDACTED] was refused"],
       ["a scheme, then a name and its value", `token: Bearer 'newPassword': 'x ${VALUE}' was refused`, "token:[REDACTED] 'newPassword':[REDACTED] was refused"],
+      ["a header's scheme, then a name and its value", `Authorization: Bearer 'newPassword': 'x ${VALUE}' was refused`, "Authorization: Bearer 'newPassword':[REDACTED] was refused"],
     ])("hides the value after a name in quotes: %s", (_what, line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
