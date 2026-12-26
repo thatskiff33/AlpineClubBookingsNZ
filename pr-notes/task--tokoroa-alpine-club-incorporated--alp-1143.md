@@ -4,12 +4,7 @@
 
 ## Plan Deviation
 
-Four small additions:
-
-- When the check for overlapping bookings itself fails, both approval messages say so. Before, a failed check read the same as "nothing overlaps".
-- The whole-lodge hold control on a booking uses the same shared sentence, because it had its own copy of it.
-- The approval answer, which AI app connections also read, gains `manualInvoiceReason`. That is how the page learns whether Xero was off or unreadable.
-- To stay inside the file and function size limits, three pieces moved to files of their own: the check for overlapping bookings that both approvals had a copy of, the two manual-invoice email senders, and those emails' registry entries.
+None. Recorded for review, not an owner decision: four small additions, none of which adds a table, a money path, a provider call or a rule. Both approval messages say so when the check for overlapping bookings itself fails, which before read the same as "nothing overlaps". The whole-lodge hold control on a booking uses the shared sentence in place of its own copy. The approval answer, which AI app connections also read, gains `manualInvoiceReason`, which is how the page learns whether Xero was off or unreadable. And to stay inside the file and function size limits, the check for overlapping bookings, the two manual-invoice email senders and those emails' registry entries moved to files of their own.
 
 ## Concurrency And Lock Impact
 
