@@ -4258,6 +4258,52 @@ describe("processStoredXeroInboundEvents", () => {
     });
   });
 
+  // ALP-1153: `Payment.xeroInvoiceId` is unique, so of two payments on one
+  // invoice only its holder settles. Its id sorts last here, and the other may
+  // hold an older invoice, so neither the id nor "holds some invoice" finds it.
+  it.each(
+    [null, "inv_ib_older"].flatMap((otherHolds) => [
+      { otherHolds, readFirst: "holder" },
+      { otherHolds, readFirst: "other" },
+    ])
+  )("MUTATION settles the invoice's holder before a refused payment holding $otherHolds, with the $readFirst read first", async ({ otherHolds, readFirst }) => {
+    mockAlreadyCancelledInboundEvent({
+      paymentStatus: "PENDING",
+      existingCredit: null,
+      paymentXeroInvoiceId: "inv_ib_cancelled",
+    });
+    const holder = await mocks.paymentFindUnique();
+    const other = {
+      ...holder,
+      id: "pay_ib_another",
+      bookingId: "booking_ib_another",
+      xeroInvoiceId: otherHolds,
+      booking: { ...holder.booking, id: "booking_ib_another" },
+    };
+    const rows = readFirst === "holder" ? [holder, other] : [other, holder];
+    mocks.paymentFindMany.mockReset().mockImplementation(async (args: { include?: unknown }) => (args.include ? rows : []));
+    mocks.paymentFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      rows.find((payment) => payment.id === where.id) ?? null
+    );
+    mocks.paymentUpdate.mockImplementation(async ({ where, data }: { where: { id: string }; data: { xeroInvoiceId?: string } }) => {
+      if (where.id === other.id && data.xeroInvoiceId === holder.xeroInvoiceId) {
+        throw Object.assign(new Error("unique"), { code: "P2002" });
+      }
+      return {};
+    });
+
+    // The refused payment still fails the event, for an operator.
+    await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 0, failed: 1 });
+
+    // The cash is owed back once, to the holder's booking.
+    expect(mocks.memberCreditCreate).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({ amountCents: 12345, sourceBookingId: "booking_ib_cancelled" }),
+    });
+    expect(mocks.paymentUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { id: other.id }, data: expect.objectContaining({ xeroInvoiceId: "inv_ib_cancelled" }) })
+    );
+  });
+
   it("floors the mint at verified cash when an allocation component is unreadable (#1459)", async () => {
     // A usable amountPaid plus a number-less overpayment stub: the verified
     // floor mints (never the full-amount fallback, which could over-credit),
