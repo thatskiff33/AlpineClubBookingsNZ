@@ -820,8 +820,19 @@ describe("redact-sensitive-json", () => {
       ["JSON inside a string", `body "{\\"newPassword\\":\\"${VALUE}\\",\\"status\\":\\"open\\"}"`, 'body "{\\"newPassword\\":[REDACTED],\\"status\\":\\"open\\"}"'],
       ["double quotes and an equals sign", `"newPassword" = "${VALUE}" was refused`, '"newPassword"=[REDACTED] was refused'],
       ["the second of two names", `secret: 'password': '${VALUE}' was refused`, "secret:[REDACTED] was refused"],
+      ["a value with a space, in escaped quotes", `secret: 'password': \\"a ${VALUE}\\" was refused`, "secret:[REDACTED] was refused"],
+      ["a scheme, then a name and its value", `token: Bearer 'newPassword': 'x ${VALUE}' was refused`, "token:[REDACTED] 'newPassword':[REDACTED] was refused"],
     ])("hides the value after a name in quotes: %s", (_what, line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it("reads all of a value in JSON that stands inside a string, whatever the value holds", () => {
+      for (const mark of ['"', "\\", "'", "\n", '\\"', '"\\']) {
+        const body = JSON.stringify(JSON.stringify({ newPassword: `ab${mark} ${VALUE}`, status: "open" }));
+        expect(redactSensitiveText(`body ${body} was refused`)).toBe(
+          'body "{\\"newPassword\\":[REDACTED],\\"status\\":\\"open\\"}" was refused'
+        );
+      }
     });
 
     it.each([
@@ -833,15 +844,20 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(line)).toBe(line);
     });
 
-    it("still judges the line by a number after a name in quotes", () => {
+    it("still judges the line by a number in what is printed data, not a sentence", () => {
       expect(redactSensitiveText("{ 'token': 20261225 } used by Jane")).toBe("[REDACTED]");
       expect(redactSensitiveText("Map(1) { 'token' => 20261225 } used by Jane")).toBe("[REDACTED]");
+      expect(redactSensitiveText("token => 20261225 used by Jane")).toBe("[REDACTED]");
+      expect(redactSensitiveText('token="ab\\"0211234567" used by Jane')).toBe("[REDACTED]");
     });
 
     it.each([
       [`newPassword="ab\\"${VALUE}" was refused`, "newPassword=[REDACTED] was refused"],
       [`newPassword='ab\\'${VALUE}' was refused`, "newPassword=[REDACTED] was refused"],
       [`newPassword="ab \\" ${VALUE}", status: "open"`, 'newPassword=[REDACTED], status: "open"'],
+      [`newPassword="ab\\" ${VALUE}"|status=401`, "newPassword=[REDACTED]|status=401"],
+      [`newPassword="ab\\" ${VALUE}"\\nHost: api.xero.com`, "newPassword=[REDACTED]\\nHost: api.xero.com"],
+      [`{ password: \`a'b"c ${VALUE}\`, status: 'open' }`, "{ password:[REDACTED], status: 'open' }"],
       // The backslash is the value's own last character.
       ['newPassword="ab\\" was refused by "Xero"', 'newPassword=[REDACTED] was refused by "Xero"'],
       [`newPassword="ab"${VALUE} was refused`, "newPassword=[REDACTED] was refused"],
@@ -853,6 +869,8 @@ describe("redact-sensitive-json", () => {
       [`newPassword => ${VALUE} was refused`, "newPassword=>[REDACTED] was refused"],
       [`Map(1) { 'newPassword' => '${VALUE}' }`, "Map(1) { 'newPassword'=>[REDACTED] }"],
       [`newPassword => {"v":"x","w":"${VALUE}"} was refused`, "newPassword=>[REDACTED] was refused"],
+      [`newPassword => {"v":"${VALUE}"}`, 'newPassword => "[REDACTED]"'],
+      [`newPassword => {"v":"x ${VALUE}`, "newPassword=>[REDACTED]"],
       [`Authorization => Bearer ${VALUE} was refused`, "Authorization => Bearer [REDACTED] was refused"],
     ])("reads an arrow between a name and its value: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
@@ -869,6 +887,7 @@ describe("redact-sensitive-json", () => {
       [`secret="x y"newPassword: ${VALUE} was refused`, "secret=[REDACTED]newPassword:[REDACTED] was refused"],
       [`Basic "${BASIC}"then{Authorization=Bearer '${VALUE}'`, `Basic "[REDACTED]Authorization=Bearer '[REDACTED]'`],
       [`token: Bearer 'authorization': Basic '${VALUE}'`, "token:[REDACTED] 'authorization': Basic '[REDACTED]'"],
+      [`token: Bearer 'proxy-authorization': Basic '${VALUE}'`, "token:[REDACTED] 'proxy-authorization': Basic '[REDACTED]'"],
       [`newPassword => {"v":"x Authorization: Bearer\n${VALUE}`, "newPassword=>[REDACTED] Authorization: Bearer [REDACTED]"],
     ])("keeps the name of a second credential that is joined on: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
