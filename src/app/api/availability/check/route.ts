@@ -56,10 +56,11 @@ export async function GET(request: NextRequest) {
 
   // A BOOKING_RESTRICTION-ed member must not read a forbidden lodge's
   // availability, mirroring the booking create path (assertMemberMayBookLodge).
-  // Like that path, it does not apply to a booking officer: the restriction is
-  // about where they stay themselves, and the booking desk cannot go past the
-  // dates without this answer (ALP-1184). `view`, because a view-only officer
-  // walks the desk too and reads every lodge's bookings already.
+  // That path waives it for a booking made on someone's behalf. This read cannot
+  // tell whom the stay is for, and the booking desk cannot go past the dates
+  // without it (ALP-1184), so anyone who can view bookings is answered: they see
+  // every lodge's occupancy already. Their own booking is still refused by the
+  // quote and the create.
   const user = memberOnlySessionUser(request, session.user);
   if (
     !hasAdminAreaAccess(user, { area: "bookings", level: "view" }) &&
