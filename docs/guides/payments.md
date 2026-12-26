@@ -268,7 +268,8 @@ member is told the club will arrange their refund.
    - **The money never arrived** (ALP-1136): only for a bank transfer that
      arrived after a cancellation. Xero showed a payment that was a mistake. The
      refund owed is cancelled and the payment is set to nothing in this booking's
-     records, so Net Collected drops it. Fix the mistake in Xero as well. If the
+     records, so Net Collected drops it. The app then checks the invoice in Xero
+    again. Fix the mistake in Xero as well. If the
      money did arrive and you gave it back as account credit, choose **Raised in
      error** instead. Refused once any of that transfer is marked paid back, or
      when the app can't tell which payment the refund was for.

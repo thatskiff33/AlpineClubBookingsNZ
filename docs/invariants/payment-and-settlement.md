@@ -1413,26 +1413,27 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   reading only, and its receipt's. None kept means "not recorded".
 - **"The money never arrived"** closes one raised for a mistake in Xero. In one
   transaction, after the claim: debt withdrawn, receipt set to 0 (kept
-  captured), and the payment and journal recounted. Refused on other tasks,
-  when any of that receipt was paid back or it cannot be told.
+  captured), payment and journal recounted. Refused on other tasks, or when any
+  of that receipt was paid back or it cannot be told. Then the invoice is read
+  again, unless no ids were kept.
 - **The next full reading** takes the task's cents off the cash while all its
-  payments are still listed. Once one is gone, or none was recorded, all the cash
-  is owed, the key gaining `:after:` and the task closed last (or that key's
-  holder). If only another recorded payment went, the mistake is owed again.
+  payments are listed. After that all the cash is owed, the key gaining `:after:`
+  and the task closed last, or that key's holder if never arrived too;
+  `:changed:` and the holder if its payments are not all listed. If only another
+  recorded payment went, the mistake is owed again.
 - **"Raised in error" stays dealt with for ever**: credit may have been given by
   hand, so its cash is never owed. If its payments changed or were not
-  recorded, officers are told once, by [INV-PAY-184]'s marker under its own
+  recorded, finance editors are told once (`ib_late_cash_unproved`), a second
   reason; again only for a payment no notice listed or, unlisted, a higher total.
 - **Reopening** restores the receipt before free cash is read. It is refused once
   a newer task no longer lists this one's payments; an older server's reopen is
   then closed again, never paid.
-- **Limits.** No backfill. A real transfer that replaced the mistake before the
-  close waits for the next reading (**Sync from Xero now**). A clearing note the
-  mistake retired is not sent again. An overpayment lowered and raised keeps its
-  id. In the deploy overlap an older server's reopen may owe less until that reading.
+- **Limits.** No backfill. A clearing note the mistake retired is not sent again.
+  An overpayment lowered and raised keeps its id. Deploy overlap: the migration's
+  row in `BLUE_GREEN_MIGRATION_SAFETY.tsv`.
 - Pinned by `late-cash-never-arrived.realdb.test.ts`,
-  `late-cash-never-arrived.test.ts`, `late-cash-closed-tasks.test.ts` and
-  `listed-cash-ids.test.ts`.
+  `late-cash-never-arrived.test.ts`, `late-cash-closed-tasks.test.ts`,
+  `late-cash-reread.test.ts` and `listed-cash-ids.test.ts`.
 
 ## INV-PAY-026
 

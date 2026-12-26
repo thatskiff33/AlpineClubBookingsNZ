@@ -2432,7 +2432,9 @@ already dealt with = what was credited or handed back as late, or, when an earli
      + ledger REFUND_OBLIGATION, and an alert after commit
      + after a task closed as never arrived, the key ends :after:<the one closed last>, or, when a task also closed
        as never arrived holds that key, :after:<the holder>
-  same cash total again -> nothing, whatever that task's status
+     + after one closed as never arrived, a holder of that key whose recorded payments are no longer all listed gives
+       :changed:<the holder>: the total came round again as other money
+  same cash total again, the holder's payments all still listed -> nothing, whatever that task's status
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
   -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
@@ -2448,6 +2450,7 @@ already dealt with = what was credited or handed back as late, or, when an earli
 hand-back task OPEN -> DISMISSED, outcome RAISED_IN_ERROR, neverArrivedReceiptCents = its receipt's cents (0 if it wrote none)
   receipt SUCCEEDED at its cents -> SUCCEEDED at 0 (reason xero_invoice_cash_never_arrived:<reason before>)
   payment and journal recounted, refund debt withdrawn
+  after the commit: the invoice read from Xero again, when the task recorded its payments
 DISMISSED -> OPEN: receipt back at its cents and reason, column cleared, debt restored
   refused when a task raised since the close does not list every payment this one recorded (one that lists them all
   was sized with the mistake taken off, so both stand)

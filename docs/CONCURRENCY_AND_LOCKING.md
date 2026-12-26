@@ -10145,6 +10145,9 @@ against the matrix. No advisory key is added, and no order changes
   the task and its receipt both before or both after either. An older server's
   reopen leaves the receipt at 0 until it is finished (below): a delivery between
   the two reads it as holding its cents again, so it writes no second receipt.
+  A real transfer delivered before the close is counted as the open task's money,
+  so the close reads the invoice from Xero again after its commit, outside every
+  lock (`rereadInvoiceOfNeverArrivedTask`); that delivery is this same settle.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
   the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`
@@ -10231,7 +10234,9 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   reads its receipt before the claim, so a refusal leaves the task open, and
   after the withdrawal sets that receipt to 0 and recounts the payment and the
   journal, under the Payment row it holds. A lost claim posts and audits
-  nothing.
+  nothing. A completion reads the receipts of the payment's other open tasks
+  under `lock(1)`, which every close, reopen and raise of one holds, and places
+  its refund on them last.
 - **"Not now"** (`setAsideManualRefundTask`) moves no money and changes no state
   another writer reads: one `updateMany where { id, status: OPEN }` writing
   the set-aside columns, no advisory lock, on `LOCK1_HOLDER_TRANSACTION_BUDGET`
@@ -10260,7 +10265,9 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   neverArrivedReceiptCents }` clearing the outcome, those cents and the set-aside,
   restores the receipt (ALP-1136), reverses the close-out and audits, and the door runs once more. When a newer
   task has replaced a never-arrived one, the same claim closes it again, withdraws
-  the debt and audits, so the door then finds it closed (409). Doing it
+  the debt and audits, so the door then finds it closed (409); it is dated when
+  that newer task was raised, so a later reopen still finds it, and the invoice is
+  read again after the commit. Doing it
   inside the door would take the Payment row out of a completion's order (a
   cancellation's after its member-credit key), so it is never inlined. Two
   doors finishing at once: one claims, the other finds it done. A door that

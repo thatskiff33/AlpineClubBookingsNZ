@@ -2494,8 +2494,12 @@ that Xero reports again may raise a task for money somebody already returned by
 hand, so the task says to check first.
 Each task keeps the Xero ids of the payments a full reading listed when it was
 raised, and the receipt written with it (ALP-1136, `INV-PAY-186`). One closed as
-"The money never arrived" sets that receipt to 0, and nothing is read again until
-Xero next reports the invoice or an officer syncs the booking. A payment that stays in Xero
+"The money never arrived" sets that receipt to 0, and the invoice is then read from
+Xero once more, after the commit, because a real payment may have landed while the
+task was open (`late-cash-reread.ts`). A failed reading is logged and the close
+stands: Xero's next report, or an officer syncing the booking, reads it. A task with
+no ids kept is not read again, because the mistake could still be listed. A payment
+that stays in Xero
 after such a close is left out of the next reading; once it is gone, all the cash
 there is owed as usual. One closed as "Raised in error" counts as dealt with for
 ever, because the member may have been credited by hand: if its payments have

@@ -104,9 +104,12 @@ new task for it. If you have marked any of that transfer as paid back, the app
 refuses. You can put the task back if the money does turn up, unless a newer task
 already covers it.
 
-If a real payment had already replaced the mistake in Xero when you closed the
-task, the app sees it only when Xero next reports the invoice. To check straight
-away, open the booking and choose **Sync from Xero now**. The mistake may also
+When you close the task the app reads the invoice from Xero again, so a real
+payment that has already replaced the mistake gets its task straight away. If
+Xero can't be reached at that moment, open the booking and choose **Sync from Xero
+now** later. For an older task, raised before the app recorded which payments it
+was for, the app waits until Xero next reports the invoice, or until you choose
+**Sync from Xero now**: take the mistake out of Xero first. The mistake may also
 have stopped the app clearing what the invoice still owed after the
 cancellation. The app doesn't try that again, so if the cancelled booking's
 invoice still shows an amount due, raise the credit note in Xero by hand.
