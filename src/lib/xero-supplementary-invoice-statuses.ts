@@ -86,18 +86,24 @@ export function stillWaitingOnIntentWhere(paymentIntentId: string): Prisma.XeroS
 }
 
 /**
- * THE ENQUEUE'S QUESTION (`enqueueXeroSupplementaryInvoiceOperation`): an
- * invoice for this anchor that is still going to be sent - queued, waiting on a
- * payment, or being sent right now. Finding one, the enqueue raises it rather
- * than queueing a second.
+ * An invoice for this anchor that is still going to be sent - queued, waiting
+ * on a payment, or being sent right now. ALP-1125: an officer's retry counts,
+ * whose row has no `queueType`, except on a `Booking`, where such a row could
+ * be any invoice. The enqueue asks the wider question under its locks, over
+ * every change it bills (`readSupplementaryInvoiceAttempts`).
  */
 export function outstandingSupplementaryInvoiceOperationsWhere(anchor: {
   localModel: XeroSupplementaryInvoiceAnchorModel;
   localId: string;
 }): Prisma.XeroSyncOperationWhereInput {
+  const status = { in: [...OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES] };
+  if (anchor.localModel === "Booking") return { ...supplementaryInvoiceAnchorOperationsWhere(anchor), status };
   return {
-    ...supplementaryInvoiceAnchorOperationsWhere(anchor),
-    status: { in: [...OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES] },
+    ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
+    localModel: anchor.localModel,
+    localId: anchor.localId,
+    status,
+    OR: [{ queueType: null }, { queueType: XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE }],
   };
 }
 
@@ -271,9 +277,11 @@ export function restatableSupplementaryInvoiceOperationsWhere({
  *   * `short-sent` - an invoice for this anchor HAS BEEN CREATED: the anchor
  *     carries an active `SUPPLEMENTARY_INVOICE` link. What that invoice bills is
  *     fixed forever, and this share is not in it.
- *   * `short-in-flight` - an operation for this anchor exists and could not be
- *     restated, because the outbox has claimed it (RUNNING). Nothing has reached
- *     Xero yet, and that row may still come back.
+ *   * `short-in-flight` - an invoice billing this change exists or may exist,
+ *     does not hold all of this money, and could not be raised: it is being sent
+ *     (by the outbox or an officer's retry), it bills other changes too, or
+ *     (ALP-1125) Xero never answered its send. None of these is known to be in
+ *     Xero, and a queued row may still come back.
  *   * `none` - no supplementary invoice is involved at all: nothing positive to
  *     bill, or the booking has no primary Xero invoice to supplement. Not a
  *     shortfall, and not a success either.
@@ -294,7 +302,8 @@ export function restatableSupplementaryInvoiceOperationsWhere({
  * The two that are NOT routes, so nobody re-derives them: an operator Requeue
  * (and the repair pass's `REQUEUE_XERO_OPERATION`, which calls the same helper)
  * leaves the original row FAILED and creates a SEPARATE `REQUEUE` row that
- * replays inline; and the stale-RUNNING reset writes FAILED, not PENDING.
+ * replays inline, on one more row this enqueue counts as on its way (ALP-1125);
+ * and the stale-RUNNING reset writes FAILED, not PENDING.
  *
  * Once it is restatable again, the NEXT settlement of this edit raises it to the
  * COMBINED total. So a caller that reacted to the earlier refusal by billing its

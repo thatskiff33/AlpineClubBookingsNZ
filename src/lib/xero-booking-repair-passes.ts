@@ -477,11 +477,13 @@ async function applyQueuedAction(
           paymentIntentId,
         }
       );
-      action.status = result.queueOperationId ? "queued" : "skipped";
+      // ALP-1125: `short-in-flight` names an invoice that does not hold this money, so nothing was queued and nothing is released.
+      const queued = Boolean(result.queueOperationId) && result.outcome !== "short-in-flight";
+      action.status = queued ? "queued" : "skipped";
       action.resultMessage = result.message;
 
       if (
-        result.queueOperationId &&
+        queued &&
         waitForConfirmedAdditionalPayment === true &&
         paymentIntentId &&
         bookingModificationId

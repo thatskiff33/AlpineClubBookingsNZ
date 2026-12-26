@@ -100,6 +100,7 @@ export async function applyHistoricalOrganiserInvoiceRepair(action: BookingXeroR
     bookingId: action.bookingId, bookingModificationId: String(reviewed.payload.bookingModificationId),
     priceDiffCents: Number(reviewed.payload.priceDiffCents), changeFeeCents: Number(reviewed.payload.changeFeeCents),
   }, { recordPayment: false, waitForConfirmedAdditionalPayment: false, paymentIntentId: null });
-  action.status = result.queueOperationId ? "queued" : "skipped";
+  // ALP-1125: `short-in-flight` names an invoice that does not hold this money, so nothing was queued.
+  action.status = result.queueOperationId && result.outcome !== "short-in-flight" ? "queued" : "skipped";
   action.resultMessage = result.message;
 }
