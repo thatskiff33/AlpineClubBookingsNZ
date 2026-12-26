@@ -104,7 +104,9 @@ export async function followUpsOfRetiredNote(db: Pick<Db, "manualRefundTask">, p
 }
 
 /** The refund a link records for its note: the row that raised it included for a payment's own note, else its stored total. */
-export async function retiredLinkFigureCents(db: Pick<Db, "xeroSyncOperation">, link: StoredRefundNoteLink): Promise<number | null> {
+export async function retiredLinkFigureCents(
+  db: Pick<Db, "xeroSyncOperation">, link: Pick<StoredRefundNoteLink, "localModel" | "localId" | "xeroObjectType" | "xeroObjectId" | "role" | "metadata">,
+): Promise<number | null> {
   const recorded = isRefundNoteLinkOf(link) ? await recordedRefundNoteAmountCents(link.localId, link, db) : readRefundNoteLinkRecordedCents(link.metadata);
   return recorded ?? providerAmountToCents(asRecord(link.metadata)?.total as number | null | undefined);
 }

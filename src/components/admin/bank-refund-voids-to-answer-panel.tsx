@@ -267,6 +267,7 @@ export function BankRefundVoidsToAnswerPanel({
                   ))}
                 </div>
                 {row.retiredNotFoundInXero === true && <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm"
+                  aria-label={`Undo the retirement of the refund note on booking ${row.bookingReference}`}
                   onClick={() => setUndoing(row)}>Undo retirement</ViewOnlyActionButton>}
                 {deferred || !writesEnabled ? null : (
                   <ViewOnlyActionButton

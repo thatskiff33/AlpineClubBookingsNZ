@@ -11,6 +11,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
   memberSubscription: { findMany: h.subscriptions },
   bookingModification: { findMany: async () => [] }, manualRefundTask: { findMany: async () => [] },
   // The booking's linked documents, its allocation links, and its payment's refund-note links, by query shape.
+  // The row that raised a refund note (`recordedRefundNoteAmountCents`): none here, so a link's stored total stands.
+  xeroSyncOperation: { findFirst: async () => null, findMany: async () => [] },
   xeroObjectLink: { findMany: (args: { where: { xeroObjectType?: unknown; localModel?: unknown } }) =>
     args.where.xeroObjectType === "ALLOCATION" ? h.allocations(args) : args.where.localModel === "Payment" ? h.refundLinks(args) : h.links(args) },
 } }));
@@ -102,7 +104,7 @@ describe("sync-now uses only the existing inbound entry points", () => {
 
 describe("missing refund notes (#5233)", () => {
   const refundLink = (role: string, id: string, extra: Record<string, unknown> = {}) => ({
-    xeroObjectId: id, xeroObjectNumber: `CN-${id}`, role, active: true, metadata: { total: 25 }, ...extra,
+    localModel: "Payment", localId: "payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: id, xeroObjectNumber: `CN-${id}`, role, active: true, metadata: { total: 25 }, ...extra,
   });
   beforeEach(() => {
     h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true);
@@ -135,14 +137,26 @@ describe("missing refund notes (#5233)", () => {
   });
   it.each([true, false])("lists a retired note by link id even when its recount is complete=%s", async (recounted) => {
     h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "returned", {
-      id: "retired-link", active: false, metadata: { total: 120, retiredNotFoundInXero: {
+      id: "retired-link", active: false, metadata: { status: "DELETED", total: 120, retiredNotFoundInXero: {
         tenantId: "wrong-tenant", actorId: "officer", recounted, retiredAt: "2026-06-30T00:00:00.000Z",
       } },
     })]);
     const result = await syncBookingFromXeroNow("booking");
+    // The $120.00 the retired link recorded, though a DELETED link counts nothing now: what Undo would count again.
     expect(result).toMatchObject({ retiredRefundNotes: [{ linkId: "retired-link", creditNoteId: "returned", number: "CN-returned", countedCents: 12000, retiredAt: "2026-06-30T00:00:00.000Z" }] });
     expect(h.note).toHaveBeenCalledWith("returned");
     expect(result.message).toContain("Undo retirement");
+  });
+  it("does not offer Undo for a retirement a later reading of Xero's has overtaken", async () => {
+    // MUTATION: listing on the marker alone (dropping `isStandingRetirement`) fails this test: the VOIDED row is offered.
+    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "voided-since", {
+      id: "overtaken-link", active: false, metadata: { status: "VOIDED", total: 120, retiredNotFoundInXero: {
+        tenantId: "t", actorId: "officer", recounted: true, retiredAt: "2026-06-30T00:00:00.000Z",
+      } },
+    })]);
+    const result = await syncBookingFromXeroNow("booking");
+    expect(result.retiredRefundNotes).toEqual([]);
+    expect(result.message).not.toContain("Undo retirement");
   });
   it("still fails on a missing note nobody linked to this payment or retired", async () => {
     h.links.mockResolvedValue([{ xeroObjectId: "missing", xeroObjectType: "CREDIT_NOTE", role: "MODIFICATION_CREDIT_NOTE" }]);

@@ -18,7 +18,7 @@ import type { CreditNote, Invoice } from "xero-node";
 import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
 import { type MissingRefundNote, readRetiredNotFoundInXero, retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
-import { isStandingRetirement } from "@/lib/xero-refund-note-retirement-claim";
+import { isStandingRetirement, retiredLinkFigureCents } from "@/lib/xero-refund-note-retirement-claim";
 import { CARD_REFUND_REVERSAL_INVOICE_ROLE } from "@/lib/xero-card-refund-reversal-outbox";
 
 export const XERO_SYNC_NOW_RATE_LIMIT = { id: "xero-sync-now", limit: 3, windowSeconds: 60 };
@@ -265,16 +265,23 @@ async function refundLinksOfPayment(paymentId: string | undefined): Promise<Refu
   if (!paymentId) return [];
   const rows = await prisma.xeroObjectLink.findMany({
     where: { localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", role: { in: [...REFUND_NOTE_LINK_ROLES] } },
-    select: { id: true, xeroObjectId: true, xeroObjectNumber: true, role: true, active: true, metadata: true },
+    select: { id: true, localModel: true, localId: true, xeroObjectType: true, xeroObjectId: true, xeroObjectNumber: true, role: true, active: true, metadata: true },
   });
-  return rows.flatMap((row): RefundLinkOfBooking[] => {
+  const links: RefundLinkOfBooking[] = [];
+  for (const row of rows) {
     const role = REFUND_NOTE_LINK_ROLES.find((candidate) => candidate === row.role);
     const retired = readRetiredNotFoundInXero(row.metadata);
     const recountOwed = !row.active && retired !== null && !retired.recounted;
-    if (!role || (!row.active && !retired)) return [];
+    if (!role || (!row.active && !retired)) continue;
     const note: MissingRefundNote = { creditNoteId: row.xeroObjectId, number: row.xeroObjectNumber, role, paymentId, countedCents: getRefundContributionCentsFromCreditNoteMetadata(row.metadata), recountOwed };
-    return [{ active: row.active, recountOwed, note, retired: retired && isStandingRetirement(row) ? { ...note, linkId: row.id, retiredAt: retired.retiredAt } : null }];
-  });
+    // A retired link is DELETED, so it counts nothing now: Undo's confirm step names the refund it would count again,
+    // by the figure the undo itself judges (`retiredLinkFigureCents`).
+    const standing = retired && isStandingRetirement(row)
+      ? { ...note, countedCents: await retiredLinkFigureCents(prisma, row), linkId: row.id, retiredAt: retired.retiredAt }
+      : null;
+    links.push({ active: row.active, recountOwed, note, retired: standing });
+  }
+  return links;
 }
 
 export async function syncClubFromXeroNow() {

@@ -401,7 +401,7 @@ describe("recordHandMadeRefundNoteLink under the link's own row lock (#4288)", (
     expect(refused).toMatchObject({
       status: 409,
       message:
-        "Credit note CN-0123 was retired here because Xero did not hold it when it was checked, but Xero holds it now, so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero or choose a fresh one for this refund: a second note would record the one refund twice. Leave this item open and ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note Xero cannot find.",
+        "Credit note CN-0123 was retired here because Xero did not hold it when it was checked, but Xero holds it now, so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero or choose a fresh one for this refund: a second note would record the one refund twice. Leave this item open and use Undo retirement instead, on the note's open item or on the booking's Sync from Xero now list. The app checks the note against Xero first and closes any open re-confirmation item for you.",
     });
     expect(refused!.message).not.toContain("voided");
     // It never sends the treasurer to make a second note for the one refund.

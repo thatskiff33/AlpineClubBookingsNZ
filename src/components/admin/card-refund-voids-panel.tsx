@@ -212,6 +212,7 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
                 ) : null}
               </div>
               {row.retiredNotFoundInXero === true && <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm"
+                  aria-label={`Undo the retirement of card refund note ${row.creditNoteNumber ?? "with no number"} on booking ${row.bookingReference}`}
                   onClick={() => setUndoing(row)}>Undo retirement</ViewOnlyActionButton>}
               <ViewOnlyActionButton
                 canEdit={canEdit}

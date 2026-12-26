@@ -68,9 +68,26 @@ describe("the voided card refund notes panel (#6010)", () => {
     render(<CardRefundVoidsPanel rows={[row(), row({ linkId: "link-2", bookingReference: "B-124", creditNoteNumber: null, retiredNotFoundInXero: true })]} />);
     expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
       "Answer the voided card refund note CN-0456 on booking B-123",
+      // #5678: only the retired note's row carries Undo retirement, ahead of its Answer.
+      "Undo the retirement of card refund note with no number on booking B-124",
       "Answer the retired card refund note with no number on booking B-124",
     ]);
     expect(screen.queryByText(/cannot answer these here yet|next update/)).toBeNull();
+  });
+
+  it("Undo retirement opens the confirmation for that retired note, and a view-only officer sees it disabled (#5678)", async () => {
+    // MUTATION: offering Undo on every row fails the test above; dropping `canEdit` from the button fails this one.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ organisationName: "Example Club", tenantId: "tenant-test" }), { status: 200 })));
+    const { unmount } = render(<CardRefundVoidsPanel rows={[row({ creditNoteNumber: "CN-0461", noteAmountCents: 12_000, heldCents: 12_000, retiredNotFoundInXero: true })]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Undo the retirement of card refund note CN-0461 on booking B-123" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Undo retiring credit note CN-0461?");
+    expect(dialog).toHaveTextContent("This note counts again for the $120.00 refund, once.");
+    unmount();
+
+    mocks.canEdit = false;
+    render(<CardRefundVoidsPanel rows={[row({ creditNoteNumber: "CN-0461", retiredNotFoundInXero: true })]} />);
+    expect(screen.getByRole("button", { name: "Undo the retirement of card refund note CN-0461 on booking B-123" })).toBeDisabled();
   });
 
   it("a retired note is called retired, never voided, and says to make no new note", () => {

@@ -85,6 +85,35 @@ describe("Xero sync-now controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finish recount" }));
     expect(await screen.findByRole("heading", { name: "Finish retiring this refund note?" })).toBeVisible();
   });
+  it("lists a retired refund note after a booking sync and undoes it by its link, taking it off both lists (#5678)", async () => {
+    const retiredNote = { ...missingNote, recountOwed: true, linkId: "retired-link", retiredAt: "2026-06-30T00:00:00.000Z" };
+    h.fetch
+      .mockResolvedValueOnce(json({ message: "Already in step.", missingRefundNotes: [{ ...missingNote, recountOwed: true }], retiredRefundNotes: [retiredNote] }))
+      .mockResolvedValueOnce(json({ organisationName: "Test Alpine Club", tenantId: "tenant-1" }))
+      .mockResolvedValueOnce(json({ message: "Credit note CN-0042 counts again." }));
+    renderWithClubFormat(<XeroSyncNowButton target={{ scope: "booking", id: "booking" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sync from Xero now" }));
+    expect(await screen.findByText("CN-0042: retired here. Undo checks the connected Xero organisation.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Undo retirement" }));
+    expect(await screen.findByRole("heading", { name: "Undo retiring credit note CN-0042?" })).toBeVisible();
+    expect(screen.getByRole("dialog")).toHaveTextContent("This note counts again for the $25.00 refund, once.");
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Xero is connected to Test Alpine Club/ }));
+    fireEvent.change(screen.getByLabelText("Why are you undoing it? (required)"), { target: { value: "Retired under the wrong organisation" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Undo retirement" }).at(-1)!);
+    expect(await screen.findByText("Credit note CN-0042 counts again.")).toBeVisible();
+    expect(h.fetch.mock.calls[2]?.[0]).toBe("/api/admin/xero/refund-notes/undo-retirement");
+    expect(JSON.parse(h.fetch.mock.calls[2]?.[1].body)).toEqual({ linkId: "retired-link", tenantId: "tenant-1", reason: "Retired under the wrong organisation" });
+    // Undone, so neither Undo nor Finish recount is still offered for it.
+    expect(screen.queryByRole("list", { name: "Retired refund notes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Finish recount" })).not.toBeInTheDocument();
+  });
+  it("lists no retired note outside a booking sync", async () => {
+    h.fetch.mockResolvedValueOnce(json({ message: "Already in step.", retiredRefundNotes: [{ ...missingNote, linkId: "retired-link", retiredAt: null }] }));
+    render(<XeroSyncNowButton target={{ scope: "member", id: "member" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sync from Xero now" }));
+    expect(await screen.findByText("Already in step.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Undo retirement" })).not.toBeInTheDocument();
+  });
   it.each([false, true])("shows booking sync with finance edit=%s and no booking edit tools", (edit) => {
     h.edit = edit;
     // Only the finance control renders; operational tools and their reads stay gated.
