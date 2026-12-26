@@ -1528,18 +1528,19 @@ Microsoft, that drops a stored Google grant asks Google to revoke it.
   deletion. Google is asked once, holding no lock, five seconds at most.
 - **The change stands whatever Google answers.** Only an HTTP 200 is confirmed.
   The change's audit row names the account; a second, and the screen, give the
-  answer. Unless confirmed, the administrator is told to remove the access at
-  Google. No second row means not confirmed.
+  answer; no second row means not confirmed. Unless confirmed, the screen says
+  to remove the access at Google; where Google was not asked, only if no other
+  site uses it.
 - **Never for the same account.** Google revokes an account's whole grant to a
   Google Cloud project, whichever app holds it, so when the same address signs
   in again nothing is revoked, and the screen says so.
 - **The token** goes in the request body only: never an address, a log, an
   audit row or an error.
-- **Limits.** Not revoked: a sign-in that lost its claim here or gave no
-  verified address (its token was never stored, and may share a live grant), and
-  a grant a database restore replaces. A new access may be cancelled, until
-  signing in again, when Google has renamed the account, or it reconnects while
-  a revocation is under way.
+- **Limits.** Not revoked: a sign-in that lost its claim, gave no verified
+  address or failed here after Google's exchange (its token was never stored,
+  and may share a live grant), and a grant a database restore replaces. A new
+  access may be cancelled, until signing in again, when Google has renamed the
+  account, or it reconnects during a revocation.
 - **Microsoft** offers no equivalent, so the club removes that access itself.
 
 Google's rule:

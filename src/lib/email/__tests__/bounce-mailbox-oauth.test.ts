@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 /**
@@ -19,7 +21,8 @@ const {
   revokeGoogleGrant,
   signedInAddress,
 } = await import("../bounce-mailbox-oauth");
-const { BOUNCE_MAILBOX_GOOGLE_ACCESS, BOUNCE_MAILBOX_SIGN_IN_ERRORS } = await import("../bounce-mailbox-oauth-shared");
+const shared = await import("../bounce-mailbox-oauth-shared");
+const { BOUNCE_MAILBOX_GOOGLE_ACCESS, BOUNCE_MAILBOX_SIGN_IN_ERRORS, UNSAVED_GOOGLE_ACCESS, leavesGoogleAccess } = shared;
 
 const GOOGLE_APP = { provider: "GOOGLE", clientId: "123.apps.googleusercontent.com", tenant: null, clientSecret: "secret" } as const;
 const MICROSOFT_APP = { provider: "MICROSOFT", clientId: "0000-app", tenant: "club.onmicrosoft.com", clientSecret: "secret" } as const;
@@ -133,13 +136,18 @@ describe("what a sign-in that was not saved tells the administrator (ALP-1172)",
     ).rejects.toEqual(new BounceMailboxSignInFailure("no-address"));
   });
 
-  it.each(["changed", "no-address"] as const)("says how to remove the access Google gave, and when not to, for %s-google only", (reason) => {
-    const plain = BOUNCE_MAILBOX_SIGN_IN_ERRORS[reason];
-    const atGoogle = BOUNCE_MAILBOX_SIGN_IN_ERRORS[`${reason}-google`];
-    expect(plain).not.toMatch(/Google/);
-    expect(atGoogle).toBe(
-      `${plain} Google still allows the access you just gave. If you will not sign in with that Google account again, no other site uses that access and this card does not show that mailbox, remove your club's app from the account at myaccount.google.com/permissions.`,
+  it("says how to remove the access Google gave, and when not to, for the two endings that leave it", () => {
+    const codes = Object.keys(BOUNCE_MAILBOX_SIGN_IN_ERRORS) as (keyof typeof BOUNCE_MAILBOX_SIGN_IN_ERRORS)[];
+    expect(codes.filter(leavesGoogleAccess)).toEqual(["no-address-google", "changed-google"]);
+    expect(UNSAVED_GOOGLE_ACCESS).toBe(
+      "Google still allows the access you just gave. If you will not sign in with that Google account again, no other site uses that access and this card does not show that mailbox, remove your club's app from the account at myaccount.google.com/permissions.",
     );
+  });
+
+  it("does not say to reload the page beside that instruction, which a reload takes away", () => {
+    expect(BOUNCE_MAILBOX_SIGN_IN_ERRORS["changed-google"]).toBe("Someone else changed the bounce mailbox at the same time. Try again.");
+    expect(BOUNCE_MAILBOX_SIGN_IN_ERRORS["no-address-google"]).not.toMatch(/reload/i);
+    expect(BOUNCE_MAILBOX_SIGN_IN_ERRORS.changed).toBe("Someone else changed the bounce mailbox at the same time. Reload the page and try again.");
   });
 
   it("asks for the app to be removed only if it is still listed, when Google did not confirm", () => {
@@ -148,6 +156,46 @@ describe("what a sign-in that was not saved tells the administrator (ALP-1172)",
     expect(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"]).toContain(
       "Leave it if another site uses that access, or if this card shows a Google sign-in with that account.",
     );
+  });
+
+  it("asks for removal after Google was not asked only if the card does not show that account signed in, and says where it is named", () => {
+    expect(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"]).toMatch(
+      /If no other site uses that access and this card does not show a Google sign-in with that account, remove .*The audit log names the account\.$/,
+    );
+  });
+});
+
+/**
+ * On a copy of the site, the access to remove may be the live site's own, so
+ * following such a sentence there would stop live bounce reading. Read from
+ * every export, so a new message is held to it without being listed here.
+ */
+describe("every message that says to remove an app's access (ALP-1172)", () => {
+  const strings = (value: unknown): string[] =>
+    typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
+  const messages = [...new Set(Object.values(shared).flatMap(strings))].filter((text) => /google\.com\/permissions|\bremove\b/i.test(text));
+
+  it("finds them all", () => {
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        UNSAVED_GOOGLE_ACCESS,
+        BOUNCE_MAILBOX_SIGN_IN_ERRORS["no-refresh-token"],
+        BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"],
+        BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"],
+        BOUNCE_MAILBOX_GOOGLE_ACCESS["kept-same-account"],
+      ]),
+    );
+  });
+
+  it.each(messages)("makes an exception for access another site uses: %s", (text) => {
+    expect(text).toMatch(/\b(?:no other|another) site uses that access\b/);
+  });
+
+  it("has no such message outside that module, where the check above would miss it", () => {
+    const card = "src/app/(admin)/admin/system/email-deliverability/_components";
+    const files = readdirSync(card).filter((name) => name.startsWith("bounce-mailbox-") && name.endsWith(".tsx"));
+    expect(files).toContain("bounce-mailbox-sign-in-fields.tsx");
+    for (const name of files) expect(readFileSync(join(card, name), "utf8"), name).not.toContain("myaccount.google.com");
   });
 });
 

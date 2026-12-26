@@ -300,16 +300,20 @@ mailbox instead. What happens at the provider differs:
   For a sign-in that was not saved, the audit log shows only that it was
   started, not which Google account allowed it.
 - **Google, on a copy of the site.** Only the club's live site asks Google. A
-  copy, or a site not yet
-  [declared as the live site](environment-role.md#declare-a-live-site), removes
-  what it saved and says Google was not asked, because the live site may be
-  using the same access. For a copy, do not remove the app at Google either,
-  unless no other site uses that access.
+  copy, a site not yet
+  [declared as the live site](environment-role.md#declare-a-live-site), or one
+  that could not read which installation it is, removes what it saved and says
+  Google was not asked, because the live site may be using the same access. For
+  a copy, do not remove the app at Google either, unless no other site uses that
+  access. If your live site says this, someone must remove the app by hand: see
+  [Troubleshooting](#troubleshooting).
 - **Google, when you sign in again.** Signing in as a different Google account,
   or with Microsoft instead, cancels the earlier Google access in the same way.
   Signing in again as the same account does not, because Google could cancel
   the new access too. If you changed to an app in a different Google Cloud
-  project, remove the old one at the address above.
+  project, remove the old one at the address above, unless another site uses
+  that access. On a copy of the site, the old app may be the live site's:
+  removing it would stop the live site reading bounces.
 - **Microsoft.** Microsoft gives the site no way to cancel only its own access,
   so its app keeps its access until you remove it in the account's security
   settings.
@@ -524,7 +528,7 @@ shows:
 | The **Bounce mailbox** card says Google did not confirm that the earlier access is cancelled | Google refused the request (the access may already have been removed there), did not answer in time, or the saved access could no longer be read | Sign in to the Google account that was connected before (the [audit log](audit-log.md) names it, and still does after the message has gone), go to [myaccount.google.com/permissions](https://myaccount.google.com/permissions) and remove your club's app if it is listed. Leave it if another site uses that access, or if the card shows a Google sign-in with that account |
 | The **Bounce mailbox** card says the site could not confirm whether a change was made | The connection dropped, or the server did not answer in time or reported an error, so the change may or may not have been made | Reload the page and check what the card shows. If a Google sign-in was removed, the [audit log](audit-log.md) says whether Google confirmed; no entry saying so means it did not, so follow the row above for that account |
 | A Google sign-in was not saved, and the card says Google still allows the access you gave | Someone else changed the mailbox during the sign-in, or Google gave no verified address | Sign in again. If you will not, remove your club's app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions), unless another site uses that access or the card shows that mailbox |
-| The **Bounce mailbox** card says Google was not asked to cancel the earlier access | This site is a copy, or has not been declared as the club's live site | On a copy, nothing to do unless no other site uses that access; then remove your club's app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). On the live site, remove it there too, unless the card shows a Google sign-in with that account, and [declare the site as live](environment-role.md#declare-a-live-site) |
+| The **Bounce mailbox** card says Google was not asked to cancel the earlier access | This site is a copy, has not been declared as the club's live site, or could not read which installation it is | On a copy, nothing to do unless no other site uses that access; then remove your club's app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). On the live site, remove it there from the account the [audit log](audit-log.md) names, unless another site uses that access or the card shows a Google sign-in with that account. Then check the site is [declared as live](environment-role.md#declare-a-live-site) |
 | A bounce arrived but nothing changed | It was a delay warning, was not a standard delivery-failure report, or was about an email sent more than 30 days ago or to a different address | Nothing to fix; clear or block the address by hand if needed |
 
 ## Related links

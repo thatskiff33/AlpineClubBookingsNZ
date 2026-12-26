@@ -42,7 +42,7 @@ import {
   BounceMailboxMethodChooser,
   BounceMailboxOAuthFields,
   BounceMailboxSignedIn,
-  GoogleAccessFeedback,
+  SignInResultFeedback,
   markSignInStarted,
   useSignInResult,
   type Draft,
@@ -56,7 +56,7 @@ const SAVED_NOT_READ = "The bounce mailbox was saved, but this card could not be
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
 /** A lost reply also loses what Google answered, and a retry has nothing left to say of it (ALP-1172). */
 const CHANGE_UNANSWERED =
-  "The site could not confirm whether this change was made. If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed. Reload the page and check what this card shows before you try again.";
+  "The site could not confirm whether this change was made. If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed. Follow any Google instruction shown here, then reload the page and check what this card shows before you try again.";
 const SIGN_IN_ENDPOINT = BOUNCE_MAILBOX_SIGN_IN_PATH;
 const SIGN_IN_FALLBACK = "Failed to start the sign-in";
 // A bare 403 on the load: a sentence about viewing, not the raw word (#5347).
@@ -357,6 +357,8 @@ export function BounceMailboxSection() {
       if (!res.ok) throw await saveRefusalFromResponse(res, SIGN_IN_FALLBACK);
       const { authorizationUrl } = (await res.json()) as { authorizationUrl: string };
       if (new URL(authorizationUrl).protocol !== "https:") throw new Error(SIGN_IN_FALLBACK);
+      // Only now: a refused start, or a cancelled identity check, must not lose what to do about the last one's access.
+      signInResult.clearUnsavedGoogleAccess();
       markSignInStarted();
       window.location.assign(authorizationUrl);
     } catch (err) {
@@ -390,13 +392,7 @@ export function BounceMailboxSection() {
         onClearError={() => section.setError("")}
         onClearSuccess={() => section.setSuccess("")}
       />
-      <PolicyFeedback
-        error={signInResult.error}
-        success={signInResult.success}
-        onClearError={signInResult.clear}
-        onClearSuccess={signInResult.clear}
-      />
-      <GoogleAccessFeedback access={signInResult.googleAccess} onClear={signInResult.clearGoogleAccess} />
+      <SignInResultFeedback result={signInResult} />
       <FocusedActionError
         id="bounce-mailbox-turn-off-error"
         error={turnOffFailure.error}

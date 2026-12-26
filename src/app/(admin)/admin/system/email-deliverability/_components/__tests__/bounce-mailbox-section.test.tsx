@@ -30,12 +30,14 @@ import {
   BOUNCE_MAILBOX_GOOGLE_ACCESS,
   BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR,
   BOUNCE_MAILBOX_SIGN_IN_ERRORS,
+  UNSAVED_GOOGLE_ACCESS,
 } from "@/lib/email/bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON,
   BounceMailboxSection,
 } from "../bounce-mailbox-section";
 import { adminHref } from "@/lib/admin-hubs";
+import { REAUTH_REQUIRED_CODE } from "@/lib/recent-auth";
 
 const REDIRECT_URI = "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback";
 const CONFIGURED = {
@@ -202,6 +204,16 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
   /** What the card is announcing as an alert: its live regions are always there, empty until used. */
   const alerts = () => screen.getAllByRole("alert").flatMap((region) => region.textContent || []);
 
+  async function turnOffNow() {
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+  }
+  async function savePassword() {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  }
+
   async function turnOff(googleAccess: unknown) {
     stubApi(CONFIGURED, [{ status: 200, body: { ...NOT_CONFIGURED, googleAccess } }]);
     renderSection();
@@ -215,13 +227,46 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
   });
 
-  it.each([
-    ["Google confirmed", "cancelled"],
-    ["Google was not asked, because this may be a copy", "not-live-site"],
-  ] as const)("says %s, without an alert", async (_label, access) => {
-    await turnOff(access);
-    expect(screen.getByText(BOUNCE_MAILBOX_GOOGLE_ACCESS[access])).toBeInTheDocument();
+  it("says Google confirmed, without an alert", async () => {
+    await turnOff("cancelled");
+    expect(screen.getByText(BOUNCE_MAILBOX_GOOGLE_ACCESS.cancelled)).toBeInTheDocument();
     expect(alerts()).toEqual([]);
+  });
+
+  /** An alert's text ends with its own Dismiss button. */
+  const announced = (...messages: string[]) => messages.map((message) => `${message}Dismiss`);
+  const dismiss = (message: string) => fireEvent.click(within(screen.getByText(message)).getByRole("button", { name: "Dismiss" }));
+
+  // On the live site, with its role undeclared or unreadable, that access stays live until someone removes it.
+  it("says Google was not asked as an alert, which the next change keeps until it is dismissed", async () => {
+    stubApi(CONFIGURED, [
+      { status: 200, body: { ...CONFIGURED, googleAccess: "not-live-site" } },
+      { status: 200, body: { ...NOT_CONFIGURED, googleAccess: null } },
+    ]);
+    renderSection();
+    await savePassword();
+    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    expect(alerts()).toEqual(announced(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"]));
+    await turnOffNow();
+    await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
+    expect(alerts()).toEqual(announced(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"]));
+    dismiss(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"]);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("keeps both instructions when Google was not asked once and did not confirm the next time, each dismissed on its own", async () => {
+    stubApi(CONFIGURED, [
+      { status: 200, body: { ...CONFIGURED, googleAccess: "not-live-site" } },
+      { status: 200, body: { ...NOT_CONFIGURED, googleAccess: "not-confirmed" } },
+    ]);
+    renderSection();
+    await savePassword();
+    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    await turnOffNow();
+    await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
+    expect(alerts()).toEqual(announced(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"], BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"]));
+    dismiss(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"]);
+    expect(alerts()).toEqual(announced(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"]));
   });
 
   // "__proto__" is on every object: looked up unchecked, it is a sentence that is not one.
@@ -303,7 +348,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     ["the answer is cut short", async () => new Response('{"googleAc', { status: 200 })],
   ] as const;
   const UNANSWERED =
-    "The site could not confirm whether this change was made. If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed. Reload the page and check what this card shows before you try again.";
+    "The site could not confirm whether this change was made. If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed. Follow any Google instruction shown here, then reload the page and check what this card shows before you try again.";
 
   it.each(LOST)("reads the card again and points to the audit log when %s during a turn-off", async (_label, answer) => {
     loseTheAnswer(answer);
@@ -380,19 +425,60 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     expect(await screen.findByText(/remove your club's app from the account at myaccount\.google\.com\/permissions\.$/)).toBeInTheDocument();
   });
 
-  it.each([
-    ["stays, because nothing else records that access,", "changed-google", true],
-    ["goes when it says nothing of Google access", "changed", false],
-  ] as const)("a lost sign-in's message %s after a turn-off", async (_label, code, stays) => {
+  /** Back from a sign-in that ended `code`, with its own message on screen. */
+  async function returnFromLostSignIn(code: "changed" | "changed-google" | "no-address-google") {
     window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
     window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxError=${code}`);
-    stubApi(CONFIGURED, [{ status: 200, body: { ...NOT_CONFIGURED, googleAccess: "cancelled" } }]);
     renderSection();
     await screen.findByText(BOUNCE_MAILBOX_SIGN_IN_ERRORS[code]);
-    fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
-    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+  }
+
+  // The turn-off worked, so "someone else changed it, try again" would now be untrue; the access is still at Google.
+  it.each([
+    ["only the instruction about its Google access stays", "changed-google", [UNSAVED_GOOGLE_ACCESS]],
+    ["only the instruction about its Google access stays", "no-address-google", [UNSAVED_GOOGLE_ACCESS]],
+    ["nothing stays when Google gave no access", "changed", []],
+  ] as const)("after a turn-off, of a lost sign-in's messages %s (%s)", async (_label, code, left) => {
+    stubApi(CONFIGURED, [{ status: 200, body: { ...NOT_CONFIGURED, googleAccess: "cancelled" } }]);
+    await returnFromLostSignIn(code);
+    expect(alerts()).toEqual(announced(BOUNCE_MAILBOX_SIGN_IN_ERRORS[code], ...left));
+    await turnOffNow();
     await screen.findByText(BOUNCE_MAILBOX_GOOGLE_ACCESS.cancelled);
-    expect(screen.queryAllByText(BOUNCE_MAILBOX_SIGN_IN_ERRORS[code])).toHaveLength(stays ? 1 : 0);
+    expect(alerts()).toEqual(announced(...left));
+    if (left.length > 0) dismiss(UNSAVED_GOOGLE_ACCESS);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("keeps that instruction when the lost sign-in's own message is dismissed", async () => {
+    stubApi(CONFIGURED);
+    await returnFromLostSignIn("changed-google");
+    dismiss(BOUNCE_MAILBOX_SIGN_IN_ERRORS["changed-google"]);
+    expect(alerts()).toEqual(announced(UNSAVED_GOOGLE_ACCESS));
+  });
+
+  it.each([
+    ["is refused", { status: 400, body: { error: "Enter the client id of your app registration, without spaces." } }, true],
+    // With no dialog mounted, the check answers as it does when cancelled.
+    ["has its identity check cancelled", { status: 403, body: { code: REAUTH_REQUIRED_CODE, error: "Confirm it's you" } }, true],
+    ["succeeds", { status: 200, body: { authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth" } }, false],
+  ] as const)("when the next sign-in %s, the instruction for the lost one stays: %s", async (_label, reply, stays) => {
+    stubApi(CONFIGURED, [reply]);
+    await returnFromLostSignIn("changed-google");
+    const assign = vi.fn();
+    const realLocation = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { href: realLocation.href, assign } });
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      fireEvent.click(screen.getByLabelText("Google Workspace or Gmail"));
+      fireEvent.change(screen.getByLabelText("Client id"), { target: { value: "123.apps.googleusercontent.com" } });
+      const start = screen.getByRole("button", { name: "Sign in with Google Workspace or Gmail" });
+      fireEvent.click(start);
+      if (stays) await waitFor(() => expect(start).toBeEnabled());
+      else await waitFor(() => expect(assign).toHaveBeenCalled());
+      expect(screen.queryAllByText(UNSAVED_GOOGLE_ACCESS)).toHaveLength(stays ? 1 : 0);
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: realLocation });
+    }
   });
 
   it("keeps the instruction when only the sign-in's own message is dismissed", async () => {
