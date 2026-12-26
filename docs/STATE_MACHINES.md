@@ -496,7 +496,7 @@ Organiser-pays group children add one cron-driven back path: the
 `group-settlement-reaper` reverts CONFIRMED-unpaid children to
 `PAYMENT_PENDING` when the settlement expires, and cancels those reverted
 children (`PAYMENT_PENDING -> CANCELLED`, #1094) if the settlement is still
-FAILED after a second full window — a settlement retry always wins, and a joiner
+FAILED after a second full window. A settlement retry always wins, and a joiner
 whose own booking has not sat a full window is left for a later run (ALP-1144). A
 press given back the outstanding card payment puts the first of those off by at
 most two hours. A `REFUNDED`
