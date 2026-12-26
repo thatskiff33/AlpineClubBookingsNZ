@@ -143,6 +143,12 @@ export async function createXeroSupplementaryInvoice(params: {
     retryClaim,
   } = params;
   const givenClaim = syncOperation ?? retryClaim;
+  /** Nothing to raise. A retry fails instead: a finished row under its request's key would read as the repair, and take the money off the failures list. */
+  const endUnraised = async (reason: string): Promise<null> => {
+    if (retryClaim) throw new Error(reason);
+    if (syncOperation) await completeXeroSyncOperation(syncOperation, { responsePayload: { skipped: true, reason } });
+    return null;
+  };
 
   // A supplementary invoice is always for a specific booking MODIFICATION, so it
   // must carry a distinct bookingModificationId. Without one the Xero idempotency
@@ -165,16 +171,7 @@ export async function createXeroSupplementaryInvoice(params: {
   // #5749 (`INV-MONEY-001`): refused before anything is sent. The payment link's builder refuses a fraction of a cent, and by then Xero holds the payment.
   if (!Number.isSafeInteger(netAmountCents)) throw new Error(`Supplementary invoice net amount must be whole cents, got ${netAmountCents}`);
   if (netAmountCents <= 0) {
-    if (givenClaim) {
-      await completeXeroSyncOperation(givenClaim, {
-        responsePayload: {
-          skipped: true,
-          reason:
-            "Supplementary invoice net amount is not positive; a reduction settles via a modification credit note instead.",
-        },
-      });
-    }
-    return null;
+    return endUnraised("Supplementary invoice net amount is not positive; a reduction settles via a modification credit note instead.");
   }
 
   const booking = await prisma.booking.findUnique({
@@ -188,15 +185,7 @@ export async function createXeroSupplementaryInvoice(params: {
   let recordPayment = organiserBilling ? false : requestedRecordPayment;
 
   if (!booking || !originalInvoiceId) {
-    if (givenClaim) {
-      await completeXeroSyncOperation(givenClaim, {
-        responsePayload: {
-          skipped: true,
-          reason: "No original Xero invoice exists for this booking.",
-        },
-      });
-    }
-    return null;
+    return endUnraised("No original Xero invoice exists for this booking.");
   }
 
   const { xero, tenantId } = await getAuthenticatedXeroClient();

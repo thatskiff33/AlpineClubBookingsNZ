@@ -189,7 +189,7 @@ describe("readSupplementaryInvoiceAttempts covers (ALP-1125)", () => {
 /** What becomes of the stamp where the send the gate let through is answered with a refusal. */
 describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
   const refusal = Object.assign(new Error("Account code 200 has been archived"), { response: { statusCode: 400, body: {} } });
-  const unsent = unsentStamp(null, { claim, key: "k", cents: 9000, billedChangeIds: ["mod_1"] });
+  let unsent: ReturnType<typeof unsentStamp>;
   /** Sends `op_mine`; `meanwhile` is what another writer does while Xero is asked. */
   const send = (meanwhile: () => void, error: Error = refusal) =>
     sendThroughSupplementaryInvoiceGate(
@@ -197,7 +197,8 @@ describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
       { create: async () => { meanwhile(); throw error; }, unsent },
     );
   beforeEach(() => {
-    store.operations = [row("op_mine", { requestPayload: { ...body, recordPayment: true, createSending: unsent } })];
+    unsent = unsentStamp(null, { claim, key: "k", cents: 9000, billedChangeIds: ["mod_1"] });
+    store.operations = [row("op_mine", { requestPayload: { ...body, recordPayment: true, createSending: { ...unsent } } })];
     store.links = [];
     store.locked = [];
     store.whileWaiting = null;

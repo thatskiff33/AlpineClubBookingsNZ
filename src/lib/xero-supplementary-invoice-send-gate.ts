@@ -148,18 +148,22 @@ async function putBackUnsentStamp(send: SupplementaryInvoiceSend, unsent: Create
 /**
  * One create, asked about first. `create` is the Xero call, outside the gate's
  * transaction; `unsent` is what the row said before this send, put back where
- * our own cooldown or Xero itself refused it, so it is not there. Null where a
- * waiver closed the row.
+ * our own cooldown or Xero itself refused it, so it is not there. A send that got
+ * no answer is written into `unsent`: a repeat on a repaired contact stores it
+ * again, and its refusal says nothing of the first. Null where a waiver closed
+ * the row.
  */
 export async function sendThroughSupplementaryInvoiceGate<T>(
   send: SupplementaryInvoiceSend,
   call: { create: () => Promise<T>; unsent: CreateSendingStamp },
 ): Promise<T | null> {
   if ((await passSupplementaryInvoiceSendGate(send)) === "waived") return null;
+  const sentAt = new Date().toISOString();
   try {
     return await call.create();
   } catch (error) {
     if (isXeroCooldownRefusal(error) || responseProvesXeroRefusedCreate(error)) await putBackUnsentStamp(send, call.unsent);
+    else Object.assign(call.unsent, { sentAt, firstSentAt: call.unsent.firstSentAt ?? sentAt, earlierSendUnanswered: true } satisfies Partial<CreateSendingStamp>);
     throw error;
   }
 }

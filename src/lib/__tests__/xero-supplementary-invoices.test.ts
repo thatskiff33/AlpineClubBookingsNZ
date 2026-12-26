@@ -1375,10 +1375,27 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
   });
 
-  it("MUTATION: a booking with no invoice to add to closes the claimed row as skipped", async () => {
+  it("MUTATION: a contact repair after a send Xero never answered still says so, whatever Xero says of the repeat", async () => {
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(async ({ run, buildRequestPayload, persistUpdatedOperation }) => {
+      await run({ contactId: "contact_1" }).catch(() => undefined);
+      await persistUpdatedOperation({ contactId: "contact_2", requestPayload: buildRequestPayload("contact_2") });
+      return run({ contactId: "contact_2" });
+    });
+    // The first try got no answer; the one after it said the contact is archived.
+    createInvoices.mockRejectedValueOnce(Object.assign(new Error("Contact archived"), { response: { statusCode: 400, body: {} }, earlierTryUnanswered: true })).mockRejectedValueOnce(refusedByXero);
+    await expect(createXeroSupplementaryInvoice(params)).rejects.toBe(refusedByXero);
+    const unanswered = { sentAt: expect.any(String), firstSentAt: expect.any(String), earlierSendUnanswered: true };
+    expect(stored().at(-1)).toMatchObject({ createSending: unanswered, invoices: [{ contact: { contactID: "contact_2" } }] });
+    expect(mocks.xeroSyncOperationUpdateMany.mock.calls.at(-1)![0].data.requestPayload.createSending).toMatchObject(unanswered);
+  });
+
+  it.each([
+    ["a booking with no invoice to add to", {}, "No original Xero invoice"],
+    ["an amount that is not a charge", { priceDiffCents: 0 }, "not positive"],
+  ])("MUTATION: %s fails the retry, and never finishes its row as if it had repaired the one it replays", async (_which, over, reason) => {
     mocks.bookingFindUnique.mockResolvedValue({ id: "bk1", memberId: "mem1", payment: null });
-    await expect(createXeroSupplementaryInvoice(params)).resolves.toBeNull();
-    expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), expect.objectContaining({ responsePayload: expect.objectContaining({ skipped: true }) }));
+    await expect(createXeroSupplementaryInvoice({ ...params, ...over })).rejects.toThrow(reason);
+    expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
   });
 
   it("MUTATION: a queued row sent again keeps when it first went out unanswered", async () => {
