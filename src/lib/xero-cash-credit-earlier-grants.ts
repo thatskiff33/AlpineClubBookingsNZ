@@ -37,7 +37,7 @@
 import type { AdminCreditGrantAccount, Prisma } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, clubCalendarDateOf, compareCalendarDates, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneThrough, type ClubTimeSettingsDelegate } from "@/lib/club-time-zone-runtime";
-import { ownMoneyConfirmedDocumentIds } from "@/lib/admin-credit-grant-account";
+import { OVERLAP_MARK_WHERE, ownMoneyConfirmedDocumentIds } from "@/lib/admin-credit-grant-account";
 import { GRANT_OWN_CREDIT_SELECT, grantOwnDeductions } from "@/lib/xero-cash-credit-grant-deductions";
 
 /** A document as the earlier-grant count reads it: its contact and its date in Xero. */
@@ -62,7 +62,7 @@ export const EARLIER_OWN_MONEY_GRANT_WHERE = {
 
 /** The marks that count: approved and never withdrawn, or still waiting for a second officer. */
 const LIVE_OVERLAP_MARK_WHERE = {
-  amountCents: { gt: 0 },
+  ...OVERLAP_MARK_WHERE,
   status: { in: ["PENDING", "APPROVED"] },
   overlapWithdrawnAt: null,
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;

@@ -27,7 +27,7 @@
  * the document's credit to finish (`conversionRoom`'s RETURNING).
  */
 import type { Prisma, XeroCashCreditKind } from "@prisma/client";
-import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, type DuplicateAdvice, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, readingIsSettled, type DuplicateAdvice, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
 import type { CalendarDate } from "@/lib/club-time";
 import { RECEIPT_DUPLICATE_WINDOW_DAYS, RECEIPT_UNMATCHED_AFTER_DAYS, receiptUnmatched } from "@/lib/own-money-receipt-findings";
@@ -101,9 +101,8 @@ export function xeroCashCreditMismatches(
   const appCents = backedCentsXeroHolds(backing);
   // The one room rule (`INV-SSOT`): what was never converted, and whether credit is on its way back.
   const room = conversionRoom(document.remainingCents, backing);
-  const fresh = backing.lastSliceChangeAt === null || document.syncedAt > backing.lastSliceChangeAt;
   // Mid-return, or on a refresh older than the last allocation change, either side may be short only because it moved.
-  const settled = fresh && room.limitedBy !== "RETURNING";
+  const settled = readingIsSettled(room, backing, document.syncedAt);
   const deductedOpenCents = settled ? Math.min(backing.deductedCents, room.unconvertedCents) : 0;
   // Read from the room, so the flags cannot drift from the cap (`INV-SSOT`). What the cap holds back for an earlier
   // grant is the hold-back the grant's flag covers. A deduction is counted first against the grant's excess (it is

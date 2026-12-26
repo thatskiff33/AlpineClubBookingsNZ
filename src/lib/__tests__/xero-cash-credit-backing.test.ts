@@ -5,7 +5,7 @@ import { matchesWhere } from "./support/prisma-where";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, XeroCashCreditBackingChangedError, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { unmarkedAdviceCents } from "@/lib/xero-cash-credit-earlier-grants";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 
@@ -231,6 +231,33 @@ describe("a grant counts net of what was deducted from its own credit (#5682)", 
     const plain = credit({});
     const queued = deduction("d1", 4_000, { approvalRequest: { ownMoneyReceiptAccount: null, deductionCorrection: { status: "RESERVED" } } });
     expect(await left([plain, queued], { grants: [grantOf(plain)] })).toEqual([[10_000, 6_000]]);
+  });
+
+  it("with neither, beside an older credit and two deductions: cents a queued or cancelled one may have taken are not final", async () => {
+    const plain = credit({});
+    const older = { ...lot("older", "m1", 4_000, null), createdAt: new Date("2026-06-01T00:00:00.000Z") };
+    const second = (status: string) => deduction("d2", 4_000, { approvalRequest: { ownMoneyReceiptAccount: null, deductionCorrection: { status } } });
+    const withSecond = (status: string) => left([older, plain, deduction("d1", 4_000), second(status)], { grants: [grantOf(plain)] });
+    // $80 deducted and $40 of it placed on the grant. Which deduction that was is not recorded, so it is taken to be
+    // the one that can still be undone: it frees no room while queued, and counts for nothing once cancelled.
+    expect(await withSecond("RESERVED")).toEqual([[10_000, 6_000]]);
+    expect(await withSecond("CANCELLED")).toEqual([[10_000, 10_000]]);
+    expect(await withSecond("COMPLETED")).toEqual([[6_000, 6_000]]);
+  });
+});
+
+describe("readingIsSettled: when a reading of Xero's balance can be judged (#5682, INV-SSOT)", () => {
+  const backing = (over: Partial<XeroCashCreditBacking>): XeroCashCreditBacking => ({
+    freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
+  });
+  const settled = (b: XeroCashCreditBacking, readAt = READ_AT) => readingIsSettled(conversionRoom(30_000, b), b, readAt);
+
+  it("is not while credit is returning, or when a booking's use of the document changed at or after the reading", () => {
+    expect(settled(backing({}))).toBe(true);
+    expect(settled(backing({ lastSliceChangeAt: new Date(READ_AT.getTime() - 1) }))).toBe(true);
+    expect(settled(backing({ lastSliceChangeAt: READ_AT }))).toBe(false);
+    expect(settled(backing({ lastSliceChangeAt: new Date(READ_AT.getTime() + 1) }))).toBe(false);
+    expect(settled(backing({ returningCents: 1 }))).toBe(false);
   });
 });
 

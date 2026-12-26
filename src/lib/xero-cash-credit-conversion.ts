@@ -112,7 +112,7 @@ function conversionRefusal(word: string, room: ReturnType<typeof conversionRoom>
 export async function xeroCashCreditRow(db: Pick<Prisma.TransactionClient, "xeroCashCredit">, xeroCashCreditId: string) {
   const row = await db.xeroCashCredit.findUnique({
     where: { id: xeroCashCreditId },
-    select: { id: true, kind: true, xeroDocumentId: true, xeroContactId: true, currencyCode: true, remainingCents: true },
+    select: { id: true, kind: true, xeroDocumentId: true, xeroContactId: true, currencyCode: true, remainingCents: true, syncedAt: true },
   });
   if (!row) throw new MemberCreditValidationError("That Xero overpayment or prepayment was not found. Refresh the list and try again.");
   return row;

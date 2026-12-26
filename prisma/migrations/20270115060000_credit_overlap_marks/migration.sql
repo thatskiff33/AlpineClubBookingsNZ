@@ -38,7 +38,10 @@ ALTER TABLE "AdminCreditAdjustmentRequest" ADD CONSTRAINT "AdminCreditAdjustment
 
 -- A mark names both the grant and the document, and no source of credit. The
 -- previous colour refuses to approve a positive request that names no source,
--- so it never turns a mark into credit.
+-- so it never turns a mark into credit. The amount's sign is left open on
+-- purpose: this release stores only positive marks and refuses to store or
+-- approve a negative request that names a grant, and the next (#5682, a
+-- deduction that names its grant) needs no migration to store one.
 ALTER TABLE "AdminCreditAdjustmentRequest" ADD CONSTRAINT "admin_credit_request_overlap_names"
   CHECK (("overlapGrantRequestId" IS NULL) = ("overlapXeroCashCreditId" IS NULL)
     AND ("overlapGrantRequestId" IS NULL

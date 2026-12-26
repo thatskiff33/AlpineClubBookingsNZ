@@ -473,7 +473,7 @@ describe("marking an overlap as sorted in Xero (#5682)", () => {
 
   it("tells the approving officer that no credit was changed", async () => {
     const review = async (decision: string) => {
-      mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision, request: { overlapGrantRequestId: "grant-1" }, correctionId: null });
+      mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision, request: { amountCents: 10_000, overlapGrantRequestId: "grant-1" }, correctionId: null });
       const response = await reviewAdjustmentRequest(jsonRequest("/api/admin/members/member-1/credits/mark-1", { decision }, { method: "PATCH" }),
         { params: Promise.resolve({ id: "member-1", requestId: "mark-1" }) });
       return ((await response.json()) as { message: string }).message;

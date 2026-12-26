@@ -111,6 +111,18 @@ export function conversionRoom(remainingCents: number, backing: XeroCashCreditBa
   return { cents, limitedBy: cents < balance ? "ALREADY_CREDIT" : null, unconvertedCents };
 }
 
+/**
+ * WHETHER A READING OF XERO'S BALANCE CAN BE JUDGED against the app's side. Not
+ * while credit is on its way back to the document, and not when a booking's
+ * use of the document last changed at or after the reading was taken: either
+ * side may then be short only because one of them moved. The finance queue's
+ * balance flags and the cap of a mark (`INV-PAY-186`) both ask (`INV-SSOT`).
+ */
+export function readingIsSettled(room: ConversionRoom, backing: XeroCashCreditBacking, readAt: Date): boolean {
+  const fresh = backing.lastSliceChangeAt === null || readAt > backing.lastSliceChangeAt;
+  return fresh && room.limitedBy !== "RETURNING";
+}
+
 /** A grant whose cents beyond the hold-back may be held twice, and the most of them that can be. */
 export interface DuplicateGrant {
   grant: EarlierGrant;

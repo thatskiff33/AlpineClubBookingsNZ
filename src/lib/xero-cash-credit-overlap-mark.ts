@@ -14,7 +14,8 @@
  * to deduct for those cents of that grant, on every document, and frees no
  * room to convert.
  *
- * THE CAP. No more than the advice names for that grant and document now, and
+ * THE CAP. No more than the advice names for that grant and document now,
+ * only on a reading the queue itself would judge (`readingIsSettled`), and
  * never while a deduction that may remove the same duplicate waits for
  * approval. A request is checked against the last refresh; approval against
  * the document read fresh from Xero before its transaction
@@ -27,6 +28,7 @@
  * again by itself, because a mark never touches the hold-back.
  */
 import type { Prisma } from "@prisma/client";
+import { adjustmentIsOverlapMark, OVERLAP_MARK_WHERE } from "@/lib/admin-credit-grant-account";
 import { createAuditLog } from "@/lib/audit";
 import type { ClubFormat } from "@/lib/club-format";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -34,7 +36,7 @@ import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
-import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError } from "@/lib/xero-cash-credit-backing";
+import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, XeroCashCreditBackingChangedError } from "@/lib/xero-cash-credit-backing";
 import { lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
 
@@ -44,9 +46,9 @@ export interface OverlapMarkNames {
   xeroCashCreditId: string;
 }
 
-/** A stored request's mark, or null when it is any other kind of request. */
-export function overlapMarkOf(request: { overlapGrantRequestId: string | null; overlapXeroCashCreditId: string | null }): OverlapMarkNames | null {
-  return request.overlapGrantRequestId && request.overlapXeroCashCreditId
+/** A stored request's mark, or null when it is any other kind of request (`adjustmentIsOverlapMark`, the one test). */
+export function overlapMarkOf(request: { amountCents: number; overlapGrantRequestId: string | null; overlapXeroCashCreditId: string | null }): OverlapMarkNames | null {
+  return adjustmentIsOverlapMark(request) && request.overlapGrantRequestId && request.overlapXeroCashCreditId
     ? { grantRequestId: request.overlapGrantRequestId, xeroCashCreditId: request.overlapXeroCashCreditId }
     : null;
 }
@@ -63,7 +65,7 @@ interface OverlapMark extends OverlapMarkNames {
 async function assertOverlapMarkFits(
   tx: Prisma.TransactionClient,
   mark: OverlapMark,
-  document: { word: string; remainingCents: number; allocatedSince?: Date },
+  document: { word: string; remainingCents: number; readAt: Date },
   format: ClubFormat,
 ): Promise<void> {
   // The duplicate may already be on its way out: a mark beside that deduction would settle the same cents twice. It is
@@ -85,12 +87,20 @@ async function assertOverlapMarkFits(
   }
   let backing;
   try {
-    backing = (await loadXeroCashCreditBacking(tx, [mark.xeroCashCreditId], { allocatedSince: document.allocatedSince })).get(mark.xeroCashCreditId);
+    backing = (await loadXeroCashCreditBacking(tx, [mark.xeroCashCreditId])).get(mark.xeroCashCreditId);
   } catch (error) {
     if (error instanceof XeroCashCreditBackingChangedError) throw new MemberCreditValidationError(error.message);
     throw error;
   }
-  const advice = backing ? duplicateAdvice(conversionRoom(document.remainingCents, backing), backing) : null;
+  const room = conversionRoom(document.remainingCents, backing);
+  // The queue's own test (`INV-SSOT`). A booking's use of the document stamped since the reading may or may not be in
+  // its balance, and counting it either way could read the duplicate high: so nothing is judged, as on the page.
+  if (backing && !readingIsSettled(room, backing, document.readAt)) {
+    throw new MemberCreditValidationError(
+      `Credit from this ${document.word} moved on a booking after Xero was last read, or is still being returned to it. Nothing was changed. Refresh the list from Xero, then try again.`,
+    );
+  }
+  const advice = backing ? duplicateAdvice(room, backing) : null;
   const duplicate = advice?.approvedGrants.find(({ grant }) => grant.requestId === mark.grantRequestId && grant.memberId === mark.memberId);
   if (!duplicate) {
     throw new MemberCreditValidationError(
@@ -104,10 +114,10 @@ async function assertOverlapMarkFits(
   }
 }
 
-/** At request time, inside the request's transaction and its member key: the last refresh must show the overlap. */
+/** At request time, inside the request's transaction and its member key: the last refresh must show the overlap, as the page does. */
 export async function assertOverlapMarkRequestable(tx: Prisma.TransactionClient, mark: OverlapMark, format: ClubFormat): Promise<void> {
   const row = await xeroCashCreditRow(tx, mark.xeroCashCreditId);
-  await assertOverlapMarkFits(tx, mark, { word: KIND_WORD[row.kind], remainingCents: row.remainingCents }, format);
+  await assertOverlapMarkFits(tx, mark, { word: KIND_WORD[row.kind], remainingCents: row.remainingCents, readAt: row.syncedAt }, format);
 }
 
 /**
@@ -130,7 +140,7 @@ export async function assertOverlapMarkApprovable(
   if (reading.document && reading.document.xeroContactId !== row.xeroContactId) {
     throw new MemberCreditValidationError(`This ${word} now belongs to another contact in Xero. Refresh the list from Xero, then check it again.`);
   }
-  await assertOverlapMarkFits(tx, mark, { word, remainingCents: reading.document?.remainingCents ?? 0, allocatedSince: reading.readStartedAt }, format);
+  await assertOverlapMarkFits(tx, mark, { word, remainingCents: reading.document?.remainingCents ?? 0, readAt: reading.readStartedAt }, format);
 }
 
 /** The audit action of each step of a mark. */
@@ -186,7 +196,7 @@ export async function withdrawOverlapMark(input: { memberId: string; requestId: 
     const mark = request && request.memberId === input.memberId ? overlapMarkOf(request) : null;
     if (!request || !mark) throw new MemberCreditValidationError(OVERLAP_MARK_NOT_FOUND_MESSAGE);
     const withdrawn = await tx.adminCreditAdjustmentRequest.updateMany({
-      where: { id: request.id, memberId: input.memberId, status: "APPROVED", overlapGrantRequestId: { not: null }, overlapWithdrawnAt: null },
+      where: { ...OVERLAP_MARK_WHERE, id: request.id, memberId: input.memberId, status: "APPROVED", overlapWithdrawnAt: null },
       data: { overlapWithdrawnAt: new Date(), overlapWithdrawnById: input.adminId, overlapWithdrawnReason: input.reason },
     });
     if (withdrawn.count !== 1) throw new MemberCreditValidationError(OVERLAP_MARK_NOT_IN_FORCE_MESSAGE);

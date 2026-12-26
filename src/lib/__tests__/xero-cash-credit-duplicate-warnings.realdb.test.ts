@@ -470,6 +470,24 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await db.auditLog.count({ where: { entityId: requestId, action: "member.credit.overlap_mark.withdraw" } })).toBe(1);
   });
 
+  it.each([
+    ["withdrawn first: there is no mark in force to withdraw, and the approval stands", "withdraw", "approve"],
+    ["approved first: the mark is made, then withdrawn", "approve", "withdraw"],
+  ] as const)("race: one mark approved and withdrawn at once, %s", async (_name, first, second) => {
+    await overlapSettledInXero();
+    const requestId = await askMark(10_000);
+    const writers = { approve: () => approve(requestId), withdraw: () => withdraw(requestId) };
+    const results = await inKeyOrder([writers[first], writers[second]]);
+    const outcome = { [first]: results[0], [second]: results[1] };
+    expect(outcome.approve).toMatchObject({ status: "fulfilled" });
+    expect(outcome.withdraw).toMatchObject(first === "withdraw" ? refusedWith(/not in force/) : { status: "fulfilled" });
+    // Whichever order, the row says what happened: approved, and withdrawn only if the withdrawal found it approved.
+    const stored = await db.adminCreditAdjustmentRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect([stored.status, stored.overlapWithdrawnAt !== null]).toEqual(["APPROVED", first === "approve"]);
+    expect(await db.auditLog.count({ where: { entityId: requestId, action: "member.credit.overlap_mark.withdraw" } })).toBe(first === "approve" ? 1 : 0);
+    expect(await listed()).toEqual(first === "approve" ? [["EARLIER_OWN_MONEY_GRANT", 10_000, 10_000]] : []);
+  });
+
   it("race: a deduction approved just before the mark, which then has nothing to mark", async () => {
     await overlapSettledInXero();
     const requestId = await askMark(10_000);
@@ -560,6 +578,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await expect(approve(requestId, PAT)).rejects.toThrow(/nothing to mark/);
     });
 
+    // Proves both writers queue on the document's key (`INV-LOCK-002`), not which goes first: a conversion fits only
+    // where nothing reads as credited twice, and a mark only where something does, so either order ends the same.
     it("race: two members on one overpayment, the later waits on its key", async () => {
       await relinkedToPat();
       const requestId = await askPat();

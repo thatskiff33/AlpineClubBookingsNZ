@@ -32,7 +32,7 @@ import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { clubFormatValues } from "@/lib/club-format-server";
 import type { ClubFormat } from "@/lib/club-format";
-import { adjustmentAwaitsAccount, adjustmentIsLegacyOwnMoneyGrant, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE, LEGACY_OWN_MONEY_GRANT_MESSAGE, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
+import { adjustmentApprovalBlock, adminCreditGrantAuditClause, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import { assertNoIdenticalPendingReceiptRequest, confirmOwnMoneyGrant, enqueueOwnMoneyOverpayment, ownMoneyGrantDocumentNotice, ownMoneyReceiptStatuses, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
 import { OWN_MONEY_RECEIPT_AUDIT_ACTION, OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
@@ -101,6 +101,8 @@ const overlapMarkDetailSelect = {
   overlapGrantRequestId: true,
   overlapGrantRequest: { select: { amountCents: true, createdAt: true, reviewedAt: true } },
   overlapXeroCashCredit: { select: { kind: true, documentDate: true, totalCents: true } },
+  overlapWithdrawnAt: true,
+  overlapWithdrawnReason: true,
 } satisfies Prisma.AdminCreditAdjustmentRequestSelect;
 
 const adminAdjustmentRequestListSelect = {
@@ -113,8 +115,6 @@ const adminAdjustmentRequestListSelect = {
   ownMoneyReceiptAccount: true, // #5527: where a member's own money arrived
   ownMoneyGrantConfirmation: true,
   ...overlapMarkDetailSelect,
-  overlapWithdrawnAt: true,
-  overlapWithdrawnReason: true,
   status: true,
   requestedById: true,
   reviewedById: true,
@@ -1038,7 +1038,7 @@ export async function createAdminAdjustmentRequest(
   validateAdjustmentAmount(amountCents);
   const stored = resolveAdjustmentSource(amountCents, source);
   const { grantAccount: storedGrantAccount, xeroCashCreditId, ownMoneyReceiptAccount } = stored;
-  const mark = overlapMarkOf(stored);
+  const mark = overlapMarkOf({ ...stored, amountCents });
   const asked = { memberId, amountCents, description, requestedById: adminId, ...stored };
 
   const existingRequest = await findAdminAdjustmentRequestByIdempotencyKey(
@@ -1226,15 +1226,9 @@ export async function reviewAdminAdjustmentRequest(
     }
 
     const mark = overlapMarkOf(request); // #5682
-
-    if (decision === "APPROVE" && adjustmentAwaitsAccount(request)) {
-      throw new MemberCreditValidationError(GRANT_ACCOUNT_MISSING_MESSAGE);
-    }
-
-    if (decision === "APPROVE" && adjustmentIsLegacyOwnMoneyGrant(request)) {
-      throw new MemberCreditValidationError(LEGACY_OWN_MONEY_GRANT_MESSAGE);
-    }
-
+    // No account chosen, own money from before receipts, or a deduction naming a grant, which this version never writes.
+    const approvalBlock = decision === "APPROVE" ? adjustmentApprovalBlock(request) : null;
+    if (approvalBlock) throw new MemberCreditValidationError(approvalBlock);
     if (decision === "APPROVE" && request.ownMoneyReceiptAccount && receipt?.account !== request.ownMoneyReceiptAccount) {
       throw new MemberCreditValidationError(OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE);
     }
