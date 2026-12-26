@@ -145,11 +145,8 @@ rules first written here. #2765 extended it with the measured-audience half.
   use. Group first because the trip's membership is what decides WHICH owners the
   reconciliation fan-out will name: the owner set is not known until the trip key
   is held, so taking the owner keys first would take them against a sibling set
-  that could still move. The owner key was documented as "always last" before
-  this; it is now the second of the last two, and every statement of the old form
-  was rewritten rather than left standing, because an ordering claim that no
-  longer describes the tree is what makes the next lane compose a new key on the
-  wrong side. Both spellings of the trip key are minted only in
+  that could still move. The owner key is the second of the last two, no longer
+  "always last". Both spellings of the trip key are minted only in
   `adult-member-hosting-coverage-lock.ts`, and every acquisition tries it
   fail-fast before taking it blocking — one transaction can legitimately discover
   two trip keys (a booking in one trip whose same-owner dependent sits in

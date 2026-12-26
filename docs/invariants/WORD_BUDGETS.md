@@ -131,7 +131,7 @@ them (#5604).
 | `INV-LIFE-062` | 639 |
 | `INV-PRIV-013` | 623 |
 | `INV-MOD-006` | 623 |
-| `INV-LOCK-002` | 589 |
+| `INV-LOCK-002` | 573 |
 | `INV-CONFIG-003` | 578 |
 | `INV-LIFE-042` | 562 |
 | `INV-OPS-014` | 561 |

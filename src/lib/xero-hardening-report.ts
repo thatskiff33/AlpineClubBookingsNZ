@@ -4,8 +4,7 @@
 // admin system-email delivery policy. Extracted verbatim from xero-hardening.ts
 // (#1208 item 5); buildXeroReconciliationReport is kept whole (~610 lines) as
 // the single largest function, so this module runs over the ~700-line target by
-// design. Import xero source modules directly, never the @/lib/xero facade
-// (#1208).
+// design. Import xero source modules directly, never the @/lib/xero facade.
 import type { XeroInboundEvent, XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";

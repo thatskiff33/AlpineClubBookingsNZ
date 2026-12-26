@@ -5370,35 +5370,35 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-184
 
-**Related: `INV-PAY-128`** (a refund that fails later), **`INV-PAY-147`** and
-**`INV-PAY-176`**.
+**Related: `INV-PAY-128`**, **`INV-PAY-176`**.
 
-- **A card debt refunded twice is owed at most once** (#5535). Stripe makes the
-  app's refund, its reply is lost, and an officer refunds the same amount in the
-  dashboard. The debt is owed again only once both have failed.
-- **While the refund that closed the debt counts, the other's failure raises
-  nothing**, only an audit row. Nor does it where a row already owes the debt.
-  When the one that closed it fails first, a row is raised, and the runner finds
-  the app's own and holds (`INV-PAY-147`).
+- **A card debt refunded twice is owed at most once** (#5535): by the app,
+  its reply lost, and in the Stripe dashboard. It is owed again only once both
+  fail.
+- **While the refund that closed the debt counts, or a row already owes it, the
+  other's failure raises nothing**, only an audit row. When the one that closed it
+  fails first, a row is raised, and the runner finds the app's own and holds
+  (`INV-PAY-147`).
 - **Whoever was told to wait on a refund is told when it fails**
-  (`tellOfHeldRows`): the held row's words change and officers are emailed, but it
-  is never sent again. A failed refund that is not the club's names an open row
-  that may owe the same money.
-- **Which debt a refund was made for** is read from its runner metadata, slice key, `madeRefundId` and the owed figure's own attribution
+  (`tellOfHeldRows`): the held row's words change and officers are emailed; it is
+  never re-armed. The message about one that is not the club's names
+  an open row that may owe the same money.
+- **Which debt a refund was made for** is read from its runner metadata, slice key,
+  `madeRefundId` and the owed figure's own attribution
   (`failedRefundDebtStillPaid`), by no second rule.
-- **Nothing is decided over a row that may be sending it**, whichever row the
-  amounts counted it on (`rowSendingRefund`): it must not close on a failed refund.
-- **What is not certain is held**: a row raised dead (`raised-may-be-paid`),
-  never sent, the officers told once. That is where
+- **Nothing is decided over a row that may be sending it** (`rowSendingRefund`): it
+  must not close on a failed refund.
+- **What is not certain is held**: a row raised dead (`raised-may-be-paid`), never
+  sent, officers told once, where
   - only an amount says another refund paid it, or two debts could have made it;
-  - the booking was cancelled, edited or refunded while both counted, or may be
-    changing now (`moneySizedSince`): that used the second refund;
-  - an equal refund counts and pays nothing the app knows of (`equalRefundPaysNothingKnown`);
-  - the slice a failure frees on an open row would read as paid by a refund that
-    may be spent. The slice is marked, and the failure's own row owes it.
+  - the booking changed or was refunded while both counted, or may be
+    changing now (`moneySizedSince`);
+  - an equal refund counts and pays nothing known (`equalRefundPaysNothingKnown`);
+  - the slice freed on an open row would read as paid by a refund that may be
+    spent. The slice is marked, and the failure's own row owes it.
 - **"Paid another way" comes first**: `INV-PAY-142`.
-- Refunds one delivery reports failed are decided as one.
-- **Limit:** a held row reads as owed in full, even once the member is paid.
+- Refunds failed in one delivery are decided together.
+- **Limit:** a held row reads as owed even once the member is paid.
 - Pinned by `card-refund-debt-still-paid.test.ts`,
-  `card-refund-failed-later.test.ts` and
+  `card-refund-failed-later.test.ts`, `card-refund-failed-later-held.test.ts` and
   `card-refund-earlier-key.realdb.test.ts`.
