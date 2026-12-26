@@ -52,7 +52,7 @@ import {
 const ENDPOINT = "/api/admin/email-bounce-mailbox";
 const LOAD_FALLBACK = "Failed to load the bounce mailbox settings";
 const SAVE_FALLBACK = "Failed to save the bounce mailbox";
-const SAVED_NOT_READ = "The bounce mailbox was saved, but this card could not be read again. Reload the page.";
+const SAVED_NOT_READ = "The bounce mailbox was saved, but this card could not be read again. Follow any Google instruction shown here, then reload the page.";
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
 const SIGN_IN_ENDPOINT = BOUNCE_MAILBOX_SIGN_IN_PATH;
 const SIGN_IN_FALLBACK = "Failed to start the sign-in";

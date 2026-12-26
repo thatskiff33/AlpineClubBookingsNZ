@@ -269,7 +269,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(REMOVE_IT_YOURSELF)).toBeInTheDocument();
-    expect(await screen.findByText("The bounce mailbox was saved, but this card could not be read again. Reload the page.")).toBeInTheDocument();
+    expect(await screen.findByText("The bounce mailbox was saved, but this card could not be read again. Follow any Google instruction shown here, then reload the page.")).toBeInTheDocument();
     expect(reads).toBe(2);
   });
 
