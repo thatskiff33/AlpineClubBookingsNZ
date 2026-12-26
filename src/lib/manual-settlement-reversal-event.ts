@@ -317,6 +317,38 @@ export function asIbKeptSettleFloorAlertSnapshot(value: unknown): IbKeptSettleFl
 }
 
 /**
+ * ALP-1131 (`INV-PAY-184`): more bank-transfer money is on a cancelled booking's
+ * invoice than the app's receipts hold, and nothing proves how much was there
+ * before the cancel. Nothing is owed or credited; the officers are told once
+ * for each higher cash total. Written, claimed and recorded sent as the floor alert
+ * above is (`owed-marker-alerts.ts`). Cancels nothing.
+ */
+export const IB_LATE_CASH_UNPROVED_EVENT_KIND = "ib_late_cash_unproved" as const;
+
+export const IB_LATE_CASH_UNPROVED_EVENT_REASON =
+  "Xero shows more bank transfer money on this cancelled booking's invoice than the app's receipts hold, and the app can't tell how much was paid before the cancellation, so it raised no refund task and credited nothing. Check the invoice in Xero and the bank statement. This note cancels nothing.";
+
+export interface IbLateCashUnprovedEventSnapshot {
+  kind: typeof IB_LATE_CASH_UNPROVED_EVENT_KIND;
+  paymentId: string;
+  invoiceId: string;
+  invoiceNumber: string | null;
+  /** The invoice's cash as Xero reported it in full, and what the bank receipts hold of it, in integer cents. */
+  invoiceCashCents: number;
+  receiptCents: number;
+  /** As the floor alert's. */
+  alertClaimedAt: string | null;
+  alertSentAt: string | null;
+}
+
+export function asIbLateCashUnprovedSnapshot(value: unknown): IbLateCashUnprovedEventSnapshot | null {
+  if (value && typeof value === "object" && (value as { kind?: unknown }).kind === IB_LATE_CASH_UNPROVED_EVENT_KIND) {
+    return value as IbLateCashUnprovedEventSnapshot;
+  }
+  return null;
+}
+
+/**
  * #3672 (`INV-PAY-109`): the payer switch. An organiser-pays group's
  * settlement was paid without this joiner on the bill, so the booking now pays
  * for itself. Written inside the switch transaction, so every switched joiner
@@ -399,6 +431,12 @@ export const SETTLEMENT_MARKERS = [
     kind: IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_KIND,
     reason: IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_REASON,
     adminTitle: "Bank-transfer refunds kept above what Xero shows",
+    tone: "warning",
+  },
+  {
+    kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
+    reason: IB_LATE_CASH_UNPROVED_EVENT_REASON,
+    adminTitle: "More bank-transfer money after a cancellation",
     tone: "warning",
   },
   {

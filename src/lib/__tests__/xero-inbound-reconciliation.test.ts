@@ -3126,8 +3126,8 @@ describe("processStoredXeroInboundEvents", () => {
                 ? [{ kind: "PRIMARY", source: "INTERNET_BANKING", status: params.paymentStatus, amountCents: faceCents, refundedAmountCents: 0 }]
                 : []),
           },
-          // #3638: the cancelled case reads this invoice's conflict marker.
-          bookingEvent: { findFirst: vi.fn().mockResolvedValue(null) },
+          // #3638: the cancelled case reads this invoice's conflict marker; ALP-1131: its late-cash notices.
+          bookingEvent: { findFirst: vi.fn().mockResolvedValue(null), findMany: async () => [] },
           booking: { update: mocks.bookingUpdate },
           memberCredit: {
             findFirst: mocks.memberCreditFindFirst,
@@ -3252,6 +3252,7 @@ describe("processStoredXeroInboundEvents", () => {
       booking,
     });
     mocks.memberCreditFindFirst.mockResolvedValue(params.existingCredit);
+    if (params.existingCredit) mocks.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: params.existingCredit.amountCents ?? faceCents } });
     mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_account_credit_cancelled" });
     const accountingApi = {
       getInvoice: vi.fn().mockResolvedValue({

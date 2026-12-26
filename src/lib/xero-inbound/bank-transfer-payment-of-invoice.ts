@@ -64,6 +64,15 @@ export function inInvoiceSettleOrder<T extends { id: string; xeroInvoiceId: stri
   return [...payments].sort((a, b) => rank(a) - rank(b) || compareOrdinal(a.id, b.id));
 }
 
+/** Whether another active primary-invoice link of this payment names a different invoice (ALP-1131): its receipts may then hold that one's cash. A retired link is not looked at: a receipt from that invoice could only lower what is owed. */
+export async function paymentHasAnotherInvoice(paymentId: string, invoiceId: string, db: Db): Promise<boolean> {
+  const other = await db.xeroObjectLink.findFirst({
+    where: { ...PRIMARY_INVOICE_LINK_WHERE, localId: paymentId, xeroObjectId: { not: invoiceId } },
+    select: { id: true },
+  });
+  return other !== null;
+}
+
 /** Each invoice's linked payment ids (`PRIMARY_INVOICE_LINK_WHERE`). */
 async function linkedPaymentIdsByInvoiceId(invoiceIds: readonly string[], db: Db): Promise<Map<string, string[]>> {
   const links = await db.xeroObjectLink.findMany({

@@ -156,6 +156,8 @@ files=(
   src/lib/__tests__/stripe-provider-postings.realdb.test.ts
   # #4997: the interim Stripe fee and payout poster, from that evidence to the Xero fake: once, re-dated fees, held payouts.
   src/lib/__tests__/xero-stripe-provider-postings.realdb.test.ts
+  # ALP-1131: a bank transfer after a cancel that settled an earlier one: owed once, or the officers told once, raced both ways.
+  src/lib/__tests__/late-cash-paid-before-cancel.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

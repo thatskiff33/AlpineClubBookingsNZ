@@ -8,6 +8,7 @@ import {
   IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
   IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
   IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_REASON,
+  IB_LATE_CASH_UNPROVED_EVENT_REASON,
   GROUP_JOINER_PAYS_OWN_EVENT_REASON,
 } from "@/lib/manual-settlement-reversal-event";
 import {
@@ -790,6 +791,8 @@ describe("getStuckStateDashboard", () => {
                     IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
                     // #5289 F: a kept settle's floor alert marker.
                     IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_REASON,
+                    // ALP-1131: the officers' notice of money the app could not place, no cancel.
+                    IB_LATE_CASH_UNPROVED_EVENT_REASON,
                     // #3672: the group payer-switch marker.
                     GROUP_JOINER_PAYS_OWN_EVENT_REASON,
                   ],

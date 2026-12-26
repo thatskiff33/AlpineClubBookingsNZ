@@ -2411,14 +2411,21 @@ organisation's, is owed back by a task of its own (ALP-1117, `INV-PAY-025`,
 `oweLaterCashAfterCancel`):
 
 ```text
-payment settled, an earlier transfer credited or handed back as late, no part-payment review
-  PAID event, invoice cash read in full, more than was credited or handed back
+payment settled, no part-payment review
+already dealt with = what was credited or handed back as late, or, when an earlier payment was
+  settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
+  PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
      + ledger REFUND_OBLIGATION, and an alert after commit
   same cash total again -> nothing, whatever that task's status
   cash not read in full, or no more than was handled -> nothing
+  settled by the cancel, not proved by the receipts, more cash than they hold
+  -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
 ```
+
+That marker's email is owed until sent, by the same claim, senders and retry as
+the floor alert above (`owed-marker-alerts.ts`).
 
 An invoice-correction note refunds nothing (`INV-PAY-126`): a $300 invoice
 corrected by $100 and paid $200 settles as $200 paid, $0 refunded, and

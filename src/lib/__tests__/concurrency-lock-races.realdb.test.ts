@@ -282,6 +282,8 @@ import "./recounted-refunded-total.realdb.test";
 import "./organisation-late-capacity-hand-back.realdb.test";
 // ALP-1117: a second transfer after a cancel is owed back once, and cash that meets a review's dismissal is never lost.
 import "./later-cash-after-cancel.realdb.test";
+// ALP-1131: so is one after a cancel that already settled an earlier transfer; where that is not proved, the officers are told once.
+import "./late-cash-paid-before-cancel.realdb.test";
 // #4449 review: a kept settle takes a card refund Stripe failed later off the total it decides (#4370).
 import "./kept-settle-failed-card-refund.realdb.test";
 // #4449 verify: one bank-transfer floor alert per payment per inbound credit-note sync.

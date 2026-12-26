@@ -31,6 +31,7 @@ import logger from "@/lib/logger";
 import type { ClubFormat } from "@/lib/club-format";
 import { repairRefundedPaymentBusinessState } from "./credit-note-repairs";
 import { sendOwedKeptFloorAlerts } from "./kept-settle-floor-alert";
+import { sendOwedLateCashNotices } from "./late-cash-notice";
 import type { AppliedCreditNote } from "./settle-from-cash";
 
 /** What a bank-transfer settle leaves for after it commits (#4095). */
@@ -40,7 +41,8 @@ export type KeptSettleFollowUp = { correctionNotes: AppliedCreditNote[] };
  * After a settle commits: send any floor alert still owed on the payment
  * (#5289 F, owner decision D4: recorded in the settle's transaction when its
  * keep held the total at the bank-transfer floor, `INV-ADDPAY-021`; an earlier
- * delivery's that never went out included), then run the recount below.
+ * delivery's that never went out included) and any late-cash notice (ALP-1131,
+ * recorded the same way), then run the recount below.
  * Returns the correction ids it could not recount.
  */
 export async function afterKeptSettleCommits(
@@ -54,6 +56,11 @@ export async function afterKeptSettleCommits(
   } catch (err) {
     // The marker stays owed: a later delivery or the inbound cron sends it.
     logger.error({ err, invoiceId, paymentId }, "Could not send a kept settle's owed floor alert after its commit (#5289)");
+  }
+  try {
+    await sendOwedLateCashNotices({ paymentId }, format);
+  } catch (err) {
+    logger.error({ err, invoiceId, paymentId }, "Could not send the owed notice of unplaced bank-transfer money after the settle's commit (ALP-1131)");
   }
   return recountCorrectionsAfterKeptSettle(invoiceId, paymentId, followUp.correctionNotes);
 }

@@ -259,6 +259,7 @@ const tx = {
   // settle loop's transaction.
   bookingEvent: {
     findFirst: (...a: unknown[]) => mocks.txBookingEventFindFirst(...a),
+    findMany: async () => [], // ALP-1131: no late-cash notice on record
     // #3638 delta D1: the marker is written INSIDE the settle transaction.
     create: (...a: unknown[]) => mocks.txBookingEventCreate(...a),
   },

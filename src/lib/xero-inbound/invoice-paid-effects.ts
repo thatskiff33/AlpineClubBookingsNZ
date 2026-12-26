@@ -729,8 +729,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         const partPaymentReviewNoted = reviewRouting.routed && reviewRouting.noted;
         const actionableCents = partPaymentReviewRouted ? 0 : mintableCents;
 
-        // ALP-1117: a payment settled earlier is credited or owed nothing below; if the invoice
-        // now holds more than that late cash, the difference is owed back by a task.
+        // ALP-1117, ALP-1131: a payment settled earlier is credited or owed nothing below; more cash than was dealt with is owed back, or told once.
         const laterCash =
           invoiceHasCashPayment && !paymentNeverSettled && !partPaymentReviewRouted
             ? await oweLaterCashAfterCancel(tx, {
@@ -740,6 +739,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
                 cash: invoiceCash,
                 otherBookingsCents: otherMintedCents,
                 listedCorrections: receiptFigure.appliedCorrectionNotes,
+                delivery: { invoicePaymentIds: payments.map((p) => p.id), newReceiptIds: receiptRowIds ?? [], stampedInvoiceId: fresh.xeroInvoiceId },
               })
             : null;
         if (laterCash?.receiptId) receiptRowIds = [...(receiptRowIds ?? []), laterCash.receiptId];
@@ -1294,7 +1294,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     // #4095 (`INV-PAY-126`): a kept receipt holds the stored figure, so a
     // correction already synced against it is recounted now; a replay recounts
     // again, so an event retried for one left unrecounted finishes it (#4449: a backstop).
-    // #5289 F: first any floor alert the payment still owes, this keep's or an earlier one's.
+    // #5289 F, ALP-1131: first any floor alert or late-cash notice the payment still owes.
     result.unrecountedCorrectionNoteIds.push(...(await afterKeptSettleCommits(invoiceId, outcome.payment.id, keptFollowUp, format)));
 
     // #3979 (`INV-PAY-125`): a kept figure, or cash that disagrees with what
@@ -1451,7 +1451,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         }, format).catch((err) =>
           logger.error(
             { err, bookingId: outcome.payment.bookingId, paymentId: outcome.payment.id },
-            "Failed to alert admins about later cash on an already-credited cancelled booking"
+            "Failed to alert admins about later cash on a cancelled booking whose earlier payment was dealt with"
           )
         );
       } else if (organisationAlert) {

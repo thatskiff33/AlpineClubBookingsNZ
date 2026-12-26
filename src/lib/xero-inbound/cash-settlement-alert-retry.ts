@@ -13,6 +13,7 @@ import {
   raiseCashSettlementAlert,
 } from "./settle-from-cash-notice";
 import { sendOwedKeptFloorAlerts } from "./kept-settle-floor-alert";
+import { sendOwedLateCashNotices } from "./late-cash-notice";
 
 const pendingMarkerWhere = {
   type: BookingEventType.CANCELLED,
@@ -81,6 +82,8 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
   // #5289 F (D4): a kept settle's floor alert still owed, claimed before it is sent, so this run and a
   // retried delivery never both send it. Its failures are logged by the sender and left for the next run.
   const keptFloorAlertsSent = await sendOwedKeptFloorAlerts({ writtenBefore }, format);
+  // ALP-1131: the late-cash notice, by the same sender and on the same terms.
+  const lateCashNoticesSent = await sendOwedLateCashNotices({ writtenBefore }, format);
   const rows = await prisma.bookingEvent.findMany({
     where: {
       ...pendingMarkerWhere,
@@ -113,5 +116,5 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
       format,
     });
   }
-  return candidates + keptFloorAlertsSent;
+  return candidates + keptFloorAlertsSent + lateCashNoticesSent;
 }
