@@ -257,12 +257,12 @@ const CREDIT_SELECT = {
 export function toCensusRow(
   booking: StoredCensusBooking,
   credits: BookingLedgerCensusRow["credits"],
-  groupRefunds: GroupRefundRecoveryStates = { inFlight: new Set(), paidByBank: new Set() },
-  groupChildren: ReadonlyMap<string, NonNullable<BookingLedgerCensusRow["groupChild"]>> = new Map(),
-  appeals: ReadonlyMap<string, BookingLedgerCensusRow["appeals"]> = new Map(),
-  journal: ReadonlyMap<string, BookingJournalCharges> = new Map(),
-  handBacks: ReadonlyMap<string, BookingHandBackJournal> = new Map(),
-  unbalancedRefunds: ReadonlyMap<string, readonly UnbalancedRefundFinding[]> = new Map(),
+  groupRefunds: GroupRefundRecoveryStates,
+  groupChildren: ReadonlyMap<string, NonNullable<BookingLedgerCensusRow["groupChild"]>>,
+  appeals: ReadonlyMap<string, BookingLedgerCensusRow["appeals"]>,
+  journal: ReadonlyMap<string, BookingJournalCharges>,
+  handBacks: ReadonlyMap<string, BookingHandBackJournal>,
+  unbalancedRefunds: ReadonlyMap<string, readonly UnbalancedRefundFinding[]>,
 ): BookingLedgerCensusRow {
   const { payment } = booking;
   const settlement = booking.organiserSettled ? (booking.parentBooking?.groupBookingAsOrganiser?.settlement ?? null) : null;
