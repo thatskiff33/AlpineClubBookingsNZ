@@ -1,6 +1,6 @@
 /**
  * A LATER bank transfer on the invoice of a cancelled booking (ALP-1117,
- * ALP-1131, `INV-PAY-025`).
+ * ALP-1131, `INV-PAY-025`, `INV-PAY-184`).
  *
  * An earlier payment was dealt with: credited or owed back because it came
  * after the cancel, or settled by the cancel under its policy because it came

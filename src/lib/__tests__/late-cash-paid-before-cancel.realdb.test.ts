@@ -1,6 +1,6 @@
 /**
  * Real-PostgreSQL proofs of a bank transfer that arrives on a cancelled booking's
- * invoice when an EARLIER one was paid before the cancel (ALP-1131): through the
+ * invoice when an EARLIER one was paid before the cancel (ALP-1131, `INV-PAY-184`): through the
  * REAL inbound settle, the REAL cancel under its policy, and the REAL task door.
  *
  * Case 1 is a booking paid in full and then cancelled. Case 2 is one half paid,

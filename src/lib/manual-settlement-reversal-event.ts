@@ -317,7 +317,7 @@ export function asIbKeptSettleFloorAlertSnapshot(value: unknown): IbKeptSettleFl
 }
 
 /**
- * ALP-1131 (`INV-PAY-025`): more bank-transfer money is on a cancelled booking's
+ * ALP-1131 (`INV-PAY-184`): more bank-transfer money is on a cancelled booking's
  * invoice than the app's receipts hold, and nothing proves how much was there
  * before the cancel. Nothing is owed or credited; the officers are told once
  * for each cash total. Written, claimed and recorded sent as the floor alert

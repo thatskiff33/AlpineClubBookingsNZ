@@ -112,7 +112,7 @@ export function isStoredFigureBankReceipt(row: {
  */
 const CASH_SIZED_RECEIPT_REASONS: ReadonlySet<string | null> = new Set([IB_RECEIPT_FROM_CASH_REASON, PART_PAYMENT_RECOGNISED_REASON, IB_LATER_CASH_REASON]);
 
-/** ALP-1131 (`INV-PAY-025`): a captured bank-transfer PRIMARY receipt whose figure is proved to be cash. */
+/** ALP-1131 (`INV-PAY-184`): a captured bank-transfer PRIMARY receipt whose figure is proved to be cash. */
 export function isCashSizedBankReceipt(row: {
   kind: PaymentTransactionKind;
   source: PaymentSource;

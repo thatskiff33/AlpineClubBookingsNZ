@@ -6778,7 +6778,7 @@ the pre-#4217 code). Now:
   plainly under the `Payment` row (`decideLinkedRefundedTotalCents`, with the
   bank-transfer floor; #4449, replacing #4095's increment). A floor alert it
   owes is written as a marker in its own transaction and sent after its commit
-  by a claim on that marker (#5289 F, `kept-settle-floor-alert.ts`: no lock, one
+  by a claim on that marker (#5289 F, `kept-settle-floor-alert.ts`, sent by `owed-marker-alerts.ts`: no lock, one
   conditional write), so a replay or the inbound cron sends one a stopped
   process never sent, exactly once. The credit-note allocation write and the
   outbound completion of a note's own allocation that would race it take the
@@ -9936,6 +9936,18 @@ against the matrix. No advisory key is added, and no order changes
   runs both versions, an old server that takes the event for the larger total
   raises no task, leaves no receipt and marks the event done; a later reading of
   the invoice on the new version owes it then.
+- **The same settle, when the cancel had settled the earlier money** (ALP-1131,
+  `INV-PAY-184`). No key, order or row lock is added. Under the locks above it
+  also reads the payment's invoice links, the booking's supplementary invoice
+  links, the receipts of other payments on the invoice, and the notices already
+  on record, all plainly, and may write a notice marker (`BookingEvent`) instead
+  of a task. Two deliveries of one report queue on `lock(1)` and the second finds
+  the first's task or marker. The paid cancel holds `lock(1)` too: a delivery
+  after it reads the receipts it left, and a cancel after a delivery reads the
+  settled payment, or answers 409 where its claim has gone stale. The email goes
+  after the commit by the marker's own claim, one conditional write and no lock
+  (`owed-marker-alerts.ts`, shared with the floor alert), from the settle, a
+  replay or the inbound cron.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
   the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`
@@ -9951,8 +9963,9 @@ against the matrix. No advisory key is added, and no order changes
   says so. An old server's dismissal that commits after the note still closes
   over it, until every server runs this code.
 
-Proved by `later-cash-after-cancel.realdb.test.ts`, where a held row shows each
-side queued before it is released.
+Proved by `later-cash-after-cancel.realdb.test.ts` and
+`late-cash-paid-before-cancel.realdb.test.ts`, where a held row shows each side
+queued before it is released.
 
 **Stated limit: a failure seen before the refund was ever recorded** (delta
 review B-2). `recordRefusedCardRefund` writes a refund it has never seen as
