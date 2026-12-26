@@ -740,9 +740,13 @@ members/public (decision 6):
 - `findOverlappingCapacityHoldingBookings(db, { lodgeId, checkIn, checkOut,
   excludeBookingId })` (`capacity.ts`) reuses the overlap window +
   `capacityHoldingBookingFilter` to list the existing capacity-holding bookings
-  overlapping a hold. The admin exclusive-hold route and the school approval
-  return these `conflicts` (and audit the count/ids); the booking detail page's
-  Admin-tools control lists them. Setting/approving still succeeds.
+  overlapping a hold. The admin exclusive-hold route and the school and member
+  whole-lodge approvals return these conflicts (and audit the count/ids),
+  leaving out the booking that holds. The Admin-tools control on the booking
+  detail page and both approval messages name them in one sentence
+  (`overlapping-bookings-sentence.ts`, ALP-1143). Setting/approving still
+  succeeds. An approval whose check failed answers `null`, and the message says
+  the bookings could not be checked.
 - The admin bookings list and the bed-allocation board badge any ordinary
   booking that overlaps a hold (`overlapsExclusiveHold`), via the pure
   `bookingsOverlap` / `sameLodgeNullTolerant` helpers.

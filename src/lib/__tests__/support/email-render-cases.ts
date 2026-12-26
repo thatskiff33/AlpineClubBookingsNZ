@@ -60,6 +60,7 @@ import {
   passwordResetTemplate,
   twoFactorCodeTemplate,
 } from "@/lib/email-templates/account";
+import { manualInvoiceEmailNote } from "@/lib/manual-invoice-reason";
 import {
   adminBookingBumpedTemplate,
   adminBookingChangeRequestTemplate,
@@ -1232,11 +1233,11 @@ const GENERATED_CASES: EmailRenderCase[] = [
   { id: "adminBookingRequestQuoteAcceptedTemplate:minimal", fn: "adminBookingRequestQuoteAcceptedTemplate", render: () =>
     adminBookingRequestQuoteAcceptedTemplate({ requesterName: "requesterName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, reviewUrl: "reviewUrl-5" }) },
   { id: "adminSchoolManualInvoiceTemplate:minimal", fn: "adminSchoolManualInvoiceTemplate", render: () =>
-    adminSchoolManualInvoiceTemplate({ schoolName: "schoolName-1", contactEmail: "contactEmail-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 105, totalCents: 106, reviewUrl: "reviewUrl-7" }, CLUB_FORMAT_TEST) },
+    adminSchoolManualInvoiceTemplate({ schoolName: "schoolName-1", contactEmail: "contactEmail-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 105, totalCents: 106, manualInvoiceNote: manualInvoiceEmailNote("xero_off"), reviewUrl: "reviewUrl-7" }, CLUB_FORMAT_TEST) },
   { id: "adminWholeLodgeManualInvoiceTemplate:minimal", fn: "adminWholeLodgeManualInvoiceTemplate", render: () =>
-    adminWholeLodgeManualInvoiceTemplate({ memberName: "memberName-1", contactEmail: "contactEmail-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 105, totalCents: 106, paymentReference: "paymentReference-7", reviewUrl: "reviewUrl-8" }, CLUB_FORMAT_TEST) },
+    adminWholeLodgeManualInvoiceTemplate({ memberName: "memberName-1", contactEmail: "contactEmail-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 105, totalCents: 106, paymentReference: "paymentReference-7", manualInvoiceNote: manualInvoiceEmailNote("xero_off"), reviewUrl: "reviewUrl-8" }, CLUB_FORMAT_TEST) },
   { id: "adminWholeLodgeManualInvoiceTemplate:full", fn: "adminWholeLodgeManualInvoiceTemplate", render: () =>
-    adminWholeLodgeManualInvoiceTemplate({ memberName: "memberName-1", contactEmail: "contactEmail-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 105, totalCents: 106, appliedCreditCents: 107, paymentReference: "paymentReference-8", reviewUrl: "reviewUrl-9" }, CLUB_FORMAT_TEST) },
+    adminWholeLodgeManualInvoiceTemplate({ memberName: "memberName-1", contactEmail: "contactEmail-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 105, totalCents: 106, appliedCreditCents: 107, paymentReference: "paymentReference-8", manualInvoiceNote: manualInvoiceEmailNote("xero_off"), reviewUrl: "reviewUrl-9" }, CLUB_FORMAT_TEST) },
   { id: "adminBookingRequestHoldExpiredTemplate:minimal", fn: "adminBookingRequestHoldExpiredTemplate", render: () =>
     adminBookingRequestHoldExpiredTemplate({ requesterName: "requesterName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, totalCents: 105, holdUntil: new Date("2026-03-07T00:00:00.000Z"), reviewUrl: "reviewUrl-7" }, CLUB_FORMAT_TEST) },
   { id: "adminBookingRequestHoldCancelledTemplate:minimal", fn: "adminBookingRequestHoldCancelledTemplate", render: () =>

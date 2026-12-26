@@ -9,6 +9,7 @@
 // every previously-exported symbol (incl. `getAdminEmails`) still resolves.
 export * from "./admin-alerts-shared";
 export * from "./admin-alerts-booking";
+export * from "./admin-alerts-manual-invoice";
 export * from "./admin-alerts-membership";
 export * from "./admin-alerts-finance";
 export * from "./admin-alerts-internet-banking";

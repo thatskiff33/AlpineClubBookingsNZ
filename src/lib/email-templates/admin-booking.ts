@@ -1,7 +1,8 @@
 /**
  * Admin alerts about bookings and lodge capacity.
  *
- * The family boundary is `src/lib/email/admin-alerts-booking.ts`. The
+ * The family boundary is `src/lib/email/admin-alerts-booking.ts`; the two
+ * manual-invoice senders are in `admin-alerts-manual-invoice.ts`. The
  * manual-invoice figures come from `@/lib/booking-money-lines`, the same resolver the
  * member's own confirmation uses, so the two cannot state different amounts.
  */
@@ -389,13 +390,15 @@ export function adminSchoolManualInvoiceTemplate(data: {
   checkOut: Date;
   guestCount: number;
   totalCents: number;
+  /** Why the invoice is by hand: `manualInvoiceEmailNote`. */
+  manualInvoiceNote: string;
   reviewUrl: string;
 },
   format: ClubFormat,
 ): string {
   return layout(`
     ${heading("School Booking Needs a Manual Invoice")}
-    ${paragraph("A school group booking has been approved and confirmed. The Xero module is currently off, so no invoice was raised automatically. Please invoice the school manually and record payment through the usual paths.")}
+    ${paragraph(`A school group booking has been approved and confirmed. ${escapeHtml(data.manualInvoiceNote)} Please invoice the school manually and record payment through the usual paths.`)}
     ${infoTable([
       { label: "School", value: escapeHtml(data.schoolName) },
       { label: "Contact email", value: escapeHtml(data.contactEmail) },
@@ -411,16 +414,16 @@ export function adminSchoolManualInvoiceTemplate(data: {
 /**
  * #2263 — an approved MEMBER whole-lodge request was converted into a CONFIRMED
  * booking with a PENDING Internet Banking receivable while the Xero module is
- * off, so nothing raised the invoice. Its own registered template rather than a
- * reuse of `adminSchoolManualInvoiceTemplate`: that one names a school and
- * addresses a non-login school contact, and this booking is owned by a real
- * signed-in member. Same money-critical class, so it is delivery-locked on the
- * same grounds — muting it would let a confirmed whole-lodge stay go
- * un-invoiced.
+ * off, or its setting could not be read (ALP-1143), so nothing raised the
+ * invoice. Its own registered template rather than a reuse of
+ * `adminSchoolManualInvoiceTemplate`: that one names a school and addresses a
+ * non-login school contact, and this booking is owned by a real signed-in
+ * member. Same money-critical class, so it is delivery-locked on the same
+ * grounds — muting it would let a confirmed whole-lodge stay go un-invoiced.
  */
 /**
  * #2263 × #2483 — the admin's instruction to raise a whole-lodge invoice BY
- * HAND, because the Xero module is off.
+ * HAND, because the Xero module is off or its setting could not be read.
  *
  * `Amount` is the amount to INVOICE, and it is the same figure the member's own
  * confirmation asks them to transfer — both come from
@@ -452,13 +455,15 @@ export function adminWholeLodgeManualInvoiceTemplate(data: {
   /** #2483 — account credit the club's ledger has applied to this booking. */
   appliedCreditCents?: number;
   paymentReference: string;
+  /** Why the invoice is by hand: `manualInvoiceEmailNote`. */
+  manualInvoiceNote: string;
   reviewUrl: string;
 },
   format: ClubFormat,
 ): string {
   return layout(`
     ${heading("Whole-Lodge Booking Needs a Manual Invoice")}
-    ${paragraph("A member's whole-lodge request has been approved and the booking is confirmed with the whole lodge held for their group. The Xero module is currently off, so no invoice was raised automatically. Please invoice the member manually and record the payment through the usual paths.")}
+    ${paragraph(`A member's whole-lodge request has been approved and the booking is confirmed with the whole lodge held for their group. ${escapeHtml(data.manualInvoiceNote)} Please invoice the member manually and record the payment through the usual paths.`)}
     ${infoTable([
       { label: "Member", value: escapeHtml(data.memberName) },
       { label: "Contact email", value: escapeHtml(data.contactEmail) },

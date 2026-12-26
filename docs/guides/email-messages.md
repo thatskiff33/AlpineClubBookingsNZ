@@ -1039,7 +1039,8 @@ Two consequences worth knowing before you edit one:
   $180.00 will read `Total Paid: $300.00` with nothing to explain the difference.
 - **A confirmation that still owes money points at the invoice, not at its own
   total.** When a booking is confirmed with payment still owing (a member
-  whole-lodge approval with the Internet Banking or Xero module off, so the
+  whole-lodge approval with the Internet Banking or Xero module off, or their
+  settings unreadable, so the
   club raised a pay-on-account invoice), `{{paymentDueNote}}` — carried inside
   `{{paymentOutcome}}` — ends with *"If the invoice asks for a different amount
   — for example because the club has put account credit you hold towards it —
@@ -1101,9 +1102,18 @@ Two consequences worth knowing before you edit one:
   `Booking Total`, leaves `{{totalDue}}` empty, asks the member to wait while
   the club works out what is left to pay, and logs it for an admin. A booking
   with no credit against it gets the conditional sentence exactly as before.
-  Finally, if you invoice by hand because the Xero module is off, the
+  Finally, if you invoice by hand because the Xero module is off, or its
+  setting could not be read when the request was approved, the
   "Whole-lodge booking needs a manual invoice" alert quotes the netted amount
   the member was asked for — invoice that, not the booking's price.
+- **The two "needs a manual invoice" alerts say why** (ALP-1143). The admin
+  alerts for a school booking and for a member's whole-lodge booking carry the
+  reason in `{{manualInvoiceNote}}`: either the Xero module is off, or its
+  setting could not be read. It is a required token. A copy of either template
+  you saved before this version keeps sending as saved, so it still says the
+  Xero module is off even when the setting could not be read. This page flags
+  it as missing a required token, and it cannot be saved again until you add
+  `{{manualInvoiceNote}}` or restore the default.
 
 ### The authenticator reset notice
 

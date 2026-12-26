@@ -2,6 +2,7 @@ import { stripePaymentAlertSampleValue } from "@/lib/email-message-stripe-paymen
 import { bookingChangeSampleValue } from "@/lib/email-message-booking-change-samples";
 import { EXTERNAL_ALERT_REQUIRED_TOKENS, EXTERNAL_ALERT_TOKENS, EXTERNAL_ALERT_TRIGGERS, externalAlertSampleValue } from "@/lib/email-message-external-alerts";
 import { INVOICE_NOTICE_REQUIRED_TOKENS, INVOICE_NOTICE_TRIGGERS } from "@/lib/email-message-invoice-notices";
+import { MANUAL_INVOICE_ALERT_REQUIRED_TOKENS, MANUAL_INVOICE_ALERT_TRIGGERS } from "@/lib/email-message-manual-invoice-alerts";
 import { SERVER_VERSION_PAUSE_SUMMARY } from "@/lib/servernz-api-version";
 import {
   EMAIL_AUDIT_DEFAULTS,
@@ -434,6 +435,7 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   // #5433: {{offerNote}} says whether the offer email reached the member; an
   // override without it would tell officers nothing about that.
   "admin-waitlist-offer": ["offerNote"],
+  ...MANUAL_INVOICE_ALERT_REQUIRED_TOKENS,
   // #3672: the organiser's booking, and each waiting joiner linked to the
   // booking whose admin tools record their payment.
   "admin-group-joiner-started-stay": [
@@ -1084,18 +1086,7 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
     frequency:
       "Every attendeeConfirmationReminderDays inside the lead window, escalating to daily from two days before check-in, until every guest is named; the final reminder still goes out on the arrival morning and never blocks the stay",
   },
-  "admin-school-manual-invoice": {
-    triggerSummary:
-      "Approved school booking-request converted while the Xero module is off, so no invoice was raised",
-    frequency:
-      "Once per conversion, to admins opted into public booking-request alerts",
-  },
-  "admin-whole-lodge-manual-invoice": {
-    triggerSummary:
-      "Approved member whole-lodge request converted while the Xero module is off, so no invoice was raised for the confirmed booking",
-    frequency:
-      "Once per conversion, to admins opted into public booking-request alerts",
-  },
+  ...MANUAL_INVOICE_ALERT_TRIGGERS,
   "group-booking-join-verification": {
     triggerSummary:
       "Non-member used a join code to claim a group-booking spot and must confirm their email",
@@ -1989,6 +1980,8 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "noticeNote",
   "offerNote",
   "unsentNote",
+  // ALP-1143: why no Xero invoice was raised for an approved booking.
+  "manualInvoiceNote",
   ...EXTERNAL_ALERT_TOKENS,
   // #4042: which hand-back a manual refund task alert is about - its body
   // paragraphs, its subject/heading phrase, and whom the money goes back to.
