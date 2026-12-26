@@ -8,8 +8,8 @@
  *
  * The offer email carries the event key `<bookingId>:<offeredAtMs>`, so an
  * offer made by this release has at most one row, at a known id. What that
- * row's status says (`sent`, `withheld`, `retrying`, `undeliverable`,
- * `not-sent`; told means `sent` or `withheld`, and nothing else) is the rule
+ * row says (`sent`, `unconfirmed`, `withheld`, `retrying`, `undeliverable`,
+ * `not-sent`), and which of those count as told, is the rule
  * every keyed notice shares, in `email/keyed-email-state.ts` (#5433 PR 3);
  * this module adds what only an offer has, under the names the offer's code
  * has always used.
@@ -29,6 +29,7 @@ import {
   KEYED_EMAIL_ROW_SELECT,
   keyedEmailRowState,
   readKeyedEmailState,
+  readKeyedEmailTold,
   type KeyedEmailState,
 } from "@/lib/email/keyed-email-state";
 import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
@@ -93,7 +94,7 @@ export function waitlistOfferMovedOn(
   return null;
 }
 
-/** Whether a row says the member was told: its status alone decides (`isKeyedEmailRowTold`). */
+/** Whether a row says the member was, or may have been, told (`isKeyedEmailRowTold`). */
 export const isOfferEmailRowTold = isKeyedEmailRowTold;
 
 /** A row's full state, or `not-sent` for none (`keyedEmailRowState`). */
@@ -106,6 +107,11 @@ const OFFER_EMAIL_ROW_SELECT = KEYED_EMAIL_ROW_SELECT;
 /** The offer email's state, read outside any transaction. */
 export function readOfferEmailState(bookingId: string, offeredAt: Date): Promise<OfferEmailState> {
   return readKeyedEmailState(offerEmailLogId(bookingId, offeredAt));
+}
+
+/** Whether the offer email's row says the member was, or may have been, told; false for no row. */
+export function readOfferEmailTold(bookingId: string, offeredAt: Date): Promise<boolean> {
+  return readKeyedEmailTold(offerEmailLogId(bookingId, offeredAt));
 }
 
 const retiredMessage = (why: string) => `Not replayed: the waitlist offer is over (${why}) (#5433)`;

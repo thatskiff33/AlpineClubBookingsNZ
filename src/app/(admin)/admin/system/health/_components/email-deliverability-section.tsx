@@ -18,6 +18,7 @@ import {
   saveRefusalFromResponse,
 } from "@/hooks/use-section-edit-state";
 import { buildBookingDetailPath } from "@/lib/booking-email-contract";
+import { checkBeforeSendingAgain, mayOrMayNotHaveBeenDelivered } from "@/lib/email/interrupted-email-wording";
 import { StatusBadge, formatDate } from "./shared";
 import type { HealthData } from "./types";
 
@@ -47,16 +48,19 @@ const NO_RESEND_GUIDANCE: Record<
     "This message can't be resent from here: no copy of it was kept, its recipient was hidden in the log, the booking it was about has been deleted, or it was retired for safety (such as an old booking email that names no booking). Follow the failure reason, and contact the member directly if they still need it.",
 };
 
-/** #5298 (INV-INT-043): a send the app stopped part-way through. */
-const UNCONFIRMED_DELIVERY_NOTE =
-  "May already have been delivered: the app stopped while sending this email, so it may have reached the recipient.";
+/**
+ * #5298 (INV-INT-043): a send the app stopped part-way through: ask `who`
+ * `before` a second copy goes, in the words every other screen uses (ALP-1141).
+ */
+const unconfirmedDeliveryNote = (who: string, before: string) =>
+  `May already have been delivered. ${mayOrMayNotHaveBeenDelivered()} ${checkBeforeSendingAgain(who, before)}`;
 
 /** What **Try again** asks; #5298: it warns of a duplicate when the recipient may already have it. */
 function tryAgainDescription(to: string, deliveryUnconfirmed: boolean): string {
   const handBack =
     "It is handed back to the email retry job and goes out on its next run, usually within 30 minutes. The job checks the recipient, the suppression list and the booking's No emails setting again before it sends.";
   return deliveryUnconfirmed
-    ? `${UNCONFIRMED_DELIVERY_NOTE} If it did arrive, ${to} will receive it twice. ${handBack}`
+    ? `${unconfirmedDeliveryNote(to, "you try again")} ${handBack}`
     : handBack;
 }
 
@@ -585,7 +589,7 @@ function EmailFailureRowNotes({ failure }: { failure: ExhaustedEmailFailure }) {
       <EmailFailureLinks failure={failure} />
       {failure.deliveryUnconfirmed ? (
         <p className="col-span-full text-xs font-medium text-warning-11">
-          {UNCONFIRMED_DELIVERY_NOTE} Check with them before you {failure.recovery === "retry" ? "try again" : "send it another way"}.
+          {unconfirmedDeliveryNote("them", failure.recovery === "retry" ? "you try again" : "you send it another way")}
         </p>
       ) : null}
       {failure.recovery === "fresh_copy" && failure.freshCopyHref ? (

@@ -6,7 +6,7 @@ import { replaceOwnSearch } from "@/hooks/own-address";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { formatCents } from "@/lib/utils";
-import { INTERRUPTED_EMAIL_WORDING } from "@/lib/email/interrupted-email-wording";
+import { EARLIER_COPY_MAY_HAVE_ARRIVED, INTERRUPTED_EMAIL_WORDING } from "@/lib/email/interrupted-email-wording";
 import { EMAIL_RETRY_MAX_ATTEMPTS } from "@/lib/email/retry-selection";
 import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
 import { Card, CardContent } from "@/components/ui/card";
@@ -202,6 +202,13 @@ function getOfferEmailSummary(delivery: WaitlistOfferEmailDelivery) {
   }
 }
 
+/** ALP-1141: why the second copy of an email that may have arrived was not sent; null when none was stopped. */
+function secondCopyStopped({ status }: WaitlistOfferEmailDelivery) {
+  if (status === "SKIPPED_NO_EMAILS") return 'A second copy was not sent because "No emails" was on for this booking.';
+  if (status === "BOUNCED") return "A second copy was not sent because the member's address was blocked.";
+  return null;
+}
+
 const withheldOfferNextStep = (delivery: WaitlistOfferEmailDelivery) => delivery.status === "MISSING" ? "Open the booking — turning emails back on lets a still-owed offer email go; otherwise contact the member directly or retract the offer" : "Open the booking — turning emails back on will not send the withheld offer email; contact the member directly or retract the offer";
 function getOfferEmailBadgeClass(delivery: WaitlistOfferEmailDelivery) {
   // ALP-1124: an officer must check, but it is not known to have failed.
@@ -238,7 +245,8 @@ function formatOfferEmailDetail(clubTime: BoundClubTime, delivery: WaitlistOffer
   // ALP-1124: the alert's own advice, not the row's error, which after a failed
   // Try again is that attempt's.
   if (delivery.retryState === "unconfirmed") {
-    return INTERRUPTED_EMAIL_WORDING.unconfirmed.whatToDo;
+    const stopped = secondCopyStopped(delivery);
+    return stopped ? `${stopped} ${EARLIER_COPY_MAY_HAVE_ARRIVED}` : INTERRUPTED_EMAIL_WORDING.unconfirmed.whatToDo;
   }
 
   if (delivery.errorMessage) {
@@ -937,7 +945,9 @@ export default function AdminWaitlistPage() {
                         )}
                         {entry.offerEmailDelivery.needsOperatorAction &&
                           (entry.offerEmailDelivery.retryState ===
-                          "suppressed_live_offer" ? (
+                            "suppressed_live_offer" ||
+                          entry.offerEmailDelivery.status ===
+                            "SKIPPED_NO_EMAILS" ? (
                             // #2258: nothing failed to deliver, so email
                             // recovery is the wrong place to send an officer.
                             // #5433: a withheld email is never sent later; no row yet can still go.

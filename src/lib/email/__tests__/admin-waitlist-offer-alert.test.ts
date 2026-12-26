@@ -47,9 +47,17 @@ describe("sendAdminWaitlistOfferAlert", () => {
     expect(expiresAt).toMatch(/2026/);
   });
 
-  it.each([["sent"], ["withheld"], ["not-delivered"]] as const)("hands {{offerNote}} the note for an offer email %s", async (outcome) => {
+  it.each([["sent"], ["unconfirmed"], ["withheld"], ["not-delivered"]] as const)("hands {{offerNote}} the note for an offer email %s", async (outcome) => {
     await sendAdminWaitlistOfferAlert({ ...alert, expiresAt: null, offerEmail: outcome });
     expect(h.sendToAdmins.mock.calls[0][0].templateData.offerNote).toBe(waitlistOfferAlertNote("Ada Proof", outcome));
+  });
+
+  it("does not say the offer was sent when its email may only have arrived, and says to check with the member (ALP-1141)", () => {
+    const note = waitlistOfferAlertNote("Ada Proof", "unconfirmed");
+    expect(note).toContain("A waitlist offer has been made to Ada Proof");
+    expect(note).toContain("it may or may not have been delivered");
+    expect(note).toContain("Check with the member before");
+    expect(note).not.toMatch(/has been sent|did not reach/);
   });
 
   it("says what to do when the email was withheld, and that turning emails back on does not send it (round 4, item 2)", () => {

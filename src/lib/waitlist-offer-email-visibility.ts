@@ -2,7 +2,6 @@ import { EmailLogStatus, BookingStatus } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { prisma } from "@/lib/prisma";
 import { KEYED_EMAIL_ROW_SELECT, type KeyedEmailRowStatus } from "@/lib/email/keyed-email-state";
-import { isUnconfirmedDeliveryAwaitingOfficer } from "@/lib/email/retry-selection";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
 import { offerEmailLookupStart, offerEmailRowState } from "@/lib/waitlist-offer-email-state";
 
@@ -31,7 +30,9 @@ type WaitlistOfferEmailRetryState =
   | "withheld_non_production"
   // ALP-1124: the app stopped while sending it, so it may already have arrived
   // (`INV-INT-043`). Neither queued nor failed: an officer checks with the
-  // member before pressing Try again, or they could get it twice.
+  // member before pressing Try again, or they could get it twice. ALP-1141: a
+  // second copy "No emails" withheld or a blocked address stopped leaves it so;
+  // `status` says which.
   | "unconfirmed"
   | "missing";
 
@@ -173,12 +174,13 @@ function toDelivery(
   }
   switch (state) {
     case "sent":
-      if (isUnconfirmedDeliveryAwaitingOfficer(emailLog)) {
-        return deliveryOf(emailLog, "unconfirmed", true);
-      }
-      return emailLog.status === EmailLogStatus.SENT
-        ? deliveryOf(emailLog, "delivered", false)
-        : deliveryOf(emailLog, "queued", false);
+      return deliveryOf(emailLog, "delivered", false);
+    case "unconfirmed":
+      // Still `QUEUED`: most likely being sent now, and the stranded-email sweep
+      // flags it if not.
+      return emailLog.status === EmailLogStatus.QUEUED
+        ? deliveryOf(emailLog, "queued", false)
+        : deliveryOf(emailLog, "unconfirmed", true);
     case "withheld":
       if (emailLog.status === EmailLogStatus.SKIPPED_NON_PRODUCTION) {
         return deliveryOf(emailLog, "withheld_non_production", false);

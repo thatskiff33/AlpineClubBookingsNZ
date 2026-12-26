@@ -99,6 +99,7 @@ import {
   isToldOfferEmailState,
   offerEmailLogId,
   readOfferEmailState,
+  readOfferEmailTold,
   retireOfferEmailIfReplayable,
   waitlistOfferEmailKey,
   waitlistOfferMovedOn,
@@ -439,7 +440,7 @@ async function offerEmailStillOwed(marker: OwedNoticeMarker): Promise<boolean> {
 
 /**
  * The officers' routine offer alert, which states what became of the offer
- * email (sent, withheld, or not delivered) and the deadline in force (round 2,
+ * email (sent, unconfirmed, withheld, or not delivered) and the deadline in force (round 2,
  * item 7). It waits only while that is not yet known: the email is the retry
  * cron's, or never sent and still owed (review L). Then it always goes, as it
  * did before #5433, including when the email cannot reach the member or its
@@ -506,11 +507,12 @@ export function alertOfficersWaitlistNoticeUnsent(
 
 /**
  * Past the offer email's cut-off: alert the officers once, unless the email
- * did reach the member after all (review G).
+ * did reach the member after all (review G), or may have: one an officer's Try
+ * again requeued is told here though the retry cron still holds it (ALP-1141).
  */
 async function offerEmailPastCutoff(notice: WaitlistOfferNotice, marker: OwedNoticeMarker, run: OwedNoticeRun): Promise<OwedNoticeOutcome> {
   try {
-    if (isToldOfferEmailState(await offerEmailStateOf(marker))) return "settled";
+    if (await readOfferEmailTold(marker.subjectId, marker.eventAt)) return "settled";
   } catch (err) {
     logger.error({ err, key: marker.id, job: run.job }, "Failed to read the waitlist offer email's state past its cut-off");
     return "threw";

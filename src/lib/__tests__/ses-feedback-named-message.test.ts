@@ -670,6 +670,16 @@ describe("whether a waitlisted member was told (#5469)", () => {
     expect(isToldKeyedEmailState(offerState())).toBe(false);
   });
 
+  it("MUTATION: a bounce naming an offer email that may have arrived proves it did not (ALP-1141)", async () => {
+    Object.assign(byId("offer"), { status: EmailLogStatus.FAILED, attempts: 3, handoverState: "UNCONFIRMED", sentAt: null });
+    expect(offerState()).toBe("unconfirmed");
+
+    await ingestSesSnsEmailFeedback(hardBounce(mail("0100-bbb2-000000")));
+
+    expect(offerState()).toBe("undeliverable");
+    expect(isToldKeyedEmailState(offerState())).toBe(false);
+  });
+
   it("an offer email the member marked as spam reads as told, and officers get the complaint alert", async () => {
     await ingestSesSnsEmailFeedback(complaint(mail("0100-bbb2-000000")));
 

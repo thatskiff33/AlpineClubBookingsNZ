@@ -2,7 +2,7 @@ import type { EmailHandoverState, Prisma } from "@prisma/client";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { alertOfficersOfUndeliveredEmail } from "./delivery-failed-alert";
-import type { InterruptedEmailOutcome } from "./interrupted-email-wording";
+import { INTERRUPTED_EMAIL_WORDING, type InterruptedEmailOutcome } from "./interrupted-email-wording";
 import { isOwnerRetriedAlertTemplate } from "./internal";
 import { replayInFlightWindowMs } from "./replay-in-flight";
 import {
@@ -272,6 +272,7 @@ async function settleStrandedRow(row: StrandedRow, keepsBody: boolean, now: Date
         ? "requeued"
         : "never_sent";
 
+  const { unconfirmed } = INTERRUPTED_EMAIL_WORDING;
   const data =
     outcome === "released_to_owner"
       ? {
@@ -300,8 +301,7 @@ async function settleStrandedRow(row: StrandedRow, keepsBody: boolean, now: Date
             attempts: Math.max(row.attempts, EMAIL_RETRY_MAX_ATTEMPTS),
             lastAttemptAt: now,
             handoverState: "UNCONFIRMED" as const,
-            errorMessage:
-              "Delivery not confirmed: the app stopped while sending this email, so it may already have reached the recipient. It is not sent again automatically; check with them before you press Try again (#5298).",
+            errorMessage: `${unconfirmed.label}. ${unconfirmed.outcome} ${unconfirmed.whatToDo} (#5298)`,
           };
   const claim = await prisma.emailLog.updateMany({
     where: outcome === "requeued" ? { ...asRead, ...RETAINS_REPLAYABLE_EMAIL_BODY } : asRead,

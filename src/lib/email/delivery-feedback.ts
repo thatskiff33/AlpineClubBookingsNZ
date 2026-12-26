@@ -179,6 +179,9 @@ async function markEmailBounced(db: Pick<Prisma.TransactionClient, "emailLog">, 
     where: { id, status: { in: [...BOUNCE_MARKABLE_STATUSES] } },
     data: {
       status: "BOUNCED",
+      // ALP-1141: the report says what became of this email, so it is no longer
+      // one that may have arrived (`keyed-email-state.ts`).
+      handoverState: null,
       errorMessage: `${event.kind === "permanent-bounce" ? "Permanent" : "Temporary"} bounce reported by ${DELIVERY_FEEDBACK_SOURCE_LABEL[event.service]}`,
     },
   });

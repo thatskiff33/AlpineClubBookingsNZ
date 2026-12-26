@@ -228,6 +228,45 @@ describe("Admin waitlist page", () => {
     );
   });
 
+  it.each([
+    ["SKIPPED_NO_EMAILS", /A second copy was not sent because "No emails" was on for this booking\./, /turning emails back on will not send the withheld offer email/],
+    ["BOUNCED", /A second copy was not sent because the member's address was blocked\./, "Review email recovery"],
+  ])("says why the second copy was not sent (%s), and that the first may still have arrived (ALP-1141)", async (status, why, linkName) => {
+    openAt("");
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        entries: [
+          {
+            ...waitlistEntry(),
+            offerEmailDelivery: {
+              status,
+              emailLogId: "email-log-1",
+              attempts: 2,
+              lastAttemptAt: "2026-06-01T09:30:00.000Z",
+              errorMessage: "the row's own reason",
+              retryState: "unconfirmed",
+              needsOperatorAction: true,
+            },
+          },
+        ],
+        page: 1,
+        pageSize: 25,
+        total: 1,
+      }),
+    });
+
+    render(<AdminWaitlistPage />);
+
+    expect(await screen.findByText("Offer email may already have arrived")).toHaveClass("text-warning");
+    const detail = screen.getByText(why);
+    expect(detail).toHaveTextContent("An earlier copy may already have arrived, so ask the member whether they have it");
+    // Nothing is left to try again: the row holds no copy and has left the review queue.
+    expect(detail).not.toHaveTextContent("Try again");
+    expect(screen.queryByText(/member not told/)).toBeNull();
+    expect(screen.getByRole("link", { name: linkName })).toBeTruthy();
+  });
+
   it("prints the shared email retry ceiling in a retrying offer email label", async () => {
     openAt("");
     fetchMock.mockResolvedValue({

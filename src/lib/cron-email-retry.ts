@@ -437,6 +437,8 @@ export async function retryFailedEmails(): Promise<{
           // environment. See the failure branch below on why the block reason
           // must not persist past the thing it described.
           deliveryBlockReason: null,
+          // ALP-1141: `handoverState` is left alone, here and in the withhold
+          // below: stopping this copy says nothing about an UNCONFIRMED first.
         },
         "Failed to update suppressed email log during retry",
       );

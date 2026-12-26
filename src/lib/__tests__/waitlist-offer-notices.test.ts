@@ -163,8 +163,8 @@ function row(status: string, attempts = 1, replayable = true, lastAttemptAt = NO
 }
 
 /** The offer email's row, fixed whatever is sent. */
-function emailRow(status: string | null, attempts = 1, replayable = true) {
-  db.emailLogFindUnique.mockResolvedValue(status === null ? null : row(status, attempts, replayable));
+function emailRow(status: string | null, attempts = 1, replayable = true, handoverState: string | null = null) {
+  db.emailLogFindUnique.mockResolvedValue(status === null ? null : { ...row(status, attempts, replayable), handoverState });
 }
 
 /** No row until the member's send runs, then `after` (a SENT row by default). */
@@ -510,6 +510,19 @@ describe("the sweep's offer email (owner decision D2; the told rule, review B)",
       await expect(sweep(MEMBER, ref(marker), later)).resolves.toBe("expired");
       expect(send.unsent).toHaveBeenCalledTimes(1);
     });
+
+    it.each([
+      ["flagged as possibly delivered", "FAILED", 3, false],
+      ["requeued by an officer's Try again", "FAILED", 2, true],
+      ["whose second copy \"No emails\" withheld", "SKIPPED_NO_EMAILS", 2, false],
+      ["whose second copy a blocked address stopped", "BOUNCED", 2, false],
+    ])("MUTATION: does not say an email %s did not reach the member, since the first copy may have (ALP-1141)", async (_case, status, attempts, replayable) => {
+      emailRow(status, attempts, replayable, "UNCONFIRMED");
+      const handle = ref(marker);
+      await expect(sweep(MEMBER, handle, later)).resolves.toBe("expired");
+      expect(send.unsent).not.toHaveBeenCalled();
+      expect(handle.settle).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("still sends while the offer's own deadline stands even after the check-in date began (an offer made close to it)", async () => {
@@ -559,6 +572,17 @@ describe("the sweep's officers' alert (it says the offer email has been sent: re
     expect(handle.settle).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["left QUEUED by a stop the stranded-email sweep has not reached yet", "QUEUED", 1, true, "STARTED"],
+    ["the sweep flagged as possibly delivered", "FAILED", 3, false, "UNCONFIRMED"],
+    ["whose second copy \"No emails\" withheld", "SKIPPED_NO_EMAILS", 2, false, "UNCONFIRMED"],
+    ["whose second copy a blocked address stopped", "BOUNCED", 2, false, "UNCONFIRMED"],
+  ])("MUTATION: goes, saying the email may only have arrived, for one %s (ALP-1141)", async (_case, status, attempts, replayable, handoverState) => {
+    emailRow(status, attempts, replayable, handoverState);
+    await expect(sweep(OFFICERS, ref(officersMarker))).resolves.toBe("delivered");
+    expect(send.officers).toHaveBeenCalledWith(expect.objectContaining({ offerEmail: "unconfirmed" }));
+  });
+
   it("holds the marker a day when nobody received the alert and nothing will replay it", async () => {
     emailRow("SENT");
     send.officers.mockResolvedValue(NOBODY);
@@ -586,6 +610,8 @@ describe("findNeverToldWaitlistOffers (D2: no offer-expired email for an offer n
     { bookingId: "replaying", offeredAt: OFFERED_AT },
     { bookingId: "stale-replay", offeredAt: OFFERED_AT },
     { bookingId: "unconfirmed", offeredAt: OFFERED_AT },
+    { bookingId: "second-withheld", offeredAt: OFFERED_AT },
+    { bookingId: "second-blocked", offeredAt: OFFERED_AT },
     { bookingId: "past-cutoff", offeredAt: OFFERED_AT },
     { bookingId: "legacy", offeredAt: OFFERED_AT },
     { bookingId: "no-offer-time", offeredAt: null },
@@ -613,6 +639,9 @@ describe("findNeverToldWaitlistOffers (D2: no offer-expired email for an offer n
           // ALP-1124: it may already have arrived, so it is told; the officers hear nothing.
           { id: emailId("unconfirmed"), status: "FAILED", attempts: 3, lastAttemptAt: NOW, handoverState: "UNCONFIRMED" },
           { id: emailId("withheld"), status: "SKIPPED_NO_EMAILS", attempts: 1, lastAttemptAt: NOW },
+          // ALP-1141: a second copy stopped by "No emails" or a blocked address leaves the first one's doubt.
+          { id: emailId("second-withheld"), status: "SKIPPED_NO_EMAILS", attempts: 2, lastAttemptAt: NOW, handoverState: "UNCONFIRMED" },
+          { id: emailId("second-blocked"), status: "BOUNCED", attempts: 2, lastAttemptAt: NOW, handoverState: "UNCONFIRMED" },
         ]),
       },
       alertCooldown: { findMany: vi.fn().mockResolvedValue([{ key: `owed-notice-past-cutoff:${memberId("past-cutoff")}` }]) },
