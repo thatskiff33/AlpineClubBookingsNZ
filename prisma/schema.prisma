@@ -3514,7 +3514,8 @@ enum ManualRefundTaskStatus {
 
 /// #5355 (`INV-PAY-175`): what an officer's dismissal of a bank or cash hand-back
 /// recorded in the member-money journal. `CLUB_KEEPS`: the member declined the
-/// refund, so its debt is closed out to booking revenue. `RAISED_IN_ERROR`: a
+/// refund, so its debt is closed out to booking revenue; on an approved appeal's
+/// bank part (#5740) its goodwill and debt are reversed instead. `RAISED_IN_ERROR`: a
 /// duplicate or a refund recorded elsewhere, so its debt is withdrawn exactly.
 enum ManualRefundTaskDismissalOutcome {
   CLUB_KEEPS

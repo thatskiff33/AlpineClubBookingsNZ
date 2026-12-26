@@ -562,10 +562,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       raisedAmountCents: task.raisedAmountCents,
       amountAmended: settlement?.amended ?? false,
       kind: task.kind,
-      /** #3643: a part-payment review, for the dismissal's wording. */
-      partPaymentReview: isPartPaymentReviewTask(task),
-      /** #5740: an approved appeal's bank part, for the declined toast (`memberDeclinedWords`). */
-      refundRequestHandBack: isRefundRequestHandBackTask(task),
+      /** For the dismissal's wording: a part-payment review (#3643), an approved appeal's bank part (#5740). */
+      partPaymentReview: isPartPaymentReviewTask(task), refundRequestHandBack: isRefundRequestHandBackTask(task),
       /**
        * #3191: how many of this booking's blank nights this decision filled in,
        * so the operator's receipt can say it happened. Zero when none were sent,

@@ -133,6 +133,13 @@ export async function readDeclinedAppealCents(
   return declined;
 }
 
+/** #5740: a booking's appeals, newest first, each with what was declined beside its approved amount, which stays as it was approved. */
+export async function readMemberRefundAppeals(db: Pick<PrismaClient, "manualRefundTask" | "refundRequest">, bookingId: string) {
+  const requests = await db.refundRequest.findMany({ where: { bookingId }, orderBy: { createdAt: "desc" } });
+  const declined = await readDeclinedAppealCents(db, requests);
+  return requests.map((request) => ({ ...request, declinedAmountCents: declined.get(request.id) ?? 0 }));
+}
+
 type OutcomeStore = Pick<PrismaClient, "payment" | "auditLog" | "manualRefundTask" | "cardRefundDashboardAnswer">;
 
 /** A row, and every row its debt was carried to, each of which can be carried on in turn. */
