@@ -215,7 +215,8 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
       await expect(verifyThirty()).rejects.toMatchObject({ message: expect.stringContaining("is for $45.00 in Xero, not $30.00") });
     });
 
-    it("goes by the organisation's base currency when the payment has no invoice", async () => {
+    it("MUTATION: goes by the organisation's base currency, not the club's setting, when the payment has no invoice", async () => {
+      clubFormatValues.mockResolvedValue({ ...CLUB_FORMAT_TEST, currencyCode: "USD" });
       organisationIn("NZD");
       noteIn("USD", { allocations: [] });
       await expect(verifyThirty(WITHOUT_INVOICE)).rejects.toMatchObject(REFUSED);
