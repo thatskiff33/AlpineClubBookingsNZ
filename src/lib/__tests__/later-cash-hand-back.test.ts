@@ -144,14 +144,14 @@ describe("owing a later transfer back (ALP-1117)", () => {
   const receiptCreate = vi.fn();
   const noticeFindMany = vi.fn();
   const noticeCreate = vi.fn();
-  const cancelFindFirst = vi.fn();
+  const cancelCount = vi.fn();
   const linkFindFirst = vi.fn();
   const linkFindMany = vi.fn();
   const editFindMany = vi.fn();
   const tx = {
     manualRefundTask: { findMany: taskFindMany, create: taskCreate },
     paymentTransaction: { findMany: receiptFindMany, create: receiptCreate },
-    bookingEvent: { findFirst: cancelFindFirst, findMany: noticeFindMany, create: noticeCreate },
+    bookingEvent: { count: cancelCount, findMany: noticeFindMany, create: noticeCreate },
     xeroObjectLink: { findFirst: linkFindFirst, findMany: linkFindMany },
     bookingModification: { findMany: editFindMany },
   } as never;
@@ -181,7 +181,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
     taskFindMany.mockResolvedValue([task(12_000)]);
     receiptFindMany.mockResolvedValue([receipt(12_000)]);
     noticeFindMany.mockResolvedValue([]);
-    cancelFindFirst.mockResolvedValue(null);
+    cancelCount.mockResolvedValue(0);
     linkFindFirst.mockResolvedValue(null);
     linkFindMany.mockResolvedValue([]);
     editFindMany.mockResolvedValue([]);
@@ -256,7 +256,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
         linkFindMany.mockImplementation(async ({ where }) => (where.role === "SUPPLEMENTARY_INVOICE" ? [{ xeroObjectId: "invoice-2" }] : []));
       }],
       ["the booking cancelled by the settle for want of beds, with no credit or task", () => {
-        cancelFindFirst.mockImplementation(async ({ where }) => (where.reason === IB_LATE_CAPACITY_CANCEL_REASON ? { id: "event-1" } : null));
+        cancelCount.mockImplementation(async ({ where }) => (where.reason === IB_LATE_CAPACITY_CANCEL_REASON ? 1 : 0));
       }],
       ["a receipt that is not sized from cash", () => void receiptFindMany.mockResolvedValue([receipt(12_000, IB_RECEIPT_KEPT_REASON)])],
       ["the officers told once before, for less", () => void noticeFindMany.mockResolvedValue([notice(20_000)])],

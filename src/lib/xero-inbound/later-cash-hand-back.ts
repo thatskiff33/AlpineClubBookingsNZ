@@ -175,11 +175,10 @@ async function invoiceProvesReceipts(
   if (delivery.invoicePaymentIds.some((id) => id !== payment.id) || delivery.newReceiptIds.length > 0) return false;
   if (delivery.stampedInvoiceId !== null && delivery.stampedInvoiceId !== invoiceId) return false;
   if (await paymentHasAnotherInvoice(payment.id, invoiceId, tx)) return false;
-  const cancelledForBeds = await tx.bookingEvent.findFirst({
+  const cancelsForBeds = await tx.bookingEvent.count({
     where: { bookingId: payment.bookingId, type: BookingEventType.CANCELLED, reason: IB_LATE_CAPACITY_CANCEL_REASON },
-    select: { id: true },
   });
-  if (cancelledForBeds) return false;
+  if (cancelsForBeds > 0) return false;
   if (!receipts.some((row) => row.reason === PART_PAYMENT_RECOGNISED_REASON)) return true;
   return (await findBookingSupplementaryInvoiceIds(payment.bookingId, tx)).length === 0;
 }
