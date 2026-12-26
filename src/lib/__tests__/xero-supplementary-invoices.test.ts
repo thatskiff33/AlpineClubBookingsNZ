@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { matchesWhere } from "./support/prisma-where";
 import { setXeroInvoicingEnabled } from "./helpers/xero-invoicing-guard-mock";
 
 const mocks = vi.hoisted(() => ({
