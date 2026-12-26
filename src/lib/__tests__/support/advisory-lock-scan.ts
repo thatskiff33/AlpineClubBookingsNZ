@@ -36,6 +36,8 @@ export interface AdvisoryLockSite {
   /** 1-based index of this site among the advisory sites of that symbol. */
   readonly ordinal: number;
   readonly tier: LockTier;
+  /** Whether the call waits for the key. A `pg_try_` spelling answers at once instead, so no transaction budget runs out on it. */
+  readonly waits: boolean;
   /** Preferred identity — see SITE IDENTITY in `advisory-lock-guard.test.ts`. */
   readonly key: string;
   /** Always-unique fallback identity, used where `key` is ambiguous. */
@@ -468,6 +470,7 @@ export function collectAdvisoryLockSites(
         rel,
         line: lineIndex + 1,
         offset: index,
+        waits: !match[0].startsWith("pg_try_"),
         symbol: siteSymbol,
         ordinal,
         tier,

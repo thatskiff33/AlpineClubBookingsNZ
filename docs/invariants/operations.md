@@ -121,10 +121,12 @@ rules first written here. #2765 extended it with the measured-audience half.
 - **A writer that needs both takes Tier 2 first, then Tier 1, and never
   reconstructs the per-lodge key by hand.** Global before per-lodge, everywhere,
   so composing the two can never deadlock; several keys of one family are taken
-  in sorted key order for the same reason. The global key needs no helper and has
-  none — it is the literal `1`, written inline as `` tx.$executeRaw`SELECT
-  pg_advisory_xact_lock(1)` ``, and there is nothing about it to get wrong. The
-  per-lodge key is the opposite: it is minted only by `acquireLodgeCapacityLock`
+  in sorted key order for the same reason. The global key is the literal `1`,
+  written inline as `` tx.$executeRaw`SELECT pg_advisory_xact_lock(1)` ``. Its one
+  helper, `tryAcquireGlobalLock` (#5535), may follow a row lock on two conditions:
+  the try never waits, and everything waited for after it succeeds comes after
+  `lock(1)` in the order, so nobody holding one of those rows waits for `lock(1)`.
+  The per-lodge key is the opposite: it is minted only by `acquireLodgeCapacityLock`
   (`src/lib/lodge-capacity-lock.ts`, re-exported by `capacity.ts`), and
   `hashtextextended` is *called* in no other non-test file under `src/`, so every
   participant provably shares one key instead of an ad-hoc reconstruction that
@@ -143,11 +145,8 @@ rules first written here. #2765 extended it with the measured-audience half.
   use. Group first because the trip's membership is what decides WHICH owners the
   reconciliation fan-out will name: the owner set is not known until the trip key
   is held, so taking the owner keys first would take them against a sibling set
-  that could still move. The owner key was documented as "always last" before
-  this; it is now the second of the last two, and every statement of the old form
-  was rewritten rather than left standing, because an ordering claim that no
-  longer describes the tree is what makes the next lane compose a new key on the
-  wrong side. Both spellings of the trip key are minted only in
+  that could still move. The owner key is the second of the last two, no longer
+  "always last". Both spellings of the trip key are minted only in
   `adult-member-hosting-coverage-lock.ts`, and every acquisition tries it
   fail-fast before taking it blocking — one transaction can legitimately discover
   two trip keys (a booking in one trip whose same-owner dependent sits in
@@ -284,9 +283,10 @@ rules first written here. #2765 extended it with the measured-audience half.
   ceiling of its own, such as a provider delivery timeout, may run tighter and
   says why in an `INV-LOCK-006 exception:` comment inside the options argument.
   `lock1-transaction-budget-census.test.ts` enforces this: it follows every
-  lock(1) site out through named helpers to the transaction that opens it, and
-  accepts only the constant, a `const` that is exactly it, or a reasoned
-  exception (`docs/audits/lock1-transaction-budgets.md`). No spread: advisory-lock
+  lock(1) site that waits (a try does not) out through named helpers to the
+  transaction that opens it, and accepts only the constant, a `const` that is
+  exactly it, or a reasoned exception
+  (`docs/audits/lock1-transaction-budgets.md`). No spread: advisory-lock
   transactions stay on READ COMMITTED (`INV-LOCK-005`).
 
 ## INV-OPS-014
