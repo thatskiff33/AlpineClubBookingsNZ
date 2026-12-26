@@ -430,8 +430,7 @@ export async function recordShortEditReviewChargeInvoice({
  * A shortfall means the share is billed, which reads oddly until the anchor is
  * held in mind: on a TASK anchor it says "this share's own invoice has already
  * gone out", not "this share is short" - there is nothing behind it to fall
- * short of. `none` means no invoice exists. ALP-1125: one in flight that names no
- * operation is an attempt that only MAY be in Xero, so nothing says it is billed.
+ * short of. `none` means no invoice exists; in flight with no operation, one MAY.
  */
 async function raiseSecondEditReviewChargeInvoice({
   bookingId,
