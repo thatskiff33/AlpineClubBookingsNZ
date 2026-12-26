@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   settlementUpdateMany: vi.fn(),
   bookingFindMany: vi.fn(),
   bookingUpdateMany: vi.fn(),
+  xeroOperationFindMany: vi.fn(),
   acquireLodgeCapacityLock: vi.fn(),
   reconcileBedAllocations: vi.fn(),
   enqueueHostingCoverage: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock("@/lib/stripe", () => ({ cancelPaymentIntentIfCancellable: vi.fn(), getP
 vi.mock("@/lib/logger", () => ({ default: { error: mocks.logError, info: vi.fn(), warn: vi.fn() } }));
 
 import { releaseFailedSettleClaim } from "@/lib/group-settlement-release";
+import { groupSettlementInvoiceCreateKey } from "@/lib/xero-group-settlement-invoice-outbox";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 /** For $90.00, and the two joiners below come to $40.00: not a payment for them. */
@@ -53,6 +55,7 @@ const tx = {
   groupBooking: { findUnique: mocks.groupFindUnique },
   groupBookingSettlement: { updateMany: mocks.settlementUpdateMany },
   booking: { findMany: mocks.bookingFindMany, updateMany: mocks.bookingUpdateMany },
+  xeroSyncOperation: { findMany: mocks.xeroOperationFindMany },
 };
 
 function claimedChild(id: string, lodgeId = "lodge-a") {
@@ -116,7 +119,9 @@ describe("releaseFailedSettleClaim", () => {
     expect(mocks.reconcileBedAllocations).toHaveBeenCalledTimes(2);
     expect(mocks.enqueueHostingCoverage).toHaveBeenCalledTimes(2);
     expect(mocks.settleHostingCoverage).toHaveBeenCalledTimes(1);
-    expect(mocks.processWaitlistForDates.mock.calls.map(([args]) => args.lodgeId)).toEqual(["lodge-b", "lodge-a"]);
+    await vi.waitFor(() =>
+      expect(mocks.processWaitlistForDates.mock.calls.map(([args]) => args.lodgeId)).toEqual(["lodge-b", "lodge-a"])
+    );
   });
 
   it("opens no transaction for a press that claimed nobody", async () => {
@@ -220,6 +225,65 @@ describe("releaseFailedSettleClaim", () => {
     expect(mocks.settleHostingCoverage).not.toHaveBeenCalled();
     expect(mocks.processWaitlistForDates).not.toHaveBeenCalled();
     expect(mocks.logError).not.toHaveBeenCalled();
+  });
+
+  describe("when the invoice worker has bound a bill since the claim", () => {
+    const atClaim = { ...READ, stripePaymentIntentId: null };
+    const createKey = (attempt: number) => groupSettlementInvoiceCreateKey("settle-1", attempt);
+    /** The bill's own total is not asked: `amountCents` equals neither the joiners' $40.00 nor the claim's. */
+    const billBound = (childBookingIds: unknown, since: Partial<typeof READ> = {}) => {
+      mocks.groupFindUnique.mockResolvedValue(
+        groupUnderLock({
+          settlement: { ...atClaim, amountCents: 7000, xeroInvoiceId: "inv-new", updatedAt: new Date("2026-06-30T00:05:00.000Z"), ...since },
+        })
+      );
+      mocks.xeroOperationFindMany.mockImplementation(async ({ where }) =>
+        where.correlationKey === undefined
+          ? [{ correlationKey: createKey(0) }, { correlationKey: createKey(1) }]
+          : [{ requestPayload: where.correlationKey === createKey(1) ? { childBookingIds } : { childBookingIds: ["child-a", "child-b"] } }]
+      );
+    };
+    const givenBack = () =>
+      mocks.bookingFindMany.mock.calls.filter(([args]) => args.where.AND).map(([args]) => args.where.AND[0].id.in);
+
+    it("keeps the joiner the bill names and gives back the one it does not, whatever the bill is for", async () => {
+      billBound(["child-a", "child-x"]);
+      await giveBack(atClaim);
+      expect(givenBack()).toEqual([["child-b"], ["child-b"]]);
+    });
+
+    it.each([
+      ["every joiner is on the bill", ["child-b", "child-a"], {}],
+      ["the bill's request never recorded whom it bills", undefined, {}],
+      ["the bill has gone again and another is being raised", ["child-x"], { xeroInvoiceId: null }],
+      ["the invoice was dropped for another window's card payment", ["child-x"], { status: PaymentStatus.FAILED, stripePaymentIntentId: "pi_other" }],
+      ["the bill has been paid", ["child-x"], { status: PaymentStatus.SUCCEEDED }],
+    ])("releases nobody when %s", async (_label, billed, since) => {
+      billBound(billed, since);
+      await giveBack(atClaim);
+      expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.logError).not.toHaveBeenCalled();
+    });
+  });
+
+  it("offers the beds one at a time, once per joiner even for the same nights, and does not hold the caller up", async () => {
+    mocks.bookingFindMany.mockResolvedValue(["child-a", "child-b", "child-c"].map((id) => claimedChild(id)));
+    let running = 0;
+    let most = 0;
+    const finish: Array<() => void> = [];
+    mocks.processWaitlistForDates.mockImplementation(async () => {
+      most = Math.max(most, ++running);
+      await new Promise<void>((resolve) => finish.push(resolve));
+      running--;
+    });
+
+    await giveBack(READ, ["child-a", "child-b", "child-c"]);
+
+    for (let offered = 1; offered <= 3; offered++) {
+      await vi.waitFor(() => expect(finish).toHaveLength(offered));
+      finish.at(-1)!();
+    }
+    expect(most).toBe(1);
   });
 
   it("does nothing more for a joiner who was no longer confirmed when it came to revert them", async () => {

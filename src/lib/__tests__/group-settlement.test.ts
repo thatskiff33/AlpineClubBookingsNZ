@@ -1375,6 +1375,25 @@ describe("markGroupSettlementIntentRefunded", () => {
       data: { status: PaymentStatus.REFUNDED },
     });
   });
+
+  it.each([
+    ["recorded", 1, null, { outcome: "recorded" }],
+    ["a group this same payment has since paid", 0, "SUCCEEDED", { outcome: "group_paid", organiserBookingId: "org-booking-1" }],
+    ["a refund already recorded", 0, "REFUNDED", { outcome: "unchanged" }],
+    ["a payment no settlement carries any more", 0, null, { outcome: "unchanged" }],
+  ])("ALP-1126: answers what it found: %s", async (_label, count, status, answer) => {
+    mocks.settlementUpdateMany.mockResolvedValue({ count });
+    mocks.settlementFindUnique.mockResolvedValue(
+      status && { status, groupBooking: { organiserBookingId: "org-booking-1" } },
+    );
+
+    await expect(markGroupSettlementIntentRefunded("pi_settle_1")).resolves.toEqual(answer);
+    // Read in the mark's own transaction, by this payment, and only when it changed nothing.
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.settlementFindUnique.mock.calls.map(([args]) => args.where)).toEqual(
+      count ? [] : [{ stripePaymentIntentId: "pi_settle_1" }],
+    );
+  });
 });
 
 describe("markGroupSettlementIntentFailed", () => {
@@ -3660,7 +3679,7 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
       await expect(captured()).resolves.toEqual({
         outcome: "refunded",
         settledBookingIds: [],
-        refundRecorded: true,
+        refundMark: { outcome: "recorded" },
       });
 
       expect(mocks.paymentUpsert).not.toHaveBeenCalled();
@@ -3689,7 +3708,7 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
 
       await expect(captured()).resolves.toMatchObject({
         outcome: "refunded",
-        refundRecorded: false,
+        refundMark: { outcome: "unchanged" },
       });
     });
 

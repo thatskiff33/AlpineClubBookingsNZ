@@ -28,6 +28,8 @@ import {
 import { sendAdminAlertOnceEver } from "@/lib/admin-alert-once";
 import { sendAdminPaymentFailureAlert } from "@/lib/email";
 import type { AdminAlertSendResult } from "@/lib/email/admin-alert-send-result";
+import { loadSettleableChildren } from "@/lib/group-settlement-children";
+import { groupSettlementTotalCents } from "@/lib/group-settlement-invoice-binding";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import type { ClubFormat } from "@/lib/club-format";
 
@@ -128,6 +130,43 @@ export async function alertGroupSettlementStartedStayOnce(
     context: { settlementId: params.settlementId, invoiceId: params.invoiceId },
     send: () =>
       sendGroupSettlementInvoiceAlert({ ...params, kind: "reaper_held_started_stay" }, format),
+  });
+}
+
+/**
+ * ALP-1126 (`INV-PAY-016`): the reaper kept a group whose check-in day has
+ * passed, on a refunded payment or with no settlement recorded. Told ONCE per
+ * group by the rule above, and worded for both: the joiners may still hold beds,
+ * or may have been released before they arrived. Never throws.
+ */
+export async function alertGroupKeptAfterCheckInOnce(
+  groupBookingId: string,
+  format: ClubFormat
+): Promise<void> {
+  await sendAdminAlertOnceEver({
+    key: `group-kept-after-check-in:${groupBookingId}`,
+    label: "group kept after its check-in day alert",
+    context: { groupBookingId },
+    send: async () => {
+      const group = await prisma.groupBooking.findUniqueOrThrow({
+        where: { id: groupBookingId },
+        select: {
+          organiserBookingId: true,
+          organiserMember: { select: { firstName: true, lastName: true } },
+          organiserBooking: { select: { checkIn: true, checkOut: true } },
+        },
+      });
+      const { organiserMember, organiserBooking } = group;
+      return sendAdminPaymentFailureAlert({
+        memberName: `${organiserMember.firstName} ${organiserMember.lastName}`,
+        checkIn: organiserBooking.checkIn,
+        checkOut: organiserBooking.checkOut,
+        amountCents: groupSettlementTotalCents(await loadSettleableChildren(group.organiserBookingId)),
+        errorMessage:
+          "The organiser of this group pays for its joiners, but no completed payment is recorded for them, and their stay has started. The app has left their bookings as they are instead of releasing or cancelling them: they may already be at the lodge, and the organiser may have paid the club directly. Check with the organiser and the club's own records. If the club has been paid directly, there is nothing more to do in the app: it cannot record that payment, so the bookings will keep reading as unpaid. If it has not, the organiser can still pay by card from their own booking. A Full Admin can cancel the booking of anyone who is not staying. This alert is not repeated.",
+        paymentIntentId: `group booking ${groupBookingId}`,
+      }, format);
+    },
   });
 }
 

@@ -499,7 +499,12 @@ children (`PAYMENT_PENDING -> CANCELLED`, #1094) if the settlement is still
 FAILED after a second full window — a settlement retry always wins. A `REFUNDED`
 settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children
 confirmed with no settlement recorded, which are reverted but, with no
-settlement to time a second window from, not cancelled. A settle that could not
+settlement to time a second window from, not cancelled. Once check-in day has
+passed, neither of those two is reverted or cancelled: the group is kept and the
+treasurer told once (`INV-PAY-016`). A kept `REFUNDED` group whose joiners still
+hold beds stays in Stuck States' stale group settlements until it is paid, those
+joiners are cancelled, or its check-out passes; one with no settlement, or whose
+beds were released before it arrived, is not in that count. A settle that could not
 start a payment, card or bank transfer, reverts the children it had just
 confirmed itself (`INV-PAY-032`).
 
@@ -589,7 +594,8 @@ owes, and the admins are alerted by the delivery that recorded it. A card settle
 whose group total changed before its payment was attached leaves the settlement
 `PENDING` on that payment, and that request gives no means to pay it. If an
 earlier press of the same attempt already did, and it is paid at the wrong total,
-the webhook refunds it. The next settle reuses that payment if the total matches
+the webhook refunds it, unless asking the group again just before the refund
+settles it. The next settle reuses that payment if the total matches
 it again, and otherwise replaces it. A bank-transfer settle whose total changed
 before its invoice was queued writes nothing and refuses (ALP-1126).
 

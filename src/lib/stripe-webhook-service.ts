@@ -59,11 +59,12 @@ import {
 } from "@/lib/payment-recovery";
 import {
   applyGroupSettlementSucceeded,
+  type GroupSettlementAppliedResult,
   markGroupSettlementIntentFailed,
   markGroupSettlementIntentRefunded,
 } from "@/lib/group-settlement";
 import { adoptSavedCardChargeAttemptForIntent } from "@/lib/saved-card-charge-settle";
-import { alertSupersededGroupSettlementIntent, alertGroupSettlementRefundFoundInStripe } from "@/lib/group-settlement-refund-alert";
+import { alertGroupSettlementFoundRefunded, alertPaidGroupSettlementRefundedOnce, alertSupersededGroupSettlementIntent } from "@/lib/group-settlement-refund-alert";
 import { GROUP_SETTLEMENT_INTENT_TYPE, appPaymentIntentRoute } from "@/lib/stripe-app-intent-metadata";
 import { recordUnmatchedAppStripePayment, recordUnrecognisedStripePayment } from "@/lib/unrecognised-stripe-payment";
 import { recordStripeDispute } from "@/lib/stripe-dispute";
@@ -333,18 +334,11 @@ async function handlePaymentIntentSucceeded(
   // bookings, so it carries groupBookingId (not bookingId) and is reconciled by
   // its own handler before the per-booking path below.
   if (route.kind === "group_settlement") {
-    const applied = await applyGroupSettlementSucceeded({
-      id: paymentIntent.id, amount: paymentIntent.amount,
-      created: paymentIntent.created, latest_charge: paymentIntent.latest_charge,
-    }, format);
-    if (
-      applied.outcome === "not_found" ||
-      applied.outcome === "amount_mismatch" ||
-      applied.outcome === "cancelled"
-    ) {
+    const applied = await applyGroupSettlementSucceeded(groupSettlementCapture(paymentIntent), format);
+    if (settledNothing(applied.outcome)) {
       await refundSupersededGroupSettlementIntent(paymentIntent, applied.outcome, format);
-    } else if (applied.outcome === "refunded" && applied.refundRecorded) {
-      await alertGroupSettlementRefundFoundInStripe(paymentIntent, format);
+    } else if (applied.outcome === "refunded") {
+      await alertGroupSettlementFoundRefunded(paymentIntent, applied.refundMark, format);
     }
     return;
   }
@@ -1111,6 +1105,19 @@ async function alertPaymentAmountMismatch(
   }
 }
 
+const groupSettlementCapture = ({ id, amount, created, latest_charge }: Stripe.PaymentIntent) =>
+  ({ id, amount, created, latest_charge });
+
+/** The apply's answers that leave a capture settling nobody, and so owed back, with what the admins are told of each. */
+const SETTLED_NOTHING = {
+  cancelled: "belonged to a group whose organiser cancellation was already fenced",
+  not_found: "matched no group settlement record (the settlement switched payment method or was re-attempted)",
+  amount_mismatch: "did not match the group settlement total at apply time (the recorded amount, or a child booking changed while the intent was open)",
+} as const;
+
+const settledNothing = (outcome: GroupSettlementAppliedResult["outcome"]): outcome is keyof typeof SETTLED_NOTHING =>
+  outcome in SETTLED_NOTHING;
+
 /**
  * Safety net for a captured group-settlement PaymentIntent that no longer
  * matches a PENDING settlement. The settlement's stripePaymentIntentId is
@@ -1125,23 +1132,26 @@ async function alertPaymentAmountMismatch(
  * deterministic per-intent idempotency key so a redelivery after a mid-handler
  * failure can never double-refund. A refund failure rethrows so the event
  * claim is released and Stripe redelivers, retrying the refund.
+ *
+ * ALP-1126: a settle that fails at Stripe gives its beds back, which can make
+ * this payment fit its group again, and the organiser's other window can then
+ * settle with it. So the apply is asked again right before the refund, and a
+ * payment that has settled the group, or now does, is not refunded. That leaves
+ * only the length of the refund call itself, which no lock may span: a settle
+ * landing inside it stands beside the refund, and the admins are told so.
  */
 async function refundSupersededGroupSettlementIntent(
   paymentIntent: Stripe.PaymentIntent,
-  outcome: "not_found" | "amount_mismatch" | "cancelled",
+  askedFirst: keyof typeof SETTLED_NOTHING,
   format: ClubFormat,
 ) {
   const groupBookingId = paymentIntent.metadata?.groupBookingId ?? null;
-  const failureDescription =
-    outcome === "cancelled"
-      ? "belonged to a group whose organiser cancellation was already fenced"
-      : outcome === "not_found"
-      ? "matched no group settlement record (the settlement switched payment method or was re-attempted)"
-      : "did not match the group settlement total at apply time (the recorded amount, or a child booking changed while the intent was open)";
-
+  let outcome = askedFirst;
   let refundId: string | null = null;
   // #4103: a refusal after an earlier one, already alerted, is retried by the redelivery without a second alert.
   let repeatedRefusal = false;
+  /** The apply could not be asked again: no refund was tried, and the redelivery starts afresh. */
+  let askFailed = false;
   try {
     const baseKey = `group_settlement_superseded_refund_${paymentIntent.id}`;
     const metadata = {
@@ -1153,6 +1163,15 @@ async function refundSupersededGroupSettlementIntent(
       amountCents: paymentIntent.amount,
       metadata,
     });
+    askFailed = true;
+    const applied = await applyGroupSettlementSucceeded(groupSettlementCapture(paymentIntent), format);
+    askFailed = false;
+    if (!settledNothing(applied.outcome)) {
+      logger.info({ paymentIntentId: paymentIntent.id, groupBookingId, askedFirst, outcome: applied.outcome }, "Group settlement payment is not refunded: asked again, it is no longer owed back");
+      if (applied.outcome === "refunded") await alertGroupSettlementFoundRefunded(paymentIntent, applied.refundMark, format);
+      return;
+    }
+    outcome = applied.outcome;
     const refund = await processRefund({
       paymentIntentId: paymentIntent.id,
       amountCents: paymentIntent.amount,
@@ -1172,11 +1191,11 @@ async function refundSupersededGroupSettlementIntent(
       { err: refundErr, paymentIntentId: paymentIntent.id, groupBookingId, outcome },
       "Failed to refund superseded group settlement PaymentIntent; rethrowing so Stripe redelivers"
     );
-    if (repeatedRefusal) throw refundErr;
+    if (repeatedRefusal || askFailed) throw refundErr;
     await alertSupersededGroupSettlementIntent(
       paymentIntent,
       groupBookingId,
-      `Group settlement payment ${failureDescription} and the automatic refund failed. The organiser has been charged with nothing settled; refund PaymentIntent ${paymentIntent.id} manually in Stripe.`,
+      `Group settlement payment ${SETTLED_NOTHING[outcome]} and the automatic refund failed. The organiser has been charged with nothing settled; refund PaymentIntent ${paymentIntent.id} manually in Stripe.`,
       format
     );
     throw refundErr;
@@ -1188,7 +1207,7 @@ async function refundSupersededGroupSettlementIntent(
   // Marked ONLY after the refund succeeds; a failure here rethrows so the
   // released event claim retries both (the deterministic refund idempotency
   // key makes the redelivered refund a no-op).
-  await markGroupSettlementIntentRefunded(paymentIntent.id);
+  const mark = await markGroupSettlementIntentRefunded(paymentIntent.id);
 
   logAudit({
     action: "group.settlement.superseded_intent_refunded",
@@ -1209,10 +1228,14 @@ async function refundSupersededGroupSettlementIntent(
     "Refunded superseded group settlement PaymentIntent that succeeded"
   );
 
+  if (mark.outcome === "group_paid") {
+    await alertPaidGroupSettlementRefundedOnce(paymentIntent, mark.organiserBookingId, format);
+    return;
+  }
   await alertSupersededGroupSettlementIntent(
     paymentIntent,
     groupBookingId,
-    `Group settlement payment ${failureDescription}. TAC Bookings auto-refunded the charge; no bookings were settled and the organiser can retry.`,
+    `Group settlement payment ${SETTLED_NOTHING[outcome]}. TAC Bookings auto-refunded the charge; no bookings were settled and the organiser can retry.`,
     format
   );
 }

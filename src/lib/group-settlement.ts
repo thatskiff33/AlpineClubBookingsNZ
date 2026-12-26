@@ -1026,10 +1026,19 @@ export interface GroupSettlementAppliedResult {
   mismatch?: GroupSettlementMismatch;
   /**
    * ALP-1113: present when outcome === "refunded" because Stripe shows the capture
-   * handed back: whether THIS apply recorded it, so its caller tells the admins once.
+   * handed back: what THIS apply's mark did, so its caller tells the admins once.
    */
-  refundRecorded?: boolean;
+  refundMark?: GroupSettlementRefundMark;
 }
+
+/**
+ * What `markGroupSettlementIntentRefunded` found: it recorded the refund; the
+ * group was marked paid with this payment first, so nothing was written
+ * (ALP-1126); or there was nothing to record (no such settlement, or a replay).
+ */
+export type GroupSettlementRefundMark =
+  | { outcome: "recorded" | "unchanged" }
+  | { outcome: "group_paid"; organiserBookingId: string };
 
 /**
  * Why a payment was refused under the settle lock (#1033, #3642):
@@ -1572,8 +1581,8 @@ export async function applyGroupSettlementSucceeded(
 
   // ALP-1113: handed back in Stripe with nothing recorded here, so recorded now.
   if (await settlementCaptureHandedBack(paymentIntent, settlement.groupBooking, format)) {
-    const refundRecorded = await markGroupSettlementIntentRefunded(paymentIntent.id);
-    return { outcome: "refunded", settledBookingIds: [], refundRecorded };
+    const refundMark = await markGroupSettlementIntentRefunded(paymentIntent.id);
+    return { outcome: "refunded", settledBookingIds: [], refundMark };
   }
 
   return settleConfirmedChildrenAndNotify(settlement, {
@@ -1644,19 +1653,20 @@ export async function applyGroupSettlementSucceededFromInvoice(
  * Runs under the SAME global lock(1) as settleConfirmedChildrenAndNotify and the
  * reaper (#1881) so the mark serializes with any in-flight settle/reap of the
  * same settlement. The guarded updateMany never overwrites a
- * settlement that already SUCCEEDED (the refund path alerts admins about that
+ * settlement that already SUCCEEDED (its caller alerts the admins about that
  * conflict) and is idempotent across webhook redelivery; a no-match (e.g. the
  * settlement was legitimately re-pointed at a newer intent) is a no-op.
  * stripePaymentIntentId is deliberately KEPT, as the record of what was refunded;
  * this write moves `updatedAt`, so the next settle attempt mints under a key of
  * its own (`settlementAttempt`) and Stripe cannot replay the refunded intent.
  *
- * Returns whether this call changed the row, so a refund the app did not make is
- * reported to the admins by the call that recorded it and by no replay.
+ * Says whether this call changed the row, so a refund the app did not make is
+ * reported to the admins by the call that recorded it and by no replay. When it
+ * did not, the row is read again under the same lock, for a group paid meanwhile.
  */
 export async function markGroupSettlementIntentRefunded(
   paymentIntentId: string
-): Promise<boolean> {
+): Promise<GroupSettlementRefundMark> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const { count } = await tx.groupBookingSettlement.updateMany({
@@ -1672,7 +1682,14 @@ export async function markGroupSettlementIntentRefunded(
       },
       data: { status: PaymentStatus.REFUNDED },
     });
-    return count > 0;
+    if (count > 0) return { outcome: "recorded" };
+    const current = await tx.groupBookingSettlement.findUnique({
+      where: { stripePaymentIntentId: paymentIntentId },
+      select: { status: true, groupBooking: { select: { organiserBookingId: true } } },
+    });
+    return current?.status === PaymentStatus.SUCCEEDED
+      ? { outcome: "group_paid", organiserBookingId: current.groupBooking.organiserBookingId }
+      : { outcome: "unchanged" };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 

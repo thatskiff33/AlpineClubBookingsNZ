@@ -20,6 +20,10 @@ const mocks = vi.hoisted(() => ({
   claimedGroupFindMany: vi.fn(),
   claimedGroupFindUnique: vi.fn(),
   lastClaimedFindFirst: vi.fn(),
+  // ALP-1126: the same question asked before the lock, and the kept group's alert.
+  claimedBeforeTheLock: vi.fn(),
+  keptGroupFindUnique: vi.fn(),
+  settleableFindMany: vi.fn(),
   txExecuteRaw: vi.fn(),
   transaction: vi.fn(),
   cancelPaymentIntent: vi.fn(),
@@ -75,7 +79,9 @@ vi.mock("@/lib/prisma", () => ({
       findMany: mocks.settlementFindMany,
       findUnique: mocks.settlementDetailFindUnique,
     },
+    booking: { findFirst: mocks.claimedBeforeTheLock, findMany: mocks.settleableFindMany },
     groupBooking: {
+      findUniqueOrThrow: mocks.keptGroupFindUnique,
       findMany: (args: { where: { settlement?: unknown } }) =>
         args.where.settlement ? mocks.claimedGroupFindMany(args) : mocks.groupBookingFindMany(args),
     },
@@ -209,6 +215,7 @@ function confirmedChild(id: string) {
     finalPriceCents: 14000,
     payment: { changeFeeCents: 1000 },
     member: { email: `${id}@example.com`, firstName: "Jo" },
+    updatedAt: new Date(NOW.getTime() - 49 * HOUR),
   };
 }
 
@@ -223,6 +230,9 @@ beforeEach(() => {
     const scans = await Promise.all(mocks.settlementFindMany.mock.results.map((scan) => scan.value));
     return scans.flat().find((row) => row.id === where.id);
   });
+  mocks.claimedBeforeTheLock.mockImplementation((args: unknown) => mocks.lastClaimedFindFirst(args));
+  mocks.settleableFindMany.mockResolvedValue([confirmedChild("child-1"), confirmedChild("child-2")]);
+  mocks.keptGroupFindUnique.mockResolvedValue(staleSettlement().groupBooking);
   mocks.settlementUpdate.mockResolvedValue({});
   mocks.bookingUpdate.mockResolvedValue({});
   mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
@@ -1147,6 +1157,146 @@ describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () =>
 
     expect((await reapStaleGroupSettlements(NOW)).reaped).toBe(reaped);
     expect(mocks.bookingUpdateMany).toHaveBeenCalledTimes(reaped);
+  });
+
+  it("asks again under the lock: a bed claimed since the first look is kept", async () => {
+    mocks.settlementFindMany.mockResolvedValueOnce([staleSettlement()]).mockResolvedValueOnce([]);
+    mocks.claimedBeforeTheLock.mockResolvedValue({ updatedAt: LONG_AGO });
+    mocks.lastClaimedFindFirst.mockResolvedValue({ updatedAt: new Date(NOW.getTime() - 1000) });
+    mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1")]);
+
+    expect((await reapStaleGroupSettlements(NOW)).reaped).toBe(0);
+    expect(mocks.lastClaimedFindFirst).toHaveBeenCalledTimes(1);
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.settlementUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("tells nobody a group was released when a bed claimed moments ago keeps it: the claim is read before the invoice", async () => {
+    const row = staleSettlement({ source: "INTERNET_BANKING", stripePaymentIntentId: null, xeroInvoiceId: "xinv_gone" });
+    mocks.settlementFindMany.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+    mocks.readInvoiceState.mockResolvedValue({ kind: "not_found" });
+    mocks.lastClaimedFindFirst.mockResolvedValue({ updatedAt: new Date(NOW.getTime() - HOUR) });
+
+    expect(await reapStaleGroupSettlements(NOW)).toMatchObject({ reaped: 0, heldForUnreadableInvoice: 0 });
+    expect(mocks.alertInvoice).not.toHaveBeenCalled();
+    expect(mocks.readInvoiceState).not.toHaveBeenCalled();
+  });
+
+  it("gives a refunded group's joiner their own full window: one whose place an officer approved since the refund is not cancelled", async () => {
+    const approved = { ...confirmedChild("child-approved"), updatedAt: new Date(NOW.getTime() - 47 * HOUR) };
+    const failed = staleSettlement({ id: "settle-failed", status: PaymentStatus.FAILED });
+    mocks.settlementFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([refundedRow(), failed]);
+    mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1"), approved]);
+
+    await reapStaleGroupSettlements(NOW);
+
+    // The refunded group's one, then both of the failed group's, as before.
+    expect(mocks.bookingUpdateMany.mock.calls.map(([args]) => args.where.id)).toEqual([
+      "child-1",
+      "child-1",
+      "child-approved",
+    ]);
+  });
+
+  describe("a group whose check-in day has passed", () => {
+    /** NOW is midday on 1 August at the club. */
+    const DAYS = [
+      ["the day before arrival", "2026-08-02", false],
+      ["arrival day", "2026-08-01", false],
+      ["the day after arrival", "2026-07-31", true],
+    ] as const;
+    const arriving = (checkIn: string, status: PaymentStatus) => {
+      const { groupBooking } = staleSettlement();
+      const organiserBooking = { checkIn: new Date(checkIn), checkOut: new Date("2026-08-04") };
+      return staleSettlement({ status, groupBooking: { ...groupBooking, status: "OPEN", organiserBooking } });
+    };
+    /** Each way the clean-up reaches a group with no completed payment. */
+    const REACHED = [
+      ["holding beds on a refunded payment", (checkIn: string) => {
+        mocks.settlementFindMany.mockImplementation(async ({ where }) =>
+          where.OR[0].status === PaymentStatus.FAILED ? [] : [arriving(checkIn, PaymentStatus.REFUNDED)]);
+      }],
+      ["holding beds with no settlement", (checkIn: string) => {
+        mocks.settlementFindMany.mockResolvedValue([]);
+        mocks.claimedGroupFindMany.mockResolvedValue([{ id: "group-1", ...arriving(checkIn, PaymentStatus.PENDING).groupBooking }]);
+        mocks.claimedGroupFindUnique.mockResolvedValue({ status: "OPEN", organiserBookingId: "org-booking-1", settlement: null });
+      }],
+      ["released after a refund and due to expire", (checkIn: string) => {
+        mocks.settlementFindMany.mockImplementation(async ({ where }) =>
+          where.OR[0].status === PaymentStatus.FAILED ? [arriving(checkIn, PaymentStatus.REFUNDED)] : []);
+        mocks.settlementFindUnique.mockResolvedValue(arriving(checkIn, PaymentStatus.REFUNDED));
+      }],
+    ] as const;
+
+    beforeEach(() => {
+      mocks.lastClaimedFindFirst.mockResolvedValue({ updatedAt: LONG_AGO });
+      mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1"), confirmedChild("child-2")]);
+    });
+
+    it.each(REACHED.flatMap(([how, reach]) => DAYS.map(([day, checkIn, kept]) => ({ how, day, reach, checkIn, kept }))))(
+      "$how, on $day: kept is $kept",
+      async ({ reach, checkIn, kept }) => {
+        reach(checkIn);
+
+        const result = await reapStaleGroupSettlements(NOW);
+
+        expect(result.heldForStartedStay).toBe(kept ? 1 : 0);
+        expect(result.releasedChildBookings + result.cancelledChildBookings).toBe(kept ? 0 : 2);
+        expect(mocks.bookingUpdateMany).toHaveBeenCalledTimes(kept ? 0 : 2);
+        expect(mocks.sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(kept ? 1 : 0);
+        if (!kept) return;
+        expect(mocks.settlementUpdateMany).not.toHaveBeenCalled();
+        expect(mocks.processWaitlistForDates).not.toHaveBeenCalled();
+        for (const send of [mocks.sendSettlementExpired, mocks.sendJoinReleased, mocks.sendJoinCancelled]) {
+          expect(send).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it("tells the treasurer once over several runs, whichever way the group is reached, with what was kept, why and what to do", async () => {
+      const claimed = new Set<string>();
+      mocks.claimAlertCooldown.mockImplementation(async ({ key }: { key: string }) => !claimed.has(key) && !!claimed.add(key));
+
+      for (const [, reach] of REACHED) {
+        reach("2026-07-31");
+        expect((await reapStaleGroupSettlements(NOW)).heldForStartedStay).toBe(1);
+        expect((await reapStaleGroupSettlements(NOW)).heldForStartedStay).toBe(1);
+        mocks.claimedGroupFindMany.mockResolvedValue([]);
+      }
+
+      expect([...claimed]).toEqual(["group-kept-after-check-in:group-1"]);
+      expect(mocks.sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+      const [alert] = mocks.sendAdminPaymentFailureAlert.mock.calls[0];
+      expect(alert).toMatchObject({ memberName: "Olive Organiser", amountCents: 30000, paymentIntentId: "group booking group-1" });
+      expect(alert.errorMessage).toMatch(/left their bookings as they are/);
+      expect(alert.errorMessage).toMatch(/may already be at the lodge, and the organiser may have paid the club directly/);
+      expect(alert.errorMessage).toMatch(/cannot record that payment/);
+      expect(alert.errorMessage).toMatch(/can still pay by card/);
+      expect(alert.errorMessage).toMatch(/A Full Admin can cancel/);
+    });
+
+    it("does not count or alert a group nobody is owed for", async () => {
+      REACHED[2][1]("2026-07-31");
+      mocks.bookingFindMany.mockResolvedValue([]);
+      expect((await reapStaleGroupSettlements(NOW)).heldForStartedStay).toBe(0);
+      REACHED[0][1]("2026-07-31");
+      mocks.lastClaimedFindFirst.mockResolvedValue(null);
+      expect((await reapStaleGroupSettlements(NOW)).heldForStartedStay).toBe(0);
+      expect(mocks.sendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+    });
+
+    it.each([PaymentStatus.PENDING, PaymentStatus.FAILED])("still releases a %s card group, as it always has", async (status) => {
+      mocks.settlementFindMany.mockResolvedValueOnce([arriving("2026-07-31", status)]).mockResolvedValueOnce([]);
+
+      expect(await reapStaleGroupSettlements(NOW)).toMatchObject({ reaped: 1, heldForStartedStay: 0 });
+      expect(mocks.sendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+    });
+
+    it("still expires a failed group's released joiners, as it always has", async () => {
+      mocks.settlementFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([arriving("2026-07-31", PaymentStatus.FAILED)]);
+
+      expect(await reapStaleGroupSettlements(NOW)).toMatchObject({ cancelledChildBookings: 2, heldForStartedStay: 0 });
+    });
   });
 
   it("never takes the bed of a joiner who owes nothing, whatever the settlement", async () => {

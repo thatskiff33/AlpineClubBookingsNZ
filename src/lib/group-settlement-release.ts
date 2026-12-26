@@ -26,6 +26,7 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { processWaitlistForDates } from "@/lib/waitlist";
 import { committedGroupChildrenWhere } from "@/lib/xero-group-settlement-invoice-children";
+import { childBookingIdsOnBoundGroupInvoice } from "@/lib/xero-group-settlement-invoice-outbox";
 
 export type ReleasedChild = {
   id: string;
@@ -152,21 +153,32 @@ export async function releaseConfirmedChildrenInTx(
   return released;
 }
 
-/** Offer each freed bed to its own lodge's waitlist. Best-effort, after the commit. */
+/**
+ * Offer each freed bed to its own lodge's waitlist. Best-effort, after the commit
+ * and detached from it: a settle's caller is a waiting organiser. One after
+ * another, because each is a transaction of its own and a large group would
+ * otherwise ask for more connections than the pool holds. Once per joiner, even
+ * for the same nights: each pass makes at most one offer.
+ */
 export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat): void {
-  for (const child of released) {
-    processWaitlistForDates({
-      checkIn: child.checkIn,
-      checkOut: child.checkOut,
-      // Re-process the freed lodge's own queue, not the default lodge's.
-      lodgeId: child.lodgeId,
-    }, format).catch((err) =>
-      logger.error(
-        { err, bookingId: child.id },
-        "Failed to process waitlist after a group settlement release"
-      )
-    );
-  }
+  const offerInTurn = async () => {
+    for (const child of released) {
+      try {
+        await processWaitlistForDates({
+          checkIn: child.checkIn,
+          checkOut: child.checkOut,
+          // Re-process the freed lodge's own queue, not the default lodge's.
+          lodgeId: child.lodgeId,
+        }, format);
+      } catch (err) {
+        logger.error(
+          { err, bookingId: child.id },
+          "Failed to process waitlist after a group settlement release"
+        );
+      }
+    }
+  };
+  void offerInTurn();
 }
 
 /**
@@ -183,7 +195,9 @@ export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat)
  * invoice still to be raised, is for exactly the joiners now confirmed: another
  * press may have been handed that payment, which writes nothing to the row, and an
  * invoice not raised yet bills whoever is confirmed when it is. One already raised
- * bills the joiners it names, whatever the total now is. A cancelled group is the
+ * bills the joiners it names, whatever the total now is, so one that arrived
+ * after the claim keeps those it names and gives back the rest: left claimed, the
+ * bank transfer it asks for would settle nobody. A cancelled group is the
  * cancellation's to clean up. Never throws: the settle's own failure is the answer
  * the organiser is given, and the clean-up cron releases whatever this could not.
  *
@@ -225,12 +239,19 @@ export async function releaseFailedSettleClaim({
       });
       if (!group || group.status === GroupBookingStatus.CANCELLED) return [];
       const { settlement } = group;
+      let unpaidIds = claimedIds;
       if (settlement) {
         if (organiserHasPaidSettlement(settlement)) return [];
         // Another failed press may have restarted its clock, which is not a payment.
         const nothingToPay =
           settlement.status !== PaymentStatus.PENDING && !settlement.stripePaymentIntentId;
-        if (!nothingToPay && !onThePaymentRead(settlement, settlementAtClaim)) return [];
+        if (!nothingToPay && !onThePaymentRead(settlement, settlementAtClaim)) {
+          if (settlement.status !== PaymentStatus.PENDING || !settlement.xeroInvoiceId) return [];
+          const billedIds = await childBookingIdsOnBoundGroupInvoice(tx, settlement.id);
+          if (!billedIds) return [];
+          unpaidIds = claimedIds.filter((id) => !billedIds.includes(id));
+          if (unpaidIds.length === 0) return [];
+        }
         const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
         // A card declined since the claim is still open in the window that holds it.
         const outstanding =
@@ -241,7 +262,7 @@ export async function releaseFailedSettleClaim({
         if (outstanding && settlement.amountCents === groupSettlementTotalCents(confirmed)) return [];
       }
       const children = await releaseConfirmedChildrenInTx(tx, group.organiserBookingId, {
-        id: { in: claimedIds },
+        id: { in: unpaidIds },
       });
       if (settlement && settlement.status !== PaymentStatus.PENDING && children.length > 0) {
         await tx.groupBookingSettlement.updateMany({

@@ -5317,8 +5317,8 @@ path and the nightly expiry sweep `cron-member-guest-consent-expiry.ts`, because
 a decline or a lapse reprices the booking, can elect account credit, AND releases
 a bed, putting it in both cohorts), and the whole group-settlement lifecycle —
 settle (`group-settlement.ts` `settleConfirmedChildrenAndNotify`), the reaper
-(`cron-group-settlement-reaper.ts`), a failed card settle's release of its own
-claim (`group-settlement-release.ts`), `markGroupSettlementIntentFailed` /
+(`cron-group-settlement-reaper.ts`), a failed card or bank-transfer settle's
+release of its own claim (`group-settlement-release.ts`), `markGroupSettlementIntentFailed` /
 `markGroupSettlementIntentRefunded`, and the organiser-cancel FAILED claim
 (`group-cancel.ts`) — **all take `lock(1)`**, so any two operations on the same
 booking or settlement mutually exclude. The group-settlement paths in particular
@@ -7661,13 +7661,20 @@ settlement and releases only the ids it claimed, unless the group is cancelled,
 paid, on a payment its claim did not see or on an outstanding one, or an invoice
 not yet raised, for the confirmed total (a card declined since the claim
 included). A closed settlement with no card payment on it has nothing to pay, so
-it never stops the release. After a release it writes a FAILED or REFUNDED row
+it never stops the release. When the invoice worker has bound an invoice since the
+claim, it reads the joiners that invoice's queued request names, keeps those and
+releases the rest; a request that names nobody releases nobody. After a release it writes a FAILED or REFUNDED row
 back as it is, which restarts the expiry clock. It never throws, and the reaper
 is its backstop. The second re-reads that there is still no settlement and that
 the latest claim is past the deadline. The reaper's own release asks
 `groupSettlementReapDeadline` again of the row it has locked, leaves a group
 whose latest claim is under two hours old, and cancels the payment on that
-locked row, so a settle that got the lock first keeps its beds. Beds released
+locked row, so a settle that got the lock first keeps its beds. It asks about the
+latest claim once before the lock as well, so its invoice alerts never announce a
+release the locked check then refuses. The club's day, which decides whether a
+group is kept after its check-in day (`INV-PAY-016`), is read once per run
+outside every lock and handed in. The freed beds are offered to the waitlist one
+joiner after another, detached, because each offer is a transaction of its own. Beds released
 between a slower settle's claim and its attach change the total, so that settle
 refuses.
 
@@ -7687,7 +7694,13 @@ until it has stopped, it can still overwrite a paid row.
 
 A capture not yet applied is invisible to the row, so it stays with the
 webhook's superseded-capture refund. The apply asks Stripe whether its capture
-was refunded before it opens its transaction. No lock key or order is added; the
+was refunded before it opens its transaction. The webhook asks the apply again
+immediately before that refund, because a release can make the group match the
+payment again, and refunds nothing if it settles. No lock spans the Stripe call,
+so a settle can still land during it: the refunded mark then changes nothing,
+re-reads the row under its own `lock(1)`, and answers `group_paid`, which sends
+the admins a different alert, once per payment. If the process stops between that
+mark and storing the alert, a redelivery finds a paid group and is silent. No lock key or order is added; the
 two releases above are the only new sites.
 
 A joiner's payer is decided under the same `lock(1)` (`INV-PAY-109`, #3672):

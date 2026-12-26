@@ -15,5 +15,20 @@
   places that were released. It says that no completed payment is recorded, not
   that no money has been taken, and asks them to contact the club if money has
   left their account. The joiners' emails also say that no completed payment is
-  recorded. The first clean-up after this update also releases beds left held
-  in the past by a refunded or never-started payment, and emails those groups.
+  recorded.
+
+  A group on one of those two paths whose check-in day has already passed is
+  not touched: it keeps its beds and bookings, and the club's admins are
+  emailed once to say so and what they can do. If a card payment is refunded
+  because the group's total changed, the app now checks once more that the
+  group has not just been paid with it, and warns the admins if it was paid
+  during the refund.
+
+  **The first clean-up after this update also deals with old groups.** It
+  releases beds left held by a refunded or never-started payment, and emails
+  those groups. Where the beds behind an old refunded payment were already
+  released, it cancels the joiners who are still unpaid straight away. Those
+  joiners are emailed that no completed payment is recorded for their place,
+  that their pending booking has been cancelled, that nothing was charged to
+  them, and that they can make their own booking. The organiser is not emailed
+  about those cancellations.

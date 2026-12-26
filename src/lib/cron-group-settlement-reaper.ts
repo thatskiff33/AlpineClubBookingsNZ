@@ -29,7 +29,9 @@
  *
  * A settle that stopped after claiming its beds and before recording any
  * settlement leaves no row to work from, so those groups are found by their
- * joiners and released on the same deadline (ALP-1126).
+ * joiners and released on the same deadline (ALP-1126). Those groups, and a
+ * REFUNDED one, are neither released nor expired once their check-in day has
+ * passed: they are kept, and the treasurer is told once (`INV-PAY-016`).
  *
  * Second phase (#1094): reverted children cannot be paid by the joiner (the
  * organiserSettled flag blocks joiner payment by design), so if the organiser
@@ -92,10 +94,11 @@ import {
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { XeroReconnectRequiredError } from "@/lib/xero-api-client";
 import {
+  alertGroupKeptAfterCheckInOnce,
   alertGroupSettlementInvoice,
   alertGroupSettlementStartedStayOnce,
 } from "@/lib/group-settlement-invoice-alerts";
-import { bookingStayHasStarted } from "@/lib/booking-edit-policy";
+import { bookingCheckInDayHasPassed, bookingStayHasStarted } from "@/lib/booking-edit-policy";
 import { clubTodayForStartedStay } from "@/lib/club-today-for-started-stay";
 import { UNREADABLE_INVOICE_HOLD_BOUND_MS } from "@/lib/unreadable-invoice-hold-bound";
 import { recordBookingEvent } from "@/lib/booking-events";
@@ -159,9 +162,10 @@ export interface GroupSettlementReapResult {
   heldForUnreadableInvoice: number;
   /**
    * #3635 (`INV-PAY-016`): Internet Banking groups NOT released because the
-   * stay has started (their invoice unpaid, missing or unreadable in Xero).
-   * Kept, with one treasurer alert, for reconciliation by hand, the rule a
-   * single booking's hold follows.
+   * stay has started (their invoice unpaid, missing or unreadable in Xero), and
+   * (ALP-1126) groups with a refunded payment or no settlement, neither released
+   * nor cancelled once their check-in day has passed. Kept, with one treasurer
+   * alert, for reconciliation by hand, the rule a single booking's hold follows.
    */
   heldForStartedStay: number;
   /**
@@ -216,6 +220,14 @@ const OWING_CHILD_WHERE = {
 } satisfies Prisma.BookingWhereInput;
 
 /**
+ * ALP-1126 (`INV-PAY-016`): the clean-up found joiners it would have released or
+ * cancelled, on a group whose check-in day has passed, and wrote nothing. They
+ * may be at the lodge, on a payment the club took directly. Asked only of a
+ * refunded settlement and of a claim with none.
+ */
+const KEPT_AFTER_CHECK_IN = "kept_after_check_in";
+
+/**
  * The settlements the clean-up may release once `groupSettlementReapDeadline`
  * has passed. One that was refunded counts while a joiner still holds a bed on
  * it (ALP-1126); its row stays REFUNDED for good, so without that condition every
@@ -261,6 +273,8 @@ export async function reapStaleGroupSettlements(
 }
 
 async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettlementReapResult> {
+  // Read once, outside every lock (`INV-LOCK-004`).
+  const clubToday = await clubTodayForStartedStay(now);
   const candidates = await prisma.groupBookingSettlement.findMany({
     where: reapableSettlementWhere(now),
     select: {
@@ -305,6 +319,10 @@ async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettle
     }
 
     try {
+      const { organiserBookingId } = settlement.groupBooking;
+      // Asked first, or the invoice's alerts would say a group was released that
+      // the same question under the lock then keeps.
+      if (claimedMomentsAgo(await latestClaimAt(prisma, organiserBookingId), now)) continue;
       const invoiceGate = await invoiceAllowsRelease(settlement, {
         now,
         deadline,
@@ -324,10 +342,15 @@ async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettle
         continue;
       }
       const released = await releaseSettlementChildren(settlement.id, {
-        organiserBookingId: settlement.groupBooking.organiserBookingId,
+        organiserBookingId,
         checkIn: settlement.groupBooking.organiserBooking.checkIn,
         now,
+        clubToday,
       });
+      if (released === KEPT_AFTER_CHECK_IN) {
+        await keepAfterCheckIn(settlement.groupBookingId, result, format);
+        continue;
+      }
       if (released === null || released.children.length === 0) {
         // Settled (or already reaped) in the meantime — nothing to release,
         // nothing to notify. A rerun lands here, keeping the cron idempotent.
@@ -350,9 +373,9 @@ async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettle
     }
   }
 
-  await releaseClaimsWithNoSettlement(now, result, format);
+  await releaseClaimsWithNoSettlement(now, clubToday, result, format);
 
-  await expireReapedChildren(now, result);
+  await expireReapedChildren(now, clubToday, result, format);
 
   const leftBehind = await releaseJoinersLeftBehindPaidSettlements(now);
   result.releasedToMemberPays = leftBehind.released;
@@ -450,6 +473,7 @@ const ORGANISER_ON_RELEASE_SELECT = {
  */
 async function releaseClaimsWithNoSettlement(
   now: Date,
+  clubToday: Date,
   result: GroupSettlementReapResult,
   format: ClubFormat
 ): Promise<void> {
@@ -473,7 +497,12 @@ async function releaseClaimsWithNoSettlement(
       const released = await releaseClaimWithNoSettlement(group.id, {
         checkIn: group.organiserBooking.checkIn,
         now,
+        clubToday,
       });
+      if (released === KEPT_AFTER_CHECK_IN) {
+        await keepAfterCheckIn(group.id, result, format);
+        continue;
+      }
       if (released.length === 0) continue;
       await finishReap({
         group,
@@ -492,6 +521,20 @@ async function releaseClaimsWithNoSettlement(
   }
 }
 
+/** Post-commit: the group was kept past its check-in day. Count it, and tell the treasurer once. */
+async function keepAfterCheckIn(
+  groupBookingId: string,
+  result: GroupSettlementReapResult,
+  format: ClubFormat
+): Promise<void> {
+  result.heldForStartedStay += 1;
+  logger.warn(
+    { groupBookingId },
+    "Group with no completed payment kept after its check-in day; left for reconciliation by hand"
+  );
+  await alertGroupKeptAfterCheckInOnce(groupBookingId, format);
+}
+
 /** When a joiner the organiser owes for was last written to: at their bed's claim, or after it. */
 async function latestClaimAt(tx: Prisma.TransactionClient, organiserBookingId: string) {
   const latest = await tx.booking.findFirst({
@@ -502,11 +545,16 @@ async function latestClaimAt(tx: Prisma.TransactionClient, organiserBookingId: s
   return latest?.updatedAt ?? null;
 }
 
+/** A press claims the beds before it writes to the settlement, which is still on its old clock. */
+function claimedMomentsAgo(claimedAt: Date | null, now: Date): boolean {
+  return claimedAt !== null && now.getTime() < claimedAt.getTime() + MIN_GRACE_MS;
+}
+
 /** One group of the phase above, everything re-read under `lock(1)`. */
 async function releaseClaimWithNoSettlement(
   groupBookingId: string,
-  { checkIn, now }: { checkIn: Date; now: Date }
-): Promise<ReleasedChild[]> {
+  { checkIn, now, clubToday }: { checkIn: Date; now: Date; clubToday: Date }
+): Promise<ReleasedChild[] | typeof KEPT_AFTER_CHECK_IN> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const group = await tx.groupBooking.findUnique({
@@ -516,6 +564,7 @@ async function releaseClaimWithNoSettlement(
     if (!group || group.status === GroupBookingStatus.CANCELLED || group.settlement) return [];
     const claimedAt = await latestClaimAt(tx, group.organiserBookingId);
     if (!claimedAt || now < groupSettlementReapDeadline(claimedAt, checkIn)) return [];
+    if (bookingCheckInDayHasPassed(checkIn, clubToday)) return KEPT_AFTER_CHECK_IN;
     return releaseConfirmedChildrenInTx(tx, group.organiserBookingId, OWING_CHILD_WHERE);
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
@@ -524,14 +573,18 @@ async function releaseClaimWithNoSettlement(
  * Second phase (#1094): cancel PAYMENT_PENDING organiser-settled children of
  * FAILED settlements that sat unretried through another full reap window.
  * ALP-1126: a REFUNDED one's too, but only joiners from before its clock last
- * started. The row stays REFUNDED after its beds are released, so someone who
- * joins the group later would otherwise be cancelled on the old deadline.
+ * started who have sat a full window themselves. The row stays REFUNDED after its
+ * beds are released, so someone who joins the group later, or whose place an
+ * officer approves later, would otherwise be cancelled on the old deadline. And
+ * only until the check-in day has passed (`KEPT_AFTER_CHECK_IN`).
  * Scanned fresh after phase one so a settlement reaped in this run (whose
  * `updatedAt` the reap just refreshed) is never expired in the same run.
  */
 async function expireReapedChildren(
   now: Date,
-  result: GroupSettlementReapResult
+  clubToday: Date,
+  result: GroupSettlementReapResult,
+  format: ClubFormat
 ): Promise<void> {
   const failedSettlements = await prisma.groupBookingSettlement.findMany({
     where: {
@@ -563,7 +616,12 @@ async function expireReapedChildren(
         organiserBookingId: settlement.groupBooking.organiserBookingId,
         checkIn: settlement.groupBooking.organiserBooking.checkIn,
         now,
+        clubToday,
       });
+      if (cancelled === KEPT_AFTER_CHECK_IN) {
+        await keepAfterCheckIn(settlement.groupBookingId, result, format);
+        continue;
+      }
       if (cancelled === null || cancelled.length === 0) {
         // Retried, settled, or already expired in the meantime — nothing to
         // cancel, nothing to notify. A rerun lands here, keeping the cron
@@ -743,8 +801,9 @@ async function invoiceAllowsRelease(
  * Revert the settlement's CONFIRMED unpaid children to PAYMENT_PENDING under
  * the same advisory lock the settle path takes. Returns null when the
  * settlement was paid, or its clock restarted, since the scan, or a bed was
- * claimed moments ago: the payment, or the attempt at one, wins (ALP-1126). The
- * payment id returned is the locked row's: the one the released beds were on.
+ * claimed moments ago: the payment, or the attempt at one, wins (ALP-1126). A
+ * refunded one is kept once its check-in day has passed. The payment id returned
+ * is the locked row's: the one the released beds were on.
  */
 async function releaseSettlementChildren(
   settlementId: string,
@@ -752,8 +811,13 @@ async function releaseSettlementChildren(
     organiserBookingId,
     checkIn,
     now,
-  }: { organiserBookingId: string; checkIn: Date; now: Date }
-): Promise<{ children: ReleasedChild[]; stripePaymentIntentId: string | null } | null> {
+    clubToday,
+  }: { organiserBookingId: string; checkIn: Date; now: Date; clubToday: Date }
+): Promise<
+  | { children: ReleasedChild[]; stripePaymentIntentId: string | null }
+  | typeof KEPT_AFTER_CHECK_IN
+  | null
+> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
 
@@ -781,10 +845,11 @@ async function releaseSettlementChildren(
     const refunded = current.status === PaymentStatus.REFUNDED;
     // A cancelled group's joiners are the cancellation's to clean up.
     if (refunded && current.groupBooking.status === GroupBookingStatus.CANCELLED) return null;
-    // A press claims the beds before it writes to the row, which is still on its
-    // old clock while the press waits for Stripe.
     const claimedAt = await latestClaimAt(tx, organiserBookingId);
-    if (claimedAt && now.getTime() < claimedAt.getTime() + MIN_GRACE_MS) return null;
+    if (claimedMomentsAgo(claimedAt, now)) return null;
+    if (refunded && claimedAt && bookingCheckInDayHasPassed(checkIn, clubToday)) {
+      return KEPT_AFTER_CHECK_IN;
+    }
 
     const children = await releaseConfirmedChildrenInTx(tx, organiserBookingId, OWING_CHILD_WHERE);
 
@@ -856,8 +921,9 @@ async function cancelReapedChildren(
     organiserBookingId,
     checkIn,
     now,
-  }: { organiserBookingId: string; checkIn: Date; now: Date }
-): Promise<ReleasedChild[] | null> {
+    clubToday,
+  }: { organiserBookingId: string; checkIn: Date; now: Date; clubToday: Date }
+): Promise<ReleasedChild[] | typeof KEPT_AFTER_CHECK_IN | null> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
 
@@ -880,7 +946,7 @@ async function cancelReapedChildren(
     }
     if (refunded && current.groupBooking.status === GroupBookingStatus.CANCELLED) return null;
 
-    const children = await tx.booking.findMany({
+    const pending = await tx.booking.findMany({
       where: {
         parentBookingId: organiserBookingId,
         organiserSettled: true,
@@ -888,8 +954,14 @@ async function cancelReapedChildren(
         status: BookingStatus.PAYMENT_PENDING,
         ...(refunded ? { createdAt: { lt: current.updatedAt } } : {}),
       },
-      select: RELEASED_CHILD_SELECT,
+      select: { ...RELEASED_CHILD_SELECT, updatedAt: true },
     });
+    const children = refunded
+      ? pending.filter((child) => now >= groupSettlementReapDeadline(child.updatedAt, checkIn))
+      : pending;
+    if (refunded && children.length > 0 && bookingCheckInDayHasPassed(checkIn, clubToday)) {
+      return KEPT_AFTER_CHECK_IN;
+    }
 
     const claimedChildren: typeof children = [];
     for (const child of children) {

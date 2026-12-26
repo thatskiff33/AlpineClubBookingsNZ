@@ -85,8 +85,8 @@ export function refuseChangeToBoundSettlement(
   change: SettlementChange,
   /**
    * Set by the settle transaction, which runs after the claim transaction has
-   * committed: its refusal cannot say nothing changed, because the beds it
-   * claimed stay claimed until the organiser's next settle or the reaper.
+   * committed: its refusal cannot say nothing changed, because beds were claimed
+   * in between. The settle gives back those it claimed, right after refusing.
    */
   options?: { afterClaim?: boolean }
 ): void {

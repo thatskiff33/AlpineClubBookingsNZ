@@ -168,7 +168,7 @@ const {
     settledBookingIds: [],
   }),
   mockMarkGroupSettlementIntentFailed: vi.fn().mockResolvedValue(undefined),
-  mockMarkGroupSettlementIntentRefunded: vi.fn().mockResolvedValue(undefined),
+  mockMarkGroupSettlementIntentRefunded: vi.fn().mockResolvedValue({ outcome: "recorded" }),
   mockGroupBookingFindUnique: vi.fn().mockResolvedValue(null),
   // #2700 close, #2760 close-or-write, #2773 both handlers.
   // `existingStatus: null` is the healthy default: nothing was already there, so
@@ -2320,6 +2320,61 @@ describe("Stripe webhook Xero alerting", () => {
     expect(mockMarkGroupSettlementIntentRefunded).not.toHaveBeenCalled();
   });
 
+  // ALP-1126: beds given back can make the payment fit its group again between
+  // the first answer and the refund, so the apply is asked again just before it.
+  describe("a group payment asked about again just before its refund", () => {
+    const askedTwice = (second: Record<string, unknown> | Error) => {
+      mockConstructWebhookEvent.mockReturnValue(groupSettlementSucceededEvent("evt_group_asked_twice", "pi_group_mismatch"));
+      mockApplyGroupSettlementSucceeded.mockResolvedValueOnce({ outcome: "amount_mismatch", settledBookingIds: [] });
+      if (second instanceof Error) mockApplyGroupSettlementSucceeded.mockRejectedValueOnce(second);
+      else mockApplyGroupSettlementSucceeded.mockResolvedValueOnce({ settledBookingIds: [], ...second });
+      return POST(makeRequest());
+    };
+    const told = () => mockSendAdminPaymentFailureAlert.mock.calls.map(([alert]) => alert.errorMessage);
+
+    it.each([
+      ["it settles the group now", { outcome: "settled" }],
+      ["the organiser's own window settled the group with it", { outcome: "already_settled" }],
+      ["its refund is already on record", { outcome: "refunded" }],
+    ])("refunds nothing and tells nobody when %s", async (_label, second) => {
+      expect((await askedTwice(second)).status).toBe(200);
+
+      expect(mockListRefundsForPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(mockApplyGroupSettlementSucceeded.mock.invocationCallOrder[1]);
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+      expect(mockMarkGroupSettlementIntentRefunded).not.toHaveBeenCalled();
+      expect(told()).toEqual([]);
+    });
+
+    it("refunds nothing, and says so once, when it finds the refund already made in Stripe", async () => {
+      expect((await askedTwice({ outcome: "refunded", refundMark: { outcome: "recorded" } })).status).toBe(200);
+
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+      expect(told()).toEqual([expect.stringContaining("was already refunded in Stripe")]);
+    });
+
+    it("tells the admins what the second answer was when the payment is still owed back", async () => {
+      expect((await askedTwice({ outcome: "cancelled" })).status).toBe(200);
+
+      expect(mockProcessRefund).toHaveBeenCalledTimes(1);
+      expect(told()).toEqual([expect.stringContaining("whose organiser cancellation was already fenced")]);
+    });
+
+    it("never says no bookings were settled when the group was paid with it during the refund", async () => {
+      mockMarkGroupSettlementIntentRefunded.mockResolvedValueOnce({ outcome: "group_paid", organiserBookingId: "org-booking" });
+      expect((await askedTwice({ outcome: "amount_mismatch" })).status).toBe(200);
+
+      expect(mockProcessRefund).toHaveBeenCalledTimes(1);
+      expect(told()).toEqual([expect.stringMatching(/^This group is marked paid, but its payment pi_group_mismatch/)]);
+    });
+
+    it("tries no refund, and tells nobody one failed, when it cannot be asked: Stripe delivers again", async () => {
+      expect((await askedTwice(new Error("database restarting"))).status).toBe(500);
+
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+      expect(told()).toEqual([]);
+    });
+  });
+
   // ALP-1113: the apply found the capture already refunded in Stripe.
   describe("a group payment found already refunded in Stripe", () => {
     const ALREADY_REFUNDED =
@@ -2336,7 +2391,7 @@ describe("Stripe webhook Xero alerting", () => {
       });
     }
 
-    function deliver(eventId: string, applied: { outcome: string; refundRecorded?: boolean }) {
+    function deliver(eventId: string, applied: { outcome: string; refundMark?: { outcome: string; organiserBookingId?: string } }) {
       mockConstructWebhookEvent.mockReturnValue(
         groupSettlementSucceededEvent(eventId, "pi_group_mismatch"),
       );
@@ -2361,7 +2416,7 @@ describe("Stripe webhook Xero alerting", () => {
 
       const second = await deliver("evt_group_mark_lost", {
         outcome: "refunded",
-        refundRecorded: true,
+        refundMark: { outcome: "recorded" },
       });
 
       expect(second.status).toBe(200);
@@ -2393,7 +2448,7 @@ describe("Stripe webhook Xero alerting", () => {
 
       const response = await deliver("evt_group_refunded_cancelled", {
         outcome: "refunded",
-        refundRecorded: true,
+        refundMark: { outcome: "recorded" },
       });
 
       expect(response.status).toBe(200);
@@ -2407,7 +2462,7 @@ describe("Stripe webhook Xero alerting", () => {
     });
 
     it.each([
-      ["another delivery recorded it first, so this one changed nothing", { refundRecorded: false }],
+      ["another delivery recorded it first, so this one changed nothing", { refundMark: { outcome: "unchanged" } }],
       ["the settlement was already marked refunded, as on a replay", {}],
     ])("stays quiet when %s", async (_label, applied) => {
       groupIs(GroupBookingStatus.OPEN);

@@ -1136,12 +1136,12 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
   },
   "group-join-released": {
     triggerSummary:
-      "A joiner's held bed was released when the organiser's combined payment expired",
+      "A joiner's held bed was released because the organiser had not paid for it by the deadline (never paid, or paid and then refunded)",
     frequency: "One email per joiner whose held bed was released",
   },
   "group-join-cancelled": {
     triggerSummary:
-      "Reaped organiser-pays place was never retried, so the joiner's pending booking was cancelled (#1094)",
+      "A joiner's place the organiser was to pay for was still unpaid a full deadline after its bed was released, or after the payment was refunded, so the joiner's pending booking was cancelled (#1094)",
     frequency: "One email per cancelled joiner booking",
   },
   "membership-payment-recorded": {
