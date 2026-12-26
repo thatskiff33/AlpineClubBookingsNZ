@@ -88,8 +88,8 @@ import { CLEARED_FOUR_WAY_STATE, CLEARED_SET_ASIDE, hasUnfinishedReopen, Unfinis
  *
  * ## What it deliberately does NOT do
  *
- * It takes and pays no money, writes no allocation, sends no email, touches no
- * provider, and does not re-price the booking. What it does undo is the
+ * It takes and pays no money, writes no allocation, sends no email, calls no
+ * provider in its transaction, and does not re-price the booking. What it does undo is the
  * dismissal's own record: a withdrawn debt is restored and a "club keeps" close-out reversed (#5355,
  * `restoreReopenedHandBackDebt`), and a receipt set to 0 holds its cents again (ALP-1136, `INV-PAY-186`). A cancellation's own hand-back whose payment
  * has less cash still free than it was dismissed at goes back for that smaller amount (ALP-907, `reopenForLess`); no
@@ -107,10 +107,10 @@ import { CLEARED_FOUR_WAY_STATE, CLEARED_SET_ASIDE, hasUnfinishedReopen, Unfinis
  * the bounded-exception rule in `docs/CONCURRENCY_AND_LOCKING.md` forbids (the
  * closures that do take `lock(1)` take it inside their transaction only,
  * released before any call: `holdsGlobalLock` there). Reopening makes NO PROVIDER
- * CALL at all, so that exception has nothing to apply to.
+ * CALL under the key (ALP-1136 reads an invoice only after the commit), so that exception has nothing to apply to.
  *
  * The global key is still taken first. A reopen puts a settled money question
- * back on the queue (and, for a journal hand-back, restores its debt), so
+ * back on the queue (and, for a journal hand-back, restores its debt, and a never-arrived one's receipt, ALP-1136), so
  * it joins the settlement cohort that cancel, capture and refund serialise on.
  * It used to have a second reason: a reopened edit review re-armed the
  * pending-review fence against edits in flight. Edit reviews can no longer be

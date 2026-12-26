@@ -105,11 +105,12 @@ refuses. You can put the task back if the money does turn up, unless a newer tas
 already covers it.
 
 When you close the task the app reads the invoice from Xero again, so a real
-payment that has already replaced the mistake gets its task straight away. The app
-tells you when it has not read the invoice: because Xero couldn't be reached, or
-because the task is an older one, raised before the app recorded which payments it
-was for. Take the mistake out of Xero, then open the booking and choose **Sync from
-Xero now**. If the first payment is also deleted and typed in again while the
+payment that has already replaced the mistake gets its task straight away. If
+Xero couldn't be reached, the app says it has not finished and tries again by
+itself, even after a restart: you need do nothing. If the task is an older one,
+raised before the app recorded which payments it was for, the app does not read
+the invoice and says so. Take the mistake out of Xero, then open the booking and
+choose **Sync from Xero now**. If the first payment is also deleted and typed in again while the
 mistake is still in Xero, a new task for the mistake may appear: take the mistake
 out of Xero, then close that task the same way. The mistake may also
 have stopped the app clearing what the invoice still owed after the

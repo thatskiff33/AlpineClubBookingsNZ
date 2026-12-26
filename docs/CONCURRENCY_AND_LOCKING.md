@@ -10163,8 +10163,15 @@ against the matrix. No advisory key is added, and no order changes
   reopen leaves the receipt at 0 until it is finished (below): a delivery between
   the two reads it as holding its cents again, so it writes no second receipt.
   A real transfer delivered before the close is counted as the open task's money,
-  so the close reads the invoice from Xero again after its commit, outside every
-  lock (`rereadInvoiceOfNeverArrivedTask`); that delivery is this same settle.
+  so the close stores a reading of the invoice in its own transaction, after its
+  claim: one `XeroInboundEvent` insert that takes no lock
+  (`queueNeverArrivedReread`). After the commit, outside every lock, the door runs
+  that event (`rereadInvoiceOfNeverArrivedTask`), or the inbound job does: each
+  claims the event first, so one runs it. That delivery is this same settle.
+  For a task that reads as never arrived the settle also reads its dismissal
+  audit entries (`newestDismissReasons`), under the same locks: every writer of
+  one, on either release, holds `lock(1)`, so the newest entry is the last close.
+  It is a read of committed rows and takes no lock of its own.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
   the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`
@@ -10251,7 +10258,10 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   reads its receipt before the claim, so a refusal leaves the task open, and
   after the withdrawal sets that receipt to 0 and recounts the payment and the
   journal, under the Payment row it holds. A lost claim posts and audits
-  nothing. A completion reads the receipts of the payment's other unpaid tasks,
+  nothing, and stores no reading. A completion of a late transfer's task first
+  reads the payment's other tasks for one an older server marked paid
+  (`refuseIfOlderServerPaidSameMoney`), under `lock(1)` and before its claim, so
+  a refusal writes nothing. A completion reads the receipts of the payment's other unpaid tasks,
   open or dismissed, under `lock(1)`, which every close, reopen and raise of one
   holds, and places its refund on them last, the open ones' at the very end.
   An approved appeal's bank part the member declined (#5740) takes the
@@ -10273,6 +10283,10 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   (ALP-1136), its receipt is restored under it before the free cash is read, so
   the claim's amount is capped by the cash the payment then holds. A task raised
   in its place since the close, read under the same `lock(1)`, refuses it first.
+  The receipt write comes before the claim, in the same transaction: a lost
+  claim throws, so the write rolls back with it. A dismissed task that still
+  holds `neverArrivedReceiptCents` under another outcome (an older server closed
+  it again) takes the same Payment row and the same restore.
 - **The unfinished reopen's finish** (`finishUnfinishedReopen#1`, blue-green
   overlap). An older server's reopen leaves the task OPEN with
   `dismissalOutcome` set and a kept hand-back's close-out live. Every closure

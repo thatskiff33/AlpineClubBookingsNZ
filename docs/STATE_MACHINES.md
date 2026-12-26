@@ -2451,11 +2451,20 @@ already dealt with = what was credited or handed back as late, or, when an earli
 hand-back task OPEN -> DISMISSED, outcome RAISED_IN_ERROR, neverArrivedReceiptCents = its receipt's cents (0 if it wrote none)
   receipt SUCCEEDED at its cents -> SUCCEEDED at 0 (reason xero_invoice_cash_never_arrived:<reason before>)
   payment and journal recounted, refund debt withdrawn
-  after the commit: the invoice read from Xero again, when the task recorded its payments
+  in the same transaction, when the task recorded its payments: a XeroInboundEvent RECEIVED for the invoice
+  after the commit: that event run at once; left RECEIVED or FAILED, the inbound job takes it
 DISMISSED -> OPEN: receipt back at its cents and reason, column cleared, debt restored
   refused when a task raised since the close does not list every payment this one recorded (one that lists them all
   was sized with the mistake taken off, so both stand)
+OPEN -> COMPLETED (Mark paid) of a late transfer's task: refused when another on the payment is COMPLETED with
+  neverArrivedReceiptCents still set (an older server paid it) and may be for the same transfer
 ```
+
+A server on the release before does not know this close. What it can leave, and
+how each is read, is in `late-cash-older-server.ts` and the migration's row in
+`BLUE_GREEN_MIGRATION_SAFETY.tsv`: a DISMISSED task that still holds
+`neverArrivedReceiptCents` is read by its newest dismissal audit entry, so one
+closed again there as raised in error counts as dealt with.
 
 That marker keeps the highest total an earlier one told of for the invoice. Its
 email is owed until sent, by the same claim, senders and retry as the floor alert

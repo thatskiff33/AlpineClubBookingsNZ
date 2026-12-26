@@ -269,8 +269,9 @@ member is told the club will arrange their refund.
      arrived after a cancellation. Xero showed a payment that was a mistake. The
      refund owed is cancelled, and any payment recorded with it is set to nothing
      in this booking's records, so Net Collected drops it. The app then checks
-     the invoice in Xero again and tells you if it could not, or if the task is
-     too old for it to try. Fix the mistake in Xero as well. If the money did
+     the invoice in Xero again. If it has not finished, it says so and tries
+     again by itself; if the task is too old for it to try, it asks you to use
+     **Sync from Xero now** on the booking. Fix the mistake in Xero as well. If the money did
      arrive and you gave it back as account credit, choose **Raised in error**
      instead. Refused once any of that transfer is marked paid back, or when the
      app can't tell which payment the refund was for.
@@ -281,7 +282,11 @@ member is told the club will arrange their refund.
    like any other dismissal: the refund is owed again exactly as before, and a
    payment set to nothing gets its amount back. One closed as never arrived can't
    be reopened once a newer task covers the transfer that replaced it. Marking it paid
-   or dismissing it clears any "Set aside" line.
+   or dismissing it clears any "Set aside" line. Rarely, while the app is being
+   updated, **Mark paid back** is refused on a late bank transfer's task because
+   an older refund on the booking, once closed as never arrived, was put back and
+   marked paid: the two may be for the same transfer. Check the bank statement
+   and follow the message (ALP-1136).
    This applies to every hand-back the club pays by bank transfer or in cash:
    a cash cancellation's, a booking change's, an approved appeal's, and the
    bank-transfer part of a card refund shortfall. A card refund

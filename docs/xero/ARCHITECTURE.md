@@ -1138,7 +1138,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `XeroConnection` | Single row (id `default`): the connected tenant, the access token's expiry and the only refresh lease. No secret. |
 | `XeroSyncOperation` | The ledger. `direction` INBOUND/OUTBOUND, `entityType`, `operationType`, optional `localModel`/`localId`, `idempotencyKey`, `correlationKey`, `replayable`, error fields, redacted request/response payloads, resulting Xero object identity, manual-resolution override fields, and `queueType` (the indexed outbox discriminator, set at enqueue from `requestPayload.queueType` and never updated; the outbox claims from it, #1271, #5228). **Status machine:** `PENDING → RUNNING → SUCCEEDED | FAILED`, plus `WAITING_PAYMENT → PENDING` for supplementary invoices held until their Stripe payment settles. Claims are optimistic `updateMany` transitions, so concurrent workers cannot double-run a row. |
 | `XeroObjectLink` | Local record ⇄ Xero object links with a `role` (e.g. `PRIMARY_INVOICE`, `REFUND_CREDIT_NOTE`, `CONTACT`, `ENTRANCE_FEE_INVOICE`) and `active` flag; unique on (local, xero, role). Canonical single-active scopes are enforced on upsert. |
-| `XeroInboundEvent` | Stored webhook/admin events. **Status machine:** `RECEIVED → PROCESSING → PROCESSED | FAILED` (FAILED retried after a backoff; PROCESSING past the webhook lease is taken over automatically, `INV-INT-039`). Unique `correlationKey` makes webhook delivery idempotent. |
+| `XeroInboundEvent` | Stored webhook/admin events, and the reading of an invoice a close as "The money never arrived" owes (`late-cash-reread.ts`, `INV-PAY-186`). **Status machine:** `RECEIVED → PROCESSING → PROCESSED | FAILED` (FAILED retried after a backoff; PROCESSING past the webhook lease is taken over automatically, `INV-INT-039`). Unique `correlationKey` makes webhook delivery idempotent. |
 | `ProcessedWebhookEvent` | Provider-scoped processing dedupe (`source`+`eventId` unique); the inbound worker claims a row before reconciling and releases it on failure. |
 | `WebhookValidationReceipt` | One row per provider recording the last valid intent-to-receive (ITR) validation ping (#2081): `validatedAt` + a non-reversible SHA-256 `keyFingerprint` of the webhook key that signed it (never the key). Drives the wizard's freshness-scoped, key-bound webhook Verify and the persistent amber "webhooks not configured" badge. |
 | `XeroSyncCursor` | Incremental checkpoints per (`resourceType`, `scope`) for contact/membership/invoice reconciliation. |
@@ -2495,12 +2495,20 @@ hand, so the task says to check first.
 Each task keeps the Xero ids of the payments a full reading listed when it was
 raised, and the receipt written with it (ALP-1136, `INV-PAY-186`). One closed as
 "The money never arrived" sets that receipt to 0, and the invoice is then read from
-Xero once more, after the commit, because a real payment may have landed while the
-task was open (`late-cash-reread.ts`). An officer waits on that reading, so it
-is tried twice at most, seconds apart. If it fails, the failure is logged, the
-close stands and the officer is told to sync the booking. A task with no ids kept
-is not read again, because the mistake could still be listed; the officer is told
-that too. A payment that stays in Xero after such a close is left out of the next reading; once it is gone, all the cash
+Xero once more, because a real payment may have landed while the task was open
+(`late-cash-reread.ts`). The close's own transaction stores that reading as a
+`XeroInboundEvent` for the invoice (source `late-transfer-never-arrived`), so a
+restart or a failed read does not lose it. After the commit the app runs that
+event at once, trying Xero twice at most, seconds apart, because an officer
+waits on it. If that does not finish, the close stands, the officer is told the
+app will try again by itself, and the inbound job takes the event like any
+other, with the usual retry after a failure. A task with no ids kept stores no
+reading, because the mistake could still be listed; the officer is told to sync
+the booking once it is out of Xero. A reading that Xero answers only in part
+counts as done (a stated limit, ALP-1202). While a deploy or a rollback
+overlaps, a server on the release before can leave such a task in ways this
+release reads for what they are (`late-cash-older-server.ts`; the migration's
+row in `BLUE_GREEN_MIGRATION_SAFETY.tsv` lists each). A payment that stays in Xero after such a close is left out of the next reading; once it is gone, all the cash
 there is owed as usual. One closed as "Raised in error" counts as dealt with for
 ever, because the member may have been credited by hand: if its payments have
 changed, the same alert goes once and no task is raised for that part.
