@@ -33,6 +33,7 @@ import {
   BOOKING_MONEY_RECONCILIATION_CENSUS_COMMAND,
 } from "@/lib/booking-money-census-job";
 import {
+  bookingMoneyCensusClassAction,
   describeBookingMoneyCensusClass,
   isBookingMoneyCensusDrift,
   parseBookingMoneyCensusSummary,
@@ -177,6 +178,11 @@ function classCounts(classes: readonly BookingMoneyCensusClassSummary[]): string
   return classes.map((entry) => `${describeBookingMoneyCensusClass(entry)} (${entry.count})`).join(", ");
 }
 
+/** What to do about each class that says so itself (#5668), as sentences after the counts. */
+function classActions(classes: readonly BookingMoneyCensusClassSummary[]): string {
+  return classes.flatMap((entry) => bookingMoneyCensusClassAction(entry) ?? []).map((action) => ` ${action}`).join("");
+}
+
 /** The bookings a set of classes names, in order, no more than a signal may list. */
 function classBookingRows(classes: readonly BookingMoneyCensusClassSummary[]) {
   return classes
@@ -247,7 +253,7 @@ export async function getMoneyCheckItems(
   const classDetails = (rows: ReturnType<typeof classBookingRows>) =>
     viewerCanViewRows
       ? rows.map(({ entry, bookingId }) =>
-          bookingRow(`${entry.class}:${bookingId}`, bookingId, `${describeBookingMoneyCensusClass(entry)}.`),
+          bookingRow(`${entry.class}:${entry.repairable === undefined ? "" : `${entry.repairable ? "repairable" : "person"}:`}${bookingId}`, bookingId, `${describeBookingMoneyCensusClass(entry)}.`),
         )
       : undefined;
 
@@ -260,7 +266,7 @@ export async function getMoneyCheckItems(
       owner: "Finance",
       count: summary.drift,
       href: adminAnchorHref("stuck-states", "payment-booking-money-census-drift"),
-      summary: `${theCheck} found ${summary.drift} ${plural(summary.drift, "finding")} where a booking's payment records and its ledger lines disagree, or could not be compared: ${classCounts(drift)}. The check only reads, so nothing has been repaired. For the full report, run ${BOOKING_LEDGER_CENSUS_COMMAND} on the server.${reconciliationSentence(summary)}`,
+      summary: `${theCheck} found ${summary.drift} ${plural(summary.drift, "finding")} where a booking's payment records and its ledger lines disagree, or could not be compared: ${classCounts(drift)}.${classActions(drift)} The check only reads, so nothing has been repaired. For the full report, run ${BOOKING_LEDGER_CENSUS_COMMAND} on the server.${reconciliationSentence(summary)}`,
       details: classDetails(driftRows),
     });
   }

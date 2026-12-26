@@ -73,7 +73,7 @@ export async function refundObligationChain(tx: Db, scope: RefundObligationScope
 }
 
 /** A family's obligations, root first; the tip is the one no successor superseded. */
-export function refundFamily(state: ApplicationState, rootKey: string): { members: ApplicationObligation[]; tip: ApplicationObligation | null } {
+export function refundFamily(state: { obligations: readonly ApplicationObligation[] }, rootKey: string): { members: ApplicationObligation[]; tip: ApplicationObligation | null } {
   const members = state.obligations.filter((o) => o.kind === "REFUND" && refundFamilyKey(o.key) === rootKey);
   return { members, tip: members.find((o) => !members.some((c) => memberMoneyApplicationKeys.succeeds(c.key, o.key))) ?? null };
 }

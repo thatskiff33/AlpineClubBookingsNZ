@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { cardRefundPaidAnotherWayClosesWhere, paidAnotherWayUnpaidCents } from "../../manual-refund-task-settlement-rules";
 import { isRecordedRefundStatus } from "../../payment-transaction-status";
-import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { lockMemberMoneyPayment, readMemberMoneyApplicationState, readRefundObligationsOfBookings } from "./application-read";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError } from "./plan";
@@ -10,7 +10,7 @@ import { dashboardAnswers, dashboardPayAgrees, postCardRefundCash } from "./refu
 import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planRefundFamilyClose, refundAnswerChain, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
   type RefundFamilyClose } from "./refund-family";
 import { recoveryRowSlices } from "./refund-reservations";
-import { refundFamilyKey, type ApplicationState } from "./application-state";
+import { refundFamilyKey, type ApplicationObligation, type ApplicationState } from "./application-state";
 import { lockedRefundBooking } from "./refund-obligations";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { classifyHandBacks, readBookingHandBackJournal } from "./hand-back-census";
@@ -44,7 +44,8 @@ import { eventPosted } from "./booking-journal-read";
  *   merged-away member at minus what D4 carried on and the survivor's successor at plus it. Listed once per family,
  *   with each member's net (debt key, member id, cents) and `repairable`: exactly the families
  *   `--repair-refund-families` closes on the survivor (`repairBookingRefundFamilies`). One it cannot (a live family
- *   owing less than nothing, or one whose members do not sum to 0) is listed and never touched.
+ *   owing less than nothing, or one whose members do not sum to 0) is listed and never touched. The nightly money
+ *   check raises the same finding (`readUnbalancedRefundFindings`, #5668, `INV-PAY-166`).
  *
  * #5185 (M4d): and the booking's bank and cash hand-backs, the classes `HAND_BACK_CENSUS_CLASSES` names
  * (`hand-back-census.ts` reads and classifies them).
@@ -75,6 +76,8 @@ export interface RefundCensusFinding {
   /** `REFUND_PAYABLE_UNBALANCED` only: whether the repair closes this family, and each member's net, root first. */
   repairable?: boolean; nets?: RefundFamilyNet[];
 }
+/** One `REFUND_PAYABLE_UNBALANCED` finding, the same for the owner's report and the nightly check (#5668). */
+export type UnbalancedRefundFinding = RefundCensusFinding & Required<Pick<RefundCensusFinding, "repairable" | "nets">> & { kind: "REFUND_PAYABLE_UNBALANCED" };
 
 /** Each refund a payment's recovery rows mark made, by the exact attempt key of the slice it made. */
 async function madeRefundKeys(tx: Db, paymentId: string): Promise<Map<string, string>> {
@@ -142,12 +145,7 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
       add("KEPT_REST_WITHOUT_CLOSE_OUT", close.id, keptCents);
     }
   }
-  for (const family of await readUnbalancedRefundFamilies(tx, state)) {
-    // Its cents: what the members owe out of balance, counted once (owed above 0 or below it, the larger).
-    const cents = Math.max(family.nets.reduce((n, o) => n + Math.max(0, o.cents), 0), family.nets.reduce((n, o) => n + Math.max(0, -o.cents), 0));
-    findings.push({ bookingId: payment.bookingId, identity: family.rootKey, kind: "REFUND_PAYABLE_UNBALANCED", cents,
-      repairable: family.reversedR05JournalId !== null, nets: family.nets });
-  }
+  for (const family of await readUnbalancedRefundFamilies(tx, state)) findings.push(unbalancedRefundFinding(payment.bookingId, family));
   // #5185: only a booking whose R01 is in the journal posts a hand-back event.
   if (!(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(payment.bookingId)))) return findings;
   const handBacks = (await readBookingHandBackJournal(tx, [payment.bookingId])).get(payment.bookingId)!;
@@ -213,6 +211,9 @@ interface UnbalancedRefundFamily {
   nets: RefundFamilyNet[];
 }
 
+/** What reading a refund family's balance needs: no raw query, so the nightly check reads a page at once. */
+type RefundFamilyDb = Pick<Db, "memberMoneyJournal" | "memberMoneyLine" | "memberMoneyObligation">;
+
 /**
  * The booking's unbalanced refund families: one with a member owing less than nothing, or one withdrawn whole (its
  * root R05 reversed) with any member not at 0. What a family is, and each member's net, are the writers' own
@@ -220,19 +221,32 @@ interface UnbalancedRefundFamily {
  * `reversedR05JournalId` set) is the root reversed and `planRefundFamilyClose` planning a close: the one rule
  * `closeWithdrawnRefundFamily` posts by, so what is listed repairable is what the repair closes. Read-only, in the caller's snapshot or under its locks.
  */
-async function readUnbalancedRefundFamilies(tx: Db, state: ApplicationState): Promise<UnbalancedRefundFamily[]> {
+async function readUnbalancedRefundFamilies(tx: RefundFamilyDb, state: Pick<ApplicationState, "obligations">): Promise<UnbalancedRefundFamily[]> {
   const refunds = state.obligations.filter((o) => o.kind === "REFUND");
-  if (refunds.length === 0) return [];
+  return refunds.length === 0 ? [] : unbalancedRefundFamilies(refunds, await readRefundFamilyBalances(tx, refunds));
+}
+
+/** What a family is judged by: each debt's net refund-payable, and the journal of each root R05 since reversed. Both by obligation id. */
+interface RefundFamilyBalances {
+  nets: ReadonlyMap<string, number>;
+  reversed: ReadonlyMap<string, string>;
+}
+
+async function readRefundFamilyBalances(tx: RefundFamilyDb, refunds: readonly ApplicationObligation[]): Promise<RefundFamilyBalances> {
   const nets = await familyRefundPayable(tx, refunds);
-  const roots = [...new Set(refunds.map((o) => refundFamilyKey(o.key)))].sort(compareOrdinal);
-  const rootIds = refunds.filter((o) => roots.includes(o.key)).map((o) => o.id);
+  const rootIds = refunds.filter((o) => refundFamilyKey(o.key) === o.key).map((o) => o.id);
   const rootJournals = await tx.memberMoneyObligation.findMany({ where: { id: { in: rootIds } }, select: { id: true, journalId: true } });
   const reversedJournals = new Set((await tx.memberMoneyJournal.findMany({ where: { id: { in: rootJournals.map((o) => o.journalId) } },
     select: { id: true, reversedBy: { select: { id: true } } } })).filter((j) => j.reversedBy !== null).map((j) => j.id));
-  const reversed = new Map(rootJournals.filter((o) => reversedJournals.has(o.journalId)).map((o) => [o.id, o.journalId]));
+  return { nets, reversed: new Map(rootJournals.filter((o) => reversedJournals.has(o.journalId)).map((o) => [o.id, o.journalId])) };
+}
+
+/** The families out of balance among one booking's refund debts, by root key. The one rule (`INV-SSOT`), however the balances were read. */
+function unbalancedRefundFamilies(refunds: readonly ApplicationObligation[], { nets, reversed }: RefundFamilyBalances): UnbalancedRefundFamily[] {
+  const roots = [...new Set(refunds.map((o) => refundFamilyKey(o.key)))].sort(compareOrdinal);
   const found: UnbalancedRefundFamily[] = [];
   for (const rootKey of roots) {
-    const members = [...refundFamily(state, rootKey).members]
+    const members = [...refundFamily({ obligations: refunds }, rootKey).members]
       .sort((a, b) => a.key.length - b.key.length || compareOrdinal(a.key, b.key));
     const root = members.find((o) => o.key === rootKey);
     const familyNets = members.map((o) => ({ obligationKey: o.key, memberId: o.memberId, cents: nets.get(o.id)! }));
@@ -242,6 +256,28 @@ async function readUnbalancedRefundFamilies(tx: Db, state: ApplicationState): Pr
     found.push({ rootKey, reversedR05JournalId: repairable ? withdrawn : null, nets: familyNets });
   }
   return found;
+}
+
+/** The finding for one unbalanced family. Its cents: what the members owe out of balance, counted once (owed above 0 or below it, the larger). */
+function unbalancedRefundFinding(bookingId: string, family: UnbalancedRefundFamily): UnbalancedRefundFinding {
+  const cents = Math.max(family.nets.reduce((n, o) => n + Math.max(0, o.cents), 0), family.nets.reduce((n, o) => n + Math.max(0, -o.cents), 0));
+  return { bookingId, identity: family.rootKey, kind: "REFUND_PAYABLE_UNBALANCED", cents, repairable: family.reversedR05JournalId !== null, nets: family.nets };
+}
+
+/**
+ * #5668: the unbalanced families of a page of bookings, for the nightly booking money check, by booking id. Pass the
+ * bookings holding a refund debt that is not settled (`BookingHandBackJournal.hasUnsettledRefundDebt`): a family out of
+ * balance always leaves one on some booking. A page with none reads nothing here; any other makes one fixed set of
+ * reads, however many bookings it holds. Each booking is judged on its own debts by the owner's report's own rule, so
+ * its findings are that report's. A family whose lines sit on two bookings is listed on each of them passed here (each
+ * where a debt is not settled): the nightly check alerts it once, by its root key.
+ */
+export async function readUnbalancedRefundFindings(tx: RefundFamilyDb, bookingIds: readonly string[]): Promise<Map<string, UnbalancedRefundFinding[]>> {
+  if (bookingIds.length === 0) return new Map();
+  const debts = await readRefundObligationsOfBookings(tx, bookingIds);
+  const balances = await readRefundFamilyBalances(tx, [...new Map([...debts.values()].flat().map((o) => [o.id, o])).values()]);
+  return new Map([...debts].map(([bookingId, own]) =>
+    [bookingId, unbalancedRefundFamilies(own, balances).map((family) => unbalancedRefundFinding(bookingId, family))]));
 }
 
 /** The reason on every close the owner's repair posts, so the journal tells it from a withdrawal door's own close. */
