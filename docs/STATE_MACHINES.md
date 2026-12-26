@@ -2417,16 +2417,32 @@ organisation's, is owed back by a task of its own (ALP-1117, `INV-PAY-025`,
 
 ```text
 payment settled, no part-payment review
+cash = the invoice's cash, less each task closed as never arrived whose recorded payments are all still listed
 already dealt with = what was credited or handed back as late, or, when an earlier payment was
   settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
   PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
      + ledger REFUND_OBLIGATION, and an alert after commit
+     + after a task closed as never arrived, the key ends :after:<that task>
   same cash total again -> nothing, whatever that task's status
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
   -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
+  cash that rests on a task closed as raised in error, and one of that task's payments is gone or none was recorded
+  -> no task for that part; the same marker under its second reason, once until the invoice lists a payment
+     no notice listed (or, unlisted, a higher total)
+```
+
+**A late transfer's task closed as "The money never arrived"** (ALP-1136,
+`INV-PAY-186`):
+
+```text
+hand-back task OPEN -> DISMISSED, outcome RAISED_IN_ERROR, neverArrivedReceiptCents = its receipt's cents (0 if it wrote none)
+  receipt SUCCEEDED at its cents -> SUCCEEDED at 0 (reason xero_invoice_cash_never_arrived:<reason before>)
+  payment and journal recounted, refund debt withdrawn
+DISMISSED -> OPEN: receipt back at its cents and reason, column cleared, debt restored
+  refused when a later reading raised a task keyed :after: since the close
 ```
 
 That marker keeps the highest total an earlier one told of for the invoice. Its
@@ -3110,8 +3126,9 @@ hand-back's close-out live. Every closure door (Mark paid, Dismiss, "not now",
 Reduce, the imported booking's credit) checks for that under its own locks
 before its claim and rolls back; a separate transaction then finishes the
 reopen under the reopen's own order (`lock(1)`, booking row, task re-read, a
-kept hand-back's Payment row), with a claim guarded on OPEN and the outcome it
-read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
+kept hand-back's Payment row, or a late transfer's whose receipt is still at 0,
+which gets its cents back; ALP-1136), with a claim guarded on OPEN and the
+outcome it read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
 entry written. The door then runs once more; if it finds another, the officer
 is asked to refresh and try again (409). See
 [`INV-PAY-175`](invariants/payment-and-settlement.md#inv-pay-175). Every other

@@ -10131,6 +10131,13 @@ against the matrix. No advisory key is added, and no order changes
   after the commit by the marker's own claim, one conditional write and no lock
   (`owed-marker-alerts.ts`, shared with the floor alert), from the settle, a
   replay or the inbound cron.
+- **The same settle, beside a task an officer closed** (ALP-1136,
+  `INV-PAY-186`). No key, order or row lock is added. The payment's tasks, read
+  under the locks above, now give their Xero payment ids and what a close as
+  "The money never arrived" took out; the notices already on record are read the
+  same way. The settle saves the invoice's ids and its receipt's id on the task
+  it raises. That close and its reopen hold `lock(1)` too, so a delivery reads
+  the task and its receipt both before or both after either.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
   the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`
@@ -10212,7 +10219,11 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   clearing the set-aside columns), and
   only after a won claim the journal (`recordHandBackDismissal`): the close-out
   (`postHandBackCloseOut`) or the exact withdrawal (`withdrawRefundObligation`),
-  each re-taking the Payment row it holds. A lost claim posts and audits
+  each re-taking the Payment row it holds. "The money never arrived"
+  (ALP-1136, `INV-PAY-186`) is this dismissal under the same locks and order: it
+  reads its receipt before the claim, so a refusal leaves the task open, and
+  after the withdrawal sets that receipt to 0 and recounts the payment and the
+  journal, under the Payment row it holds. A lost claim posts and audits
   nothing.
 - **"Not now"** (`setAsideManualRefundTask`) moves no money and changes no state
   another writer reads: one `updateMany where { id, status: OPEN }` writing
@@ -10224,7 +10235,11 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
 - **The reopen** (`reopenInTransaction#1`) keeps its #5197/#5480 order and also
   takes the Payment row for a `CLUB_KEEPS` task, after `lock(1)` and the booking
   row and before the claim, then reverses the close-out
-  (`reverseHandBackCloseOut`) before the debt restore.
+  (`reverseHandBackCloseOut`) before the debt restore. A late bank transfer's
+  hand-back takes that row already; closed as "The money never arrived"
+  (ALP-1136), its receipt is restored under it before the free cash is read, so
+  the claim's amount is capped by the cash the payment then holds. A task raised
+  in its place since the close, read under the same `lock(1)`, refuses it first.
 - **The unfinished reopen's finish** (`finishUnfinishedReopen#1`, blue-green
   overlap). An older server's reopen leaves the task OPEN with
   `dismissalOutcome` set and a kept hand-back's close-out live. Every closure
@@ -10233,9 +10248,10 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   under its own locks before its claim and throws, rolling back with nothing
   written; `finishingUnfinishedReopen` then runs a separate transaction in the
   reopen's exact order (`lock(1)`, the task read, the booking row, the task
-  re-read, a `CLUB_KEEPS` task's Payment row), claims with `updateMany where
-  { id, status: OPEN, dismissalOutcome }` clearing the outcome and set-aside,
-  reverses the close-out and audits, and the door runs once more. Doing it
+  re-read, a `CLUB_KEEPS` task's Payment row, or one whose receipt is still at 0),
+  claims with `updateMany where { id, status: OPEN, dismissalOutcome,
+  neverArrivedReceiptCents }` clearing the outcome, those cents and the set-aside,
+  restores the receipt (ALP-1136), reverses the close-out and audits, and the door runs once more. Doing it
   inside the door would take the Payment row out of a completion's order (a
   cancellation's after its member-credit key), so it is never inlined. Two
   doors finishing at once: one claims, the other finds it done. A door that

@@ -2492,6 +2492,13 @@ report lists it). Money the invoice took before the cancel that never reached a
 receipt cannot be told from later money, so the task covers it too. An invoice
 that Xero reports again may raise a task for money somebody already returned by
 hand, so the task says to check first.
+Each task keeps the Xero ids of the payments a full reading listed when it was
+raised, and the receipt written with it (ALP-1136, `INV-PAY-186`). One closed as
+"The money never arrived" sets that receipt to 0. A payment that stays in Xero
+after such a close is left out of the next reading; once it is gone, all the cash
+there is owed as usual. One closed as "Raised in error" counts as dealt with for
+ever, because the member may have been credited by hand: if its payments have
+changed, the same alert goes once and no task is raised for that part.
 Two never-settled payments on one invoice each mint no more than the invoice's
 cash NOT already minted for the other (a defensive invariant — no app flow
 produces that shape: `Payment.xeroInvoiceId` is unique and the settle writes it,
@@ -2816,14 +2823,17 @@ example when the price was raised before the invoice was made, or when part of a
 correction sits on another booking's invoice. That is why the task and the alert
 say nobody has read that figure and tell the officer to check the bank statement
 before anyone pays or closes it, as they do when only part of the cash could be
-read. If a different amount arrived, the task is dismissed as raised in error and
+read. If nothing arrived, the task is dismissed as money that never arrived. If a
+different amount arrived, the task is dismissed as raised in error and
 the credit note is raised by hand. **When Xero later gives the cash in full**,
 anything above what the task was raised for is owed by a task of its own, for a
 member's credit too (`INV-PAY-025`). The figure a task was raised for, the first
 or a later one, counts as dealt with even if the task was dismissed. So once a
 wrong amount in Xero has been corrected and its task dismissed as raised in
-error, real money up to that amount raises nothing: an officer checks the
-invoice by hand when more money arrives on it (ALP-1136 is the fix).
+error, real money up to that amount raises no task, and the finance editors get
+one alert to check it. Dismissed as "The money never arrived" instead, the
+mistake leaves the records and the real money raises a task of its own
+(ALP-1136, `INV-PAY-186`).
 
 **Limits.** Four corrections are never put on the rows: one first counted after
 the cancel; one counted when cash is settled for a member's booking that is

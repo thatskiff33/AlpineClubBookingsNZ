@@ -1,6 +1,6 @@
 /**
  * Real-PostgreSQL proofs of a bank transfer that was a mistake in Xero, and of the
- * real one that comes after it (ALP-1136, `INV-PAY-184`): through the REAL inbound
+ * real one that comes after it (ALP-1136, `INV-PAY-186`): through the REAL inbound
  * settle, the REAL task door and the REAL reopen.
  *
  * An invoice's total cannot say whether it is the same money, so each delivery here

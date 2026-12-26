@@ -451,7 +451,7 @@ async function reopenInTransaction(
       throw new ReopenCountedByCancellationError((voidFollowUp ? bankRefundVoidFollowUpReopenAfterCancelMessage : editRefundHandBackReopenAfterCancelMessage)(task.booking)); // #3949
     }
   }
-  // ALP-1136 (`INV-PAY-184`): the money did arrive after all, so its receipt holds it again before the cash is read.
+  // ALP-1136 (`INV-PAY-186`): the money did arrive after all, so its receipt holds it again before the cash is read.
   if (task.neverArrivedReceiptCents != null) {
     await refuseIfNewerLateCashTask(tx, task);
     await putNeverArrivedReceiptBack(tx, journal, task);

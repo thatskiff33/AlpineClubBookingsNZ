@@ -1,4 +1,4 @@
-/** ALP-1136 (`INV-PAY-184`): which Xero payments an invoice lists as its cash, or null when the list cannot say. */
+/** ALP-1136 (`INV-PAY-186`): which Xero payments an invoice lists as its cash, or null when the list cannot say. */
 import type { Invoice } from "xero-node";
 import { describe, expect, it, vi } from "vitest";
 

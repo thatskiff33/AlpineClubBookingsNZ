@@ -1,5 +1,5 @@
 /**
- * ALP-1131, ALP-1136 (`INV-PAY-184`): the admin alert for bank transfer money on
+ * ALP-1131, ALP-1136 (`INV-PAY-184`, `INV-PAY-186`): the admin alert for bank transfer money on
  * a cancelled booking's Xero invoice that the app cannot place. Either it can't
  * tell how much was paid before the cancel, or the money rests on a refund task
  * closed as raised in error. It raised no task for that money and credited none

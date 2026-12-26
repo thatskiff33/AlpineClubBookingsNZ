@@ -1194,7 +1194,7 @@ describe("resolveManualRefundTask", () => {
       expect(vi.mocked(postHandBackCloseOut)).not.toHaveBeenCalled();
     });
 
-    // ALP-1136 (`INV-PAY-184`): the money never arrived. The receipt itself is `late-cash-never-arrived.test.ts`'s.
+    // ALP-1136 (`INV-PAY-186`): the money never arrived. The receipt itself is `late-cash-never-arrived.test.ts`'s.
     describe("a late bank transfer whose money never arrived", () => {
       const LATE = { occurrenceKey: "later-cash-hand-back:payment-1:30000", lateCashXeroPaymentIds: ["xero-1"], lateCashReceiptId: "receipt-2" };
 

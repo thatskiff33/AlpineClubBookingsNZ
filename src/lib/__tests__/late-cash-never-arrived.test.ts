@@ -1,5 +1,5 @@
 /**
- * A late bank transfer whose money never arrived (ALP-1136, `INV-PAY-184`):
+ * A late bank transfer whose money never arrived (ALP-1136, `INV-PAY-186`):
  * which receipt its task's close sets to 0, what refuses it, and what a reopen
  * puts back, on a fake store. The locks, the journal and the next delivery run
  * on PostgreSQL in `late-cash-never-arrived.realdb.test.ts`.

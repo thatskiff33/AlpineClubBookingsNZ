@@ -1,6 +1,6 @@
 /**
  * What a late bank transfer's closed task says about the cash on the invoice now
- * (ALP-1136, `INV-PAY-184`): the figures, over plain rows. The settle that reads
+ * (ALP-1136, `INV-PAY-186`): the figures, over plain rows. The settle that reads
  * them is in `later-cash-hand-back.test.ts`, and the whole path runs on PostgreSQL
  * in `late-cash-never-arrived.realdb.test.ts`.
  */

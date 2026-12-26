@@ -1425,7 +1425,7 @@ describe("reopening any journal hand-back restores its debt (#5480)", () => {
     expect(mocks.restoreHandBackObligation).toHaveBeenCalledTimes(1);
   });
 
-  // ALP-1136 (`INV-PAY-184`). MUTATION: reading the cash before the receipt is back refuses this reopen, and skipping the
+  // ALP-1136 (`INV-PAY-186`). MUTATION: reading the cash before the receipt is back refuses this reopen, and skipping the
   // newer-task check fails the next test.
   describe("a late bank transfer closed as money that never arrived", () => {
     const NEVER_ARRIVED = { ...CHECK_PART, occurrenceKey: "later-cash-hand-back:pay-1:30000", dismissalOutcome: "RAISED_IN_ERROR", lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 };

@@ -25,6 +25,8 @@ import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
  *   record is tracked as #5739 and is not built here. The officer records a transfer already made.
  * - "the member declined, so the club keeps it" and "raised in error": a dismissal (`resolveManualRefundTask`),
  *   claimed on status OPEN, whose journal entry (a close-out, or the debt withdrawn exactly) posts after a won claim.
+ * - "the money never arrived" (ALP-1136, `INV-PAY-186`; a late bank transfer's only): the same dismissal, which also
+ *   sets the receipt the transfer was recorded on to 0 (`late-cash-never-arrived.ts`).
  * - "not now": nothing in the money records; the task stays OPEN (`setAsideManualRefundTask`).
  *
  * Every answer needs a note. Which answers a task is offered is `handBackDismissReasons`, asked again by each door

@@ -3,7 +3,7 @@
  * money on a booking's Xero invoice: the recorded amount needs checking
  * (`admin-bank-transfer-settlement-figure`, #3979), and a cancelled booking's
  * invoice holds money the app cannot place (`admin-late-cash-after-cancel`,
- * ALP-1131, ALP-1136, `INV-PAY-184`). Defined here, beside each other, so
+ * ALP-1131, ALP-1136, `INV-PAY-184`, `INV-PAY-186`). Defined here, beside each other, so
  * `email-message-registry.ts`, past its size ceiling, spreads each kind once
  * (the `email-message-external-alerts.ts` pattern). Each sample is the sender's
  * own wording.

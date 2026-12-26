@@ -329,7 +329,7 @@ export const IB_LATE_CASH_UNPROVED_EVENT_REASON =
   "Xero shows more bank transfer money on this cancelled booking's invoice than the app's receipts hold, and the app can't tell how much was paid before the cancellation, so it raised no refund task and credited nothing. Check the invoice in Xero and the bank statement. This note cancels nothing.";
 
 /**
- * ALP-1136 (`INV-PAY-184`): the same marker's second reason. The cash rests on a
+ * ALP-1136 (`INV-PAY-186`): the same marker's second reason. The cash rests on a
  * refund task an officer closed as "Raised in error", and the payments on the
  * invoice have changed since, or were never recorded. The snapshot's `closedTask`
  * says which it is.

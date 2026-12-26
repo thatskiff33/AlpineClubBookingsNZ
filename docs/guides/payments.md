@@ -213,7 +213,9 @@ invoice as paid. It is for the difference only, never
 for money your cancellation policy kept. Check the invoice in Xero and the bank
 statement first, because Xero can send an old invoice again: if the extra was
 already sent back, dismiss the task as **Already paid another way**, and if it
-was already added as account credit by hand, as **Raised in error**. Otherwise
+was already added as account credit by hand, as **Raised in error**. If the bank
+statement shows it never came, because it was typed in Xero by mistake, dismiss
+the task as **The money never arrived**. Otherwise
 return the money and click **Mark paid back**. When the app cannot tell how much
 was paid before the cancellation it raises no task. If the invoice then shows
 more than the app's receipts hold, it emails every admin who can edit Finance
@@ -241,7 +243,8 @@ member is told the club will arrange their refund.
    actually gone — that click is what records the refund in the payment ledger
    and on the booking's history.
 3. **Dismissing one asks why** (#5355; owner decisions, 14 and 15 Nov 2026,
-   on #4516). **Dismiss** opens a choice of four reasons, and every reason
+   on #4516). **Dismiss** opens a choice of four reasons (five for a
+   late bank transfer), and every reason
    needs a note. None of them calls Stripe.
    - **Already paid another way**: the member already has the money, by bank
      transfer or in cash. Say which. It is recorded exactly as **Mark paid
@@ -262,11 +265,20 @@ member is told the club will arrange their refund.
      a booking change's refund once the booking is cancelled, because the
      cancellation already counted it. The member's booking page says the club
      checked the refund and closed it, never that it is being refunded.
+   - **The money never arrived** (ALP-1136): only for a bank transfer that
+     arrived after a cancellation. Xero showed a payment that was a mistake. The
+     refund owed is cancelled and the payment is set to nothing in this booking's
+     records, so Net Collected drops it. Fix the mistake in Xero as well. If the
+     money did arrive and you gave it back as account credit, choose **Raised in
+     error** instead. Refused once any of that transfer is marked paid back, or
+     when the app can't tell which payment the refund was for.
    - **Not now**: nothing is recorded in the money records and the task stays
      open, still counted as owed. The card shows "Set aside <date> by <name>:
      <note>" so the next person can see it was looked at.
-   A task dismissed as declined or raised in error can be reopened like any
-   other dismissal: the refund is owed again exactly as before. Marking it paid
+   A task dismissed as declined, raised in error or never arrived can be reopened
+   like any other dismissal: the refund is owed again exactly as before, and a
+   payment set to nothing gets its amount back. One closed as never arrived can't
+   be reopened once a newer task covers a later transfer. Marking it paid
    or dismissing it clears any "Set aside" line.
    This applies to every hand-back the club pays by bank transfer or in cash:
    a cash cancellation's, a booking change's, an approved appeal's, and the

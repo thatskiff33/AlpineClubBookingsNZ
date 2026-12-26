@@ -23,7 +23,7 @@ export const LATE_CASH_AFTER_NEVER_ARRIVED_MARK = ":after:";
 /**
  * One per payment and cash total: the same total reported again, by a repeated
  * delivery or after an officer closed the task, finds this key and raises nothing.
- * Once a task was closed because its money never arrived (`INV-PAY-184`), the
+ * Once a task was closed because its money never arrived (`INV-PAY-186`), the
  * same total can be real money: the key then also names the latest such task.
  */
 export function laterCashHandBackOccurrenceKey(paymentId: string, invoiceCashCents: number, afterNeverArrivedTaskId: string | null): string {

@@ -1,5 +1,5 @@
 /**
- * ALP-1131, ALP-1136 (`INV-PAY-184`) - the words of the officers' notice about
+ * ALP-1131, ALP-1136 (`INV-PAY-184`, `INV-PAY-186`) - the words of the officers' notice about
  * bank transfer money on a cancelled booking's invoice that the app cannot place,
  * for either reason it cannot, shared by its hand-built HTML
  * (`email-templates/admin-late-cash-after-cancel.ts`) and the
