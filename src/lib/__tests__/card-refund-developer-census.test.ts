@@ -53,6 +53,7 @@ const CENSUS: Record<string, { quoted: string; procedure: copy.DeadCardRefundRep
   SUPERSEDED_CHARGE_GAP_HINT: { quoted: "Paid another way cannot close it either, so", procedure: "A" },
   SUPERSEDED_PAYMENT_SHORT_HINT: { quoted: "Paid another way cannot close it either, because its payment as a whole reads as holding less than both this refund and its charge", procedure: "C" },
   NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL: { quoted: "No Stripe refund on this payment is matched to this card refund", procedure: "B" },
+  HELD_ROW_ALREADY_PAID_ADVICE: { quoted: "never use Paid another way: close it with Nothing left owed where Stuck States offers that", procedure: null },
   HELD_ROW_NOTHING_LEFT_OWED_ADVICE: { quoted: "If nothing is left owed, there is nothing to close there", procedure: "B" },
   EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT: { quoted: "Nothing is left owed on it, so no button closes it", procedure: "B" },
   DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL: { quoted: "This card refund is recorded against a different booking from its payment, which should not happen", procedure: "C" },
