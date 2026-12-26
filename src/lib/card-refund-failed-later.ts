@@ -448,16 +448,16 @@ async function owedOnOpenRow(
   // A row held on refunds keeps them, and why: where it owes again, `tellOfHeldRows` says that this one has failed (#5535).
   const heldOn = exhausted ? refundsToCheckIn(row.lastError) : [];
   const outcome = !exhausted ? "re-planned"
-    : heldOn.length > 0 && paidAlready !== "paid" ? "owed-on-held-row"
-    : owner.paidBy !== undefined || paidAlready === "paid" ? "re-planned-may-be-paid" : "re-planned-dead";
+    : heldOn.length > 0 && !paidAlready ? "owed-on-held-row"
+    : owner.paidBy !== undefined || paidAlready ? "re-planned-may-be-paid" : "re-planned-dead";
   // Nobody is told only where the refund that pays this slice had paid no other debt and no other row owes for the failed one.
   // Of two equal debts it may be the other row's own refund, counted here by its amount, so both rows are named.
-  const stillPaidBy = paidAlready === "paid" && !owner.alsoOwing?.length ? owner.paidBy : undefined;
+  const stillPaidBy = paidAlready && !owner.alsoOwing?.length ? owner.paidBy : undefined;
   const lastError = paidBy !== null
     ? failedLaterPaidByAnother(refund.id, paidBy.stripeRefundId)
     : stillPaidBy !== undefined && !exhausted ? failedLaterCheckedBeforeSending(refund.id, stillPaidBy)
     : outcome === "owed-on-held-row" ? row.lastError
-    : heldOn.length > 0 ? stillHeldLastError(failedLaterLastError(refund.id, outcome), row.lastError) : failedLaterLastError(refund.id, outcome);
+    : heldOn.length > 0 ? stillHeldLastError(failedLaterLastError(refund.id, outcome), row.lastError, paidAlready?.paidBy) : failedLaterLastError(refund.id, outcome);
   // Compare-and-set on what the plan and the outcome were read from (#4104
   // review, CL2): a write in between - a re-plan, a claim, a re-arm - means
   // this read is stale.

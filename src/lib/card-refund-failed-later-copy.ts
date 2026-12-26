@@ -124,9 +124,9 @@ export function heldRowRefundFailedLastError({ toCheck, failed, before }: { toCh
 /** The hold on the app's own refund, kept: `paidAnotherWayRefusal` tells an officer by it that nothing sends the row. */
 const whyHeldBefore = (before: string | null) => (heldOnAppRefund(before) ? ` Why it was held before: ${APP_REFUND_HOLD_REASON}` : "");
 
-/** #5535: `text` on a row held on refunds whose slice moved and which another refund may now pay: they are still named first, as every hold does. */
-export function stillHeldLastError(text: string, before: string | null): string {
-  return `${refundsToCheckSentence(refundsToCheckIn(before))} ${text}${whyHeldBefore(before)}`;
+/** #5535: `text` on a row held on refunds whose slice moved and which another refund (`paidBy`) may now pay: all are named first, as every hold does. */
+export function stillHeldLastError(text: string, before: string | null, paidBy: string | undefined): string {
+  return `${refundsToCheckSentence([...new Set([...refundsToCheckIn(before), ...(paidBy ? [paidBy] : [])])])} ${text}${whyHeldBefore(before)}`;
 }
 
 /** What a failed refund the app does not ask for again means in Xero. */

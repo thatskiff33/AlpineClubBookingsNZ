@@ -9715,7 +9715,9 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   status, attempts, next retry, plan and `lastError`; a lost write rolls the
   recording back, as above. Where the failure moves that row's own slice, the slice's
   compare-and-set comes first in the same transaction, on the same columns, and
-  leaves `lastError` to this one. It never re-arms the row, because an officer may
+  leaves `lastError` to this one. Where another refund can then pay that slice and an
+  equal debt owes instead, this one writes the equal debt's row, under the same
+  Payment row. It never re-arms the row, because an officer may
   have paid by bank before recording it. A row a worker holds is left alone: if its run
   read Stripe before the failure, it finds the refund refused in the ledger and
   sends, or holds the row and tells the officers to check a refund that by then

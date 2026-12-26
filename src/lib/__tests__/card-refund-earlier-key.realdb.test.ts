@@ -810,6 +810,67 @@ async function resentTwice(debt: Debt) {
         await run(edit.id);
         expect([provider.asked.length, await fails(debt, provider, own.id)]).toEqual([asked, []]);
       });
+
+      it("names the refund that may have paid it since as one to check, and says so when that one fails too", async () => {
+        const { debt, provider, own, edit } = await editHeldOnItsOwnRefund(false);
+        const later = listed(debt, "later", { created: refundCreatedSeconds + 600 });
+        provider.elsewhere.push(later);
+        await webhook(debt, [later]);
+        // The later one pays the row now, so nobody has anything to do yet: the row says which refund that is.
+        expect(await fails(debt, provider, own.id)).toEqual([]);
+        expect(await stillOwed(debt, edit.id)).toBe(0);
+        expect(refundsToCheckIn(await lastErrorOf(edit.id))).toEqual([own.id, later.id]);
+        expect(await fails(debt, provider, later.id)).toEqual([expect.objectContaining({ operationId: edit.id, stripeRefundId: later.id })]);
+        expect(await lastErrorOf(edit.id)).toMatch(new RegExp(`^Stripe refunds to check: ${own.id}, ${later.id}\\. Stripe has since reported ${own.id} and ${later.id} failed`));
+        expect(await stillOwed(debt, edit.id)).toBe(OWED);
+      });
+    });
+
+    it.each([false, true])("of two equal debts held on one dashboard refund, names the one that owes when the newer one's own refund fails (in the journal: %s)", async (journal) => {
+      const debt = await paidByCard(journal);
+      const older = await owedEdit(debt, "older", 0, journal ? CHARGED : undefined);
+      const newer = await owedEdit(debt, "newer", 60, journal ? CHARGED - OWED : undefined);
+      const provider = stripe(debt, { lostReplies: 1 });
+      expect(await run(newer.id)).toBe("failed");
+      const own = provider.made[0]!;
+      const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 500 });
+      provider.elsewhere.push(dashboard);
+      await webhook(debt, [dashboard]);
+      for (const { id } of [older, newer]) {
+        expect(await run(id)).toBe("failed");
+        await dead(id);
+      }
+      expect(refundsToCheckIn((await rowOf(older.id)).lastError)).toContain(dashboard.id);
+      const asked = [...provider.asked];
+      const told = await fails(debt, provider, own.id);
+      const owes = await Promise.all([older, newer].map(({ id }) => stillOwed(debt, id)));
+      expect(owes).toEqual([OWED, 0]);
+      expect(told).toEqual([toldOfHeldRow(older.id, own.id)]);
+      expect((await rowOf(older.id)).lastError).toMatch(new RegExp(`^Stripe refunds to check: .*${own.id}.*Stripe has since reported ${own.id} failed.*Check each of the others in Stripe`));
+      // The dashboard one fails as well: both debts are owed, and both rows say so.
+      await fails(debt, provider, dashboard.id);
+      for (const { id } of [older, newer]) {
+        expect(await stillOwed(debt, id)).toBe(OWED);
+        expect((await rowOf(id)).lastError).toMatch(new RegExp(`Stripe has since reported .*${dashboard.id}.* failed`));
+      }
+      expect(provider.asked).toEqual(asked);
+    });
+
+    it("does not say the card is asked again for a row held on a dashboard refund that failed, beside a debt whose refund was sent again", async () => {
+      const debt = await paidByCard(false);
+      const provider = stripe(debt);
+      const other = await owedEdit(debt, "other");
+      expect(await run(other.id)).toBe("succeeded");
+      await fails(debt, provider, provider.made[0]!.id);
+      expect(await run((await raisedFor(provider.made[0]!.id)).id)).toBe("succeeded");
+      const edit = await owedEdit(debt, "edit", 60);
+      const dashboard = listed(debt, "dashboard", { amount: 5_000, created: refundCreatedSeconds + 500 });
+      provider.elsewhere.push(dashboard);
+      await webhook(debt, [dashboard]);
+      expect(await run(edit.id)).toBe("failed");
+      expect(refundsToCheckIn((await rowOf(edit.id)).lastError)).toEqual([dashboard.id]);
+      await fails(debt, provider, dashboard.id);
+      expect((await anotherWay.listDeadCardRefunds()).find((each) => each.operationId === edit.id)?.paidAnotherWayRefusal).toContain("waiting will not bring it back");
     });
 
     it.each(["40.00 of the 100.00", "50.00 for a debt of 40.00", "25.00 and 15.00 for a debt of 40.00"] as const)("a dashboard refund a row is held on fails, and the one email names that row and what it owes: %s", async (which) => {

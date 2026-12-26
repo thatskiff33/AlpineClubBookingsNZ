@@ -882,7 +882,8 @@ describe("#5535: a debt refunded twice", () => {
       const paid = twiceTx([{ ...marked(), ...spent }], dashFailed);
       expect(await keep(paid, DASHBOARD)).toMatchObject({ debt: { outcome: "re-planned-may-be-paid" } });
       const text = String(replan(paid)?.data.lastError);
-      expect(refundsToCheckIn(text)).toEqual(["re_own"]);
+      // And the one that may have paid it since is named with them.
+      expect(refundsToCheckIn(text)).toEqual(["re_own", "re_1"]);
       expect(heldOnAppRefund(text)).toBe(true);
       expect(text).toContain("may already have paid the member");
       // Owed again: the slice moves here, over the words it read, and `tellOfHeldRows` says that the refund has failed.

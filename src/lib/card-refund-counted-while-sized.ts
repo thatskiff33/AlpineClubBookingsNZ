@@ -86,7 +86,7 @@ export async function moneySizedSince(
  * - `"unclear"`: by its amount or its note another refund would now pay it (`refundTakingFreedSlice`), and a debt closed on
  *   that one, or something on the booking was sized, since it was recorded. Or, with none to pay it, a row was raised for the
  *   same debt when the app's own refund failed first, and an officer may have paid that one by bank.
- * - `"paid"`: another refund now pays it, and nothing has used that one since.
+ * - `paidBy`: another refund now pays it, that one, and nothing has used it since.
  * - null: nothing does, so it is owed.
  */
 export async function freedSlicePaidAlready(
@@ -99,8 +99,8 @@ export async function freedSlicePaidAlready(
     raisedForThem: readonly string[];
     failure: { stripeRefundId: string; paymentId: string; bookingId: string; paymentTransactionId: string; amountCents: number };
   },
-): Promise<"paid" | "unclear" | null> {
+): Promise<{ paidBy: string } | "unclear" | null> {
   const takes = refundTakingFreedSlice(failed, { failedRefundId: failure.stripeRefundId, operationId, sliceIndex, replanned });
-  if (takes) return (await moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt })) ? "unclear" : "paid";
+  if (takes) return (await moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt })) ? "unclear" : { paidBy: takes.stripeRefundId };
   return raisedForSameDebt(failed.recoveryOperations, raisedForThem, failure) ? "unclear" : null;
 }

@@ -23,6 +23,11 @@ export function heldOnAppRefund(lastError: string | null): boolean {
   return lastError?.includes(APP_REFUND_HOLD_REASON) ?? false;
 }
 
+/** Whether its own words tell an officer not to wait for the card: that hold, or one whose refund has failed since (#5535). */
+export function saysWaitingWillNotHelp(lastError: string | null): boolean {
+  return heldOnAppRefund(lastError) || (lastError?.includes(HELD_ROW_NO_BANK_CLOSE_ADVICE) ?? false);
+}
+
 /** The refunds a held row's last failure names; none when it failed any other way, or an older release held it. */
 export function refundsToCheckIn(lastError: string | null): string[] {
   const named = /^Stripe refunds? to check: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError ?? "");
