@@ -6,7 +6,7 @@ import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus } f
 import { buildBookingCancellationRefundMetadata, buildBookingModificationRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
 import { refundFamilyKey } from "@/lib/member-money/internal/application-state";
-import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
@@ -854,6 +854,45 @@ async function resentTwice(debt: Debt) {
         expect((await rowOf(id)).lastError).toMatch(new RegExp(`Stripe has since reported .*${dashboard.id}.* failed`));
       }
       expect(provider.asked).toEqual(asked);
+    });
+
+    it.each([
+      ["held", "one by one"], ["held", "in one delivery"], ["still trying", "one by one"], ["still trying", "in one delivery"],
+    ] as const)("of four equal debts and one dashboard refund, names each that newly owes as two of the app's own fail: the others %s, %s", async (others, when) => {
+      const debt = await paidByCard(false);
+      // Four debts of 40.00 fit in what was paid.
+      await db.payment.update({ where: { id: debt.paymentId }, data: { amountCents: 4 * OWED } });
+      await db.paymentTransaction.update({ where: { id: debt.chargeId }, data: { amountCents: 4 * OWED } });
+      const rows = [];
+      for (const at of [0, 20, 40, 60]) rows.push(await owedEdit(debt, `edit${at}`, at));
+      const sent = [rows[2]!, rows[3]!];
+      const provider = stripe(debt);
+      const send = stripeRaceHooks.refund!;
+      stripeRaceHooks.refund = async (args) => { await send(args); throw new Error("socket hang up"); };
+      for (const { id } of sent) expect(await run(id)).toBe("failed");
+      stripeRaceHooks.refund = send;
+      const own = [...provider.made];
+      expect(own).toHaveLength(2);
+      const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 500 });
+      provider.elsewhere.push(dashboard);
+      await webhook(debt, [...own, dashboard]);
+      const hold = `Stripe refund to check: ${dashboard.id}. ${APP_REFUND_HOLD_REASON}`;
+      for (const { id } of [...sent, ...(others === "held" ? rows.slice(0, 2) : [])]) {
+        await dead(id);
+        await db.paymentRecoveryOperation.update({ where: { id }, data: { lastError: hold } });
+      }
+      const owes = () => Promise.all(rows.map(({ id }) => stillOwed(debt, id)));
+      const owedMore = (before: number[], after: number[]) => rows.filter((_row, at) => after[at]! > before[at]!).map(({ id }) => id);
+      for (const batch of when === "one by one" ? own.map((each) => [each]) : [own]) {
+        const before = await owes();
+        const told = await failsTogether(debt, provider, batch.map(({ id }) => id));
+        const after = await owes();
+        const newly = owedMore(before, after);
+        expect(newly).toHaveLength(batch.length);
+        expect(told.map((each) => (each as { operationId: string }).operationId).sort()).toEqual([...newly].sort());
+        for (const each of told) expect(each).toMatchObject({ amountCents: OWED });
+        for (const id of newly) if ((await rowOf(id)).attempts === 5) expect((await rowOf(id)).lastError).toMatch(/Stripe has since reported .* failed/);
+      }
     });
 
     it("does not say the card is asked again for a row held on a dashboard refund that failed, beside a debt whose refund was sent again", async () => {

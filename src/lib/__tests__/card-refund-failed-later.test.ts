@@ -899,10 +899,21 @@ describe("#5535: a debt refunded twice", () => {
     const older = row({ id: "op-d", idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [slice()] });
     const others = (count: number) => [refundRow("re_1", "failed"), ...[refundRow("re_a", "succeeded", 6), refundRow("re_b", "succeeded", 7)].slice(0, count)];
 
-    it("MUTATION: with its tries spent, says the refund counted on the other debt may have paid it", async () => {
+    it("MUTATION: with its tries spent, says on its row that the refund counted on the other debt may have paid it, and names the row that now owes", async () => {
       const tx = twiceTx([newer({ attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null }), older], others(1));
-      expect(await keep(tx, keyed)).toMatchObject({ debt: { outcome: "re-planned-may-be-paid", operationId: "op-open" }, alsoOwing: { outcome: "owed-where-counted", operationId: "op-d" } });
+      expect(await keep(tx, keyed)).toMatchObject({ debt: { outcome: "owed-where-counted", operationId: "op-d", amountCents: 4_000 }, owedOn: ["op-d"] });
       expect(replan(tx)?.data).toMatchObject({ lastError: expect.stringContaining("may already have paid the member") });
+    });
+
+    it("MUTATION: with tries left it is asked for again, and the row that owes is named beside it", async () => {
+      const tx = twiceTx([newer(), older], others(1));
+      expect(await keep(tx, keyed)).toMatchObject({ debt: { outcome: "re-planned", operationId: "op-open" }, alsoOwing: { outcome: "owed-where-counted", operationId: "op-d" } });
+    });
+
+    it("MUTATION: a row raised for the same debt may have paid it, so the 40.00 is held on a row of its own", async () => {
+      const raised = row({ id: "op-e", status: "SUCCEEDED", nextRetryAt: null, succeededAt: at(20), idempotencyKey: "card_refund_failed_later_re_x", createdAt: at(15), allocationPlan: [slice({ madeByOperationId: "op-open", madeRefundId: "re_e" })] });
+      const tx = twiceTx([newer({ attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null }), older, raised], [...others(1), refundRow("re_x", "failed", 8), refundRow("re_e", "succeeded", 16)]);
+      expect(await keep(tx, keyed)).toMatchObject({ debt: { outcome: "raised-may-be-paid", amountCents: 4_000 } });
     });
 
     it("MUTATION: is told even where neither then owes, as the refund that takes it had paid the other debt", async () => {
@@ -914,9 +925,9 @@ describe("#5535: a debt refunded twice", () => {
 
   it("MUTATION: once the row raised for the dashboard one is held, the app's own failing tells the officers of it, or rolls back", async () => {
     const spent = row({ id: "op-f", status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, idempotencyKey: "card_refund_failed_later_re_dash", createdAt: at(20), allocationPlan: [slice({ madeByOperationId: "op-c" })], lastError: "Stripe refund to check: re_1. Held." });
-    const rows = [closed("re_dash"), spent];
+    const both = [closed("re_dash"), spent];
     const refunds = [refundRow("re_1", "failed"), refundRow("re_dash", "failed", 6)];
-    const heldTx = (moved: number) => {
+    const heldTx = (moved: number, rows: Row[] = both) => {
       const tx = twiceTx(rows, refunds, { moved });
       const payment = {
         id: "pay-1", bookingId: "booking-1", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents: 0, additionalAmountCents: 0, additionalPaymentStatus: null,
@@ -936,6 +947,10 @@ describe("#5535: a debt refunded twice", () => {
     const replay = heldTx(1);
     expect((await fails(replay, "replayed")).debts).toEqual([]);
     expect(replay.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+    // One first seen as a replay still moves the held row's own slice, so that row is told of once.
+    const own = heldTx(1, [row({ status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, allocationPlan: [slice({ madeRefundId: "re_1" })], lastError: "Stripe refund to check: re_dash. Held." })]);
+    expect((await fails(own, "replayed")).debts).toEqual([expect.objectContaining({ outcome: "owed-on-held-row", operationId: "op-open", stripeRefundId: "re_1", amountCents: 4_000 })]);
+    expect(own.paymentRecoveryOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ data: { lastError: expect.stringContaining("Stripe has since reported") } }));
   });
 
   it("MUTATION: both fail in one delivery, the unmarked first in Stripe's list or last: one row owes the 40.00", async () => {

@@ -73,24 +73,11 @@ export async function tellOfHeldRows(
     const same = owing.filter(({ unsent }) => unsent.some((slice) => sameCardDebt(slice, { paymentTransactionId, amountCents: debt.amountCents })));
     return same.find(heldOnIt) ?? owing.find(heldOnIt) ?? same.find(({ row }) => isPaymentRecoveryOperationExhausted(row)) ?? same[0];
   };
-  /** Of two equal debts, the row whose slice the failure moved can be paid by the refund that paid the other, which owes instead. */
-  const owedElsewhere = (debt: FailedLaterCardRefundDebt): FailedLaterCardRefundDebt[] => {
-    const same = rowOwingTheSame(debt);
-    // Nothing reads as owed for it: a person is still told to add up, as the app cannot tell which refund paid what.
-    if (!same) return [{ ...debt, outcome: "re-planned-may-be-paid" }];
-    const exhausted = isPaymentRecoveryOperationExhausted(same.row);
-    // Another decision of this delivery names that row already.
-    if (written.has(same.row.id) || (!exhausted && debts.some(({ operationId }) => operationId === same.row.id))) return [];
-    if (!exhausted) return [{ ...debt, outcome: "owed-where-counted", operationId: same.row.id }];
-    const already = held.find(({ row }) => row.id === same.row.id);
-    if (!already) held.push({ row: same.row, failed: [debt.stripeRefundId] });
-    else if (!already.failed.includes(debt.stripeRefundId)) already.failed.push(debt.stripeRefundId);
-    return [];
-  };
-  const decided = debts.flatMap((debt): FailedLaterCardRefundDebt[] => {
-    if (debt.outcome === "owed-on-held-row" && !owing.some(({ row }) => row.id === debt.operationId)) return owedElsewhere(debt);
+  const decided = debts.map((debt): FailedLaterCardRefundDebt => {
+    // The amounts now say another refund pays it: a person adds up, and is not told that the row still owes.
+    if (debt.outcome === "owed-on-held-row" && !owing.some(({ row }) => row.id === debt.operationId)) return { ...debt, outcome: "re-planned-may-be-paid" };
     const same = debt.outcome === "not-resent" ? rowOwingTheSame(debt) : undefined;
-    return [same ? { ...debt, outcome: "not-resent-may-be-held", operationId: same.row.id, rowOwesCents: same.owedCents } : debt];
+    return same ? { ...debt, outcome: "not-resent-may-be-held", operationId: same.row.id, rowOwesCents: same.owedCents } : debt;
   });
   /** Its own message already sends the officers to this row, or says where to settle what it was matched to. */
   const saidOf = (stripeRefundId: string, operationId: string) =>

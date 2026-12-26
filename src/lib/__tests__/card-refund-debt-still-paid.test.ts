@@ -134,22 +134,42 @@ it("MUTATION: an open row's unmarked slice owes the failure where it alone can h
 });
 
 describe("the refund that would pay an open row's slice once the one marked on it has failed", () => {
-  const taking = (of: Payment) => refundTakingFreedSlice(of, { failedRefundId: "re_dash", operationId: "op-edit", sliceIndex: 0, replanned: [slice(undefined, { stripeKeySuffix: "refused1", failedRefundIds: ["re_dash"] })] });
+  const taking = (of: Payment, undecided?: string[]) => refundTakingFreedSlice(of, { failedRefundId: "re_dash", undecided, operationId: "op-edit", sliceIndex: 0, replanned: [slice(undefined, { stripeKeySuffix: "refused1", failedRefundIds: ["re_dash"] })] });
 
   it("is the app's own, and when the app first recorded it", () => {
-    expect(taking(payment([open({ allocationPlan: [slice("re_dash")] })], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", recordedAt: at(5) });
+    expect(taking(payment([open({ allocationPlan: [slice("re_dash")] })], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", recordedAt: at(5), owedInstead: [] });
   });
 
   it("is one that had paid a debt that closed on it", () => {
     const closedOnIt = row({ id: "op-other", idempotencyKey: "payment_recovery_modification_refund_mod-0", createdAt: new Date(at(0).getTime() - 60_000) });
-    expect(taking(payment([closedOnIt, open({ allocationPlan: [slice("re_dash")] })], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", recordedAt: at(5) });
+    expect(taking(payment([closedOnIt, open({ allocationPlan: [slice("re_dash")] })], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", recordedAt: at(5), owedInstead: [] });
   });
 
-  it("is none where nothing would pay it, or where that one had counted on another open row, which owes it instead", () => {
-    const marked = open({ allocationPlan: [slice("re_dash")] });
+  const marked = open({ allocationPlan: [slice("re_dash")] });
+  const equal = (id: string, minutesBefore: number, over: Partial<Row> = {}) => open({ id, idempotencyKey: `payment_recovery_modification_refund_${id}`, createdAt: new Date(at(0).getTime() - minutesBefore * 60_000), ...over });
+
+  it("is none where nothing would pay it", () => {
     expect(taking(payment([marked], [failed("re_dash", 6)]))).toBeNull();
-    const other = open({ id: "op-other", idempotencyKey: "payment_recovery_modification_refund_mod-0", createdAt: new Date(at(0).getTime() - 60_000) });
-    expect(taking(payment([other, marked], [refund("re_own", 5), failed("re_dash", 6)]))).toBeNull();
+  });
+
+  it("MUTATION: had counted on another open row, which owes it instead, and not one that already owed", () => {
+    const [owing, counted] = [equal("op-owing", 2), equal("op-counted", 1)];
+    expect(taking(payment([owing, counted, marked], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", recordedAt: at(5), owedInstead: [{ operationId: "op-counted", cents: OWED }] });
+  });
+
+  it("MUTATION: is read as if a refund that fails in the same delivery, and is decided after it, still counted", () => {
+    const later = equal("op-later", -1);
+    const of = (rows: Row[]) => payment(rows, [refund("re_own", 5), failed("re_dash", 6), failed("re_later", 4)]);
+    // Read with both failed, the one left pays the newest debt, whose own refund is still to be decided.
+    expect(taking(of([equal("op-counted", 1), marked, later]))).toBeNull();
+    expect(taking(of([equal("op-counted", 1), marked, later]), ["re_later"])).toEqual({ stripeRefundId: "re_own", recordedAt: at(5), owedInstead: [{ operationId: "op-counted", cents: OWED }] });
+  });
+
+  it("MUTATION: is never one that fails in the same delivery", () => {
+    const of = payment([marked], [failed("re_later", 5), failed("re_dash", 6)]);
+    expect(taking(of, ["re_later"])).toBeNull();
+    const withAnother = payment([marked], [failed("re_later", 5), failed("re_dash", 6), refund("re_own", 7)]);
+    expect(taking(withAnother, ["re_later"])).toEqual({ stripeRefundId: "re_own", recordedAt: at(7), owedInstead: [] });
   });
 });
 

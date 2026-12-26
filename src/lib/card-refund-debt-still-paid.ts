@@ -13,6 +13,7 @@ import {
   stripeMadeAt,
   SUPERSEDED_REFUND_OPERATION_TYPE,
   type CardRefundOwedPaymentRow,
+  openRowsOwingMore,
 } from "@/lib/open-card-refund-owed";
 import { isRowBeingWorked } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
@@ -190,21 +191,28 @@ export function failedRefundDebtStillPaid({
  * An open row's slice, once the refund marked on it, or made for it, has failed (`replanned`): the refund that then pays it by
  * its amount or its note, and when the app first recorded that one. It may already have been used, on a debt that closed on it
  * or by something sized since, which the caller asks (`moneySizedSince`). Null where the slice reads as owed, or where that
- * refund had counted on another open debt, which owes the amount instead.
+ * refund had counted on another open debt and no row owes more for it. `owedInstead`: the open rows that owe the amount in its
+ * place, where that refund had counted on another open debt until now. `undecided`: refunds the same delivery reports failed, decided
+ * after this one. They count as before, as if reported after it, so that each failure names the row it leaves owing. Not where
+ * the one that would pay this slice is among them.
  */
 export function refundTakingFreedSlice(
   payment: Payment,
-  { failedRefundId, operationId, sliceIndex, replanned }: { failedRefundId: string; operationId: string; sliceIndex: number; replanned: readonly RefundAllocationSlice[] },
-): { stripeRefundId: string; recordedAt: Date } | null {
+  { failedRefundId, undecided = [], operationId, sliceIndex, replanned }: { failedRefundId: string; undecided?: readonly string[]; operationId: string; sliceIndex: number; replanned: readonly RefundAllocationSlice[] },
+): { stripeRefundId: string; recordedAt: Date; owedInstead: ReturnType<typeof openRowsOwingMore> } | null {
   const recoveryOperations = payment.recoveryOperations.map((row) => (row.id === operationId ? { ...row, allocationPlan: replanned as unknown as Row["allocationPlan"] } : row));
-  const takes = refundBySlice({ ...payment, recoveryOperations }).get(at(operationId, sliceIndex));
+  const after = undecided.reduce(cardRefundPaymentBeforeFailure, { ...payment, recoveryOperations });
+  const takes = refundBySlice(after).get(at(operationId, sliceIndex));
+  if (takes !== undefined && undecided.includes(takes)) return refundTakingFreedSlice(payment, { failedRefundId, operationId, sliceIndex, replanned });
   const refund = payment.refunds.find((each) => each.stripeRefundId === takes);
   if (takes === undefined || !refund) return null;
   let paidOther = false;
-  attributeRecordedRefunds(cardRefundPaymentBeforeFailure(payment, failedRefundId), (each, operation, index) => {
+  const before = undecided.reduce(cardRefundPaymentBeforeFailure, cardRefundPaymentBeforeFailure(payment, failedRefundId));
+  attributeRecordedRefunds(before, (each, operation, index) => {
     if (each.stripeRefundId === takes && isOpen(operation) && at(operation.id, index) !== at(operationId, sliceIndex)) paidOther = true;
   });
-  return paidOther ? null : { stripeRefundId: takes, recordedAt: refund.createdAt };
+  const owedInstead = openRowsOwingMore(before, after);
+  return paidOther && owedInstead.length === 0 ? null : { stripeRefundId: takes, recordedAt: refund.createdAt, owedInstead };
 }
 
 /**

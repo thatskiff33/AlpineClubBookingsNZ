@@ -4,7 +4,7 @@ import { raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-deb
 import { tryAcquireGlobalLock } from "@/lib/global-lock-held";
 import { groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
-import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, type openRowsOwingMore, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId, cardRefundStillOwedSource } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
@@ -86,7 +86,8 @@ export async function moneySizedSince(
  * - `"unclear"`: by its amount or its note another refund would now pay it (`refundTakingFreedSlice`), and a debt closed on
  *   that one, or something on the booking was sized, since it was recorded. Or, with none to pay it, a row was raised for the
  *   same debt when the app's own refund failed first, and an officer may have paid that one by bank.
- * - `paidBy`: another refund now pays it, that one, and nothing has used it since.
+ * - `paidBy`: another refund now pays it, that one, and nothing has used it since. Where it had counted on another open debt
+ *   until now, `owedInstead` is the rows that owe the amount in this one's place.
  * - null: nothing does, so it is owed.
  */
 export async function freedSlicePaidAlready(
@@ -97,10 +98,12 @@ export async function freedSlicePaidAlready(
     sliceIndex: number;
     replanned: readonly RefundAllocationSlice[];
     raisedForThem: readonly string[];
-    failure: { stripeRefundId: string; paymentId: string; bookingId: string; paymentTransactionId: string; amountCents: number };
+    failure: { stripeRefundId: string; paymentId: string; bookingId: string; paymentTransactionId: string; amountCents: number; undecided: readonly string[] };
   },
-): Promise<{ paidBy: string } | "unclear" | null> {
-  const takes = refundTakingFreedSlice(failed, { failedRefundId: failure.stripeRefundId, operationId, sliceIndex, replanned });
-  if (takes) return (await moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt })) ? "unclear" : { paidBy: takes.stripeRefundId };
-  return raisedForSameDebt(failed.recoveryOperations, raisedForThem, failure) ? "unclear" : null;
+): Promise<{ paidBy: string; owedInstead: ReturnType<typeof openRowsOwingMore> } | "unclear" | null> {
+  const takes = refundTakingFreedSlice(failed, { failedRefundId: failure.stripeRefundId, undecided: failure.undecided, operationId, sliceIndex, replanned });
+  const raisedToo = raisedForSameDebt(failed.recoveryOperations, raisedForThem, failure);
+  if (takes && takes.owedInstead.length > 0) return raisedToo ? "unclear" : { paidBy: takes.stripeRefundId, owedInstead: takes.owedInstead };
+  if (takes) return (await moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt })) ? "unclear" : { paidBy: takes.stripeRefundId, owedInstead: [] };
+  return raisedToo ? "unclear" : null;
 }
