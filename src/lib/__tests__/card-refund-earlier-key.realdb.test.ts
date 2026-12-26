@@ -919,6 +919,28 @@ async function resentTwice(debt: Debt) {
       expect([await owes(), provider.asked]).toEqual([rows.map(() => OWED), asked]);
     });
 
+    it("MUTATION: a held row whose refund fails as the whole 100.00 goes back another way says so, though it then owes nothing", async () => {
+      const debt = await paidByCard(false);
+      const edit = await owedEdit(debt, "edit");
+      const provider = stripe(debt, { lostReplies: 1 });
+      expect(await run(edit.id)).toBe("failed");
+      await webhook(debt, provider.made);
+      const own = provider.made[0]!;
+      await dead(edit.id);
+      await db.paymentRecoveryOperation.update({ where: { id: edit.id }, data: { lastError: `Stripe refund to check: ${own.id}. ${APP_REFUND_HOLD_REASON}` } });
+      // An officer saw it fail in Stripe, and sent the member all they paid from there. Stripe reports both at once.
+      provider.elsewhere.push(listed(debt, "all", { amount: CHARGED, created: refundCreatedSeconds + 500 }));
+      const asked = [...provider.asked];
+      expect(await fails(debt, provider, own.id)).toEqual([expect.objectContaining({ outcome: "re-planned-may-be-paid", operationId: edit.id, stripeRefundId: own.id })]);
+      const row = await rowOf(edit.id);
+      expect([await stillOwed(debt, edit.id), row.status, provider.asked]).toEqual([0, "FAILED", asked]);
+      expect(row.lastError).toMatch(new RegExp(`^Stripe refund to check: ${own.id}\\. Stripe reported refund ${own.id} failed\\. Another refund on this booking may already have paid the member`));
+      expect(row.lastError).toContain(APP_REFUND_HOLD_REASON);
+      // The report again says nothing more.
+      expect(await fails(debt, provider, own.id)).toEqual([]);
+      expect(await rowOf(edit.id)).toEqual(row);
+    });
+
     it("does not say the card is asked again for a row held on a dashboard refund that failed, beside a debt whose refund was sent again", async () => {
       const debt = await paidByCard(false);
       const provider = stripe(debt);
