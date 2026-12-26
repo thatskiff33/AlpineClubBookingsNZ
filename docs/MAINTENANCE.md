@@ -2576,13 +2576,13 @@ Its JSON gives `posted`, `closed` (each booking's closes and their legs),
 on past it and exits 1), `failed` (the booking any other error, such as a
 timeout, stopped the run at; everything before it is committed and printed, and
 it exits 1) and the findings left after it. A row with
-`repairable: false` is never repaired: report it as a defect. One cause is
-known, a payment whose own card refund was counted toward another debt (#5535,
-[A card refund held after a Stripe check](#a-card-refund-held-after-a-stripe-check-4359)). Open
-reservations, dashboard answers that disagree and unbalanced refund debts give
-exit status 2. A failed payment gives 1, whatever is listed.
-The nightly money check raises the same finding (#5668):
+`repairable: false` is never repaired: report it as a defect, and check what the
+member was paid, because they may have been overpaid. The known causes and that
+check are in step 4 of
 [when it says a refund debt is out of balance](#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668).
+Open reservations, dashboard answers that disagree and unbalanced refund debts give
+exit status 2. A failed payment gives 1, whatever is listed.
+The nightly money check raises the same finding (#5668).
 No provider call; nothing is matched by amount or time.
 
 Since Ledger M4d (#5185) it also lists each booking's bank and cash hand-back
@@ -2982,8 +2982,8 @@ SELECT-only role, to see what a finding is.
 
 #### When the nightly check says a refund debt is out of balance (#5668)
 
-`REFUND_PAYABLE_UNBALANCED` means one refund debt does not balance between the
-member records that have held it, so the booking's total can look right while one
+`REFUND_PAYABLE_UNBALANCED` means one refund debt is below zero or does not
+balance between its members, so the booking's total can look right while one
 member shows minus $30 and another plus $30. It is an integrity finding: it is
 emailed once per debt, even when the debt is on two bookings, stays on Stuck
 States until it is gone, and holds the cut-over gate. It cannot be acknowledged.
@@ -3014,11 +3014,32 @@ Nobody should be paid or charged because of the alert alone.
 3. Run the dry run again. The row should be gone, and Stuck States clears after
    the next nightly run.
 4. **"That needs a person"** (`repairable: false`): the repair will not touch it.
-   Report it to the developer as a defect, with the row. One cause is known:
-   a payment whose own card refund was counted toward another debt
-   ([a card refund held after a Stripe check](#a-card-refund-held-after-a-stripe-check-4359)).
-   There the payment's totals and what the member was paid are right. No command
-   clears it yet, so it stays listed and holds the gate.
+   Report it to the developer as a defect, with the row. No command clears it
+   yet, so it stays listed and holds the gate. Known causes include:
+
+   - a payment whose own card refund was counted toward another debt
+     ([a card refund held after a Stripe check](#a-card-refund-held-after-a-stripe-check-4359)).
+     On its own, this leaves the member paid the right amount;
+   - a debt refunded by card and then also closed with **Paid another way**. The
+     member may have been paid that money twice;
+   - a debt refunded twice, where a later cancellation gave back less because
+     both refunds counted, one of them then failed, and an officer paid the
+     missing money with **Paid another way**. On its own, this leaves the member
+     paid the right amount.
+
+   Then check what the member was paid. Take the amounts as right only where
+   another refund debt on that booking is open by the same cents. No command
+   prints that other debt, so look for both of these signs of it:
+
+   - `pnpm run booking-ledger:census --json`, run without `--acknowledged`, does
+     not list the booking under `disagreements` as `JOURNAL_REFUND_PAYABLE`;
+   - the dry run in step 1 lists no other row for that booking. An
+     `UNAPPLIED_CARD_REFUND` there can be extra money the member was given.
+
+   Otherwise add up what the member has had back by card, by bank and as account
+   credit, and compare it with what was due to them. They may have been overpaid.
+   A booking that fails this check can still be right, as in the third cause;
+   only adding up shows which.
 
 A debt that was alerted as one kind and later becomes the other is not emailed
 again; Stuck States shows its present kind.
@@ -3379,8 +3400,10 @@ In the member-money journal the app's own refund stays on the debt whose key it
 carries, although the rows count it toward another. Once the first debt is closed
 with **Paid another way**, the census lists the payment as
 `REFUND_PAYABLE_UNBALANCED`: one debt over by that refund, the other open by the
-same cents. The payment's totals and what the member was paid are right, and no
-repair is offered for it.
+same cents. On its own, this leaves the payment's totals and what the member was
+paid right, but other causes give the same row, so
+[check what the member was paid](#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668)
+(step 4). No repair is offered for it.
 
 A row held under #4858 whose named refund has since failed stays on that list
 without **Paid another way** until the failed refund has gone back to the card.

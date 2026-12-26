@@ -208,7 +208,7 @@ export function journalRefundPayableComparison(row: BookingLedgerCensusRow): {
       ...(row.unbalancedRefunds ?? []).map(({ identity, ...finding }) => ({ ...finding, lineId: identity,
         detail: finding.repairable
           ? "a refund debt withdrawn after a member merge was left on both member records; the owner's repair closes it"
-          : "a refund debt does not balance between its members and the owner's repair cannot close it, so it needs a person" })),
+          : "a refund debt is below zero or does not balance between its members and the owner's repair cannot close it, so it needs a person" })),
     ],
   };
 }

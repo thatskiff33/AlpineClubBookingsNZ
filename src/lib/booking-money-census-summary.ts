@@ -26,8 +26,8 @@
  * Classes the census only lists (`classGateRule` `OPEN`) are not findings.
  *
  * ONE CLASS IS FOUND PER REFUND DEBT, NOT PER BOOKING (#5668):
- * `REFUND_PAYABLE_UNBALANCED` is a refund debt out of balance between the
- * members who have held it. One booking can hold two such debts, so each has
+ * `REFUND_PAYABLE_UNBALANCED` is a refund debt below zero, or out of balance
+ * between its members. One booking can hold two such debts, so each has
  * its own finding, and one debt seen from two bookings is still one. The
  * summary keeps those the owner's repair can close apart from those that need
  * a person, and says what to do about each.
@@ -248,6 +248,6 @@ export function describeBookingMoneyCensusClass(entry: Pick<BookingMoneyCensusCl
 export function bookingMoneyCensusClassAction(entry: Pick<BookingMoneyCensusClassSummary, "repairable">): string | null {
   if (entry.repairable === undefined) return null;
   return entry.repairable
-    ? `To repair: after a member merge, a withdrawn refund debt was left on both member records, one owing less than nothing and the other owing the same amount. Nobody is paid or charged to put it right. The owner runs ${REFUND_FAMILY_CENSUS_COMMAND} on the server to see it, then ${REFUND_FAMILY_REPAIR_COMMAND} to close it.`
-    : `Needs a person: a refund debt does not balance between the members who have held it, and the owner's repair cannot close it. Do not pay or charge anyone because of this alert alone. Run ${REFUND_FAMILY_CENSUS_COMMAND} on the server to see each member's share, and report it to the developer as a defect.`;
+    ? `To repair: after a member merge, a withdrawn refund debt was left on both member records, one owing less than nothing and the other owing the same amount. Nobody is paid or charged to put it right. The owner runs ${REFUND_FAMILY_CENSUS_COMMAND} on the server to see it, then ${REFUND_FAMILY_REPAIR_COMMAND} to close it and every other debt the first command lists as repairable.`
+    : `Needs a person: a refund debt is below zero or does not balance between its members, and the owner's repair cannot close it. Do not pay or charge anyone because of this alert alone. Run ${REFUND_FAMILY_CENSUS_COMMAND} on the server to see each member's share, and report it to the developer as a defect.`;
 }
