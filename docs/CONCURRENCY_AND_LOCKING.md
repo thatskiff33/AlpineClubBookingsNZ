@@ -10137,7 +10137,9 @@ against the matrix. No advisory key is added, and no order changes
   "The money never arrived" took out; the notices already on record are read the
   same way. The settle saves the invoice's ids and its receipt's id on the task
   it raises. That close and its reopen hold `lock(1)` too, so a delivery reads
-  the task and its receipt both before or both after either.
+  the task and its receipt both before or both after either. An older server's
+  reopen leaves the receipt at 0 until it is finished (below): a delivery between
+  the two reads it as holding its cents again, so it writes no second receipt.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
   the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`
@@ -10251,7 +10253,9 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   re-read, a `CLUB_KEEPS` task's Payment row, or one whose receipt is still at 0),
   claims with `updateMany where { id, status: OPEN, dismissalOutcome,
   neverArrivedReceiptCents }` clearing the outcome, those cents and the set-aside,
-  restores the receipt (ALP-1136), reverses the close-out and audits, and the door runs once more. Doing it
+  restores the receipt (ALP-1136), reverses the close-out and audits, and the door runs once more. When a newer
+  task has replaced a never-arrived one, the same claim closes it again, withdraws
+  the debt and audits, so the door then finds it closed (409). Doing it
   inside the door would take the Payment row out of a completion's order (a
   cancellation's after its member-credit key), so it is never inlined. Two
   doors finishing at once: one claims, the other finds it done. A door that

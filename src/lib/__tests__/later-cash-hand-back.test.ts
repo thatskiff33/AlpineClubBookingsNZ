@@ -39,7 +39,7 @@ type Tasks = Parameters<typeof lateCashHandledCents>[0]["tasks"];
 type Receipts = Parameters<typeof lateCashHandledCents>[0]["receipts"];
 
 const task = (cents: number, overrides: Record<string, unknown> = {}) =>
-  ({ id: "task-1", createdAt: new Date("2026-06-01T00:00:00.000Z"), dismissalOutcome: null, lateCashXeroPaymentIds: [], neverArrivedReceiptCents: null, kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", occurrenceKey: null, partPaymentReviewPaymentId: null, amountCents: cents, raisedAmountCents: cents, reason: `Booking X. So return the money ${ORGANISATION_LATE_CASH_MARK}.`, ...overrides }) as Tasks[number];
+  ({ id: "task-1", createdAt: new Date("2026-06-01T00:00:00.000Z"), completedAt: null, dismissalOutcome: null, lateCashXeroPaymentIds: [], lateCashReceiptId: null, neverArrivedReceiptCents: null, kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", occurrenceKey: null, partPaymentReviewPaymentId: null, amountCents: cents, raisedAmountCents: cents, reason: `Booking X. So return the money ${ORGANISATION_LATE_CASH_MARK}.`, ...overrides }) as Tasks[number];
 const receipt = (amountCents: number, reason: string | null = IB_RECEIPT_FROM_CASH_REASON, overrides: Record<string, unknown> = {}) =>
   ({ kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", reason, amountCents, ...overrides }) as Receipts[number];
 const handled = (creditedCents: number, tasks: Tasks, receipts: Receipts = []) => lateCashHandledCents({ creditedCents, tasks, receipts });

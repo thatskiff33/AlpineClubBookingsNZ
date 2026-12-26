@@ -2424,7 +2424,8 @@ already dealt with = what was credited or handed back as late, or, when an earli
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
      + ledger REFUND_OBLIGATION, and an alert after commit
-     + after a task closed as never arrived, the key ends :after:<that task>
+     + after a task closed as never arrived, the key ends :after:<the one closed last>, or, when a task also closed
+       as never arrived holds that key, :after:<the holder>
   same cash total again -> nothing, whatever that task's status
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
@@ -2442,7 +2443,8 @@ hand-back task OPEN -> DISMISSED, outcome RAISED_IN_ERROR, neverArrivedReceiptCe
   receipt SUCCEEDED at its cents -> SUCCEEDED at 0 (reason xero_invoice_cash_never_arrived:<reason before>)
   payment and journal recounted, refund debt withdrawn
 DISMISSED -> OPEN: receipt back at its cents and reason, column cleared, debt restored
-  refused when a later reading raised a task keyed :after: since the close
+  refused when a task raised since the close does not list every payment this one recorded (one that lists them all
+  was sized with the mistake taken off, so both stand)
 ```
 
 That marker keeps the highest total an earlier one told of for the invoice. Its
@@ -3129,7 +3131,8 @@ reopen under the reopen's own order (`lock(1)`, booking row, task re-read, a
 kept hand-back's Payment row, or a late transfer's whose receipt is still at 0,
 which gets its cents back; ALP-1136), with a claim guarded on OPEN and the
 outcome it read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
-entry written. The door then runs once more; if it finds another, the officer
+entry written. A never-arrived task a newer one has replaced goes back to
+DISMISSED instead, its debt withdrawn again and its receipt left at 0. The door then runs once more; if it finds another, the officer
 is asked to refresh and try again (409). See
 [`INV-PAY-175`](invariants/payment-and-settlement.md#inv-pay-175). Every other
 kind keeps its dismissal.

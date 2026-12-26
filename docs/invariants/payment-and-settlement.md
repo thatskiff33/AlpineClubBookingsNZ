@@ -1409,27 +1409,27 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 **Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**.
 
 - **A closed late-transfer task stands only for the Xero payments it was raised
-  for** (ALP-1136, `late-cash-closed-tasks.ts`). The task keeps their ids, from a
-  full reading only, and the receipt written with it. None kept means "not
-  recorded".
-- **"The money never arrived"** closes such a task for a payment that was a
-  mistake in Xero. In one transaction, after the claim: the debt is withdrawn, its
-  receipt set to 0 (kept captured, with a reason of its own), and the payment and
-  journal recounted, so Net Collected drops the money. Refused on any other task,
-  when any of the receipt was paid back, or when the receipt cannot be told.
-- **The next full reading** takes that task's cents off the cash while every one of
-  its payments is still listed. Once one is gone, or none was recorded, all the
-  cash is owed like any other, the key gaining `:after:<task>`: at worst one task
-  too many, never a second payment.
-- **"Raised in error" stays dealt with for ever**: the officer may have given the
-  credit by hand, so cash resting on it is never owed. If its payments changed or
-  were not recorded, officers are told once, by [INV-PAY-184]'s marker under a
-  second reason that neither reads as the other's; again only for a payment no
-  notice listed or, unlisted, a higher total.
-- **Reopening** a never-arrived task restores the receipt before the free cash is
-  read. It is refused once a later reading raised a task in its place.
-- **Limits.** Closed tasks are not backfilled. Cash going down records nothing. An
-  overpayment lowered and raised again keeps its id.
+  for** (ALP-1136, `late-cash-closed-tasks.ts`). It keeps their ids, from a full
+  reading only, and its receipt's. None kept means "not recorded".
+- **"The money never arrived"** closes one raised for a mistake in Xero. In one
+  transaction, after the claim: the debt is withdrawn, its receipt set to 0 (kept
+  captured), and the payment and journal recounted. Refused on any other task,
+  when any of that receipt was paid back, or when it cannot be told.
+- **The next full reading** takes the task's cents off the cash while all its
+  payments are still listed. Once one is gone, or none was recorded, all the cash
+  is owed, the key gaining `:after:` and the task closed last (or that key's
+  holder). If only another recorded payment went, the mistake is owed again.
+- **"Raised in error" stays dealt with for ever**: credit may have been given by
+  hand, so its cash is never owed. If its payments changed or were not
+  recorded, officers are told once, by [INV-PAY-184]'s marker under its own
+  reason; again only for a payment no notice listed or, unlisted, a higher total.
+- **Reopening** restores the receipt before free cash is read. It is refused once
+  a newer task no longer lists this one's payments; an older server's reopen is
+  then closed again, never paid.
+- **Limits.** No backfill. A real transfer that replaced the mistake before the
+  close waits for the next reading (**Sync from Xero now**). A clearing note the
+  mistake retired is not sent again. An overpayment lowered and raised keeps its
+  id. In the deploy overlap an older server's reopen may owe less until that reading.
 - Pinned by `late-cash-never-arrived.realdb.test.ts`,
   `late-cash-never-arrived.test.ts`, `late-cash-closed-tasks.test.ts` and
   `listed-cash-ids.test.ts`.

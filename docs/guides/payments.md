@@ -278,7 +278,7 @@ member is told the club will arrange their refund.
    A task dismissed as declined, raised in error or never arrived can be reopened
    like any other dismissal: the refund is owed again exactly as before, and a
    payment set to nothing gets its amount back. One closed as never arrived can't
-   be reopened once a newer task covers a later transfer. Marking it paid
+   be reopened once a newer task covers the transfer that replaced it. Marking it paid
    or dismissing it clears any "Set aside" line.
    This applies to every hand-back the club pays by bank transfer or in cash:
    a cash cancellation's, a booking change's, an approved appeal's, and the

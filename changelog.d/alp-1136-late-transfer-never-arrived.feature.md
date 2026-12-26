@@ -8,7 +8,7 @@
 - **Money that may be hiding behind a refund task closed as Raised in error is
   now pointed out (ALP-1136).** The app still raises no second task for it,
   because the member may already have been given account credit by hand. But if
-  the payments on the invoice have changed since that task was closed, or the app
+  the payments on the invoice have changed since that task was raised, or the app
   never recorded them, every admin who can edit Finance gets *Money on a
   cancelled booking's invoice* once, asking them to check the bank statement. A
   part payment waiting for review also comes back when a different payment
