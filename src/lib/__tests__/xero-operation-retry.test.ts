@@ -1975,7 +1975,7 @@ describe("retryXeroSyncOperation", () => {
     });
 
     it("MUTATION: a throw from the create ends the claimed row, only while the claim still runs it", async () => {
-      retriedAndQueued("BookingModification", "mod_123");
+      retriedAndQueued("BookingModification", "mod_123", {});
       mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
       const disconnected = new Error("Xero is disconnected");
       mocks.createXeroSupplementaryInvoice.mockRejectedValueOnce(disconnected);
