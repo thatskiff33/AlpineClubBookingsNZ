@@ -1462,8 +1462,8 @@ joined on to that, or at its first space or comma, with or without a bracket. Af
 credential's `"name":`, a value in double quotes goes whole, even over several lines. If
 its closing quote is cut off, everything up to the next double quote goes, which may be
 on a later line and take a stack trace with it, or to the end of its line when none
-follows. That does not hold for `Authorization`, `cookie` or the name of a session
-cookie, such as `authjs.session-token`: a value there with its closing quote cut off can
+follows. That does not hold for a name that ends in `authorization` or `cookie`, or has a
+dot in it, such as `authjs.session-token`: a value there with its closing quote cut off can
 stay visible. Where a value with no closing quote, or not in quotes, ends in `Basic` or
 `Bearer`, the word or quoted value after that usually goes too, from the next line if
 need be. After a value that has its closing quote, that word stays. In a line whose
