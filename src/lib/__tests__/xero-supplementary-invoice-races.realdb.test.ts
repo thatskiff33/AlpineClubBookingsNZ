@@ -812,7 +812,7 @@ function latch() {
           return before;
         });
         const { restatePendingSupplementaryInvoiceAmount } = await import("@/lib/xero-supplementary-invoice-enqueue");
-        expect(await restatePendingSupplementaryInvoiceAmount({ bookingId, bookingModificationId: anchor, priceDiffCents: 12_000, changeFeeCents: 0, store: prisma })).toMatchObject({ restated: 0 });
+        expect(await restatePendingSupplementaryInvoiceAmount({ bookingModificationId: anchor, priceDiffCents: 12_000, changeFeeCents: 0, store: prisma })).toMatchObject({ restated: 0 });
         expect(meanwhile).toHaveBeenCalledTimes(1);
         await sendWhatIsQueued(anchor);
         expect(invoicesCents()).toEqual([9_000]);

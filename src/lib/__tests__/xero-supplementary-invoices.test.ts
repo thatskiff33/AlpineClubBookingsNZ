@@ -1398,14 +1398,26 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
   });
 
-  it("MUTATION: a queued row sent again keeps when it first went out unanswered", async () => {
-    const firstSentAt = "2026-06-30T00:00:00.000Z";
+  /** A queued row put back after a send at `firstSentAt` that Xero never answered. */
+  const sentBefore = (firstSentAt: string) => {
     mocks.xeroSyncOperationFindUnique.mockResolvedValue({ requestPayload: {
       queueType: "SUPPLEMENTARY_INVOICE", bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false,
       createSending: { claimStartedAt: firstSentAt, sentAt: firstSentAt, firstSentAt, earlierSendUnanswered: false, key: "k", cents: 3000, billedChangeIds: ["mod_123"] },
     } });
-    await createXeroSupplementaryInvoice({ ...params, retryClaim: undefined, syncOperation: xeroClaim("op_q") });
+    return createXeroSupplementaryInvoice({ ...params, retryClaim: undefined, syncOperation: xeroClaim("op_q") });
+  };
+
+  it("MUTATION: a queued row sent again keeps when it first went out unanswered", async () => {
+    const firstSentAt = new Date(Date.now() - 2 * 60_000).toISOString();
+    await sentBefore(firstSentAt);
     expect(stored()[0].createSending).toMatchObject({ claimStartedAt: claim.startedAt!.toISOString(), sentAt: null, firstSentAt, earlierSendUnanswered: true });
+  });
+
+  it("MUTATION: one sent five minutes ago or more is stopped before anything is stored over it (ALP-1154)", async () => {
+    const { SupplementaryInvoiceSendStoppedError } = await import("@/lib/xero-supplementary-invoice-send-gate");
+    await expect(sentBefore(new Date(Date.now() - 5 * 60_000).toISOString())).rejects.toThrow(SupplementaryInvoiceSendStoppedError);
+    expect(stored()).toEqual([]);
+    expect(mocks.callXeroApi).not.toHaveBeenCalled();
   });
 });
 
