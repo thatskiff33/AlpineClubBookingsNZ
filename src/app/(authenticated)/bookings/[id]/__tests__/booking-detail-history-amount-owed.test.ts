@@ -197,6 +197,24 @@ describe("booking page history narrative reads a cancelled card refund's row (#4
   });
 });
 
+// #5740 (`INV-PAY-118`): read in the page's snapshot, so a refund put back on the queue restores the page by itself.
+describe("what the member declined of the latest appeal (#5740)", () => {
+  const cancelled = (refundRequests: object[]) =>
+    ({ ...(bookingWith({ changeFeeCents: null, capturedCents: 20000 }) as object), status: "CANCELLED", refundRequests }) as never;
+  const declined = (requestId: string) =>
+    mocks.record.mockImplementation(async (args: { where?: { dismissalOutcome?: string; occurrenceKey?: { in?: string[] } } }) =>
+      args.where?.dismissalOutcome === "CLUB_KEEPS" && args.where.occurrenceKey?.in?.includes(`refund-request-hand-back:${requestId}`)
+        ? [{ occurrenceKey: `refund-request-hand-back:${requestId}`, amountCents: 8000 }]
+        : []);
+
+  it("is the latest approved appeal's own, and nothing for an older one or a booking with none", async () => {
+    declined("rr-2");
+    expect((await historyFor(cancelled([{ id: "rr-2", status: "APPROVED" }, { id: "rr-1", status: "APPROVED" }]))).declinedAppealCents).toBe(8000);
+    expect((await historyFor(cancelled([{ id: "rr-3", status: "PENDING" }, { id: "rr-2", status: "APPROVED" }]))).declinedAppealCents).toBe(0);
+    expect((await historyFor(cancelled([]))).declinedAppealCents).toBe(0);
+  });
+});
+
 describe("booking page history narrative quotes the amount owed (#3991, INV-PAY-119)", () => {
   it("adds a change fee recorded on the payment to the price", async () => {
     const narrative = await narrativeFor(bookingWith({ changeFeeCents: 2500 }));

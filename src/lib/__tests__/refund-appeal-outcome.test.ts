@@ -2,8 +2,8 @@
 // as the refund-requests screen reads it - so "Refunded" is what went back.
 import { describe, expect, it, vi } from "vitest";
 
-import { readApprovedAppealOutcomes } from "@/lib/refund-appeal-outcome";
-import { approvedAppealRefundedCents, refundAppealOutstandingLines } from "@/lib/refund-request-card-refund-copy";
+import { readApprovedAppealOutcomes, readDeclinedAppealCents } from "@/lib/refund-appeal-outcome";
+import { approvedAppealRefundedCents, declinedAppealRefundLine, memberAppealRefundedCents, refundAppealOutstandingLines } from "@/lib/refund-request-card-refund-copy";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 
 const AT = new Date("2026-06-20T00:00:05.000Z");
@@ -33,7 +33,7 @@ function db({
   operations = [operation()],
   refundedAmountCents = 1_500,
   audits = [] as Array<{ entityId: string; metadata: unknown }>,
-  tasks = [] as Array<{ occurrenceKey: string; status?: string; amountCents: number | null; raisedAmountCents?: number | null }>,
+  tasks = [] as Array<{ occurrenceKey: string; status?: string; dismissalOutcome?: string | null; amountCents: number | null; raisedAmountCents?: number | null }>,
   refunds = [
     { stripeRefundId: "re_made", paymentTransactionId: "txn-new", amountCents: 1_500, status: "succeeded", createdAt: MADE_AT, stripeCreatedAt: MADE_AT },
   ] as Array<Record<string, unknown>>,
@@ -204,6 +204,7 @@ describe("an approved appeal with no recovery row", () => {
       cardRefundUnansweredCents: 1_000,
       handBackOwedCents: 0,
       handBackDismissedCents: 0,
+      handBackDeclinedCents: 0,
       cardRefundClosedUnpaidCents: 0,
     });
   });
@@ -333,6 +334,49 @@ describe("the bank-transfer part", () => {
     expect(store.manualRefundTask.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { occurrenceKey: { in: ["refund-request-hand-back:rq-1"] }, status: { in: ["OPEN", "DISMISSED"] } } }),
     );
+  });
+
+  // #5740: "Refunded" is unchanged by how the task was dismissed; only the words differ. MUTATION: counting every
+  // dismissed task as declined, or leaving the declined part in the older line too, fails here.
+  it("#5740: the part the member declined is named on its own, inside what was dismissed", async () => {
+    const outcome = await outcomeOf(db({
+      operations: [],
+      tasks: [
+        { occurrenceKey: "refund-request-hand-back:rq-1", status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS", amountCents: 8_000 },
+        { occurrenceKey: "refund-request-hand-back:rq-1", status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", amountCents: 700 },
+      ],
+    }));
+    expect(outcome).toMatchObject({ handBackOwedCents: 0, handBackDismissedCents: 8_700, handBackDeclinedCents: 8_000 });
+    expect(approvedAppealRefundedCents(20_000, outcome ?? {})).toBe(11_300);
+    expect(refundAppealOutstandingLines(outcome ?? {}, (cents) => `$${cents / 100}`)).toEqual([
+      "$80 was declined by the member, so its bank transfer was not sent.",
+      "$7 was not refunded: its bank-transfer task was dismissed.",
+    ]);
+  });
+});
+
+describe("#5740: what the member's own screens read of a declined appeal", () => {
+  const TASK = { occurrenceKey: "refund-request-hand-back:rq-1", status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS", amountCents: 8_000 };
+
+  it("reads only declined tasks, by each approved request, and nothing when none is approved", async () => {
+    const store = db({ tasks: [TASK] });
+    expect(await readDeclinedAppealCents(store as never, [approved, { id: "rq-2", status: "REJECTED" }])).toEqual(new Map([["rq-1", 8_000]]));
+    expect(store.manualRefundTask.findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { occurrenceKey: { in: ["refund-request-hand-back:rq-1"] }, status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" },
+    }));
+    const none = db();
+    expect((await readDeclinedAppealCents(none as never, [{ id: "rq-1", status: "PENDING" }])).size).toBe(0);
+    expect(none.manualRefundTask.findMany).not.toHaveBeenCalled();
+  });
+
+  it("Refunded is what was approved less what was declined, with a line that never says who", () => {
+    const amount = (cents: number) => `$${cents / 100}`;
+    expect(memberAppealRefundedCents(20_000, 8_000)).toBe(12_000);
+    expect(memberAppealRefundedCents(8_000, 8_000)).toBe(0);
+    expect(memberAppealRefundedCents(8_000, undefined)).toBe(8_000);
+    expect(declinedAppealRefundLine(8_000, amount)).toBe("$80 was declined, so it was not refunded.");
+    expect(declinedAppealRefundLine(0, amount)).toBeNull();
+    expect(declinedAppealRefundLine(undefined, amount)).toBeNull();
   });
 });
 

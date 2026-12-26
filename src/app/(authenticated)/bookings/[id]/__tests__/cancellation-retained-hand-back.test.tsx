@@ -97,6 +97,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
         booking={booking as unknown as BookingDetailRecord}
         money={money}
         payment={payment}
+        declinedAppealCents={0}
       />,
     );
     expect(html).toContain("Non-refundable amount retained:");
@@ -119,6 +120,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
         booking={booking as unknown as BookingDetailRecord}
         money={money}
         payment={payment}
+        declinedAppealCents={0}
       />,
     );
     expect(html).toContain("$30.00");
@@ -133,6 +135,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           booking={booking as unknown as BookingDetailRecord}
           money={money}
           payment={project(booking, viewer)}
+          declinedAppealCents={0}
         />,
       );
     expect(render(OWNER)).toContain("(after $60.00 still being paid back by hand)");
@@ -141,6 +144,23 @@ describe("the cancellation outcome's retained line (#3811)", () => {
     expect(guest).not.toContain("still being paid back by hand");
     // The figure itself is the same for everyone.
     expect(project(booking, LINKED_GUEST).retainedAfterCancellationCents).toBe(3_000);
+  });
+
+  // #5740 (`INV-PAY-118`): the approved amount stays as approved, and what was declined is said after it.
+  it("says what was declined of the latest appeal after what was approved, and nothing when none was", () => {
+    const booking = { ...cancelledMarkedPaid([]), refundRequests: [{ id: "rr-1", status: "APPROVED", requestedAmountCents: null, approvedAmountCents: 20_000 }] };
+    const render = (declinedAppealCents: number) =>
+      renderToStaticMarkup(
+        <BookingCancellationOutcome
+          booking={booking as unknown as BookingDetailRecord}
+          money={money}
+          payment={project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, OWNER)}
+          declinedAppealCents={declinedAppealCents}
+        />,
+      );
+    expect(render(8_000)).toMatch(/Approved \$200\.00<\/span><span[^>]*>\$80\.00 was declined, so it was not refunded\.<\/span>/);
+    expect(render(0)).toContain("Approved $200.00");
+    expect(render(0)).not.toContain("declined");
   });
 
   // #3991: the cancellation's account-credit lines are the owner's money — the
@@ -169,6 +189,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           booking={booking as unknown as BookingDetailRecord}
           money={money}
           payment={project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, viewer)}
+          declinedAppealCents={0}
         />,
       );
     for (const viewer of [OWNER, OFFICER]) {
@@ -208,6 +229,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
         booking={booking as unknown as BookingDetailRecord}
         money={money}
         payment={payment}
+        declinedAppealCents={0}
       />,
     );
     expect(html).toContain("No original payment captured");
