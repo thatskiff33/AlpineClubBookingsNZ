@@ -44,12 +44,12 @@ import {
   CARD_REFUND_REVERSAL_INVOICE_ROLE,
   cardRefundReversalInvoiceLink,
   isRecordedReversalInvoice,
+  liveReversalLink,
   namedReversalInvoiceId,
   responsePayloadStating,
   reversalLinksOfCloseWhere,
   type QueuedCardRefundReversalInvoiceOutboxPayload,
 } from "@/lib/xero-card-refund-reversal-outbox";
-import { isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
 import { traceLateXeroObject } from "@/lib/xero-late-note-trace";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
@@ -112,7 +112,7 @@ async function readCloseRecord(db: Pick<Prisma.TransactionClient, "xeroObjectLin
   });
   if (links.length === 0) return "none";
   if (links.some((link) => link.xeroObjectId === invoiceId)) return "this-invoice";
-  return links.every((link) => isInvoiceLinkCancelledInXero(link.metadata)) ? "voided-invoice" : "another-invoice";
+  return liveReversalLink(links) ? "another-invoice" : "voided-invoice";
 }
 
 /** The invoice is on record as another failed refund's reversal, on this payment or any other. */

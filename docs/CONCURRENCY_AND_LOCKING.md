@@ -11132,8 +11132,13 @@ A run already out reads the close's links again after its record and before its
 receipt (`reversalRecordedByHand`), and stops, writing nothing, if an officer
 recorded an invoice there. That read takes no lock. The answer rests on the row
 not being RUNNING, so such a run is one that stalled past the stale reset or
-"Mark failed"; one that passes the read just before the officer's commit goes on
-to pay the invoice it holds, its own, which Xero refuses once it is voided.
+"Mark failed". An officer's answer can still commit after that read, or after the
+run read the first invoice as voided. The run then pays nothing, or tries to pay
+the invoice it holds, its own, which Xero refuses once it is voided. Neither that
+failure nor its skip lands on the row the answer resolved
+(`keepResolvedByHand`), and nobody is asked to finish that receipt. A finished
+row has no resolved mark, so a skip can land there in that same gap: it clears
+the voided invoice the row showed, and changes no link, so no cover.
 
 A late read of the first invoice can turn its link's `active` on again, but not
 change its recorded status, so cover still counts one reversal

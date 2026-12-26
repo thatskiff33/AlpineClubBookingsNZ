@@ -959,7 +959,7 @@ export async function completeXeroSyncOperation(
   completion: XeroSyncOperationCompletion,
   // #4356, #4673, #4686 (`INV-INT-029`): no PARTIAL, FAILED or CANCELLED completion lands on a recorded success, a repair's claim or another claim's row; null then.
   // #4256: `retryClaim` writes only onto that retry claim, clearing its marker code; `alert: false` raises no repeated-failure alert.
-  options?: { store?: Prisma.TransactionClient; retryClaim?: true; alert?: false },
+  options?: { store?: Prisma.TransactionClient; retryClaim?: true; alert?: false } & KeepResolvedByHand,
 ): Promise<(XeroSyncOperation & { deferredPostCommit?: () => Promise<void> }) | null> {
   const operationId = claim.id;
   // #2314: organisation-agnostic in the column, organisation applied on read —
@@ -988,7 +988,7 @@ export async function completeXeroSyncOperation(
       xeroObjectUrl,
       completedAt: new Date(),
     };
-    const guard = outcomeWriteGuard(claim, status, { retryClaim: options?.retryClaim });
+    const guard = outcomeWriteGuard(claim, status, { retryClaim: options?.retryClaim, keepResolvedByHand: options?.keepResolvedByHand });
     const claimed = await tx.xeroSyncOperation.updateMany({ where: { id: operationId, ...guard }, data });
     if (claimed.count === 0) {
       // #4373 review F1: a success refused on a later claim still records its links.

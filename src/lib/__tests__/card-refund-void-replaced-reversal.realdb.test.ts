@@ -344,7 +344,10 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       await voided(FIRST);
       expect(await promptOf(rowId)).toMatchObject({ resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: 3_000 });
       const before = await rowOf(rowId);
+      vi.setSystemTime(new Date(FROZEN_AT.getTime() + 5_000));
       expect(await answer(rowId, madeInXero(SECOND))).toMatchObject(TAKEN);
+      // The guarded claim still writes the row: a page opened before it is stale.
+      expect((await rowOf(rowId)).updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
       expect(await standsAt()).toEqual({ xero: 80, app: 80 });
       const { status, xeroObjectId, xeroObjectNumber, manuallyResolvedAt, manuallyResolvedReason } = before;
       expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: FIRST });
@@ -400,10 +403,43 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       receipts.mockClear();
 
       const { invoiceId, createInvoices } = await run(claim, THIRD);
-      expect(invoiceId).toBeNull();
+      expect(invoiceId).toBe("stood-down");
       expect(createInvoices).not.toHaveBeenCalled();
       expect(receipts).not.toHaveBeenCalled();
       expect(await rowOf(rowId)).toEqual(replaced);
+      expect(await standsAt()).toEqual({ xero: 80, app: 80 });
+    });
+
+    it.each([
+      { when: "after it read the first as voided, before it wrote its skip", paying: false },
+      { when: "after its last look, before Xero refused its receipt", paying: true },
+    ])("MUTATION: an officer's replacement that commits in the run's last gap keeps the row, $when", async ({ paying }) => {
+      const { rowId, claim } = await madeByTheApp();
+      await f.prisma.xeroObjectLink.deleteMany({ where: { localId: f.paymentId, role: "CARD_REFUND_REVERSAL_PAYMENT" } });
+      await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { status: "FAILED" } });
+      if (!paying) await voided(FIRST);
+      let replaced: unknown;
+      const officerAnswers = async () => {
+        if (paying) await voided(FIRST);
+        expect(await answer(rowId, madeInXero(SECOND))).toMatchObject(TAKEN);
+        replaced = await rowOf(rowId);
+      };
+      const reread = await import("@/lib/xero-reversal-invoice-reread");
+      const look = reread.reversalVoidedBeforeReceipt;
+      vi.spyOn(reread, "reversalVoidedBeforeReceipt").mockImplementationOnce(async (...args) => {
+        const isVoided = await look(...args);
+        await officerAnswers();
+        return isVoided;
+      });
+      const lateTrace = vi.spyOn(await import("@/lib/xero-late-partial-trace"), "afterLostClaimPartial");
+      receipts.mockReset().mockRejectedValue(new Error("Xero: the invoice is voided"));
+
+      expect((await run(claim, THIRD)).invoiceId).toBe("stood-down");
+      expect(receipts).toHaveBeenCalledTimes(paying ? 1 : 0);
+      expect(replaced).toMatchObject({ status: "FAILED", xeroObjectId: SECOND, manuallyResolvedReason: REASON });
+      expect(await rowOf(rowId)).toEqual(replaced);
+      // Nobody is told to finish the first invoice's receipt.
+      expect(lateTrace).not.toHaveBeenCalled();
       expect(await standsAt()).toEqual({ xero: 80, app: 80 });
     });
   });

@@ -1101,16 +1101,20 @@ did.
 1. In Xero, void the first invoice (remove any payment on it first) and make the
    new one. Record the new one as paid into the club's Stripe account yourself:
    the app does not do that for an invoice whose number you gave.
-2. Under **Xero → Operations**, find the job. It is listed as **Succeeded** if
-   the app made the first invoice.
+2. Under **Xero → Operations**, find the job. Look under **Succeeded** if the
+   app made the first invoice, under **Partial** if the app made it but could not
+   record its payment, and under **Failed**, with **All failures**, if you gave
+   the first number.
 3. Press **Record its replacement** and type the new invoice's number. The app
    makes the same checks as for the first.
 
 The button appears only once the app has heard from Xero that the first invoice
 was voided. If it does not, open **Inbound Events** and replay the notice for that
 invoice. You cannot answer that none was made here: if you made no other invoice,
-there is nothing to record. The app does not remind you if the voided invoice is
-never replaced.
+there is nothing to record. The app sends no reminder. Until you record the new
+invoice, the Xero reconciliation report can list the payment under "Stripe refund
+coverage above the refunded total". Record the replacement: do not void a credit
+note, which would leave Xero short.
 
 #### When Xero made the invoice and the app could not record it
 

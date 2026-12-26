@@ -3235,7 +3235,10 @@ on `manuallyResolvedAt`.
   another number refused: a missed notice is replayed under Inbound Events. The
   inbound recount counts the failure once (`readCardRefundReversalCentsByPayment`,
   "raised", the largest link for each close). No alert is sent for a voided
-  reversal nobody replaces.
+  reversal nobody replaces. While one made again is not recorded, the
+  reconciliation report can list the payment under "Stripe refund coverage above
+  the refunded total". The answer is then "Record its replacement": voiding a
+  note there would leave Xero short.
 
   The app's own run can stall in Xero past the stale reset, or past "Mark
   failed", and come back with its invoice after the row was resolved.

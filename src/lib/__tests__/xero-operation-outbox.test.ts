@@ -307,6 +307,7 @@ vi.mock("@/lib/xero-kept-late-capture-invoice", () => ({
 }));
 vi.mock("@/lib/xero-card-refund-reversal-invoice", () => ({
   createXeroCardRefundReversalInvoice: mocks.createXeroCardRefundReversalInvoice,
+  REVERSAL_RUN_STOOD_DOWN: "stood-down",
 }));
 vi.mock("@/lib/organisation-xero-contact-details", () => ({
   syncOrganisationContactDetails: mocks.syncOrganisationContactDetails,
@@ -4659,6 +4660,13 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
         `INV-INT-026 (#3971): ${queueType}'s handler received a redacted value`
       ).not.toContain("[REDACTED]");
     }
+  });
+
+  it("MUTATION: a reversal run that stood down for an officer's answer counts as skipped, never succeeded, and writes no outcome (ALP-1160)", async () => {
+    mocks.findManyOperations.mockResolvedValue([fixtures.CARD_REFUND_REVERSAL_INVOICE.op]);
+    mocks.createXeroCardRefundReversalInvoice.mockResolvedValueOnce("stood-down");
+    await expect(processQueuedXeroOutboxOperations({ limit: 1 })).resolves.toEqual({ found: 1, processed: 1, succeeded: 0, failed: 0, skipped: 1 });
+    expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
   });
 
   describe("#4655 (#4672 review S1/S2): an organiser adjustment whose late note re-took its row", () => {

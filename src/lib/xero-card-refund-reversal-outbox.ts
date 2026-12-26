@@ -132,13 +132,17 @@ async function readPendingReversalRows(
   });
 }
 
+/** Every reversal invoice's link on a payment, or on every payment: live, voided or deleted (`INV-SSOT-001`). */
+const reversalInvoiceLinksWhere = (localId?: Prisma.XeroObjectLinkWhereInput["localId"]) =>
+  ({ localModel: "Payment", ...(localId === undefined ? {} : { localId }), xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE }) satisfies Prisma.XeroObjectLinkWhereInput;
+
 /** The closes a reversal invoice is on record for, live, voided or deleted. */
 export async function readReversalLinkedCloses(
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
   localId?: Prisma.XeroObjectLinkWhereInput["localId"],
 ): Promise<Set<string>> {
   const links = await db.xeroObjectLink.findMany({
-    where: { localModel: "Payment", ...(localId === undefined ? {} : { localId }), xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE },
+    where: reversalInvoiceLinksWhere(localId),
     select: { metadata: true },
   });
   return new Set(links.flatMap((link) => readString(asRecord(link.metadata)?.closeTaskId) ?? []));
@@ -148,22 +152,30 @@ export async function readReversalLinkedCloses(
 export type CloseReversalStanding = { live: true; invoiceNumber: string | null } | { live: false };
 
 /**
- * ALP-1160 (`INV-INT-054`): the standing of each close with a reversal invoice
- * on record. Each link counts by the status its last read recorded, never by
- * `active`, which another write can turn back on; one with no status is live.
+ * ALP-1160 (`INV-INT-054`): the first of a close's reversal links that is not
+ * voided or deleted in Xero. Each counts by the status its last read recorded,
+ * never by `active`, which another write can turn back on; one with no status
+ * is live.
  */
+export function liveReversalLink<T extends { metadata: unknown }>(links: readonly T[]): T | undefined {
+  return links.find((link) => !isInvoiceLinkCancelledInXero(link.metadata));
+}
+
+/** The standing of each close with a reversal invoice on record (`liveReversalLink`). */
 export async function readReversalStandingByClose(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, localId: string | { in: string[] }): Promise<Map<string, CloseReversalStanding>> {
   const links = await db.xeroObjectLink.findMany({
-    where: { localModel: "Payment", localId, xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE },
+    where: reversalInvoiceLinksWhere(localId),
     select: { xeroObjectNumber: true, metadata: true },
   });
-  const standings = new Map<string, CloseReversalStanding>();
-  for (const { xeroObjectNumber, metadata } of links) {
-    const closeTaskId = readString(asRecord(metadata)?.closeTaskId);
-    if (!closeTaskId || standings.get(closeTaskId)?.live) continue;
-    standings.set(closeTaskId, isInvoiceLinkCancelledInXero(metadata) ? { live: false } : { live: true, invoiceNumber: xeroObjectNumber });
+  const byClose = new Map<string, typeof links>();
+  for (const link of links) {
+    const closeTaskId = readString(asRecord(link.metadata)?.closeTaskId);
+    if (closeTaskId) byClose.set(closeTaskId, [...(byClose.get(closeTaskId) ?? []), link]);
   }
-  return standings;
+  return new Map([...byClose].map(([closeTaskId, ofClose]) => {
+    const live = liveReversalLink(ofClose);
+    return [closeTaskId, live ? { live: true, invoiceNumber: live.xeroObjectNumber } : { live: false }];
+  }));
 }
 
 /**

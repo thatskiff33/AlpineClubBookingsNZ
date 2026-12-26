@@ -47,6 +47,8 @@ export const resolvedReversalActionLabel = (saidNoneMade: boolean) => (saidNoneM
 export const REPLACE_REVERSAL_LABEL = "Record its replacement";
 /** Beside that button. */
 export const REPLACE_REVERSAL_NOTICE = "Its invoice was voided or deleted in Xero, so the failed refund's credit note counts again. If another invoice was made in its place, record it here.";
+/** Where refund notes read as too much: a reversal made again and not recorded is why, and voiding a note for it leaves Xero short. */
+export const REPLACE_REVERSAL_BEFORE_VOIDING_NOTES = `If a failed card refund's reversal invoice was voided in Xero and made again, void no note: press "${REPLACE_REVERSAL_LABEL}" on its Xero operation and give the new invoice's number.`;
 /** The dialog that button opens. `amount` is formatted. */
 export function replaceReversalQuestionContext(amount: string): string {
   return `The invoice that put ${amount} back for a failed card refund was voided or deleted in Xero. Give the number of the invoice made in its place, so the app counts that one.`;

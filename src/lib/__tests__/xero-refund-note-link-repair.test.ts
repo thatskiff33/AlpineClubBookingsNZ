@@ -1513,6 +1513,7 @@ describe("applyStripeRefundNoteLinkRepairs", () => {
     expect(result.skippedPayments[0]?.reason).toContain(
       "void the surplus duplicates THERE"
     );
+    expect(result.skippedPayments[0]?.reason).toContain("Record its replacement");
     expect(state.links.every((row) => row.active)).toBe(true);
   });
 });
