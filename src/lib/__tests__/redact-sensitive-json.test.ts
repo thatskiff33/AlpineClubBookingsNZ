@@ -818,7 +818,7 @@ describe("redact-sensitive-json", () => {
     });
 
     it("judges the whole word of a value, not the part before its comma", () => {
-      for (const start of ["newPassword=", "newPassword: Bearer ", "Authorization: Bearer "]) {
+      for (const start of ["newPassword=", "newPassword: Bearer ", "Authorization: Bearer ", "body\\nrefreshToken: "]) {
         expect(redactSensitiveText(`${start}P@ss,w0rd.9 was refused`)).toBe("[REDACTED]");
       }
     });

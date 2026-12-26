@@ -326,8 +326,9 @@ const TOKEN_KEY_VALUE_PATTERN = new RegExp(
  * Names after which a number costs only itself, because a reply uses them as words:
  * "Invalid token: 20261225 in reply". After a longer name, such as `newPassword`, the
  * value still decides for the whole line: see `markFor`. No reply uses the sign-in
- * header's name as a word. A name in quotes, an arrow and an escaped quote are how data
- * is printed, not a sentence, so there too the value decides.
+ * header's name as a word. A name in quotes or after a line break written as `\n`, an
+ * arrow and an escaped quote are how data is printed, not a sentence, so there too the
+ * value decides.
  */
 const SENTENCE_NAME_PATTERN = new RegExp(
   `\\b(?:${CREDENTIAL_NAME_ALTERNATIVES}|${nameAlternatives(CREDENTIAL_KEYS.filter((name) => name !== "x_mcp_principal"))}|password)$`,
@@ -845,8 +846,10 @@ function redactSecretsInText(value: string, hideJson = true): string {
     )
     .replace(
       TOKEN_KEY_VALUE_PATTERN,
-      (_match, name: string, separator: string, quoted = "", next = "", word = "", rest = "") => {
-        const inSentence = !next && separator !== ARROW && !/\\["']/.test(quoted || rest) && SENTENCE_NAME_PATTERN.test(name);
+      (_match, name: string, separator: string, quoted = "", next = "", word = "", rest = "", at = 0, text = "") => {
+        const afterWrittenBreak = /\\[nrt]$/.test(text.slice(Math.max(at - 2, 0), at));
+        const inSentence =
+          !next && !afterWrittenBreak && separator !== ARROW && !/\\["']/.test(quoted || rest) && SENTENCE_NAME_PATTERN.test(name);
         return `${name}${separator}${inSentence ? REDACTED_SECRET : markFor(quoted || next + rest, quoted ? "" : next + word)}`;
       }
     )
