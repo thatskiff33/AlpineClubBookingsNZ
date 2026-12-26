@@ -28,7 +28,12 @@ const mocks = vi.hoisted(() => {
   const opResponse: { current: unknown } = { current: null };
   const opCorrelationKey: { current: string | null } = { current: null };
   const createRowKeys: { current: string[] } = { current: [] };
+  // ALP-1144: the first fence names the confirmed joiners on the worker's row.
+  const bookingFindMany = vi.fn();
+  const nameJoiners = vi.fn(async (_args: { where: { id: string }; data: { requestPayload: unknown } }) => ({}));
+  const opRequest: { current: unknown } = { current: null };
   const tx = {
+    booking: { findMany: vi.fn((args: unknown) => bookingFindMany(args)) },
     $executeRaw: vi.fn(),
     environmentSafetySettings: { findUnique: txEnvironmentSafetyFindUnique },
     groupBookingSettlement: {
@@ -56,7 +61,13 @@ const mocks = vi.hoisted(() => {
       attempt the settlement has asked for (the CREATE rows' keys).
     */
     xeroSyncOperation: {
-      findUnique: vi.fn(async () => ({ correlationKey: opCorrelationKey.current, responsePayload: opResponse.current })),
+      findUnique: vi.fn(async () => ({
+        id: "op-1",
+        correlationKey: opCorrelationKey.current,
+        requestPayload: opRequest.current,
+        responsePayload: opResponse.current,
+      })),
+      update: nameJoiners,
       findMany: vi.fn(async () =>
         createRowKeys.current.map((correlationKey) => ({ correlationKey }))
       ),
@@ -74,6 +85,9 @@ const mocks = vi.hoisted(() => {
     opCorrelationKey,
     opResponse,
     createRowKeys,
+    bookingFindMany,
+    nameJoiners,
+    opRequest,
     alert: vi.fn(),
     txEnvironmentSafetyFindUnique,
     globalEnvironmentSafetyFindUnique: vi.fn(),
@@ -93,6 +107,8 @@ const mocks = vi.hoisted(() => {
     transactionDepth: 0,
     // #4919: the owed-email marker written to the RUNNING row.
     opUpdateMany: vi.fn(),
+    /** ALP-1144: the full request, stored only while the run holds its row. */
+    storeRequest: vi.fn<(args: unknown) => Promise<{ count: number }>>(async () => ({ count: 1 })),
     // #4525 (ALP-437): the combined invoice's export manifest, recorded and released.
     recordManifest: vi.fn(),
     releaseManifest: vi.fn(),
@@ -121,11 +137,13 @@ vi.mock("@/lib/prisma", () => ({
       update: mocks.settlementUpdate,
       findUnique: mocks.settlementFindUnique,
     },
-    booking: { findMany: vi.fn() },
+    booking: { findMany: mocks.bookingFindMany },
     // #2258: the withheld-send audit row for the organiser's settlement invoice.
     emailLog: { create: mocks.emailLogCreate },
     season: { findFirst: vi.fn().mockResolvedValue(null) },
-    xeroSyncOperation: { update: vi.fn(), updateMany: mocks.opUpdateMany },
+    xeroSyncOperation: {
+      updateMany: (args: { data: Record<string, unknown> }) => ("requestPayload" in args.data ? mocks.storeRequest(args) : mocks.opUpdateMany(args)),
+    },
     // #4042: the organiser's hand-back the blocked VOID alert points at; none by default.
     manualRefundTask: { aggregate: handBackAggregate },
   },
@@ -220,7 +238,7 @@ import {
   voidXeroInvoiceForAbandonedGroupSettlement,
   voidXeroInvoiceForCancelledGroupSettlement,
 } from "@/lib/xero-group-settlement-invoice-voids";
-import { xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
+import { TEST_XERO_CLAIMED_AT, xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
 function settlement(status: GroupBookingStatus) {
   return {
@@ -287,6 +305,7 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
     mocks.persisted.current = {};
     mocks.opCorrelationKey.current = null;
     mocks.opResponse.current = null;
+    mocks.opRequest.current = null;
     mocks.createRowKeys.current = [];
     mocks.accountingApi.emailInvoice.mockResolvedValue({ body: { sent: true } });
     mocks.accountingApi.getInvoice.mockResolvedValue({
@@ -1472,11 +1491,104 @@ describe("the bound-invoice rule in the create worker (#3642)", () => {
 
     await createXeroInvoiceForGroupSettlement("settle-1", { syncOperation: xeroClaim("op-1") });
 
-    expect(vi.mocked(prisma.booking.findMany)).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ status: BookingStatus.CONFIRMED }),
-      })
-    );
+    // The fence that names them and the lines that bill them.
+    const reads = vi.mocked(prisma.booking.findMany).mock.calls;
+    expect(reads.length).toBeGreaterThanOrEqual(2);
+    for (const [args] of reads) {
+      expect(args).toMatchObject({ where: { status: BookingStatus.CONFIRMED } });
+    }
+  });
+
+  describe("names the joiners it is about to bill on its own row, before it asks Xero (ALP-1144)", () => {
+    const run = () => createXeroInvoiceForGroupSettlement("settle-1", { syncOperation: xeroClaim("op-1") });
+    const joiner = (id: string) => ({
+      id, status: BookingStatus.CONFIRMED, lodgeId: "lodge-1", checkIn: new Date("2026-07-01"), checkOut: new Date("2026-07-02"),
+      finalPriceCents: 4500, promoAdjustmentCents: 0, promoRedemption: null, guests: [],
+    });
+
+    it("keeps the rest of the request, so the row can still be queued again", async () => {
+      mocks.opRequest.current = { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle-1" };
+      mocks.settlementFindUnique.mockResolvedValue(settlement(GroupBookingStatus.OPEN));
+
+      await run();
+
+      expect(mocks.nameJoiners).toHaveBeenCalledExactlyOnceWith({
+        where: { id: "op-1" },
+        data: { requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle-1", namedChildBookingIds: ["child-1"], namedByRunStartedAt: TEST_XERO_CLAIMED_AT.toISOString() } },
+      });
+      expect(mocks.nameJoiners.mock.invocationCallOrder[0]).toBeLessThan(mocks.accountingApi.createInvoices.mock.invocationCallOrder[0]);
+    });
+
+    it.each([
+      ["a cancelled group", () => settlement(GroupBookingStatus.CANCELLED)],
+      ["a settlement the clean-up released", () => ({ ...settlement(GroupBookingStatus.OPEN), status: "FAILED" })],
+      ["a settlement whose invoice is already recorded", () => settlementWithInvoice(GroupBookingStatus.OPEN)],
+    ])("names nobody for %s", async (_case, row) => {
+      mocks.settlementFindUnique.mockResolvedValue(row());
+      await run().catch(() => undefined);
+      expect(mocks.nameJoiners).not.toHaveBeenCalled();
+      expect(mocks.accountingApi.createInvoices).not.toHaveBeenCalled();
+    });
+
+    it("a run whose row another run has since taken stores no request, asks Xero for nothing and records no outcome", async () => {
+      mocks.storeRequest.mockResolvedValueOnce({ count: 0 });
+      mocks.settlementFindUnique.mockResolvedValue(settlement(GroupBookingStatus.OPEN));
+      await expect(createXeroInvoiceForGroupSettlement("settle-1", { syncOperation: xeroClaim("op-1") })).resolves.toBeNull();
+      expect(mocks.storeRequest).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "op-1", status: "RUNNING", startedAt: TEST_XERO_CLAIMED_AT } }));
+      expect(mocks.accountingApi.createInvoices).not.toHaveBeenCalled();
+      expect(mocks.completeSync).not.toHaveBeenCalled();
+      expect(mocks.failSync).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["still holds its row: it stores the repaired request and asks again", 1, 1],
+      ["has lost its row: it does neither", 0, 0],
+    ])("a run whose contact is replaced after Xero refused it, and which %s", async (_case, count, asked) => {
+      mocks.settlementFindUnique.mockResolvedValue(settlement(GroupBookingStatus.OPEN));
+      const { retryXeroWriteWithContactRepair } = await import("@/lib/xero-contacts");
+      vi.mocked(retryXeroWriteWithContactRepair).mockImplementationOnce(async ({ operationId, buildRequestPayload, persistUpdatedOperation, run }) => {
+        mocks.storeRequest.mockResolvedValueOnce({ count });
+        await persistUpdatedOperation!({ operationId: operationId!, requestPayload: buildRequestPayload("contact-2") });
+        return run({ contactId: "contact-2" });
+      });
+      const ended = createXeroInvoiceForGroupSettlement("settle-1", { syncOperation: xeroClaim("op-1") });
+      if (asked) await expect(ended).resolves.toBe("inv-1");
+      else await expect(ended).rejects.toThrow("no longer holds its invoice request");
+      expect(mocks.accountingApi.createInvoices).toHaveBeenCalledTimes(asked);
+      expect(mocks.storeRequest).toHaveBeenLastCalledWith({
+        where: { id: "op-1", status: "RUNNING", startedAt: TEST_XERO_CLAIMED_AT },
+        data: { requestPayload: expect.objectContaining({ invoices: [expect.objectContaining({ contact: { contactID: "contact-2" } })], childBookingIds: ["child-1"] }) },
+      });
+    });
+
+    it("names nobody on a row a later attempt has replaced", async () => {
+      mocks.opCorrelationKey.current = "group-settlement:settle-1:invoice:v1";
+      mocks.createRowKeys.current = ["group-settlement:settle-1:invoice:v1", "group-settlement:settle-1:invoice:attempt-1:v1"];
+      mocks.settlementFindUnique.mockResolvedValue(settlement(GroupBookingStatus.OPEN));
+      await run();
+      expect(mocks.nameJoiners).not.toHaveBeenCalled();
+    });
+
+    it("clears what an earlier run named, and raises nothing, when the joiners total the settlement only after its first look", async () => {
+      mocks.opRequest.current = { settlementId: "settle-1", namedChildBookingIds: ["child-1"] };
+      mocks.settlementFindUnique.mockResolvedValue(settlement(GroupBookingStatus.OPEN));
+      mocks.bookingFindMany.mockResolvedValueOnce([joiner("child-2"), joiner("child-3")]).mockResolvedValue([joiner("child-2")]);
+
+      await expect(run()).rejects.toThrow(/its joiners changed while its invoice was being started; no invoice was raised/);
+      expect(mocks.nameJoiners).toHaveBeenCalledExactlyOnceWith({
+        where: { id: "op-1" },
+        data: { requestPayload: { settlementId: "settle-1", namedChildBookingIds: [], namedByRunStartedAt: TEST_XERO_CLAIMED_AT.toISOString() } },
+      });
+      expect(mocks.accountingApi.createInvoices).not.toHaveBeenCalled();
+    });
+
+    it("raises nothing for a joiner confirmed since, though the total is the same", async () => {
+      mocks.settlementFindUnique.mockResolvedValue(settlement(GroupBookingStatus.OPEN));
+      mocks.bookingFindMany.mockResolvedValueOnce([joiner("child-1")]).mockResolvedValue([joiner("child-2")]);
+
+      await expect(run()).rejects.toThrow(/its joiners changed while its invoice was being started; no invoice was raised/);
+      expect(mocks.accountingApi.createInvoices).not.toHaveBeenCalled();
+    });
   });
 
   it("binds the invoice with its ACTIVE link written beside the pointer, under the lock", async () => {

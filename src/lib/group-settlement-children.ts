@@ -15,6 +15,13 @@ export const SETTLEABLE_CHILD_STATUSES = [
   BookingStatus.CONFIRMED,
 ] as const;
 
+/** A joiner the organiser has yet to pay for, holding a bed or waiting for one. */
+export const SETTLEABLE_CHILD_WHERE = {
+  organiserSettled: true,
+  deletedAt: null,
+  status: { in: [...SETTLEABLE_CHILD_STATUSES] },
+} satisfies Prisma.BookingWhereInput;
+
 /** #3750: the fee recorded on a child's payment, read with its price. */
 export const CHILD_FEE_SELECT = { select: { changeFeeCents: true } } as const;
 
@@ -28,12 +35,7 @@ export async function loadSettleableChildren(
   organiserBookingId: string
 ): Promise<SettleableChild[]> {
   return prisma.booking.findMany({
-    where: {
-      parentBookingId: organiserBookingId,
-      organiserSettled: true,
-      deletedAt: null,
-      status: { in: [...SETTLEABLE_CHILD_STATUSES] },
-    },
+    where: { parentBookingId: organiserBookingId, ...SETTLEABLE_CHILD_WHERE },
     select: { id: true, finalPriceCents: true, status: true, payment: CHILD_FEE_SELECT },
   });
 }

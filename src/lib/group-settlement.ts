@@ -96,7 +96,6 @@ import {
 } from "@/lib/group-settlement-invoice-replacement";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { BELOW_STRIPE_MINIMUM_CODE, BELOW_STRIPE_MINIMUM_MEMBER_MESSAGE, BelowStripeMinimumError, chargeCurrencyRefusal, localChargeRefusal, UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE } from "@/lib/stripe-charge-currency";
-import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import {
   cardPaymentSettledBeforeInvoice,
@@ -104,8 +103,10 @@ import {
   mayHandBackOutstandingPayment,
   readSettlementCardIntent,
   readSettlementCardIntentBeforeInvoice,
+  recordPaymentHandedBack,
   refuseClaimBesideUnreadPayment,
   refuseSettleForChangedTotal,
+  reusableCardIntent,
   settlementAttempt,
   settlementCaptureHandedBack,
   settlementHasRefundHistory,
@@ -318,19 +319,21 @@ export async function createGroupSettlementIntent(
   // #101: below the card minimum, refused before any child is committed to CONFIRMED.
   refuseBelowCardMinimum(format, preLockAmountCents);
 
+  const outstandingPayment = reusableCardIntent(existingIntent, format);
   // Lock, re-read and claim before deriving provider amount. Repricing writers
   // share lock(1), so this returned snapshot is authoritative for this attempt.
   const claim = await commitChildrenToConfirmed(group.id, children, {
     method: "stripe",
     format,
     settlementRead: group.settlement,
+    outstandingPayment,
   });
   if (claim.paidCents !== null) {
     return { outcome: "already_settled", amountCents: claim.paidCents, childCount: 0 };
   }
   try {
     if (claim.hostingCoverageQueued) await settleHostingCoverageAfterCommit({ limit: 25 });
-    return await startCardPaymentForClaim({ group, claim, existingIntent, format });
+    return await startCardPaymentForClaim({ group, claim, outstandingPayment, format });
   } catch (err) {
     // ALP-1126: no payment was started for the beds this press claimed.
     await releaseFailedSettleClaim({
@@ -351,12 +354,12 @@ export async function createGroupSettlementIntent(
 async function startCardPaymentForClaim({
   group,
   claim,
-  existingIntent,
+  outstandingPayment,
   format,
 }: {
   group: Awaited<ReturnType<typeof requireOrganiserPaysGroup>>;
   claim: ChildrenClaim;
-  existingIntent: Awaited<ReturnType<typeof readSettlementCardIntent>>;
+  outstandingPayment: ReturnType<typeof reusableCardIntent>;
   format: ClubFormat;
 }): Promise<GroupSettlementIntentResult> {
   const { children: committedChildren } = claim;
@@ -369,20 +372,12 @@ async function startCardPaymentForClaim({
   // mirroring the single-booking create-payment-intent route. A settlement with
   // refund history is never reused (#1883, mirroring #1765): it reads as no
   // payment, so a FRESH intent is minted under a key of its own.
-  // #3567: an intent in another currency is not reused; a fresh one is minted
-  // below and this one voided once superseded.
-  if (
-    existingIntent?.client_secret &&
-    existingIntent.status !== "canceled" &&
-    !intentCurrencyDiffers(existingIntent, format) &&
-    mayHandBackOutstandingPayment(claim, group.settlement, amountCents)
-  ) {
+  if (outstandingPayment && mayHandBackOutstandingPayment(claim, group.settlement, amountCents)) {
     return {
       outcome: "ready",
       amountCents,
       childCount: committedChildren.length,
-      clientSecret: existingIntent.client_secret,
-      paymentIntentId: existingIntent.id,
+      ...outstandingPayment,
     };
   }
 
@@ -776,6 +771,8 @@ async function commitChildrenToConfirmed(
           GroupBookingSettlement,
           "status" | "stripePaymentIntentId" | "updatedAt"
         > | null;
+        /** ALP-1144: the payment this press may be handed back, if it read one. */
+        outstandingPayment: ReturnType<typeof reusableCardIntent>;
       }
     | {
         method: "internet_banking";
@@ -995,15 +992,24 @@ async function commitChildrenToConfirmed(
       });
     }
 
+    const confirmedTotalCents = groupSettlementTotalCents(
+      await loadConfirmedChildren(tx, currentGroup.organiserBookingId)
+    );
+    if (intent.method === "stripe") {
+      await recordPaymentHandedBack(tx, currentSettlement, {
+        paymentIntentId: intent.outstandingPayment?.paymentIntentId ?? null,
+        amountCents: groupSettlementTotalCents(committed),
+        confirmedTotalCents,
+      });
+    }
+
     return {
       children: committed,
       hostingCoverageQueued,
       claimedIds,
       paidCents: null,
       settlement: currentSettlement,
-      confirmedTotalCents: groupSettlementTotalCents(
-        await loadConfirmedChildren(tx, currentGroup.organiserBookingId)
-      ),
+      confirmedTotalCents,
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }

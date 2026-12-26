@@ -44,7 +44,8 @@ import {
   enqueueXeroGroupSettlementInvoiceAbandonVoidOperation,
   enqueueXeroGroupSettlementInvoiceVoidOperation,
 } from "@/lib/xero-group-settlement-void-outbox";
-import { isGroupSettlementBoundToInvoice } from "@/lib/group-settlement-invoice-binding";
+import { groupSettlementTotalCents, isGroupSettlementBoundToInvoice } from "@/lib/group-settlement-invoice-binding";
+import { loadConfirmedChildren } from "@/lib/group-settlement-children";
 import { voidCancelledGroupSettlementInvoice } from "./xero-group-settlement-invoice-voids";
 import { GroupSettlementInvoiceEmailDeferredError } from "@/lib/xero-applied-credit-operation-serialization";
 import {
@@ -53,6 +54,7 @@ import {
   deferredGroupInvoiceEmailPayload,
   groupSettlementInvoiceCreateKey,
   groupSettlementInvoiceLink,
+  nameJoinersAboutToBeBilled,
   parseGroupSettlementInvoiceAttempt,
   readDeferredGroupInvoiceEmail,
 } from "@/lib/xero-group-settlement-invoice-outbox";
@@ -60,7 +62,7 @@ import { alertGroupSettlementInvoice } from "@/lib/group-settlement-invoice-aler
 import { clubFormatValues } from "@/lib/club-format-server";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { formatCents } from "@/lib/utils";
-import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { recordCombinedGroupInvoiceManifest } from "@/lib/member-money/doors";
 
@@ -205,6 +207,78 @@ function replayCombinedInvoiceManifest(
 }
 
 /**
+ * ALP-1144: names whom this run is about to bill on its own CREATE row, under the
+ * caller's `lock(1)`, if it is about to raise (else null). Joiners who do not total
+ * the settlement, one just claimed among them, are not what it is for: it names
+ * nobody over whatever an earlier run left there, so it raises nothing. The names
+ * are under this run's own claim, so on a row a later run has taken they say nothing.
+ */
+async function nameJoinersThisRunBills(
+  tx: Prisma.TransactionClient,
+  settlement:
+    | (Parameters<typeof isGroupSettlementBoundToInvoice>[0] & {
+        amountCents: number;
+        xeroInvoiceId: string | null;
+        groupBooking: { status: GroupBookingStatus; organiserBookingId: string };
+      })
+    | null,
+  run: Parameters<typeof nameJoinersAboutToBeBilled>[1],
+): Promise<string[] | null> {
+  if (
+    !settlement ||
+    settlement.groupBooking.status === GroupBookingStatus.CANCELLED ||
+    !isGroupSettlementBoundToInvoice(settlement) ||
+    settlement.xeroInvoiceId
+  ) {
+    return null;
+  }
+  const confirmed = await loadConfirmedChildren(tx, settlement.groupBooking.organiserBookingId);
+  const totalsTheSettlement = groupSettlementTotalCents(confirmed) === settlement.amountCents;
+  const namedIds = totalsTheSettlement ? confirmed.map((child) => child.id) : [];
+  await nameJoinersAboutToBeBilled(tx, run, namedIds);
+  return namedIds;
+}
+
+/** Refuses, before Xero is called, lines that bill other joiners or another total than the settlement's. */
+async function assertLinesBillTheSettledJoiners(
+  settlement: { id: string; amountCents: number },
+  lines: Awaited<ReturnType<typeof buildGroupSettlementInvoiceLines>>,
+  namedIds: string[] | null,
+): Promise<void> {
+  if (lines.childCount === 0) {
+    throw new Error(`No settleable children found for group settlement: ${settlement.id}`);
+  }
+  if (lines.childrenCents !== settlement.amountCents) {
+    // The group moved since the settle: the next settle replaces the request.
+    const format = await clubFormatValues();
+    throw new Error(
+      `Group settlement ${settlement.id} is for ${formatCents(settlement.amountCents, format)}, but its committed children now total ${formatCents(lines.childrenCents, format)}; no invoice was raised. The organiser settles again for an invoice at the current total.`
+    );
+  }
+  if (namedIds && lines.operationRecord.childBookingIds.some((id) => !namedIds.includes(id))) {
+    // ALP-1144: the same, for a group whose joiners changed and total did not, or
+    // whose total was another when this run named them. One it did not name can be
+    // given back at any moment, so is never billed.
+    throw new Error(
+      `Group settlement ${settlement.id} cannot be invoiced yet: its joiners changed while its invoice was being started; no invoice was raised. The organiser settles again for an invoice that covers them.`
+    );
+  }
+}
+
+/**
+ * ALP-1144: stores a run's full request only while it holds the row. One that
+ * lost it (a stale reset, then a Retry) answers false: it writes nothing over
+ * the next run's joiners, and asks Xero for nothing more.
+ */
+async function storeRequestWhileHeld(claim: XeroOperationClaim, requestPayload: unknown): Promise<boolean> {
+  const stored = await prisma.xeroSyncOperation.updateMany({
+    where: { id: claim.id, ...ownRunningClaim(claim) },
+    data: { requestPayload: sanitizeForJson(requestPayload) },
+  });
+  return stored.count === 1;
+}
+
+/**
  * Raise (or re-link) the single combined Xero invoice for an Internet Banking
  * group settlement and email it to the organiser. Idempotent: an active
  * settlement that already carries a `xeroInvoiceId` re-links and returns it
@@ -247,7 +321,7 @@ export async function createXeroInvoiceForGroupSettlement(
     const row = options?.syncOperation
       ? await tx.xeroSyncOperation.findUnique({
           where: { id: options.syncOperation.id },
-          select: { correlationKey: true, responsePayload: true },
+          select: { id: true, correlationKey: true, requestPayload: true, responsePayload: true },
         })
       : null;
     const current = await currentGroupSettlementInvoiceAttempt(tx, settlementId);
@@ -255,13 +329,19 @@ export async function createXeroInvoiceForGroupSettlement(
       parseGroupSettlementInvoiceAttempt(settlementId, row?.correlationKey) ??
       current ??
       0;
+    const superseded = current !== null && attempt < current;
+    const namedIds =
+      superseded || !row || !options?.syncOperation
+        ? null
+        : await nameJoinersThisRunBills(tx, settlement, { ...options.syncOperation, requestPayload: row.requestPayload });
     return {
       // #4919: set while this row's email is owed from an earlier run.
       deferredEmail: readDeferredGroupInvoiceEmail(row?.responsePayload),
       settlement,
       queuedVoidOperationId: queuedVoid?.queueOperationId ?? null,
       attempt,
-      superseded: current !== null && attempt < current,
+      superseded,
+      namedIds,
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   const settlement = initialFence.settlement;
@@ -349,16 +429,7 @@ export async function createXeroInvoiceForGroupSettlement(
   const organiserBookingId = settlement.groupBooking.organiserBookingId;
   const taxRendering = await resolveXeroTaxRendering({ kind: "booking", bookingId: organiserBookingId });
   const lines = await buildGroupSettlementInvoiceLines(organiserBookingId, taxRendering);
-  if (lines.childCount === 0) {
-    throw new Error(`No settleable children found for group settlement: ${settlementId}`);
-  }
-  if (lines.childrenCents !== settlement.amountCents) {
-    // The group moved since the settle: the next settle replaces the request.
-    const format = await clubFormatValues();
-    throw new Error(
-      `Group settlement ${settlementId} is for ${formatCents(settlement.amountCents, format)}, but its committed children now total ${formatCents(lines.childrenCents, format)}; no invoice was raised. The organiser settles again for an invoice at the current total.`
-    );
-  }
+  await assertLinesBillTheSettledJoiners(settlement, lines, initialFence.namedIds);
   if (lines.lineCents !== lines.childrenCents) {
     // A joiner's stored night prices do not add up to their final price — a
     // stored-money defect the organiser cannot fix, and settling again would
@@ -406,10 +477,7 @@ export async function createXeroInvoiceForGroupSettlement(
   const requestPayload = { invoices: [buildInvoice(contactId)], ...lines.operationRecord };
 
   if (operationClaim) {
-    await prisma.xeroSyncOperation.update({
-      where: { id: operationClaim.id },
-      data: { requestPayload: sanitizeForJson(requestPayload) },
-    });
+    if (!(await storeRequestWhileHeld(operationClaim, requestPayload))) return null;
   } else {
     const operation = await startXeroSyncOperation({
       direction: "OUTBOUND",
@@ -437,6 +505,9 @@ export async function createXeroInvoiceForGroupSettlement(
         invoices: [buildInvoice(resolvedContactId)],
         ...lines.operationRecord,
       }),
+      persistUpdatedOperation: async ({ requestPayload: repaired }) => {
+        if (!(await storeRequestWhileHeld(operationClaim!, repaired))) throw new Error("This run no longer holds its invoice request, so it did not ask Xero again.");
+      },
       run: ({ contactId: resolvedContactId }) =>
         callXeroApi(
           () =>

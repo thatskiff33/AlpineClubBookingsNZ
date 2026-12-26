@@ -3493,6 +3493,12 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
     });
 
     describe("handing back the outstanding $90.00 payment (ALP-1126)", () => {
+      /** ALP-1144: what the press told the clean-up, which then waits while the card is typed. */
+      const handBacksRecorded = () =>
+        mocks.settlementUpdateMany.mock.calls
+          .map(([args]) => args)
+          .filter(({ data }) => "cardPaymentReusedAt" in data);
+
       it("gives it again while the settlement and the joiners still match it", async () => {
         groupWithCardPayment({ status: "requires_payment_method" });
 
@@ -3504,6 +3510,12 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
         });
 
         expect(mocks.createPaymentIntent).not.toHaveBeenCalled();
+        expect(handBacksRecorded()).toEqual([
+          {
+            where: { id: "settle-1", status: PaymentStatus.PENDING, stripePaymentIntentId: "pi_card" },
+            data: { cardPaymentReusedAt: new Date(), updatedAt: SETTLEMENT_WRITTEN },
+          },
+        ]);
       });
 
       it("refuses once another window has confirmed a $20.00 joiner it does not cover, and replaces nothing", async () => {
@@ -3521,6 +3533,7 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
 
         expect(mocks.createPaymentIntent).not.toHaveBeenCalled();
         expect(mocks.cancelPaymentIntent).not.toHaveBeenCalled();
+        expect(handBacksRecorded()).toEqual([]);
       });
 
       it.each([
@@ -3536,6 +3549,7 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
         else await pressed.resolves.toMatchObject({ outcome: "ready", paymentIntentId: "pi_settle_1" });
 
         expect(mocks.createPaymentIntent).toHaveBeenCalledTimes(1);
+        expect(handBacksRecorded()).toEqual([]);
       });
     });
 

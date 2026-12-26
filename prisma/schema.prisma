@@ -2903,6 +2903,12 @@ model GroupBookingSettlement {
   // first run so a crash-interrupted re-drive applies the RECORDED amounts
   // (never recomputes — tier drift is unsafe). #1236
   refundPlan            Json?
+  // When a press was last given the card payment already on this settlement
+  // (ALP-1144, INV-PAY-032). The clean-up waits two hours from it, and never
+  // more than two past its own deadline. Not a change to the settlement: the
+  // write leaves `updatedAt` alone, which that deadline and the next payment's
+  // Stripe key are both counted from.
+  cardPaymentReusedAt   DateTime?
   paidAt                DateTime?
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt

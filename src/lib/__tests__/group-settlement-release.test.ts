@@ -3,7 +3,7 @@
  * started. Races against other writers are proved on PostgreSQL in
  * `group-settlement-invoice-binding-races.realdb.test.ts`.
  */
-import { BookingStatus, GroupBookingStatus, PaymentStatus } from "@prisma/client";
+import { BookingStatus, GroupBookingStatus, PaymentSource, PaymentStatus } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -45,11 +45,14 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 const READ = {
   id: "settle-1",
   status: PaymentStatus.PENDING as PaymentStatus,
+  source: PaymentSource.STRIPE as PaymentSource,
   amountCents: 9000,
   stripePaymentIntentId: "pi_read" as string | null,
   xeroInvoiceId: null as string | null,
   updatedAt: new Date("2026-06-30T00:00:00.000Z"),
 };
+/** The same settlement waiting on a bank transfer instead. */
+const INVOICED = { ...READ, source: PaymentSource.INTERNET_BANKING as PaymentSource, stripePaymentIntentId: null };
 const tx = {
   $executeRaw: mocks.executeRaw,
   groupBooking: { findUnique: mocks.groupFindUnique },
@@ -84,6 +87,8 @@ beforeEach(() => {
   mocks.groupFindUnique.mockResolvedValue(groupUnderLock());
   mocks.bookingFindMany.mockResolvedValue([claimedChild("child-b", "lodge-b"), claimedChild("child-a")]);
   mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
+  // No invoice row names a joiner, unless a case below says so.
+  mocks.xeroOperationFindMany.mockResolvedValue([]);
   mocks.processWaitlistForDates.mockResolvedValue(undefined);
 });
 
@@ -149,7 +154,7 @@ describe("releaseFailedSettleClaim", () => {
   it.each([
     ["an outstanding payment, which another press may have been handed", READ, {}],
     ["a payment declined since, and still open in another window", READ, { status: PaymentStatus.FAILED }],
-    ["an invoice not raised yet, which bills whoever is confirmed when it is", { ...READ, stripePaymentIntentId: null }, {}],
+    ["an invoice not raised yet, which bills whoever is confirmed when it is", INVOICED, {}],
   ])("keeps the beds that are for %s", async (_label, atClaim, since) => {
     mocks.groupFindUnique.mockResolvedValue(groupUnderLock({ settlement: { ...atClaim, amountCents: 4000, ...since } }));
 
@@ -162,7 +167,7 @@ describe("releaseFailedSettleClaim", () => {
     ["the invoice they were claimed for has been released since", { status: PaymentStatus.FAILED }],
     ["an invoice for the same total was raised before the claim, and names somebody else", { xeroInvoiceId: "inv-1" }],
   ])("gives them back when %s", async (_label, since) => {
-    const atClaim = { ...READ, stripePaymentIntentId: null };
+    const atClaim = INVOICED;
     mocks.groupFindUnique.mockResolvedValue(groupUnderLock({ settlement: { ...atClaim, amountCents: 4000, ...since } }));
 
     await giveBack(atClaim);
@@ -213,7 +218,7 @@ describe("releaseFailedSettleClaim", () => {
     ["another window has started the first payment", groupUnderLock(), null],
     [
       "another window has asked for an invoice",
-      groupUnderLock({ settlement: { ...READ, stripePaymentIntentId: null } }),
+      groupUnderLock({ settlement: INVOICED }),
       { ...READ, status: PaymentStatus.FAILED, stripePaymentIntentId: null, updatedAt: new Date("2026-06-29T00:00:00.000Z") },
     ],
   ])("releases nobody when %s", async (_label, group, read) => {
@@ -228,10 +233,11 @@ describe("releaseFailedSettleClaim", () => {
   });
 
   describe("when the invoice worker has bound a bill since the claim", () => {
-    const atClaim = { ...READ, stripePaymentIntentId: null };
+    const atClaim = INVOICED;
+    const RUN = new Date("2026-06-30T00:04:00.000Z");
     const createKey = (attempt: number) => groupSettlementInvoiceCreateKey("settle-1", attempt);
     /** The bill's own total is not asked: `amountCents` equals neither the joiners' $40.00 nor the claim's. */
-    const billBound = (childBookingIds: unknown, since: Partial<typeof READ> = {}) => {
+    const billBound = (childBookingIds: unknown, since: Partial<typeof READ> = {}, rowStatus = "SUCCEEDED", namedChildBookingIds?: string[]) => {
       mocks.groupFindUnique.mockResolvedValue(
         groupUnderLock({
           settlement: { ...atClaim, amountCents: 7000, xeroInvoiceId: "inv-new", updatedAt: new Date("2026-06-30T00:05:00.000Z"), ...since },
@@ -240,7 +246,13 @@ describe("releaseFailedSettleClaim", () => {
       mocks.xeroOperationFindMany.mockImplementation(async ({ where }) =>
         where.correlationKey === undefined
           ? [{ correlationKey: createKey(0) }, { correlationKey: createKey(1) }]
-          : [{ requestPayload: where.correlationKey === createKey(1) ? { childBookingIds } : { childBookingIds: ["child-a", "child-b"] } }]
+          : [
+              {
+                status: rowStatus,
+                startedAt: RUN,
+                requestPayload: where.correlationKey === createKey(1) ? { childBookingIds, namedChildBookingIds, namedByRunStartedAt: RUN.toISOString() } : { childBookingIds: ["child-a", "child-b"] },
+              },
+            ].filter((row) => !where.status || row.status === where.status)
       );
     };
     const givenBack = () =>
@@ -252,14 +264,44 @@ describe("releaseFailedSettleClaim", () => {
       expect(givenBack()).toEqual([["child-b"], ["child-b"]]);
     });
 
+    it("does the same for a bill its worker has started and not yet recorded, asked only of a running row (ALP-1144)", async () => {
+      // For exactly the joiners' $40.00, so the total alone would keep them both.
+      billBound(["child-a", "child-x"], { xeroInvoiceId: null, amountCents: 4000 }, "RUNNING");
+      await giveBack(atClaim);
+      expect(givenBack()).toEqual([["child-b"], ["child-b"]]);
+      expect(mocks.xeroOperationFindMany.mock.calls.at(-1)?.[0].where).toMatchObject({
+        correlationKey: createKey(1),
+        status: "RUNNING",
+      });
+    });
+
+    // ALP-1144: the worker names nobody when the joiners do not total the settlement, as when a third window has just claimed one.
+    it.each([
+      ["keeps joiners another window has since asked for by bank transfer", "no settlement", null, []],
+      ["keeps them when that window replaced the payment this press read", "a card payment", { ...READ, status: PaymentStatus.FAILED }, []],
+      ["gives back a joiner this press added to the bank transfer it read", "that bank transfer", { ...atClaim, updatedAt: new Date("2026-06-30T00:05:00.000Z") }, [["child-b", "child-a"], ["child-b", "child-a"]]],
+    ])("%s when the worker has started its bill and names nobody (the press read %s)", async (_label, _read, read, released) => {
+      billBound(undefined, { xeroInvoiceId: null }, "RUNNING", []);
+      await giveBack(read);
+      expect(givenBack()).toEqual(released);
+      expect(mocks.logError).not.toHaveBeenCalled();
+    });
+
+    it("never asks for a card settlement's bill", async () => {
+      billBound(["child-x"], { source: PaymentSource.STRIPE, xeroInvoiceId: null, stripePaymentIntentId: "pi_other" });
+      await giveBack(atClaim);
+      expect(mocks.xeroOperationFindMany).not.toHaveBeenCalled();
+      expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    });
+
     it.each([
       ["every joiner is on the bill", ["child-b", "child-a"], {}],
       ["the bill's request never recorded whom it bills", undefined, {}],
-      ["the bill has gone again and another is being raised", ["child-x"], { xeroInvoiceId: null }],
+      ["the bill has gone again and another is queued", ["child-x"], { xeroInvoiceId: null }, "PENDING"],
       ["the invoice was dropped for another window's card payment", ["child-x"], { status: PaymentStatus.FAILED, stripePaymentIntentId: "pi_other" }],
       ["the bill has been paid", ["child-x"], { status: PaymentStatus.SUCCEEDED }],
-    ])("releases nobody when %s", async (_label, billed, since) => {
-      billBound(billed, since);
+    ])("releases nobody when %s", async (_label, billed, since, rowStatus?: string) => {
+      billBound(billed, since, rowStatus);
       await giveBack(atClaim);
       expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
       expect(mocks.logError).not.toHaveBeenCalled();

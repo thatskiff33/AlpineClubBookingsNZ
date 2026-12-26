@@ -13,6 +13,7 @@ import { describeHostingCoverageIncidentCause } from "@/lib/adult-member-hosting
 import { formatDateOnly } from "@/lib/date-only";
 import { addCalendarDays } from "@/lib/club-time";
 import { clubTime } from "@/lib/club-time/server";
+import { clubTodayForStartedStay } from "@/lib/club-today-for-started-stay";
 import { getAdminAlertDeliveryEscalations } from "@/lib/email-admin-alert-escalation";
 import { getExhaustedEmailFailureReviewQueue } from "@/lib/email-failure-review";
 import { getEmailDeliverabilityTelemetry } from "@/lib/email-suppression";
@@ -124,6 +125,7 @@ type StuckStateDashboardDb = {
   hostingCoverageIncident: CountDelegate & FindManyDelegate;
   booking: FindManyDelegate & CountDelegate;
   groupBookingSettlement: FindManyDelegate;
+  groupBooking: FindManyDelegate;
   issueReport: CountDelegate;
 };
 
@@ -172,6 +174,8 @@ export interface StuckStateDashboardDependencies extends StuckStateMoneyDependen
   listDeadCardRefundOperationIds: () => Promise<ReadonlySet<string>>;
   /** #4959: the club's money format and zone for the payment rows. */
   loadDetailFormat: () => Promise<StuckStateDetailFormat>;
+  /** ALP-1144: the club's day, read as the group settlement clean-up reads it. */
+  loadClubToday: (now: Date) => Promise<Date>;
 }
 
 const DOMAIN_LABELS: Record<StuckStateDomain, string> = {
@@ -228,6 +232,7 @@ const defaultDependencies: StuckStateDashboardDependencies = {
     const [format, time] = await Promise.all([clubFormat(), clubTime()]);
     return { cents: format.cents, instantDate: time.instantDate };
   },
+  loadClubToday: clubTodayForStartedStay,
 };
 
 function plural(count: number, singular: string, pluralForm = `${singular}s`) {
@@ -378,10 +383,10 @@ function buildPaymentItems(
     owner: "Admin",
     count: counts.staleSettlements,
     href: adminAnchorHref("stuck-states", "payment-group-settlement-stale"),
-    summary: `${counts.staleSettlements} organiser-pays group ${plural(
+    summary: `${counts.staleSettlements} organiser-pays ${plural(
       counts.staleSettlements,
-      "settlement",
-    )} are unpaid past the reap deadline and still hold (or recently held) beds; the group-settlement reaper releases them on its next run, unless it is keeping the group and has emailed the admins why.`,
+      "group",
+    )} are unpaid past the reap deadline with beds still to release, places still to cancel, or a payment or invoice still to close; the group-settlement reaper does it on its next run, unless it is keeping the group and has emailed the admins why.`,
     details: details?.staleSettlements,
   });
   addItem(items, {

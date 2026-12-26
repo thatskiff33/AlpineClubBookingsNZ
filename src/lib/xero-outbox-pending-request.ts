@@ -74,6 +74,7 @@ const EXECUTION_RECORD_KEYS: ReadonlySet<string> = new Set([
   "allocations", // xero-modification-credit-notes.ts (booking note)
   "createSending", // xero-supplementary-invoice-send-gate.ts: whether that invoice reached Xero (`withoutUnsentCreate`)
   "invoices", // booking, group settlement and entrance-fee invoices
+  "childBookingIds", // group settlement invoices: the joiners billed
   "priceLines", // itemised credit notes
   "promoLines", // booking and group settlement invoices
   "moneyBuildUp", // xero-booking-invoices.ts
