@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkCapacity, getLodgeCapacity } from "@/lib/capacity";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { hasAdminAreaAccess } from "@/lib/admin-permissions";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { formatDateOnly } from "@/lib/date-only";
 import { availabilityCheckQuerySchema } from "@/lib/booking-stay-check-query";
 import { STAY_AVAILABILITY_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { connectionJson } from "@/lib/mcp-connection-request";
+import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
 
 export async function GET(request: NextRequest) {
   const session = await auth();
@@ -55,7 +56,16 @@ export async function GET(request: NextRequest) {
 
   // A BOOKING_RESTRICTION-ed member must not read a forbidden lodge's
   // availability, mirroring the booking create path (assertMemberMayBookLodge).
-  if (!(await isMemberEligibleToBookLodge(prisma, session.user.id, lodgeId))) {
+  // That path waives it for a booking made on someone's behalf. This read cannot
+  // tell whom the stay is for, and the booking desk cannot go past the dates
+  // without it (ALP-1184), so anyone who can view bookings is answered: they see
+  // every lodge's occupancy already. Their own booking is still refused by the
+  // quote and the create.
+  const user = memberOnlySessionUser(request, session.user);
+  if (
+    !hasAdminAreaAccess(user, { area: "bookings", level: "view" }) &&
+    !(await isMemberEligibleToBookLodge(prisma, session.user.id, lodgeId))
+  ) {
     return NextResponse.json(
       { error: "This member cannot book the selected lodge." },
       { status: 403 }
