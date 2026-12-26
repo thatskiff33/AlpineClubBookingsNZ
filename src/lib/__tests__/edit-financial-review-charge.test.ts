@@ -1931,6 +1931,26 @@ describe("a share that could not join the Xero invoice (#3170 fix round, F2)", (
     expect(row.details).toContain("Raise one by hand for the difference only");
   });
 
+  // ALP-1125: an earlier attempt at the share's own invoice may be in Xero, so
+  // nothing was queued: recorded as raised, the money would sit on no list.
+  it("MUTATION: records the share as withheld when its own earlier attempt may already be in Xero", async () => {
+    mocks.queueXeroBookingEditSettlement.mockResolvedValue({ supplementaryInvoice: "short-sent" });
+    mocks.enqueueXeroSecondSupplementaryInvoiceOperation.mockResolvedValue({
+      queueOperationId: null, outcome: "short-in-flight", message: "An earlier attempt may already be in Xero.",
+    });
+
+    await settleSecondShare();
+    await flushDispatch();
+
+    expect(mocks.createAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "booking.editFinancialReview.chargeShareUncollected",
+        summary: expect.stringContaining("or may already be in Xero"),
+        metadata: expect.objectContaining({ leg: "xero-invoice", secondAsk: "withheld" }),
+      }),
+    );
+  });
+
   /**
    * A throw is the same ending as a refusal, and it must not take the completion
    * with it: the money question is settled and committed by this point, so the

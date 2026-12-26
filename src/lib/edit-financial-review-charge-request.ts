@@ -427,10 +427,11 @@ export async function recordShortEditReviewChargeInvoice({
  * transaction, scoped to the task anchor. A caller-side copy of that question is
  * how two answers came to disagree in #3170.
  *
- * EVERY non-`none` outcome means the share is billed, which reads oddly until
- * the anchor is held in mind: on a TASK anchor a shortfall says "this share's
- * own invoice has already gone out", not "this share is short" - there is
- * nothing behind it to fall short of. Only `none` means no invoice exists.
+ * A shortfall means the share is billed, which reads oddly until the anchor is
+ * held in mind: on a TASK anchor it says "this share's own invoice has already
+ * gone out", not "this share is short" - there is nothing behind it to fall
+ * short of. `none` means no invoice exists. ALP-1125: one in flight that names no
+ * operation is an attempt that only MAY be in Xero, so nothing says it is billed.
  */
 async function raiseSecondEditReviewChargeInvoice({
   bookingId,
@@ -463,6 +464,7 @@ async function raiseSecondEditReviewChargeInvoice({
       },
       { createdByMemberId },
     );
+    if (queued.outcome === "short-in-flight" && !queued.queueOperationId) return "withheld";
     return queued.outcome === "none" ? "failed" : "raised";
   } catch (err) {
     logger.error(
@@ -665,7 +667,7 @@ export async function recordUncollectedEditReviewChargeShare({
             : invoiceNeverRaised
               ? `No Xero invoice was raised for this booking change's settled total of ${formatCents(derivedTotalCents, format)}`
               : secondAskWithheld
-                ? `This booking change's Xero invoice was already on its way and could not be raised to the settled total of ${formatCents(derivedTotalCents, format)}`
+                ? `This booking change's Xero invoice was already on its way, or may already be in Xero, and could not be raised to the settled total of ${formatCents(derivedTotalCents, format)}`
                 : `This booking change's Xero invoice could not be raised to the settled total of ${formatCents(derivedTotalCents, format)}`),
       details: override?.details ?? (
         leg === "payment-request"
