@@ -578,8 +578,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await expect(approve(requestId, PAT)).rejects.toThrow(/nothing to mark/);
     });
 
-    // Proves both writers queue on the document's key (`INV-LOCK-002`), not which goes first: a conversion fits only
-    // where nothing reads as credited twice, and a mark only where something does, so either order ends the same.
+    // Proves both writers queue on the document's key (`INV-LOCK-002`), not which goes first: a Xero contact belongs to
+    // one member, so only the member it is now linked to can convert, and Kim is refused in either order.
     it("race: two members on one overpayment, the later waits on its key", async () => {
       await relinkedToPat();
       const requestId = await askPat();
@@ -600,7 +600,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
           expect(waiting?.count).toBe(2);
         }, { timeout: 5_000 });
       }, { timeout: 20_000 });
-      expect(await runs).toMatchObject([{ status: "fulfilled" }, { status: "rejected" }]);
+      expect(await runs).toMatchObject([{ status: "fulfilled" }, refusedWith(/not linked to this member/)]);
       expect(await balance()).toBe(30_000);
     });
 

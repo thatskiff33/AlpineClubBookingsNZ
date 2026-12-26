@@ -24,6 +24,7 @@
  * member cannot be converted.
  */
 import type { Prisma, XeroCashCreditKind } from "@prisma/client";
+import { adjustmentIsOverlapMark } from "@/lib/admin-credit-grant-account";
 import type { ClubFormat } from "@/lib/club-format";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
@@ -162,10 +163,11 @@ export async function readConversionBeforeApproval(
   const db = deps.db ?? prisma;
   const request = await db.adminCreditAdjustmentRequest.findUnique({
     where: { id: approval.requestId },
-    select: { xeroCashCreditId: true, overlapXeroCashCreditId: true, memberId: true, status: true, requestedById: true },
+    select: { amountCents: true, xeroCashCreditId: true, overlapGrantRequestId: true, overlapXeroCashCreditId: true, memberId: true, status: true, requestedById: true },
   });
-  const xeroCashCreditId = request?.xeroCashCreditId ?? request?.overlapXeroCashCreditId;
-  if (!request || !xeroCashCreditId) return null;
+  if (!request) return null;
+  const xeroCashCreditId = request.xeroCashCreditId ?? (adjustmentIsOverlapMark(request) ? request.overlapXeroCashCreditId : null);
+  if (!xeroCashCreditId) return null;
   if (request.memberId !== approval.memberId || request.status !== "PENDING" || request.requestedById === approval.adminId) return null;
   const row = await xeroCashCreditRow(db, xeroCashCreditId);
   const readStartedAt = (deps.now ?? (() => new Date()))();

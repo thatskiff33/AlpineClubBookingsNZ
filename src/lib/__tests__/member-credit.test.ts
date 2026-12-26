@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NAMED_DEDUCTION_UNSUPPORTED_MESSAGE } from "@/lib/admin-credit-grant-account";
+import { adjustmentIsOverlapMark, NAMED_DEDUCTION_UNSUPPORTED_MESSAGE, OVERLAP_MARK_WHERE } from "@/lib/admin-credit-grant-account";
 import type { CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { matchesWhere } from "./support/prisma-where";
@@ -2388,6 +2388,23 @@ describe("a mark that a grant's overlap was sorted in Xero", () => {
     expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
   });
 
+  it("claims only a request still pending, and a lost claim leaves no audit row", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    prismaMock.adminCreditAdjustmentRequest.updateMany.mockImplementation(async ({ where }: any) => ({ count: where.status === "PENDING" ? 0 : 1 }));
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow("already been reviewed");
+    expect(audited()).toEqual([]);
+  });
+
+  it("is one test, in code and as a query filter", () => {
+    for (const row of [
+      { overlapGrantRequestId: "grant-1", amountCents: 2_500 },
+      { overlapGrantRequestId: "grant-1", amountCents: 0 },
+      { overlapGrantRequestId: "grant-1", amountCents: -2_500 },
+      { overlapGrantRequestId: null, amountCents: 2_500 },
+    ]) expect(matchesWhere(row, OVERLAP_MARK_WHERE)).toBe(adjustmentIsOverlapMark(row));
+    expect(adjustmentIsOverlapMark({ overlapGrantRequestId: "grant-1", amountCents: 2_500 })).toBe(true);
+  });
+
   // The queue's own test (`readingIsSettled`): a reading it would not judge cannot carry a mark either.
   it("is not asked for or approved on a reading a booking's use has changed since, or while credit is returning", async () => {
     const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
@@ -2415,6 +2432,7 @@ describe("a mark that a grant's overlap was sorted in Xero", () => {
     const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
     prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue({ ...mark, amountCents: -2_500 });
     await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(NAMED_DEDUCTION_UNSUPPORTED_MESSAGE);
+    expect(mockReadXeroCashCreditDocument).not.toHaveBeenCalled();
     expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
 
