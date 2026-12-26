@@ -7,6 +7,7 @@ import {
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
   XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE,
 } from "@/lib/xero-operation-error-codes";
+import { RAISE_ONLY_WHAT_IS_MISSING } from "@/lib/xero-supplementary-invoice-refusals";
 import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /**
@@ -44,6 +45,8 @@ export interface XeroFailureInput {
   entityType?: string | null;
   /** ALP-1125: the row is an extra invoice for a booking change (`isSupplementaryInvoiceCreate`), whose Retry may be refused. */
   extraInvoice?: boolean;
+  /** ALP-1154: that extra invoice is in Xero, with only its payment still to record. */
+  invoiceInXero?: boolean;
   /** ALP-1154: that row holds a send Xero never answered (`holdsUnansweredSend`), whatever this failure says. */
   earlierSendUnanswered?: boolean;
 }
@@ -164,7 +167,15 @@ function known(kind: XeroFailureKind, headline: string, whatItMeans: string, nex
  * is the only sign of what is still to bill.
  */
 const EXTRA_INVOICE_STEPS =
-  "Check Xero for this invoice. Retry is refused where the invoice may be there, because the member could be billed twice. Raise by hand in Xero only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.";
+  `Check Xero for this invoice. Retry is refused where the invoice may be there, because the member could be billed twice. ${RAISE_ONLY_WHAT_IS_MISSING}`;
+
+/**
+ * ALP-1154: a part-finished extra invoice IS in Xero. Only recording its payment
+ * is left, which is what its Retry does. Marked resolved because the invoice was
+ * found, that payment would never be recorded.
+ */
+const ONLY_THE_PAYMENT_IS_LEFT =
+  "This invoice is already in Xero. What did not finish is recording its payment there. Check the invoice in Xero: if the payment is on it, use “Resolve (fixed in Xero)”; if not, press Retry in background.";
 
 /** ALP-1154: added to any other failure of a row whose earlier send Xero never answered. */
 const EARLIER_SEND_UNANSWERED = "Before you retry or raise anything: Xero never answered an earlier try of this operation, so its invoice may already be in Xero.";
@@ -357,9 +368,11 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
   const noun = nounFor(input.entityType);
   const technicalDetail = [code, message].filter(Boolean).join(": ") || "No detail was recorded.";
 
-  const extraInvoice = input.extraInvoice === true;
+  const invoiceInXero = input.extraInvoice === true && input.invoiceInXero === true;
+  const extraInvoice = input.extraInvoice === true && !invoiceInXero;
   /** ALP-1154: whatever failed this time, an earlier send may have raised the invoice, and the steps for that are added once. */
   const done = (template: Template): XeroFailureExplanation => {
+    if (invoiceInXero && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK")) return { ...template, nextStep: ONLY_THE_PAYMENT_IS_LEFT, technicalDetail };
     const addSteps = extraInvoice && input.earlierSendUnanswered === true && template.kind !== "INVOICE_STOPPED" && !template.nextStep.includes(EXTRA_INVOICE_STEPS);
     return { ...template, nextStep: addSteps ? `${template.nextStep} ${EARLIER_SEND_UNANSWERED} ${EXTRA_INVOICE_STEPS}` : template.nextStep, technicalDetail };
   };

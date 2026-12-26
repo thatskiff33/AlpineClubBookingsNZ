@@ -1,12 +1,11 @@
-import { explainXeroFailure } from "@/lib/xero-failure-explanation";
+import { explainXeroFailure, type XeroFailureInput } from "@/lib/xero-failure-explanation";
 
 interface XeroFailureExplanationProps {
   code: string | null;
   message: string | null;
   entityType?: string | null;
-  extraInvoice?: boolean;
-  /** ALP-1154: the row holds a send Xero never answered (`holdsUnansweredSend`). */
-  earlierSendUnanswered?: boolean;
+  /** What the row says of an extra invoice for a booking change (`extraInvoiceFailureOf`). */
+  extraInvoice?: Pick<XeroFailureInput, "extraInvoice" | "invoiceInXero" | "earlierSendUnanswered">;
   /** The tone class for the headline; the two Xero panels colour errors differently. */
   headlineClassName?: string;
 }
@@ -22,10 +21,9 @@ export function XeroFailureExplanation({
   message,
   entityType,
   extraInvoice,
-  earlierSendUnanswered,
   headlineClassName = "text-danger",
 }: XeroFailureExplanationProps) {
-  const explanation = explainXeroFailure({ code, message, entityType, extraInvoice, earlierSendUnanswered });
+  const explanation = explainXeroFailure({ code, message, entityType, ...extraInvoice });
   return (
     <div className="space-y-1" data-xero-failure-kind={explanation.kind}>
       <p className={`text-sm font-medium ${headlineClassName}`}>{explanation.headline}</p>

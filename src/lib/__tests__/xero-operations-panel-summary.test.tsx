@@ -224,6 +224,12 @@ describe("OperationItem failure explanation (#4278)", () => {
     expect(screen.queryAllByText(/Xero never answered an earlier try of this operation.*mark every failed operation for this booking change resolved/)).toHaveLength(times);
   });
 
+  it("MUTATION ALP-1154: an extra invoice that reached Xero, its payment still to record, is said to be there though its row holds the send", () => {
+    renderItem(makeOperation({ localModel: "BookingModification", localId: "mod_1", status: "PARTIAL", xeroObjectId: "inv_1", lastErrorCode: null, lastErrorMessage: "socket hang up", requestPayload: { createSending: { claimStartedAt: "2026-06-30T23:59:00.000Z", sentAt: "2026-06-30T23:59:00.000Z", firstSentAt: "2026-06-30T23:59:00.000Z", keyFirstUsedAt: null, earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"] } } }));
+    expect(screen.getByText(/This invoice is already in Xero\..*recording its payment/)).toBeDefined();
+    expect(screen.queryByText(/never answered|Raise by hand/)).toBeNull();
+  });
+
   it("still shows something useful when the stored detail is hidden", () => {
     const { container } = renderItem(
       makeOperation({ status: "FAILED", lastErrorCode: "400", lastErrorMessage: "[REDACTED]" }),

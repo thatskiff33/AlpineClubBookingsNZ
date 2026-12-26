@@ -19,12 +19,18 @@ describe("xero-failure-explanation is safe to bundle into a client component (#4
 
   // ALP-1154: the panels ask the row's own stamp whether a send of it went unanswered.
   it("reads a row's unanswered send without them too", async () => {
-    const { holdsUnansweredSend } = await import("@/lib/xero-supplementary-invoice-attempts");
+    const { extraInvoiceFailureOf } = await import("@/lib/xero-supplementary-invoice-attempts");
     const at = "2026-06-30T23:59:00.000Z";
     const stamp = { claimStartedAt: at, sentAt: at, firstSentAt: at, keyFirstUsedAt: null, earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"] };
-    expect(holdsUnansweredSend({ createSending: stamp })).toBe(true);
-    expect(holdsUnansweredSend({ createSending: { ...stamp, sentAt: null, firstSentAt: null, keyFirstUsedAt: at } })).toBe(false);
-    expect(holdsUnansweredSend({ invoices: [{}] })).toBe(false);
-    expect(holdsUnansweredSend(null)).toBe(false);
+    const row = { direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "BookingModification", localId: "mod_1", status: "FAILED", xeroObjectId: null, requestPayload: { createSending: stamp } };
+    const unanswered = { extraInvoice: true, invoiceInXero: false, earlierSendUnanswered: true };
+    const answered = { ...unanswered, earlierSendUnanswered: false };
+    expect(extraInvoiceFailureOf(row)).toEqual(unanswered);
+    expect(extraInvoiceFailureOf({ ...row, requestPayload: { createSending: { ...stamp, sentAt: null, firstSentAt: null, keyFirstUsedAt: at } } })).toEqual(answered);
+    expect(extraInvoiceFailureOf({ ...row, requestPayload: { invoices: [{}] } })).toEqual(answered);
+    expect(extraInvoiceFailureOf({ ...row, requestPayload: null })).toEqual(answered);
+    // Raised, with its payment still to record: Xero did answer.
+    expect(extraInvoiceFailureOf({ ...row, status: "PARTIAL", xeroObjectId: "inv_1" })).toEqual({ ...answered, invoiceInXero: true });
+    expect(extraInvoiceFailureOf({ ...row, localModel: "Payment", status: "PARTIAL" })).toEqual({ ...answered, extraInvoice: false });
   });
 });

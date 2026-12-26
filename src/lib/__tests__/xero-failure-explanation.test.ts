@@ -380,6 +380,28 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
     expect(nextStep.endsWith(EXTRA_STEPS)).toBe(true);
   });
 
+  it.each([
+    ["no answer to the payment in time", "TIMED_OUT", null, "socket hang up"],
+    ["a job lost before the payment was recorded", "LOST_TRACK", XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, null],
+    ["Xero failing on its own side", "XERO_DOWN", "503", "x"],
+    ["a rate limit", "RATE_LIMITED", "429", "Too many requests"],
+    ["a cause nobody knows", null, null, "Something odd"],
+  ])("MUTATION: an extra invoice that IS in Xero, with only its payment left to record, is never said to be missing there: %s", (_which, kind, code, message) => {
+    const input = { code, message, entityType: "INVOICE", extraInvoice: true, invoiceInXero: true };
+    const { nextStep, kind: found } = explainXeroFailure(input);
+    if (kind) expect(found).toBe(kind);
+    expect(nextStep).not.toContain("Raise by hand");
+    expect(nextStep).not.toContain("never answered");
+    if (kind) expect(nextStep).toMatch(/Retry in background/);
+    if (kind === "TIMED_OUT" || kind === "LOST_TRACK") {
+      expect(nextStep).toBe("This invoice is already in Xero. What did not finish is recording its payment there. Check the invoice in Xero: if the payment is on it, use “Resolve (fixed in Xero)”; if not, press Retry in background.");
+    } else {
+      expect(nextStep).toBe(explainXeroFailure({ code, message, entityType: "INVOICE" }).nextStep);
+    }
+    // Asked of an extra invoice only.
+    expect(explainXeroFailure({ ...input, extraInvoice: false })).toEqual(explainXeroFailure({ code, message, entityType: "INVOICE" }));
+  });
+
   it("a stopped extra invoice keeps its own instructions, whatever its row holds (ALP-1154, item 8)", () => {
     const stopped = { code: "SUPPLEMENTARY_INVOICE_STOPPED", message: "Wait for it to finish.", entityType: "INVOICE", extraInvoice: true };
     expect(explainXeroFailure({ ...stopped, earlierSendUnanswered: true })).toEqual(explainXeroFailure(stopped));

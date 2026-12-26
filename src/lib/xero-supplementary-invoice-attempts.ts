@@ -331,9 +331,20 @@ export function queuedRowMayHaveBeenSent(row: AttemptRow, rows: readonly Attempt
   return holdsUnansweredSend(row.requestPayload) || holdsXeroBody(row.requestPayload) || unansweredSendTimes(row, rows).length > 0;
 }
 
-/** Whether the row itself holds a send Xero never answered, by its own stamp. Safe in a browser: the two Xero panels ask it of the row they show. */
+/** Whether the row itself holds a send Xero never answered, by its own stamp. */
 export function holdsUnansweredSend(requestPayload: unknown): boolean {
   return Boolean(readCreateSendingStamp(requestPayload)?.firstSentAt);
+}
+
+/**
+ * What the two Xero panels tell `explainXeroFailure` of the row they show. An
+ * invoice that reached Xero still holds its send's stamp, so that is asked first:
+ * Xero did answer, and only its payment is left. Safe in a browser.
+ */
+export function extraInvoiceFailureOf(row: Parameters<typeof isSupplementaryInvoiceCreate>[0] & Pick<AttemptRow, "status" | "xeroObjectId">) {
+  const extraInvoice = isSupplementaryInvoiceCreate(row);
+  const invoiceInXero = extraInvoice && reachedXero(row);
+  return { extraInvoice, invoiceInXero, earlierSendUnanswered: extraInvoice && !invoiceInXero && holdsUnansweredSend(row.requestPayload) };
 }
 
 /** Whether a send of this row that may be in Xero went under another key than `key`. Xero would raise a second invoice for `key`. */

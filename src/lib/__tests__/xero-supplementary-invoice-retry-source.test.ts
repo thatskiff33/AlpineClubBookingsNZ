@@ -245,8 +245,14 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
 
   it("MUTATION: names the queued row where no later attempt is open", async () => {
     combined();
-    attempt("closed", FIRST, 9_000, { status: "CANCELLED" });
+    attempt("closed", FIRST, 9_000, { status: "SKIPPED" });
     await expect(refusal(attempt("fifty", FIRST, 5_000))).resolves.toContain("Retry operation queued instead");
+  });
+
+  it("names a cancelled attempt that holds the invoice it built: nothing on it says that was never sent (ALP-1154, item 4)", async () => {
+    combined();
+    attempt("closed", FIRST, 9_000, { status: "CANCELLED" });
+    await expect(refusal(attempt("fifty", FIRST, 5_000))).resolves.toMatch(/never answered.*\(operation closed\)/);
   });
 
   // #4274: a later share queues the change's new total beside a failed request for the first one.
@@ -409,7 +415,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
     const slow = attempt("slow", FIRST, 5_000, unanswered(5_000, 1));
     const reason = await refusal(slow);
     expect(reason).toContain("operation slow");
-    expect(reason).toContain("Check Xero for that one. Raise by hand only what is missing there. Once the full amount is billed, mark every failed operation for this booking change resolved.");
+    expect(reason).toContain("Check Xero for that one. Raise by hand in Xero only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.");
     expect(reason).toContain(CARD);
     db.operations = [];
     queued("queued", FIRST, 5_000);

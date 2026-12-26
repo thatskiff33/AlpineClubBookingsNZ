@@ -97,6 +97,8 @@ export interface KeyClock {
   unanswered: boolean;
 }
 
+/** Whether a send under this key now could still be told from a repeat: Xero never heard it, or has not had time to forget it. */
+const xeroMayStillKnow = (clock: KeyClock) => clock.firstUsedAt === null || xeroStillKnowsKey(clock.firstUsedAt);
 const forgotten = (clock: KeyClock) => clock.unanswered && !xeroStillKnowsKey(clock.firstUsedAt);
 
 /**
@@ -132,14 +134,24 @@ async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryIn
  * and what its failure tells is written on `clock`: a try that reached Xero used
  * the key, and one that got no answer may have raised the invoice. Our own
  * cooldown and a connection that never opened did neither.
+ *
+ * A key Xero only ever refused may go again at any age, but not as a REPEAT in a
+ * call that began while Xero still knew it: that call can outlast its claim, and
+ * a run begun meanwhile may have raised the invoice under this same key. It ends
+ * on its last refusal, so the row still reads as refused. A key already older
+ * than that as the call began is let through for no run but this one.
  */
 export function onlyWhileXeroKnowsKey(clock: KeyClock, tooOld: () => Error): <T>(attempt: () => Promise<T>) => Promise<T> {
+  const knownAsItBegan = xeroMayStillKnow(clock);
+  let refusal: unknown = null;
   return async (attempt) => {
     if (forgotten(clock)) throw tooOld();
+    if (refusal && knownAsItBegan && !xeroMayStillKnow(clock)) throw refusal;
     const startedAt = new Date().toISOString();
     try {
       return await attempt();
     } catch (error) {
+      refusal = error;
       if (!isXeroCooldownRefusal(error) && !xeroConnectionNeverOpened(error)) {
         clock.firstUsedAt ??= startedAt;
         if (!responseProvesXeroRefusedCreate(error)) clock.unanswered = true;
