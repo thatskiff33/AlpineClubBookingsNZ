@@ -3024,7 +3024,7 @@ _Legacy: settles tasks raised before #4317._
     cancels exclude the cancellation's task, whose reopen, and a cancelled
     edit's (ALP-1062), it caps (less `#4872`'s hold-back).
   - **Dismissal asks why** (`INV-PAY-175`); declining withdraws the
-    concession (#5740), which member screens deduct.
+    concession (#5740), which member screens show.
   - **A cash-settled payment is refused**: a dismissed cancellation
     hand-back reads refundable, so an appeal could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**

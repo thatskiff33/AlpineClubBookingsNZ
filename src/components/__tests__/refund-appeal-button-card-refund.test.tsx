@@ -27,8 +27,8 @@ async function openForm(cardRefundOwedCents?: number) {
   fireEvent.click(await screen.findByRole("button", { name: "Request Refund Appeal" }));
 }
 
-// #5740 (`INV-PAY-118`): what the member declined is taken off "Refunded" and said. The words name nobody, because a
-// group organiser's payment has its own reader (`organiserCardRefund`).
+// #5740 (`INV-PAY-118`): what the member declined is taken off "Refunded" and said. The words name nobody, because
+// the booking page says them to its guests too, and stay the same where the card is an organiser's (`organiserCardRefund`).
 describe("an approved appeal whose bank refund was declined (#5740)", () => {
   const APPROVED = { id: "rr-1", status: "APPROVED", reason: "Snow closed the road", requestedAmountCents: null, approvedAmountCents: 20_000, adminNotes: null, createdAt: "2026-06-20T00:00:00.000Z", reviewedAt: "2026-06-21T00:00:00.000Z" };
   async function refundedFor(row: object, organiserCardRefund = false) {

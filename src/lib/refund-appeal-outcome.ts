@@ -128,7 +128,7 @@ export async function readDeclinedAppealCents(
   });
   for (const task of tasks) {
     const requestId = requestIdByKey.get(task.occurrenceKey ?? "");
-    if (requestId) declined.set(requestId, (declined.get(requestId) ?? 0) + (task.amountCents ?? 0));
+    if (requestId) declined.set(requestId, task.amountCents ?? 0);
   }
   return declined;
 }
