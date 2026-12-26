@@ -74,7 +74,7 @@ beforeEach(() => {
   site.origin = "https://bookings.example.org";
   mocks.requireRecentAuth.mockResolvedValue({ ok: true, proofEndsAtMs: PROOF_ENDS_AT_MS });
   mocks.start.mockResolvedValue({ state: "state-1", authorizationUrl: "https://login.microsoftonline.com/x", maxAgeSeconds: 270 });
-  mocks.complete.mockResolvedValue({ provider: "MICROSOFT", address: "bounces@club.example.org" });
+  mocks.complete.mockResolvedValue({ provider: "MICROSOFT", address: "bounces@club.example.org", googleAccess: null });
 });
 
 describe("POST /api/admin/email-bounce-mailbox/sign-in", () => {
@@ -151,7 +151,17 @@ describe("GET /api/admin/email-bounce-mailbox/sign-in/callback", () => {
     // The served address: the hub one while the hubs are live (C18 #4815).
     expect(location.pathname).toBe(adminHref("email-deliverability"));
     expect(location.searchParams.get("bounceMailboxConnected")).toBe("MICROSOFT");
+    expect(location.searchParams.has("bounceMailboxGoogleAccess")).toBe(false);
     expect(res.headers.get("set-cookie")).toMatch(/bounce_mailbox_oauth_state=;.*Max-Age=0/i);
+  });
+
+  it("says, as a fixed code, what became of the Google access it replaced (ALP-1172)", async () => {
+    mocks.complete.mockResolvedValue({ provider: "GOOGLE", address: "bounces@club.example.org", googleAccess: "not-confirmed" });
+    const location = new URL((await GET(callback("code=c1&state=state-1"))).headers.get("location")!);
+    expect(Object.fromEntries(location.searchParams)).toMatchObject({
+      bounceMailboxConnected: "GOOGLE",
+      bounceMailboxGoogleAccess: "not-confirmed",
+    });
   });
 
   it("returns a fixed reason, never the provider's words", async () => {

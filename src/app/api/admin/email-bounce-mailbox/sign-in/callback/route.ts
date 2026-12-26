@@ -70,7 +70,10 @@ export async function GET(request: NextRequest) {
       request: getAuditRequestContext(request),
       now: new Date(),
     });
-    return back({ [BOUNCE_MAILBOX_SIGN_IN_QUERY.connected]: connected.provider });
+    return back({
+      [BOUNCE_MAILBOX_SIGN_IN_QUERY.connected]: connected.provider,
+      ...(connected.googleAccess ? { [BOUNCE_MAILBOX_SIGN_IN_QUERY.googleAccess]: connected.googleAccess } : {}),
+    });
   } catch (error) {
     if (error instanceof BounceMailboxSignInFailure) {
       // The reason only: the address bar's parameters are anyone's to write.

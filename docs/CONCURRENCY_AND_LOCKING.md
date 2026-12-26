@@ -1230,6 +1230,15 @@ single-row writes below are compare-and-sets:
   transaction, and its settings claim includes the sign-in method it read.
   The races of a first-ever finish with a save and with a turn-off are
   proven against real PostgreSQL by `bounce-mailbox.realdb.test.ts`.
+- **Cancelling a dropped Google grant** (ALP-1172, `INV-INT-056`) adds no
+  lock. The save, turn-off or finish reads the refresh token in its own
+  transaction, after the settings row's lock and before it deletes the
+  secrets, and asks Google only once that has committed, holding nothing. Of
+  two turn-offs at once the second finds no Google mailbox, so Google is asked
+  once. The job's refresh takes no settings lock: a token it stores before the
+  deletion is deleted with the rest, and a later store loses its version
+  claim, so nothing is left. Both are proven against real PostgreSQL by
+  `bounce-mailbox.realdb.test.ts`.
 - **A replaced refresh token** (Microsoft gives a new one on every refresh)
   is stored by the job with a compare-and-set on the version of the token it
   spent, outside any other transaction and after the provider call; if a

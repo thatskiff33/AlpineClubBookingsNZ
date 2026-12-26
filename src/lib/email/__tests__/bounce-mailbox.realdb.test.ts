@@ -33,6 +33,10 @@
  *    writer locks the row first (making it), so none deadlocks, exactly one
  *    of a finish and a save lands with the other refused in words, and a
  *    turn-off that reports success leaves nothing connected.
+ * 10. (ALP-1172) Two turn-offs of a Google mailbox at once both succeed, leave
+ *    nothing stored and ask Google once, with no row locked while it answers;
+ *    a turn-off that lands while the job is replacing the refresh token leaves
+ *    nothing stored either.
  *
  * Ordinary Vitest runs skip the file; Sekreton's `kept-change-realdb` check
  * runs it against a disposable loopback PostgreSQL. It cleans its own
@@ -40,8 +44,9 @@
  */
 import { readFileSync } from "node:fs";
 import type { Prisma } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
 import { assertSafeRaceDbUrl } from "../../__tests__/support/race-db-url";
 
 vi.mock("server-only", () => ({}));
@@ -154,6 +159,9 @@ let oauth: typeof import("../bounce-mailbox-oauth");
     resetCache();
   });
 
+  // Undoes `asLiveSite`, so no other test runs as the club's live site.
+  afterEach(() => vi.unstubAllEnvs());
+
   afterAll(async () => {
     await cleanUp();
     await prisma.auditLog.deleteMany({ where: { memberId: adminId } });
@@ -162,11 +170,17 @@ let oauth: typeof import("../bounce-mailbox-oauth");
     else process.env.AUTH_SECRET = savedAuthSecret;
   });
 
-  async function nameMailbox(host = "mail.club.example.org") {
+  /** Declare the club's live site: only it asks Google to cancel an access (`INV-CONFIG-003`). */
+  const asLiveSite = () => vi.stubEnv(ENVIRONMENT_ROLE_ENV_VAR, "production");
+  /** Google's revocation endpoint, stubbed: it confirms. */
+  const googleConfirms = () => vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 200 }));
+
+  async function nameMailbox(host = "mail.club.example.org", fetchImpl = googleConfirms()) {
     await config.saveBounceMailboxSettings({
       draft: { host, port: 993, tls: "IMPLICIT", username: `${P}-bounces@club.example.org`, folder: "INBOX" },
       password: "correct horse",
       actor: { kind: "admin", memberId: adminId },
+      fetchImpl,
     });
   }
 
@@ -404,6 +418,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   });
 
   it("connects a Google mailbox once through the real credential store, and a password save removes it (#5518)", async () => {
+    asLiveSite();
     const actor = { kind: "admin", memberId: adminId } as const;
     await nameMailbox();
     const idToken = `e30.${Buffer.from(JSON.stringify({ email: `${P}-bounces@club.example.org`, email_verified: true })).toString("base64url")}.sig`;
@@ -461,7 +476,11 @@ let oauth: typeof import("../bounce-mailbox-oauth");
       config.saveRotatedBounceMailboxRefreshToken({ refreshToken: "refresh-3", expectVersion: read.connection.auth.refreshTokenVersion }),
     ).resolves.toBe(false);
 
-    await nameMailbox();
+    // The save asks Google to cancel the access it removed (ALP-1172): the token the job had replaced.
+    const revoke = googleConfirms();
+    await nameMailbox(undefined, revoke);
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(String(revoke.mock.calls[0]![1].body)).toBe("token=refresh-2");
     expect(await keys()).toEqual(["password"]);
     expect(await prisma.bounceMailboxSettings.findUniqueOrThrow({ where: { id: "default" } })).toMatchObject({
       signIn: "PASSWORD",
@@ -556,7 +575,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
       expect(await storedKeys()).toEqual(["oauth-client-secret", "oauth-refresh-token"]);
     } else {
       expect(finished).toMatchObject({ status: "rejected", reason: expect.any(oauth.BounceMailboxSignInFailure) });
-      expect(finished.reason).toMatchObject({ reason: "changed" });
+      expect(finished.reason).toMatchObject({ reason: "changed-google" });
       expect(row).toMatchObject({ signIn: "PASSWORD", host: "mail.club.example.org" });
       expect(await storedKeys()).toEqual(["password"]);
     }
@@ -568,7 +587,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
     const release = await holdUncommittedFirstRow();
     const finish = finishSignIn();
     await waitForLockWaiters(1);
-    const turnOff = config.turnOffBounceMailbox({ actor });
+    const turnOff = config.turnOffBounceMailbox({ actor, fetchImpl: googleConfirms() });
     await waitForLockWaiters(2);
     await release();
     const [finished, turnedOff] = await Promise.allSettled([finish, turnOff]);
@@ -576,9 +595,66 @@ let oauth: typeof import("../bounce-mailbox-oauth");
 
     // The turn-off said it worked, so whichever order they ran in, nothing is left to read.
     expect(turnedOff.status).toBe("fulfilled");
-    if (finished.status === "rejected") expect(finished.reason).toMatchObject({ reason: "changed" });
+    if (finished.status === "rejected") expect(finished.reason).toMatchObject({ reason: "changed-google" });
     expect(await prisma.bounceMailboxSettings.findUnique({ where: { id: "default" } })).toBeNull();
     expect(await storedKeys()).toEqual([]);
     await expect(config.resolveBounceMailboxConnection()).resolves.toEqual({ state: "not-configured" });
+  });
+
+  it("asks Google once when two administrators turn one mailbox off together, holding no lock while it answers (ALP-1172)", async () => {
+    asLiveSite();
+    const actor = { kind: "admin", memberId: adminId } as const;
+    await (await startedSignIn(actor))();
+    // Other tests here write the same action for the same administrator, so this one's rows are told apart by id.
+    const answers = { memberId: adminId, action: "email.bounce_mailbox.google_access_cancel" };
+    const earlier = (await prisma.auditLog.findMany({ where: answers, select: { id: true } })).map(({ id }) => id);
+    const release = await holdSettingsRow();
+    // Google answers only once a query that needs the settings row has gone through.
+    const google = vi.fn(async (_url: string, _init: RequestInit) => {
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
+        await tx.$executeRaw`LOCK TABLE "BounceMailboxSettings", "IntegrationCredential" IN ACCESS EXCLUSIVE MODE`;
+      });
+      return new Response(null, { status: 200 });
+    });
+    const both = [config.turnOffBounceMailbox({ actor, fetchImpl: google }), config.turnOffBounceMailbox({ actor, fetchImpl: google })];
+    await waitForLockWaiters(2);
+    await release();
+    const results = await Promise.all(both);
+    resetCache();
+
+    expect(results.map(({ googleAccess }) => googleAccess).sort()).toEqual(["cancelled", null]);
+    expect(google).toHaveBeenCalledTimes(1);
+    expect(await prisma.bounceMailboxSettings.findUnique({ where: { id: "default" } })).toBeNull();
+    expect(await storedKeys()).toEqual([]);
+    // Exactly one: the turn-off that found nothing to cancel records no answer.
+    const written = await prisma.auditLog.findMany({ where: { ...answers, id: { notIn: earlier } } });
+    expect(written).toEqual([
+      expect.objectContaining({ outcome: "success", details: `mailbox ${P}-bounces@club.example.org; Google confirmed` }),
+    ]);
+  });
+
+  it("stores nothing when a turn-off lands while the job is refreshing the access (ALP-1172)", async () => {
+    asLiveSite();
+    const actor = { kind: "admin", memberId: adminId } as const;
+    await (await startedSignIn(actor))();
+    resetCache();
+    const revoke = googleConfirms();
+    const open = fakeMailbox([]);
+    // The provider replaces the refresh token, and the turn-off commits before the job can store it.
+    const result = await runBounceMailboxJob({
+      open,
+      refresh: async () => {
+        await config.turnOffBounceMailbox({ actor, fetchImpl: revoke });
+        return { accessToken: "access", rotatedRefreshToken: "refresh-2" };
+      },
+    });
+    resetCache();
+
+    expect(result).toMatchObject({ status: "SKIPPED" });
+    expect(open).not.toHaveBeenCalled();
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(await storedKeys()).toEqual([]);
+    expect(await prisma.bounceMailboxSettings.findUnique({ where: { id: "default" } })).toBeNull();
   });
 });
