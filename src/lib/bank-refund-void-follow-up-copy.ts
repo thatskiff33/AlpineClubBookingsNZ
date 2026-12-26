@@ -11,6 +11,9 @@
 /** The `ManualRefundTask.reviewContext` key the follow-up keeps its facts under (beside no other kind's). */
 export const BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY = "bankRefundVoidFollowUp";
 
+/** What the app checks of a credit note or invoice an officer made in Xero (`xero-hand-made-document.ts`), as a dialog says it. */
+export const HAND_MADE_DOCUMENT_CHECKS = "number, contact, currency and amount";
+
 /** What the follow-up records about the void that raised it, written once at the undo. */
 export interface BankRefundVoidFollowUpContext {
   /** The voided Xero credit note. */
@@ -285,7 +288,7 @@ export function cardRefundVoidAnswerCopy(parts: { amount: string; retiredNotFoun
     "fresh-note": { label: "Make a new credit note", help: `Queues one new note for ${parts.amount}, dated today.` },
     "recorded-in-xero": {
       label: CARD_REFUND_VOID_ALREADY_MADE_LABEL,
-      help: `${parts.retiredNotFoundInXero ? "A different note. " : ""}It must be for exactly ${parts.amount}. The app checks its number, contact, currency and amount in Xero.`,
+      help: `${parts.retiredNotFoundInXero ? "A different note. " : ""}It must be for exactly ${parts.amount}. The app checks its ${HAND_MADE_DOCUMENT_CHECKS} in Xero.`,
     },
     "none-needed": {
       label: "None is needed",

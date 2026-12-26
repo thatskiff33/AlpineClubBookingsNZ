@@ -25,7 +25,7 @@ vi.mock("@/lib/xero-inbound/credit-note", () => ({ reconcileXeroCreditNote: (id:
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: (input: unknown) => notifyXeroSyncError(input) }));
 
 const connectedOrganisation = vi.fn();
-vi.mock("@/lib/xero-organisation", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/xero-organisation")>()), getXeroConnectedOrganisation: () => connectedOrganisation() }));
+vi.mock("@/lib/xero-organisation", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-organisation")), getXeroConnectedOrganisation: () => connectedOrganisation() }));
 /** Read only by a check that compares with the club's own setting, which this one never does. */
 const clubFormatValues = vi.fn();
 vi.mock("@/lib/club-format-server", () => ({ clubFormatValues, getClubFormat: clubFormatValues }));

@@ -75,7 +75,7 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   getAuthenticatedXeroClient: async () => ({ tenantId: "tenant", xero: { accountingApi: { getInvoices: (...args: unknown[]) => world.invoices(...args), getInvoice: (...args: unknown[]) => world.invoice(...args) } } }),
   callXeroApi: async (run: () => Promise<unknown>) => run(),
 }));
-vi.mock("@/lib/xero-organisation", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/xero-organisation")>()), getXeroConnectedOrganisation: async () => world.organisation() }));
+vi.mock("@/lib/xero-organisation", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-organisation")), getXeroConnectedOrganisation: async () => world.organisation() }));
 vi.mock("@/lib/admin-alert-once-replayable", () => ({ sendReplayableAdminAlertOnceEver: async (...args: unknown[]) => world.alert(...args) }));
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: async (...args: unknown[]) => world.reconcile(...args) }));
 vi.mock("@/lib/xero-operation-resolve-guards", () => ({ findRetryRunningOrSince: async () => (world.retrying ? { id: "retry" } : null), resolvePrecheckRefusal: async () => world.precheck }));

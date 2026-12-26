@@ -131,9 +131,9 @@ export async function readResolveReversalPrompts(
 /**
  * Read the officer's invoice from Xero and check it. No transaction is open.
  * It must be a sales invoice, approved or paid, for exactly the reversed cents
- * in the refund's currency, and not the booking's own. Its contact is the payment's invoice's or the
- * booking owner's: the worker bills the owner, so an invoice it made before its
- * job failed carries that one. Refuses with a 400/409 the officer reads.
+ * in the refund's currency, and not the booking's own. Its contact is the
+ * payment's invoice's or the booking owner's: the worker bills the owner, so an
+ * invoice it made before its job failed carries that one. Refuses with a 400/409 the officer reads.
  */
 export async function verifyHandMadeReversalInvoice(input: { paymentId: string; invoiceNumber: string; expectedAmountCents: number; format: ClubFormat }): Promise<VerifiedHandMadeReversalInvoice> {
   const { invoiceNumber: number } = input;

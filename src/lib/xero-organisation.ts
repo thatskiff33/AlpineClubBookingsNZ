@@ -617,9 +617,8 @@ function normaliseShortCode(value: unknown): string | null {
 }
 
 /**
- * Normalise a currency Xero sent (`Organisation.baseCurrency`, #3633, or a
- * document's own `currencyCode`) to an upper-case ISO 4217 code or null, by the
- * same shape rule the club's own currency is judged by.
+ * Normalise a currency Xero sent (the organisation's #3633, or a document's) to an
+ * upper-case ISO 4217 code or null, by the shape rule the club's own is judged by.
  *
  * Takes `unknown` on purpose: xero-node declares `CurrencyCode` as an ambient
  * enum, which TypeScript types as numeric, although the SDK deserialises it as
