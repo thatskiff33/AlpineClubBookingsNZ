@@ -159,11 +159,12 @@ export function journalChargeComparison(row: BookingLedgerCensusRow): {
 /**
  * What a close-out's record says the club kept: a part "Paid another way" close its unpaid rest, and (#5355) a
  * hand-back the member declined its whole amount, while it stays dismissed that way. Any other task keeps nothing,
- * so a declined hand-back put back on the queue (its close-out reversed to zero) is not read as a close's rest, and an
- * approved appeal's the member declined (#5740) was cancelled, so a close-out posted for it disagrees.
+ * so a declined hand-back put back on the queue (its close-out reversed to zero) is not read as a close's rest, and a
+ * declined appeal's (#5740), which is withdrawn, disagrees if its money was ever closed out to revenue.
  */
 function keptByCloseOutRecord(task: BookingLedgerCensusRow["tasks"][number]): number {
-  if (isDeclinedHandBackTask(task)) return isRefundRequestHandBackTask(task) ? 0 : (task.amountCents ?? 0);
+  if (isRefundRequestHandBackTask(task)) return 0;
+  if (isDeclinedHandBackTask(task)) return task.amountCents ?? 0;
   if (!isCardRefundPaidAnotherWayTask(task)) return 0;
   return paidAnotherWayUnpaidCents({ amountCents: task.amountCents, raisedAmountCents: task.raisedAmountCents ?? null });
 }

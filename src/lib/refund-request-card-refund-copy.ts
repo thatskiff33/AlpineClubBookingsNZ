@@ -115,7 +115,7 @@ export function refundAppealOutstandingLines(
 
 /**
  * #5740 (`INV-PAY-118`): an approved appeal on the member's own screens, where its "Refunded" is what was approved less
- * what was declined, and this line says so. Never "you": a group organiser may be the reader. The line
+ * what was declined, and this line says so. Never "you": a linked guest or an officer may be the reader. The line
  * is null when nothing was declined, or on an answer that does not carry the figure (a request just sent).
  */
 export function memberAppealRefundedCents(approvedAmountCents: number, declinedAmountCents: number | undefined): number {
