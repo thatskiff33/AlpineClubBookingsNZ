@@ -472,9 +472,10 @@ const WITHHELD_SUBJECT_READ_LIMIT = 256;
  * withheld row for the booking and deduping client-side, exactly the unbounded
  * read the removed `take: 100` had been hiding. The groups now come from a
  * database-side `groupBy`, which returns one row per distinct template and
- * nothing else; subjects are then fetched by matching those maxima under an
- * explicit cap. A group is never dropped for want of a subject, because the
- * aggregate — not the row read — is what produces the list.
+ * hand-over state (at most four each), folded back to one group per template;
+ * subjects are then fetched by matching those maxima under an explicit cap. A
+ * group is never dropped for want of a subject, because the aggregate — not the
+ * row read — is what produces the list.
  */
 export async function getWithheldBookingEmailSummary(
   bookingId: string,
@@ -494,7 +495,7 @@ export async function getWithheldBookingEmailSummary(
     }),
   ]);
 
-  // One entry per template again: the hand-over states are at most four.
+  // One entry per template again.
   const byTemplate = new Map<string, { count: number; latestAt: Date | null; earlierCopyMayHaveArrived: boolean }>();
   for (const { templateName, handoverState, _count, _max } of aggregates) {
     const group = byTemplate.get(templateName) ?? { count: 0, latestAt: null, earlierCopyMayHaveArrived: false };
