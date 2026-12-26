@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => ({
   readStripeCaptureDocumentDate: vi.fn(),
   queueWaitingPaidAnotherWayNote: vi.fn(),
   // #4299 S1: the anchor-locked check just before the Xero call.
-  lockAnchor: vi.fn(),
+  lockAnchors: vi.fn(),
   xeroSyncOperationFindFirst: vi.fn(),
   xeroSyncOperationUpdateMany: vi.fn(),
   // #4494: the gap invoice's send-time check (resets to undefined: no overlap).
@@ -67,13 +67,21 @@ vi.mock("@/lib/credit-release-xero-payment", () => ({
   unpaidGapPayloadIfOverlapping: async (...a: unknown[]) => (await mocks.unpaidGapPayloadIfOverlapping(...a)) ?? null,
 }));
 
-vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({ lockSupplementaryInvoiceAnchor: mocks.lockAnchor }));
+vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({ lockSupplementaryInvoiceAnchors: mocks.lockAnchors }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    // #4299 S1: the organiser create's short anchor-locked transaction.
+    // ALP-1125: the send gate's short anchor-locked transaction, which finds this
+    // claim's own row and no other attempt (its own suite covers those); the
+    // waiver (#4299 S1) is the one read naming a queue type.
     $transaction: async (run: (tx: unknown) => unknown) => run({
-      xeroSyncOperation: { findFirst: mocks.xeroSyncOperationFindFirst, updateMany: mocks.xeroSyncOperationUpdateMany },
+      bookingModification: { findMany: async () => [] },
+      xeroObjectLink: { findMany: async () => [] },
+      xeroSyncOperation: {
+        findMany: async () => [],
+        findFirst: async (args: { where: { queueType?: string } }) => (args.where.queueType ? mocks.xeroSyncOperationFindFirst(args) : { requestPayload: {} }),
+        updateMany: async (args: unknown) => (await mocks.xeroSyncOperationUpdateMany(args)) ?? { count: 1 },
+      },
     }),
     booking: {
       findUnique: mocks.bookingFindUnique,
@@ -93,6 +101,8 @@ vi.mock("@/lib/prisma", () => ({
     },
     xeroSyncOperation: {
       update: mocks.xeroSyncOperationUpdate,
+      // ALP-1125: a claimed row's payload is stored on that claim alone.
+      updateMany: async (args: unknown) => (await mocks.xeroSyncOperationUpdate(args), { count: 1 }),
       findUnique: mocks.xeroSyncOperationFindUnique,
       findMany: mocks.xeroSyncOperationFindMany,
     },
@@ -1018,6 +1028,7 @@ describe("a second ask survives a Xero rejection replayably (#3193)", () => {
       expect.any(Error),
     );
     expect(mocks.xeroSyncOperationUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.xeroSyncOperationUpdate.mock.calls[0][0].where).toEqual({ status: "RUNNING", ...xeroClaim("op_q") });
     return mocks.xeroSyncOperationUpdate.mock.calls[0][0].data.requestPayload;
   };
 
@@ -1306,6 +1317,13 @@ describe("organiser-paid bank group supplementary invoice (#4299)", () => {
     mocks.xeroSyncOperationFindFirst.mockResolvedValue(null);
     waivers([]);
   });
+  /** The repair helper running the send itself, so the gate before it is asked. */
+  const sendForReal = () => {
+    const createInvoices = vi.fn().mockResolvedValue({ body: { invoices: [{ invoiceID: "extra", invoiceNumber: "INV-EXTRA" }] } });
+    mocks.getAuthenticatedXeroClient.mockResolvedValue({ xero: { accountingApi: { createInvoices, createPayments } }, tenantId: "tenant" });
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(({ run }: { run: (at: { contactId: string }) => unknown }) => run({ contactId: "organiser-contact" }));
+    return createInvoices;
+  };
   /** The invoice debts a cancel or reduction reserved while this invoice was queued. */
   const waivers = (amounts: number[]) => mocks.xeroSyncOperationFindMany.mockImplementation(async ({ where }: { where: { queueType: string } }) =>
     where.queueType === "SUPPLEMENTARY_INVOICE"
@@ -1344,13 +1362,14 @@ describe("organiser-paid bank group supplementary invoice (#4299)", () => {
   });
   it("S1: a retry or re-enqueue after a waiver retired the extra whole is refused under the anchor lock, before createInvoices", async () => {
     const startedAt = new Date("2026-07-01T00:00:00.000Z");
+    const createInvoices = sendForReal();
     mocks.startXeroSyncOperation.mockResolvedValue({ id: "retry-row", startedAt });
     mocks.xeroSyncOperationFindFirst.mockResolvedValue({ id: "skipped-original" });
     expect(await create()).toBeNull();
-    expect(mocks.lockAnchor).toHaveBeenCalledWith(expect.anything(), "change");
+    expect(mocks.lockAnchors).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ billedChangeIds: ["change"] }));
     expect(mocks.xeroSyncOperationFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       localModel: "BookingModification", localId: "change", status: "SKIPPED", lastErrorCode: "ORGANISER_EXTRA_WAIVED_BEFORE_RAISED" }) }));
-    expect(mocks.retryXeroWriteWithContactRepair).not.toHaveBeenCalled();
+    expect(createInvoices).not.toHaveBeenCalled();
     expect(mocks.sendOrganiserEmail).not.toHaveBeenCalled();
     // Its own row is closed with the waiver's code, so the state reads the extra waived, not owed.
     expect(mocks.xeroSyncOperationUpdateMany).toHaveBeenCalledWith({ where: { id: "retry-row", status: "RUNNING", startedAt },
@@ -1358,9 +1377,12 @@ describe("organiser-paid bank group supplementary invoice (#4299)", () => {
   });
   it("S1: with no waiver on the change the anchor check passes and the invoice is raised", async () => {
     mocks.xeroSyncOperationFindFirst.mockResolvedValue(null);
+    const createInvoices = sendForReal();
     expect(await create()).toBe("extra");
-    expect(mocks.lockAnchor).toHaveBeenCalledOnce();
-    expect(mocks.xeroSyncOperationUpdateMany).not.toHaveBeenCalled();
+    expect(createInvoices).toHaveBeenCalledOnce();
+    expect(mocks.lockAnchors).toHaveBeenCalledOnce();
+    // Its one write says the invoice is on its way; none closes the row.
+    expect(mocks.xeroSyncOperationUpdateMany.mock.calls.map(([args]) => Object.keys(args.data))).toEqual([["requestPayload"]]);
   });
   it("refuses a missing combined record before contacting Xero", async () => {
     mocks.groupBookingFindUnique.mockResolvedValue({ settlement: { source: "INTERNET_BANKING", xeroInvoiceId: null } });

@@ -67,6 +67,7 @@ async function reasonToStop(tx: Prisma.TransactionClient, send: SupplementaryInv
 
 interface SupplementaryInvoiceSend {
   claim: XeroOperationClaim;
+  bookingId: string;
   localModel: XeroSupplementaryInvoiceAnchorModel;
   billedChangeIds: string[];
   recordPayment: boolean;
@@ -88,8 +89,8 @@ interface SupplementaryInvoiceSend {
 export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoiceSend): Promise<"send" | "waived"> {
   const own = { id: send.claim.id, ...ownRunningClaim(send.claim) };
   const answer = await prisma.$transaction(async (tx) => {
-    const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
-    for (const anchorId of [...new Set(send.billedChangeIds)].sort()) await lockSupplementaryInvoiceAnchor(tx, anchorId);
+    const { lockSupplementaryInvoiceAnchors } = await import("@/lib/xero-supplementary-invoice-enqueue");
+    await lockSupplementaryInvoiceAnchors(tx, { bookingId: send.bookingId, billedChangeIds: send.billedChangeIds, mayRecordUnnamedCapture: false });
     const row = await tx.xeroSyncOperation.findFirst({ where: own, select: { requestPayload: true } });
     if (!row) return { stop: CLAIM_ENDED_REASON };
 

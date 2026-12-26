@@ -479,7 +479,7 @@ async function raiseSupplementaryInvoice(params: {
       // such a row is closed SKIPPED there and raises nothing.
       run: async ({ contactId: resolvedContactId }) => {
         const answer = await passSupplementaryInvoiceSendGate({
-          claim: operationClaim!, localModel, billedChangeIds, recordPayment,
+          claim: operationClaim!, bookingId, localModel, billedChangeIds, recordPayment,
           organiserExtraChangeId: organiserBilling && localModel === "BookingModification" ? localId : null,
         });
         if (answer === "waived") {

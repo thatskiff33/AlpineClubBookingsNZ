@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   // `INV-PAY-101`: the settlement decision the repair leg shares with the
@@ -14,6 +15,11 @@ const mocks = vi.hoisted(() => ({
   findFirstOperation: vi.fn(),
   // ALP-1119: the supplementary creates on the retried row's anchor; none unless a case holds some.
   findManyOperation: vi.fn(),
+  // ALP-1125: the retry's own row, claimed under the keys of the changes it bills.
+  createOperation: vi.fn(async (_args: { data: Record<string, unknown> }) => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z") })),
+  lockKey: vi.fn(),
+  countPaymentTransaction: vi.fn(),
+  findManyBookingModification: vi.fn().mockResolvedValue([]),
   findUniquePayment: vi.fn(),
   findUniqueMember: vi.fn(),
   updatePayment: vi.fn(),
@@ -79,8 +85,11 @@ vi.mock("@/lib/additional-capture-receipt-gate", async (importOriginal) => ({
     (await mocks.supplementaryReplayMayRecordPayment(...args)) ?? { recordPayment: true, raisedUnpaid: false },
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
+    // ALP-1125: the claim's own short transaction, on this same store.
+    $transaction: async (run: (tx: unknown) => unknown) => run(prisma),
+    $executeRaw: async (_sql: unknown, _namespace: string, key: string) => mocks.lockKey(key),
     xeroSyncOperation: {
       // #5228: a row's `queueType` column as enqueue writes it - its queued payload's own - unless a case sets it.
       findUnique: async (...a: unknown[]) => {
@@ -89,6 +98,9 @@ vi.mock("@/lib/prisma", () => ({
         const queueType = (row as { requestPayload?: { queueType?: unknown } | null }).requestPayload?.queueType;
         return typeof queueType === "string" ? { ...row, queueType } : row;
       },
+      findUniqueOrThrow: (...a: unknown[]): unknown => prisma.xeroSyncOperation.findUnique(...a),
+      create: mocks.createOperation,
+      count: async () => 0,
       updateMany: mocks.updateManyOperation,
       findFirst: mocks.findFirstOperation,
       findMany: mocks.findManyOperation,
@@ -102,12 +114,15 @@ vi.mock("@/lib/prisma", () => ({
     },
     bookingModification: {
       findUnique: mocks.findUniqueBookingModification,
+      findMany: mocks.findManyBookingModification,
     },
     booking: {
       findUnique: mocks.findUniqueBooking,
     },
     paymentTransaction: {
       findFirst: mocks.findFirstPaymentTransaction,
+      // Only a case of a capture no change can be read from counts one.
+      count: async () => (await mocks.countPaymentTransaction()) ?? 0,
     },
     // #3971: a subscription invoice retry reads its charge first.
     membershipSubscriptionCharge: {
@@ -121,8 +136,9 @@ vi.mock("@/lib/prisma", () => ({
     manualRefundTask: {
       findUnique: mocks.findUniqueManualRefundTask,
     },
-  },
-}));
+  };
+  return { prisma };
+});
 
 // #4525 (M13): a repaired payment's capture receipt; the recorder has its own suite.
 const captureReceipts = vi.hoisted(() => ({ record: vi.fn() }));
@@ -299,6 +315,9 @@ function makeOperation(overrides: Record<string, unknown> = {}) {
 }
 
 const RESOLVED_AT = new Date("2026-06-20T00:00:00.000Z");
+
+/** ALP-1125: the RUNNING row an officer's retry of `op_123` claims before its invoice is raised. */
+const claimedRetry = (cents: number, billedChangeIds: string[], sourceId = "op_123") => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z"), retry: { sourceId, cents, billedChangeIds } });
 
 describe("#4688: a row whose refund note Xero made but the app could not record is never offered for retry", () => {
   const unrecorded = (overrides: Record<string, unknown> = {}) =>
@@ -1775,6 +1794,7 @@ describe("retryXeroSyncOperation", () => {
       // scenario, so the retry must not record cash (#1882).
       recordPayment: false,
       repairExistingLink: true,
+      retryClaim: claimedRetry(3000, ["mod_123"]),
     });
   });
 
@@ -1843,6 +1863,7 @@ describe("retryXeroSyncOperation", () => {
       // and nothing has been paid against this one.
       recordPayment: false,
       repairExistingLink: true,
+      retryClaim: claimedRetry(3000, ["task_2"]),
     });
   });
 
@@ -1862,6 +1883,9 @@ describe("retryXeroSyncOperation", () => {
       mocks.findUniqueOperation.mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === "op_queued" ? queued : retried));
       mocks.findManyOperation.mockResolvedValue([retried, queued, ...(other ? [{ ...queued, id: "op_other", ...other }] : [])]);
     };
+    /** The rows a retry held against a mark or a resolve, and the queued rows it put back, in order. */
+    const heldRows = () => mocks.updateManyOperation.mock.calls.flatMap(([{ where, data }]) => (Object.keys(data).join() === "replayable" ? [where.id] : []));
+    const requeueWrites = () => mocks.updateManyOperation.mock.calls.filter(([{ data }]) => data.status === "PENDING");
     beforeEach(() => mocks.findManyXeroObjectLink.mockResolvedValue([]));
     afterEach(() => mocks.findManyOperation.mockResolvedValue([]));
 
@@ -1908,7 +1932,7 @@ describe("retryXeroSyncOperation", () => {
     it("MUTATION: nor where an invoice for the change is linked after its own check found none", async () => {
       retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late" });
       mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
-      mocks.findManyXeroObjectLink.mockResolvedValue([{ metadata: null }]);
+      mocks.findManyXeroObjectLink.mockResolvedValue([{ localId: "mod_123", xeroObjectId: "inv_1", metadata: null }]);
 
       await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already in Xero") });
 
@@ -1921,12 +1945,99 @@ describe("retryXeroSyncOperation", () => {
       const read = mocks.findUniqueOperation.getMockImplementation()!;
       mocks.supplementaryReplayMayRecordPayment.mockImplementationOnce(async () => {
         mocks.findUniqueOperation.mockImplementation(async (query: { where: { id: string } }) => ({ ...(await read(query)), replayable: query.where.id !== "op_123" }));
+        mocks.updateManyOperation.mockImplementation(async ({ where }: { where: { id?: string } }) => ({ count: where.id === "op_123" ? 0 : 1 }));
         return { recordPayment: true, raisedUnpaid: false };
       });
 
       await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toBeInstanceOf(XeroOperationNotReplayableError);
 
-      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      expect(requeueWrites()).toEqual([]);
+      mocks.updateManyOperation.mockReset();
+    });
+
+    // ALP-1125 (`INV-PAY-183`): what a retry may do is decided under the keys of the changes it bills, before any Xero lookup.
+    it("MUTATION: takes the change's key, holds both rows and claims its own row before the invoice is raised", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_change" });
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
+
+      expect(mocks.lockKey.mock.calls).toEqual([["mod_123"]]);
+      expect(heldRows()).toEqual(["op_123", "op_queued"]);
+      expect(mocks.createOperation.mock.calls[0]![0].data).toMatchObject({
+        status: "RUNNING", queueType: null, createdByMemberId: "admin_1", localId: "mod_123",
+        correlationKey: buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: "mod_123", priceDiffCents: 3000, changeFeeCents: 0 }),
+        requestPayload: { supplementaryRetry: { sourceId: "op_queued", cents: 3000, billedChangeIds: ["mod_123"] } },
+      });
+      const order = [mocks.supplementaryReplayMayRecordPayment, mocks.lockKey, mocks.updateManyOperation, mocks.createOperation, mocks.createXeroSupplementaryInvoice].map((mock) => mock.mock.invocationCallOrder[0]!);
+      expect(order).toEqual([...order].sort((left, right) => left - right));
+      expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ retryClaim: claimedRetry(3000, ["mod_123"], "op_queued") }));
+    });
+
+    it.each(["BookingModification", "ManualRefundTask"] as const)("MUTATION: a %s's larger request that settles between the plan and the retry's row sends nothing", async (localModel) => {
+      const anchor = localModel === "ManualRefundTask" ? "task_2" : "mod_123";
+      retriedAndQueued(localModel, anchor, localModel === "ManualRefundTask" ? { shortfallReviewTaskId: "task_2", recordPayment: false } : {});
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+      const stored = await mocks.findManyOperation();
+      mocks.lockKey.mockImplementationOnce(() => mocks.findManyOperation.mockResolvedValue([...stored, { ...stored[1], id: "op_share", status: "PENDING", correlationKey: "larger" }]));
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already on its way (operation op_share)") });
+
+      expect(mocks.createOperation).not.toHaveBeenCalled();
+      expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: another retry of the same request that claimed first is a refusal, never a row to share", async () => {
+      retriedAndQueued("BookingModification", "mod_123", {});
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+      mocks.createOperation.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError("one live row per key", { code: "P2002", clientVersion: "test" }));
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already queued or being sent again") });
+      expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: a queued row resolved or requeued as the retry starts is a refusal", async () => {
+      retriedAndQueued("BookingModification", "mod_123", {});
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+      mocks.updateManyOperation.mockImplementation(async ({ where }: { where: { id: string } }) => ({ count: where.id === "op_queued" ? 0 : 1 }));
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already queued or claimed by another retry") });
+      expect(mocks.createOperation).not.toHaveBeenCalled();
+      mocks.updateManyOperation.mockReset();
+    });
+
+    it("MUTATION: a payment set to be recorded elsewhere meanwhile is not recorded by the claimed retry", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_change" });
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+      const [retried, queued] = await mocks.findManyOperation();
+      mocks.lockKey.mockImplementationOnce(() => mocks.findManyOperation.mockResolvedValue([retried, { ...queued, requestPayload: { ...queued.requestPayload, recordPayment: false } }]));
+
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+      expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ priceDiffCents: 3000, recordPayment: false }));
+    });
+
+    it("MUTATION: an invoice whose capture no change can be read from takes the booking's key first, and one naming its capture does not", async () => {
+      retriedAndQueued("BookingModification", "mod_123", {});
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+      mocks.countPaymentTransaction.mockResolvedValue(1);
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+      expect(mocks.lockKey.mock.calls).toEqual([["book_123"], ["mod_123"]]);
+
+      mocks.lockKey.mockClear();
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_change" });
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+      expect(mocks.lockKey.mock.calls).toEqual([["mod_123"]]);
+      mocks.countPaymentTransaction.mockReset();
+    });
+
+    it("MUTATION: a late card charge's requeue loses to a larger share that settled after its own plan", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late" });
+      mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
+      const stored = await mocks.findManyOperation();
+      mocks.lockKey.mockImplementationOnce(() => mocks.findManyOperation.mockResolvedValue([...stored, { ...stored[1], id: "op_share", status: "PENDING", correlationKey: "larger" }]));
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already on its way (operation op_share)") });
+      expect(requeueWrites()).toEqual([]);
     });
 
     it.each([
@@ -2297,6 +2408,7 @@ describe("retryXeroSyncOperation", () => {
       // scenario, so the retry must not record cash (#1882).
       recordPayment: false,
       repairExistingLink: true,
+      retryClaim: claimedRetry(500, ["mod_mixed"]),
     });
   });
 
