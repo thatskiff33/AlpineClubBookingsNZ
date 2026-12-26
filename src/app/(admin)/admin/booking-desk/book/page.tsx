@@ -55,13 +55,17 @@ import { getAdminPage } from "@/lib/admin-hubs";
 import { formatCents } from "@/lib/utils";
 import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
 import {
+  DATES_NOT_CHECKED,
   lateRefusal,
   quoteRefusal,
   QUOTE_FAILED,
   type RefusedBookingReply,
 } from "./_lib/booking-create-refusals";
 import { DiscardedChoicesNotice } from "./_components/discarded-choices-notice";
-import { useDeskBookingPress } from "./_hooks/use-desk-booking-press";
+import { DeskQuestionPanel } from "./_components/desk-question-panel";
+import { LateContactNotice } from "./_components/late-contact-notice";
+import type { DeskPress } from "./_lib/desk-questions";
+import { useDeskQuestions, type GivenAnswer } from "./_hooks/use-desk-questions";
 import { useDeskRefusal } from "./_hooks/use-desk-refusal";
 import { CreditCard, Landmark } from "lucide-react";
 import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
@@ -176,9 +180,15 @@ export default function AdminBookPage() {
   // same refusal is announced again (#4975).
   const actionFailure = useActionFailure();
   const { showRefusal, refusalLink } = useDeskRefusal(actionFailure);
-  const pressCreate = useDeskBookingPress();
-  const [submitting, setSubmitting] = useState(false);
-  const [savingDraft, setSavingDraft] = useState(false);
+  const { question, reason, changeReason, send, ask, drop } = useDeskQuestions();
+  // The one Confirm or draft still being answered. It blocks every other press,
+  // but its button only says so while the booking it was for is `onPage`.
+  const [inFlight, setInFlight] = useState<
+    { action: DeskPress["action"]; bookedFor: string; onPage: boolean } | null
+  >(null);
+  const pressing = inFlight?.onPage ? inFlight.action : null;
+  /** A contact made after the officer had left its form (ALP-1146). */
+  const [lateContact, setLateContact] = useState<NonMemberOwner | null>(null);
   const [availableBeds, setAvailableBeds] = useState(lodgeCapacity);
   // Server-resolved capacity of the SELECTED lodge (per-night occupied +
   // available from /api/availability/check). The club-identity figure is only
@@ -216,27 +226,6 @@ export default function AdminBookPage() {
   const [allowPastDates, setAllowPastDates] = useState(false);
   // Per-create member-email choice dialog (shown for every on-behalf confirm).
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
-  // Over-capacity warn-and-confirm nights returned by the server, plus the
-  // email choice to preserve across the confirm resubmit.
-  const [overCapacityNights, setOverCapacityNights] = useState<
-    { date: string; availableBeds: number }[] | null
-  >(null);
-  const [pendingNotifyMember, setPendingNotifyMember] = useState(true);
-  // Adult-member hosting warn-and-confirm (#2364, epic decision D-R4). The
-  // server refuses an ON-BEHALF create that trips the club's hosting rule until
-  // the admin states a reason, which is then stored against the booking's
-  // APPROVED hosting review — that refusal is the whole point (an admin must
-  // not accept a hosting exception by accident), so this panel is the half that
-  // makes it answerable. `pendingHostingAction` remembers whether it was the
-  // confirm or the draft that was refused, because the check runs BEFORE the
-  // draft/confirmed fork and so blocks both.
-  const [hostingConfirmMessage, setHostingConfirmMessage] = useState<string | null>(
-    null,
-  );
-  const [pendingHostingAction, setPendingHostingAction] = useState<
-    "confirm" | "draft"
-  >("confirm");
-  const [adultMemberHostingReason, setAdultMemberHostingReason] = useState("");
 
   // A retroactive booking is one whose check-in is genuinely in the past, with
   // the flag on. Drives the guest-cap relaxation and the POST body. Compared as
@@ -338,6 +327,9 @@ export default function AdminBookPage() {
     quoteAbortRef.current?.abort();
     quoteAbortRef.current = null;
     setPriceLoading(false);
+    // So are the questions asked about the booking that quote priced.
+    drop();
+    setInFlight((press) => press && { ...press, onPage: false });
   }
 
   /**
@@ -385,7 +377,6 @@ export default function AdminBookPage() {
     setExpectedArrivalTime(null);
     actionFailure.clear();
     setAllowPastDates(false);
-    setOverCapacityNights(null);
     setAvailableBeds(lodgeCapacity);
     setResolvedCapacity(lodgeCapacity);
   }
@@ -393,6 +384,7 @@ export default function AdminBookPage() {
   // An inline-created / picked non-login non-member owner (#1935) proceeds
   // through the identical dates/guests/quote/create flow as a member owner.
   function handleNonMemberSelected(owner: NonMemberOwner) {
+    setLateContact(null);
     startOver({
       id: owner.id,
       firstName: owner.firstName,
@@ -441,10 +433,9 @@ export default function AdminBookPage() {
     reloadFamily: loadEligibleFamily,
     sendBackToGuestStep: () => {
       setStep("guests");
-      // Panels raised by the previous submit belong to a party that is now back
-      // in the officer's hands.
-      setOverCapacityNights(null);
-      setHostingConfirmMessage(null);
+      // Questions raised by the previous submit belong to a party that is now
+      // back in the officer's hands.
+      drop();
     },
     setError: actionFailure.fail,
   });
@@ -466,7 +457,6 @@ export default function AdminBookPage() {
     changeStay(null, null);
     actionFailure.clear();
     setAllowPastDates(false);
-    setOverCapacityNights(null);
     setAvailableBeds(lodgeCapacity);
     // The next date selection re-resolves the new lodge's capacity.
     setResolvedCapacity(lodgeCapacity);
@@ -482,9 +472,6 @@ export default function AdminBookPage() {
       sequence === dateSelectionSequenceRef.current &&
       activeLodgeIdRef.current === requestedLodgeId;
     actionFailure.clear();
-    // A prior 409 confirm panel belongs to the previous dates/party; a stale
-    // one must not offer a pre-authorised overbook of the new selection.
-    setOverCapacityNights(null);
     const ciStr = ci;
     const coStr = co;
 
@@ -524,7 +511,7 @@ export default function AdminBookPage() {
       ) {
         return;
       }
-      throw requestError;
+      if (ownsCurrentLodge()) actionFailure.fail(DATES_NOT_CHECKED);
     } finally {
       if (dateSelectionAbortRef.current === controller) {
         dateSelectionAbortRef.current = null;
@@ -561,13 +548,7 @@ export default function AdminBookPage() {
 
     // Admin creates can exceed live availability — over-capacity becomes a
     // warn-and-confirm at submit, not a hard block here (#1695/#1767). The
-    // warning banner above the guest list flags the shortfall. A confirm
-    // panel from a previous 409 belongs to the previous party — clear it.
-    setOverCapacityNights(null);
-    // Same for the hosting reason (#2364): it was written about the previous
-    // party's uncovered nights, and this party's may be entirely different.
-    setHostingConfirmMessage(null);
-    setAdultMemberHostingReason("");
+    // warning banner above the guest list flags the shortfall.
     actionFailure.clear();
     const requestedLodgeId = lodgeId;
     if (!requestedLodgeId || !checkIn || !checkOut || !selectedMember) {
@@ -645,19 +626,18 @@ export default function AdminBookPage() {
   // (#1695 / #1685 pattern). The "Confirm Booking" button opens the dialog.
   function handleConfirmClick() {
     actionFailure.clear();
-    setOverCapacityNights(null);
     // A walk-in placeholder owner (#1935) has no deliverable address, so there
     // is no email choice to make — create without emailing (the server also
     // suppresses any owner email to a placeholder address).
     if (selectedMember?.isPlaceholderEmail) {
-      void submitBooking({ notifyMember: false });
+      void sendPress({ action: "confirm", notifyMember: false });
       return;
     }
     setNotifyDialogOpen(true);
   }
 
-  /** What Confirm and Save as Draft both send. */
-  function buildCreatePayload(hostingReason: string | undefined) {
+  /** What a press sends, before the officer's answer to any question. */
+  function buildCreatePayload(press: DeskPress) {
     return {
       checkIn: checkIn!,
       checkOut: checkOut!,
@@ -675,7 +655,18 @@ export default function AdminBookPage() {
       memberReviewJustification: requiresAdminReviewLocal
         ? memberReviewJustification.trim() || undefined
         : undefined,
-      ...(hostingReason ? { adultMemberHostingReason: hostingReason } : {}),
+      ...(press.action === "draft"
+        ? { draft: true }
+        : {
+            paymentMethod:
+              showPaymentMethodChoice && paymentMethod === "internet_banking"
+                ? "internet_banking"
+                : "stripe",
+            notifyMember: press.notifyMember,
+            // allowPastDates only when the check-in is genuinely in the past; the
+            // server rejects the flag with a future check-in.
+            ...(isRetroactive ? { allowPastDates: true } : {}),
+          }),
     };
   }
 
@@ -686,100 +677,45 @@ export default function AdminBookPage() {
    * told by the member, stay and lodge it was for, and changes nothing else.
    */
   function takeRefusal(
-    { status, data, message }: RefusedBookingReply,
-    action: "confirm" | "draft",
+    refusal: RefusedBookingReply,
+    press: DeskPress,
+    bookedFor: string,
     ownsQuote: () => boolean,
   ) {
+    const { status, data, message } = refusal;
     if (!ownsQuote()) {
-      const bookedFor = `${selectedMember!.firstName} ${selectedMember!.lastName}`;
       const stay = `${formatLodgeNight(checkIn, format)} to ${formatLodgeNight(checkOut, format)}${
         lodges.length > 1 ? ` at ${selectedLodge!.name}` : ""
       }`;
-      showRefusal(lateRefusal(message, action, bookedFor, stay), data);
+      showRefusal(lateRefusal(message, press.action, bookedFor, stay), data);
       return;
     }
-    const question = apiQuestionCodeFromBody(status, data);
     // #2721: an own-dependant refusal sends the officer back to the guest step,
     // where the question is drawn, rather than into the error banner with
     // nowhere to answer it.
-    if (question !== null && dependantIdentity.handledRefusal(data)) return;
-    // Over-capacity warn-and-confirm: show the shortfall and let the admin
-    // resubmit with confirmOverCapacity, preserving the email choice.
-    if (action === "confirm" && question === "OVER_CAPACITY_CONFIRM_REQUIRED") {
-      setOverCapacityNights(
-        Array.isArray(data.nightDetails) ? data.nightDetails : [],
-      );
-      return;
-    }
-    // Adult-member hosting (#2364 D-R4): the same warn-and-confirm shape, but
-    // what the admin supplies is a REASON rather than a tick — it is stored
-    // against the booking as the record of who accepted the hazard and why. The
-    // check runs before the draft/confirmed fork, so a draft trips it too.
-    if (question === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED") {
-      setHostingConfirmMessage(
-        typeof data.details === "string" && data.details
-          ? data.details
-          : typeof data.error === "string"
-            ? data.error
-            : "This booking has non-member guests on nights when no adult member is staying.",
-      );
-      setPendingHostingAction(action);
-      return;
-    }
+    if (apiQuestionCodeFromBody(status, data) !== null && dependantIdentity.handledRefusal(data)) return;
+    if (ask(refusal, press)) return;
     // XERO_PERIOD_LOCKED / XERO_LOCK_DATE_CHECK_FAILED and every other error
     // surface verbatim in the existing banner.
     showRefusal(message, data);
   }
 
-  async function submitBooking(opts: {
-    notifyMember: boolean;
-    confirmOverCapacity?: boolean;
-    hostingReason?: string;
-  }) {
-    setSubmitting(true);
-    setPendingNotifyMember(opts.notifyMember);
+  /** Confirm, Save as Draft, and the answer to a question either was refused with. */
+  async function sendPress(press: DeskPress, given: GivenAnswer | null = null) {
+    const bookedFor = `${selectedMember!.firstName} ${selectedMember!.lastName}`;
+    setInFlight({ action: press.action, bookedFor, onPage: true });
     actionFailure.clear();
 
     const ownsQuote = watchQuote();
-    const reply = await pressCreate({
-      ...buildCreatePayload(opts.hostingReason),
-      paymentMethod:
-        showPaymentMethodChoice && paymentMethod === "internet_banking"
-          ? "internet_banking"
-          : "stripe",
-      notifyMember: opts.notifyMember,
-      // allowPastDates only when the check-in is genuinely in the past; the
-      // server rejects the flag with a future check-in.
-      ...(isRetroactive ? { allowPastDates: true } : {}),
-      ...(opts.confirmOverCapacity ? { confirmOverCapacity: true } : {}),
-    }, shownAtPress, false);
+    const reply = await send(press, buildCreatePayload(press), shownAtPress, given, ownsQuote);
 
     // However late: opening the booking is how the officer learns it was made.
     if (reply.kind === "saved") {
       router.push(`/bookings/${reply.id}`);
       return;
     }
-    takeRefusal(reply, "confirm", ownsQuote);
-    setSubmitting(false);
-  }
-
-  async function handleSaveAsDraft(opts: { hostingReason?: string } = {}) {
-    setSavingDraft(true);
-    actionFailure.clear();
-
-    const ownsQuote = watchQuote();
-    const reply = await pressCreate(
-      { ...buildCreatePayload(opts.hostingReason), draft: true },
-      shownAtPress,
-      true,
-    );
-
-    if (reply.kind === "saved") {
-      router.push(`/bookings/${reply.id}`);
-      return;
-    }
-    takeRefusal(reply, "draft", ownsQuote);
-    setSavingDraft(false);
+    takeRefusal(reply, press, bookedFor, ownsQuote);
+    setInFlight(null);
   }
 
   // Whole date-only nights between the two lodge dates — see `countStayNights`.
@@ -881,6 +817,7 @@ export default function AdminBookPage() {
       */}
       <h1 className="mb-6 text-3xl font-bold">{getAdminPage("book").label}</h1>
       {viewOnlyBanner}
+      <LateContactNotice contact={lateContact} />
       <div className="space-y-6">
 
       {/* Owner selection — pick an existing member, or inline-create a
@@ -915,7 +852,7 @@ export default function AdminBookPage() {
           onClear={() => startOver(null)}
         />
       ) : (
-        <NonMemberContactForm onSelected={handleNonMemberSelected} />
+        <NonMemberContactForm onSelected={handleNonMemberSelected} onMadeAfterLeaving={setLateContact} />
       )}
 
       <FocusedActionError
@@ -994,7 +931,6 @@ export default function AdminBookPage() {
                   checked={allowPastDates}
                   onChange={(e) => {
                     setAllowPastDates(e.target.checked);
-                    setOverCapacityNights(null);
                     // Unticking must not strand an already-selected past range
                     // that only the server would reject at submit.
                     if (!e.target.checked && checkIn && checkIn < todayStr) {
@@ -1365,87 +1301,16 @@ export default function AdminBookPage() {
             </div>
           )}
 
-          {overCapacityNights && (
-            <div className="rounded-md border border-warning-6 bg-warning-3 p-4 text-sm text-warning-11">
-              <p className="font-medium">Some nights are over lodge capacity</p>
-              <ul className="mt-2 list-disc pl-5">
-                {overCapacityNights.map((n) => (
-                  <li key={n.date}>
-                    {n.date}: {Math.abs(n.availableBeds)} over capacity
-                  </li>
-                ))}
-              </ul>
-              <ViewOnlyActionButton
-                canEdit={canEditBookings}
-                describeReason={false}
-                className="mt-3"
-                variant="destructive"
-                disabled={submitting}
-                onClick={() =>
-                  void submitBooking({
-                    notifyMember: pendingNotifyMember,
-                    confirmOverCapacity: true,
-                  })
-                }
-              >
-                Confirm over-capacity and create
-              </ViewOnlyActionButton>
-            </div>
-          )}
-
-          {hostingConfirmMessage && (
-            <div className="rounded-md border border-warning-6 bg-warning-3 p-4 text-sm text-warning-11">
-              <p className="font-medium">
-                No adult member is staying with these guests
-              </p>
-              <p className="mt-2">{hostingConfirmMessage}</p>
-              <p className="mt-2">
-                You can still make this booking. Say why it is alright — your
-                reason and your name are recorded against the booking, so the
-                club can see later who accepted it.
-              </p>
-              <Label
-                htmlFor="adult-member-hosting-reason"
-                className="mt-3 block"
-              >
-                Reason
-              </Label>
-              <Textarea
-                id="adult-member-hosting-reason"
-                className="mt-1 bg-card"
-                rows={3}
-                maxLength={500}
-                value={adultMemberHostingReason}
-                onChange={(e) => setAdultMemberHostingReason(e.target.value)}
-                placeholder="e.g. Long-standing family friends of the club, known to the committee"
-              />
-              <ViewOnlyActionButton
-                canEdit={canEditBookings}
-                describeReason={false}
-                className="mt-3"
-                disabled={
-                  submitting ||
-                  savingDraft ||
-                  adultMemberHostingReason.trim().length === 0
-                }
-                onClick={() => {
-                  const reason = adultMemberHostingReason.trim();
-                  if (!reason) return;
-                  if (pendingHostingAction === "draft") {
-                    void handleSaveAsDraft({ hostingReason: reason });
-                    return;
-                  }
-                  void submitBooking({
-                    notifyMember: pendingNotifyMember,
-                    hostingReason: reason,
-                  });
-                }}
-              >
-                {pendingHostingAction === "draft"
-                  ? "Record the reason and save the draft"
-                  : "Record the reason and create"}
-              </ViewOnlyActionButton>
-            </div>
+          {question && (
+            <DeskQuestionPanel
+              question={question}
+              reason={reason}
+              onReasonChange={changeReason}
+              canEdit={canEditBookings}
+              disabled={inFlight !== null}
+              onAnswer={(given) => void sendPress(given.question.press, given)}
+              ancestorRendersViewOnlyBanner
+            />
           )}
 
           {/* #2779 — what "Save as Draft" actually means for the owner, stated
@@ -1490,6 +1355,13 @@ export default function AdminBookPage() {
             )}
           </div>
 
+          {inFlight && !inFlight.onPage && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Still waiting for an answer about the earlier {inFlight.action === "draft" ? "draft" : "booking"} for{" "}
+              {inFlight.bookedFor}. You cannot confirm or save this one until it arrives.
+            </p>
+          )}
+
           {/* On a phone, the space below keeps the row clear of the floating Help and Report buttons. */}
           <div className="flex flex-wrap justify-between gap-3 pb-8 sm:pb-0">
             <Button
@@ -1506,10 +1378,9 @@ export default function AdminBookPage() {
                 canEdit={canEditBookings}
                 describeReason={false}
                 variant="outline"
-                onClick={() => void handleSaveAsDraft()}
+                onClick={() => void sendPress({ action: "draft" })}
                 disabled={
-                  savingDraft ||
-                  submitting ||
+                  inFlight !== null ||
                   isRetroactive ||
                   guests.length > availableBeds
                 }
@@ -1521,16 +1392,16 @@ export default function AdminBookPage() {
                       : undefined
                 }
               >
-                {savingDraft ? "Saving draft..." : "Save as Draft"}
+                {pressing === "draft" ? "Saving draft..." : "Save as Draft"}
               </ViewOnlyActionButton>
               <ViewOnlyActionButton
                 canEdit={canEditBookings}
                 describeReason={false}
                 onClick={handleConfirmClick}
-                disabled={submitting || savingDraft}
+                disabled={inFlight !== null}
                 size="lg"
               >
-                {submitting ? "Creating booking..." : "Confirm Booking"}
+                {pressing === "confirm" ? "Creating booking..." : "Confirm Booking"}
               </ViewOnlyActionButton>
             </div>
           </div>
@@ -1542,7 +1413,7 @@ export default function AdminBookPage() {
       <NotifyChoiceDialog
         open={notifyDialogOpen}
         onOpenChange={setNotifyDialogOpen}
-        submitting={submitting}
+        submitting={inFlight !== null}
         title={
           selectedMember?.isNonMember
             ? "Email this non-member about the booking?"
@@ -1575,7 +1446,7 @@ export default function AdminBookPage() {
             variant: selectedMember?.isNonMember ? "default" : "outline",
             onSelect: () => {
               setNotifyDialogOpen(false);
-              void submitBooking({ notifyMember: false });
+              void sendPress({ action: "confirm", notifyMember: false });
             },
           },
           withEmail: {
@@ -1585,7 +1456,7 @@ export default function AdminBookPage() {
             variant: selectedMember?.isNonMember ? "outline" : "default",
             onSelect: () => {
               setNotifyDialogOpen(false);
-              void submitBooking({ notifyMember: true });
+              void sendPress({ action: "confirm", notifyMember: true });
             },
           },
         }}

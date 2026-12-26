@@ -879,9 +879,14 @@ describe("source contract: no booking path may skip the hosting review (#2364)",
     ];
     expect(codes).toContain("ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED");
 
-    const clients = sourceFiles.filter((file) => file.path.endsWith(".tsx"));
+    // A page may read the code in a plain module beside it (ALP-1146), so every
+    // file of the app but its API routes counts, and only where it is a string.
+    const apiRoutes = join(process.cwd(), "src", "app", "api");
+    const clients = sourceFiles.filter(
+      (file) => file.path.includes(join("src", "app")) && !file.path.startsWith(apiRoutes),
+    );
     const unanswerable = codes.filter(
-      (code) => !clients.some((file) => file.source.includes(code)),
+      (code) => !clients.some((file) => file.source.includes(`"${code}"`)),
     );
     expect(unanswerable).toEqual([]);
   });
@@ -901,23 +906,20 @@ describe("source contract: no booking path may skip the hosting review (#2364)",
       ),
       "utf8",
     );
-    // One builder adds the reason, and both paths hand it theirs (ALP-1093).
-    // `desk-same-press.test.tsx` reads the reason off both requests.
-    const builder = page.match(/function buildCreatePayload\(hostingReason: string \| undefined\) \{[\s\S]*?\n {2}\}\n/)?.[0];
-    expect(builder).toContain("...(hostingReason ? { adultMemberHostingReason: hostingReason } : {})");
-    for (const [path, action] of [["submitBooking", "confirm"], ["handleSaveAsDraft", "draft"]]) {
-      const body = page.match(new RegExp(`async function ${path}\\([\\s\\S]*?\\n {2}\\}\\n`))?.[0];
-      expect(body, path).toMatch(/pressCreate\(\s*\{\s*\.\.\.buildCreatePayload\(opts\.hostingReason\)/);
-      expect(body, path).toContain(`takeRefusal(reply, "${action}", ownsQuote);`);
-    }
-    // No third path builds the request without a reason to give.
-    expect(page.match(/\bpressCreate\(/g) ?? []).toHaveLength(2);
-    expect(page.match(/(?<!function )\bbuildCreatePayload\(/g) ?? []).toHaveLength(2);
-    // One handler asks for the reason, for whichever path was refused (ALP-1134).
+    // ONE path sends Confirm, Save as Draft and an answer to either, and `send`
+    // adds the reason (ALP-1146). `desk-two-questions.test.tsx` reads it off the
+    // requests of both.
+    const path = page.match(/ {2}async function sendPress\([\s\S]*?\n {2}\}\n/)?.[0];
+    expect(path).toContain("await send(press, buildCreatePayload(press), shownAtPress, given, ownsQuote)");
+    expect(path).toContain("takeRefusal(reply, press, bookedFor, ownsQuote);");
+    // No second path builds a create, and both buttons take this one.
+    expect(page.match(/(?<!function )\bbuildCreatePayload\(/g) ?? []).toHaveLength(1);
+    expect(page).not.toMatch(/fetch\(\s*["'`]\/api\/bookings["'`]/);
+    expect(page).toContain('sendPress({ action: "draft" })');
+    expect(page).toContain('sendPress({ action: "confirm", notifyMember: true })');
+    // One handler asks for the reason, for whichever press was refused (ALP-1134).
     const handler = page.match(/ {2}function takeRefusal\([\s\S]*?\n {2}\}\n/)?.[0];
-    expect(handler).toMatch(
-      /if \(question === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED"\) \{[\s\S]*?setPendingHostingAction\(action\);/,
-    );
+    expect(handler).toContain("if (ask(refusal, press)) return;");
   });
 
   it("no mutation path uses the single-booking reconciler", () => {
