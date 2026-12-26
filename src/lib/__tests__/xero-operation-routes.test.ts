@@ -512,6 +512,41 @@ describe("Xero operation admin retry routes", () => {
     expect(mocks.xeroOperationCount).toHaveBeenCalledWith({ where: { status: "FAILED", manuallyResolvedAt: { not: null }, id: { notIn: ["op_reversal"] } } });
   });
 
+  /** A finished reversal whose one invoice Xero has voided (ALP-1160). */
+  const finishedVoidedReversal = () => {
+    const at = new Date("2026-04-14T09:00:00Z");
+    mocks.xeroObjectLinkFindMany.mockResolvedValue([{ localId: "pay_1", xeroObjectId: "inv_1", xeroObjectNumber: "INV-1", active: false, metadata: { closeTaskId: "close_1", amountCents: 3_000, status: "VOIDED" } }]);
+    return {
+      id: "op_reversal", direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: "pay_1", status: "SUCCEEDED", replayable: true, queueType: "CARD_REFUND_REVERSAL_INVOICE",
+      requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", bookingId: "booking_1", paymentId: "pay_1", closeTaskId: "close_1", amountCents: 3_000, closedOn: "2026-04-14" },
+      responsePayload: null, manuallyResolvedAt: null, createdAt: at, updatedAt: at,
+    };
+  };
+
+  it("MUTATION: offers a finished reversal its replacement, with the amount, once its invoice was voided in Xero (ALP-1160)", async () => {
+    mocks.xeroOperationFindMany.mockResolvedValue([finishedVoidedReversal()]);
+    mocks.xeroOperationCount.mockResolvedValue(1);
+
+    const response = await listOperations(new NextRequest("http://localhost/api/admin/xero/operations"));
+
+    expect((await response.json()).data).toMatchObject([{ id: "op_reversal", resolveReversalInvoiceAmountCents: null, replaceReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false }]);
+  });
+
+  it("MUTATION: refuses \"none was made\" for a finished reversal whose invoice was voided, in its own words and audited, and marks nothing (ALP-1160)", async () => {
+    const row = finishedVoidedReversal();
+    mocks.xeroOperationFindUnique.mockResolvedValue(row);
+
+    const response = await resolveOperation(
+      new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Voided in Xero.", noReversalInvoiceMade: true, operationUpdatedAt: row.updatedAt.toISOString() }) }),
+      { params: Promise.resolve({ id: "op_reversal" }) },
+    );
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/was made for this failed refund and then voided in Xero/);
+    expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ targetId: "op_reversal", outcome: "failure" }));
+    expect(mocks.xeroOperationUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("reports nothing hidden, and runs no extra count, when no failure-state filter is set (#4220)", async () => {
     mocks.xeroOperationFindMany.mockResolvedValue([]);
     mocks.xeroOperationCount.mockResolvedValue(0);

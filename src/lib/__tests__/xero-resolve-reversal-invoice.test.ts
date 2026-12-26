@@ -474,12 +474,20 @@ describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
   it("refuses a retry that ran, a stale page and the voided invoice's own number", async () => {
     Object.assign(row(), FINISHED);
     world.links = [voided("inv-hand")];
-    expect(await number()).toEqual(refusal(/already on record for another failed refund|already recorded here/));
+    world.invoices.mockResolvedValue({ body: { invoices: [{ ...MADE, status: "VOIDED" }] } });
+    expect(await number()).toEqual(refusal(/INV-7 is voided in Xero, not approved or paid/));
+    world.invoices.mockResolvedValue({ body: { invoices: [MADE] } });
     expect(await give({ reversalInvoiceNumber: "INV-7", operationUpdatedAt: "2026-06-01T00:00:00.000Z" })).toEqual(refusal(RESOLVE_REVERSAL_STALE_MESSAGE));
     world.links = [voided("inv-1")];
     world.retrying = true;
     expect(await number()).toEqual(refusal(RESOLVE_REVERSAL_CHANGED_MESSAGE));
     expect(links()).toHaveLength(1);
+  });
+
+  it("MUTATION: checks again under the locks that no invoice was made: one recorded and voided meanwhile refuses that answer", async () => {
+    world.beforeClaim = () => { world.links = [voided("inv-other")]; };
+    expect(await none()).toEqual(refusal(REPLACE_REVERSAL_NONE_REFUSED_MESSAGE));
+    untouched();
   });
 
   it("leaves a finished row with no answer to the ordinary route, and reads nothing", async () => {
