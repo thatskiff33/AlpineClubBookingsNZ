@@ -199,6 +199,16 @@ sanity-check the result; sign out and back in afterwards if anything looks stale
 Every restore is recorded in the audit log — before it starts, and again when it
 finishes or fails — so a restore is always traceable even if it dies part-way.
 
+If the club reads bounces from a Google mailbox, check the **Bounce mailbox**
+card after a restore. An access cancelled at Google since the backup does not
+come back, so sign in again if the card says it could not sign in. If the
+club was signed in with Google until the restore and the card no longer shows
+that sign-in, remove your club's app from that Google account at
+[myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+Do this on the live site only. If you restored the backup into a copy of the
+site, nobody should remove the app at Google, because the live site may be
+using the same access.
+
 ### Run a backup now
 
 1. Confirm **Status** shows **Enabled** and a destination.
