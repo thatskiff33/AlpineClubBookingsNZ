@@ -206,19 +206,24 @@ export function isBounceMailboxSignInError(value: unknown): value is BounceMailb
   return typeof value === "string" && Object.hasOwn(BOUNCE_MAILBOX_SIGN_IN_ERRORS, value);
 }
 
+/** Where a person removes an app's access to their own Google account. */
+const GOOGLE_APP_ACCESS_PAGE = "myaccount.google.com/permissions";
+
 /**
  * What became of the Google access a mailbox had before it was turned off or
  * changed (ALP-1172), in the screen's words. A closed list, for the same
- * reason. Only "not-confirmed" asks the administrator to do something: it
- * covers a refusal, no answer, and a saved access that could not be read.
+ * reason. "not-confirmed" always asks the administrator to act: it covers a
+ * refusal, no answer, and a saved access that could not be read. The card may
+ * by then show another account, and the callback puts no address in the page's
+ * own, so it points to the audit log for which account to look in.
  */
 export const BOUNCE_MAILBOX_GOOGLE_ACCESS = {
   "cancelled": "Google confirmed that this site's earlier access to the mailbox is cancelled.",
   "not-confirmed":
-    "Google did not confirm that this site's earlier access to the mailbox is cancelled. Remove it yourself: sign in to that mailbox's Google account, go to myaccount.google.com/permissions and remove your club's app.",
-  // Google cancels per account and project, so cancelling the old would cancel the new.
+    `Google did not confirm that this site's earlier access to the mailbox is cancelled. Remove it yourself: sign in to the Google account that was connected before this change (the audit log names it), go to ${GOOGLE_APP_ACCESS_PAGE} and remove your club's app.`,
+  // Google cancels per account and Cloud project, so where both share a project the old one takes the new with it.
   "kept-same-account":
-    "The earlier access for this Google account was not cancelled, because that would cancel this new sign-in too. If you changed to a different Google app, remove the old app at myaccount.google.com/permissions.",
+    `The earlier access for this Google account was not cancelled, because that could cancel this new sign-in too. If you changed to an app in a different Google Cloud project, remove the old app at ${GOOGLE_APP_ACCESS_PAGE}.`,
 } as const;
 
 export type BounceMailboxGoogleAccess = keyof typeof BOUNCE_MAILBOX_GOOGLE_ACCESS;

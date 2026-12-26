@@ -30,6 +30,9 @@ import {
  * but the body of the one request.
  */
 
+/** Said in the change's own audit row, which commits before Google is asked; `cancelGoogleGrant` writes the answer. */
+export const GOOGLE_ACCESS_CANCEL_NEXT = "earlier Google sign-in removed, asking Google to cancel its access next";
+
 export type StoredGoogleGrant = {
   /** The mailbox it reads: which Google account to look in, for a person. */
   address: string | null;

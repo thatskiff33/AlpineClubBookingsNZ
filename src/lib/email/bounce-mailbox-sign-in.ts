@@ -16,7 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { RECENT_AUTH_WINDOW_MS } from "@/lib/recent-auth";
 import { createOAuthState, getOAuthStateCookieOptions, isSameOAuthState } from "@/lib/xero-oauth-state";
 import { BounceMailboxChangedError, lockBounceMailboxSettingsRow } from "./bounce-mailbox-config";
-import { cancelGoogleGrant, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
+import { cancelGoogleGrant, GOOGLE_ACCESS_CANCEL_NEXT, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
 import {
   bounceMailboxAuthorizationUrl,
   BounceMailboxSignInFailure,
@@ -450,8 +450,8 @@ export async function completeBounceMailboxSignIn(params: {
           (!replacedGrant
             ? ""
             : sameGoogleAccount
-              ? "; earlier Google access not cancelled, as that would cancel this sign-in too"
-              : "; earlier Google sign-in replaced, asking Google to cancel its access next"),
+              ? "; earlier Google access not cancelled, as that could cancel this sign-in too"
+              : `; ${GOOGLE_ACCESS_CANCEL_NEXT}`),
       },
       tx,
     );

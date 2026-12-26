@@ -473,7 +473,7 @@ describe("completeBounceMailboxSignIn over a Google mailbox (ALP-1172)", () => {
     const [row] = mocks.createAuditLog.mock.lastCall!;
     expect(row).toMatchObject({
       action: "email.bounce_mailbox.connect",
-      details: expect.stringContaining("earlier Google access not cancelled, as that would cancel this sign-in too"),
+      details: expect.stringContaining("earlier Google access not cancelled, as that could cancel this sign-in too"),
     });
   });
 

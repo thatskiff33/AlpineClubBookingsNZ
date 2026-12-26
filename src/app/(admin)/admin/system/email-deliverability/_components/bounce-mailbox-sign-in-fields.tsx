@@ -103,7 +103,11 @@ const NO_SIGN_IN_RESULT: SignInResult = { success: "", error: "", googleAccess: 
 export function useSignInResult(): SignInResult & {
   clear: () => void;
   clearGoogleAccess: () => void;
-  /** Show a save's or turn-off's answer in place of the sign-in's result. */
+  /**
+   * Show a save's or turn-off's answer in place of the sign-in's result. An
+   * instruction to remove access by hand stays until it is dismissed: the
+   * next change's answer is about another access, or none.
+   */
   showGoogleAccess: (answer: unknown) => void;
 } {
   const [result, setResult] = useState<SignInResult>(NO_SIGN_IN_RESULT);
@@ -135,7 +139,10 @@ export function useSignInResult(): SignInResult & {
     clear: () => setResult((current) => ({ ...NO_SIGN_IN_RESULT, googleAccess: current.googleAccess })),
     clearGoogleAccess: () => setResult((current) => ({ ...current, googleAccess: null })),
     showGoogleAccess: (answer) =>
-      setResult({ ...NO_SIGN_IN_RESULT, googleAccess: isBounceMailboxGoogleAccess(answer) ? answer : null }),
+      setResult((current) => {
+        const googleAccess = isBounceMailboxGoogleAccess(answer) ? answer : null;
+        return { ...NO_SIGN_IN_RESULT, googleAccess: current.googleAccess === "not-confirmed" ? current.googleAccess : googleAccess };
+      }),
   };
 }
 

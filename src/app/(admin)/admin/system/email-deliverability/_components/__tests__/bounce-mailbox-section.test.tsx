@@ -233,6 +233,24 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
   });
 
+  it("keeps the instruction, until it is dismissed, when the next change has nothing to say of Google", async () => {
+    stubApi(CONFIGURED, [
+      { status: 200, body: { ...CONFIGURED, googleAccess: "not-confirmed" } },
+      { status: 200, body: { ...NOT_CONFIGURED, googleAccess: null } },
+    ]);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    fireEvent.click(screen.getByRole("button", { name: "Turn off bounce reading" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
+    expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
+    fireEvent.click(within(screen.getByText(REMOVE_IT_YOURSELF)).getByRole("button", { name: "Dismiss" }));
+    expect(alerts()).toEqual([]);
+  });
+
   it("keeps the instruction when only the sign-in's own message is dismissed", async () => {
     window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
     window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE&bounceMailboxGoogleAccess=not-confirmed`);
