@@ -1208,7 +1208,7 @@ async function refundSupersededGroupSettlementIntent(
     await alertSupersededGroupSettlementIntent(
       paymentIntent,
       groupBookingId,
-      `Group settlement payment ${SETTLED_NOTHING[outcome]} and the automatic refund failed. The organiser has been charged with nothing settled; refund PaymentIntent ${paymentIntent.id} manually in Stripe. First check that the group is still unpaid: if it now shows as paid, do not refund it.`,
+      `Group settlement payment ${SETTLED_NOTHING[outcome]} and the automatic refund failed. The organiser has been charged with nothing settled; refund PaymentIntent ${paymentIntent.id} manually in Stripe. First check whether the group now shows as paid. If it was paid with this payment, do not refund it. If another card payment or a bank transfer paid for it, this one is still owed back.`,
       format
     );
     throw refundErr;
@@ -1248,7 +1248,7 @@ async function refundSupersededGroupSettlementIntent(
   await alertSupersededGroupSettlementIntent(
     paymentIntent,
     groupBookingId,
-    `Group settlement payment ${SETTLED_NOTHING[outcome]}. TAC Bookings auto-refunded the charge; no bookings were settled and the organiser can retry.`,
+    `Group settlement payment ${SETTLED_NOTHING[outcome]}. The app refunded the charge. If the group is still going ahead and has not been paid for, the organiser can pay again.`,
     format
   );
 }

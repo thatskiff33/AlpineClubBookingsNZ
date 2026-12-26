@@ -2198,6 +2198,13 @@ describe("Stripe webhook Xero alerting", () => {
     expect(mockMarkGroupSettlementIntentRefunded).toHaveBeenCalledWith(
       "pi_group_cancelled"
     );
+    // The group is cancelled, so nobody is told outright that the organiser can pay again.
+    expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        errorMessage: expect.stringMatching(/already fenced\. The app refunded the charge\. If the group is still going ahead and has not been paid for, the organiser can pay again\.$/),
+      }),
+      CLUB_FORMAT_TEST,
+    );
     expect(mockMarkBookingPaymentSucceeded).not.toHaveBeenCalled();
   });
 
@@ -2408,7 +2415,7 @@ describe("Stripe webhook Xero alerting", () => {
       mockGroupSettlementFindUnique.mockRejectedValue(new Error("database restarting"));
       mockProcessRefund.mockRejectedValue(new Error("timed out"));
       expect((await deliver("amount_mismatch")).status).toBe(500);
-      expect(told()).toEqual([expect.stringMatching(/the automatic refund failed.*First check that the group is still unpaid/)]);
+      expect(told()).toEqual([expect.stringMatching(/the automatic refund failed.*First check whether the group now shows as paid/)]);
     });
 
     it.each([
@@ -2569,7 +2576,8 @@ describe("Stripe webhook Xero alerting", () => {
     expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
     expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledWith(
       expect.objectContaining({
-        errorMessage: expect.stringContaining("automatic refund failed"),
+        // This payment was replaced, so the group may be paid by another one: this one is still owed back.
+        errorMessage: expect.stringMatching(/automatic refund failed.*If it was paid with this payment, do not refund it\. If another card payment or a bank transfer paid for it, this one is still owed back\.$/),
       }),
       CLUB_FORMAT_TEST,
     );

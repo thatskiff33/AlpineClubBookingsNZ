@@ -1612,8 +1612,12 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             hoursLater(1);
             return prisma.$transaction((tx) => bindCreatedGroupSettlementInvoice(tx, { settlementId: SETTLEMENT_ID, attempt: 0, invoice: { id: BOUND_INVOICE, number: "INV-RACE", totalCents: billedCents } }));
           };
+          const settlementClock = async () => (await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: SETTLEMENT_ID }, select: { updatedAt: true } })).updatedAt.getTime();
+          const claimedOn = await settlementClock();
           const settled = await raceBehindLockOne([...claims, bind], claims.length + 1, "The claims and the worker's bind should queue on lock(1).");
           expect(settled.at(-1)).toMatchObject({ status: "fulfilled", value: { abandoned: false } });
+          // Unmoved, the row would read as untouched since the claim and the names on the bill would never be asked.
+          expect(await settlementClock()).toBeGreaterThan(claimedOn);
           return settled.slice(0, -1);
         }
         const settleWithNewJoiner = (id: string, cents: number) => async () => {
