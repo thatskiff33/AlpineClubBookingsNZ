@@ -831,6 +831,18 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     expect(operations.rows).toHaveLength(0);
   });
 
+  it("refuses a US$30 note for a refund of up to NZ$50, and records it in NZD (ALP-1123)", async () => {
+    harness.getInvoice.mockResolvedValue({ body: { invoices: [{ contact: { contactID: "contact-sam" }, currencyCode: "NZD" }] } });
+    harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote({ total: 30, currencyCode: "USD" })] } });
+    await expect(record(await reportThenAction())).rejects.toThrow(/^Credit note CN-1 is in USD in Xero, not NZD/);
+    expect(operations.rows).toHaveLength(0);
+    expect(locks).toEqual([]);
+
+    harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote({ total: 30, currencyCode: "NZD" })] } });
+    await record(await reportThenAction());
+    expect(operations.rows).toHaveLength(1);
+  });
+
   it("refuses, inside the lock, a note that no longer fits because the gap shrank", async () => {
     harness.getCreditNotes.mockImplementation(async () => {
       addLink({

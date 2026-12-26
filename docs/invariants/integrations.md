@@ -540,16 +540,17 @@ officer made, and that note records no other refund: one note, one refund
   retry or same-key run already raised.
 - **Checked as the hand-made answer is.** `verifyHandMadeRefundNote`
   (`INV-ADDPAY-042`), before any transaction: approved or paid, a sales credit
-  note for the booking's contact, the row's exact amount.
+  note for the booking's contact, the row's exact amount in the refund's
+  currency.
 - **Recorded once, and tracked.** Under `lock(1)`, then the Payment row: a
   retry since the read, a superseding run, a live copy, another create row or
-  any link recording the note refuses with a 409 and nothing written; then the
+  any link recording the note refuses with a 409, writing nothing; then the
   status-guarded claim writes the mark and the note, and the answer's own
   writer (`writeHandMadeRefundNoteLink`) its live link, so a void is caught and
   the note counted once. Either order of resolve and answer records once. A
   withdrawn mark retires its link (audited; a failed withdrawal alerts); only
-  that row takes it back. Every refusal is audited.
-- **Legacy.** A row resolved before #4421 names no note.
+  that row takes it back. Refusals are audited.
+- **Legacy.** Rows resolved before #4421 name none.
 - **A create records once (#4426, #4656).** Under the Payment row,
   `recordCreatedRefundNote` claims its row, then refuses a note another create
   row records; a note kept out or not recorded in time is audited and
@@ -1452,7 +1453,7 @@ was made in Xero, so an officer says so.
   in its counts, and no voided note on that payment is answered.
 - **Checked first.** `verifyHandMadeReversalInvoice`, before any transaction:
   approved or paid, a sales invoice, the booking's contact, exactly the reversed
-  cents, not the booking's own, and recorded here for nothing else.
+  cents in the refund's currency, not the booking's own, and recorded here for nothing else.
 - **Uncovered money is asked about, not raised** (limits: `card-refund-void-settle.ts`). In the same transaction the
   payment's voided notes take it (`askAgainForReturnedMoney`), whatever was
   answered, each up to its own amount less what earlier answers noted
