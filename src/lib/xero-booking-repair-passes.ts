@@ -23,6 +23,7 @@ import { applyPaidAnotherWayCloseReceiptAction } from "./xero-booking-repair-pai
 import type { ClubFormat } from "@/lib/club-format";
 import { readModificationNoteWording } from "@/lib/xero-refund-method";
 import { applyHistoricalOrganiserInvoiceRepair } from "./xero-booking-repair-organiser-billing";
+import { queuedTheInvoice } from "./xero-supplementary-invoice-statuses";
 import { recordHistoricalCardRefundNote } from "./xero-booking-repair-historical-card-refund-record";
 import { offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 export function buildPassReport(pass: number, bookings: BookingXeroRepairBookingSummary[]): BookingXeroRepairPassReport {
@@ -477,12 +478,12 @@ async function applyQueuedAction(
           paymentIntentId,
         }
       );
-      action.status = result.queueOperationId ? "queued" : "skipped";
+      const queued = queuedTheInvoice(result); // ALP-1125: where nothing was queued, nothing is released.
+      action.status = queued ? "queued" : "skipped";
       action.resultMessage = result.message;
 
       if (
-        result.queueOperationId &&
-        waitForConfirmedAdditionalPayment === true &&
+        queued && waitForConfirmedAdditionalPayment === true &&
         paymentIntentId &&
         bookingModificationId
       ) {

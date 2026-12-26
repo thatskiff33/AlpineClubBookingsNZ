@@ -23,3 +23,27 @@ export function ManualRefundTaskWithheldShareInstruction({ amountCents }: { amou
     </p>
   );
 }
+
+/** What an officer does with the withheld-share rows, above the list. */
+export function ManualRefundTaskWithheldShareIntro() {
+  return (
+    <p
+      className="text-sm text-muted-foreground"
+      data-testid="manual-refund-task-withheld-share-intro"
+    >
+      Some of these are amounts the club may not have asked for. A
+      booking change was settled as money the member owes, but the Xero
+      invoice for that change was already on its way, or may already be
+      in Xero, so it could not be raised to include the extra. Nothing was
+      invoiced automatically, on purpose: an invoice in that state can
+      still come back and go out at the full amount, and a second one
+      raised now could bill the member twice. Check the booking&apos;s
+      invoices in Xero first — if they already come to the settled
+      total, nothing is owed and you can close the item saying so. If
+      they fall short, bill the difference by hand. Only once the full
+      total for the booking change is billed, mark every failed
+      operation for that change resolved in Xero Operations: a failed
+      one retried later would bill the member again.
+    </p>
+  );
+}

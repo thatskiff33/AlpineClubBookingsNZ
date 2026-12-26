@@ -205,6 +205,18 @@ let sequence = 0;
           .resolves.toEqual({ outcome: "lost" });
         expect(await read(row.id)).toMatchObject({ status: "FAILED", requestPayload: concurrent, completedAt: expect.any(Date) });
       });
+
+      it("MUTATION: loses, writing nothing, when a retry's own row is already live under the same key (ALP-1125)", async () => {
+        const row = await seed({ queueType: "REFUND_CREDIT_NOTE", status: "FAILED", requestPayload: QUEUED_NOTE });
+        const retry = await seed({ queueType: null, status: "RUNNING", requestPayload: EXECUTION_REQUEST });
+        const correlationKey = `${PREFIX}key-${row.id}`;
+        for (const { id } of [row, retry]) await prisma.xeroSyncOperation.update({ where: { id }, data: { correlationKey } });
+        const giveBack = { operationId: row.id, where: GUARD, data: CLEARED, request: { keep: true } } as const;
+        await expect(pending.returnOutboxRowToPending(giveBack)).resolves.toEqual({ outcome: "lost" });
+        expect(await read(row.id)).toMatchObject({ status: "FAILED", completedAt: expect.any(Date) });
+        // On a caller's transaction the violation has ended it, so its owner hears.
+        await expect(prisma.$transaction((store) => pending.returnOutboxRowToPending({ ...giveBack, store }))).rejects.toMatchObject({ code: "P2002" });
+      });
     });
 
     describe("an officer's Retry, queued in place (`retryXeroSyncOperation`)", () => {

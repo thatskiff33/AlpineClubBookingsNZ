@@ -4,6 +4,7 @@ interface XeroFailureExplanationProps {
   code: string | null;
   message: string | null;
   entityType?: string | null;
+  extraInvoice?: boolean;
   /** The tone class for the headline; the two Xero panels colour errors differently. */
   headlineClassName?: string;
 }
@@ -18,9 +19,10 @@ export function XeroFailureExplanation({
   code,
   message,
   entityType,
+  extraInvoice,
   headlineClassName = "text-danger",
 }: XeroFailureExplanationProps) {
-  const explanation = explainXeroFailure({ code, message, entityType });
+  const explanation = explainXeroFailure({ code, message, entityType, extraInvoice });
   return (
     <div className="space-y-1" data-xero-failure-kind={explanation.kind}>
       <p className={`text-sm font-medium ${headlineClassName}`}>{explanation.headline}</p>

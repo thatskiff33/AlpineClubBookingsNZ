@@ -78,13 +78,14 @@ export async function supplementaryBilledCents(
     const gap = readGapInvoice(row);
     if (!gap) return [];
     // The queued row never names an invoice its Retry raised; the Retry's row does, under the same correlation key.
-    const raisedBy = row.xeroObjectId ? [row] : creates.filter((create) => create.correlationKey !== null && create.correlationKey === row.correlationKey);
+    const sharing = creates.filter((create) => create.correlationKey !== null && create.correlationKey === row.correlationKey);
+    const raisedBy = row.xeroObjectId ? [row] : sharing;
     const own = links.filter((link) => raisedBy.some((create) => create.xeroObjectId === link.xeroObjectId));
     const bills = own.length > 0 ? own.some((link) => !isInvoiceLinkCancelledInXero(link.metadata)) : comingIds.has(row.id);
-    return [{ ...gap, rowId: row.id, invoiceIds: own.map((link) => link.xeroObjectId), bills }];
+    return [{ ...gap, rowIds: [row.id, ...sharing.map((create) => create.id)], invoiceIds: own.map((link) => link.xeroObjectId), bills }];
   });
   const createIds = new Set(creates.map((row) => row.id));
-  const gapRowIds = new Set(gaps.map((gap) => gap.rowId));
+  const gapRowIds = new Set(gaps.flatMap((gap) => gap.rowIds));
   const gapAnchorIds = new Set(gaps.map((gap) => gap.anchorId));
   const gapInvoiceIds = new Set(gaps.flatMap((gap) => gap.invoiceIds));
   // The invoices raised for one edit alone; a gap invoice's link says nothing about an invoice still to come for its anchor.

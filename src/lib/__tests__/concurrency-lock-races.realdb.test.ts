@@ -535,6 +535,12 @@ import "./late-capture-in-flight-hold-back.realdb.test";
 // another attempt for the charge is live. Skipped unless
 // RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-3971-` fixtures.
 import "./xero-subscription-invoice-retry.realdb.test";
+// ALP-1125 reuses it to prove a booking change is billed once: a share settling
+// beside an officer's Retry, two retries of equal requests, a late-capture
+// requeue beside a larger share, and a send held up past the stale reset, with
+// Xero stubbed and held at a latch. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1;
+// it owns and cleans its own `race-alp1125-` fixtures.
+import "./xero-supplementary-invoice-races.realdb.test";
 // #4046 reuses it to prove a Xero void of the refund credit note a payment's
 // pointer names moves that pointer in the same write that deactivates the
 // mirror - never onto a #3880 per-refund note - and rolls back with it.

@@ -111,4 +111,15 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
       "The primary Xero invoice for Booking abcdefgh bills $80.00 less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices and bill in Xero whatever part of $80.00 that invoice does not already bill, then choose Resolve (fixed in Xero).",
     );
   });
+
+  it("MUTATION ALP-1125: where another invoice for one of the changes is out, asks for only what that one does not bill", () => {
+    const text = primaryInvoiceReviewMessage(
+      { kind: "UNDERBILLED", bookingId: "abcdefgh-1", gapCents: 8_000, anotherInvoiceForChange: true },
+      CLUB_FORMAT_TEST,
+    );
+    expect(text).toBe(
+      "The primary Xero invoice for Booking abcdefgh bills $80.00 less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way or was already sent. Wait for that invoice to finish and check it in Xero, bill only whatever part of $80.00 it does not cover, then choose Resolve (fixed in Xero).",
+    );
+    expect(text).not.toContain("no change could carry the difference");
+  });
 });

@@ -848,7 +848,12 @@ somebody to check.
 3. If they fall short, raise a supplementary invoice **for that amount only** —
    never for the change's full total, which the member has already been asked
    for. Billing the total is the mistake this row exists to prevent.
-4. Click **Close this item** and say what Xero showed and what you billed. A
+4. Look in **Xero Operations** for failed operations for the same booking
+   change. Only once the change's full total is billed in Xero, mark every one of
+   them resolved: a failed one retried later would bill the member again. Do not
+   mark one resolved before then, because that stops the app billing the rest of
+   the change (ALP-1125).
+5. Click **Close this item** and say what Xero showed and what you billed. A
    note is required, and it is the only record of how the amount was settled.
 
 **A row that says "Amount not known" is not waiting to be priced.** Most of

@@ -106,6 +106,9 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
   return () => spies.forEach((spy) => spy.mockRestore());
 }
 
+/** Xero answering a create with a refusal, as xero-node's rejection reaches the row: the reply's own JSON. */
+export const xeroRefusal = (detail: string) => new Error(JSON.stringify({ response: { statusCode: 400 }, body: { Detail: detail } }));
+
 /** The breaker's own refusal, raised before any HTTP (`throwIfXeroTransientOutageActive`). */
 export async function breakerRefusal(): Promise<() => Error> {
   const { XeroTransientOutageError } = await import("@/lib/xero-api-client");
