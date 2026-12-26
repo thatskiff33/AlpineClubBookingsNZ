@@ -282,12 +282,10 @@ describe("a price that arrives after the booking has changed (ALP-1132)", () => 
   })
 
   it("is asked for again after going back from the review", async () => {
-    await (async () => {
-      render(<BookPage />)
-      await press("Two nights")
-      await press("One guest")
-      await press("Continue")
-    })()
+    render(<BookPage />)
+    await press("Two nights")
+    await press("One guest")
+    await press("Continue")
     expect(await total()).toHaveTextContent("$200.00")
     await press("Back")
     await press("Continue")

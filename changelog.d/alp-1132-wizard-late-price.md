@@ -9,4 +9,5 @@
   Banking is offered, or which work parties are. A late check of the member's
   family no longer shows a warning about a guest they have since changed. **Remove
   me from this booking** no longer prices a party that was changed while it was
-  working, and **Continue** waits until it has finished. The booking desk behaves as before. Nothing to do after upgrading.
+  working, and **Continue** waits until it has finished. The booking desk behaves
+  as before. Nothing to do after upgrading.
