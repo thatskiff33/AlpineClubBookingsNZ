@@ -61,12 +61,12 @@ export const NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL = `No Stripe refund on this 
 
 /**
  * #5535: an officer who finds the member has already had what a held row still reads as owing. A bank transfer nobody has
- * recorded comes first: left off the row, the next officer pays it again, so it is recorded, once. A part of it waits for the
- * rest, so that one close covers both. For anything else "Paid another way" would record a payment nobody made, and procedure
+ * recorded comes first: left off the row, the next officer pays it again, so each cent of it is recorded once, shared between
+ * the rows it paid. A part of it is noted at once and waits for the rest, so that one close covers both. For anything else "Paid another way" would record a payment nobody made, and procedure
  * B refuses a row that owes anything. The two are one text, so no message gives the second without the first.
  */
 export const HELD_ROW_ALREADY_PAID_ADVICE =
-  "If a bank transfer has already been made for this card refund and is not recorded on any card refund yet, do not pay it again: record that transfer with Paid another way, once, on one card refund. Where Stuck States does not offer that, write it in Comments on the member's record. If it was for only part and they are still short, record both transfers together once the rest is paid. Otherwise, if they have already had it all, including by a transfer another card refund records, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there";
+  "If a bank transfer has already been made for this card refund and no card refund records that money yet, do not pay it again: record it with Paid another way. If one transfer paid more than one card refund, record on each only its own share. If it was for only part and they are still short, write it in Comments on the member's record now, pay the rest, then record both together. If it was for only part and they are not still short, record that part and choose that the club keeps the rest. Where Stuck States does not offer Paid another way, write it in Comments. Otherwise, if they have already had it all, including by money another card refund records, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there";
 
 /** The end of a held row's note: a refund that failed after a "Paid another way" close that paid back everything. */
 export const HELD_ROW_NOTHING_LEFT_OWED_ADVICE = `If nothing is left owed, there is nothing to close there: ask a developer to follow ${deadCardRefundRepairPointer("B")}`;

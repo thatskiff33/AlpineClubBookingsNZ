@@ -149,13 +149,17 @@ under **Payment**, and look for a transfer noted in **Comments** on the member's
 record. Compare the total with everything the club owed back on the booking:
 
 - **An officer has already paid this refund by bank transfer, and no row records
-  it:** do not pay it again. Record that transfer with **Paid another way**, once,
-  on one row only. Left unrecorded, the row still reads as owed and the next
-  officer pays it a second time. If the transfer was for only part and they are
-  still short, pay the rest, then record both transfers together as **Paid back in
-  full**. For example, $25.00 of $40.00 was paid: pay the other $15.00 and close
-  the row for $40.00. Where **Paid another way** is not offered, write the transfer
-  in **Comments** instead (below).
+  that money:** do not pay it again. Record it with **Paid another way**. If one
+  transfer paid more than one row, record on each only its own share: an $80.00
+  transfer for two $40.00 rows is $40.00 on each. Left unrecorded, a row still
+  reads as owed and the next officer pays it a second time. If the transfer was
+  for only part and they are still short, write it in **Comments** straight away,
+  pay the rest, then record both together as **Paid back in full**. For example,
+  $25.00 of $40.00 was paid: note it, pay the other $15.00 and close the row for
+  $40.00. If it was for only part and they are not still short, because the rest
+  reached them by card, record that part and choose **The club keeps the rest**.
+  Where **Paid another way** is not offered, write the transfer in **Comments**
+  instead (below).
 - **They have been paid short:** pay them the rest and use **Paid another way**.
 - **They have been paid in full in any other way,** including by a transfer another
   row records: never use **Paid another way**. Close the row
@@ -291,9 +295,12 @@ this booking's other card refunds are still to send. Compare it with what they w
 due back:
 
 - **An officer has already paid this refund by bank transfer, and no row records
-  it:** do not pay it again. Record that transfer with **Paid another way**, once,
-  on one row only, or in **Comments** where the row does not offer it. If it was
-  for only part, pay the rest first and record both together.
+  that money:** do not pay it again. Record it with **Paid another way**. If one
+  transfer paid more than one row, record on each only its own share. If it was
+  for only part and they are still short, write it in **Comments** straight away,
+  pay the rest, then record both together. If they are not still short, record
+  that part and choose **The club keeps the rest**. Where the row does not offer
+  **Paid another way**, write the transfer in **Comments**.
 - **They are short:** pay them only what is missing and use **Paid another way**,
   if the row offers it.
 - **They have had it all in any other way,** including by a transfer another row

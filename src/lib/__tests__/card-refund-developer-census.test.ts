@@ -133,7 +133,7 @@ describe("the guide: the census table in docs/guides/stuck-states.md", () => {
   });
 
   it("MUTATION: never says not to use Paid another way before it says to record a bank transfer nobody has recorded (#5535)", () => {
-    expect(copy.HELD_ROW_ALREADY_PAID_ADVICE).toMatch(/is not recorded on any card refund yet, do not pay it again: record that transfer with Paid another way, once, .*never use Paid another way/);
+    expect(copy.HELD_ROW_ALREADY_PAID_ADVICE).toMatch(/no card refund records that money yet, do not pay it again: record it with Paid another way\. If one transfer paid more than one card refund, record on each only its own share\. If it was for only part and they are still short, write it in Comments on the member's record now, .* choose that the club keeps the rest\. .*never use Paid another way/);
     // A list's bullets, each on one line: both lists of the guide that say when never to use it, and the repair's own text.
     const flat = (document: string) => document.replace(/\n(?![\n|#-])\s*/g, " ").split("\n");
     const bullets = flat(guide).filter((line) => line.startsWith("- "));
@@ -141,7 +141,7 @@ describe("the guide: the census table in docs/guides/stuck-states.md", () => {
     expect(never).toHaveLength(2);
     for (const at of never) {
       expect(bullets[at]).toContain("including by a transfer another row records:");
-      expect(bullets.slice(at - 2, at).join(" ")).toMatch(/no row records it:\*\* do not pay it again\. Record that transfer with \*\*Paid another way\*\*, once, on one row only/);
+      expect(bullets.slice(at - 2, at).join(" ")).toMatch(/no row records that money:\*\* do not pay it again\. Record it with \*\*Paid another way\*\*\. If one transfer paid more than one row, record on each only its own share.* still short, write it in \*\*Comments\*\* .*\*\*The club keeps the rest\*\*/);
     }
     expect(flat(read("docs/MAINTENANCE.md")).find((line) => line.includes("never **Paid another way**: it stays in Refunds owed"))).toContain("no row records it, the officer records it with **Paid another way**");
   });

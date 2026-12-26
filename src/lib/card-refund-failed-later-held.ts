@@ -26,7 +26,7 @@ import { sameCardDebt } from "@/lib/refund-slice-evidence";
  *   queue: an officer may have paid it by bank already, before recording that here. So for a held row whose own slice the
  *   failure has just moved, and for a superseded intent's row, which keeps no plan.
  *   Where another refund pays that moved slice once the whole delivery is decided, the row says that it failed and names the
- *   refund that pays it, and the officers are told to add up (`re-planned-may-be-paid`).
+ *   refund that pays it, where one is matched to it, and the officers are told to add up (`re-planned-may-be-paid`).
  *   "Owes more" is read from what is not sent yet, before the cap of what the payment has left to refund. A row that only that
  *   cap made read nothing, and that names no refund to wait for, is not told of: it is on Stuck States, as before.
  * - A row with tries left needs neither: its next run finds the refund failed, and sends.

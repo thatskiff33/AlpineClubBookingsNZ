@@ -280,7 +280,7 @@ describe("what the held row says then", () => {
   });
 
   it("MUTATION: says it may have been paid already, and what to add up before paying", () => {
-    expect(said(["re_own"], ["re_own"])).toMatch(/An officer may have paid it already, so it is not asked for again automatically\. Add up what the member has had back, by card and by bank transfer, .*before paying\. If they are still short, pay them another way and close it under .* If a bank transfer has already been made for this card refund and is not recorded on any card refund yet, do not pay it again: record that transfer with Paid another way, once, .* Otherwise, if they have already had it all, .* never use Paid another way: /);
+    expect(said(["re_own"], ["re_own"])).toMatch(/An officer may have paid it already, so it is not asked for again automatically\. Add up what the member has had back, by card and by bank transfer, .*before paying\. If they are still short, pay them another way and close it under .* If a bank transfer has already been made for this card refund and no card refund records that money yet, do not pay it again: record it with Paid another way\. .* Otherwise, if they have already had it all, .* never use Paid another way: /);
   });
 
   it("MUTATION: tells the officer of a row that offers no Paid another way where to write a transfer already made", () => {

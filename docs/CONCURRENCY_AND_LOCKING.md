@@ -9811,8 +9811,8 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   compare-and-set comes first in the same transaction, on the same columns, and
   leaves `lastError` to this one. Where the whole delivery leaves another refund
   paying that slice, so that nothing is owed on the row, this one still says there
-  that the refund failed and names the refund that pays it, by the same
-  compare-and-set. A held equal debt that owes more than before the
+  that the refund failed and names the refund that pays it, where one is matched
+  to it, by the same compare-and-set. A held equal debt that owes more than before the
   delivery, because the refunds left now pay others, is written too: the payment is
   read once before the first decision and once after the last, under the same
   Payment row lock. It never re-arms the row, because an officer may
@@ -9841,7 +9841,8 @@ holds `lock(1)` and can still wait, so everything it waits for from then on
 (`PaymentRecoveryOperation` rows, and the `CardRefundDashboardAnswer` rows of the next
 refund that the same delivery reports failed; the voided notes' links are `NOWAIT`)
 comes after both in the order: nobody holding one of those rows waits for `lock(1)`
-or for the Payment row. It moves no booking status or
+or for the Payment row. That includes a member merge, which moves
+`answeredByMemberId` with no `lock(1)` and takes Payment rows `NOWAIT`. It moves no booking status or
 capacity, and every other writer
 of that row takes the Payment row before it - "Paid another way" (`lock(1)`,
 then the Payment row, then its claim) - or touches only the row (the runner's
