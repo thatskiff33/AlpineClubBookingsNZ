@@ -122,7 +122,7 @@ describe("the officer's answer (#6010)", () => {
     expect(dialog.getByText(`Booking B-123. The refund went back to the card that paid; ${FINAL}`)).toBeInTheDocument();
     expect(dialog.getAllByRole("radio").map((option) => (option as HTMLInputElement).checked)).toEqual([false, false, false]);
     expect(dialog.getByText("Queues one new note for $30.00, dated today.")).toBeInTheDocument();
-    expect(dialog.getByText("It must be for exactly $30.00. The app checks its number, contact and amount in Xero.")).toBeInTheDocument();
+    expect(dialog.getByText("It must be for exactly $30.00. The app checks its number, contact, currency and amount in Xero.")).toBeInTheDocument();
     expect(dialog.getByText(
       "Only if Xero should hold no credit note for this refund. If someone has made one, choose \"I've already made one\". Give a reason. The app asks again if another voided note covers the same refund, or if a card refund on this payment later fails.",
     )).toBeInTheDocument();
@@ -143,7 +143,7 @@ describe("the officer's answer (#6010)", () => {
     expect(dialog.getAllByRole("radio")).toHaveLength(2);
     expect(dialog.queryByRole("radio", { name: FRESH })).toBeNull();
     expect(dialog.getByText(/Do not raise another credit note for it/)).toBeInTheDocument();
-    expect(dialog.getByText("A different note. It must be for exactly $40.00. The app checks its number, contact and amount in Xero.")).toBeInTheDocument();
+    expect(dialog.getByText("A different note. It must be for exactly $40.00. The app checks its number, contact, currency and amount in Xero.")).toBeInTheDocument();
   });
 
   it("waits for the note's number, and for a reason that is not only spaces", async () => {

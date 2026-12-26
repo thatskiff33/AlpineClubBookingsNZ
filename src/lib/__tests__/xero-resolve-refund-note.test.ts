@@ -162,6 +162,18 @@ vi.mock("@/lib/bank-refund-void-answer", async (importOriginal) => ({
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: mocks.notifyXeroSyncError }));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 
+/** The real check over a fake Xero, for the cases that need it whole. */
+const xeroHolds = vi.hoisted(() => ({ creditNotes: [] as unknown[], invoices: [] as unknown[] }));
+vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-api-client")),
+  getAuthenticatedXeroClient: async () => ({
+    tenantId: "tenant",
+    xero: { accountingApi: { getCreditNotes: async () => ({ body: { creditNotes: xeroHolds.creditNotes } }), getInvoice: async () => ({ body: { invoices: xeroHolds.invoices } }) } },
+  }),
+  callXeroApi: async (run: () => Promise<unknown>) => run(),
+}));
+const { verifyHandMadeRefundNote: realVerify } = (await vi.importActual("@/lib/bank-refund-void-answer")) as typeof import("@/lib/bank-refund-void-answer");
+
 import { POST as resolveOperation } from "@/app/api/admin/xero/operations/[id]/resolve/route";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { refundNoteResolveShape, resolveCreditNotePrompt, type RefundNoteResolveRow } from "@/lib/xero-resolve-refund-note";
@@ -419,6 +431,20 @@ describe("Resolve by hand records the officer's note on a refund credit-note cre
     expect(mocks.createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ outcome: "failure", metadata: { operationId: "op_note", creditNoteNumber: "CN-0123", status: 409 } }),
     );
+  });
+
+  it("refuses a US$30 note for an NZ$30 refund, and writes nothing (ALP-1123)", async () => {
+    state.rows.set("op_note", refundNoteRow({ requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 3_000, refundMethod: "internet-banking" } }));
+    mocks.verifyHandMadeRefundNote.mockImplementationOnce(realVerify);
+    xeroHolds.invoices = [{ contact: { contactID: "contact_1" }, currencyCode: "NZD" }];
+    xeroHolds.creditNotes = [{ creditNoteID: "cn-hand", creditNoteNumber: "CN-0123", status: "AUTHORISED", type: "ACCRECCREDIT", total: 30, currencyCode: "USD", contact: { contactID: "contact_1" } }];
+
+    const response = await resolve(withNumber);
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/^Credit note CN-0123 is in USD in Xero, not NZD/);
+    expect(state.calls).not.toContain("BEGIN");
+    expect(state.rows.get("op_note")).toMatchObject(unresolved);
   });
 
   it("MUTATION: refuses a note another credit-note create row records - any payment, any status - and writes nothing", async () => {
