@@ -1074,7 +1074,7 @@ describe("#5668: the nightly booking money check reads the owner's report's unba
     for (let n = 0; n < 8; n++) ids.push((await withdrawnAfterMerge({ db, id: `b${n}` })).id);
     const reads: string[] = [];
     const counting = (model: "memberMoneyObligation" | "memberMoneyLine" | "memberMoneyJournal") =>
-      ({ findMany: (args: never) => { reads.push(model); return db.tx[model].findMany(args); } });
+      ({ findMany: (args: never) => { reads.push(model); return (db.tx[model].findMany as (args: never) => Promise<unknown>)(args); } });
     const tx = { memberMoneyObligation: counting("memberMoneyObligation"), memberMoneyLine: counting("memberMoneyLine"), memberMoneyJournal: counting("memberMoneyJournal") } as unknown as typeof db.tx;
     const count = async (bookingIds: string[]) => { reads.length = 0; const found = await readUnbalancedRefundFindings(tx, bookingIds); return [found.size, reads.length]; };
     expect(await count(["b0"])).toEqual([1, 4]);
