@@ -1518,19 +1518,18 @@ Pinned by `xero-reversal-invoice-record.test.ts`,
 ### INV-INT-056
 
 Deleting the stored refresh token (`INV-INT-052`) does not end a Google grant:
-a copy in an old database backup, with its key, would go on working. So a
+a copy in an old backup, with its key, would go on working. So a
 turn-off, a password save, or a finished sign-in to another account or to
 Microsoft, that drops a stored Google grant asks Google to revoke it.
 
 - **Only the live site** (`INV-CONFIG-003`). A restored copy holds the live
   site's grant, so a copy or an undeclared site never asks, and says so.
 - **After the commit.** The token is read under the settings row's lock before
-  it is deleted. Google is asked once, with no lock held and five seconds at
-  most.
+  deletion. Google is asked once, holding no lock, five seconds at most.
 - **The change stands whatever Google answers.** Only an HTTP 200 is confirmed.
-  The audit row, which names the account, and the screen say which. Otherwise,
-  or if the token is unreadable, the administrator is told to remove the access
-  at Google. No audit row means not confirmed.
+  The change's audit row names the account; a second, and the screen, give the
+  answer. Unless confirmed, the administrator is told to remove the access at
+  Google. No second row means not confirmed.
 - **Never for the same account.** Google revokes an account's whole grant to a
   Google Cloud project, whichever app holds it, so when the same address signs
   in again nothing is revoked, and the screen says so.

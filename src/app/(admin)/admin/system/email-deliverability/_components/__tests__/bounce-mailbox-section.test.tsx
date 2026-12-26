@@ -280,7 +280,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
    * The change is made, but its answer is lost: a retry would find nothing
    * left to cancel, so what became of the access must be looked up.
    */
-  function loseTheAnswer(answer: () => Promise<Response>) {
+  function loseTheAnswer(answer: () => Promise<Response>, after: unknown = NOT_CONFIGURED) {
     let changed = false;
     vi.stubGlobal(
       "fetch",
@@ -289,7 +289,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
           changed = true;
           return answer();
         }
-        return Response.json(changed ? NOT_CONFIGURED : CONFIGURED);
+        return Response.json(changed ? after : CONFIGURED);
       }),
     );
   }
@@ -312,6 +312,16 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     // The mailbox is gone, so there is nothing to turn off a second time.
     expect(screen.getByText("No bounce mailbox is set up, so bounces are not read.")).toBeInTheDocument();
     expect(screen.queryByText(/Failed to turn off|Bounce reading turned off/)).not.toBeInTheDocument();
+  });
+
+  it("asks for a new confirmation when the card, read again, shows the turn-off was not made", async () => {
+    loseTheAnswer(LOST[0][1], CONFIGURED);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await screen.findByText(/^No answer came back/);
+    expect(screen.getByRole("button", { name: "Turn off bounce reading" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn off" })).not.toBeInTheDocument();
   });
 
   it.each(LOST)("does not call a save failed, and points to the audit log, when %s", async (_label, answer) => {
