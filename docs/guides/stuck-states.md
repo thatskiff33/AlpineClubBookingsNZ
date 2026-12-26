@@ -252,8 +252,16 @@ nothing and lists nothing: the [audit log](audit-log.md) says why, under
 **Payment**. If the dashboard one fails, the app looks for its own before it sends
 anything, finds it, and lists the refund here for you to check. The member has
 that money, so do not pay it again, unless the booking was cancelled, changed or
-refunded while both refunds counted: then add up as below. If both fail, the money
-is owed once and asked for once.
+refunded while both refunds counted: then add up as below.
+
+If both fail, the money is owed once. Where the app has not stopped and listed the
+refund here yet, it asks for the money once by itself. Where it has, the refund stays
+here for you and is never asked for again automatically, because you may have paid it
+already. The officers are emailed that the other refund has failed too, and the row
+says which. If you were told to leave it while that refund counted, that no longer
+holds: add up as below. A failed dashboard refund the app had matched to nothing can be
+the same money as a card refund still owed on the booking. The email says so: do not
+pay both.
 
 The app cannot always tell. It holds the refund here, sends nothing and emails the
 officers when only the amounts match, or when the booking was cancelled, changed
@@ -274,6 +282,11 @@ due back:
 - **They have had it all:** never use **Paid another way**. Leave the row there if
   it does not offer **Nothing left owed**; it stays in **Refunds owed** although
   nothing is owed (ALP-1139).
+
+Xero can be left over-credited. Each of the two refunds had its own refund credit note,
+and when one fails and nothing is sent again, its note stays. The Xero reconciliation
+report then lists the payment under **Stripe refund coverage above the refunded total**,
+for you to correct in Xero. Until you do, a later refund on that payment gets no note.
 
 A refund whose retries had already run out when it failed stays here too, with
 the failure noted on it.

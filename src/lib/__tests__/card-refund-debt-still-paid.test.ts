@@ -35,7 +35,7 @@ const payment = (recoveryOperations: PaymentRecoveryOperation[], refunds: Paymen
 
 describe("whether the debt a failed refund was made for is still paid without it", () => {
   const still = (of: Payment, { senderIds = ["op-edit"], sliceKey = undefined as string | undefined, recordedAt = at(5) as Date | null, amountCents = OWED, alsoFailing = [] as string[] } = {}) =>
-    failedRefundDebtStillPaid({ payment: of, senderIds, refund: { id: "re_own", ...DEBT, amountCents, sliceKey, recordedAt }, alsoFailing: new Set(alsoFailing) });
+    failedRefundDebtStillPaid({ payment: of, senderIds, refund: { id: "re_own", ...DEBT, amountCents, sliceKey, recordedAt }, alsoFailing: new Set(alsoFailing) }).stillPaid;
 
   it("MUTATION: is paid while the dashboard refund marked on the closed row counts, so the 40.00 is not owed again", () => {
     expect(still(payment([row({ allocationPlan: [slice("re_dash")] })], [failed("re_own", 5), refund("re_dash", 6)]))).toBe("paid");
@@ -61,6 +61,20 @@ describe("whether the debt a failed refund was made for is still paid without it
 
   it("MUTATION: an open row it could have been made for owes what is owed on it by itself", () => {
     expect(still(payment([open()], [failed("re_own", 5)]))).toBe("paid");
+  });
+
+  it("MUTATION: names the open rows that owe it, and the refunds that fail with it, for whoever was told to wait", () => {
+    const standing = (of: Payment, alsoFailing: string[] = []) =>
+      failedRefundDebtStillPaid({ payment: of, senderIds: ["op-edit"], refund: { id: "re_own", ...DEBT, sliceKey: undefined, recordedAt: at(5) }, alsoFailing: new Set(alsoFailing) });
+    const marked = row({ allocationPlan: [slice("re_dash")] });
+    const both = [failed("re_own", 5), failed("re_dash", 6)];
+    expect(standing(payment([marked, raisedFor("re_dash")], both))).toEqual({ stillPaid: "paid", owedOn: ["op-re_dash"], failingToo: [] });
+    expect(standing(payment([marked], both), ["re_dash"])).toEqual({ stillPaid: "paid", owedOn: [], failingToo: ["re_dash"] });
+    expect(standing(payment([open()], [failed("re_own", 5)]))).toEqual({ stillPaid: "paid", owedOn: ["op-edit"], failingToo: [] });
+    // Paid by a refund that counts, no row owes it. And a chain of failures ends at the last row raised.
+    expect(standing(payment([marked], [failed("re_own", 5), refund("re_dash", 6)]))).toEqual({ stillPaid: "paid", owedOn: [], failingToo: [] });
+    const again = raisedFor("re_dash", { status: "SUCCEEDED", succeededAt: at(50), allocationPlan: [slice("re_again")] });
+    expect(standing(payment([marked, again, raisedFor("re_again")], [...both, failed("re_again", 45)]))).toEqual({ stillPaid: "paid", owedOn: ["op-re_again"], failingToo: [] });
   });
 
   it("MUTATION: is owed when nothing else pays it", () => {

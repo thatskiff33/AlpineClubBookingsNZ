@@ -33,7 +33,10 @@ const GLOBAL_TRY_LOCK_ROW = z.object({ acquired: z.boolean() });
  * under the Payment row), so a blocking acquire would invert the order
  * (`INV-LOCK-002`). False means another transaction holds it: the caller takes
  * its safe answer and never waits. True holds it to the end of the
- * transaction, and is re-entrant where this transaction already did.
+ * transaction, and is re-entrant where this transaction already did. Not
+ * waiting here is only half of what keeps it safe: from then on this
+ * transaction holds the key, so whatever it still waits for must come after
+ * `lock(1)` in the order. Then nobody who holds one of those waits for this key.
  */
 export async function tryAcquireGlobalLock(tx: Pick<Prisma.TransactionClient, "$queryRaw">): Promise<boolean> {
   const returned = await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(1) AS "acquired"`;

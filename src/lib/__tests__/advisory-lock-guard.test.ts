@@ -118,7 +118,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   },
   {
     site: "tryAcquireGlobalLock#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
-    reason: "#5535: the failed-later card refund writer, under the Payment row, asks whether a booking change is part way through before it calls a debt still paid (`moneySizedSince`). An edit sizes its money under this key before it holds the Payment row, or without ever taking it, so that row alone would hide the edit. NEVER WAITS: a miss holds the refund for an officer, so asking after a row lock joins no wait-for cycle; a hit keeps the next edit out until this commits, and it then reads the refund as failed.",
+    reason: "#5535: the failed-later card refund writer, under the Payment row, asks whether a booking change is part way through before it calls a debt still paid (`moneySizedSince`). An edit sizes its money under this key before it holds the Payment row, or without ever taking it, so that row alone would hide the edit. Asked after a row lock on two conditions. It NEVER WAITS: a miss holds the refund for an officer. And everything waited for after a hit (`PaymentRecoveryOperation` rows; the voided notes' links are NOWAIT) comes after `lock(1)` in the order, so nobody holding one of those rows waits for this key. A hit keeps the next edit out until this commits, and it then reads the refund as failed.",
   },
   {
     site: "reverseOneRow#1", tier: "GLOBAL", invariant: "INV-LOCK-002",

@@ -105,6 +105,9 @@ export function openSliceMadeFor(
 /** A slice's debt: `paid` by another refund that counts, or owed already on a row of its own; `owed` by nothing here; or the marks do not say. */
 type Standing = "paid" | "owed" | "unclear";
 
+/** What `failedRefundDebtStillPaid` answers. */
+export type DebtStanding = { stillPaid: "paid" | "unclear" | null; owedOn: string[]; failingToo: string[] };
+
 /**
  * Whether the debt a failed refund was made for is still paid, or owed, without it, where no closed row is marked with that
  * refund and no Undo or part close has moved the debt (`whereMovedDebtIs` answers first).
@@ -114,6 +117,10 @@ type Standing = "paid" | "owed" | "unclear";
  * - `"unclear"`: only the amounts say another refund paid it, or two debts could each have made it and one is not paid: an
  *   officer checks, nothing is sent.
  * - null: nothing else pays it, so its failure is owed.
+ *
+ * `owedOn`: with `"paid"`, the open rows that debt is on, which owe what is still owed of it. One of them may have been held for
+ * a person because this refund counted (`tellOfHeldRows`). `failingToo`: the refunds that had paid it and fail in this delivery,
+ * whose own failures owe it.
  */
 export function failedRefundDebtStillPaid({
   payment,
@@ -128,10 +135,11 @@ export function failedRefundDebtStillPaid({
   refund: Debt & { id: string; sliceKey: string | undefined; recordedAt: Date | null };
   /** The other refunds the same delivery reports failed: each marked one is owed by its own decision, not yet made. */
   alsoFailing: ReadonlySet<string>;
-}): "paid" | "unclear" | null {
+}): DebtStanding {
+  const answer = (stillPaid: DebtStanding["stillPaid"], owedOn: Iterable<string> = [], failingToo: Iterable<string> = []): DebtStanding => ({ stillPaid, owedOn: [...owedOn], failingToo: [...failingToo] });
   const rows = payment.recoveryOperations;
   const fits = slicesMadeFor(payment, senderIds, refund);
-  if (fits.length === 0) return null;
+  if (fits.length === 0) return answer(null);
 
   const now = refundBySlice(payment);
   /** What refunds pay on the closed rows, and what this one pays on each. A superseded charge's row can take several. */
@@ -149,9 +157,11 @@ export function failedRefundDebtStillPaid({
   // It had counted on a row that closed on it. That debt is owed again, unless a refund that had paid nothing takes its place.
   const was = paidOnClosed(cardRefundPaymentBeforeFailure(payment, refund.id) as Payment);
   const counted = [...was.byThis].filter(([id]) => !recordedAfterClose(closed.get(id)!, refund.recordedAt)).reduce((cents, [, paid]) => cents + paid, 0);
-  if (counted > 0) return was.cents - paidOnClosed(payment).cents >= counted ? null : "unclear";
+  if (counted > 0) return answer(was.cents - paidOnClosed(payment).cents >= counted ? null : "unclear");
 
   const counts = new Set(payment.refunds.filter(isCountedCardRefund).map((each) => each.stripeRefundId));
+  const owedOn = new Set<string>();
+  const failingToo = new Set<string>();
   const standing = (row: Row, slice: RefundAllocationSlice | null, sliceIndex: number, through: readonly string[]): Standing => {
     const by = slice?.madeRefundId;
     if (by !== undefined && by !== refund.id) {
@@ -161,14 +171,19 @@ export function failedRefundDebtStillPaid({
         const [owing] = parseRefundAllocationPlan(raised.allocationPlan) ?? [];
         return owing && standing(raised, owing, 0, [...through, raised.id]) === "paid" ? "paid" : "unclear";
       }
-      return alsoFailing.has(by) ? "paid" : "unclear";
+      if (!alsoFailing.has(by)) return "unclear";
+      failingToo.add(by);
+      return "paid";
     }
-    if (isOpen(row)) return "paid";
+    if (isOpen(row)) {
+      owedOn.add(row.id);
+      return "paid";
+    }
     return now.has(at(row.id, sliceIndex)) ? "unclear" : "owed";
   };
   const standings = new Set(fits.map(({ row, slice, sliceIndex }) => standing(row, slice, sliceIndex, [])));
-  if (standings.size > 1 || standings.has("unclear")) return "unclear";
-  return standings.has("paid") ? "paid" : null;
+  if (standings.size > 1 || standings.has("unclear")) return answer("unclear");
+  return standings.has("paid") ? answer("paid", owedOn, failingToo) : answer(null);
 }
 
 /**

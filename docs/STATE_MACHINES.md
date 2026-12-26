@@ -6635,7 +6635,8 @@ PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        held if it was closed "Paid another way"; INV-PAY-142)
 (none)                (#5535 one of two refunds of one debt failing later while
                        the one the debt closed on counts, or while a row already owes it:
-                       no row changes and none is raised, only an audit row.
+                       no row changes and none is raised, only an audit row,
+                       except on a held row (below).
                        But the open row that alone can have sent it is
                        re-planned on its next key, and owes nothing where
                        another refund answered that debt and still pays it. One
@@ -6653,6 +6654,10 @@ FAILED -> same        (#5535 an open row with its attempts spent that had counte
                        slice is re-planned, nothing is sent, and the officers are
                        told the debt may be paid (re-planned-may-be-paid);
                        INV-PAY-184)
+FAILED -> same        (#5535 a row held for a person that still owes, when a
+                       refund it was held for fails too: only its lastError
+                       changes, it is never re-armed, and the officers are told
+                       (owed-on-held-row); INV-PAY-184)
 (none)                (#5535 a refund recorded as paying none, or whose match
                        was undone, failing later: no row changes and none is
                        raised. The officers are emailed once

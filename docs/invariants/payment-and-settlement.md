@@ -5380,6 +5380,10 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   nothing**, only an audit row. Nor does it where a row already owes the debt.
   When the one that closed it fails first, a row is raised, and the runner finds
   the app's own and holds (`INV-PAY-147`).
+- **Whoever was told to wait on a refund is told when it fails**
+  (`tellOfHeldRows`): the held row's words change and officers are emailed, but it
+  is never sent again. A failed refund that is not the club's names an open row
+  that may owe the same money.
 - **Which debt a refund was made for** is read from its runner metadata, slice key, `madeRefundId` and the owed figure's own attribution
   (`failedRefundDebtStillPaid`), by no second rule.
 - **Nothing is decided over a row that may be sending it**, whichever row the

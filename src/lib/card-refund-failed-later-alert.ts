@@ -7,9 +7,10 @@ import { formatCents } from "@/lib/utils";
  * The officers' alert, once per decision, after the commit that wrote it.
  * Never throws: the debt is already owed. Limit: no outcome is stored as an
  * alert owed, so a process that stops between the commit and this sends none.
- * For the two a row raised for it does not show (`owed-elsewhere`,
- * `owed-where-counted`, #5535), the row that owes the money is then what says
- * so, and the audit log where the failed refund's own debt owes nothing.
+ * For those no row is raised for (#5535: `owed-elsewhere`, `owed-where-counted`,
+ * `owed-on-held-row`, `not-resent-may-be-held`), the row that owes the money is
+ * then what says so, and the audit log where the failed refund's own debt owes
+ * nothing.
  */
 export async function alertFailedLaterCardRefunds(debts: ReadonlyArray<FailedLaterCardRefundDebt>): Promise<void> {
   if (debts.length === 0) return;

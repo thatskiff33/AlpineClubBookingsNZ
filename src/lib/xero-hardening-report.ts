@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { sendAdminXeroReconciliationReportAlert } from "@/lib/email";
 import { shouldSendAdminSystemEmail } from "@/lib/notification-delivery-policies";
+import { STRIPE_REFUND_OVER_COVERAGE_TITLE } from "@/lib/card-refund-failed-later-copy";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { buildXeroObjectUrl } from "@/lib/xero-links";
 import { buildLocalAdminUrl } from "@/lib/xero-record-links";
@@ -1001,7 +1002,7 @@ export async function buildXeroReconciliationReport(
       ? [
           {
             id: "stripe-refund-over-coverage",
-            title: "Stripe refund coverage above the refunded total",
+            title: STRIPE_REFUND_OVER_COVERAGE_TITLE,
             severity: "critical" as const,
             count: overCoveredStripeRefundPayments,
             whatWentWrong:

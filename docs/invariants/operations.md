@@ -123,8 +123,10 @@ rules first written here. #2765 extended it with the measured-audience half.
   so composing the two can never deadlock; several keys of one family are taken
   in sorted key order for the same reason. The global key is the literal `1`,
   written inline as `` tx.$executeRaw`SELECT pg_advisory_xact_lock(1)` ``. Its one
-  helper, `tryAcquireGlobalLock` (#5535), never waits; only such a try may follow
-  a row lock. The per-lodge key is the opposite: it is minted only by `acquireLodgeCapacityLock`
+  helper, `tryAcquireGlobalLock` (#5535), may follow a row lock on two conditions:
+  the try never waits, and everything waited for after it succeeds comes after
+  `lock(1)` in the order, so nobody holding one of those rows waits for `lock(1)`.
+  The per-lodge key is the opposite: it is minted only by `acquireLodgeCapacityLock`
   (`src/lib/lodge-capacity-lock.ts`, re-exported by `capacity.ts`), and
   `hashtextextended` is *called* in no other non-test file under `src/`, so every
   participant provably shares one key instead of an ad-hoc reconstruction that

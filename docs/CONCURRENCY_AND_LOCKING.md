@@ -9690,24 +9690,34 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   cancellation, an approved refund request and an edit's review take the Payment
   row before they read what the payment has given back, so each either committed
   first and is seen, or waits and then reads the refund as failed. An edit
-  (`refundableCashForModification`) and a bank-settled group's cancellation
-  (`group-cancel.ts`) read that under `lock(1)`, before the Payment row or without
-  ever taking it. So this asks for `lock(1)` first, without waiting
+  (`refundableCashForModification`) reads that under `lock(1)`, before the Payment
+  row or without ever taking it. So this asks for `lock(1)` first, without waiting
   (`tryAcquireGlobalLock`), and only where it would otherwise call the debt paid.
-  Not obtained, one of them may be part way through: the refund is held for an
+  Not obtained, one may be part way through: the refund is held for an
   officer. Obtained, none holds it, and the next one waits for this commit and
-  reads the refund as failed. A group's cancellation is not one transaction: it
-  marks the group cancelled under `lock(1)`, loads what the payments have given back
-  with no lock, sizes under `lock(1)` again and keeps the larger of the two figures,
-  then cancels each booking. So from the first of those until this booking is
+  reads the refund as failed. That key does not show a group's cancellation
+  (`group-cancel.ts`), which is not one transaction: it marks the group cancelled
+  under `lock(1)`, reads its bookings and their payments with no lock, before the
+  transactions that size and cancel them. So from that mark until this booking is
   cancelled the refund is held too, with or without a stored plan: a cancellation
-  that gives nothing back stores none. The cost is that any
+  that gives nothing back stores none. A group settled by bank transfer cannot
+  matter here today: a booking its organiser paid for that way has no card charge
+  of its own. The cost is that any
   other holder of `lock(1)` at that moment, on any booking, holds this refund too.
   One delivery that reports several
   refunds failed decides them in one transaction, each knowing the others failed.
   Two deliveries queue on the Payment row, and the second reads the
   row the first raised, so in either order one debt has at most one row that is
   sent.
+- **A row already held for a person is told that the refund it was held for has
+  failed too** (`tellOfHeldRows`, `INV-PAY-184`), last of the decisions and under
+  the same locks. It writes `lastError` alone, by compare-and-set on the row's
+  status, attempts, next retry, plan and `lastError`; a lost write rolls the
+  recording back, as above. It never re-arms the row, because an officer may have
+  paid by bank before recording it. A row a worker holds is left alone: if its run
+  read Stripe before the failure, it finds the refund refused in the ledger and
+  sends, or holds the row and tells the officers to check a refund that by then
+  shows failed.
 - **The same transaction ends by settling "none needed" credit notes** (#6010,
   `settleNoneNeededAfterFailure`): the voided notes' `XeroObjectLink` rows, last
   and `NOWAIT`. A busy one rolls the recording back, as above
@@ -9723,9 +9733,12 @@ own: a failed-later row still unsettled refuses the completion (409), as the
 cancel's own row would.
 
 It waits for no advisory key. `lock(1)` comes before the Payment row in the order,
-so it is only tried (#5535, `INV-LOCK-002`): a try that never waits joins no
-wait-for cycle. Everything taken after it (its own rows, then the voided notes'
-links, `NOWAIT`) follows both keys in the order. It moves no booking status or
+so it is only tried (#5535, `INV-LOCK-002`). That is safe on two conditions, and
+this writer meets both. The try never waits. And once it succeeds this transaction
+holds `lock(1)` and can still wait, so everything it waits for from then on
+(`PaymentRecoveryOperation` rows; the voided notes' links are `NOWAIT`) comes after
+both in the order: nobody holding one of those rows waits for `lock(1)` or for the
+Payment row. It moves no booking status or
 capacity, and every other writer
 of that row takes the Payment row before it - "Paid another way" (`lock(1)`,
 then the Payment row, then its claim) - or touches only the row (the runner's

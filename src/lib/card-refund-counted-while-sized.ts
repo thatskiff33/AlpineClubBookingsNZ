@@ -22,11 +22,17 @@ import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
  *
  * Whatever sizes a refund by what the payment has given back must be seen here, or wait and then read this refund as
  * failed. A single booking's cancellation, an approved refund request and an edit's review take the Payment row, which the
- * caller holds, before they read that. An edit (`refundableCashForModification`) and a bank-settled group's cancellation
- * (`group-cancel.ts`) read it under `lock(1)` alone and take the Payment row later or never, so this takes that key as
- * well, without waiting: held elsewhere, one of them may be part way through on this booking, and the answer is yes. The
- * group's reads part of it before that, and lets go of the key more than once before it cancels this booking, so the
- * answer is yes from when it marks the group cancelled until then.
+ * caller holds, before they read that. An edit (`refundableCashForModification`) reads it under `lock(1)` alone and takes
+ * the Payment row later or never, so this takes that key as well, without waiting: held elsewhere, one may be part way
+ * through on this booking, and the answer is yes. A group's cancellation (`group-cancel.ts`) reads its bookings' payments
+ * under no lock, before the transactions that act on them, so no key shows it: the answer is yes from when it marks the
+ * group cancelled until it cancels this booking. One settled by bank transfer cannot matter here today, as a booking its
+ * organiser paid for that way has no card charge of its own.
+ *
+ * Can a row read by date below be changed for less, or reopened, with no date read here moving? Asked of each: an edit
+ * (`BookingModification`) is never rewritten, nor a `CANCELLED` event's time; a credit is stamped later, never re-sized; a refund's later
+ * writes are its status; a card refund row put back on the queue sends the plan it has, and one with no plan is read by its
+ * amount. Only a hand-back task is lowered or reopened, so tasks are read by `updatedAt`.
  *
  * It errs towards yes: a yes that was not needed costs an officer a look, and a wrong no loses the member money.
  */

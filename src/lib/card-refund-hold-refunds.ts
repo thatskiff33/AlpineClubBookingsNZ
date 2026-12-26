@@ -14,6 +14,10 @@ export function refundsToCheckSentence(stripeRefundIds: readonly string[]): stri
 export const APP_REFUND_HOLD_REASON =
   "The app made a refund that may already have paid this debt, or may have been counted toward another one, and the app cannot tell which (INV-PAY-147, #5535).";
 
+/** #5535: what an officer does with a held row Stuck States cannot close as paid another way (`paidAnotherWayRefusal`). */
+export const HELD_ROW_NO_BANK_CLOSE_ADVICE =
+  "If Stuck States does not offer Paid another way on this row, waiting will not bring it back: work out what the member is still short, pay only that by bank transfer if it is anything, write what you paid in Comments on the member's record, and tell whoever looks after the site. The row then stays on Stuck States until a later release can close it: do not pay it a second time because it is still listed.";
+
 /** Whether a row's last failure is that hold. */
 export function heldOnAppRefund(lastError: string | null): boolean {
   return lastError?.includes(APP_REFUND_HOLD_REASON) ?? false;
