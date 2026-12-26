@@ -153,6 +153,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   invoice: Invoice,
   linkedPaymentIds: string[],
   format: ClubFormat,
+  appAllocatedBeforeRead = NO_APP_CASH_ALLOCATIONS, // The app's own allocations, read before the caller asked Xero for `invoice` (ALP-1131).
 ) {
   const invoiceId = invoice.invoiceID ?? null;
   const invoiceNumber = invoice.invoiceNumber ?? null;
@@ -183,12 +184,11 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   // note sync's allocation write and the outbound allocation completion lock by too.
   const paymentFilter = bankTransferPaymentsOfInvoiceWhere(invoiceId, linkedPaymentIds);
 
-  // #1435: settlement itself is cash-gated, not just credit minting (#1357).
-  // Without positive cash evidence the loop settles NOTHING — no
-  // PaymentTransaction/Payment SUCCEEDED flip, no booking PAID flip, no
-  // member credit, no emails.
+  // #1435: settlement itself is cash-gated, not just credit minting (#1357). Without positive
+  // cash evidence the loop settles NOTHING — no PaymentTransaction/Payment SUCCEEDED flip, no
+  // booking PAID flip, no member credit, no emails.
   // #5204: overpayment-backed credit the app spent on this invoice is not cash, like its clearing-note echo.
-  const appAllocated = await loadInvoiceAppCashAllocations(invoice);
+  const appAllocated = await loadInvoiceAppCashAllocations(invoice, appAllocatedBeforeRead);
   const cashEvidence = classifyXeroInvoiceCashEvidence(invoice, appAllocated);
   const invoiceHasCashPayment = cashEvidence === "cash";
   if (!invoiceHasCashPayment) {

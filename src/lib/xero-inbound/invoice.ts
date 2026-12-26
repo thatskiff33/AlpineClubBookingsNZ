@@ -28,6 +28,7 @@ import { writeXeroInboundAuditLogs } from "./audit";
 import { resolveMemberIdsForContact } from "./contact";
 import { refreshLinkedSubscriptionsForInvoice, syncLinkedPaymentInvoiceMetadata } from "./payment";
 import { syncGroupSettlementForPaidInvoice, syncInternetBankingPaymentsForPaidInvoice } from "./invoice-paid-effects";
+import { loadAppCashAllocationsOfInvoice } from "./invoice-app-cash-allocations";
 import { alertUnrecountedInvoices, failIfRecountLeftUnsettled, type UnrecountedInvoice } from "./recount-left-unsettled";
 
 import type { ClubFormat } from "@/lib/club-format";
@@ -77,6 +78,8 @@ export async function reconcileXeroInvoice(
 ) {
   const yearEndMonth = options?.yearEndMonth ?? await refreshFinancialYearConfig();
   const { xero, tenantId } = await getAuthenticatedXeroClient();
+  // ALP-1131: before Xero answers, so a credit return that finishes meanwhile is not read as a transfer.
+  const appAllocatedBeforeRead = await loadAppCashAllocationsOfInvoice(invoiceId);
   const response = await callXeroApi(
     () => xero.accountingApi.getInvoice(tenantId, invoiceId),
     {
@@ -199,6 +202,7 @@ export async function reconcileXeroInvoice(
       invoice,
       linkedPaymentIds,
       format,
+      appAllocatedBeforeRead,
     );
   const groupSettlementSync = await syncGroupSettlementForPaidInvoice(
     invoice,
