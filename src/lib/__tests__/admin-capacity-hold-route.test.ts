@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
     booking: {
       findUnique: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     auditLog: {
       create: vi.fn(),
@@ -139,9 +140,7 @@ beforeEach(() => {
   });
   mocks.transaction.mockImplementation(async (fn) => fn(mocks.tx));
   mocks.tx.booking.findUnique.mockResolvedValue(paymentPendingBooking());
-  mocks.tx.booking.update.mockResolvedValue({
-    adminCapacityHoldAt: new Date("2026-07-11T00:00:00.000Z"),
-  });
+  mocks.tx.booking.updateMany.mockResolvedValue({ count: 1 });
   mocks.tx.auditLog.create.mockResolvedValue({});
   mocks.acquireLodgeCapacityLock.mockResolvedValue(undefined);
   mocks.checkCapacityForGuestRanges.mockResolvedValue(availableCapacity());
@@ -155,17 +154,17 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({ success: true, overbooked: false });
-    expect(mocks.tx.booking.update).toHaveBeenCalledWith(
+    expect(mocks.tx.booking.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "booking-1" },
+        where: { id: "booking-1", deletedAt: null, status: "PAYMENT_PENDING", adminCapacityHoldAt: null },
         data: expect.objectContaining({
-          adminCapacityHoldAt: expect.any(Date),
+          adminCapacityHoldAt: new Date(body.adminCapacityHoldAt),
           adminCapacityHoldByMemberId: "admin-1",
         }),
       }),
     );
     // #1771: a within-capacity hold never persists the override columns.
-    const holdUpdateData = mocks.tx.booking.update.mock.calls[0][0].data;
+    const holdUpdateData = mocks.tx.booking.updateMany.mock.calls[0][0].data;
     expect(holdUpdateData).not.toHaveProperty("capacityOverriddenAt");
     expect(holdUpdateData).not.toHaveProperty("capacityOverriddenByMemberId");
     expect(mocks.tx.auditLog.create).toHaveBeenCalledTimes(1);
@@ -200,7 +199,7 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
       mocks.acquireLodgeCapacityLock.mock.invocationCallOrder[0];
     const capacityOrder =
       mocks.checkCapacityForGuestRanges.mock.invocationCallOrder[0];
-    const updateOrder = mocks.tx.booking.update.mock.invocationCallOrder[0];
+    const updateOrder = mocks.tx.booking.updateMany.mock.invocationCallOrder[0];
     expect(lockOrder).toBeLessThan(capacityOrder);
     expect(capacityOrder).toBeLessThan(updateOrder);
   });
@@ -217,7 +216,21 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
 
     expect(response.status).toBe(409);
     expect(body.error).toMatch(/already holds capacity through its status/i);
-    expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
+    expect(mocks.tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("says the hold was not placed, and records none, when the booking changed after the re-read (ALP-1190)", async () => {
+    // The group clean-up cancels under the global lock, not the lodge's key.
+    mocks.tx.booking.updateMany.mockResolvedValue({ count: 0 });
+
+    const response = await POST(holdRequest(), routeParams());
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error:
+        "This booking changed while its beds were being held, so the hold was not placed. Refresh the page to see where it stands.",
+    });
     expect(mocks.tx.auditLog.create).not.toHaveBeenCalled();
   });
 
@@ -232,7 +245,7 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
       error: "CAPACITY_EXCEEDED",
       overbookDates: ["2026-09-01"],
     });
-    expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
     expect(mocks.tx.auditLog.create).not.toHaveBeenCalled();
   });
 
@@ -251,10 +264,10 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
       overbooked: true,
       overbookDates: ["2026-09-01"],
     });
-    expect(mocks.tx.booking.update).toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).toHaveBeenCalled();
     // #1771: an over-capacity hold also records the persisted override so a later
     // payment on this booking is never cancelled/bumped.
-    const updateData = mocks.tx.booking.update.mock.calls[0][0].data;
+    const updateData = mocks.tx.booking.updateMany.mock.calls[0][0].data;
     expect(updateData.capacityOverriddenAt).toBeInstanceOf(Date);
     expect(updateData.capacityOverriddenByMemberId).toBe("admin-1");
     const audit = mocks.tx.auditLog.create.mock.calls[0][0].data;
@@ -298,7 +311,7 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
     expect(body.error).toBe("WHOLE_LODGE_HOLD_BLOCKED");
     expect(body.code).toBe("WHOLE_LODGE_HOLD_BLOCKED");
     expect(body.blockedNights).toEqual(["2026-09-01", "2026-09-02"]);
-    expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
     expect(mocks.tx.auditLog.create).not.toHaveBeenCalled();
   });
 
@@ -310,7 +323,7 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
     const response = await POST(holdRequest(), routeParams());
 
     expect(response.status).toBe(400);
-    expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
   });
 
   it("rejects a booking that already holds capacity naturally", async () => {
@@ -323,7 +336,7 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
 
     expect(response.status).toBe(409);
     expect(body.error).toMatch(/already holds capacity/i);
-    expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
   });
 
   it("rejects a request-converted PENDING booking as already holding (#1254)", async () => {
@@ -337,7 +350,7 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
     const response = await POST(holdRequest(), routeParams());
 
     expect(response.status).toBe(409);
-    expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
   });
 
   it("rejects a double hold", async () => {
@@ -353,7 +366,7 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
 
     expect(response.status).toBe(409);
     expect(body.error).toMatch(/already has an admin capacity hold/i);
-    expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
   });
 
   it("404s a missing or soft-deleted booking", async () => {

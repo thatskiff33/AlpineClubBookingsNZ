@@ -953,7 +953,15 @@ describe("expiry of reaped organiser-pays children (#1094)", () => {
     // #1881 — status-guarded child cancel (PAYMENT_PENDING -> CANCELLED).
     expect(mocks.bookingUpdateMany).toHaveBeenCalledTimes(2);
     expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
-      where: { id: "child-1", status: BookingStatus.PAYMENT_PENDING },
+      // ALP-1190: and only while child-1 still stands where the run judged them.
+      where: {
+        id: "child-1",
+        status: BookingStatus.PAYMENT_PENDING,
+        OR: [
+          { groupPlaceSince: new Date(NOW.getTime() - 49 * HOUR) },
+          { groupPlaceSince: null, updatedAt: new Date(NOW.getTime() - 49 * HOUR) },
+        ],
+      },
       data: {
         status: BookingStatus.CANCELLED,
         adminCapacityHoldAt: null,
@@ -984,6 +992,46 @@ describe("expiry of reaped organiser-pays children (#1094)", () => {
     expect(mocks.processWaitlistForDates).not.toHaveBeenCalled();
     expect(mocks.settlementUpdate).not.toHaveBeenCalled();
     expect(mocks.sendJoinReleased).not.toHaveBeenCalled();
+  });
+
+  it("counts, records and emails only the joiners whose cancel was written (ALP-1190)", async () => {
+    mocks.settlementFindMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([failedSettlement()]);
+    mocks.settlementFindUnique.mockResolvedValue({
+      status: PaymentStatus.FAILED,
+      updatedAt: new Date(NOW.getTime() - 49 * HOUR),
+    });
+    mocks.bookingFindMany.mockResolvedValue([
+      paymentPendingChild("child-held"),
+      paymentPendingChild("child-2"),
+    ]);
+    // An officer's capacity hold was saved for the first after the run read them.
+    mocks.bookingUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+    const result = await reapStaleGroupSettlements(NOW);
+
+    expect(result).toMatchObject({ expiredSettlements: 1, cancelledChildBookings: 1 });
+    expect(mocks.recordBookingEvent.mock.calls.map(([event]) => event.bookingId)).toEqual(["child-2"]);
+    expect(mocks.sendJoinCancelled.mock.calls.map(([email]) => email.email)).toEqual(["child-2@example.com"]);
+  });
+
+  it("reports nothing expired when every joiner was moved on first (ALP-1190)", async () => {
+    mocks.settlementFindMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([failedSettlement()]);
+    mocks.settlementFindUnique.mockResolvedValue({
+      status: PaymentStatus.FAILED,
+      updatedAt: new Date(NOW.getTime() - 49 * HOUR),
+    });
+    mocks.bookingFindMany.mockResolvedValue([paymentPendingChild("child-held")]);
+    mocks.bookingUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+    const result = await reapStaleGroupSettlements(NOW);
+
+    expect(result).toMatchObject({ expiredSettlements: 0, cancelledChildBookings: 0 });
+    expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
+    expect(mocks.sendJoinCancelled).not.toHaveBeenCalled();
   });
 
   it("keeps children alive when the organiser retried before expiry (fresh read wins)", async () => {
