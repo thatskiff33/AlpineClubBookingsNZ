@@ -309,6 +309,27 @@ describe("tracing a lock wait to its transaction budget", () => {
     expect(result.unreached).toEqual(["src/lib/writer.ts::write"]);
   });
 
+  // #5535: the failed-later card refund writer tries for the key inside whatever transaction recorded the refund.
+  it.each([
+    ["SELECT pg_try_advisory_xact_lock(1)", false],
+    ["SELECT pg_try_advisory_xact_lock(\n  1\n)", false],
+    ["SELECT pg_advisory_xact_lock(1)", true],
+    ["SELECT pg_advisory_xact_lock(\n  1\n)", true],
+    ["SELECT pg_advisory_xact_lock_shared(1)", true],
+  ])("MUTATION: budgets a transaction only where the call waits: %j -> %s", (statement, waits) => {
+    const result = scanLock1Transactions([
+      { rel: "src/lib/writer.ts", text: `export async function write(tx) { await tx.$queryRaw\`${statement}\`; }` },
+      {
+        rel: "src/lib/service.ts",
+        text: `import { write } from "./writer";
+          export async function run(store) { return withStoreTransaction(store, async tx => write(tx)); }`,
+      },
+    ]);
+
+    expect(result.openers.map(({ opener }) => opener)).toEqual(waits ? ["withStoreTransaction"] : []);
+    expect(result.unreached).toEqual([]);
+  });
+
   it("does not read a type that names a writer as a call to it", () => {
     const result = scanLock1Transactions([
       { rel: "src/lib/writer.ts", text: `export async function write(tx) { ${lock} }` },

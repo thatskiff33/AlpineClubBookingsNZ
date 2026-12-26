@@ -59,6 +59,12 @@ export const SUPERSEDED_PAYMENT_SHORT_HINT = `Paid another way cannot close it e
 /** "Nothing left owed" where nothing is owed and no Stripe refund is matched to the row. */
 export const NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL = `No Stripe refund on this payment is matched to this card refund, so it cannot be closed here. ${askDeveloper("B")}`;
 
+/**
+ * #5535: an officer who finds the member has already had what a held row still reads as owing. "Paid another way" would record
+ * a payment nobody made, and procedure B refuses a row that owes anything. Follows "If ... already ...,".
+ */
+export const HELD_ROW_ALREADY_PAID_ADVICE = "never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there";
+
 /** The end of a held row's note: a refund that failed after a "Paid another way" close that paid back everything. */
 export const HELD_ROW_NOTHING_LEFT_OWED_ADVICE = `If nothing is left owed, there is nothing to close there: ask a developer to follow ${deadCardRefundRepairPointer("B")}`;
 

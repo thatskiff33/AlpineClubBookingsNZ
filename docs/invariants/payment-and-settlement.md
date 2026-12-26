@@ -1487,8 +1487,8 @@ one, check the other.
 **Related: `INV-PAY-114`** (an organiser child's refund) and
 **`INV-PAY-122`** (closing a dead card refund).
 
-- **A card refund Stripe answers `failed` or `canceled` on an edit, a
-  cancellation or a refund request, or accepts (`pending`) and fails later, is
+- **A card refund Stripe answers `failed` or `canceled` on an edit,
+  cancellation or refund request, or accepts (`pending`) and fails later, is
   still owed** (#4083, #4096, #4102, #4104).
   - **Whoever reads a refusal moves that slice to a fresh key**
     (`refundSliceStripeIdempotencyKey`): Stripe replays a key's refusal for 24
@@ -1499,13 +1499,13 @@ one, check the other.
     it holds and fails it.
   - **A slice made beside a refusal or failure stays, marked**
     (`madeRefundId`), never re-sent.
-  - **Failed later**: the refund-row writer sees it once, under the Payment row
-    lock. The open row that counted it moves that slice (`failedRefundIds`) - a
+  - **Failed later**: the refund-row writer sees it once, under the Payment
+    row. The open row that counted it moves that slice (`failedRefundIds`) - a
     marked slice, or one it fills carrying exactly that row's runner metadata;
     else one row per Stripe refund owes it. A retry failing too, a refund no
     open row owes that Stripe created before the cutoff migration, or one whose
     row closed "Paid another way" (`INV-PAY-142`) is raised dead; one naming no
-    booking only alerts and is audited.
+    booking only alerts and is audited. Refunded twice: `INV-PAY-185`.
   - **Paid another way** queues a Stripe reversal for the cents a card note
     still covers, and a bank note for the whole close (`INV-PAY-151`).
   - **Inbound recount**: `INV-PAY-155`.
@@ -5223,14 +5223,14 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-176
 
-Officers are told of automatic answers and can undo them (owner, #5535).
+Officers are told of automatic answers, can undo them (owner, #5535).
 
 - One live `CardRefundDashboardAnswer` (`undoneAt` null) per refund.
 - Automatic only with one candidate, no other unanswered outside-app
   refund's: an unmarked slice of its amount on this charge, its debt raised
   by the refund's whole second. Never off-charge, nor for an empty plan.
   Else a question; older than all debts, ignored.
-- A refund marked on any row is never given another debt.
+- A refund marked on any row gets no other debt.
 - A PROCESSING debt, or one re-sending a failed refund, stays a
   question. The runner holds on a live answer its plan lacks; INV-PAY-145's
   hold clears once adopted.
@@ -5239,7 +5239,7 @@ Officers are told of automatic answers and can undo them (owner, #5535).
 - **Owed:** one that "pays none", or was undone, fills a slice only by mark
   (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing, leaves a question. An
-  open row's mark is cleared, or replaced by another refund that paid it.
+  open row's mark is cleared, or replaced by another that paid it.
   Refused if a paid debt then reads owed (`marksAnotherDebtOwed`), or, like
   "pays none", an open row leaves the list (`openDebtLeavesTheList`). A
   closed row stays so, its debt on a dead row
@@ -5247,7 +5247,7 @@ Officers are told of automatic answers and can undo them (owner, #5535).
   `owedSince`; refused unless exactly the slice more is owed and INV-PAY-122
   could close it.
 - A moved debt is owed once: the old row's late refund marks the new, even
-  bank-closed; failed, see `whereMovedDebtIs`.
+  bank-closed; failed, see `whereMovedDebtIs`. Refunded twice: `INV-PAY-185`.
 - **Told:** an automatic match stores its alert in-transaction
   (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is
@@ -5407,3 +5407,38 @@ Officers are told of automatic answers and can undo them (owner, #5535).
 - Pinned by `booking-create-same-press.realdb.test.ts`,
   `booking-create-attempt.test.ts`, `use-booking-attempt-key.test.ts`,
   `use-booking-wizard-same-press.test.tsx` and `desk-same-press.test.tsx`.
+
+## INV-PAY-185
+
+**Related: `INV-PAY-128`**, **`INV-PAY-176`**.
+
+- **A card debt refunded twice is owed at most once** (#5535): by the app,
+  its reply lost, and in the Stripe dashboard. It is owed again only once both
+  fail.
+- **While the refund that closed the debt counts, or a row already owes it, the
+  other's failure raises nothing**, only an audit row. When the one that closed it
+  fails first, a row is raised, and the runner finds the app's own and holds
+  (`INV-PAY-147`).
+- **Whoever was told to wait on a refund is told when it fails**
+  (`tellOfHeldRows`): the held row's words change and officers are emailed; it is
+  never re-armed. The message about one that is not the club's names
+  an open row that may owe the same money.
+- **Which debt a refund was made for** is read from its runner metadata, slice key,
+  `madeRefundId` and the owed figure's own attribution
+  (`failedRefundDebtStillPaid`), by no second rule.
+- **Nothing is decided over a row that may be sending it** (`rowSendingRefund`): it
+  must not close on a failed refund.
+- **What is not certain is held**: a row raised dead (`raised-may-be-paid`), never
+  sent, officers told once, where
+  - only an amount says another refund paid it, or two debts could have made it;
+  - the booking changed or was refunded while both counted, or may be
+    changing now (`moneySizedSince`);
+  - an equal refund counts and pays nothing known (`equalRefundPaysNothingKnown`);
+  - the slice freed on an open row would read as paid by a refund that may be
+    spent. The slice is marked, and the failure's own row owes it.
+- **"Paid another way" comes first**: `INV-PAY-142`.
+- Refunds failed in one delivery are decided together.
+- **Limit:** a held row reads as owed even once the member is paid.
+- Pinned by `card-refund-debt-still-paid.test.ts`,
+  `card-refund-failed-later.test.ts`, `card-refund-failed-later-held.test.ts` and
+  `card-refund-earlier-key.realdb.test.ts`.

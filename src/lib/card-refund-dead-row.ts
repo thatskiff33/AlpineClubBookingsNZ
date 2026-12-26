@@ -24,7 +24,7 @@ import {
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
-import { heldOnAppRefund, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { saysWaitingWillNotHelp, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
@@ -373,8 +373,8 @@ export function paidAnotherWayRefusal(
       : null;
   }
   if (failedLater.length === 0) return null;
-  // #5535: nothing sends a row held on the app's own refund, so its officer is told what to do instead of waiting.
-  return heldOnAppRefund(operation.lastError)
+  // #5535: nothing sends a row held on the app's own refund, or on one that has failed since, so its officer is told what to do instead of waiting.
+  return saysWaitingWillNotHelp(operation.lastError)
     ? "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. Pay only that, write it in Comments on the member's record, and tell whoever looks after the site."
     : "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.";
 }

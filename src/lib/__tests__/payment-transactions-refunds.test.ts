@@ -54,8 +54,8 @@ vi.mock("@/lib/card-refund-cap-overflow", async (importOriginal) => ({
 }));
 vi.mock("@/lib/card-refund-failed-later", () => ({
   keepFailedLaterCardRefundsOwed: failedLater.keep,
-  alertFailedLaterCardRefunds: failedLater.alert,
 }));
+vi.mock("@/lib/card-refund-failed-later-alert", () => ({ alertFailedLaterCardRefunds: failedLater.alert }));
 // #4516 (M4c): R12/R13 and the reservation step run on PostgreSQL (`member-money-refunds.realdb.test.ts`); here,
 // where the one cash writer calls them, with what, and that a sender reserves each slice before Stripe.
 const journal = vi.hoisted(() => ({

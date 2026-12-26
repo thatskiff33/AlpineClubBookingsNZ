@@ -14,12 +14,9 @@ import Stripe from "stripe";
 import { formatCents } from "@/lib/utils";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { isRootPrismaClient, withStoreTransaction } from "@/lib/db-transaction";
-import {
-  alertFailedLaterCardRefunds,
-  keepFailedLaterCardRefundsOwed,
-  type FailedLaterCardRefundDebt,
-  type FailedLaterKind,
-} from "@/lib/card-refund-failed-later";
+import { keepFailedLaterCardRefundsOwed, type FailedLaterKind } from "@/lib/card-refund-failed-later";
+import { alertFailedLaterCardRefunds } from "@/lib/card-refund-failed-later-alert";
+import type { FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { markOwnRefundsOnMovedDebts } from "@/lib/card-refund-moved-debt";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
 import { alertCardRefundCapOverflow, readCardRefundCapOverflow, type CardRefundCapOverflow } from "@/lib/card-refund-cap-overflow";

@@ -254,7 +254,8 @@ export function scanLock1Transactions(
   };
 
   for (const site of collectAdvisoryLockSites(sources)) {
-    if (site.tier !== "GLOBAL") continue;
+    // A `pg_try_` call never waits for the key, so its transaction has no wait to budget (`INV-LOCK-006`).
+    if (site.tier !== "GLOBAL" || !site.waits) continue;
     const file = parse(site.rel);
     walkOut(file, deepestNodeAt(file.source, site.offset), [site.qualifiedKey]);
   }
