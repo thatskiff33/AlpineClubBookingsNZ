@@ -2388,6 +2388,18 @@ describe("a mark that a grant's overlap was sorted in Xero", () => {
     expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
   });
 
+  it("refuses to approve a mark Xero no longer supports, or when Xero could not be read", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    const approve = () => reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver");
+    // Xero holds the grant's $25 again: it is held back from conversion, so nothing reads as credited twice.
+    mockReadXeroCashCreditDocument.mockResolvedValue({ ...CASH_ROW, remainingCents: 5_000, totalCents: 5_000, documentDate: null });
+    await expect(approve()).rejects.toThrow(/nothing to mark/);
+    // The request could not be found when Xero was to be read, before the transaction, so there is no reading to judge by.
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValueOnce(null);
+    await expect(approve()).rejects.toThrow(/could not be read/);
+    expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+  });
+
   it("claims only a request still pending, and a lost claim leaves no audit row", async () => {
     const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
     prismaMock.adminCreditAdjustmentRequest.updateMany.mockImplementation(async ({ where }: any) => ({ count: where.status === "PENDING" ? 0 : 1 }));
