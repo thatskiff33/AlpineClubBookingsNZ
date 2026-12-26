@@ -36,7 +36,9 @@ import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review
 import {
   primaryInvoiceGapAnchors,
   primaryInvoiceReplayCutoff,
+  cashTakenByQueuedInvoice,
   readGapInvoiceOnAnchors,
+  readQueuedGapInvoiceCovering,
   readPrimaryInvoiceFeeAtLink,
   racingMarkedEdits,
   racingReductionSettlement,
@@ -65,13 +67,7 @@ import {
   readReceiptClaimedIntents,
   readSupplementaryRecordedIntents,
 } from "@/lib/additional-capture-recorder";
-import { isPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { queueReceiptsForUnrecordedCaptures } from "@/lib/additional-capture-receipt-enqueue";
-import {
-  readQueuedOutboxPayload,
-  supplementaryInvoiceBilledCents,
-  XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
-} from "@/lib/xero-operation-outbox-payload";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 /** The change fee an invoice's lines bill: its change-fee lines, as Xero adds them. */
@@ -475,12 +471,6 @@ async function reviewUnstoredRelink(input: {
   return { ...NO_GAP, gapCents, reviewOperationId: review.operationId };
 }
 
-/** What the invoice a gap run queued takes of the captured cash: all it bills where it records a payment, else nothing. */
-function cashTakenByQueuedInvoice(requestPayload: unknown): number {
-  const queued = readQueuedOutboxPayload(requestPayload);
-  return queued?.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE && queued.recordPayment === true ? queued.priceDiffCents + queued.changeFeeCents : 0;
-}
-
 /**
  * Bills, or hands to the treasurer, the gap between what the booking was worth
  * when the invoice link was saved and what the primary invoice billed
@@ -667,8 +657,8 @@ export async function queuePrimaryInvoiceWorthGap(input: {
   // there first. One this gap queued itself, for at least the gap, is the gap's;
   // any other leaves the remainder unbilled, which the treasurer is told.
   if (queued.outcome === "short-sent" || queued.outcome === "short-in-flight") {
-    const { operation: standing } = await readGapInvoiceOnAnchors(anchorIds);
-    if (standing && standing.status !== "CANCELLED" && isPrimaryInvoiceGapPayload(asRecord(standing.requestPayload)) && (supplementaryInvoiceBilledCents(standing.requestPayload) ?? 0) >= gapCents) {
+    const standing = await readQueuedGapInvoiceCovering(anchorIds, gapCents);
+    if (standing) {
       return { ...NO_GAP, gapCents, queueOperationId: standing.id, alreadyQueued: true, cashTakenCents: cashTakenByQueuedInvoice(standing.requestPayload) };
     }
     return raiseReview(

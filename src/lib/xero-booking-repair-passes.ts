@@ -483,8 +483,7 @@ async function applyQueuedAction(
       action.resultMessage = result.message;
 
       if (
-        queued &&
-        waitForConfirmedAdditionalPayment === true &&
+        queued && waitForConfirmedAdditionalPayment === true &&
         paymentIntentId &&
         bookingModificationId
       ) {
