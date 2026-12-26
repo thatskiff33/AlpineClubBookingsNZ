@@ -20,7 +20,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
@@ -404,6 +404,20 @@ async function putBack(taskId: string): Promise<unknown> {
       await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 12_000, owedCents: 0 });
     });
 
+    it("MUTATION OPEN MISTAKE LAST: a refund whose own receipt is not known goes on a dismissed transfer's before an open mistake's, so the mistake can still be closed", async () => {
+      const dismissedId = await mistakeRaised("ORGANISATION");
+      await close(dismissedId, "raised-in-error");
+      await deliverPayments([FIRST, MISTAKE, REAL]);
+      const [first, , mistake] = await tasksNow();
+      expect(mistake).toMatchObject({ status: "OPEN", amountCents: 18_000 });
+      await markPaid(first.id);
+      const { id: promisedId } = await prisma.manualRefundTask.create({ data: { bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: refundRequestHandBackOccurrenceKey(`${PREFIX}-request`), amountCents: 5_000, raisedAmountCents: 5_000, reason: "race-1136 request" } });
+      await markPaid(promisedId);
+      expect(await receiptsNow()).toMatchObject([{ refundedAmountCents: 12_000 }, { refundedAmountCents: 5_000 }, { refundedAmountCents: 0 }]);
+      await close(mistake.id, "never-arrived");
+      expect(await receiptsNow()).toMatchObject([{ amountCents: 12_000 }, { amountCents: 18_000 }, { amountCents: 0 }]);
+    });
+
     it("MUTATION PUT BACK FOR LESS: 60 of the mistake's 180 promised elsewhere, it goes back for 120; never arrived, all 180 comes off while it is still in Xero", async () => {
       const mistakeId = await mistakeRaised("MEMBER");
       await close(mistakeId, "raised-in-error");
@@ -663,7 +677,7 @@ async function putBack(taskId: string): Promise<unknown> {
       await expect(markPaid(mistakeId)).rejects.toMatchObject({ status: 409 });
       expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: mistakeId } })).toMatchObject({ status: "DISMISSED", completedAt: new Date("2026-07-01T00:00:00.000Z"), completedByMemberId: null, neverArrivedReceiptCents: 18_000 });
       expect(reread).toHaveBeenCalledTimes(1);
-      await expect(putBack(mistakeId)).rejects.toThrow(REOPEN_NEWER_LATE_CASH_TASK_MESSAGE);
+      await expect(putBack(mistakeId)).rejects.toThrow(REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE);
       await expectBooks({ netCents: 0, receivedCents: 31_000, refundedCents: 0, owedCents: 19_000 });
     });
 

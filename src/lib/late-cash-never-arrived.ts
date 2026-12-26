@@ -91,19 +91,23 @@ async function unnamedReceiptOf<R extends { id: string; amountCents: number; ref
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const isOpenTask = (task: { status: ManualRefundTaskStatus }) => task.status === ManualRefundTaskStatus.OPEN;
+
 /**
  * The receipts the payment's other tasks were raised with, but for those already
- * paid: a dismissed one can be put back. A refund goes on
- * them last: its own receipt may not be known (an approved refund request, a task
- * raised before receipts were recorded), and one that lands on another transfer's
- * receipt would stop that transfer being closed as money that never arrived.
+ * paid. A refund goes on them last, and in this order: its own receipt may not be
+ * known (an approved refund request, a task raised before receipts were recorded),
+ * and one that lands on another transfer's receipt would stop that transfer being
+ * closed as money that never arrived. A dismissed task can only be closed so once
+ * it is put back, so the receipts of open ones come after its own.
  */
 export async function receiptsOfOtherUnpaidTasks(tx: Prisma.TransactionClient, input: { taskId: string; paymentId: string }): Promise<string[]> {
   const others = await tx.manualRefundTask.findMany({
     where: { paymentId: input.paymentId, id: { not: input.taskId }, status: { not: ManualRefundTaskStatus.COMPLETED }, lateCashReceiptId: { not: null } },
-    select: { lateCashReceiptId: true },
+    select: { status: true, lateCashReceiptId: true },
   });
-  return others.flatMap((other) => other.lateCashReceiptId ?? []);
+  const [open, dismissed] = [others.filter(isOpenTask), others.filter((other) => !isOpenTask(other))];
+  return [...dismissed, ...open].flatMap((other) => other.lateCashReceiptId ?? []);
 }
 
 /** The payment's columns, then the journal, from the rows as they now stand. */

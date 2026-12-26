@@ -24,7 +24,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { bankTransferRefundPayee } from "@/lib/group-organiser-paid";
-import { REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { HAND_BACK_NEVER_ARRIVED_NOT_READ, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { bankRefundVoidFollowUpReopenAfterCancelMessage, editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import {
   MANUAL_PAYMENT_NOTE_MAX,
@@ -334,11 +334,13 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
   } catch (error) {
     if (!(error instanceof UnfinishedReopenError)) throw error;
   }
-  await finishUnfinishedReopen(taskId, actingMemberId);
+  const invoiceReadAgain = await finishUnfinishedReopen(taskId, actingMemberId);
   try {
     return await door();
   } catch (error) {
     if (error instanceof UnfinishedReopenError) throw new ManualBookingPaymentError(UNFINISHED_REOPEN_RACED_MESSAGE, 409);
+    // ALP-1136: the door only says the task is closed, so the officer is told here that its invoice was not read.
+    if (invoiceReadAgain === false && error instanceof ManualBookingPaymentError) throw new ManualBookingPaymentError(`${error.message} ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`, error.status);
     throw error;
   }
 }
@@ -353,9 +355,10 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
  * debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry says so.
  * ALP-1136: a late transfer's receipt gets its cents back too. But where a newer task may hold the same money, which
  * this release's own reopen refuses, the task is closed again as never arrived instead (`recloseReplacedLateCash`),
- * and its invoice is read again after the commit, as after an officer's own such close.
+ * and its invoice is read again after the commit, as after an officer's own such close. Answers whether it was read,
+ * or null when none was due.
  */
-async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<void> {
+async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<boolean | null> {
   const { journal } = await resolveBookingDoorClock();
   const reclosed = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -384,7 +387,7 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
     });
     return null;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
-  if (reclosed) await rereadInvoiceOfNeverArrivedTask(reclosed);
+  return reclosed ? rereadInvoiceOfNeverArrivedTask(reclosed) : null;
 }
 
 /**
@@ -392,7 +395,7 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
  * same money, so the member would be owed it twice. Closed again as it was, under the same locks and claim: the debt
  * that reopen restored is withdrawn and the receipt stays at 0. The door that found it then answers that it is closed.
  * No officer is named as closing it, because none did: no server, an older one included, puts such a task back again
- * (`REOPEN_ONLY_OFFICER_DISMISSAL_MESSAGE`). The audit entry names who was acting. Answers the task it closed, or null
+ * (`REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE`). The audit entry names who was acting. Answers the task it closed, or null
  * when another run did.
  */
 async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: BookingJournalContext, { task, unfinished, actingMemberId }: {
@@ -454,7 +457,7 @@ async function reopenInTransaction(
   }
   if (task.completedByMemberId === null) {
     throw new ManualBookingPaymentError(
-      task.neverArrivedReceiptCents == null ? REOPEN_ONLY_OFFICER_DISMISSAL_MESSAGE : REOPEN_NEWER_LATE_CASH_TASK_MESSAGE, // ALP-1136: `recloseReplacedLateCash`
+      task.neverArrivedReceiptCents == null ? REOPEN_ONLY_OFFICER_DISMISSAL_MESSAGE : REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE, // ALP-1136
       409,
     );
   }

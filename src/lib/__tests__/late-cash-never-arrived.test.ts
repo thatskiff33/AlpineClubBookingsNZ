@@ -144,8 +144,8 @@ describe("taking the receipt out, and putting it back", () => {
   });
 });
 
-it("MUTATION: a refund goes last on the receipts of the payment's other tasks not paid yet, a dismissed one too: it can be put back", async () => {
-  taskFindMany.mockResolvedValue([{ lateCashReceiptId: "receipt-2" }, { lateCashReceiptId: "receipt-3" }]);
+it("MUTATION: a refund goes last on the receipts of the payment's other tasks not paid yet: a dismissed one can be put back, but an open one can be closed as never arrived now, so its receipt is the very last", async () => {
+  taskFindMany.mockResolvedValue([{ status: "OPEN", lateCashReceiptId: "receipt-3" }, { status: "DISMISSED", lateCashReceiptId: "receipt-2" }]);
   await expect(receiptsOfOtherUnpaidTasks(tx, { taskId: "task-1", paymentId: "payment-1" })).resolves.toEqual(["receipt-2", "receipt-3"]);
   expect(taskFindMany.mock.calls[0][0].where).toEqual({ paymentId: "payment-1", id: { not: "task-1" }, status: { not: "COMPLETED" }, lateCashReceiptId: { not: null } });
 });

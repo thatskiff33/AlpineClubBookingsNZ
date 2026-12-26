@@ -10236,7 +10236,7 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   journal, under the Payment row it holds. A lost claim posts and audits
   nothing. A completion reads the receipts of the payment's other unpaid tasks,
   open or dismissed, under `lock(1)`, which every close, reopen and raise of one
-  holds, and places its refund on them last.
+  holds, and places its refund on them last, the open ones' at the very end.
 - **"Not now"** (`setAsideManualRefundTask`) moves no money and changes no state
   another writer reads: one `updateMany where { id, status: OPEN }` writing
   the set-aside columns, no advisory lock, on `LOCK1_HOLDER_TRANSACTION_BUDGET`

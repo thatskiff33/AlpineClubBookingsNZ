@@ -1404,6 +1404,20 @@ describe("#4154 - applyLocalRefundAllocation onlyTransactionIds", () => {
   });
 });
 
+it("MUTATION: ALP-1136: applyLocalRefundAllocation uses the deferred charges after every other, in the order given, newest or not", async () => {
+  const { store, transaction, transactions } = createRefundStore();
+  const receipt = (id: string, day: number) => ({ ...transaction, id, amountCents: 5000, refundedAmountCents: 0, createdAt: new Date(Date.UTC(2026, 1, day)) });
+  transactions.push(receipt("txn_dismissed", 1), receipt("txn_open", 2));
+
+  const placed = await applyLocalRefundAllocation({
+    paymentId: "payment_1", amountCents: transaction.amountCents + 6000, deferTransactionIds: ["txn_dismissed", "txn_open"], store: store as never,
+  });
+
+  expect(placed).toEqual([
+    { transactionId: "txn_1", cents: transaction.amountCents }, { transactionId: "txn_dismissed", cents: 5000 }, { transactionId: "txn_open", cents: 1000 },
+  ]);
+});
+
 describe("#3268 - reconcilePaymentAggregates and the saved-card column (INV-PAY-054)", () => {
   /*
     The failure this pins: the cron retires an unusable card (nulling the pm on

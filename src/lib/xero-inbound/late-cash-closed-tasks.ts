@@ -20,13 +20,13 @@
  * none was recorded, the cash may be new money, and the officers are told once.
  */
 import { ManualRefundTaskDismissalOutcome, ManualRefundTaskStatus, type ManualRefundTaskKind } from "@prisma/client";
-import { isLaterTransfersTask, type LateCashKeyAfter, laterCashHandBackOccurrenceKey, listsEveryPaymentOf } from "@/lib/late-cash-task-marks";
+import { type LateCashKeyAfter, laterCashHandBackOccurrenceKey, listsEveryPaymentOf } from "@/lib/late-cash-task-marks";
 import type { LateCashClosedTaskNotice } from "@/lib/manual-settlement-reversal-event";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { hasUnfinishedReopen } from "@/lib/manual-refund-task-four-way-state";
 import { isCancellationOwnHandBack, isLateCashHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
-import { isNeverArrivedReceipt, reasonBeforeNeverArrived } from "@/lib/xero-inbound/ib-receipt-reasons";
+import { isNeverArrivedReceipt, neverArrivedReceiptCountedCorrections, reasonBeforeNeverArrived } from "@/lib/xero-inbound/ib-receipt-reasons";
 import type { InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
 /** The payment's tasks, as the settle reads them to size a later transfer. */
@@ -64,6 +64,8 @@ export type LateCashTaskRow = {
   neverArrivedReceiptCents: number | null;
 };
 
+type ReceiptRow = Parameters<typeof neverArrivedReceiptCountedCorrections>[0] & { id: string };
+
 export const raisedCentsOf = (tasks: readonly LateCashTaskRow[]) => tasks.reduce((sum, task) => sum + handBackRaisedCents(task), 0);
 
 export const isDismissed = (task: Pick<LateCashTaskRow, "status">) => task.status === ManualRefundTaskStatus.DISMISSED;
@@ -88,19 +90,21 @@ const listedIdsOf = (cash: InvoiceCash) => cash.listedIds ?? null;
 
 /**
  * The cents of a transfer that never arrived. Never less than its receipt held: a reopen may have lowered the task
- * (`reopenForLess`), and the receipt left the books whole. An organisation's first receipt also held the invoice's
+ * (`reopenForLess`), and the receipt left the books whole. One kept at the stored figure also held the invoice's
  * corrections, which are no cash.
  */
-function mistakeCents(task: LateCashTaskRow, listedCorrectionCents: number): number {
-  const receiptCents = (task.neverArrivedReceiptCents ?? 0) - (isLaterTransfersTask(task) ? 0 : listedCorrectionCents);
+function mistakeCents(task: LateCashTaskRow, receipts: readonly ReceiptRow[], listedCorrectionCents: number): number {
+  const receipt = receipts.find((row) => row.id === task.lateCashReceiptId);
+  const receiptCents = (task.neverArrivedReceiptCents ?? 0) - (receipt && neverArrivedReceiptCountedCorrections(receipt) ? listedCorrectionCents : 0);
   return Math.max(handBackRaisedCents(task), receiptCents);
 }
 
 /** Cents on the invoice that officers said never arrived, their payments all still listed: the mistake is still in Xero. */
-export function mistakeStillListedCents(tasks: readonly LateCashTaskRow[], cash: InvoiceCash, listedCorrectionCents: number): number {
+export function mistakeStillListedCents(input: { tasks: readonly LateCashTaskRow[]; receipts: readonly ReceiptRow[]; cash: InvoiceCash; listedCorrectionCents: number }): number {
+  const { tasks, receipts, cash, listedCorrectionCents } = input;
   return tasks
     .filter((task) => isClosedAsNeverArrived(task) && stillListed(task, listedIdsOf(cash)))
-    .reduce((sum, task) => sum + mistakeCents(task, listedCorrectionCents), 0);
+    .reduce((sum, task) => sum + mistakeCents(task, receipts, listedCorrectionCents), 0);
 }
 
 const closedAt = (task: LateCashTaskRow) => ({ id: task.id, createdAt: task.completedAt ?? task.createdAt });

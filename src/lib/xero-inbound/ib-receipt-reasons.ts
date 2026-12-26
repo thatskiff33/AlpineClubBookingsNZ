@@ -99,6 +99,14 @@ export function receiptCountsInvoiceCorrections(
 }
 
 /**
+ * ALP-1136: the same question of one receipt set to 0 because its money never
+ * arrived: whether the cents it held included the invoice's corrections.
+ */
+export function neverArrivedReceiptCountedCorrections(row: { kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus; reason: string | null }): boolean {
+  return receiptCountsInvoiceCorrections([{ ...row, reason: reasonBeforeNeverArrived(row.reason) }]);
+}
+
+/**
  * A captured bank-transfer PRIMARY receipt: the one row filter both
  * `receiptCountsInvoiceCorrections` and `isStoredFigureBankReceipt` apply
  * before asking about the stored figure, so it is written once.

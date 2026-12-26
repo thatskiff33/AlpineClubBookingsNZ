@@ -10,6 +10,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
 import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, neverArrivedReceiptReason } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { isClosedAsNeverArrived, type LateCashTaskRow, mistakeStillListedCents, nextLaterCashOccurrenceKey, receiptsAsPutBack, restingOnClosedTasks, restingStillToTell, toldPaymentGone } from "@/lib/xero-inbound/late-cash-closed-tasks";
 
 const task = (cents: number, overrides: Partial<LateCashTaskRow> = {}): LateCashTaskRow => ({
@@ -51,18 +52,20 @@ describe("closed as money that never arrived", () => {
     ["a report that does not say", undefined, ["first", "false"], 0],
     ["none recorded", ["first"], [], 0],
   ])("MUTATION: comes off the invoice's cash only while the mistake is still in Xero: %s", (_name, listedIds, recorded, expected) => {
-    expect(mistakeStillListedCents([neverArrived(18_000, { lateCashXeroPaymentIds: recorded }), task(5_000)], cash(48_000, listedIds), 0)).toBe(expected);
+    expect(mistakeStillListedCents({ tasks: [neverArrived(18_000, { lateCashXeroPaymentIds: recorded }), task(5_000)], receipts: [], cash: cash(48_000, listedIds), listedCorrectionCents: 0 })).toBe(expected);
   });
 
-  it.each<[string, Partial<LateCashTaskRow>, number, number]>([
-    ["a later transfer's, put back for less before it was closed so: all its receipt held", { amountCents: 12_000, raisedAmountCents: 12_000 }, 0, 18_000],
-    ["the same beside invoice corrections, which a later transfer's receipt never holds", { amountCents: 12_000, raisedAmountCents: 12_000 }, 2_000, 18_000],
-    ["one with no receipt of its own", { neverArrivedReceiptCents: 0 }, 0, 18_000],
-    ["an organisation's first, whose receipt holds the corrections too", { occurrenceKey: null, amountCents: 16_000, raisedAmountCents: 16_000 }, 2_000, 16_000],
-    ["an organisation's first, put back for less", { occurrenceKey: null, amountCents: 5_000, raisedAmountCents: 5_000 }, 2_000, 16_000],
-  ])("MUTATION: the cents that come off for %s", (_name, overrides, listedCorrectionCents, expected) => {
-    const mistaken = neverArrived(18_000, { ...overrides });
-    expect(mistakeStillListedCents([mistaken], cash(48_000, ["first", "false"]), listedCorrectionCents)).toBe(expected);
+  it.each<[string, Partial<LateCashTaskRow>, string, number, number]>([
+    ["a later transfer's, put back for less before it was closed so: all its receipt held", { amountCents: 12_000, raisedAmountCents: 12_000 }, IB_LATER_CASH_REASON, 0, 18_000],
+    ["the same beside invoice corrections, which a later transfer's receipt never holds", { amountCents: 12_000, raisedAmountCents: 12_000 }, IB_LATER_CASH_REASON, 2_000, 18_000],
+    ["one with no receipt of its own", { lateCashReceiptId: null, neverArrivedReceiptCents: 0 }, IB_LATER_CASH_REASON, 0, 18_000],
+    ["an organisation's first, whose receipt was kept at the stored figure, corrections and all", { occurrenceKey: null, amountCents: 16_000, raisedAmountCents: 16_000 }, IB_RECEIPT_KEPT_REASON, 2_000, 16_000],
+    ["the same, put back for less", { occurrenceKey: null, amountCents: 5_000, raisedAmountCents: 5_000 }, IB_RECEIPT_KEPT_REASON, 2_000, 16_000],
+    ["an organisation's first recorded from the invoice's cash, put back for less beside a correction it never held", { occurrenceKey: null, amountCents: 5_000, raisedAmountCents: 5_000 }, IB_RECEIPT_FROM_CASH_REASON, 2_000, 18_000],
+  ])("MUTATION: the cents that come off for %s", (_name, overrides, reason, listedCorrectionCents, expected) => {
+    const mistaken = neverArrived(18_000, { lateCashReceiptId: "receipt-2", ...overrides });
+    const receipt = { id: "receipt-2", kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", reason: neverArrivedReceiptReason(reason) } as const;
+    expect(mistakeStillListedCents({ tasks: [mistaken], receipts: [receipt], cash: cash(48_000, ["first", "false"]), listedCorrectionCents })).toBe(expected);
   });
 
   const nextKey = (tasks: LateCashTaskRow[], listedIds?: string[] | null) => nextLaterCashOccurrenceKey(tasks, "payment-1", cash(48_000, listedIds));

@@ -162,7 +162,8 @@ import {
   reopenHandBackAfterLateWin,
   reopenManualRefundTask,
 } from "@/lib/manual-refund-task-reopen";
-import { REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { HAND_BACK_NEVER_ARRIVED_NOT_READ, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
 
@@ -1458,10 +1459,10 @@ describe("reopening any journal hand-back restores its debt (#5480)", () => {
       expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ receiptPutBackCents: 18_000 }) }), tx);
     });
 
-    it("MUTATION: is refused once the app closed it again beside a newer task, and says why", async () => {
+    it("MUTATION: is refused with no officer on record as closing it, and claims neither a newer task nor an automatic refund", async () => {
       mocks.findUnique.mockResolvedValue({ ...NEVER_ARRIVED, completedByMemberId: null });
 
-      await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_NEWER_LATE_CASH_TASK_MESSAGE });
+      await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE });
 
       expect(mocks.updateMany).not.toHaveBeenCalled();
     });
@@ -1631,6 +1632,19 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     });
     expect(mocks.withdrawRefundObligation).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ bookingId: "booking-1", scope: "hand-back", id: "task-1" }));
     expect(mocks.createAuditLog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: "booking-payment.manual-refund-task.dismiss", entityId: "task-1" }), tx);
+  });
+
+  it.each([
+    [false, `This refund task has already been closed. ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`],
+    [true, "This refund task has already been closed."],
+  ])("MUTATION: ALP-1136: closed again by the app, its invoice read again %s: the door's refusal says what is left to do", async (read, message) => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
+    mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
+    mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValueOnce(read);
+    const door = closureDoor();
+    door.mockImplementationOnce(async () => { throw new ManualBookingPaymentError("This refund task has already been closed.", 409); });
+
+    await expect(finishing(door)).rejects.toMatchObject({ status: 409, message });
   });
 
   it("a kept hand-back with no payment takes no Payment row", async () => {

@@ -68,6 +68,9 @@ export const HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN =
 /** ...and why one can't be put back on the queue: its money may be the newer task's. */
 export const REOPEN_NEWER_LATE_CASH_TASK_MESSAGE =
   "A newer refund task already covers this booking's later bank transfer, so this one can't be put back. Work from the newer task.";
+/** ...or the app closed it so itself beside a newer task (`recloseReplacedLateCash`), or the officer who did is no longer on record. */
+export const REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE =
+  "This refund was closed because the money never arrived, and no officer is on record as closing it, so it can't be put back. If the money did arrive, look for a newer refund task on this booking. If there is none, return the money and raise its Xero credit note by hand.";
 
 /**
  * Why "the club keeps it" is not offered on a task (`clubKeepsExclusion`), one message each, so no refusal names a
