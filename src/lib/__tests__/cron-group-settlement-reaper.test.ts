@@ -168,11 +168,8 @@ vi.mock("@/lib/group-late-joiner", () => ({
   releaseJoinersLeftBehindPaidSettlements: mocks.releaseLeftBehindJoiners,
 }));
 
-import {
-  groupSettlementReapDeadline,
-  reapableSettlementWhere,
-  reapStaleGroupSettlements,
-} from "@/lib/cron-group-settlement-reaper";
+import { reapStaleGroupSettlements } from "@/lib/cron-group-settlement-reaper";
+import { groupSettlementReapDeadline, reapableSettlementWhere } from "@/lib/group-settlement-clean-up";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const NOW = new Date("2026-08-01T00:00:00.000Z");
@@ -185,6 +182,7 @@ function staleSettlement(overrides: Record<string, unknown> = {}) {
     amountCents: 30000,
     // 49 hours old: past the default 48h window.
     updatedAt: new Date(NOW.getTime() - 49 * HOUR),
+    cardPaymentReusedAt: null,
     stripePaymentIntentId: "pi_stale",
     groupBookingId: "group-1",
     groupBooking: {
@@ -215,6 +213,7 @@ function confirmedChild(id: string) {
     finalPriceCents: 14000,
     payment: { changeFeeCents: 1000 },
     member: { email: `${id}@example.com`, firstName: "Jo" },
+    createdAt: new Date(NOW.getTime() - 72 * HOUR),
     updatedAt: new Date(NOW.getTime() - 49 * HOUR),
   };
 }
@@ -1092,18 +1091,34 @@ describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () =>
     expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("expires only the joiners a refunded settlement's clock covers, and all of a failed one's", async () => {
+  it("expires only the joiners a refunded settlement's clock covers: one who joined since the refund is left, and one who joined a failed payment that late is not", async () => {
     const failed = staleSettlement({ id: "settle-failed", status: PaymentStatus.FAILED });
+    const since = { ...confirmedChild("child-since"), createdAt: LONG_AGO };
     mocks.settlementFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([refundedRow(), failed]);
-    mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1")]);
+    mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1"), since]);
 
     const result = await reapStaleGroupSettlements(NOW);
 
-    expect(result).toMatchObject({ expiredSettlements: 2, cancelledChildBookings: 2 });
-    expect(mocks.bookingFindMany.mock.calls.map(([args]) => args.where.createdAt)).toEqual([
-      { lt: LONG_AGO },
-      undefined,
-    ]);
+    expect(result).toMatchObject({ expiredSettlements: 2, cancelledChildBookings: 3 });
+    expect(mocks.bookingUpdateMany.mock.calls.map(([args]) => args.where.id)).toEqual(["child-1", "child-1", "child-since"]);
+  });
+
+  it.each([
+    ["before the scan", 0, (row: object) => mocks.settlementFindMany.mockResolvedValueOnce([row]).mockResolvedValueOnce([])],
+    ["after the scan, before the lock", 1, (row: object) => {
+      mocks.settlementFindMany.mockResolvedValueOnce([staleSettlement()]).mockResolvedValueOnce([]);
+      mocks.settlementFindUnique.mockResolvedValue(row);
+    }],
+  ])("leaves the beds and the payment alone when the payment was handed back near its deadline, %s (ALP-1144)", async (_when, underLock, reads) => {
+    // The deadline was an hour ago, and the organiser was given the payment half an hour before it.
+    reads(staleSettlement({ cardPaymentReusedAt: new Date(NOW.getTime() - 1.5 * HOUR) }));
+    mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1")]);
+
+    expect((await reapStaleGroupSettlements(NOW)).reaped).toBe(0);
+    // Known at the scan, it is not asked about again: nothing reads Xero or takes the lock for it.
+    expect(mocks.settlementFindUnique).toHaveBeenCalledTimes(underLock);
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.cancelPaymentIntent).not.toHaveBeenCalled();
   });
 
   it("leaves a group that has just started paying: the deadline is asked of the row under the lock", async () => {
@@ -1182,20 +1197,17 @@ describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () =>
     expect(mocks.readInvoiceState).not.toHaveBeenCalled();
   });
 
-  it("gives a refunded group's joiner their own full window: one whose place an officer approved since the refund is not cancelled", async () => {
+  it.each([
+    ["refunded", () => refundedRow()],
+    ["failed (ALP-1144)", () => staleSettlement({ status: PaymentStatus.FAILED })],
+  ])("gives a joiner their own full window when the payment was %s: one whose booking changed since is not cancelled", async (_status, row) => {
     const approved = { ...confirmedChild("child-approved"), updatedAt: new Date(NOW.getTime() - 47 * HOUR) };
-    const failed = staleSettlement({ id: "settle-failed", status: PaymentStatus.FAILED });
-    mocks.settlementFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([refundedRow(), failed]);
+    mocks.settlementFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([row()]);
     mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1"), approved]);
 
     await reapStaleGroupSettlements(NOW);
 
-    // The refunded group's one, then both of the failed group's, as before.
-    expect(mocks.bookingUpdateMany.mock.calls.map(([args]) => args.where.id)).toEqual([
-      "child-1",
-      "child-1",
-      "child-approved",
-    ]);
+    expect(mocks.bookingUpdateMany.mock.calls.map(([args]) => args.where.id)).toEqual(["child-1"]);
   });
 
   describe("a group whose check-in day has passed", () => {

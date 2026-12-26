@@ -128,6 +128,9 @@ It is not a confirmed booking.
    or who was not on the bill you paid, books and pays for their own beds; you
    are never charged for them. Full detail is in
    [`UX_FLOW_MAP.md`](../UX_FLOW_MAP.md) (the "Group trip organiser" journey).
+7. Press **Continue** to work out the price. If you change the guests, or go
+   back a step, while it says "Calculating price...", that price is dropped:
+   press **Continue** again when the party and dates are right.
 
 ### 3. Review, confirm, and the hold policies
 

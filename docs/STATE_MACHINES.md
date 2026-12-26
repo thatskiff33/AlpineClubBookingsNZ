@@ -496,15 +496,20 @@ Organiser-pays group children add one cron-driven back path: the
 `group-settlement-reaper` reverts CONFIRMED-unpaid children to
 `PAYMENT_PENDING` when the settlement expires, and cancels those reverted
 children (`PAYMENT_PENDING -> CANCELLED`, #1094) if the settlement is still
-FAILED after a second full window — a settlement retry always wins. A `REFUNDED`
+FAILED after a second full window. A settlement retry always wins, and a joiner
+whose own booking has not sat a full window is left for a later run (ALP-1144). A
+press given back the outstanding card payment puts the first of those off by at
+most two hours. A `REFUNDED`
 settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children
 confirmed with no settlement recorded, which are reverted but, with no
 settlement to time a second window from, not cancelled. Once check-in day has
 passed, neither of those two is reverted or cancelled: the group is kept and the
-treasurer told once (`INV-PAY-016`). A kept `REFUNDED` group whose joiners still
-hold beds stays in Stuck States' stale group settlements until it is paid, those
-joiners are cancelled, or its check-out passes; one with no settlement, or whose
-beds were released before it arrived, is not in that count. A settle that could not
+treasurer told once (`INV-PAY-016`). Stuck States' stale group settlements are
+the groups this clean-up still has something to do for (ALP-1144,
+`src/lib/stuck-state-group-settlements.ts`), with a settlement or without one. A
+group kept past its check-in day stays there while its joiners hold beds, until it
+is paid, they are cancelled, or its check-out passes; one whose beds were released
+before it arrived is not in that count. A settle that could not
 start a payment, card or bank transfer, reverts the children it had just
 confirmed itself (`INV-PAY-032`).
 

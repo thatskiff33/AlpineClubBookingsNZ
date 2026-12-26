@@ -224,7 +224,7 @@ export function WizardErrorActions({
                     variant="outline"
                     className="border-danger-6 text-danger-11 hover:bg-danger-3"
                     onClick={() => void handleRemoveConflictGuest(conflict)}
-                    disabled={removingConflictGuestId === conflict.guestId}
+                    disabled={removingConflictGuestId !== null}
                   >
                     <UserMinus className="mr-2 h-4 w-4" />
                     {removingConflictGuestId === conflict.guestId

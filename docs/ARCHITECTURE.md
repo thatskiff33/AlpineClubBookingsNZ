@@ -1169,7 +1169,9 @@ undelivered bank transfer amount alerts) name theirs only when the caller also
 passes `viewerCanViewFinance`. Each row set is read with the count's own
 `where` and capped at `STUCK_STATE_DETAIL_ROW_CAP`; the page says how many more
 there are (`INV-PAY-156`). The payment counts, their row reads and the shared
-row shape live in `src/lib/stuck-state-payment-signals.ts`.
+row shape live in `src/lib/stuck-state-payment-signals.ts`; which groups count as
+stale is `src/lib/stuck-state-group-settlements.ts`, by the clean-up's own rules in
+`src/lib/group-settlement-clean-up.ts` (`INV-PAY-032`).
 The nightly booking money check and the two credit faults (#4910,
 `INV-PAY-166`) live in `src/lib/stuck-state-money-signals.ts`: what the
 `booking-money-census` job's latest good `CronJobRun` summary found (drift
@@ -2100,7 +2102,8 @@ and its state machine (the wizard's state, effects, and handlers) in the
 `src/app/(authenticated)/book/_hooks/use-booking-wizard` hook, with the page
 shell as a thin consumer that renders the step views. The quote, promo codes and
 credit tick live in `src/hooks/use-booking-price`, which the wizard and the
-booking desk share: a change to the guests, dates or lodge discards them there. Shared admin/member logic lives in
+booking desk share: a change to the guests, dates or lodge discards them there,
+with any price still being worked out. Shared admin/member logic lives in
 `src/lib/`: `admin-member-xero-actions` wraps the Xero contact actions used by
 both the members list and detail page, `member-serialization` centralises DTO
 shape, `member-lifecycle-actions` owns archive/delete request handling, and
