@@ -889,7 +889,14 @@ async function resentTwice(debt: Debt) {
         const after = await owes();
         const newly = owedMore(before, after);
         expect(newly).toHaveLength(batch.length);
-        expect(told.map((each) => (each as { operationId: string }).operationId).sort()).toEqual([...newly].sort());
+        // Each is named once. A run of one still trying can find a refund of its own and leave the failed one's debt owing, so
+        // that one can be named beside it, as perhaps paid.
+        const named = told.map((each) => (each as { operationId: string }).operationId);
+        expect(new Set(named).size).toBe(named.length);
+        expect(named).toEqual(expect.arrayContaining(newly));
+        const beside = told.filter((_each, at) => !newly.includes(named[at]!));
+        expect(beside.length).toBe(others === "still trying" && when === "one by one" && newly.includes(rows[1]!.id) ? 1 : 0);
+        for (const each of beside) expect(each).toMatchObject({ outcome: "re-planned-may-be-paid" });
         for (const each of told) expect(each).toMatchObject({ amountCents: OWED });
         for (const id of newly) if ((await rowOf(id)).attempts === 5) expect((await rowOf(id)).lastError).toMatch(/Stripe has since reported .* failed/);
       }

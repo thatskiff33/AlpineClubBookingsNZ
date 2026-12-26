@@ -9683,7 +9683,8 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   the failed refund owes that again by itself, and the officers are told of it as
   well (`owed-where-counted`). Of two equal debts the amounts cannot say which one the
   refund still standing paid, so both rows are named, and an officer waits for the app to
-  finish with the other before paying one. A refund from before slices carried their key does not say
+  finish with the other before paying one. Where the app has stopped trying each of
+  them, no run can move that refund, and only the row left owing is named. A refund from before slices carried their key does not say
   which of two equal debts sent it: while either row is untouched the report is
   refused, for as long as that takes. After several failures on one booking, two held
   rows can each read the same missing amount as owed, so each says to add up what the

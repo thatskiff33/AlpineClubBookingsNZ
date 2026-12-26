@@ -445,8 +445,9 @@ async function owedOnOpenRow(
   }
   // With tries left the runner finds the refund that pays it, before it sends. With none, a person is told to look for it.
   const exhausted = isPaymentRecoveryOperationExhausted(row);
-  // Of equal debts, the refund that pays this one now may have counted on another until now: with no run left here to look, that one is named.
-  const owedInstead = exhausted ? (paidAlready?.owedInstead ?? []) : [];
+  // Of equal debts, the refund that pays this one now may have counted on another until now, which is then named. So is this
+  // one while either is still tried: a run of the other can find its own refund, and leave this one owing.
+  const owedInstead = paidAlready?.owedInstead ?? [];
   // A row held on refunds keeps them, and why: where it owes again, `tellOfHeldRows` says that this one has failed (#5535).
   const heldOn = exhausted ? refundsToCheckIn(row.lastError) : [];
   const outcome = !exhausted ? "re-planned"
@@ -482,7 +483,8 @@ async function owedOnOpenRow(
     if (!elsewhere) return {};
     return { debt: { outcome: "owed-elsewhere", operationId: elsewhere.operationId, bookingId: row.bookingId, paymentIntentId: row.paymentIntentId, amountCents: owedElsewhereCents(paidBy), stripeRefundId: refund.id } };
   }
-  if (owedInstead.length > 0) return { debt: owedWhereCounted(owedInstead, failure), owedOn: owedInstead.map(({ operationId }) => operationId) };
+  const instead = { debt: owedWhereCounted(owedInstead, failure), owedOn: owedInstead.map(({ operationId }) => operationId) };
+  if (exhausted && instead.debt && !failed.recoveryOperations.some((each) => instead.owedOn.includes(each.id) && !isPaymentRecoveryOperationExhausted(each))) return instead;
   if (stillPaidBy !== undefined) {
     await auditFailedLaterNotResent(tx, { ...failure, why: `refund ${stillPaidBy} counts toward the card refund it was made for, so nothing more is owed on that one` });
     return {};
@@ -496,7 +498,8 @@ async function owedOnOpenRow(
       amountCents: plan[sliceIndex]?.amountCents ?? refund.amount,
       stripeRefundId: refund.id,
     },
-    ...(outcome === "owed-on-held-row" ? { owedOn: [row.id] } : {}),
+    alsoOwing: instead.debt,
+    owedOn: outcome === "owed-on-held-row" ? [row.id] : instead.owedOn,
   };
 }
 
@@ -543,7 +546,7 @@ export async function keepFailedLaterCardRefundOwed(
 
   const onOpenRow = "row" in found ? await owedOnOpenRow(tx, { owner: found, refund, kind, failure }) : { raise: found };
   const alsoOwing = "row" in found ? owedWhereCounted(found.alsoOwing ?? [], failure) : undefined;
-  if (!("raise" in onOpenRow)) return onOpenRow.readAsRefused ? onOpenRow : { ...onOpenRow, alsoOwing };
+  if (!("raise" in onOpenRow)) return onOpenRow.readAsRefused ? onOpenRow : { ...onOpenRow, alsoOwing: alsoOwing ?? onOpenRow.alsoOwing };
   const owner = onOpenRow.raise;
 
   // #5535: one an officer said paid no debt (an Undo, or "paid none of these") owes nothing by failing, whatever it
@@ -675,13 +678,13 @@ export async function keepFailedLaterCardRefundsOwed(
   for (const { refund, kind } of seen) {
     const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null;
     const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds, alsoFailing: failing });
-    if (decided.debt) decisions.debts.push(decided.debt);
+    if (decided.debt) (decided.debt.outcome === "owed-where-counted" ? alsoOwing : decisions.debts).push(decided.debt);
     if (decided.alsoOwing) alsoOwing.push(decided.alsoOwing);
     // A replay re-plans a slice once, so a held row that owes for it is told of once too.
     if (kind === "transition" || decided.owedOn?.length) failures.push({ stripeRefundId: refund.id, owedOn: decided.owedOn ?? [] });
     if (decided.readAsRefused) decisions.readAsRefused.push(refund.id);
   }
-  // A row that its own refund's failure in this delivery already names is not told of twice.
+  // A row that a refund's failure in this delivery already names as its own is not told of twice.
   decisions.debts.push(...alsoOwing.filter(({ operationId }) => !decisions.debts.some((debt) => debt.operationId === operationId)));
   // #5535: whoever was told to wait on one of these refunds is told that it has failed.
   const told = await tellOfHeldRows(tx, { paymentId, paymentTransactionId, failures, debts: decisions.debts });

@@ -899,20 +899,31 @@ describe("#5535: a debt refunded twice", () => {
     const older = row({ id: "op-d", idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [slice()] });
     const others = (count: number) => [refundRow("re_1", "failed"), ...[refundRow("re_a", "succeeded", 6), refundRow("re_b", "succeeded", 7)].slice(0, count)];
 
-    it("MUTATION: with its tries spent, says on its row that the refund counted on the other debt may have paid it, and names the row that now owes", async () => {
-      const tx = twiceTx([newer({ attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null }), older], others(1));
+    const spent = { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null };
+
+    it("MUTATION: with its tries spent, says the refund counted on the other debt may have paid it, and names both", async () => {
+      const tx = twiceTx([newer(spent), older], others(1));
+      expect(await keep(tx, keyed)).toMatchObject({ debt: { outcome: "re-planned-may-be-paid", operationId: "op-open" }, alsoOwing: { outcome: "owed-where-counted", operationId: "op-d", amountCents: 4_000 }, owedOn: ["op-d"] });
+      expect(replan(tx)?.data).toMatchObject({ lastError: expect.stringContaining("may already have paid the member") });
+      // Marked with the failed refund, too: by the marks alone nobody would say that the other one owes.
+      const marked = twiceTx([newer({ ...spent, allocationPlan: [slice({ madeRefundId: "re_1" })] }), older], others(1));
+      expect(await keep(marked, keyed)).toMatchObject({ debt: { outcome: "re-planned-may-be-paid", operationId: "op-open" }, alsoOwing: { outcome: "owed-where-counted", operationId: "op-d" } });
+    });
+
+    it("MUTATION: with the other's tries spent as well, names only the row that now owes", async () => {
+      const tx = twiceTx([closed("re_c"), newer(spent), { ...older, ...spent }], [refundRow("re_c", "succeeded", 4), ...others(1)]);
       expect(await keep(tx, keyed)).toMatchObject({ debt: { outcome: "owed-where-counted", operationId: "op-d", amountCents: 4_000 }, owedOn: ["op-d"] });
       expect(replan(tx)?.data).toMatchObject({ lastError: expect.stringContaining("may already have paid the member") });
     });
 
-    it("MUTATION: with tries left it is asked for again, and the row that owes is named beside it", async () => {
-      const tx = twiceTx([newer(), older], others(1));
-      expect(await keep(tx, keyed)).toMatchObject({ debt: { outcome: "re-planned", operationId: "op-open" }, alsoOwing: { outcome: "owed-where-counted", operationId: "op-d" } });
+    it.each([["is tried as well", older], ["is held", { ...older, ...spent }]])("MUTATION: with tries left it is asked for again, and the row that owes is named beside it, where that one %s", async (_which, other) => {
+      const tx = twiceTx([newer(), other], others(1));
+      expect(await keep(tx, keyed)).toMatchObject({ debt: { outcome: "re-planned", operationId: "op-open" }, alsoOwing: { outcome: "owed-where-counted", operationId: "op-d" }, owedOn: ["op-d"] });
     });
 
     it("MUTATION: a row raised for the same debt may have paid it, so the 40.00 is held on a row of its own", async () => {
       const raised = row({ id: "op-e", status: "SUCCEEDED", nextRetryAt: null, succeededAt: at(20), idempotencyKey: "card_refund_failed_later_re_x", createdAt: at(15), allocationPlan: [slice({ madeByOperationId: "op-open", madeRefundId: "re_e" })] });
-      const tx = twiceTx([newer({ attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null }), older, raised], [...others(1), refundRow("re_x", "failed", 8), refundRow("re_e", "succeeded", 16)]);
+      const tx = twiceTx([newer(spent), older, raised], [...others(1), refundRow("re_x", "failed", 8), refundRow("re_e", "succeeded", 16)]);
       expect(await keep(tx, keyed)).toMatchObject({ debt: { outcome: "raised-may-be-paid", amountCents: 4_000 } });
     });
 
