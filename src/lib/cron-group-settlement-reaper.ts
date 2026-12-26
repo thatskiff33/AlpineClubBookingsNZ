@@ -106,6 +106,7 @@ import {
   claimedMomentsAgo,
   claimsWithNoSettlementWhere,
   GROUP_PLACE_SELECT,
+  groupPlaceUnchangedWhere,
   groupSettlementReapDeadline,
   groupSettlementReleaseDeadline,
   joinerHasHadTheirTime,
@@ -903,8 +904,11 @@ async function cancelReapedChildren(
     for (const child of children) {
       // Status-guarded cancel (#1881): PAYMENT_PENDING -> CANCELLED only, so a
       // concurrent settle retry that moved a child on cannot be clobbered.
+      // ALP-1190: and only while the time judged above still stands. An officer's
+      // capacity hold takes the lodge's key, not lock(1), so it can be saved
+      // between that read and this write: the joiner then keeps their place.
       const cancelled = await tx.booking.updateMany({
-        where: { id: child.id, status: BookingStatus.PAYMENT_PENDING },
+        where: { id: child.id, status: BookingStatus.PAYMENT_PENDING, ...groupPlaceUnchangedWhere(child) },
         data: {
           status: BookingStatus.CANCELLED,
           ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
