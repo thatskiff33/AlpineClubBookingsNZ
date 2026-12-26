@@ -129,18 +129,10 @@ export default function AdminBookPage() {
   const activeLodgeIdRef = useRef<string | null>(lodgeId);
   const dateSelectionSequenceRef = useRef(0);
   const dateSelectionAbortRef = useRef<AbortController | null>(null);
-  const quoteSequenceRef = useRef(0);
-  const quoteAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     activeLodgeIdRef.current = lodgeId;
   }, [lodgeId]);
-  useEffect(
-    () => () => {
-      dateSelectionAbortRef.current?.abort();
-      quoteAbortRef.current?.abort();
-    },
-    [],
-  );
+  useEffect(() => () => dateSelectionAbortRef.current?.abort(), []);
   // #2701: the lodge this booking will be written against, named on screen
   // before anything is written. Null means the page cannot say — and the create
   // is refused server-side rather than defaulted, so it is never a silent
@@ -173,8 +165,11 @@ export default function AdminBookPage() {
     discarded,
     discardPrice,
     resetPrice,
+    priceLoading,
+    startQuote,
+    watchQuote,
+    dropPendingQuote,
   } = useBookingPrice<PriceQuote>();
-  const [priceLoading, setPriceLoading] = useState(false);
   // Every message here is the result of an officer's action — a step, a quote,
   // a create or a draft — so it is announced and focused, and a repeat of the
   // same refusal is announced again (#4975).
@@ -322,24 +317,12 @@ export default function AdminBookPage() {
     pendingRequest?.abort();
   }
 
+  /** Every change of member, party, stay or lodge, and going back a step: `watchQuote` tells a refused press of it too. */
   function invalidatePendingQuote() {
-    quoteSequenceRef.current += 1;
-    quoteAbortRef.current?.abort();
-    quoteAbortRef.current = null;
-    setPriceLoading(false);
+    dropPendingQuote();
     // So are the questions asked about the booking that quote priced.
     drop();
     setInFlight((press) => press && { ...press, onPage: false });
-  }
-
-  /**
-   * Is the quote now on the page still there later? THE ONE TEST of whether a
-   * quote or a refused press still belongs to this page: a change of member,
-   * party, stay or lodge, and going back a step, all drop the quote.
-   */
-  function watchQuote() {
-    const sequence = quoteSequenceRef.current;
-    return () => sequence === quoteSequenceRef.current;
   }
 
   // One booking's party and stay change only here, because the quote, the codes
@@ -566,10 +549,7 @@ export default function AdminBookPage() {
     }
     const requestedMemberId = selectedMember.id;
     invalidatePendingQuote();
-    const ownsQuote = watchQuote();
-    const controller = new AbortController();
-    quoteAbortRef.current = controller;
-    setPriceLoading(true);
+    const quote = startQuote();
     const checkInStr = checkIn!;
     const checkOutStr = checkOut!;
     const fallback = QUOTE_FAILED;
@@ -578,7 +558,7 @@ export default function AdminBookPage() {
       const res = await fetch("/api/bookings/quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
+        signal: quote.signal,
         body: JSON.stringify({
           checkIn: checkInStr,
           checkOut: checkOutStr,
@@ -593,15 +573,14 @@ export default function AdminBookPage() {
       });
       if (!res.ok) throw new ApiRefusalError(quoteRefusal(res.status, await readApiErrorBody(res)));
       const data = await res.json();
-      if (!ownsQuote()) return;
+      if (!quote.isCurrent()) return;
       setPriceQuote(data);
       setStep("review");
     } catch (quoteError) {
       if (quoteError instanceof DOMException && quoteError.name === "AbortError") return;
-      if (ownsQuote()) actionFailure.fail(refusalMessageOr(quoteError, fallback));
+      if (quote.isCurrent()) actionFailure.fail(refusalMessageOr(quoteError, fallback));
     } finally {
-      if (ownsQuote()) setPriceLoading(false);
-      if (quoteAbortRef.current === controller) quoteAbortRef.current = null;
+      quote.finish();
     }
   }
 
@@ -894,7 +873,7 @@ export default function AdminBookPage() {
               The wording here used to say they "may CONTINUE" with a failed
               list. They may not, and have not since this branch: the quote and
               the create both hard-refuse without a resolved lodge (see
-              `startQuote` above). The notice explains the outage; it does not
+              `handleGuestsDone` above). The notice explains the outage; it does not
               offer a way past it.
             */}
             <LodgeOptionsUnavailableNotice
