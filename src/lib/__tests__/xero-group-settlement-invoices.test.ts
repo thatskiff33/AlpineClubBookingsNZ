@@ -1540,6 +1540,27 @@ describe("the bound-invoice rule in the create worker (#3642)", () => {
       expect(mocks.failSync).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["still holds its row: it stores the repaired request and asks again", 1, 1],
+      ["has lost its row: it does neither", 0, 0],
+    ])("a run whose contact is replaced after Xero refused it, and which %s", async (_case, count, asked) => {
+      mocks.settlementFindUnique.mockResolvedValue(settlement(GroupBookingStatus.OPEN));
+      const { retryXeroWriteWithContactRepair } = await import("@/lib/xero-contacts");
+      vi.mocked(retryXeroWriteWithContactRepair).mockImplementationOnce(async ({ operationId, buildRequestPayload, persistUpdatedOperation, run }) => {
+        mocks.storeRequest.mockResolvedValueOnce({ count });
+        await persistUpdatedOperation!({ operationId: operationId!, requestPayload: buildRequestPayload("contact-2") });
+        return run({ contactId: "contact-2" });
+      });
+      const ended = createXeroInvoiceForGroupSettlement("settle-1", { syncOperation: xeroClaim("op-1") });
+      if (asked) await expect(ended).resolves.toBe("inv-1");
+      else await expect(ended).rejects.toThrow("no longer holds its invoice request");
+      expect(mocks.accountingApi.createInvoices).toHaveBeenCalledTimes(asked);
+      expect(mocks.storeRequest).toHaveBeenLastCalledWith({
+        where: { id: "op-1", status: "RUNNING", startedAt: TEST_XERO_CLAIMED_AT },
+        data: { requestPayload: expect.objectContaining({ invoices: [expect.objectContaining({ contact: { contactID: "contact-2" } })], childBookingIds: ["child-1"] }) },
+      });
+    });
+
     it("names nobody on a row a later attempt has replaced", async () => {
       mocks.opCorrelationKey.current = "group-settlement:settle-1:invoice:v1";
       mocks.createRowKeys.current = ["group-settlement:settle-1:invoice:v1", "group-settlement:settle-1:invoice:attempt-1:v1"];

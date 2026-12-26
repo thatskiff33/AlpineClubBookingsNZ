@@ -266,6 +266,19 @@ async function assertLinesBillTheSettledJoiners(
 }
 
 /**
+ * ALP-1144: stores a run's full request only while it holds the row. One that
+ * lost it (a stale reset, then a Retry) answers false: it writes nothing over
+ * the next run's joiners, and asks Xero for nothing more.
+ */
+async function storeRequestWhileHeld(claim: XeroOperationClaim, requestPayload: unknown): Promise<boolean> {
+  const stored = await prisma.xeroSyncOperation.updateMany({
+    where: { id: claim.id, ...ownRunningClaim(claim) },
+    data: { requestPayload: sanitizeForJson(requestPayload) },
+  });
+  return stored.count === 1;
+}
+
+/**
  * Raise (or re-link) the single combined Xero invoice for an Internet Banking
  * group settlement and email it to the organiser. Idempotent: an active
  * settlement that already carries a `xeroInvoiceId` re-links and returns it
@@ -464,12 +477,7 @@ export async function createXeroInvoiceForGroupSettlement(
   const requestPayload = { invoices: [buildInvoice(contactId)], ...lines.operationRecord };
 
   if (operationClaim) {
-    // ALP-1144: only while this run holds the row. One that lost it writes nothing over the next run's joiners, and asks Xero for nothing.
-    const stored = await prisma.xeroSyncOperation.updateMany({
-      where: { id: operationClaim.id, ...ownRunningClaim(operationClaim) },
-      data: { requestPayload: sanitizeForJson(requestPayload) },
-    });
-    if (stored.count === 0) return null;
+    if (!(await storeRequestWhileHeld(operationClaim, requestPayload))) return null;
   } else {
     const operation = await startXeroSyncOperation({
       direction: "OUTBOUND",
@@ -497,6 +505,9 @@ export async function createXeroInvoiceForGroupSettlement(
         invoices: [buildInvoice(resolvedContactId)],
         ...lines.operationRecord,
       }),
+      persistUpdatedOperation: async ({ requestPayload: repaired }) => {
+        if (!(await storeRequestWhileHeld(operationClaim!, repaired))) throw new Error("This run no longer holds its invoice request, so it did not ask Xero again.");
+      },
       run: ({ contactId: resolvedContactId }) =>
         callXeroApi(
           () =>

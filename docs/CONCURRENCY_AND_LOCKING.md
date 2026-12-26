@@ -7668,8 +7668,8 @@ nobody, nor does a started one that names nobody unless the press's claim read
 that settlement. Until the invoice is recorded, names or lines another run left on
 the row are not read. The worker writes those names on its own row in its first
 fence, under `lock(1)`, so no lock is held while Xero is asked (ALP-1144). A run
-that no longer holds the row stores no request over the next run's and asks Xero
-for nothing (`ownRunningClaim`). A run
+that no longer holds the row stores no request over the next run's, a contact
+repair's included, and asks Xero for nothing more (`storeRequestWhileHeld`). The worker
 names nobody when they do not total the settlement, and raises nothing if the
 lines it then builds bill a joiner it did not name. After a release it writes a
 FAILED or REFUNDED row

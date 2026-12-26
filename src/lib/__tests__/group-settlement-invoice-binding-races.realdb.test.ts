@@ -2161,23 +2161,53 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             expect(await childStatuses()).toEqual(["CANCELLED", "PAYMENT_PENDING", "CANCELLED"]);
           });
 
-          it("a run that stalled with A's lines built, on a row a later run now bills B from: it writes nothing over B and asks Xero for nothing", async () => {
-            await invoiceQueuedForTheFirstJoiner();
-            const queued = await createRow();
-            const stalledRunWakes = await workerHeldWithItsLinesBuilt();
-            // An officer has marked it failed and retried it, and B has taken A's place at the same total.
+          /** The run on that row stalled. An officer marked it failed and retried it, B took A's place at the same total, and a later run is about to bill B. */
+          async function laterRunAboutToBillB(queued: Awaited<ReturnType<typeof createRow>>) {
             vi.setSystemTime(new Date(Date.now() + 16 * 60_000));
             await prisma.xeroSyncOperation.update({ where: { id: queued.id }, data: { status: "PENDING", startedAt: null, requestPayload: queued.requestPayload as object } });
             await leaves(CHILD_A)();
             await child(CHILD_B, "CONFIRMED", 4_500);
             await billable(CHILD_B, 4_500);
-            const laterRunRaises = await workerHeldWithItsLinesBuilt();
+            const raises = await workerHeldWithItsLinesBuilt();
             const named = (await createRow()).requestPayload;
             expect(named).toMatchObject({ namedChildBookingIds: [CHILD_B] });
+            return { raises, named };
+          }
+
+          it("a run that stalled with A's lines built, on a row a later run now bills B from: it writes nothing over B and asks Xero for nothing", async () => {
+            await invoiceQueuedForTheFirstJoiner();
+            const queued = await createRow();
+            const stalledRunWakes = await workerHeldWithItsLinesBuilt();
+            const { raises, named } = await laterRunAboutToBillB(queued);
 
             expect(await stalledRunWakes()).not.toHaveBeenCalled();
             expect((await createRow()).requestPayload).toEqual(named);
-            expect(await laterRunRaises()).toHaveBeenCalledTimes(1);
+            expect(await raises()).toHaveBeenCalledTimes(1);
+            expect((await createRow()).requestPayload).toMatchObject({ childBookingIds: [CHILD_B] });
+          });
+
+          it("the same when it stalled replacing a contact Xero had refused: it does not ask again", async () => {
+            await invoiceQueuedForTheFirstJoiner();
+            const queued = await createRow();
+            const contacts = await import("@/lib/xero-contacts");
+            const [replacing, replaced] = [deferred(), deferred()];
+            const repair = contacts.retryXeroWriteWithContactRepair;
+            const held = vi.spyOn(contacts, "retryXeroWriteWithContactRepair").mockImplementation(((options: Parameters<typeof repair>[0]) =>
+              repair({ ...options, repairContactLink: async () => { replacing.resolve(); await replaced.promise; return "contact-replaced"; } })) as never);
+            const { createInvoices, start } = await workerReadyToRun();
+            createInvoices.mockRejectedValueOnce(Object.assign(new Error("The contact could not be found"), { response: { statusCode: 400 } }));
+            const stalled = start();
+            stalled.catch(() => undefined);
+            await Promise.race([replacing.promise, stalled]);
+            expect((await createRow()).requestPayload).toMatchObject({ childBookingIds: [CHILD_A] });
+            held.mockRestore();
+            const { raises, named } = await laterRunAboutToBillB(queued);
+
+            replaced.resolve();
+            await expect(stalled).rejects.toThrow("no longer holds its invoice request");
+            expect(createInvoices).toHaveBeenCalledTimes(1);
+            expect((await createRow()).requestPayload).toEqual(named);
+            expect(await raises()).toHaveBeenCalledTimes(1);
             expect((await createRow()).requestPayload).toMatchObject({ childBookingIds: [CHILD_B] });
           });
 
