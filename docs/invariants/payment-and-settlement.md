@@ -4914,8 +4914,9 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   is a census class on a booking, or one refund debt unbalanced between
   members (`REFUND_PAYABLE_UNBALANCED`, #5668), keyed by the debt and marked
   repairable or not; one admin email names each new drift finding, never
-  again. One instance at a time runs the alert step. Known classes are never emailed. A send that reached
-  nobody is retried; its run warns on Background Jobs.
+  again. One instance at a time runs the alert step; another skips it. Known
+  classes are never emailed. A send that reached nobody is retried; its run
+  warns on Background Jobs.
 - **No acknowledgements on the server.** Every finding is reported. Drift
   (disagreements, coverage gaps, integrity findings, any other closed-gate
   reason) is a critical Stuck States item; known-class instances are an
