@@ -810,17 +810,37 @@ describe("redact-sensitive-json", () => {
     });
 
     it.each([
-      ['curl "Authorization: Basic password-V2": 401', 'curl "Authorization: Basic [REDACTED]": 401'],
-      ['"token: Bearer my-secret-V2": 401', '"token:[REDACTED] [REDACTED]": 401'],
-      ["token: Bearer 'Password123-V2': rejected", "token:[REDACTED] '[REDACTED]': rejected"],
+      [`curl "Authorization: Basic ${["password", "V2"].join("-")}": 401`, 'curl "Authorization: Basic [REDACTED]": 401'],
+      [`"token: Bearer ${["my", "secret", "V2"].join("-")}": 401`, '"token:[REDACTED] [REDACTED]": 401'],
+      [`token: Bearer '${["Password123", "V2"].join("-")}': rejected`, "token:[REDACTED] '[REDACTED]': rejected"],
     ])("hides a value that holds a credential's word before a quote and a colon: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
 
     it("judges the whole word of a value, not the part before its comma", () => {
-      for (const start of ["newPassword=", "newPassword: Bearer ", "Authorization: Bearer ", "body\\nrefreshToken: "]) {
+      for (const start of ["newPassword=", "newPassword: Bearer ", "Authorization: Bearer ", "body\\nrefreshToken: ", "body\\rtoken: ", "body\\ttoken: Bearer "]) {
         expect(redactSensitiveText(`${start}P@ss,w0rd.9 was refused`)).toBe("[REDACTED]");
       }
+    });
+
+    it.each([
+      ['login failed: password: "x"y', '" for lodge 4'],
+      ["password='ab'c", "' was refused"],
+      ['newPassword="a b"c', " was refused"],
+      ['newPassword=\\"a b\\"c', '\\" was refused'],
+      ['password="P@ss"', " was refused"],
+    ])("judges the whole word that is joined on to a quoted value: %s", (start, end) => {
+      expect(redactSensitiveText(`${start}${start.includes("@") ? "" : "@zz,"}w0rd.9${end}`)).toBe("[REDACTED]");
+    });
+
+    it.each([
+      [`password: a\\ntoken: ${VALUE} x`, "password:[REDACTED] x"],
+      [`x-mcp-principal: \\"a c\\"b\\napi_key: ${VALUE} x`, "x-mcp-principal:[REDACTED]api_key:[REDACTED] x"],
+      [`x\\ttoken: ${VALUE} x`, "x\\ttoken:[REDACTED] x"],
+      [`x\\ntoken: Bearer ab$${VALUE} x`, "x\\ntoken:[REDACTED] [REDACTED] x"],
+      [`x\\ntoken={"v":"a","w":"${VALUE}"} more`, "x\\ntoken=[REDACTED] more"],
+    ])("reads a name after a written line break wherever a name may end a value: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
     });
 
     it.each([

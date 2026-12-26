@@ -288,8 +288,10 @@ const AUTHORIZATION_NAME = "(?:proxy-)?authorization";
 const AUTHORIZATION = `${AUTHORIZATION_NAME}["'\\\\]*\\s*${SEPARATOR}[\\s"'\\\\[]*`;
 /** The same with its scheme, which the rules for those read wherever it starts. */
 const NEXT_AUTHORIZATION = `${AUTHORIZATION}(?:Basic|Bearer)\\s`;
+/** The letter of a line break or tab that is written out, as `\n`. */
+const BREAK_LETTER = "[nrt]";
 /** Where a quote closes a value, and does not open the next one. */
-const VALUE_CLOSED = `(?=["'\`\\\\.:)}\\]>/!?]*(?:[\\s,;&|<]|(?<=\\\\)[nrt]|$))`;
+const VALUE_CLOSED = `(?=["'\`\\\\.:)}\\]>/!?]*(?:[\\s,;&|<]|(?<=\\\\)${BREAK_LETTER}|$))`;
 /**
  * A quoted value, which may be JSON with its quotes escaped, or hold an escaped quote.
  * A backslash may also be its last character: then it ends at the first quote. Node
@@ -309,17 +311,19 @@ const NAME_IN_QUOTES = `(?:${AUTHORIZATION_NAME}|${TEXT_CREDENTIAL_NAMES})["'\\\
  */
 const HEADER_IN_QUOTES = `${AUTHORIZATION_NAME}["'\\\\]+\\s*${SEPARATOR}`;
 /** Where a name starts, which may be joined on to a line break written as `\n`. */
-const NAME_START = "(?:\\b|(?<=\\\\[nrt]))";
+const NAME_START = `(?:\\b|(?<=\\\\${BREAK_LETTER}))`;
+const WRITTEN_BREAK_AT_END = new RegExp(`\\\\${BREAK_LETTER}$`);
 /**
  * `name=value` or `name: value` in a sentence. Where the value runs on into another
  * credential's name (`secret: password: x`), that one's value goes too, and a scheme
  * joined on is left to the rules for those. `,`, `;`, `&` and a space end an unquoted
  * value, because they are what separates it from the next pair: a password that
  * holds one keeps what follows it. Text joined on to a quoted value goes with it, but
- * for what `VALUE_CLOSED` takes for the end of one. A value that is itself an `Authorization` header is left to the scheme rules too.
+ * for what `VALUE_CLOSED` takes for the end of one, and is judged as a word of its own,
+ * because the quoted part may hold a space. A value that is itself an `Authorization` header is left to the scheme rules too.
  */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
-  `${NAME_START}(${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE})\\s*(${SEPARATOR})\\s*(?:(?!["'\\\\]+${NAME_IN_QUOTES})((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED})|((?:[^,\\s;&]*?\\b${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*)*)(?!["'\\\\]*${NEXT_AUTHORIZATION})(?=(${WHOLE_WORD}))((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE}|[^,\\s;&])(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|\\b${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])*))`,
+  `${NAME_START}(${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE})\\s*(${SEPARATOR})\\s*(?:(?!["'\\\\]+${NAME_IN_QUOTES})((?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED})|((?:[^,\\s;&]*?${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*)*)(?!["'\\\\]*${NEXT_AUTHORIZATION})(?=(${WHOLE_WORD}))((?:(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})(?=(${WHOLE_WORD}))|[^,\\s;&])(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])*))`,
   "gi"
 );
 /**
@@ -327,8 +331,8 @@ const TOKEN_KEY_VALUE_PATTERN = new RegExp(
  * "Invalid token: 20261225 in reply". After a longer name, such as `newPassword`, the
  * value still decides for the whole line: see `markFor`. No reply uses the sign-in
  * header's name as a word. A name in quotes or after a line break written as `\n`, an
- * arrow and an escaped quote are how data is printed, not a sentence, so there too the
- * value decides.
+ * arrow and an escaped quote are how data is printed, not a sentence, and a password may
+ * go on after a quote it holds, so there too the value decides.
  */
 const SENTENCE_NAME_PATTERN = new RegExp(
   `\\b(?:${CREDENTIAL_NAME_ALTERNATIVES}|${nameAlternatives(CREDENTIAL_KEYS.filter((name) => name !== "x_mcp_principal"))}|password)$`,
@@ -347,7 +351,7 @@ const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES})\\s*${SEPARATOR}|${A
  * Quotes and backslashes inside a value, with a letter or digit after them. Before
  * another `Authorization` and its scheme, or in a written `\n`, they end it instead.
  */
-const INNER_QUOTES = `["'\\\\]+(?<!\\\\(?=[nrt]))(?=\\w)(?![\\w-]*${NEXT_AUTHORIZATION})`;
+const INNER_QUOTES = `["'\\\\]+(?<!\\\\(?=${BREAK_LETTER}))(?=\\w)(?![\\w-]*${NEXT_AUTHORIZATION})`;
 /** An unquoted value after a scheme. It stops where another scheme, or its header, starts. */
 const SCHEME_VALUE = `(?:(?!\\b(?:(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}))${VALUE_CHAR}|${INNER_QUOTES})+`;
 /** Where another credential starts after a mark that no token holds: a longer name counts too. */
@@ -377,7 +381,7 @@ const SCHEME_VALUE_PATTERN = new RegExp(
  * to, as in `password: abc[1, 2]`. `redactJsonStringCandidate` says why not a colon alone.
  */
 const JSON_CREDENTIAL_PATTERN = new RegExp(
-  `\\b${TEXT_CREDENTIAL_NAMES}\\s*(?:${EQUALS}\\s*|${SEPARATOR}\\s*[^,\\s;&:="'{[]+)(?=${JSON_START.source})`,
+  `${NAME_START}${TEXT_CREDENTIAL_NAMES}\\s*(?:${EQUALS}\\s*|${SEPARATOR}\\s*[^,\\s;&:="'{[]+)(?=${JSON_START.source})`,
   "gi"
 );
 /**
@@ -846,10 +850,11 @@ function redactSecretsInText(value: string, hideJson = true): string {
     )
     .replace(
       TOKEN_KEY_VALUE_PATTERN,
-      (_match, name: string, separator: string, quoted = "", next = "", word = "", rest = "", at = 0, text = "") => {
-        const afterWrittenBreak = /\\[nrt]$/.test(text.slice(Math.max(at - 2, 0), at));
+      (_match, name: string, separator: string, quoted = "", next = "", word = "", rest = "", tail = "", at = 0, text = "") => {
+        const afterWrittenBreak = WRITTEN_BREAK_AT_END.test(text.slice(Math.max(at - 2, 0), at));
         const inSentence =
-          !next && !afterWrittenBreak && separator !== ARROW && !/\\["']/.test(quoted || rest) && SENTENCE_NAME_PATTERN.test(name);
+          !next && !tail && !afterWrittenBreak && separator !== ARROW && !/\\["']/.test(quoted || rest) && SENTENCE_NAME_PATTERN.test(name);
+        if (isSensitiveStringValue(tail)) return `${name}${separator}${HIDDEN_ADDRESS}`;
         return `${name}${separator}${inSentence ? REDACTED_SECRET : markFor(quoted || next + rest, quoted ? "" : next + word)}`;
       }
     )
