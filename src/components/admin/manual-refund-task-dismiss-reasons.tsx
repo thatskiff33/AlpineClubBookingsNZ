@@ -19,14 +19,13 @@ import {
 import { Label } from "@/components/ui/label";
 import { Radio } from "@/components/ui/radio";
 import { Textarea } from "@/components/ui/textarea";
-import { HAND_BACK_DISMISS_REASON_COPY, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { HAND_BACK_DISMISS_REASON_COPY, memberDeclinedWords, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
 import { formatCents } from "@/lib/utils";
 
 /** What pressing the confirm button does, named for the reason chosen. */
-const CONFIRM_LABEL: Readonly<Record<HandBackDismissReason, string>> = {
+const CONFIRM_LABEL: Readonly<Record<Exclude<HandBackDismissReason, "club-keeps">, string>> = {
   "paid-another-way": "Record as paid back",
-  "club-keeps": "The club keeps it",
   "raised-in-error": "Cancel the refund",
   "not-now": "Leave it open",
 };
@@ -43,7 +42,7 @@ export function ManualRefundTaskDismissReasons({
   canEdit,
   onDone,
 }: {
-  task: { id: string; amountCents: number | null; memberName: string; dismissReasons?: HandBackDismissReason[] };
+  task: { id: string; amountCents: number | null; memberName: string; dismissReasons?: HandBackDismissReason[]; refundRequestHandBack?: boolean };
   /** The finance area's edit access, as `ViewOnlyActionButton` takes it (unknown while it loads). */
   canEdit: boolean | undefined;
   onDone: () => Promise<void> | void;
@@ -56,6 +55,8 @@ export function ManualRefundTaskDismissReasons({
   const [inCash, setInCash] = useState<boolean | null>(null);
   const [note, setNote] = useState("");
   const reasons = task.dismissReasons ?? [];
+  // #5740: an approved appeal's refund the member declined is cancelled, not kept, so that one choice reads differently.
+  const declined = memberDeclinedWords(task.refundRequestHandBack === true);
   if (reasons.length === 0) return null;
 
   function start() {
@@ -115,13 +116,14 @@ export function ManualRefundTaskDismissReasons({
             <legend className="text-sm font-medium">Reason</legend>
             {reasons.map((value) => {
               const id = `${noteId}-${value}`;
+              const words = value === "club-keeps" ? declined : HAND_BACK_DISMISS_REASON_COPY[value];
               return (
                 <label key={value} htmlFor={id} className="flex gap-2 rounded-md border border-border p-2 text-sm">
                   <Radio id={id} name={`${noteId}-reason`} className="mt-0.5" checked={reason === value} disabled={busy}
                     onChange={() => setReason(value)} />
                   <span>
-                    <span className="block font-medium">{HAND_BACK_DISMISS_REASON_COPY[value].label}</span>
-                    <span className="block text-xs text-muted-foreground">{HAND_BACK_DISMISS_REASON_COPY[value].description}</span>
+                    <span className="block font-medium">{words.label}</span>
+                    <span className="block text-xs text-muted-foreground">{words.description}</span>
                   </span>
                 </label>
               );
@@ -145,7 +147,7 @@ export function ManualRefundTaskDismissReasons({
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
             <Button type="button" onClick={() => void submit()} disabled={busy || !ready}>
-              {reason ? CONFIRM_LABEL[reason] : "Choose a reason"}
+              {reason === null ? "Choose a reason" : reason === "club-keeps" ? declined.confirm : CONFIRM_LABEL[reason]}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -62,6 +62,24 @@ describe("the dismiss dialog (manual-refund-task-dismiss-reasons)", () => {
     await shown(expected);
     expect(toast.success).not.toHaveBeenCalled();
   });
+
+  // #5740: an approved appeal's declined refund is cancelled, so its choice and button never say the club keeps it.
+  // MUTATION: wording either by its reason alone fails the appeal row.
+  it.each([
+    [true, "The member declined it", "Record as declined", "It is not recorded as booking income."],
+    [false, "The member declined it, so the club keeps it", "The club keeps it", "the club keeps the money as booking income."],
+  ] as const)("words the declined choice for an appeal's refund (%s) and any other", async (refundRequestHandBack, label, confirm, says) => {
+    const fetchMock = stubWrite(() => Response.json({ message: "ok" }));
+    render(<ManualRefundTaskDismissReasons task={{ ...MEMBER, dismissReasons: ["club-keeps", "not-now"], refundRequestHandBack }} canEdit onDone={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.getByText((text) => text.includes(says))).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(new RegExp(label)));
+    fireEvent.change(screen.getByLabelText("Note (required)"), { target: { value: "They want the club to have it" } });
+    fireEvent.click(screen.getByRole("button", { name: confirm }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toMatchObject({ dismissReason: "club-keeps" });
+  });
 });
 
 describe("the lost-dispute reduction (manual-refund-task-dispute-reduction)", () => {
@@ -93,20 +111,21 @@ describe("giving a refund as account credit (manual-refund-task-imported-credit)
   });
 });
 
+const DISMISSED = {
+  id: "task-dismissed",
+  bookingId: "booking-1",
+  amountCents: 4_500,
+  kind: "CANCELLED_BOOKING_HAND_BACK",
+  reason: "Cancelled after a cash payment.",
+  note: "Nothing owed either way.",
+  dismissedAt: "2026-06-25T02:00:00.000Z",
+  bookingDeleted: false,
+  memberName: "Ada Lovelace",
+  checkIn: "2026-08-10T00:00:00Z",
+  checkOut: "2026-08-12T00:00:00Z",
+} as unknown as DismissedManualRefundTask;
+
 describe("putting a dismissal back on the queue (manual-refund-task-reopen-card)", () => {
-  const DISMISSED = {
-    id: "task-dismissed",
-    bookingId: "booking-1",
-    amountCents: 4_500,
-    kind: "CANCELLED_BOOKING_HAND_BACK",
-    reason: "Cancelled after a cash payment.",
-    note: "Nothing owed either way.",
-    dismissedAt: "2026-06-25T02:00:00.000Z",
-    bookingDeleted: false,
-    memberName: "Ada Lovelace",
-    checkIn: "2026-08-10T00:00:00Z",
-    checkOut: "2026-08-12T00:00:00Z",
-  } as unknown as DismissedManualRefundTask;
 
   it.each(contendedRefusalCases("Could not put this item back on the queue."))("%s", async (_name, answer, expected) => {
     stubWrite(answer);
@@ -117,6 +136,17 @@ describe("putting a dismissal back on the queue (manual-refund-task-reopen-card)
     fireEvent.click(dialog.getByRole("button", { name: "Put back on the queue" }));
     await shown(expected);
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+describe("what the recently dismissed list says of a declined refund (#5740)", () => {
+  // MUTATION: naming it by its outcome alone would say the club kept an appeal's goodwill.
+  it.each([
+    [true, "Member declined: the approved refund was cancelled"],
+    [false, "Member declined: the club kept it"],
+  ])("an appeal's (%s) reads %s", (refundRequestHandBack, label) => {
+    render(<ManualRefundTaskReopenCard dismissed={[{ ...DISMISSED, dismissalOutcome: "CLUB_KEEPS", refundRequestHandBack }]} onReopened={vi.fn()} />);
+    expect(screen.getByText((text) => text.includes(`${label}. `))).toBeInTheDocument();
   });
 });
 

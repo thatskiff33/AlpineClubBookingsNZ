@@ -120,7 +120,7 @@ export type BookingLedgerCensusRow = {
     reason: string;
     /** #4516 review M2: with `amountCents`, what a "Paid another way" close kept (`paidAnotherWayUnpaidCents`). */
     raisedAmountCents?: number | null;
-    /** #5355: a hand-back dismissed as declined (`CLUB_KEEPS`) kept its whole amount, closed out under its id. */
+    /** #5355: a hand-back dismissed as declined (`CLUB_KEEPS`) kept its whole amount, closed out under its id; an approved appeal's (#5740) kept nothing. */
     dismissalOutcome?: ManualRefundTaskDismissalOutcome | null;
   }>;
   modifications: ReadonlyArray<{

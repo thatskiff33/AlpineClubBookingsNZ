@@ -337,7 +337,8 @@ import { readHandBackAllocationHeldBack, readUnrowedReservedCentsOnCharge } from
 import { LATE_CAPTURE_HAND_BACK_REFUND_IN_FLIGHT_MESSAGE } from "@/lib/late-capture-refund-approval";
 import { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
 import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
-import { HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { MemberMoneyPlanError } from "@/lib/member-money";
+import { APPEAL_DECLINED_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE } from "@/lib/manual-refund-task-settlement-rules";
 import { DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL, DISPUTED_HAND_BACK_REDUCE_BEFORE_PAYING, DISPUTED_HAND_BACK_REDUCED_REFUSAL, DISPUTED_HAND_BACK_WAIT_FOR_OPEN_DISPUTE, editRefundHandBackDismissAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import { GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE, REVIEW_CREDIT_DISPUTED_MESSAGE } from "@/lib/edit-financial-review-refund-refusals";
@@ -1041,6 +1042,7 @@ describe("resolveManualRefundTask", () => {
     // #4516 (owner decision, 18 Nov 2026, comment 6951152823): a dispute-held edit's hand-back (#5151) follows the same
     // rule as a cancellation's. MUTATIONS: narrowing the rule back to cancellations fails every case below.
     const EDIT = { occurrenceKey: "edit-refund-hand-back:mod-1", booking: { memberId: "member-1", lodgeId: "lodge-1", status: "PAID", payment: null } };
+    const APPEAL = { occurrenceKey: "refund-request-hand-back:req-1" };
 
     it("#4516 (owner, 18 Nov 2026): an edit's hand-back whose lost dispute covers it dismisses: Payment row, disputes, claim, R05 withdrawn", async () => {
       await withFacts(EDIT);
@@ -1151,12 +1153,12 @@ describe("resolveManualRefundTask", () => {
       await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409, message: HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS });
     });
 
-    // Review LOW 4: each exclusion says its own reason: an edit's is the owner's Q3, an appeal's a lane decision (#5740),
-    // and a task with no amount is told so, never that an edit or appeal promised it.
+    // Review LOW 4: each exclusion says its own reason: an edit's is the owner's Q3, and a task with no amount is told
+    // so, never that an edit promised it.
     it.each([
       ["an edit hand-back on a live booking (owner, Q3)", EDIT, HAND_BACK_CLUB_KEEPS_NOT_OFFERED.edit],
-      ["a refund request's bank part (lane decision)", { occurrenceKey: "refund-request-hand-back:req-1" }, HAND_BACK_CLUB_KEEPS_NOT_OFFERED.appeal],
       ["a cancellation's hand-back with no amount", { occurrenceKey: null, amountCents: null }, HAND_BACK_CLUB_KEEPS_NOT_OFFERED["no-amount"]],
+      ["an appeal's bank part with no amount", { ...APPEAL, amountCents: null }, HAND_BACK_CLUB_KEEPS_NOT_OFFERED["no-amount"]],
     ])("#5355: member declined is refused on %s, before the claim, writing nothing", async (_label, facts, message) => {
       await withFacts(facts);
 
@@ -1164,6 +1166,58 @@ describe("resolveManualRefundTask", () => {
 
       expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
       expect(vi.mocked(postHandBackCloseOut)).not.toHaveBeenCalled();
+    });
+
+    // #5740 (owner decision, 26 Dec 2026): the member declining an approved appeal's bank part cancels the refund: its
+    // goodwill and its debt are withdrawn together, and nothing is closed out to booking revenue. MUTATION: sending it
+    // to the close-out, or naming a `part` (which can leave the goodwill standing), fails here.
+    it("#5740: member declined on an appeal's bank part withdraws its debt whole after the claim, with CLUB_KEEPS in it", async () => {
+      await withFacts(APPEAL);
+
+      const resolved = await dismissTask("club-keeps");
+
+      expect(resolved).toMatchObject({ refundRequestHandBack: true });
+      expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: "task-1", status: ManualRefundTaskStatus.OPEN },
+        data: expect.objectContaining({ status: ManualRefundTaskStatus.DISMISSED, dismissalOutcome: "CLUB_KEEPS" }),
+      }));
+      expect(vi.mocked(postHandBackCloseOut)).not.toHaveBeenCalled();
+      expect(vi.mocked(withdrawRefundObligation)).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), {
+        bookingId: "booking-1", scope: "hand-back", id: "task-1", actorMemberId: "admin-1", senderKeyPrefix: "hand-back-dismiss:task-1",
+        reason: expect.stringMatching(/member declined/),
+      });
+      expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
+      expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
+      expect(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(withdrawRefundObligation).mock.invocationCallOrder[0]!);
+      expect(mocks.applyLocalRefundAllocation).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+        summary: "Approved refund cancelled: the member declined it", metadata: expect.objectContaining({ dismissReason: "club-keeps" }),
+      }), tx);
+    });
+
+    // Not reachable today (an open task has no R14), so it fails closed in words rather than as a 500.
+    it("#5740: member declined on an appeal's part whose debt is already paid in part is refused (409) in plain words", async () => {
+      await withFacts(APPEAL);
+      vi.mocked(withdrawRefundObligation).mockRejectedValueOnce(new MemberMoneyPlanError(["already paid in part"]));
+
+      await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409, message: APPEAL_DECLINED_DEBT_DIFFERS });
+    });
+
+    // CONTROL: only a declined appeal's refusal is translated, and only the journal's own refusal of it.
+    it("#5740: any other failure of the withdrawal is not dressed up as a part payment", async () => {
+      await withFacts(APPEAL);
+      vi.mocked(withdrawRefundObligation).mockRejectedValueOnce(new Error("connection lost"));
+      await expect(dismissTask("club-keeps")).rejects.toThrow("connection lost");
+      vi.mocked(withdrawRefundObligation).mockRejectedValueOnce(new MemberMoneyPlanError(["already paid in part"]));
+      await expect(dismissTask("raised-in-error")).rejects.toBeInstanceOf(MemberMoneyPlanError);
+    });
+
+    it("#5740: a lost claim on an appeal's bank part withdraws nothing", async () => {
+      await withFacts(APPEAL);
+      mocks.manualRefundTaskUpdateMany.mockResolvedValueOnce({ count: 0 });
+      await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409 });
+      expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
     });
 
     it.each([

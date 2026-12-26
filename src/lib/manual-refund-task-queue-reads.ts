@@ -148,6 +148,8 @@ export function readDismissedManualRefundTasks(
       bookingId: true,
       amountCents: true,
       kind: true,
+      // #5740: whether it was an approved appeal's bank part, which the card words differently.
+      occurrenceKey: true,
       reason: true,
       note: true,
       completedAt: true,
