@@ -108,8 +108,8 @@ export function useSignInResult(): SignInResult & {
    * Show a save's or turn-off's answer in place of the sign-in's result. An
    * instruction to remove access by hand stays until it is dismissed or the
    * page is reloaded: the next change's answer is about another access, or
-   * none. So does one for a sign-in that was not saved, which no audit entry
-   * records; for the others the lasting record is the audit log.
+   * none. So does one for a sign-in that was not saved, whose access no audit
+   * entry records; for the others the lasting record is the audit log.
    */
   showGoogleAccess: (answer: unknown) => void;
 } {

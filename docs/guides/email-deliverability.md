@@ -287,7 +287,7 @@ mailbox instead. What happens at the provider differs:
 - **Google, access the site cannot cancel.** These leave the club's app with
   access at Google that the site does not cancel. In each, remove the app at the
   address above only if no other site uses that access and the card does not show
-  that mailbox. The audit log has no entry for a sign-in that was not saved:
+  that mailbox:
   - a sign-in that someone else's change overtook, which the card says;
   - a sign-in where Google gave no verified address, which the card says;
   - a sign-in that failed on this site after you allowed it at Google, for
@@ -296,6 +296,9 @@ mailbox instead. What happens at the provider differs:
     replaced;
   - a change after which the server stopped before Google answered, so the audit
     log has no answer.
+
+  For a sign-in that was not saved, the audit log shows only that it was
+  started, not which Google account allowed it.
 - **Google, on a copy of the site.** Only the club's live site asks Google. A
   copy, or a site not yet
   [declared as the live site](environment-role.md#declare-a-live-site), removes
