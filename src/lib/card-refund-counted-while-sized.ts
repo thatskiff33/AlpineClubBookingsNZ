@@ -98,10 +98,10 @@ export async function freedSlicePaidAlready(
     sliceIndex: number;
     replanned: readonly RefundAllocationSlice[];
     raisedForThem: readonly string[];
-    failure: { stripeRefundId: string; paymentId: string; bookingId: string; paymentTransactionId: string; amountCents: number; undecided: readonly string[] };
+    failure: { stripeRefundId: string; paymentId: string; bookingId: string; paymentTransactionId: string; amountCents: number };
   },
 ): Promise<{ paidBy: string; owedInstead: ReturnType<typeof openRowsOwingMore> } | "unclear" | null> {
-  const takes = refundTakingFreedSlice(failed, { failedRefundId: failure.stripeRefundId, undecided: failure.undecided, operationId, sliceIndex, replanned });
+  const takes = refundTakingFreedSlice(failed, { failedRefundId: failure.stripeRefundId, operationId, sliceIndex, replanned });
   const raisedToo = raisedForSameDebt(failed.recoveryOperations, raisedForThem, failure);
   if (takes && takes.owedInstead.length > 0) return raisedToo ? "unclear" : { paidBy: takes.stripeRefundId, owedInstead: takes.owedInstead };
   if (takes) return (await moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt })) ? "unclear" : { paidBy: takes.stripeRefundId, owedInstead: [] };

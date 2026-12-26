@@ -7,7 +7,7 @@ import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import type { MovedDebt } from "@/lib/card-refund-moved-debt";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
-import { isCountedCardRefund, OPEN_CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
+import { cardRefundPaymentBeforeFailure, type CardRefundOwedPaymentRow, isCountedCardRefund, OPEN_CARD_REFUND_OPERATION_WHERE, openRowsOwingMore } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
@@ -20,7 +20,8 @@ import { sameCardDebt } from "@/lib/refund-slice-evidence";
  * the member is never paid. This runs once per delivery, after each failure has been decided, in the same transaction and
  * under the same Payment row lock.
  *
- * - A held row that still owes, and that owes what the failed refund was for or names that refund as one to check, says so
+ * - A held row that still owes, and that owes what the failed refund was for, names that refund as one to check, or owes more
+ *   than before the delivery (of equal debts, the refunds left can count on others than they did), says so
  *   in `lastError`, and the officers are told of it (`owed-on-held-row`). Only the words change. It is never put back on the
  *   queue: an officer may have paid it by bank already, before recording that here. So for a held row whose own slice the
  *   failure has just moved, and for a superseded intent's row, which keeps no plan.
@@ -49,24 +50,33 @@ const toldNotResent = ({ outcome }: FailedLaterCardRefundDebt) => outcome === "n
 /** Its own decision has just written the row's words, and tells the officers of it. */
 const wroteItsRow = ({ outcome }: FailedLaterCardRefundDebt) => outcome.startsWith("raised") || outcome.startsWith("re-planned");
 
+/** The payment as it stood before the refunds this delivery is the first to see failed did, and those refunds. Read before anything is decided. */
+export async function paymentBeforeFailures(tx: Prisma.TransactionClient, paymentId: string, failedRefundIds: readonly string[]) {
+  if (failedRefundIds.length === 0) return null;
+  const payment: CardRefundOwedPaymentRow = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
+  return { payment: failedRefundIds.reduce(cardRefundPaymentBeforeFailure, payment), failedRefundIds };
+}
+
 /** What the officers are told, one alert to a row; or (`lost`) a held row someone wrote meanwhile, on which the caller rolls back. */
 export async function tellOfHeldRows(
   tx: Prisma.TransactionClient,
-  { paymentId, paymentTransactionId, failures, debts }: { paymentId: string; paymentTransactionId: string; failures: readonly FailureDecided[]; debts: readonly FailedLaterCardRefundDebt[] },
+  { paymentId, paymentTransactionId, before, failures, debts }: { paymentId: string; paymentTransactionId: string; before: Awaited<ReturnType<typeof paymentBeforeFailures>>; failures: readonly FailureDecided[]; debts: readonly FailedLaterCardRefundDebt[] },
 ): Promise<{ debts: FailedLaterCardRefundDebt[] } | { lost: { stripeRefundId: string; operationId: string } }> {
   if (failures.length === 0) return { debts: [...debts] };
   const open = await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...OPEN_CARD_REFUND_OPERATION_WHERE }, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
   const names = (row: PaymentRecoveryOperation, stripeRefundId: string) => refundsToCheckIn(row.lastError).includes(stripeRefundId);
   const notResent = new Set(debts.filter(toldNotResent).map(({ stripeRefundId }) => stripeRefundId));
   const written = new Set(debts.filter(wroteItsRow).map(({ operationId }) => operationId));
+  if (open.length === 0) return { debts: [...debts] };
+  const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
+  // Compared over the whole delivery: read one failure at a time, a row that only two of them together leave owing is in neither.
+  const owesMore = new Set(before ? openRowsOwingMore(before.payment, payment).map(({ operationId }) => operationId) : []);
   const held = open.flatMap((row) => {
     if (!isPaymentRecoveryOperationExhausted(row) || written.has(row.id)) return [];
-    const failed = failures.filter(({ stripeRefundId, owedOn }) => owedOn.includes(row.id) || names(row, stripeRefundId)).map(({ stripeRefundId }) => stripeRefundId);
-    return failed.length > 0 ? [{ row, failed }] : [];
+    const failed: readonly string[] = failures.filter(({ stripeRefundId, owedOn }) => owedOn.includes(row.id) || names(row, stripeRefundId)).map(({ stripeRefundId }) => stripeRefundId);
+    if (failed.length > 0) return [{ row, failed }];
+    return before && owesMore.has(row.id) ? [{ row, failed: before.failedRefundIds }] : [];
   });
-  if (open.length === 0 || (held.length === 0 && !debts.some(({ outcome }) => outcome === "not-resent"))) return { debts: [...debts] };
-
-  const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
   const owing = open.map((row) => ({ row, ...deadCardRefundStillOwed(payment, row.id) })).filter(({ owedCents }) => owedCents > 0);
   const rowOwingTheSame = (debt: FailedLaterCardRefundDebt) => {
     const heldOnIt = ({ row }: { row: PaymentRecoveryOperation }) => names(row, debt.stripeRefundId);

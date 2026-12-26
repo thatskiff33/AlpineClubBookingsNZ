@@ -74,6 +74,13 @@ function row(over: Partial<Row> = {}): Row {
   };
 }
 
+/** The payment as the figures read it (`DEAD_CARD_REFUND_PAYMENT_SELECT`). */
+const figures = (recoveryOperations: Row[], refunds: object[]) => ({
+  id: "pay-1", bookingId: "booking-1", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents: 0, additionalAmountCents: 0, additionalPaymentStatus: null,
+  _count: { transactions: 1 }, transactions: [], recoveryOperations, refunds, dashboardRefundAnswers: [],
+  booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
+});
+
 function fakeTx({
   rows = [] as Row[],
   inserted = 1,
@@ -95,6 +102,7 @@ function fakeTx({
     }),
     payment: {
       findUnique: vi.fn(async () => ({ id: "pay-1", bookingId: "booking-1", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents: 0 })),
+      findUniqueOrThrow: vi.fn(async () => figures(rows, [])),
     },
     paymentRefund: {
       findMany: vi.fn(async () => [
@@ -781,6 +789,7 @@ describe("#5535: a debt refunded twice", () => {
   const DASHBOARD: FailedLaterRefundInput = { ...REFUND, id: "re_dash", metadata: {} };
   const twiceTx = (rows: Row[], refunds: object[], options: Parameters<typeof fakeTx>[0] = {}) => ({
     ...fakeTx({ rows, ...options }),
+    payment: { ...fakeTx().payment, findUniqueOrThrow: vi.fn(async () => figures(rows, refunds)) },
     paymentRefund: { findMany: vi.fn(async () => refunds as never) },
     cardRefundDashboardAnswer: { findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 0 })) },
   });
@@ -938,15 +947,7 @@ describe("#5535: a debt refunded twice", () => {
     const spent = row({ id: "op-f", status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, idempotencyKey: "card_refund_failed_later_re_dash", createdAt: at(20), allocationPlan: [slice({ madeByOperationId: "op-c" })], lastError: "Stripe refund to check: re_1. Held." });
     const both = [closed("re_dash"), spent];
     const refunds = [refundRow("re_1", "failed"), refundRow("re_dash", "failed", 6)];
-    const heldTx = (moved: number, rows: Row[] = both) => {
-      const tx = twiceTx(rows, refunds, { moved });
-      const payment = {
-        id: "pay-1", bookingId: "booking-1", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents: 0, additionalAmountCents: 0, additionalPaymentStatus: null,
-        _count: { transactions: 1 }, transactions: [], recoveryOperations: rows, refunds, dashboardRefundAnswers: [],
-        booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
-      };
-      return { ...tx, payment: { ...tx.payment, findUniqueOrThrow: vi.fn(async () => payment) } };
-    };
+    const heldTx = (moved: number, rows: Row[] = both) => twiceTx(rows, refunds, { moved });
     const fails = (tx: ReturnType<typeof heldTx>, kind: FailedLaterKind = "transition") =>
       keepFailedLaterCardRefundsOwed(tx as never, { paymentId: "pay-1", paymentTransactionId: "txn-1", seen: [{ refund: OWN, kind }], fallbackPaymentIntentId: "pi_1" });
     const tx = heldTx(1);
@@ -958,6 +959,8 @@ describe("#5535: a debt refunded twice", () => {
     const replay = heldTx(1);
     expect((await fails(replay, "replayed")).debts).toEqual([]);
     expect(replay.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+    // Nor is what it paid before read back: no row owes more by it.
+    expect(replay.payment.findUniqueOrThrow).not.toHaveBeenCalled();
     // One first seen as a replay still moves the held row's own slice, so that row is told of once.
     const own = heldTx(1, [row({ status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, allocationPlan: [slice({ madeRefundId: "re_1" })], lastError: "Stripe refund to check: re_dash. Held." })]);
     expect((await fails(own, "replayed")).debts).toEqual([expect.objectContaining({ outcome: "owed-on-held-row", operationId: "op-open", stripeRefundId: "re_1", amountCents: 4_000 })]);

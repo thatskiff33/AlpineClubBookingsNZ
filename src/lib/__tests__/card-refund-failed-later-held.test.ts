@@ -10,7 +10,7 @@ vi.mock("server-only", () => ({}));
 
 import type { FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { failedLaterLastError, heldRowRefundFailedLastError } from "@/lib/card-refund-failed-later-copy";
-import { type FailureDecided, tellOfHeldRows, whyNoRowIsRaised } from "@/lib/card-refund-failed-later-held";
+import { type FailureDecided, paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised } from "@/lib/card-refund-failed-later-held";
 import { APP_REFUND_HOLD_REASON, heldOnAppRefund, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
@@ -40,8 +40,8 @@ function heldTx(rows: PaymentRecoveryOperation[], refunds = [refund("re_own"), r
     },
   };
 }
-const tell = async (tx: ReturnType<typeof heldTx>, failures: FailureDecided[], debts: FailedLaterCardRefundDebt[] = []) => {
-  const told = await tellOfHeldRows(tx as never, { paymentId: "pay-1", paymentTransactionId: "txn-1", failures, debts });
+const tell = async (tx: ReturnType<typeof heldTx>, failures: FailureDecided[], debts: FailedLaterCardRefundDebt[] = [], before: Awaited<ReturnType<typeof paymentBeforeFailures>> = null) => {
+  const told = await tellOfHeldRows(tx as never, { paymentId: "pay-1", paymentTransactionId: "txn-1", before, failures, debts });
   return "debts" in told ? told.debts : told;
 };
 const OWN = { stripeRefundId: "re_own", owedOn: ["op-held"] };
@@ -127,6 +127,46 @@ describe("the refund a held row was held for fails too", () => {
     expect(await tell(heldTx([held()]), [OWN], [counted])).toEqual([ON_HELD]);
     expect(await tell(heldTx([held()]), [OWN], [{ ...counted, amountCents: 5_000 }])).toEqual([{ ...counted, amountCents: 5_000 }, ON_HELD]);
     expect(await tell(heldTx([held()]), [OWN], [{ ...counted, operationId: "op-else" }])).toEqual([{ ...counted, operationId: "op-else" }, ON_HELD]);
+  });
+
+  describe("of equal debts, the refunds left count on others than they did", () => {
+    // Two refunds had paid two debts. `re_counted` fails, and `re_left` pays the newer one, by amount: the older one owes.
+    const newer = held({ id: "op-newer", createdAt: at(41), lastError: null });
+    const refunds = [refund("re_counted", "failed", 45), refund("re_left", "succeeded", 46)];
+    const beforeOf = (rows: PaymentRecoveryOperation[], ids = ["re_counted"]) => paymentBeforeFailures(heldTx(rows, refunds) as never, "pay-1", ids);
+    const seen = [{ stripeRefundId: "re_counted", owedOn: [] }];
+    const unnamed = (over: Partial<PaymentRecoveryOperation> = {}) => held({ lastError: null, ...over });
+
+    it("MUTATION: tells of a held row that owes more than before the delivery, where no failure names it", async () => {
+      const rows = [newer, unnamed()];
+      const tx = heldTx(rows, refunds);
+      expect(await tell(tx, seen, [], await beforeOf(rows))).toEqual([debt("owed-on-held-row", { stripeRefundId: "re_counted" })]);
+      expect(words(tx)).toEqual([{ lastError: expect.stringContaining("Stripe has since reported re_counted failed") }]);
+      // With two failed at once, no single one is its own: it names both.
+      const two = [refund("re_counted", "failed", 45), refund("re_too", "failed", 46)];
+      const together = await paymentBeforeFailures(heldTx(rows, two) as never, "pay-1", ["re_counted", "re_too"]);
+      const told = await tell(heldTx([unnamed()], two), [...seen, { stripeRefundId: "re_too", owedOn: [] }], [], together);
+      expect(told).toEqual([debt("owed-on-held-row", { stripeRefundId: "re_counted", otherRefundIds: ["re_too"] })]);
+    });
+
+    it("MUTATION: leaves alone one that owed as much before, has tries left, or was written by its own decision", async () => {
+      const [trying, plain] = [[newer, unnamed({ attempts: 1, nextRetryAt: at(60) })], [newer, unnamed()]];
+      const raised = debt("raised-may-be-paid", { stripeRefundId: "re_counted" });
+      for (const [rows, before, debts] of [[plain, await beforeOf(plain, ["re_else"]), []], [trying, await beforeOf(trying), []], [plain, await beforeOf(plain), [raised]]] as const) {
+        const tx = heldTx([...rows], refunds);
+        expect(await tell(tx, seen, [...debts], before)).toEqual(debts);
+        expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+      }
+    });
+
+    it("MUTATION: reads back every refund the delivery failed, and nothing where it failed none", async () => {
+      const both = [refund("re_own"), refund("re_dash", "failed", 6), refund("re_old", "failed", 7)];
+      const before = await paymentBeforeFailures(heldTx([held()], both) as never, "pay-1", ["re_own", "re_dash"]);
+      expect(before?.payment.refunds.map(({ stripeRefundId, status }) => [stripeRefundId, status])).toEqual([["re_own", "pending"], ["re_dash", "pending"], ["re_old", "failed"]]);
+      const none = heldTx([held()]);
+      expect(await paymentBeforeFailures(none as never, "pay-1", [])).toBeNull();
+      expect(none.payment.findUniqueOrThrow).not.toHaveBeenCalled();
+    });
   });
 
   it("MUTATION: writes only over the row it read, and says so when someone wrote it meanwhile", async () => {

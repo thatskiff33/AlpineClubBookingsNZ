@@ -856,50 +856,67 @@ async function resentTwice(debt: Debt) {
       expect(provider.asked).toEqual(asked);
     });
 
+    // The equal debts, oldest first: `x` had its own refund made and its reply lost, `y` had none. A capital is held, with no tries left.
     it.each([
-      ["held", "one by one"], ["held", "in one delivery"], ["still trying", "one by one"], ["still trying", "in one delivery"],
-    ] as const)("of four equal debts and one dashboard refund, names each that newly owes as two of the app's own fail: the others %s, %s", async (others, when) => {
+      "yyxx one by one", "YYXX one by one", "XYXY one by one", "yXx in one delivery", "YxyX in one delivery", "xYxY in one delivery", "XYXY in one delivery",
+      "XXy dashboard first", "XYX dashboard first", "xYxY two dashboard ones first", "YXXY two dashboard ones, the second first", "YXYX two dashboard ones, each with one of the app's",
+    ])("of equal debts and one dashboard refund or two, names once each held row that newly owes as the refunds fail: %s", async (which) => {
+      const [layout, when] = [which.split(" ")[0]!, which.slice(which.indexOf(" ") + 1)];
       const debt = await paidByCard(false);
       // Four debts of 40.00 fit in what was paid.
       await db.payment.update({ where: { id: debt.paymentId }, data: { amountCents: 4 * OWED } });
       await db.paymentTransaction.update({ where: { id: debt.chargeId }, data: { amountCents: 4 * OWED } });
-      const rows = [];
-      for (const at of [0, 20, 40, 60]) rows.push(await owedEdit(debt, `edit${at}`, at));
-      const sent = [rows[2]!, rows[3]!];
+      const rows: Array<{ id: string; made: boolean; held: boolean }> = [];
+      for (const [at, kind] of [...layout].entries()) rows.push({ id: (await owedEdit(debt, `edit${at}`, at * 20)).id, made: kind.toLowerCase() === "x", held: kind === kind.toUpperCase() });
       const provider = stripe(debt);
       const send = stripeRaceHooks.refund!;
       stripeRaceHooks.refund = async (args) => { await send(args); throw new Error("socket hang up"); };
-      for (const { id } of sent) expect(await run(id)).toBe("failed");
+      for (const { id, made } of rows) if (made) expect(await run(id)).toBe("failed");
       stripeRaceHooks.refund = send;
-      const own = [...provider.made];
-      expect(own).toHaveLength(2);
-      const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 500 });
-      provider.elsewhere.push(dashboard);
-      await webhook(debt, [...own, dashboard]);
-      const hold = `Stripe refund to check: ${dashboard.id}. ${APP_REFUND_HOLD_REASON}`;
-      for (const { id } of [...sent, ...(others === "held" ? rows.slice(0, 2) : [])]) {
+      const own = provider.made.map(({ id }) => id);
+      expect(own).toHaveLength(rows.filter(({ made }) => made).length);
+      const byHand = (when.startsWith("two") ? [500, 501] : [500]).map((second) => listed(debt, `dashboard${second}`, { created: refundCreatedSeconds + second }));
+      const [first, second] = byHand.map(({ id }) => id);
+      const recorded = [...provider.made, ...byHand];
+      provider.elsewhere.push(...byHand);
+      await webhook(debt, recorded);
+      for (const { id, held } of rows) {
+        if (!held) continue;
         await dead(id);
-        await db.paymentRecoveryOperation.update({ where: { id }, data: { lastError: hold } });
+        await db.paymentRecoveryOperation.update({ where: { id }, data: { lastError: `Stripe refund to check: ${first}. ${APP_REFUND_HOLD_REASON}` } });
       }
       const owes = () => Promise.all(rows.map(({ id }) => stillOwed(debt, id)));
-      const owedMore = (before: number[], after: number[]) => rows.filter((_row, at) => after[at]! > before[at]!).map(({ id }) => id);
-      for (const batch of when === "one by one" ? own.map((each) => [each]) : [own]) {
+      const asked = [...provider.asked];
+      const oneByOne = own.map((id) => [id]);
+      const batches = {
+        "in one delivery": [own, [first!]],
+        "one by one": [...oneByOne, [first!]],
+        "dashboard first": [[first!], ...oneByOne],
+        "two dashboard ones first": [[first!], [second!], ...oneByOne],
+        "two dashboard ones, the second first": [[second!], ...oneByOne, [first!]],
+        "two dashboard ones, each with one of the app's": [[second!, own[0]!], [first!, ...own.slice(1)]],
+      }[when]!;
+      for (const batch of batches) {
         const before = await owes();
-        const told = await failsTogether(debt, provider, batch.map(({ id }) => id));
+        const told = await failsTogether(debt, provider, batch) as Array<{ operationId: string; outcome: string; amountCents: number }>;
         const after = await owes();
-        const newly = owedMore(before, after);
-        expect(newly).toHaveLength(batch.length);
-        // Each is named once. A run of one still trying can find a refund of its own and leave the failed one's debt owing, so
-        // that one can be named beside it, as perhaps paid.
-        const named = told.map((each) => (each as { operationId: string }).operationId);
-        expect(new Set(named).size).toBe(named.length);
-        expect(named).toEqual(expect.arrayContaining(newly));
-        const beside = told.filter((_each, at) => !newly.includes(named[at]!));
-        expect(beside.length).toBe(others === "still trying" && when === "one by one" && newly.includes(rows[1]!.id) ? 1 : 0);
-        for (const each of beside) expect(each).toMatchObject({ outcome: "re-planned-may-be-paid" });
+        // No row is named twice, and each owes 40.00. The email about a refund the app did not make is another matter: it
+        // says which refund that is, and names the row so that nobody pays for both.
+        const named = told.map(({ operationId }) => operationId);
+        const forTheRow = told.filter(({ outcome }) => outcome !== "not-resent-may-be-held").map(({ operationId }) => operationId);
+        expect(new Set(forTheRow).size).toBe(forTheRow.length);
         for (const each of told) expect(each).toMatchObject({ amountCents: OWED });
-        for (const id of newly) if ((await rowOf(id)).attempts === 5) expect((await rowOf(id)).lastError).toMatch(/Stripe has since reported .* failed/);
+        for (const [at, { id, held }] of rows.entries()) {
+          const newly = after[at]! > before[at]!;
+          // One with tries left sends its own, so it may go unnamed.
+          if (newly && held) expect(named).toContain(id);
+          if (newly && held) expect((await rowOf(id)).lastError).toMatch(new RegExp(`Stripe has since reported .*(${batch.join("|")}).* failed`));
+          // The only one named that does not owe is one the app may still find paid.
+          if (after[at] === 0 && named.includes(id)) expect(told.find(({ operationId }) => operationId === id)?.outcome).toMatch(/^re-planned/);
+        }
       }
+      // Every refund has failed, so every debt is owed, once each, and nothing was sent.
+      expect([await owes(), provider.asked]).toEqual([rows.map(() => OWED), asked]);
     });
 
     it("does not say the card is asked again for a row held on a dashboard refund that failed, beside a debt whose refund was sent again", async () => {

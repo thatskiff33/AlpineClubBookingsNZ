@@ -192,22 +192,19 @@ export function failedRefundDebtStillPaid({
  * its amount or its note, and when the app first recorded that one. It may already have been used, on a debt that closed on it
  * or by something sized since, which the caller asks (`moneySizedSince`). Null where the slice reads as owed, or where that
  * refund had counted on another open debt and no row owes more for it. `owedInstead`: the open rows that owe the amount in its
- * place, where that refund had counted on another open debt until now. `undecided`: refunds the same delivery reports failed, decided
- * after this one. They count as before, as if reported after it, so that each failure names the row it leaves owing. Not where
- * the one that would pay this slice is among them.
+ * place, where that refund had counted on another open debt until now.
  */
 export function refundTakingFreedSlice(
   payment: Payment,
-  { failedRefundId, undecided = [], operationId, sliceIndex, replanned }: { failedRefundId: string; undecided?: readonly string[]; operationId: string; sliceIndex: number; replanned: readonly RefundAllocationSlice[] },
+  { failedRefundId, operationId, sliceIndex, replanned }: { failedRefundId: string; operationId: string; sliceIndex: number; replanned: readonly RefundAllocationSlice[] },
 ): { stripeRefundId: string; recordedAt: Date; owedInstead: ReturnType<typeof openRowsOwingMore> } | null {
   const recoveryOperations = payment.recoveryOperations.map((row) => (row.id === operationId ? { ...row, allocationPlan: replanned as unknown as Row["allocationPlan"] } : row));
-  const after = undecided.reduce(cardRefundPaymentBeforeFailure, { ...payment, recoveryOperations });
+  const after = { ...payment, recoveryOperations };
   const takes = refundBySlice(after).get(at(operationId, sliceIndex));
-  if (takes !== undefined && undecided.includes(takes)) return refundTakingFreedSlice(payment, { failedRefundId, operationId, sliceIndex, replanned });
   const refund = payment.refunds.find((each) => each.stripeRefundId === takes);
   if (takes === undefined || !refund) return null;
   let paidOther = false;
-  const before = undecided.reduce(cardRefundPaymentBeforeFailure, cardRefundPaymentBeforeFailure(payment, failedRefundId));
+  const before = cardRefundPaymentBeforeFailure(payment, failedRefundId);
   attributeRecordedRefunds(before, (each, operation, index) => {
     if (each.stripeRefundId === takes && isOpen(operation) && at(operation.id, index) !== at(operationId, sliceIndex)) paidOther = true;
   });
