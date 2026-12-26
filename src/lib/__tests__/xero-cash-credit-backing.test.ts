@@ -6,6 +6,7 @@ import { matchesWhere } from "./support/prisma-where";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { unmarkedAdviceCents } from "@/lib/xero-cash-credit-earlier-grants";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 
 // #5204: what each Xero overpayment still backs in the app, the one figure the
@@ -132,7 +133,7 @@ describe("loadXeroCashCreditBacking: a slice that changes between its reads (#52
 describe("earlier member's-own-money grants (#5204, named acceptance item of 22 Nov 2026)", () => {
   const members = [{ id: "m1", xeroContactId: "contact-1" }];
   const grant = (id: string, amountCents: number, reviewedAt: string, extra: Row = {}): Row => ({
-    id, memberId: "m1", amountCents, status: "APPROVED", xeroCashCreditId: null, approvedCredit: null, grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: null, reviewedAt: new Date(reviewedAt), createdAt: new Date(reviewedAt), ...extra,
+    id, memberId: "m1", amountCents, status: "APPROVED", xeroCashCreditId: null, overlapGrantRequestId: null, overlapMarks: [], approvedCredit: null, grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: null, reviewedAt: new Date(reviewedAt), createdAt: new Date(reviewedAt), ...extra,
   });
   const grants = [
     grant("own-money", 30_000, "2026-06-09T13:00:00.000Z"), // 10 Jun 01:00 in New Zealand: on the document's date
@@ -143,6 +144,7 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
     grant("rejected", 1_200, "2026-06-20T00:00:00.000Z", { status: "REJECTED" }),
     grant("a-conversion", 1_300, "2026-06-20T00:00:00.000Z", { grantAccount: null, xeroCashCreditId: "P" }),
     grant("a-deduction", -1_500, "2026-06-20T00:00:00.000Z", { grantAccount: null }),
+    grant("a-mark", 1_400, "2026-06-20T00:00:00.000Z", { grantAccount: null, overlapGrantRequestId: "own-money" }), // adds no credit (#5682)
     grant("a-receipt", 1_700, "2026-06-20T00:00:00.000Z", { grantAccount: null, ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK", approvedCredit: { id: "receipt-lot", xeroCreditNoteId: null, xeroCashCreditId: "R", createdAt: READ_AT } }),
     grant("withdrawn", 2_500, "2026-06-20T00:00:00.000Z", { grantAccount: null, ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK", approvedCredit: null }),
   ];
@@ -160,6 +162,18 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
     expect(backings.get("Q")!.earlierGrants).toEqual([]);
   });
 
+  it("carries finance's marks on a grant to every document it counts against, and takes none off its room (#5682)", async () => {
+    const overlapMarks = [
+      { id: "mark-1", amountCents: 10_000, status: "APPROVED", overlapXeroCashCreditId: "P" }, { id: "mark-2", amountCents: 2_000, status: "PENDING", overlapXeroCashCreditId: "elsewhere" },
+    ];
+    const [counted] = (await loadXeroCashCreditBacking(stub([], [], { members, grants: [{ ...grants[0]!, overlapMarks }] }), ["P"])).get("P")!.earlierGrants;
+    expect(counted).toMatchObject({ roomCents: 30_000, adviceCents: 30_000, marks: [
+      { requestId: "mark-1", amountCents: 10_000, pending: false, xeroCashCreditId: "P" }, { requestId: "mark-2", amountCents: 2_000, pending: true, xeroCashCreditId: "elsewhere" },
+    ] });
+    // Only the approved one ends advice.
+    expect(unmarkedAdviceCents(counted!)).toBe(20_000);
+  });
+
   it("holds an earlier grant back from conversion, and names it as the limit", async () => {
     // A $300 transfer granted as own money, and the same $300 still open in Xero.
     const backing = (await loadXeroCashCreditBacking(stub([], [], { members, grants: [grants[0]!] }), ["P"])).get("P")!;
@@ -172,7 +186,7 @@ describe("a grant counts net of what was deducted from its own credit (#5682)", 
   const members = [{ id: "m1", xeroContactId: "contact-1" }];
   const GRANTED_AT = new Date("2026-06-20T00:00:00.000Z");
   const grantOf = (credit: Row, extra: Row = {}): Row => ({
-    id: "grant", memberId: "m1", amountCents: 10_000, status: "APPROVED", xeroCashCreditId: null, overlapGrantRequestId: null, grantAccount: "MEMBER_OWN_MONEY",
+    id: "grant", memberId: "m1", amountCents: 10_000, status: "APPROVED", xeroCashCreditId: null, overlapGrantRequestId: null, overlapMarks: [], grantAccount: "MEMBER_OWN_MONEY",
     ownMoneyReceiptAccount: null, reviewedAt: GRANTED_AT, createdAt: GRANTED_AT, approvedCredit: credit, ...extra,
   });
   const credit = (extra: Row): Row => ({ ...lot("grant-lot", "m1", 10_000, null), createdAt: GRANTED_AT, ...extra });

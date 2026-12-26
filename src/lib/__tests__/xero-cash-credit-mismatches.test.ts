@@ -268,6 +268,27 @@ describe("xeroCashCreditMismatches", () => {
     expect(kinds(document(30_000), converted(30_000, netOf(0, 10_000)))).toEqual([]);
     expect(conversionRoom(30_000, converted(20_000, netOf(0, 10_000))).cents).toBe(0);
   });
+
+  // INV-PAY-186: $300 paid, a $100 grant, $200 converted, and finance took the $100 held back off the overpayment in Xero.
+  it("ends the advice for the cents finance marked as sorted in Xero, once approved, and never touches the hold-back (#5682)", () => {
+    const mark = (amountCents: number, pending = false) => ({ requestId: `mark-${amountCents}`, amountCents, pending, xeroCashCreditId: "document" });
+    const settled = (grant: Partial<ReturnType<typeof earlierGrant>>) => backing({ freeCentsByMember: new Map([["m1", 20_000]]), earlierGrants: [earlierGrant(10_000, grant)] });
+    expect(kinds(document(20_000), settled({}))).toEqual([["EARLIER_OWN_MONEY_GRANT", 10_000]]);
+    expect(kinds(document(20_000), settled({ marks: [mark(10_000, true)] }))).toEqual([["EARLIER_OWN_MONEY_GRANT", 10_000]]);
+    expect(kinds(document(20_000), settled({ marks: [mark(4_000)] }))).toEqual([["EARLIER_OWN_MONEY_GRANT", 6_000]]);
+    expect(kinds(document(20_000), settled({ marks: [mark(4_000), mark(6_000)] }))).toEqual([]);
+    // Deducted from the grant's own credit since: the mark has nothing left to do, and never counts below nothing.
+    expect(kinds(document(20_000), settled({ marks: [mark(10_000)], roomCents: 0, adviceCents: 0 }))).toEqual([]);
+    // A mark on one grant leaves another grant's advice alone.
+    const both = { ...settled({}), earlierGrants: [earlierGrant(10_000, { marks: [mark(10_000)] }), earlierGrant(5_000, { requestId: "other" })] };
+    const [flag] = xeroCashCreditMismatches(document(20_000), both, contacts);
+    expect(flag!.parts).toEqual([{ cents: 5_000, message: expect.stringMatching(/deduct this amount/), grants: [{ ...duplicateFrom(5_000), requestId: "other" }] }]);
+    // Xero's balance back at $300: the $100 is held back again by itself, with no advice to deduct, and no room.
+    const back = settled({ marks: [mark(10_000)] });
+    expect(xeroCashCreditMismatches(document(30_000), back, contacts)[0]!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/^Held back from conversion/) }]);
+    expect(conversionRoom(30_000, back)).toEqual(conversionRoom(30_000, settled({})));
+    expect(conversionRoom(20_000, back).cents).toBe(0);
+  });
 });
 
 // #5527: the app's own receipts for a member's own money.

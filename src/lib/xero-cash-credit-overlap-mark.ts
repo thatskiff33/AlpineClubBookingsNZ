@@ -92,7 +92,7 @@ async function assertOverlapMarkFits(
   }
   const advice = backing ? duplicateAdvice(conversionRoom(document.remainingCents, backing), backing) : null;
   const duplicate = advice?.approvedGrants.find(({ grant }) => grant.requestId === mark.grantRequestId && grant.memberId === mark.memberId);
-  if (!backing || !duplicate) {
+  if (!duplicate) {
     throw new MemberCreditValidationError(
       `There is nothing to mark: this grant does not read as credited twice beside this ${document.word} now. If Xero still holds the money, settle it there first; if the page looks different, refresh the list from Xero.`,
     );

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Overpayment, Prepayment } from "xero-node";
 import type { XeroCashCreditKind } from "@prisma/client";
-import { earlierGrants } from "./support/earlier-grants";
+import { earlierGrant, earlierGrants } from "./support/earlier-grants";
 import { matchesWhere } from "./support/prisma-where";
 
 // #5204: the cash-credit refresh and queue with the provider and the database
@@ -530,6 +530,19 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
     expect(h.backing).toHaveBeenLastCalledWith(stub, ["row-op-1"]);
     expect(queue.rows.map((r) => [r.mismatches.map((m) => [m.kind, m.cents]), r.convertibleCents, r.convertLimitedBy])).toEqual([
       [[["EARLIER_OWN_MONEY_GRANT", 30_000]], 0, "EARLIER_OWN_MONEY_GRANT"],
+    ]);
+  });
+
+  // INV-PAY-186: a mark is on the grant, so it shows beside every document the grant counts against.
+  it("lists each mark that an overlap was sorted in Xero, naming its own request and the grant's", async () => {
+    const marks = [{ requestId: "mark-1", amountCents: 4_000, pending: false, xeroCashCreditId: "row-op-1" }, { requestId: "mark-2", amountCents: 1_000, pending: true, xeroCashCreditId: "elsewhere" }];
+    h.backing.mockResolvedValueOnce(new Map([
+      ["row-op-1", { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [earlierGrant(10_000, { marks })] }],
+    ]));
+    const stub = queueDb([{ ...row("op-1", "contact-1", null), remainingCents: 30_000 }], { lastSuccessfulSyncAt: READ_AT }, []);
+    const names = { grantRequestId: "grant", memberId: "m1", grantedOn: "2026-06-20", grantAmountCents: 10_000 };
+    expect((await listXeroCashCreditQueue(stub as never)).rows[0]!.overlapMarks).toEqual([
+      { ...names, requestId: "mark-1", amountCents: 4_000, pending: false }, { ...names, requestId: "mark-2", amountCents: 1_000, pending: true },
     ]);
   });
 
