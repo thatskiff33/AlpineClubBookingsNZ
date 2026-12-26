@@ -10,6 +10,6 @@
   dates have been checked. A late check of the member's family no longer shows a
   warning about a guest they have since changed. **Remove me from this booking**
   no longer prices a party that was changed while it was working. Once it has
-  worked, it no longer clears a newer message or moves a member on from the dates.
-  **Continue** waits until it has finished. The booking desk behaves as before. Nothing to do
-  after upgrading.
+  worked, it no longer clears a newer message or moves a member on from the
+  dates. **Continue** waits until it has finished. The booking desk behaves as
+  before. Nothing to do after upgrading.
