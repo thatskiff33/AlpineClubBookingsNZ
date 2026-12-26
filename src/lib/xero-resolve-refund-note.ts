@@ -5,7 +5,7 @@
 // with the number of the credit note the officer made in Xero. The note is
 // checked in Xero by the #4162 hand-made answer's own check
 // (`verifyHandMadeRefundNote`) - live, a sales credit note for the payment's
-// contact and exactly the row's refund amount - OUTSIDE any transaction, and
+// contact, in the refund's currency and exactly its amount - OUTSIDE any transaction, and
 // then recorded with the resolve, under `lock(1)` and the Payment row: on the
 // row (its id and number) and as the payment's tracked refund-note link
 // (`writeHandMadeRefundNoteLink`, the answer's own writer), unless another
@@ -149,7 +149,7 @@ export function resolveCreditNotePrompt(
 
 /**
  * Before any transaction: check the officer's note in Xero against the row's
- * own refund amount and the payment's contact. A provider call, so no lock is
+ * own refund amount and currency, and the payment's contact. A provider call, so no lock is
  * held across it; the claim below re-checks under its locks what the database
  * can change. Refuses (400/409) with a message the officer reads.
  */

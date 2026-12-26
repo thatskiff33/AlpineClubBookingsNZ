@@ -1644,7 +1644,7 @@ note of its own, and an amount still uncovered on the payment. Several refunds
 on one payment share that amount, oldest first, so the figures together do not
 exceed it. One that has nothing left says to raise the older note first and
 run the dry run again. Raise the credit note in Xero yourself, against that
-invoice, for the amount named. When the
+invoice and in its currency, for the amount named. When the
 finding says the date falls in a locked period, date the note in an open
 period. Then record the note you raised:
 

@@ -154,6 +154,18 @@ vi.mock("@/lib/xero-refund-credit-note-gap", () => ({
     refundCreditNoteGap({ cashRefundCents: refundedAmountCents, coveredCents: mocks.coveredCents, uncoveredCents: refundedAmountCents - mocks.coveredCents }),
 }));
 
+/** The real check over a fake Xero, for the cases that need it whole. */
+const xeroHolds = vi.hoisted(() => ({ creditNotes: [] as unknown[], invoices: [] as unknown[] }));
+vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-api-client")),
+  getAuthenticatedXeroClient: async () => ({
+    tenantId: "tenant",
+    xero: { accountingApi: { getCreditNotes: async () => ({ body: { creditNotes: xeroHolds.creditNotes } }), getInvoice: async () => ({ body: { invoices: xeroHolds.invoices } }) } },
+  }),
+  callXeroApi: async (run: () => Promise<unknown>) => run(),
+}));
+const { verifyHandMadeRefundNote: realVerify } = (await vi.importActual("@/lib/bank-refund-void-answer")) as typeof import("@/lib/bank-refund-void-answer");
+
 import { RETIRED_NOTE_NO_NEW_NOTE } from "@/lib/bank-refund-void-follow-up-copy";
 import { RETIRED_NOT_FOUND_IN_XERO_KEY } from "@/lib/xero-missing-refund-note";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -260,6 +272,17 @@ describe("what each answer writes (#6010)", () => {
     expect(mocks.reread).toHaveBeenCalledTimes(1);
     expect(mocks.verify.mock.invocationCallOrder[0]).toBeLessThan(transaction.mock.invocationCallOrder[0]!);
     expect(mocks.reread.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.audit.mock.invocationCallOrder[0]!);
+  });
+
+  it("already made one: a US$30 note for an NZ$30 refund is refused, and nothing is written (ALP-1123)", async () => {
+    refunded(3_000);
+    voided("n30", 3_000);
+    asItStands();
+    mocks.verify.mockImplementationOnce(realVerify);
+    xeroHolds.invoices = [{ contact: { contactID: "contact-1" }, currencyCode: "NZD" }];
+    xeroHolds.creditNotes = [{ creditNoteID: "note-byhand", creditNoteNumber: "CN-0500", status: "AUTHORISED", type: "ACCRECCREDIT", total: 30, currencyCode: "USD", contact: { contactID: "contact-1" } }];
+    await refused(answer("n30", MADE, 3_000), 409, expect.stringMatching(/^Credit note CN-0500 is in USD in Xero, not NZD/) as unknown as string);
+    expect(transaction).not.toHaveBeenCalled();
   });
 
   it("none is needed: the reason and the $50 are kept, and no note is queued, recorded or read", async () => {
