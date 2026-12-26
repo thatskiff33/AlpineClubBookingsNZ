@@ -1310,7 +1310,8 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
     // seam, and five of them did not: the single payment settle door (whose payable
     // set includes DRAFT), the fully-credit-covered settlement, the inbound Xero
     // PAID, the admin waitlist force-confirm, and the group-settlement reaper's
-    // CONFIRMED -> PAYMENT_PENDING revert, which de-confirms a coverage SOURCE.
+    // CONFIRMED -> PAYMENT_PENDING revert, which de-confirms a coverage SOURCE
+    // (in `group-settlement-release.ts` since ALP-1126).
     // `confirmingPathsUseAHostingSeam` below is the assertion that actually closes
     // that hole.
     expect(sourceFilesNaming("enqueueOwnHostingCoverageReevaluation(")).toEqual([
@@ -1325,7 +1326,7 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
       "src/lib/adult-member-hosting-review.ts",
       "src/lib/booking-credit-election.ts",
       "src/lib/cron-confirm-pending.ts",
-      "src/lib/cron-group-settlement-reaper.ts",
+      "src/lib/group-settlement-release.ts",
       "src/lib/group-settlement.ts",
       "src/lib/payment-reconciliation.ts",
       "src/lib/xero-inbound/invoice-paid-effects.ts",

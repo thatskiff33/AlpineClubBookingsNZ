@@ -9,7 +9,7 @@ import type { PaymentRecoveryOperationType, Prisma } from "@prisma/client";
 import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT } from "@/lib/card-refund-repair-copy";
-import { groupSettlementReapDeadline } from "@/lib/cron-group-settlement-reaper";
+import { groupSettlementReapDeadline, reapableSettlementWhere } from "@/lib/cron-group-settlement-reaper";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { settlementCardRefundStillToMake } from "@/lib/group-settlement-refund-plan";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
@@ -241,7 +241,7 @@ export async function getPaymentSignals(
 
   const stale = (
     (await deps.db.groupBookingSettlement.findMany({
-      where: { status: { in: ["PENDING", "FAILED"] } },
+      where: reapableSettlementWhere(now),
       select: {
         updatedAt: true,
         ...(showRows ? { id: true, amountCents: true } : {}),

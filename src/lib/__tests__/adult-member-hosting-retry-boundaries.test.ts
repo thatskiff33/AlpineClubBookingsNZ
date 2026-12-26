@@ -122,6 +122,7 @@ describe("adult-member hosting participant retry responses (#2597)", () => {
     for (const automated of [
       "src/lib/cron-confirm-pending.ts",
       "src/lib/cron-group-settlement-reaper.ts",
+      "src/lib/group-settlement-release.ts",
       "src/lib/stripe-webhook-service.ts",
       "src/lib/xero-inbound/invoice-paid-effects.ts",
       "src/lib/xero-operation-outbox.ts",

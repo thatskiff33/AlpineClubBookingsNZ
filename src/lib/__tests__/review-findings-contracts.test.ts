@@ -811,7 +811,17 @@ describe("review finding source/schema contracts", () => {
         "src/lib/group-settlement.ts",
         "export async function markGroupSettlementIntentFailed",
       ],
-      ["src/lib/cron-group-settlement-reaper.ts", "async function releaseSettlementChildren"],
+      [
+        "src/lib/cron-group-settlement-reaper.ts",
+        "async function releaseSettlementChildren",
+        "async function cancelReapedChildren",
+      ],
+      [
+        "src/lib/cron-group-settlement-reaper.ts",
+        "async function releaseClaimWithNoSettlement",
+        "async function expireReapedChildren",
+      ],
+      ["src/lib/group-settlement-release.ts", "export async function releaseFailedSettleClaim"],
       ["src/lib/group-cancel.ts", "export async function settleGroupBookingOnOrganiserCancel"],
       // Cancel + quote hold-release crons.
       ["src/lib/booking-cancel.ts", "export async function cancelBooking"],

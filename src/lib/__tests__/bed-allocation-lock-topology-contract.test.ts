@@ -558,7 +558,7 @@ describe("bed allocation lock topology", () => {
 
   it.each([
     ["src/lib/group-settlement.ts", "loadConfirmedChildren(tx, "],
-    ["src/lib/cron-group-settlement-reaper.ts", "tx.booking.findMany("],
+    ["src/lib/group-settlement-release.ts", "tx.booking.findMany("],
   ])("pre-locks and re-reads the child lodge union in %s", (file, read) => {
     const text = source(file);
     const start = text.indexOf("const candidateChildren");
