@@ -1028,7 +1028,7 @@ LOCKED_PERIOD request, stay finished -> officer approves
        a guest's range that only repeats their own dates keeps the nights they hold (#4157)
        figures differ from the officer's check -> refused, rolled back (#4030)
        over-capacity past night -> refused until the officer confirms (whole-lodge hold: always refused)
-       no active season / member-night clash / a guest who cannot be booked -> refused
+       a guest-night with no rate / member-night clash / a guest who cannot be booked -> refused
        dates moved on an unpaid booking whose invoice is in a Xero-locked period -> refused
        fee on a stay with nothing captured -> recorded on the payment, collected by the pay step
   -> linkedModificationId written

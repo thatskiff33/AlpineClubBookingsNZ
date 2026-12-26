@@ -7,7 +7,7 @@ import {
   OverCapacityConfirmationRequiredError,
   WholeLodgeHoldBlockedError,
 } from "@/lib/over-capacity-confirmation";
-import { NO_SEASON_RATE_MESSAGE } from "@/lib/booking-modify-plan";
+import { MissingNightlyRateError, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
 import { BookingMemberNightConflictError } from "@/lib/booking-member-night-conflicts";
 import { BookingGuestValidationError } from "@/lib/booking-guests";
 import { MembershipTypeBookingPolicyError } from "@/lib/membership-type-policy";
@@ -263,14 +263,19 @@ describe("PATCH booking change request — finished stay (#3750)", () => {
     expect(await response.json()).toMatchObject({ code: "WHOLE_LODGE_HOLD_BLOCKED" });
   });
 
-  it("explains a past season that has been switched off, and keeps the request pending", async () => {
+  it("explains a guest with no nightly rate, a switched-off season included, and keeps the request pending", async () => {
     mocks.requestFindUnique.mockResolvedValueOnce(preRead(FINISHED));
-    mocks.execute.mockRejectedValue(new ApiError(NO_SEASON_RATE_MESSAGE, 400));
+    mocks.execute.mockRejectedValue(
+      new MissingNightlyRateError("ADULT", "type-full", new Date("2026-06-11T00:00:00.000Z")),
+    );
     const response = await patch({ execute: true, expectedFigures: FIGS, status: "APPROVED", adminNotes: "ok" });
     expect(response.status).toBe(409);
     const body = await response.json();
     expect(body).toMatchObject({ code: "NO_ACTIVE_SEASON", keptPending: true });
-    expect(body.error).toMatch(/No active season/);
+    expect(body.error).toContain(missingNightlyRateOfficerMessage());
+    expect(body.error).toContain("Nothing has been applied.");
+    expect(body.error).toContain("switch it back on");
+    expect(mocks.logAudit).not.toHaveBeenCalled();
   });
 
   it("passes any other canonical refusal through with its own status", async () => {

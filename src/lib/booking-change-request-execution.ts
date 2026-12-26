@@ -94,9 +94,9 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
  *     a request never holds officer-entered guests without the approval that
  *     applied them: any refusal after it rolls both back.
  *  7. Run `modifyBookingBatch` on THIS transaction. Any refusal it raises (a
- *     member-night clash, a missing season, an unconfirmed overbooking, a Xero
- *     lock date) rolls the claim back with it, so the request is still
- *     REQUESTED at its old version.
+ *     member-night clash, a guest-night with no rate, an unconfirmed
+ *     overbooking, a Xero lock date) rolls the claim back with it, so the
+ *     request is still REQUESTED at its old version.
  *  8. Link the modification onto the request.
  *  9. AFTER commit: the service's deferred provider work — the additional
  *     PaymentIntent, Stripe refund, Xero settlement, member email and audit. A

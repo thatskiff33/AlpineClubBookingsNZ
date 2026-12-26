@@ -24,7 +24,7 @@ import {
 } from "@/lib/member-guest-add-policy";
 import type { MemberGuestAddActor } from "@/lib/member-guest-consent";
 import { MembershipTypeBookingPolicyError } from "@/lib/membership-type-policy";
-import { MissingNightlyRateError, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
+import { missingRateForOfficer } from "@/lib/booking-pricing-refusal";
 import {
   addDaysDateOnly,
   formatDateOnly,
@@ -86,13 +86,7 @@ function toApiError(
       400,
     );
   }
-  if (error instanceof MissingNightlyRateError) {
-    return new ApiError(
-      missingNightlyRateOfficerMessage("This booking cannot be copied to those dates"),
-      400,
-    );
-  }
-  return error;
+  return missingRateForOfficer(error, "This booking cannot be copied to those dates");
 }
 
 export async function copyBookingToDraft({
