@@ -455,12 +455,10 @@ export default function AdminBookPage() {
       sequence === dateSelectionSequenceRef.current &&
       activeLodgeIdRef.current === requestedLodgeId;
     actionFailure.clear();
-    const ciStr = ci;
-    const coStr = co;
 
     try {
       const res = await fetch(
-        `/api/availability/check?checkIn=${ciStr}&checkOut=${coStr}${
+        `/api/availability/check?checkIn=${ci}&checkOut=${co}${
           requestedLodgeId
             ? `&lodgeId=${encodeURIComponent(requestedLodgeId)}`
             : ""
@@ -468,23 +466,24 @@ export default function AdminBookPage() {
         { signal: controller.signal },
       );
       if (!ownsCurrentLodge()) return;
-      if (res.ok) {
-        const data = await res.json();
-        if (!ownsCurrentLodge()) return;
-        setAvailableBeds(data.minAvailable);
-        // #2930: read the lodge's capacity from the field the route now states,
-        // rather than re-deriving it from the first night's
-        // `occupiedBeds + availableBeds`. The derivation was correct — the #155
-        // payload contract guarantees that sum on every night — but it was a
-        // SECOND way of answering "how many beds has this lodge", computed from
-        // a row that is absent whenever `nightDetails` is empty, which left the
-        // previous lodge's capacity standing (`INV-SSOT-001`).
-        if (typeof data.lodgeCapacity === "number") {
-          setResolvedCapacity(data.lodgeCapacity);
-        }
+      // ALP-1184: the guests step warns from this answer, so stay on the dates.
+      if (!res.ok) {
+        actionFailure.fail(DATES_NOT_CHECKED);
+        return;
       }
-
+      const data = await res.json();
       if (!ownsCurrentLodge()) return;
+      setAvailableBeds(data.minAvailable);
+      // #2930: read the lodge's capacity from the field the route now states,
+      // rather than re-deriving it from the first night's `occupiedBeds +
+      // availableBeds`. The derivation was correct — the #155 payload contract
+      // guarantees that sum on every night — but it was a SECOND way of answering
+      // "how many beds has this lodge", computed from a row that is absent
+      // whenever `nightDetails` is empty, which left the previous lodge's
+      // capacity standing (`INV-SSOT-001`).
+      if (typeof data.lodgeCapacity === "number") {
+        setResolvedCapacity(data.lodgeCapacity);
+      }
       // Admin bypasses minimum stay — skip policy check
       setStep("guests");
     } catch (requestError) {
@@ -914,6 +913,7 @@ export default function AdminBookPage() {
                     // that only the server would reject at submit.
                     if (!e.target.checked && checkIn && checkIn < todayStr) {
                       changeStay(null, null);
+                      if (actionFailure.error === DATES_NOT_CHECKED) actionFailure.clear();
                     }
                   }}
                   className="mt-0.5 rounded border-border"
