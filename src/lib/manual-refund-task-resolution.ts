@@ -659,9 +659,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       // #3827 (`INV-PAY-117`): an edit's refund on a live booking, or an
       // appeal's decided after the cancel - marked so the narrative never reads
       // it as the cancellation's settlement.
-      ...(result.nonCancellationHandBackSnapshot
-        ? { snapshot: result.nonCancellationHandBackSnapshot }
-        : {}),
+      ...(result.nonCancellationHandBackSnapshot ? { snapshot: result.nonCancellationHandBackSnapshot } : {}),
     });
   }
 
