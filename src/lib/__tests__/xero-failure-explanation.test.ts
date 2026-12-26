@@ -298,3 +298,40 @@ describe("explainXeroFailure: fallbacks", () => {
     expect(() => explainXeroFailure({ code: 400 as unknown as string, message: { a: 1 } as unknown as string })).not.toThrow();
   });
 });
+
+describe("ALP-1125: the next step where a retry could bill twice", () => {
+  const LOST = "Operation was stuck RUNNING past the staleness threshold and was marked FAILED by an operator.";
+  const STANDARD_LOST_STEP = "Check Xero for the invoice first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background.";
+
+  it.each([
+    ["the stale reset's code", XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, null],
+    ["the stored wording alone", null, LOST],
+  ])("MUTATION: a lost extra invoice, known by %s, is settled by hand and never sent to a Retry", (_label, code, message) => {
+    const extra = explainXeroFailure({ code, message, entityType: "INVOICE", extraInvoice: true });
+    expect(extra.kind).toBe("LOST_TRACK");
+    expect(extra.nextStep).not.toContain("press Retry");
+    const steps = ["Check Xero for this invoice", "Raise by hand in Xero only what is missing", "Once the full amount is billed, mark every failed operation for this booking change resolved"];
+    const at = steps.map((step) => extra.nextStep.indexOf(step));
+    expect(at.every((index) => index >= 0)).toBe(true);
+    expect([...at].sort((left, right) => left - right)).toEqual(at);
+  });
+
+  it.each([
+    ["the stale reset's code", XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, null],
+    ["the stored wording alone", null, LOST],
+  ])("every other document keeps its step, known by %s", (_label, code, message) => {
+    expect(explainXeroFailure({ code, message, entityType: "INVOICE" }).nextStep).toBe(STANDARD_LOST_STEP);
+    expect(explainXeroFailure({ code, message, entityType: "CREDIT_NOTE", extraInvoice: false }).nextStep).toBe(STANDARD_LOST_STEP.replace("the invoice", "the credit note"));
+  });
+
+  it("MUTATION: a timed-out document is looked for in Xero before it is retried", () => {
+    for (const [entityType, noun] of [["INVOICE", "invoice"], ["CREDIT_NOTE", "credit note"]] as const) {
+      const { kind, nextStep } = explainXeroFailure({ code: "ETIMEDOUT", message: "connect ETIMEDOUT", entityType });
+      expect(kind).toBe("TIMED_OUT");
+      expect(nextStep.startsWith(`Check Xero for the ${noun} first.`)).toBe(true);
+      expect(nextStep.indexOf("if not, press Retry in background")).toBeGreaterThan(0);
+      expect(nextStep).toContain("only about 6 minutes");
+      expect(nextStep).not.toContain("so Xero ignores a repeat");
+    }
+  });
+});

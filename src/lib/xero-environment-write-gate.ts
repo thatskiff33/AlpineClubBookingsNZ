@@ -94,7 +94,7 @@ import {
  * because the gate sits ahead of `withXeroRetry` and ahead of the usage meter.
  * The outbox decides whether a FAILED operation may be returned to PENDING by
  * asking exactly that question (`isXeroCooldownRefusal` in
- * `xero-operation-outbox.ts`, keyed on `error.name` plus `preHttp === true`), so
+ * `xero-cooldown-refusal.ts`, keyed on `error.name` plus `preHttp === true`), so
  * without the marker a refusal took the ordinary failure path — and twelve of
  * fifteen handlers have already written `status: FAILED` by then. That is the
  * outbox's own recorded defect, "a pile of FAILED-unattempted invoices that

@@ -19,7 +19,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "./helpers/clock";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
-import { drainOfficerRetries, fakeXero, officerRetry, paidCardBooking, runOutboxRow, type SentDocument, type SentPayment } from "./support/xero-queued-request-fixtures";
+import { drainOfficerRetries, fakeXero, officerRetry, paidCardBooking, runOutboxRow, xeroRefusal, type SentDocument, type SentPayment } from "./support/xero-queued-request-fixtures";
 
 // The Retry all route's guard: an officer who may edit finance. Its real module needs a Next.js request.
 vi.mock("@/lib/session-guards", () => ({
@@ -138,7 +138,7 @@ let sequence = 0;
     }
 
     async function failTheSend(operationId: string) {
-      refuse.set("createInvoices", () => new Error("Xero refused the invoice"));
+      refuse.set("createInvoices", () => xeroRefusal("Xero refused the invoice"));
       expect(await runOutboxRow(prisma, operationId, PREFIX)).toMatchObject({ failed: 1 });
       expect(sent).toEqual([]);
     }
@@ -180,7 +180,7 @@ let sequence = 0;
     }
 
     async function pressAndFail(button: Press) {
-      refuse.set("createInvoices", () => new Error("Xero refused the invoice again"));
+      refuse.set("createInvoices", () => xeroRefusal("Xero refused the invoice again"));
       await press(button);
       expect(refuse.size, "the retry never reached Xero").toBe(0);
       expect(sent).toEqual([]);

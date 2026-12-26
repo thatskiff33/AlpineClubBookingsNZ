@@ -5,6 +5,7 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 import { stableDigest } from "@/lib/stable-digest";
 import { isAdmissibleRepairOperation } from "./xero-booking-repair-utils";
 import { XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "./xero-operation-outbox-payload";
+import { queuedTheInvoice } from "./xero-supplementary-invoice-statuses";
 import { buildBookingSummary } from "./xero-booking-repair-findings";
 import { loadAuditData } from "./xero-booking-repair-load";
 import type { RepairDependencies } from "./xero-booking-repair-deps";
@@ -100,6 +101,6 @@ export async function applyHistoricalOrganiserInvoiceRepair(action: BookingXeroR
     bookingId: action.bookingId, bookingModificationId: String(reviewed.payload.bookingModificationId),
     priceDiffCents: Number(reviewed.payload.priceDiffCents), changeFeeCents: Number(reviewed.payload.changeFeeCents),
   }, { recordPayment: false, waitForConfirmedAdditionalPayment: false, paymentIntentId: null });
-  action.status = result.queueOperationId ? "queued" : "skipped";
+  action.status = queuedTheInvoice(result) ? "queued" : "skipped";
   action.resultMessage = result.message;
 }

@@ -253,6 +253,10 @@ async function cleanup(): Promise<void> {
     vi.setSystemTime(new Date(Date.now() + 60_000));
     const supplementaryId = await sendSupplementary(VOIDED);
     fake.voidInvoice(supplementaryId);
+    // ALP-1125: until the app records the void the invoice stands, so its change is not sent again.
+    await expect(sendSupplementary(VOIDED)).rejects.toThrow("already in Xero");
+    const { cancelledSupplementaryInvoiceStamp } = await import("@/lib/xero-cancelled-invoice-status");
+    await prisma.xeroObjectLink.updateMany({ where: { xeroObjectId: supplementaryId, role: "SUPPLEMENTARY_INVOICE" }, data: { metadata: cancelledSupplementaryInvoiceStamp("SUPPLEMENTARY_INVOICE", "VOIDED")!.metadata } });
     const manifestBefore = await prisma.memberMoneyExportManifest.findMany({ where: { bookingId: VOIDED }, orderBy: { legacyKey: "asc" } });
     expect(await sendSupplementary(VOIDED)).toBe(supplementaryId);
     expect(fake.snapshot().invoices.filter((i) => i.invoiceID === supplementaryId).map((i) => i.status)).toEqual(["VOIDED"]);

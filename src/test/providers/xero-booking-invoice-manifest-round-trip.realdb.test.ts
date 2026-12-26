@@ -240,14 +240,16 @@ async function settleReviewShare(bookingId: string, modificationId: string): Pro
     // The card invoice's payment records its capture receipt beside the three documents proved above.
     expect(before.map((m) => m.documentRole).sort()).toEqual(["CAPTURE_RECEIPT", "MODIFICATION_CREDIT_NOTE", "PRIMARY_BOOKING_INVOICE", "PRIMARY_BOOKING_INVOICE", "SUPPLEMENTARY_BOOKING_INVOICE"]);
 
-    // The same sends again: Xero answers each idempotency key with the document it already holds.
+    // The same sends again: Xero answers each other idempotency key with the document it already holds.
     tick();
     const { createXeroInvoiceForBooking } = await import("@/lib/xero-booking-invoices");
     const { createXeroCreditNoteForModification } = await import("@/lib/xero-modification-credit-notes");
     expect(await createXeroInvoiceForBooking(BOOKING_ID)).toBe(invoiceId);
     expect(await createXeroInvoiceForBooking(CARD_ID)).toBe(cardInvoiceId);
     const { createXeroSupplementaryInvoice } = await import("@/lib/xero-supplementary-invoices");
-    expect(await createXeroSupplementaryInvoice(supplementaryRequest)).toBe(supplementaryId);
+    // ALP-1125: a booking change whose invoice stands in Xero is not sent again.
+    await expect(createXeroSupplementaryInvoice(supplementaryRequest)).rejects.toThrow("already in Xero");
+    expect(fake.snapshot().invoices.filter((invoice) => invoice.invoiceID === supplementaryId)).toHaveLength(1);
     expect(await createXeroCreditNoteForModification({ bookingId: BOOKING_ID, refundAmountCents: REMOVED, bookingModificationId: REMOVAL, format: CLUB_FORMAT_TEST }))
       .toBe(noteId);
     expect(fake.snapshot().creditNotes).toHaveLength(1);
