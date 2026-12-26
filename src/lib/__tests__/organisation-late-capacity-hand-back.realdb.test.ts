@@ -62,6 +62,25 @@ async function correctedCashArrives(arm: Arm, cash: ReportedCash): Promise<void>
 
 const arrives = (arm: Arm, deliver: () => Promise<unknown>) => (arm === "NO BEDS LEFT" ? withNoBedsLeft(deliver) : deliver().then(() => undefined));
 
+/** `deliver` run with `paymentId` first in every read of several payments, as PostgreSQL may return them; the orders read. */
+async function settleReadsFirst(paymentId: string, deliver: () => Promise<unknown>): Promise<string[][]> {
+  const readOrders: string[][] = [];
+  const findMany = prisma.payment.findMany.bind(prisma.payment) as (args?: unknown) => Promise<Array<{ id: string }>>;
+  const read = vi.spyOn(prisma.payment, "findMany").mockImplementation((async (args?: unknown) => {
+    const rows = await findMany(args);
+    if (rows.length < 2) return rows;
+    const ordered = [...rows.filter((row) => row.id === paymentId), ...rows.filter((row) => row.id !== paymentId)];
+    readOrders.push(ordered.map((row) => row.id));
+    return ordered;
+  }) as never);
+  try {
+    await deliver();
+  } finally {
+    read.mockRestore();
+  }
+  return readOrders;
+}
+
 const tasksNow = () =>
   prisma.manualRefundTask.findMany({
     where: { bookingId: { in: [BOOKING_ID, OTHER_BOOKING_ID] } },
@@ -230,8 +249,12 @@ async function chargedOnTheJournal(): Promise<void> {
    * One invoice is one payment's: `Payment.xeroInvoiceId` is unique, and the settle stamps it on every payment it
    * settles. So the second booking's settle is refused and the event fails for an operator, and the cash is never
    * owed back twice. A change that lets both settle has to count these tasks in the #1505 cap; this then fails.
+   *
+   * ALP-1153: the payment holding the invoice settles first, whichever row PostgreSQL returns first. Both orders are
+   * forced: read in the other order, the other payment was refused first and this booking's cash was owed to nobody.
+   * The failed event is retried, so it is delivered twice: the second is refused the same way and owes nothing more.
    */
-  it.each(ARMS)("SHARED INVOICE, %s: with another booking on the invoice its cash is still owed back once", async (arm) => {
+  it.each(ARMS.flatMap((arm) => [{ arm, readFirst: PAYMENT_ID }, { arm, readFirst: OTHER_PAYMENT_ID }]))("MUTATION SHARED INVOICE, $arm, $readFirst read first: with another booking on the invoice its cash is still owed back once", async ({ arm, readFirst }) => {
     await organisationBooked(arm);
     await prisma.booking.create({
       data: {
@@ -245,7 +268,15 @@ async function chargedOnTheJournal(): Promise<void> {
         },
       },
     });
-    await arrives(arm, () => expect(deliverCash(30_000, { alsoFor: [OTHER_PAYMENT_ID] })).rejects.toMatchObject({ code: "P2002" }));
+    const readOrders = await settleReadsFirst(readFirst, () =>
+      arrives(arm, async () => {
+        for (const delivery of ["first", "retry"]) {
+          await expect(deliverCash(30_000, { alsoFor: [OTHER_PAYMENT_ID] }), delivery).rejects.toMatchObject({ code: "P2002" });
+        }
+      }),
+    );
+    const readOrder = readFirst === PAYMENT_ID ? [PAYMENT_ID, OTHER_PAYMENT_ID] : [OTHER_PAYMENT_ID, PAYMENT_ID];
+    expect(readOrders).toEqual([readOrder, readOrder]);
     expect(await tasksNow()).toMatchObject([{ bookingId: BOOKING_ID, amountCents: 30_000, status: "OPEN" }]);
     expect(await prisma.payment.findUniqueOrThrow({ where: { id: OTHER_PAYMENT_ID }, select: { status: true } })).toEqual({ status: "PENDING" });
   });

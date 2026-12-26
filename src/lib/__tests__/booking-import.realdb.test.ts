@@ -338,7 +338,8 @@ async function existingBooking(ref: string, guests: Line[]) {
     expect(await prisma.xeroSyncOperation.count({ where: { localId: { in: [bookingId, ...paymentIds] } } })).toBe(0);
     expect(await prisma.paymentRecoveryOperation.count({ where: { bookingId } })).toBe(0);
     expect(await prisma.paymentTransaction.count({ where: { paymentId: { in: paymentIds }, stripePaymentIntentId: { not: null } } })).toBe(0);
-    expect(await prisma.bookingEvent.findMany({ where: { bookingId }, select: { type: true }, orderBy: { createdAt: "asc" } })).toEqual([{ type: "CREATED" }, { type: "MEMBER_PAID" }]);
+    // By type: the import writes both events in one statement, so they share one `createdAt`.
+    expect(await prisma.bookingEvent.findMany({ where: { bookingId }, select: { type: true }, orderBy: { type: "asc" } })).toEqual([{ type: "CREATED" }, { type: "MEMBER_PAID" }]);
   }, 120_000);
 
   it("sends nothing with Xero connected and the integration enabled", async () => {
