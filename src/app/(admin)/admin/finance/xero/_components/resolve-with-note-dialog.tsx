@@ -103,8 +103,8 @@ export function useResolveWithNoteDialog(): {
           <DialogDescription>
             Give the number of the credit note you made for this refund in Xero. The app checks it in Xero
             (approved or paid, {request?.amountLabel ? `for ${request.amountLabel}, ` : "for this refund's amount, "}
-            for the booking&apos;s Xero contact (the member&apos;s, or the organisation&apos;s), and not allocated to
-            another invoice) and records it, so the same note can&apos;t also be recorded against another refund.{" "}
+            for the booking&apos;s Xero contact (the member&apos;s, or the organisation&apos;s), in the refund&apos;s currency,
+            and not allocated to another invoice) and records it, so the same note can&apos;t also be recorded against another refund.{" "}
             {resolveDialogDescription("CREDIT_NOTE")}
           </DialogDescription>
         </DialogHeader>
