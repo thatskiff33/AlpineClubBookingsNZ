@@ -2012,6 +2012,14 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // docs/CONCURRENCY_AND_LOCKING.md, "The app's own allocation of a note
   // decides it too (#5289 B)".
   "src/lib/xero-booking-repair-passes.ts": 1,
+  // ALP-1160 (`INV-INT-054`): a late success of the app's own reversal run locks
+  // its own operation row, one read before its guarded write takes the same row,
+  // and reads the close's links under it without locking them. The officer's
+  // answer (`claimResolveSayingReversal`) writes that row too, so it has
+  // committed and is seen, or finds the row changed and is refused. The outcome's
+  // own transaction holds nothing before it: no Payment row, no advisory key.
+  // See docs/CONCURRENCY_AND_LOCKING.md, `keepIfReplacedByHand`.
+  "src/lib/xero-operation-outcome-guard.ts": 1,
 };
 
 const CAPACITY_LOCK_MINT = "src/lib/lodge-capacity-lock.ts";

@@ -897,6 +897,9 @@ function createDependencies(state: {
   };
 }
 
+/** How the finding for a clearing note that cash retired begins: one test pins that it is there once, another that it is absent. */
+const RETIRED_CLEARING_NOTE_FINDING = "Cash was recorded on this cancelled booking's invoice";
+
 describe("runBookingXeroRepair", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1512,7 +1515,7 @@ describe("runBookingXeroRepair", () => {
         expect.objectContaining({
           code: "MANUAL_REVIEW_REQUIRED",
           severity: "info",
-          summary: expect.stringContaining("Cash arrived for this booking after its hold was released"),
+          summary: expect.stringContaining("if Money to settle has an open task for this booking, it still needs doing"),
           actions: [],
         }),
       );
@@ -1546,7 +1549,7 @@ describe("runBookingXeroRepair", () => {
       });
       expect(
         otherNote.passes[0].bookings[0].findings.some((f) =>
-          f.summary.startsWith("Cash arrived"),
+          f.summary.startsWith(RETIRED_CLEARING_NOTE_FINDING),
         ),
       ).toBe(false);
     });
@@ -2507,12 +2510,12 @@ describe("runBookingXeroRepair", () => {
       expect.objectContaining({
         severity: "info",
         safeToAutoApply: false,
-        summary: expect.stringContaining("Cash arrived for this booking after its hold was released"),
+        summary: expect.stringContaining("if Money to settle has an open task for this booking, it still needs doing"),
       })
     );
     // One home for the sentence (delta D2): it appears once.
     expect(
-      retiredBooking.findings.filter((f) => f.summary.startsWith("Cash arrived")),
+      retiredBooking.findings.filter((f) => f.summary.startsWith(RETIRED_CLEARING_NOTE_FINDING)),
     ).toHaveLength(1);
 
     const shortfall = await runBookingXeroRepair(CLUB_FORMAT_TEST, {
@@ -2905,7 +2908,7 @@ describe("runBookingXeroRepair", () => {
       expect(bookingReport.findings).toContainEqual(
         expect.objectContaining({
           severity: "info",
-          summary: expect.stringContaining("Cash arrived for this booking after its hold was released"),
+          summary: expect.stringContaining("if Money to settle has an open task for this booking, it still needs doing"),
         })
       );
       expect(

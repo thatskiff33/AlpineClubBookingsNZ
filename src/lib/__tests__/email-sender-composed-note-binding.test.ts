@@ -73,6 +73,7 @@ import {
   sendAdminBankTransferSettlementFigureAlert,
   sendAdminSecondInstrumentSettlementConflictAlert,
   sendAdminDuplicateCaptureKeptAlert,
+  sendAdminLateCashAfterCancelAlert,
   sendAdminSupersededCaptureRefusedAlert,
 } from "@/lib/email/admin-alerts-settlement";
 import {
@@ -557,6 +558,65 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(cancelRendered).toContain("In all, $150.00 was kept above the booking's price and any change fee");
     expect(cancelRendered).toContain("what is left, up to $100.00, is the most this email can be about");
     expect(cancelRendered).not.toContain("It covers only this change");
+  });
+
+  it("admin-late-cash-after-cancel: {{lateCashNote}} says what the invoice holds and what is new (ALP-1131)", async () => {
+    const alert = {
+      memberName: "Alice Example",
+      checkIn: new Date("2026-08-01"),
+      checkOut: new Date("2026-08-03"),
+      bookingId: "abcdefgh-rest",
+      invoiceCashCents: 15000,
+      receiptCents: 10000,
+      justRecordedCents: 0,
+      toldOfCents: null,
+      newMoneyCents: 5000,
+      otherInvoice: false,
+      sharedInvoice: false,
+      xeroInvoiceNumber: "INV-9",
+      // No link, so the send-time organisation stamp is not exercised here.
+      xeroInvoiceUrl: null,
+    };
+    const rendered = async (change: Partial<Parameters<typeof sendAdminLateCashAfterCancelAlert>[0]> = {}) => {
+      mocks.sendUnmuteableAdminAlert.mockClear();
+      await sendAdminLateCashAfterCancelAlert({ ...alert, ...change }, CLUB_FORMAT_TEST);
+      return renderDefaultBody("admin-late-cash-after-cancel", capturedUnmuteableTemplateData());
+    };
+
+    const first = await rendered();
+    expect(first).toContain("now shows $150.00 of bank transfer money, and the app's receipts hold $100.00. That leaves $50.00 to check.");
+    expect(first).toContain("it has raised no refund task and credited nothing");
+    expect(first).not.toContain("earlier notice");
+    expect(first).toContain("Booking reference: ABCDEFGH");
+    expect(first).toContain("Amount to check: $50.00");
+    expect(first).toContain("Invoice shows: $150.00");
+    expect(first).toContain("Xero invoice: INV-9");
+    // Unmuteable and named for the event, never the payment-failure mail.
+    const [args] = mocks.sendUnmuteableAdminAlert.mock.calls[0] as [{ subject: string; templateName: string; html: string }];
+    expect(args.subject).toBe("Money on a cancelled booking's invoice: Alice Example");
+    expect(args.templateName).toBe("admin-late-cash-after-cancel");
+    expect(args.html).toContain("ABCDEFGH");
+    expect(mocks.sendToAdmins).not.toHaveBeenCalled();
+
+    // Told of before: both totals, what is new, and no claim that the earlier notice was read or acted on.
+    const second = await rendered({ invoiceCashCents: 17000, toldOfCents: 15000, newMoneyCents: 2000 });
+    expect(second).toContain("now shows $170.00 of bank transfer money");
+    expect(second).toContain("An earlier notice covered this invoice up to $150.00. $20.00 is new since then. Check whether the earlier amount was dealt with.");
+    expect(second).toContain("Amount to check: $20.00");
+
+    expect(second).not.toContain("another invoice");
+
+    // Moved from another invoice: the receipts may be that one's, so the whole total needs checking.
+    expect(await rendered({ otherInvoice: true })).toContain("This payment has also been on another invoice, so the receipts may hold that invoice's money. Check everything this invoice shows, not only that amount.");
+
+    // Another booking on the invoice: the amount may be its money, so nobody returns it unchecked.
+    expect(second).not.toContain("Another booking");
+    expect(await rendered({ sharedInvoice: true })).toContain("Another booking is on this invoice too, so some of this may be its money. Check whose it is before you return any.");
+
+    // The receipt this same report made: the payment shows it, so the notice says when it was recorded.
+    const justRecorded = await rendered({ invoiceCashCents: 40000, receiptCents: 0, justRecordedCents: 30000, newMoneyCents: 40000, xeroInvoiceNumber: null });
+    expect(justRecorded).toContain("The app's receipts held $0.00 before Xero's report of it. The app recorded a receipt of $300.00 only now");
+    expect(justRecorded).toContain("Xero invoice: unknown");
   });
 
   it("admin-late-capture-refunded-outside-app: {{outsideAppRefundNote}} says what the app did not do (#4170)", async () => {
