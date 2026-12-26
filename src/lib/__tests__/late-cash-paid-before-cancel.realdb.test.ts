@@ -72,11 +72,19 @@ async function netCollectedCents(): Promise<number> {
   return parts.heldCashCents + parts.keptCreditCents;
 }
 
-/** Net Collected, the refunded total and both journal censuses, which have to agree. */
-async function expectBooksAgree(figures: { netCents: number; refundedCents: number }): Promise<void> {
+/**
+ * Net Collected, the refunded total and both journal censuses, which have to agree.
+ * A cancel that gave account credit leaves the receipt it collected standing against
+ * the smaller charge, so the receipt census lists that credit (`OVER_COLLECTED`, as
+ * docs/MAINTENANCE.md says it does): `cancelCreditCents` and no other finding, before
+ * the late money and after it.
+ */
+async function expectBooksAgree({ cancelCreditCents, ...figures }: { netCents: number; refundedCents: number; cancelCreditCents: number }): Promise<void> {
   const { readBookingReceiptCensus, readBookingHandBackJournal, classifyHandBacks } = await import("@/lib/member-money");
   expect({ netCents: await netCollectedCents(), refundedCents: (await paymentFigures()).refundedAmountCents }).toEqual(figures);
-  expect(await prisma.$transaction((tx) => readBookingReceiptCensus(tx, PAYMENT_ID))).toEqual([]);
+  expect(await prisma.$transaction((tx) => readBookingReceiptCensus(tx, PAYMENT_ID))).toMatchObject(
+    cancelCreditCents > 0 ? [{ kind: "OVER_COLLECTED", cents: cancelCreditCents }] : [],
+  );
   const facts = (await readBookingHandBackJournal(prisma, [BOOKING_ID])).get(BOOKING_ID);
   expect(facts).toBeDefined();
   expect(classifyHandBacks(BOOKING_ID, facts!)).toEqual([]);
@@ -174,7 +182,7 @@ const CASES = [
     it.each(CASES)("MUTATION LATER TRANSFER, $name at $percentage% back: one task, one receipt and one email, and the same report again adds nothing", async ({ before, held, cashCents, owedCents, keptCents, refundedCents }) => {
       await before();
       const credits = await creditsNow();
-      await expectBooksAgree({ netCents: keptCents, refundedCents });
+      await expectBooksAgree({ netCents: keptCents, refundedCents, cancelCreditCents: refundedCents });
 
       await deliverCash(cashCents);
       expect(await tasksNow()).toMatchObject([
@@ -185,7 +193,7 @@ const CASES = [
       expect(alertsNow()).toMatchObject([{ amountCents: owedCents }]);
       // What the policy kept stays kept, and the refunded total waits for the task.
       expect(await creditsNow()).toEqual(credits);
-      await expectBooksAgree({ netCents: keptCents, refundedCents });
+      await expectBooksAgree({ netCents: keptCents, refundedCents, cancelCreditCents: refundedCents });
 
       const settled = [await tasksNow(), await receiptsNow(), await paymentFigures()];
       await deliverCash(cashCents);
@@ -204,14 +212,14 @@ const CASES = [
       expect(tasks[0].reason).toContain("Check the invoice in Xero and the bank statement first.");
       expect(tasks[0].reason).toContain('if it was already added as account credit by hand, as "Raised in error"');
       expect(alertsNow()).toHaveLength(1);
-      await expectBooksAgree({ netCents: keptCents, refundedCents });
+      await expectBooksAgree({ netCents: keptCents, refundedCents, cancelCreditCents: refundedCents });
     });
 
     it.each(CASES)("PAID BACK, $name at $percentage% back: marking the task paid moves the refunded total by the task alone", async ({ before, cashCents, owedCents, keptCents, refundedCents }) => {
       await before();
       await deliverCash(cashCents);
       await closeHandBackTask(owedCents);
-      await expectBooksAgree({ netCents: keptCents, refundedCents: refundedCents + owedCents });
+      await expectBooksAgree({ netCents: keptCents, refundedCents: refundedCents + owedCents, cancelCreditCents: refundedCents });
       await deliverCash(cashCents);
       expect(await tasksNow()).toHaveLength(1);
     });
