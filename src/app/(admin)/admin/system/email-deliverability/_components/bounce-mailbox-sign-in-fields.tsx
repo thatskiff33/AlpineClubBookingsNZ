@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedback";
 import { useClubTime } from "@/components/club-time-provider";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,6 +14,7 @@ import {
   type BounceMailboxStatus,
 } from "@/lib/email/bounce-mailbox-settings-shared";
 import {
+  BOUNCE_MAILBOX_GOOGLE_ACCESS,
   BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR,
   BOUNCE_MAILBOX_OAUTH_LIMITS,
   BOUNCE_MAILBOX_PROVIDER_LABEL,
@@ -83,7 +85,7 @@ export function markSignInStarted(): void {
 type SignInResult = {
   success: string;
   error: string;
-  /** What became of the Google access the sign-in replaced (ALP-1172). */
+  /** What became of the Google access a sign-in, a save or a turn-off removed (ALP-1172). */
   googleAccess: BounceMailboxGoogleAccess | null;
 };
 
@@ -98,7 +100,12 @@ const NO_SIGN_IN_RESULT: SignInResult = { success: "", error: "", googleAccess: 
  * sign-in this tab started and never came back from, so a crafted link opened
  * later in the tab is not taken for its result.
  */
-export function useSignInResult(): SignInResult & { clear: () => void; clearGoogleAccess: () => void } {
+export function useSignInResult(): SignInResult & {
+  clear: () => void;
+  clearGoogleAccess: () => void;
+  /** Show a save's or turn-off's answer in place of the sign-in's result. */
+  showGoogleAccess: (answer: unknown) => void;
+} {
   const [result, setResult] = useState<SignInResult>(NO_SIGN_IN_RESULT);
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -124,9 +131,26 @@ export function useSignInResult(): SignInResult & { clear: () => void; clearGoog
   }, []);
   return {
     ...result,
-    clear: () => setResult(NO_SIGN_IN_RESULT),
+    // Dismissing "Signed in" must not take "remove the access yourself" with it.
+    clear: () => setResult((current) => ({ ...NO_SIGN_IN_RESULT, googleAccess: current.googleAccess })),
     clearGoogleAccess: () => setResult((current) => ({ ...current, googleAccess: null })),
+    showGoogleAccess: (answer) =>
+      setResult({ ...NO_SIGN_IN_RESULT, googleAccess: isBounceMailboxGoogleAccess(answer) ? answer : null }),
   };
+}
+
+/** What became of removed Google access: an alert only when someone must remove it by hand. */
+export function GoogleAccessFeedback({ access, onClear }: { access: BounceMailboxGoogleAccess | null; onClear: () => void }) {
+  const message = access ? BOUNCE_MAILBOX_GOOGLE_ACCESS[access] : "";
+  const needsAction = access === "not-confirmed";
+  return (
+    <PolicyFeedback
+      error={needsAction ? message : ""}
+      success={needsAction ? "" : message}
+      onClearError={onClear}
+      onClearSuccess={onClear}
+    />
+  );
 }
 
 /**

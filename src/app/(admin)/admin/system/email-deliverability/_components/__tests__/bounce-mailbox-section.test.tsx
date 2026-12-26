@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
+import { fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -230,6 +230,17 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
+  });
+
+  it("keeps the instruction when only the sign-in's own message is dismissed", async () => {
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE&bounceMailboxGoogleAccess=not-confirmed`);
+    stubApi(CONFIGURED);
+    renderSection();
+    const signedIn = await screen.findByText(/^Signed in with/);
+    fireEvent.click(within(signedIn).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/^Signed in with/)).not.toBeInTheDocument();
     expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
   });
 
