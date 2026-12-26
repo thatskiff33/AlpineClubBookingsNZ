@@ -302,7 +302,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   const invoiceFacts = paidInvoiceFacts(invoice);
   const receiptDate = paidInvoiceReceiptDate(invoice);
 
-  const matchedRows = await prisma.payment.findMany({
+  const payments = await prisma.payment.findMany({
     where: paymentFilter,
     include: {
       booking: {
@@ -321,9 +321,6 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     },
   });
 
-  // ALP-1153: the payment holding this invoice settles first, whichever row the database returned first.
-  const payments = inInvoiceSettleOrder(matchedRows, invoiceId);
-
   result.matchedInternetBankingPayments = payments.length;
 
   // #1505: the set of bookings whose Internet Banking payments are matched to
@@ -339,7 +336,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
 
   // #4627: the journal's posting context, resolved before any payment's transaction (`INV-LOCK-004`).
   const journal = payments.length > 0 ? await resolveBookingMoneyPostingContext() : null;
-  for (const payment of payments) {
+  for (const payment of inInvoiceSettleOrder(payments, invoiceId)) {
     // #3979: written inside the transaction, alerted only after it commits.
     // Declared through `as` so the read after the await is not narrowed to null.
     let cashSettlementMarker = null as CashSettlementMarker | null;
