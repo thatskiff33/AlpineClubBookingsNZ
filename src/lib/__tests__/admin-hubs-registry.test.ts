@@ -2681,7 +2681,8 @@ describe("who may import the registry", () => {
       "C4: the Website pages' help is keyed by each page's registry old path",
     "src/lib/__tests__/admin-page-exact-path-proxy.test.ts":
       "C4: the proxy's 404 for every registered page spelled another way",
-    "src/app/(admin)/admin/booking-desk/book/page.tsx": "C5: the Xero setup link is adminHref",
+    "src/app/(admin)/admin/booking-desk/book/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/booking-desk/book/_hooks/use-desk-refusal.tsx": "C5: the Xero setup link is adminHref",
     "src/app/(admin)/admin/booking-desk/book/__tests__/heading-outline.test.tsx":
       "#5216: the h1 the outline test expects is the page's registry label",
     "src/app/(admin)/admin/booking-desk/booking-import/[id]/page.tsx":

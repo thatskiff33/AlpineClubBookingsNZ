@@ -905,16 +905,19 @@ describe("source contract: no booking path may skip the hosting review (#2364)",
     // `desk-same-press.test.tsx` reads the reason off both requests.
     const builder = page.match(/function buildCreatePayload\(hostingReason: string \| undefined\) \{[\s\S]*?\n {2}\}\n/)?.[0];
     expect(builder).toContain("...(hostingReason ? { adultMemberHostingReason: hostingReason } : {})");
-    for (const path of ["submitBooking", "handleSaveAsDraft"]) {
+    for (const [path, action] of [["submitBooking", "confirm"], ["handleSaveAsDraft", "draft"]]) {
       const body = page.match(new RegExp(`async function ${path}\\([\\s\\S]*?\\n {2}\\}\\n`))?.[0];
       expect(body, path).toMatch(/pressCreate\(\s*\{\s*\.\.\.buildCreatePayload\(opts\.hostingReason\)/);
+      expect(body, path).toContain(`takeRefusal(reply, "${action}", ownsQuote);`);
     }
     // No third path builds the request without a reason to give.
     expect(page.match(/\bpressCreate\(/g) ?? []).toHaveLength(2);
     expect(page.match(/(?<!function )\bbuildCreatePayload\(/g) ?? []).toHaveLength(2);
-    expect(
-      page.match(/ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED/g) ?? [],
-    ).toHaveLength(2);
+    // One handler asks for the reason, for whichever path was refused (ALP-1134).
+    const handler = page.match(/ {2}function takeRefusal\([\s\S]*?\n {2}\}\n/)?.[0];
+    expect(handler).toMatch(
+      /if \(question === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED"\) \{[\s\S]*?setPendingHostingAction\(action\);/,
+    );
   });
 
   it("no mutation path uses the single-booking reconciler", () => {
