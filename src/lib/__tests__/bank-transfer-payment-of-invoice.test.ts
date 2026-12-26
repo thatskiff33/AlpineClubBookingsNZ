@@ -12,6 +12,7 @@ import {
   bankTransferPaymentsOfInvoiceWhere,
   bankTransferPaymentsOfNoteAllocations,
   decisionInvoiceIdsOf,
+  inInvoiceSettleOrder,
   paymentsOfInvoices,
 } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 
@@ -59,6 +60,37 @@ describe("bankTransferPaymentsOfInvoiceWhere", () => {
       OR: [{ xeroInvoiceId: "inv-1" }, { id: { in: ["pay-2"] } }],
     });
     expect(bankTransferPaymentsOfInvoiceWhere("inv-1", [])).toEqual({ source: "INTERNET_BANKING", OR: [{ xeroInvoiceId: "inv-1" }] });
+  });
+});
+
+describe("inInvoiceSettleOrder (ALP-1153)", () => {
+  const ids = (payments: Array<{ id: string; xeroInvoiceId: string | null }>) => inInvoiceSettleOrder(payments, "inv-2").map((payment) => payment.id);
+  /** Its id sorts last, so an order by id alone puts it last. */
+  const holder = { id: "pay-9", xeroInvoiceId: "inv-2" };
+  const unstamped = { id: "pay-2", xeroInvoiceId: null };
+  /** Linked to inv-2 and holding another invoice, whose id sorts before inv-2, as a linked payment can. */
+  const holdsAnother = { id: "pay-1", xeroInvoiceId: "inv-1" };
+
+  it("MUTATION: takes the payment holding this invoice first, then the rest by id, whatever order they were read in", () => {
+    for (const read of [
+      [holder, unstamped, holdsAnother],
+      [unstamped, holdsAnother, holder],
+      [holdsAnother, holder, unstamped],
+    ]) {
+      expect(ids(read)).toEqual(["pay-9", "pay-1", "pay-2"]);
+    }
+  });
+
+  it("MUTATION: is by id when no payment holds the invoice, another invoice's holder included", () => {
+    const later = { ...holdsAnother, id: "pay-3" };
+    expect(ids([later, unstamped])).toEqual(["pay-2", "pay-3"]);
+    expect(ids([unstamped, later])).toEqual(["pay-2", "pay-3"]);
+  });
+
+  it("leaves the payments it was given as they were", () => {
+    const read = [unstamped, holder];
+    inInvoiceSettleOrder(read, "inv-2");
+    expect(read).toEqual([unstamped, holder]);
   });
 });
 
