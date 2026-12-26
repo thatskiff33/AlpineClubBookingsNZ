@@ -443,6 +443,8 @@ const BEARER_TOKEN_PATTERN = new RegExp(
   `\\b(Bearer\\s+)?Bearer\\s+(?!${NEXT_AUTHORIZATION}|(?:Basic|Bearer)\\s)([A-Za-z0-9\\-._~+/]+=*)\\b`,
   "gi"
 );
+/** A key as JSON text writes it. */
+const JSON_NAME = "[\\w.-]{1,120}";
 /**
  * A name the rules above do not read: one that fills its double quotes before a colon, one
  * they hid in quotes after a scheme, before a value in quotes, and one they hid as the end
@@ -450,8 +452,6 @@ const BEARER_TOKEN_PATTERN = new RegExp(
  * word only ends the quotes, so it is no name.
  */
 const NAME_LEFT_BEHIND = `"${TEXT_CREDENTIAL_NAMES}"\\s*:|(?<=${MARK}\\s+\\\\*["'])${MARK}\\\\*["']\\s*${SEPARATOR}(?=\\s*\\\\*["'\`])|${MARK}\\s*=(?=\\s*(?:Basic|Bearer)\\s)`;
-/** A key as JSON text writes it. */
-const JSON_NAME = "[\\w.-]{1,120}";
 /** Its value: in quotes, in double quotes up to the next name or with no closing one, or up to where a word ends. */
 const VALUE_LEFT_BEHIND = `(?:"(?:[^"\\\\]|\\\\.)*(?:(?="${JSON_NAME}"\\s*${SEPARATOR})|")|"[^\\n]*|(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED}(?:${JOINING_MARK}${JOINED_ON})?|(?=[^,\\s;&])(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})?[^,\\s;&]*)`;
 /**
