@@ -1987,6 +1987,17 @@ describe("retryXeroSyncOperation", () => {
       expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: a queued row that bills another amount by the time its keys are held sends nothing", async () => {
+      retriedAndQueued("BookingModification", "mod_123", {});
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+      const [retried, queued] = await mocks.findManyOperation();
+      mocks.lockKey.mockImplementationOnce(() => mocks.findManyOperation.mockResolvedValue([retried, { ...queued, requestPayload: { ...queued.requestPayload, priceDiffCents: 4000 } }]));
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("What this invoice bills changed") });
+      expect(mocks.createOperation).not.toHaveBeenCalled();
+      expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
+    });
+
     it("MUTATION: another retry of the same request that claimed first is a refusal, never a row to share", async () => {
       retriedAndQueued("BookingModification", "mod_123", {});
       mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });

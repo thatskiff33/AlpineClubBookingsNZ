@@ -376,22 +376,36 @@ function latch() {
       expect(await attemptsOn(anchor)).toEqual([expect.objectContaining({ id: row, status: "FAILED", manuallyResolvedAt: expect.any(Date) })]);
     });
 
-    it("MUTATION: late-capture requeue loses to a larger share: $120.00 is billed once", async () => {
-      const bookingId = await invoicedBooking();
-      const anchor = await change(bookingId, "only", 9_000);
-      const paymentIntentId = ["pi", bookingId, "late"].join("_");
-      const row = await failTheSend((await queueInvoice({ bookingId, anchor, cents: 9_000, paymentIntentId })).queueOperationId!);
-      await prisma.manualRefundTask.create({
-        data: { bookingId, paymentId: `${bookingId}-payment`, amountCents: 9_000, raisedAmountCents: 9_000, kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: paymentIntentId, reason: `${PREFIX} late capture`, status: "DISMISSED" },
+    describe("late-capture requeue", () => {
+      /** A refused $90.00 change invoice of a late card capture an officer kept, which a Retry puts back on the outbox. */
+      async function keptLateCapture() {
+        const bookingId = await invoicedBooking();
+        const anchor = await change(bookingId, "only", 9_000);
+        const paymentIntentId = ["pi", bookingId, "late"].join("_");
+        const row = await failTheSend((await queueInvoice({ bookingId, anchor, cents: 9_000, paymentIntentId })).queueOperationId!);
+        await prisma.manualRefundTask.create({
+          data: { bookingId, paymentId: `${bookingId}-payment`, amountCents: 9_000, raisedAmountCents: 9_000, kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: paymentIntentId, reason: `${PREFIX} late capture`, status: "DISMISSED" },
+        });
+        return { bookingId, anchor, row };
+      }
+
+      it("MUTATION: late-capture requeue loses to a larger share: $120.00 is billed once", async () => {
+        const { bookingId, anchor, row } = await keptLateCapture();
+        const settled = await beforeTheKeys(() => queueInvoice({ bookingId, anchor, cents: 12_000 }));
+
+        await refusedRetry(row);
+
+        expect(settled).toHaveBeenCalledTimes(1);
+        expect((await attemptsOn(anchor)).filter((each) => each.status === "PENDING")).toHaveLength(1);
+        await sendWhatIsQueued(anchor);
+        expect(invoicesCents()).toEqual([12_000]);
       });
-      const settled = await beforeTheKeys(() => queueInvoice({ bookingId, anchor, cents: 12_000 }));
 
-      await refusedRetry(row);
-
-      expect(settled).toHaveBeenCalledTimes(1);
-      expect((await attemptsOn(anchor)).filter((each) => each.status === "PENDING")).toHaveLength(1);
-      await sendWhatIsQueued(anchor);
-      expect(invoicesCents()).toEqual([12_000]);
+      it("MUTATION: with nothing beside it, the row goes back in the transaction that holds it", async () => {
+        const { anchor, row } = await keptLateCapture();
+        expect(await retry(row)).toMatchObject({ succeeded: 1 });
+        expect(await attemptsOn(anchor)).toEqual([expect.objectContaining({ id: row, status: "PENDING" })]);
+      });
     });
 
     describe("stale reset during a slow send", () => {
@@ -422,6 +436,16 @@ function latch() {
         xero.open();
         expect(await second).toMatchObject({ succeeded: 1 });
         expect(invoicesCents()).toEqual([9_000]);
+      });
+
+      it("MUTATION: reset before the gate and resolved by an officer who raised it by hand: the slow run sends nothing", async () => {
+        const { anchor, row, slow, hold, running } = await resetWhileHeld("lookup");
+        await prisma.xeroSyncOperation.updateMany({ where: { id: { in: [row, slow] } }, data: { manuallyResolvedAt: new Date() } });
+
+        hold.open();
+        await running;
+        expect(invoicesCents()).toEqual([]);
+        expect((await attemptsOn(anchor)).map((each) => each.status)).toEqual(["FAILED", "FAILED"]);
       });
 
       it("MUTATION: reset after the gate: no retry and no larger share is sent beside it, and the $90.00 lands once", async () => {
