@@ -110,12 +110,15 @@ type Scenario = {
   createRefusal: { code: string; error: string } | null;
   /** What `POST /api/bookings/exception-requests` answers. */
   exceptionRefusal?: { code: string; error: string };
+  /** While set, the family answer waits for it. */
+  familyHeld?: Promise<void>;
 };
 
 function stubFetch(scenario: Scenario) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.includes("/api/members/family")) {
+      await scenario.familyHeld;
       return scenario.family
         ? jsonResponse(scenario.family)
         : jsonResponse({}, false, 500);
@@ -338,6 +341,35 @@ describe("own-dependant refusal against a stale client list (#2721)", () => {
     await waitFor(() =>
       expect(result.current.error).toBe(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE),
     );
+  });
+
+  it("says nothing about a guest the member has since taken off (ALP-1132)", async () => {
+    const scenario: Scenario = {
+      family: { familyMembers: [SELF], ownDependants: [] },
+      createRefusal: {
+        code: DEPENDANT_IDENTITY_UNRESOLVED_CODE,
+        error: DEPENDANT_IDENTITY_UNRESOLVED_MESSAGE,
+      },
+    };
+    const { result } = await wizardBlindToTheDependant(scenario);
+    let release = () => {};
+    scenario.familyHeld = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    scenario.family = null;
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+    expect(result.current.error).toBe(DEPENDANT_IDENTITY_UNRESOLVED_MESSAGE);
+
+    act(() => result.current.handleGuestsChange(result.current.guests.slice(0, 1)));
+    await act(async () => {
+      await result.current.handleGuestsDone();
+    });
+    expect(result.current.step).toBe("review");
+    await act(async () => release());
+    expect(result.current.step).toBe("review");
+    expect(result.current.error).toBe("");
   });
 
   it("clears a refused declaration and re-asks, instead of rebuilding it forever", async () => {

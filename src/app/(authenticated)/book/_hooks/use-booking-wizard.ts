@@ -31,6 +31,7 @@ import {
 import { useBookingPrice } from "@/hooks/use-booking-price";
 import { useWorkingBeeDiscount } from "./use-working-bee-discount";
 import { useSelectionCancellationSchedule } from "./use-selection-cancellation-schedule";
+import { useStayPaymentOptions } from "./use-stay-payment-options";
 import { useWizardWorkPersistence } from "./use-wizard-work-persistence";
 import { useBookingAttempt } from "./use-booking-attempt";
 import type { SavedWizardWork } from "@/lib/booking-wizard-work";
@@ -358,8 +359,11 @@ export function useBookingWizard() {
     useCredit,
     setUseCredit,
     discardPrice,
+    priceLoading,
+    startQuote,
+    watchQuote,
+    dropPendingQuote,
   } = useBookingPrice<PriceQuote>();
-  const [priceLoading, setPriceLoading] = useState(false);
   const [error, setError] = useState("");
   // The booking a refused repeat may open, with the sentence it goes with: a
   // later message retires the link without every `setError` having to.
@@ -384,8 +388,14 @@ export function useBookingWizard() {
    * selector is not rendered in this state.
    */
   const [lodgeUnresolved, setLodgeUnresolved] = useState(false);
+  /** The member's own step back: a price still being worked out must not undo it. */
+  function changeStep(next: BookingWizardStep) {
+    dropPendingQuote();
+    setStep(next);
+  }
+
   function retryLodgeOptions() {
-    setStep("dates");
+    changeStep("dates");
     setLodgeId(null);
     setLodgeUnresolved(false);
     setError("");
@@ -395,7 +405,7 @@ export function useBookingWizard() {
   function returnToUnresolvedLodge() {
     dateSelectionSequenceRef.current += 1;
     dateSelectionAbortRef.current?.abort();
-    setStep("dates");
+    changeStep("dates");
     setError(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
     setLodgeUnresolved(true);
   }
@@ -503,17 +513,19 @@ export function useBookingWizard() {
   const [roomOptionsLodgeId, setRoomOptionsLodgeId] = useState<string | null>(null);
   const [roomRequestEnabled, setRoomRequestEnabled] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<BookingPaymentMethod>("stripe");
-  const [internetBankingEnabled, setInternetBankingEnabled] = useState(false);
+  const {
+    internetBankingEnabled,
+    internetBankingUnavailableReason,
+    internetBankingHoldSummary,
+    groupBookingsEnabled,
+  } = useStayPaymentOptions(checkIn);
   // Group trip: capture the intent up front and auto-open the group right
   // after the booking is created, instead of leaving the feature to be
   // discovered on the booking page after payment.
-  const [groupBookingsEnabled, setGroupBookingsEnabled] = useState(false);
   const [groupTrip, setGroupTrip] = useState(false);
   const [groupPaymentMode, setGroupPaymentMode] = useState<GroupPaymentMode>(
     "EACH_PAYS_OWN",
   );
-  const [internetBankingUnavailableReason, setInternetBankingUnavailableReason] = useState<string | null>(null);
-  const [internetBankingHoldSummary, setInternetBankingHoldSummary] = useState<string | null>(null);
   const [bookingMessages, setBookingMessages] = useState<BookingMessageMap>({});
   // #2919 review: what these bodies' merge tokens resolve to. Without them an
   // operator's {{CLUB_LODGE_NAME}} reached the member as literal braces.
@@ -547,6 +559,10 @@ export function useBookingWizard() {
   const [workPartyClearedNotice, setWorkPartyClearedNotice] = useState<string | null>(null);
   const [guestProfileBlocks, setGuestProfileBlocks] = useState<GuestProfileRequiredMember[]>([]);
   const [memberNightConflicts, setMemberNightConflicts] = useState<BookingMemberNightConflict[]>([]);
+  const memberNightConflictsRef = useRef(memberNightConflicts);
+  useLayoutEffect(() => {
+    memberNightConflictsRef.current = memberNightConflicts;
+  });
   const [removingConflictGuestId, setRemovingConflictGuestId] = useState<string | null>(null);
   // "+ Add Member Guest" (MG3 #2308). Defaults to OFF so the button never
   // flashes into view on a club that does not use the feature before the fetch
@@ -587,7 +603,6 @@ export function useBookingWizard() {
     setError("");
     setGuestProfileBlocks([]);
     discardPrice();
-    setPriceLoading(false);
     setRequestedRoomId(null);
     setAvailabilityNightDetails([]);
     // #2930 fix round: the capacity belongs to the lodge it was counted for, so
@@ -966,38 +981,6 @@ export function useBookingWizard() {
   const pressCreate = useBookingAttempt(workPersistence);
 
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (checkIn) {
-      params.set("checkIn", checkIn);
-    }
-    const query = params.toString();
-    fetch(`/api/payments/options${query ? `?${query}` : ""}`)
-      .then((res) => res.ok ? res.json() : null)
-      .then((data) => {
-        const internetBanking = data?.methods?.internetBanking;
-        setInternetBankingEnabled(
-          Boolean(internetBanking?.enabled)
-        );
-        setInternetBankingUnavailableReason(
-          typeof internetBanking?.unavailableReason === "string"
-            ? internetBanking.unavailableReason
-            : null,
-        );
-        setInternetBankingHoldSummary(
-          typeof internetBanking?.holdPolicy?.summary === "string"
-            ? internetBanking.holdPolicy.summary
-            : null,
-        );
-        setGroupBookingsEnabled(Boolean(data?.groupBookingsEnabled));
-      })
-      .catch(() => {
-        setInternetBankingEnabled(false);
-        setInternetBankingUnavailableReason(null);
-        setInternetBankingHoldSummary(null);
-      });
-  }, [checkIn]);
-
-  useEffect(() => {
     fetch("/api/booking-messages")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -1360,7 +1343,10 @@ export function useBookingWizard() {
       ? []
       : dependantIdentity.heldDeclarations;
     if (declarationInvalid) dependantIdentity.clearDeclarations();
+    const ownsQuote = watchQuote();
     void loadFamilyMembers().then((fresh) => {
+      // The refused party has since changed, or is being priced again.
+      if (!ownsQuote()) return;
       if (!fresh) {
         setError(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE);
         return;
@@ -1478,6 +1464,7 @@ export function useBookingWizard() {
     // fields rather than adding a rule.
     if (!conflict.bookingId || !conflict.guestId) return;
     setRemovingConflictGuestId(conflict.guestId);
+    const ownsQuote = watchQuote();
     try {
       const res = await fetch(
         `/api/bookings/${conflict.bookingId}/guests/${conflict.guestId}`,
@@ -1494,18 +1481,20 @@ export function useBookingWizard() {
         return;
       }
 
-      const nextConflicts = memberNightConflicts.filter(
-        (item) =>
-          item.bookingId !== conflict.bookingId || item.guestId !== conflict.guestId,
-      );
-      setMemberNightConflicts(nextConflicts);
-      setError(
-        nextConflicts.length > 0
-          ? buildBookingMemberNightConflictSummary(nextConflicts, format)
-          : "",
-      );
+      const others = (item: BookingMemberNightConflict) =>
+        item.bookingId !== conflict.bookingId || item.guestId !== conflict.guestId;
+      setMemberNightConflicts((current) => current.filter(others));
+      // Only the message from the press, or the one listing the conflicts on the
+      // page, is replaced, never another newer refusal, and by what is on the
+      // page now: a changed party has cleared its conflicts.
+      const nextConflicts = memberNightConflictsRef.current.filter(others);
+      const messageFor = (conflicts: BookingMemberNightConflict[]) =>
+        conflicts.length > 0 ? buildBookingMemberNightConflictSummary(conflicts, format) : "";
+      const replaced = [error, messageFor(memberNightConflictsRef.current)];
+      setError((current) => (replaced.includes(current) ? messageFor(nextConflicts) : current));
 
-      if (nextConflicts.length === 0 && step !== "review") {
+      // Only the guests step was waiting on a price, for the party at the press.
+      if (ownsQuote() && nextConflicts.length === 0 && step === "guests") {
         void handleGuestsDone();
       }
     } catch {
@@ -1700,15 +1689,21 @@ export function useBookingWizard() {
 
     setError("");
     setMemberNightConflicts([]);
-    setPriceLoading(true);
 
-    // Fetch price quote
+    const quote = startQuote();
+    const lostQuote = () => {
+      if (!quote.isCurrent()) return true;
+      if (activeScopedLodgeIdRef.current === requestedLodgeId) return false;
+      if (activeScopedLodgeIdRef.current === null) returnToUnresolvedLodge();
+      return true;
+    };
     const checkInStr = checkIn!;
     const checkOutStr = checkOut!;
     try {
       const res = await fetch("/api/bookings/quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: quote.signal,
         body: JSON.stringify({
           checkIn: checkInStr,
           checkOut: checkOutStr,
@@ -1723,17 +1718,10 @@ export function useBookingWizard() {
           })),
         }),
       });
-      if (activeScopedLodgeIdRef.current !== requestedLodgeId) {
-        if (activeScopedLodgeIdRef.current === null) returnToUnresolvedLodge();
-        return;
-      }
+      const data = res.ok ? await res.json() : ((await readJsonOrNull(res)) ?? {});
+      if (lostQuote()) return;
 
       if (res.ok) {
-        const data = await res.json();
-        if (activeScopedLodgeIdRef.current !== requestedLodgeId) {
-          if (activeScopedLodgeIdRef.current === null) returnToUnresolvedLodge();
-          return;
-        }
         setPriceQuote(data);
         setStep("review");
 
@@ -1753,7 +1741,8 @@ export function useBookingWizard() {
           lodgeId: requestedLodgeId,
           sequenceRef: workPartySequenceRef,
           abortRef: workPartyAbortRef,
-          stillCurrent: () => activeScopedLodgeIdRef.current === requestedLodgeId,
+          stillCurrent: () =>
+            quote.isCurrent() && activeScopedLodgeIdRef.current === requestedLodgeId,
           onFailure: () => setActiveWorkPartyEvents([]),
           onEvents: (events) => {
             setActiveWorkPartyEvents(events);
@@ -1776,15 +1765,13 @@ export function useBookingWizard() {
           },
         });
       } else {
-        handleBookingApiError((await readJsonOrNull(res)) ?? {}, "Failed to calculate price");
+        handleBookingApiError(data, "Failed to calculate price");
       }
     } catch {
-      // #4942: a quote is a read, so "try again" is the whole truth here. The
-      // lodge fences above still decide whose screen this is.
-      if (activeScopedLodgeIdRef.current === requestedLodgeId) setError(QUOTE_UNREADABLE_MESSAGE);
-      else if (activeScopedLodgeIdRef.current === null) returnToUnresolvedLodge();
+      // #4942: a quote is a read, so "try again" is the whole truth here.
+      if (!lostQuote()) setError(QUOTE_UNREADABLE_MESSAGE);
     } finally {
-      setPriceLoading(false);
+      quote.finish();
     }
   }
 
@@ -2420,7 +2407,7 @@ export function useBookingWizard() {
 
   return {
     step,
-    setStep,
+    setStep: changeStep,
     createdBooking,
     checkIn,
     checkOut,

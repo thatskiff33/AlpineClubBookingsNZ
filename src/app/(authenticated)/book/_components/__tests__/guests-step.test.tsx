@@ -47,7 +47,7 @@ function renderGuestsStep(
       setGroupPaymentMode={vi.fn()}
       setStep={vi.fn()}
       handleGuestsDone={vi.fn()}
-      priceLoading={false}
+      pending={null}
       memberGuestEnabled={false}
       memberGuestOpenSearchEnabled={false}
       addMemberGuest={vi.fn()}
@@ -170,7 +170,7 @@ describe("GuestsStep", () => {
         setGroupPaymentMode={vi.fn()}
         setStep={vi.fn()}
         handleGuestsDone={vi.fn()}
-        priceLoading={false}
+        pending={null}
         dependantIdentityCollisions={[]}
         declaredDependantMemberIds={[]}
         bookCollidingGuestAsDependant={vi.fn()}

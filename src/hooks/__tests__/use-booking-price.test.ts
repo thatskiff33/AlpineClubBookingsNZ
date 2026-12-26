@@ -3,7 +3,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { PromoResult } from "@/components/promo-code-input";
-import { useBookingPrice } from "../use-booking-price";
+import { useBookingPrice, type QuoteRequest } from "../use-booking-price";
 
 const promo = (code: string): PromoResult => ({
   code,
@@ -87,5 +87,57 @@ describe("useBookingPrice", () => {
       useCredit: false,
       discarded: { promoCodes: [], credit: false },
     });
+  });
+});
+
+describe("a price still being worked out (ALP-1132)", () => {
+  function asked() {
+    const { result, unmount } = renderHook(() => useBookingPrice<{ totalPriceCents: number }>());
+    let quote!: QuoteRequest;
+    act(() => {
+      quote = result.current.startQuote();
+    });
+    expect(result.current.priceLoading).toBe(true);
+    expect(quote.isCurrent()).toBe(true);
+    return { price: result, quote, unmount };
+  }
+
+  it.each(["discardPrice", "resetPrice", "dropPendingQuote"] as const)("is dropped by %s", (drop) => {
+    const { price, quote } = asked();
+    act(() => price.current[drop]());
+    expect(quote.isCurrent()).toBe(false);
+    expect(quote.signal.aborted).toBe(true);
+    expect(price.current.priceLoading).toBe(false);
+  });
+
+  it("gives way to a newer one, and its end does not stop the newer one", () => {
+    const { price, quote } = asked();
+    let newer!: QuoteRequest;
+    act(() => {
+      newer = price.current.startQuote();
+    });
+    expect(quote.signal.aborted).toBe(true);
+    act(() => quote.finish());
+    expect(price.current.priceLoading).toBe(true);
+    act(() => newer.finish());
+    expect(price.current.priceLoading).toBe(false);
+    // Its answer is on the page now, and stays the page's own until a change.
+    expect(newer.isCurrent()).toBe(true);
+  });
+
+  it("is dropped when the page is left", () => {
+    const { quote, unmount } = asked();
+    unmount();
+    expect(quote.isCurrent()).toBe(false);
+    expect(quote.signal.aborted).toBe(true);
+  });
+
+  it("tells anything else watching that the booking has changed", () => {
+    const { price } = asked();
+    const ownsQuote = price.current.watchQuote();
+    act(() => price.current.setUseCredit(true));
+    expect(ownsQuote()).toBe(true);
+    act(() => price.current.discardPrice());
+    expect(ownsQuote()).toBe(false);
   });
 });
