@@ -1280,6 +1280,20 @@ describe("payment recovery worker", () => {
     expect(mockFollowSupersededAskInvoices).toHaveBeenCalledWith({ paymentId: "payment-1" });
   });
 
+  it("MUTATION (INV-PAY-186): the superseded runner has the payment's other captured charges listed with its own", async () => {
+    // A debt of the payment paid twice on another charge is only seen if that charge's refunds are listed before this one is sent.
+    mockPaymentRecoveryFindUnique.mockResolvedValue(makeOperation({ type: PaymentRecoveryOperationType.REFUND_SUPERSEDED_PAYMENT }));
+    const charge = { paymentId: "payment-1", amountCents: 10000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, source: PaymentSource.STRIPE };
+    mockPaymentTransactionFindUnique.mockResolvedValue({ ...charge, id: "txn-1", stripePaymentIntentId: "pi_superseded" });
+    mockPaymentTransactionFindMany.mockResolvedValueOnce([{ ...charge, id: "txn-2", stripePaymentIntentId: "pi_other_charge" }]);
+    mockListRefundsForPaymentIntent.mockClear();
+
+    await processPaymentRecoveryOperations({ limit: 1 });
+
+    expect(mockPaymentTransactionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { paymentId: "payment-1", id: { not: "txn-1" } } }));
+    expect(mockListRefundsForPaymentIntent.mock.calls.map(([intentId]) => intentId)).toEqual(expect.arrayContaining(["pi_superseded", "pi_other_charge"]));
+  });
+
   it("does not double-count a previously written refund when the recovery retries", async () => {
     // First attempt scenario: refund partially succeeded in Stripe and the
     // ledger entry was written, but the paymentTransaction row update never
