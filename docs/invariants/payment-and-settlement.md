@@ -4900,7 +4900,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 
 ## INV-PAY-166
 
-**Related:** **`INV-MONEY-037`** and **`INV-MONEY-031`** (the censuses),
+**Related:** **`INV-MONEY-037`**, **`INV-MONEY-031`** (the censuses),
 **`INV-PAY-047`** point (3), **`INV-LOCK-001`** (no lock).
 
 - **Both booking money censuses run nightly, read-only** (#4910). The
@@ -4909,7 +4909,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   they are. It reads the zone and `journalInactive` outside the snapshots,
   takes no lock, repairs nothing. It writes only its `CronJobRun` row
   (verdict, counts, up to 20 booking ids per class), alert claims in
-  `AlertCooldown`, and the alert's email.
+  `AlertCooldown`, and email rows.
 - **Only drift is emailed, once** (owner decision, 28 Nov 2026). A finding
   is a census class on a booking, or one refund debt unbalanced between
   members (`REFUND_PAYABLE_UNBALANCED`, #5668), keyed by the debt and marked
@@ -4927,7 +4927,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 - **The credit faults are on Stuck States too.** Negative member credit
   balances and cancelled bookings still holding applied credit are each an
   item, read as the credit reconciliation reads them; that job still reports
-  both to Sentry and heals nothing.
+  both to Sentry, healing nothing.
 - **Still operator-run:** the full report and the owner's `--acknowledged`
   file (`pnpm run booking-ledger:census`), `--fail-on-gap`, and every repair.
 - Named rows need membership and finance view (`INV-PAY-156`).
