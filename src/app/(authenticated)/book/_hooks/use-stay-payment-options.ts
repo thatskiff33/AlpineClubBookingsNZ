@@ -17,8 +17,9 @@ const textOrNull = (value: unknown) => (typeof value === "string" ? value : null
  * Split out of `use-booking-wizard.ts` (ALP-1132), which may not grow. Internet
  * Banking depends on how near the check-in is, so an answer is held with the
  * check-in it was given for and used for no other: until this one is answered,
- * Internet Banking is not offered. With no check-in the server always allows it.
- * Group trips are a club setting, so the last answer stands.
+ * Internet Banking is not offered. With no check-in the server applies no cutoff.
+ * Group trips are a club setting, so the last answer stands, even when the next
+ * one fails.
  */
 export function useStayPaymentOptions(checkIn: string | null) {
   const [answer, setAnswer] = useState({
@@ -31,7 +32,10 @@ export function useStayPaymentOptions(checkIn: string | null) {
     let cancelled = false;
     const query = checkIn ? `?${new URLSearchParams({ checkIn })}` : "";
     fetch(`/api/payments/options${query}`)
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (!res.ok) throw new Error("Payment options were not answered");
+        return res.json();
+      })
       .then((data) => {
         if (cancelled) return;
         const internetBanking = data?.methods?.internetBanking;

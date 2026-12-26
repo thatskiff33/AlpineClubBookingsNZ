@@ -52,6 +52,8 @@ let quotes: Array<{ guests: unknown[] }>
 let quoteRefusals: Response[]
 /** What each press of Confirm is refused with, in turn. */
 let confirmRefusals: Response[]
+/** Set to have payment options answered with a server fault. */
+let optionsFail: boolean
 /** While set, the next request at that address waits for `release`. */
 let held: { address: string; until: Promise<void> } | null
 
@@ -68,6 +70,7 @@ beforeEach(() => {
   quotes = []
   quoteRefusals = []
   confirmRefusals = []
+  optionsFail = false
   held = null
   vi.stubGlobal(
     "fetch",
@@ -88,6 +91,7 @@ beforeEach(() => {
       }
       if (url === "/api/bookings") return confirmRefusals.shift()!
       if (url.includes("/api/payments/options")) {
+        if (optionsFail) return Response.json({ error: "Fault." }, { status: 500 })
         // Too close to the first of August for a bank transfer. No date passes, as on the server.
         return Response.json({
           methods: {
@@ -203,6 +207,15 @@ describe("answers that arrive after the booking has changed (ALP-1132)", () => {
     expect(offered(page)).toEqual(TOO_CLOSE)
   })
 
+  it("keeps group trips, but not Internet Banking, when the new check-in's answer fails", async () => {
+    const page = await wizard()
+    await pick(page, "2026-09-01", "2026-09-03")
+    expect(offered(page)).toEqual(AVAILABLE)
+    optionsFail = true
+    await pick(page, "2026-10-01", "2026-10-03")
+    expect(offered(page)).toEqual(NOT_ANSWERED)
+  })
+
   it("does not offer the work party of dates since changed", async () => {
     const page = await wizard()
     await pick(page, "2026-08-01", "2026-08-03")
@@ -258,6 +271,18 @@ describe("answers that arrive after the booking has changed (ALP-1132)", () => {
       await release()
       expect(page.current.step).toBe("dates")
       expect(page.current.memberNightConflicts).toEqual([])
+      expect(quotes).toHaveLength(1)
+    })
+
+    it("still shows the other conflict to a member who has gone back a step", async () => {
+      const { page, release } = await removing(conflictOn("2026-08-01", "a"), conflictOn("2026-08-02", "b"))
+      const both = page.current.error
+      act(() => page.current.setStep("dates"))
+      await release()
+      expect(page.current.memberNightConflicts).toMatchObject([{ bookingId: "booking-b" }])
+      // With no message the page draws no box, so the other conflict would go with it.
+      expect(page.current.error).not.toBe("")
+      expect(page.current.error).not.toBe(both)
       expect(quotes).toHaveLength(1)
     })
 

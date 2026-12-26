@@ -559,6 +559,10 @@ export function useBookingWizard() {
   const [workPartyClearedNotice, setWorkPartyClearedNotice] = useState<string | null>(null);
   const [guestProfileBlocks, setGuestProfileBlocks] = useState<GuestProfileRequiredMember[]>([]);
   const [memberNightConflicts, setMemberNightConflicts] = useState<BookingMemberNightConflict[]>([]);
+  const memberNightConflictsRef = useRef(memberNightConflicts);
+  useLayoutEffect(() => {
+    memberNightConflictsRef.current = memberNightConflicts;
+  });
   const [removingConflictGuestId, setRemovingConflictGuestId] = useState<string | null>(null);
   // "+ Add Member Guest" (MG3 #2308). Defaults to OFF so the button never
   // flashes into view on a club that does not use the feature before the fetch
@@ -1480,14 +1484,14 @@ export function useBookingWizard() {
       const others = (item: BookingMemberNightConflict) =>
         item.bookingId !== conflict.bookingId || item.guestId !== conflict.guestId;
       setMemberNightConflicts((current) => current.filter(others));
-      // The party and conflicts below are the ones at the press, and so is the
-      // message: a newer refusal is not this answer's to replace.
-      const nextConflicts = ownsQuote() ? memberNightConflicts.filter(others) : [];
+      // Only the message from the press is replaced, never a newer refusal, and
+      // by what is on the page now: a changed party has cleared its conflicts.
+      const nextConflicts = memberNightConflictsRef.current.filter(others);
       const nextError =
         nextConflicts.length > 0 ? buildBookingMemberNightConflictSummary(nextConflicts, format) : "";
       setError((current) => (current === error ? nextError : current));
 
-      // Only the guests step was waiting on a price.
+      // Only the guests step was waiting on a price, for the party at the press.
       if (ownsQuote() && nextConflicts.length === 0 && step === "guests") {
         void handleGuestsDone();
       }
