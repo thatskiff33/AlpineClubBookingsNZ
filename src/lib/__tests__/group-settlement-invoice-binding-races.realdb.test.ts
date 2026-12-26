@@ -45,6 +45,11 @@
  * never started, or a press Stripe failed) against the clean-up, the undo and a
  * payment that starts as either runs, and a payment that moves before it is
  * handed back. The clean-up's clock is the frozen one, moved on by hand.
+ *
+ * ALP-1144: someone who joins a group whose payment failed long ago, a payment
+ * handed back just before its deadline, and a joiner claimed as the worker builds
+ * an invoice that does not name them; and that Stuck States counts a group exactly
+ * when a clean-up run then acts on it, or keeps it for a person.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2119,6 +2124,73 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             const letItRaise = await workerHeldWithItsLinesBuilt();
             expect(await letItRaise()).toHaveBeenCalledTimes(1);
             expect((await createRow()).requestPayload).toMatchObject({ childBookingIds: [CHILD_B] });
+          });
+
+          /** What Stuck States counts, read by the dashboard's own query on this database. */
+          async function countedOverdue() {
+            const [{ getPaymentSignals }, { clubTodayForStartedStay }] = await Promise.all([import("@/lib/stuck-state-payment-signals"), import("@/lib/club-today-for-started-stay")]);
+            const { counts } = await getPaymentSignals(
+              { db: prisma, loadClubToday: clubTodayForStartedStay, listDeadCardRefundOperationIds: async () => new Set<string>(), loadDetailFormat: () => Promise.reject(new Error("no rows were asked for")) } as never,
+              new Date(),
+              false,
+            );
+            return counts.staleSettlements;
+          }
+
+          const handedBackNearTheDeadline = async () => {
+            await anHourBeforeTheDeadline();
+            await settleByCard();
+          };
+          const claimedAgainMomentsAgo = async () => {
+            await twoJoinersToSettle({ earlier: true });
+            await prisma.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { status: "FAILED" } });
+            await joinedAt(CHILD_A, LONG_AGO);
+            hoursLater(71);
+            await joinedAt(CHILD_B, new Date());
+          };
+          const joinedAFailedGroup = async () => {
+            await joins(prisma, CHILD_C, 2_000);
+            await prisma.groupBookingSettlement.create({
+              data: { id: SETTLEMENT_ID, groupBookingId: GROUP_ID, source: "STRIPE", status: "FAILED", amountCents: 9_000, stripePaymentIntentId: CARD_INTENT, updatedAt: LONG_AGO },
+            });
+          };
+          const failedWithNobodyLeft = async () => {
+            await paymentFailedLongAgo();
+            await prisma.booking.updateMany({ where: { id: { in: [CHILD_A, CHILD_B] } }, data: { status: "CANCELLED" } });
+          };
+          const refundedAndReleased = async () => {
+            await refundedPayment();
+            hoursLater(49);
+            await cleanUp();
+          };
+          const hoursIn = (hours: number) => () => hoursLater(hours);
+
+          it.each([
+            ["beds claimed with no settlement, before the deadline", claimedThenStopped, hoursIn(47), "nothing"],
+            ["beds claimed with no settlement, past the deadline", claimedThenStopped, hoursIn(49), "work"],
+            ["beds claimed with no settlement, the day after arrival", claimedThenStopped, () => at(DAY_AFTER), "kept"],
+            ["a failed payment with nobody left on it", failedWithNobodyLeft, hoursIn(49), "nothing"],
+            ["a failed payment with joiners whose time is up", paymentFailedLongAgo, hoursIn(0), "work"],
+            ["a failed payment someone has just joined", joinedAFailedGroup, hoursIn(47), "nothing"],
+            ["a failed payment someone joined two days ago", joinedAFailedGroup, hoursIn(49), "work"],
+            ["a failed payment whose joiner was claimed again moments ago", claimedAgainMomentsAgo, hoursIn(72), "nothing"],
+            ["a payment handed back near its deadline", handedBackNearTheDeadline, hoursIn(48.5), "nothing"],
+            ["the same payment two hours past its deadline", handedBackNearTheDeadline, hoursIn(50), "work"],
+            ["a refunded payment whose joiners hold beds", refundedPayment, hoursIn(49), "work"],
+            ["a refunded payment whose joiners hold beds, the day after arrival", refundedPayment, () => at(DAY_AFTER), "kept"],
+            ["a refunded payment whose released joiners still have time", refundedAndReleased, hoursIn(72), "nothing"],
+            ["a refunded payment whose released joiners' time is up", refundedAndReleased, hoursIn(120), "work"],
+          ] as const)("Stuck States counts what the clean-up then acts on, or keeps for a person: %s", async (_group, group, when, expected) => {
+            await group();
+            when();
+            const counted = await countedOverdue();
+            const before = await childStatuses();
+            const run = await cleanUp();
+
+            expect(counted).toBe(expected === "nothing" ? 0 : 1);
+            expect(run.heldForStartedStay).toBe(expected === "kept" ? 1 : 0);
+            expect(JSON.stringify(await childStatuses()) !== JSON.stringify(before)).toBe(expected === "work");
+            expect(await countedOverdue()).toBe(expected === "kept" ? 1 : 0);
           });
         });
       });
