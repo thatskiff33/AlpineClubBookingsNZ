@@ -49,7 +49,7 @@ const tasksNow = () =>
   });
 
 const receiptsNow = () =>
-  prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID }, orderBy: { amountCents: "asc" }, select: { kind: true, source: true, amountCents: true, reason: true } });
+  prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID }, orderBy: [{ amountCents: "asc" }, { id: "asc" }], select: { kind: true, source: true, amountCents: true, reason: true } });
 
 const creditsNow = async () =>
   (await prisma.memberCredit.findMany({ where: { memberId: MEMBER_ID }, orderBy: { amountCents: "asc" }, select: { amountCents: true } })).map((credit) => credit.amountCents);
