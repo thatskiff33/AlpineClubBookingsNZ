@@ -1062,7 +1062,7 @@ function deferred() {
   it("refuses a stay whose season has been switched off, and keeps the request pending", async () => {
     await seed();
     await prisma.season.update({ where: { id: SEASON_ID }, data: { active: false } });
-    await expect(approve(OFFICER_ID)).rejects.toThrow("No season rate found for the requested dates");
+    await expect(approve(OFFICER_ID)).rejects.toMatchObject({ name: "MissingNightlyRateError" });
     // The claim rolled back with the refused edit.
     const request = await prisma.bookingChangeRequest.findUniqueOrThrow({ where: { id: REQUEST_ID } });
     expect(request).toMatchObject({ status: "REQUESTED", version: 1, linkedModificationId: null });

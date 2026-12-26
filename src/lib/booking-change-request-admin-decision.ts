@@ -21,7 +21,7 @@ import {
 } from "@/lib/booking-change-request-execution";
 import { prepareBatchModificationForCallerTransaction } from "@/lib/booking-batch-modification-service";
 import { BookingModificationSettlementMethodRequiredError } from "@/lib/booking-modify-settlement-required";
-import { NO_SEASON_RATE_MESSAGE } from "@/lib/booking-modify-plan";
+import { MissingNightlyRateError, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
 import {
   OverCapacityConfirmationRequiredError,
   WholeLodgeHoldBlockedError,
@@ -178,12 +178,13 @@ export const OFFICER_GUESTS_NEED_EXECUTION_MESSAGE =
   "Guests can be entered only when approving a request on a finished stay, which applies them. Nothing has been changed.";
 
 /**
- * #3750: what the officer is told when the stay's nights are priced by no ACTIVE
- * season. Refused, never priced from an inactive season (the blueprint's
- * recommendation, approved 6 Oct 2026); the request stays pending.
+ * #3750: what the officer is told when a guest has no rate for one of the stay's
+ * nights: no ACTIVE season covers it, or its season has none for that guest.
+ * Refused, never priced from an inactive season (the blueprint's recommendation,
+ * approved 6 Oct 2026); the request stays pending.
  */
-const FINISHED_STAY_NO_SEASON_MESSAGE =
-  "No active season prices this stay's nights, so nothing has been applied. If the season has been switched off since the stay, switch it back on and approve again; the request is still pending.";
+const FINISHED_STAY_NO_RATE_MESSAGE =
+  `${missingNightlyRateOfficerMessage()} Nothing has been applied. If the season has been switched off since the stay, switch it back on. Then approve again; the request is still pending.`;
 
 export const EXECUTION_INTENT_MISSING_MESSAGE =
   "Reload the queue: this approval does not say whether it applies the change.";
@@ -424,10 +425,10 @@ function finishedStayRefusalResponse(
   if (error instanceof BookingGuestValidationError) {
     return pending(getBookingGuestValidationErrorResponse(error), error.status);
   }
+  if (error instanceof MissingNightlyRateError) {
+    return pending({ error: FINISHED_STAY_NO_RATE_MESSAGE, code: "NO_ACTIVE_SEASON" }, 409);
+  }
   if (error instanceof ApiError) {
-    if (error.message === NO_SEASON_RATE_MESSAGE) {
-      return pending({ error: FINISHED_STAY_NO_SEASON_MESSAGE, code: "NO_ACTIVE_SEASON" }, 409);
-    }
     const code = (error as { code?: unknown }).code;
     return pending(
       { error: error.message, ...(typeof code === "string" ? { code } : {}) },
