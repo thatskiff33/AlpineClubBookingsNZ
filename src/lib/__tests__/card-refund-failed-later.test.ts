@@ -21,6 +21,7 @@ import {
 } from "@/lib/card-refund-failed-later";
 import { alertFailedLaterCardRefunds } from "@/lib/card-refund-failed-later-alert";
 import { failedLaterLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
+import { APP_REFUND_HOLD_REASON, heldOnAppRefund, refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import {
   bookingModificationRefundReasonForKeyPrefix,
@@ -577,6 +578,14 @@ describe("the officers' alert", () => {
   it("names every refund the same delivery reported failed for one held row", async () => {
     await alertFailedLaterCardRefunds([{ ...debt, outcome: "owed-on-held-row", otherRefundIds: ["re_2"] }]);
     expect(messageOf()).toMatch(/card refund re_1 and re_2 and later reported both failed, .*it says to check re_1 and re_2\. If you were told to leave it there while re_1 and re_2 counted, that no longer holds\./);
+    alertPaymentRecoveryOfficers.mockClear();
+    await alertFailedLaterCardRefunds([{ ...debt, outcome: "owed-on-held-row", otherRefundIds: ["re_2", "re_3"] }]);
+    expect(messageOf()).toContain("card refund re_1 and re_2 and re_3 and later reported all of them failed, ");
+  });
+
+  it("MUTATION: says what the row it names still owes, where that is not what the failed refund was for", async () => {
+    await alertFailedLaterCardRefunds([{ ...debt, outcome: "not-resent-may-be-held", rowOwesCents: 5_500 }]);
+    expect(messageOf()).toMatch(/card refund re_1 of \$40\.00 .*another card refund on this booking, which still owes \$55\.00, so do not pay for both\./);
   });
 
   it("names no operation for a refund nothing owes", async () => {
@@ -865,6 +874,21 @@ describe("#5535: a debt refunded twice", () => {
       expect(replan(tx)?.data).toMatchObject({ lastError: expect.stringContaining("may already have paid the member") });
       const owed = twiceTx([{ ...marked(), ...spent }], [refundRow("re_dash", "failed", 6)]);
       expect(await keep(owed, DASHBOARD)).toMatchObject({ debt: { outcome: "re-planned-dead" } });
+    });
+
+    it("MUTATION: with the row held on refunds an officer was told to wait for, they stay named, with why, whether or not another pays it now", async () => {
+      const lastError = `${refundsToCheckSentence(["re_own"])} ${APP_REFUND_HOLD_REASON} Leave it there while it counts.`;
+      const spent = { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, lastError };
+      const paid = twiceTx([{ ...marked(), ...spent }], dashFailed);
+      expect(await keep(paid, DASHBOARD)).toMatchObject({ debt: { outcome: "re-planned-may-be-paid" } });
+      const text = String(replan(paid)?.data.lastError);
+      expect(refundsToCheckIn(text)).toEqual(["re_own"]);
+      expect(heldOnAppRefund(text)).toBe(true);
+      expect(text).toContain("may already have paid the member");
+      // Owed again: the slice moves here, over the words it read, and `tellOfHeldRows` says that the refund has failed.
+      const owed = twiceTx([{ ...marked(), ...spent }], [refundRow("re_dash", "failed", 6)]);
+      expect(await keep(owed, DASHBOARD)).toMatchObject({ debt: { outcome: "owed-on-held-row", operationId: "op-open", amountCents: 4_000 }, owedOn: ["op-open"] });
+      expect(replan(owed)).toMatchObject({ where: { lastError }, data: { lastError } });
     });
   });
 

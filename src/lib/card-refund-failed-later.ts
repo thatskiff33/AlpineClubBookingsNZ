@@ -101,7 +101,8 @@ import { createAuditLog } from "@/lib/audit";
 import { freedSlicePaidAlready, moneySizedSince } from "@/lib/card-refund-counted-while-sized";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, rowSendingRefund, rowsRaisedFor, type DebtStanding } from "@/lib/card-refund-debt-still-paid";
-import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother, FAILED_REFUND_XERO_NOTE_MAY_STAY, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
+import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother, FAILED_REFUND_XERO_NOTE_MAY_STAY, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
+import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { tellOfHeldRows, whyNoRowIsRaised, type FailureDecided } from "@/lib/card-refund-failed-later-held";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
@@ -444,13 +445,19 @@ async function owedOnOpenRow(
   }
   // With tries left the runner finds the refund that pays it, before it sends. With none, a person is told to look for it.
   const exhausted = isPaymentRecoveryOperationExhausted(row);
-  const outcome = !exhausted ? "re-planned" : owner.paidBy !== undefined || paidAlready === "paid" ? "re-planned-may-be-paid" : "re-planned-dead";
+  // A row held on refunds keeps them, and why: where it owes again, `tellOfHeldRows` says that this one has failed (#5535).
+  const heldOn = exhausted ? refundsToCheckIn(row.lastError) : [];
+  const outcome = !exhausted ? "re-planned"
+    : heldOn.length > 0 && paidAlready !== "paid" ? "owed-on-held-row"
+    : owner.paidBy !== undefined || paidAlready === "paid" ? "re-planned-may-be-paid" : "re-planned-dead";
   // Nobody is told only where the refund that pays this slice had paid no other debt and no other row owes for the failed one.
   // Of two equal debts it may be the other row's own refund, counted here by its amount, so both rows are named.
   const stillPaidBy = paidAlready === "paid" && !owner.alsoOwing?.length ? owner.paidBy : undefined;
   const lastError = paidBy !== null
     ? failedLaterPaidByAnother(refund.id, paidBy.stripeRefundId)
-    : stillPaidBy !== undefined && !exhausted ? failedLaterCheckedBeforeSending(refund.id, stillPaidBy) : failedLaterLastError(refund.id, outcome);
+    : stillPaidBy !== undefined && !exhausted ? failedLaterCheckedBeforeSending(refund.id, stillPaidBy)
+    : outcome === "owed-on-held-row" ? row.lastError
+    : heldOn.length > 0 ? stillHeldLastError(failedLaterLastError(refund.id, outcome), row.lastError) : failedLaterLastError(refund.id, outcome);
   // Compare-and-set on what the plan and the outcome were read from (#4104
   // review, CL2): a write in between - a re-plan, a claim, a re-arm - means
   // this read is stale.
@@ -460,6 +467,7 @@ async function owedOnOpenRow(
       status: row.status,
       attempts: row.attempts,
       nextRetryAt: row.nextRetryAt,
+      lastError: row.lastError,
       allocationPlan: { equals: row.allocationPlan as Prisma.InputJsonValue },
     },
     data: { allocationPlan: owing as unknown as Prisma.InputJsonValue, lastError },
@@ -485,6 +493,7 @@ async function owedOnOpenRow(
       amountCents: plan[sliceIndex]?.amountCents ?? refund.amount,
       stripeRefundId: refund.id,
     },
+    ...(outcome === "owed-on-held-row" ? { owedOn: [row.id] } : {}),
   };
 }
 
@@ -665,7 +674,8 @@ export async function keepFailedLaterCardRefundsOwed(
     const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds, alsoFailing: failing });
     if (decided.debt) decisions.debts.push(decided.debt);
     if (decided.alsoOwing) alsoOwing.push(decided.alsoOwing);
-    if (kind === "transition") failures.push({ stripeRefundId: refund.id, owedOn: decided.owedOn ?? [] });
+    // A replay re-plans a slice once, so a held row it moved is told of once too.
+    if (kind === "transition" || decided.debt?.outcome === "owed-on-held-row") failures.push({ stripeRefundId: refund.id, owedOn: decided.owedOn ?? [] });
     if (decided.readAsRefused) decisions.readAsRefused.push(refund.id);
   }
   // A row that its own refund's failure in this delivery already names is not told of twice.

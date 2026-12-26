@@ -3,13 +3,13 @@
  * (`card-refund-failed-later-held.ts`). Who is told, about which row, what the row says, and that nothing here puts a row
  * back on the queue. The real-PostgreSQL proof, in both orders, is `card-refund-earlier-key.realdb.test.ts`.
  */
-import type { PaymentRecoveryOperation } from "@prisma/client";
+import { type PaymentRecoveryOperation, Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
 import type { FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
-import { heldRowRefundFailedLastError } from "@/lib/card-refund-failed-later-copy";
+import { failedLaterLastError, heldRowRefundFailedLastError } from "@/lib/card-refund-failed-later-copy";
 import { type FailureDecided, tellOfHeldRows, whyNoRowIsRaised } from "@/lib/card-refund-failed-later-held";
 import { APP_REFUND_HOLD_REASON, heldOnAppRefund, refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
@@ -80,11 +80,26 @@ describe("the refund a held row was held for fails too", () => {
     ["has tries left, so its next run finds the refund failed and sends", held({ attempts: 1, nextRetryAt: at(60) })],
     ["is with a worker now", held({ status: "PROCESSING" })],
     ["owes nothing, as another refund pays it", held({ allocationPlan: [slice({ madeRefundId: "re_paid" })] as never })],
-    ["is a superseded charge's, which keeps no plan", held({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1" })],
   ] as const)("MUTATION: leaves a row alone that %s", async (_why, row) => {
     const tx = heldTx([row], [refund("re_own"), refund("re_dash", "failed", 6), refund("re_paid", "succeeded", 7)]);
     expect(await tell(tx, [OWN])).toEqual([]);
     expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: tells of a superseded charge's held row, which keeps no plan, over the null it read", async () => {
+    const tx = heldTx([held({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1" })]);
+    const [told] = await tell(tx, [{ stripeRefundId: "re_own", owedOn: [] }]) as FailedLaterCardRefundDebt[];
+    expect(told).toMatchObject({ outcome: "owed-on-held-row", operationId: "op-held", stripeRefundId: "re_own" });
+    expect(tx.paymentRecoveryOperation.updateMany.mock.calls[0]?.[0].where).toMatchObject({ lastError: HOLD, allocationPlan: { equals: Prisma.DbNull } });
+  });
+
+  it("MUTATION: a held row whose own slice the failure moved is told of once, for all it owes, and by that decision where it says no more", async () => {
+    const two = [slice({ amountCents: 1_000 }), slice({ amountCents: 1_500 })] as never;
+    for (const amountCents of [1_000, OWED]) {
+      expect(await tell(heldTx([held({ allocationPlan: two })]), [OWN], [debt("owed-on-held-row", { amountCents })])).toEqual([debt("owed-on-held-row", { amountCents: 2_500 })]);
+    }
+    // Nothing found to write: its own decision still tells of it.
+    expect(await tell(heldTx([]), [OWN], [ON_HELD])).toEqual([ON_HELD]);
   });
 
   it("MUTATION: one delivery with both failures names one row once, whether it was just raised or was held before", async () => {
@@ -122,11 +137,12 @@ describe("the refund a held row was held for fails too", () => {
 describe("a refund the app did not make fails, and a row may owe the same money", () => {
   const notResent = debt("not-resent", { operationId: null, stripeRefundId: "re_dash" });
   const seen = [{ stripeRefundId: "re_dash", owedOn: [] }];
+  const HOLD_ON_IT = `${refundsToCheckSentence(["re_dash"])} A refund made outside the app may already have paid this debt (INV-PAY-145).`;
 
   it("MUTATION: names the row, held or still trying, without touching it", async () => {
     for (const row of [held({ lastError: null }), held({ attempts: 0, status: "PENDING", lastError: null })]) {
       const tx = heldTx([row]);
-      expect(await tell(tx, seen, [notResent])).toEqual([{ ...notResent, outcome: "not-resent-may-be-held", operationId: "op-held" }]);
+      expect(await tell(tx, seen, [notResent])).toEqual([{ ...notResent, outcome: "not-resent-may-be-held", operationId: "op-held", rowOwesCents: OWED }]);
       expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
     }
   });
@@ -140,20 +156,27 @@ describe("a refund the app did not make fails, and a row may owe the same money"
   });
 
   it("MUTATION: the row held on that refund says it has failed, and its alert is the only one that names the row", async () => {
-    const HOLD_ON_IT = `${refundsToCheckSentence(["re_dash"])} A refund made outside the app may already have paid this debt (INV-PAY-145).`;
     const tx = heldTx([held({ lastError: HOLD_ON_IT })]);
-    expect(await tell(tx, seen, [notResent])).toEqual([{ ...notResent, outcome: "not-resent-may-be-held", operationId: "op-held" }]);
+    expect(await tell(tx, seen, [notResent])).toEqual([{ ...notResent, outcome: "not-resent-may-be-held", operationId: "op-held", rowOwesCents: OWED }]);
     expect(words(tx)).toEqual([{ lastError: expect.stringContaining("Stripe has since reported re_dash failed") }]);
     // An officer's answer had set it aside: that message says where to settle the rest.
     const answered = { ...notResent, outcome: "not-resent-answered" as const };
     expect(await tell(heldTx([held({ lastError: HOLD_ON_IT })]), seen, [answered])).toEqual([answered]);
-    // Its message goes by amount, so a row that owes another amount is told of on its own.
+  });
+
+  it("MUTATION: the row held on that refund is named whatever it owes, with what it owes, before one of the same amount", async () => {
     const less = held({ lastError: HOLD_ON_IT, allocationPlan: [slice({ amountCents: 1_000 })] as never });
-    expect(await tell(heldTx([less]), seen, [notResent])).toEqual([notResent, debt("owed-on-held-row", { stripeRefundId: "re_dash", amountCents: 1_000 })]);
+    const same = held({ id: "op-same", lastError: null });
+    for (const rows of [[less], [same, less]]) {
+      expect(await tell(heldTx(rows), seen, [notResent])).toEqual([{ ...notResent, outcome: "not-resent-may-be-held", operationId: "op-held", rowOwesCents: 1_000 }]);
+    }
+    // Two rows held on it: one is named with the refund, and the other has an alert of its own.
+    const other = held({ id: "op-same", lastError: HOLD_ON_IT });
+    expect(await tell(heldTx([less, other]), seen, [notResent])).toEqual([{ ...notResent, outcome: "not-resent-may-be-held", operationId: "op-same", rowOwesCents: OWED }, debt("owed-on-held-row", { stripeRefundId: "re_dash", amountCents: 1_000 })]);
   });
 
   it("MUTATION: with the refund a row was held for failing in the same delivery, both are told of: each names its own refund", async () => {
-    expect(await tell(heldTx([held()]), [...seen, OWN], [notResent])).toEqual([{ ...notResent, outcome: "not-resent-may-be-held", operationId: "op-held" }, ON_HELD]);
+    expect(await tell(heldTx([held()]), [...seen, OWN], [notResent])).toEqual([{ ...notResent, outcome: "not-resent-may-be-held", operationId: "op-held", rowOwesCents: OWED }, ON_HELD]);
   });
 
   it.each([
@@ -184,6 +207,12 @@ describe("what the held row says then", () => {
 
   it("MUTATION: says it may have been paid already, and what to add up before paying", () => {
     expect(said(["re_own"], ["re_own"])).toMatch(/An officer may have paid it already, so it is not asked for again automatically\. Add up what the member has had back, by card and by bank transfer, .*before paying\. If they are still short, pay them another way and close it under .* If they have already had it all, never use Paid another way: /);
+  });
+
+  it("MUTATION: keeps the warning that a part close may have settled some of what the row reads as owing", () => {
+    const warning = "after a part close the figure can include what that close recorded as no longer owed, so check its record before paying.";
+    expect(said(["re_own"], ["re_own"], failedLaterLastError("re_dash", "raised-after-paid-another-way"))).toContain(warning);
+    expect(said(["re_own"], ["re_own"])).not.toContain(warning);
   });
 
   it("MUTATION: a second refund that fails on it is added, and the first is still named", async () => {

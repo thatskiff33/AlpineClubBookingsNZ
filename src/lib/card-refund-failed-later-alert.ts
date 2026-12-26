@@ -27,7 +27,7 @@ export async function alertFailedLaterCardRefunds(debts: ReadonlyArray<FailedLat
           operationId: debt.operationId ?? undefined,
           amountCents: debt.amountCents,
           paymentIntentId: debt.paymentIntentId ?? "",
-          errorMessage: failedLaterAlertMessage(debt, formatCents(debt.amountCents, format)),
+          errorMessage: failedLaterAlertMessage(debt, formatCents(debt.amountCents, format), formatCents(debt.rowOwesCents ?? debt.amountCents, format)),
         },
         format,
       ).catch((err: unknown) =>

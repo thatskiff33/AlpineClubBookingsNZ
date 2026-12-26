@@ -5,8 +5,9 @@ import type { DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { heldRowRefundFailedLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import type { MovedDebt } from "@/lib/card-refund-moved-debt";
+import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
-import { isCountedCardRefund, OPEN_CARD_REFUND_OPERATION_WHERE, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { isCountedCardRefund, OPEN_CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
@@ -21,13 +22,15 @@ import { sameCardDebt } from "@/lib/refund-slice-evidence";
  *
  * - A held row that still owes, and that owes what the failed refund was for or names that refund as one to check, says so
  *   in `lastError`, and the officers are told of it (`owed-on-held-row`). Only the words change. It is never put back on the
- *   queue: an officer may have paid it by bank already, before recording that here.
+ *   queue: an officer may have paid it by bank already, before recording that here. So for a held row whose own slice the
+ *   failure has just moved, and for a superseded intent's row, which keeps no plan.
  * - A row with tries left needs neither: its next run finds the refund failed, and sends.
  * - A row a worker holds is not refused or waited for. If that run read Stripe before the failure, it either finds the
  *   refund refused in the ledger and sends, or holds the row and tells the officers to check a refund that by then shows failed.
  * - A refund that is not the club's (`not-resent`) can be the other half of such a pair: the debt had closed on the app's own,
  *   which failed first and is owed on a row. Its message tells an officer to pay the member, so it says there may be a row for
- *   the same money (`not-resent-may-be-held`). By charge and amount only, so it can be the other of two equal debts.
+ *   the same money (`not-resent-may-be-held`), and what that row owes: the one held on this refund, whatever its amount, or
+ *   else one of the same charge and amount, which can be the other of two equal debts.
  */
 
 /** One refund this delivery is the first to see failed, and the open rows found owing what it was made for. */
@@ -57,21 +60,22 @@ export async function tellOfHeldRows(
   const notResent = new Set(debts.filter(toldNotResent).map(({ stripeRefundId }) => stripeRefundId));
   const written = new Set(debts.filter(wroteItsRow).map(({ operationId }) => operationId));
   const held = open.flatMap((row) => {
-    // A superseded intent's row keeps no plan, and asks for what its charge still holds.
-    if (!isPaymentRecoveryOperationExhausted(row) || written.has(row.id) || parseRefundAllocationPlan(row.allocationPlan) === null) return [];
+    if (!isPaymentRecoveryOperationExhausted(row) || written.has(row.id)) return [];
     const failed = failures.filter(({ stripeRefundId, owedOn }) => owedOn.includes(row.id) || names(row, stripeRefundId)).map(({ stripeRefundId }) => stripeRefundId);
     return failed.length > 0 ? [{ row, failed }] : [];
   });
   if (open.length === 0 || (held.length === 0 && !debts.some(({ outcome }) => outcome === "not-resent"))) return { debts: [...debts] };
 
   const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
+  const owing = open.map((row) => ({ row, ...deadCardRefundStillOwed(payment, row.id) })).filter(({ owedCents }) => owedCents > 0);
   const rowOwingTheSame = (debt: FailedLaterCardRefundDebt) => {
-    const same = open.filter((row) => deadCardRefundStillOwed(payment, row.id).unsent.some((slice) => sameCardDebt(slice, { paymentTransactionId, amountCents: debt.amountCents })));
-    return same.find((row) => names(row, debt.stripeRefundId)) ?? same.find(isPaymentRecoveryOperationExhausted) ?? same[0];
+    const heldOnIt = ({ row }: { row: PaymentRecoveryOperation }) => names(row, debt.stripeRefundId);
+    const same = owing.filter(({ unsent }) => unsent.some((slice) => sameCardDebt(slice, { paymentTransactionId, amountCents: debt.amountCents })));
+    return same.find(heldOnIt) ?? owing.find(heldOnIt) ?? same.find(({ row }) => isPaymentRecoveryOperationExhausted(row)) ?? same[0];
   };
   const decided = debts.map((debt): FailedLaterCardRefundDebt => {
-    const row = debt.outcome === "not-resent" ? rowOwingTheSame(debt) : undefined;
-    return row ? { ...debt, outcome: "not-resent-may-be-held", operationId: row.id } : debt;
+    const same = debt.outcome === "not-resent" ? rowOwingTheSame(debt) : undefined;
+    return same ? { ...debt, outcome: "not-resent-may-be-held", operationId: same.row.id, rowOwesCents: same.owedCents } : debt;
   });
   /** Its own message already sends the officers to this row, or says where to settle what it was matched to. */
   const saidOf = (stripeRefundId: string, operationId: string) =>
@@ -81,12 +85,12 @@ export async function tellOfHeldRows(
   const recorded = new Set(payment.refunds.map(({ stripeRefundId }) => stripeRefundId));
   const told: FailedLaterCardRefundDebt[] = [];
   for (const { row, failed } of held) {
-    const { owedCents } = deadCardRefundStillOwed(payment, row.id);
-    if (owedCents === 0) continue;
+    const owedCents = owing.find((each) => each.row.id === row.id)?.owedCents;
+    if (owedCents === undefined) continue;
     const toCheck = [...new Set([...refundsToCheckIn(row.lastError), ...failed])];
     // Compare-and-set on what was read: a claim, a re-arm or a close in between means these words may be wrong.
     const { count } = await tx.paymentRecoveryOperation.updateMany({
-      where: { id: row.id, status: row.status, attempts: row.attempts, nextRetryAt: row.nextRetryAt, lastError: row.lastError, allocationPlan: { equals: row.allocationPlan as Prisma.InputJsonValue } },
+      where: { id: row.id, status: row.status, attempts: row.attempts, nextRetryAt: row.nextRetryAt, lastError: row.lastError, ...onPlanWhere(row.allocationPlan) },
       data: { lastError: heldRowRefundFailedLastError({ toCheck, failed: toCheck.filter((id) => recorded.has(id) && !counted.has(id)), before: row.lastError }) },
     });
     if (count !== 1) return { lost: { stripeRefundId: failed[0]!, operationId: row.id } };
@@ -94,8 +98,9 @@ export async function tellOfHeldRows(
     if (first === undefined) continue;
     told.push({ outcome: "owed-on-held-row", operationId: row.id, bookingId: row.bookingId, paymentIntentId: row.paymentIntentId, amountCents: owedCents, stripeRefundId: first, ...(others.length > 0 ? { otherRefundIds: others } : {}) });
   }
-  // The row's own alert names all it owes, so one that names the same row for no more would only repeat it. One about a refund
-  // that is not the club's does not repeat it: it says which refund, and not to pay for both.
-  const repeated = (debt: FailedLaterCardRefundDebt) => debt.outcome !== "not-resent-may-be-held" && told.some(({ operationId, amountCents }) => operationId === debt.operationId && amountCents >= debt.amountCents);
+  // The row's own alert names all it owes, so one that names the same row for no more would only repeat it, as would the one
+  // its moved slice left. One about a refund that is not the club's does not: it says which refund, and not to pay for both.
+  const repeated = (debt: FailedLaterCardRefundDebt) =>
+    debt.outcome !== "not-resent-may-be-held" && told.some(({ operationId, amountCents }) => operationId === debt.operationId && (debt.outcome === "owed-on-held-row" || amountCents >= debt.amountCents));
   return { debts: [...decided.filter((debt) => !repeated(debt)), ...told] };
 }

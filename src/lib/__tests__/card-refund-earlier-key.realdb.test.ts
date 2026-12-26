@@ -768,6 +768,73 @@ async function resentTwice(debt: Debt) {
       expect([provider.made.length, await openRows(debt)]).toEqual([1, []]);
     });
 
+    describe("on an edit's own row, never closed, which is held on the app's own refund itself", () => {
+      const lastErrorOf = async (id: string) => (await rowOf(id)).lastError;
+      const listedRow = async (id: string) => (await anotherWay.listDeadCardRefunds()).find((each) => each.operationId === id);
+
+      /** The dashboard refund marked the row and failed, so its slice moved; its run then stopped on the app's own. */
+      async function editHeldOnItsOwnRefund(withAnother: boolean) {
+        const debt = await paidByCard(false);
+        const provider = stripe(debt);
+        if (withAnother) {
+          // An equal debt, whose first refund failed and was sent again: a row raised for a failure is on the payment for good.
+          const other = await owedEdit(debt, "other");
+          expect(await run(other.id)).toBe("succeeded");
+          await fails(debt, provider, provider.made[0]!.id);
+          expect(await run((await raisedFor(provider.made[0]!.id)).id)).toBe("succeeded");
+        }
+        const edit = await owedEdit(debt, "edit", 60);
+        const send = stripeRaceHooks.refund!;
+        stripeRaceHooks.refund = async (args) => { await send(args); stripeRaceHooks.refund = send; throw new Error("socket hang up"); };
+        expect(await run(edit.id)).toBe("failed");
+        const own = provider.made.at(-1)!;
+        const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 500 });
+        provider.elsewhere.push(dashboard);
+        await webhook(debt, [dashboard]);
+        await fails(debt, provider, dashboard.id);
+        await expectHeld(provider, edit.id, [own]);
+        return { debt, provider, own, edit };
+      }
+
+      it.each([[false, "alone"], [true, "beside a debt whose refund failed and was sent again"]] as const)("tells the officers that the app's own has failed, that they may have paid it already, and what to add up (%s %s)", async (withAnother) => {
+        const { debt, provider, own, edit } = await editHeldOnItsOwnRefund(withAnother);
+        const refusal = (await listedRow(edit.id))?.paidAnotherWayRefusal;
+        expect(await fails(debt, provider, own.id)).toEqual([toldOfHeldRow(edit.id, own.id)]);
+        expect(await lastErrorOf(edit.id)).toMatch(new RegExp(`^Stripe refund to check: ${own.id}\\. Stripe has since reported ${own.id} failed.*An officer may have paid it already.*Add up what the member has had back`));
+        expect(await stillOwed(debt, edit.id)).toBe(OWED);
+        // Nothing sends it, so where the row cannot be closed as paid another way nobody is told that the card is asked again.
+        const after = (await listedRow(edit.id))?.paidAnotherWayRefusal;
+        expect(after).toBe(refusal);
+        if (withAnother) expect(after).toContain("waiting will not bring it back");
+        const asked = provider.asked.length;
+        await run(edit.id);
+        expect([provider.asked.length, await fails(debt, provider, own.id)]).toEqual([asked, []]);
+      });
+    });
+
+    it.each(["40.00 of the 100.00", "50.00 for a debt of 40.00", "25.00 and 15.00 for a debt of 40.00"] as const)("a dashboard refund a row is held on fails, and the one email names that row and what it owes: %s", async (which) => {
+      const debt = await paidByCard(false);
+      const superseded = which === "40.00 of the 100.00";
+      if (superseded) await db.paymentRecoveryOperation.create({ data: { id: debt.operationId, type: "REFUND_SUPERSEDED_PAYMENT", bookingId: debt.id, paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, paymentIntentId: debt.intentId,
+        amountCents: CHARGED, idempotencyKey: `payment_recovery_cancel_${debt.chargeId}_${debt.intentId}`, createdAt: RAISED_AT } });
+      const rowId = superseded ? debt.operationId : (await owedEdit(debt, "edit")).id;
+      const dashboard = (superseded ? [4_000] : which.startsWith("50") ? [5_000] : [2_500, 1_500]).map((amount, at) => listed(debt, `dashboard${at}`, { amount, created: refundCreatedSeconds + 5 + at }));
+      const provider = stripe(debt, { elsewhere: dashboard });
+      await webhook(debt, dashboard);
+      expect(await run(rowId)).toBe("failed");
+      const held = refundsToCheckIn((await rowOf(rowId)).lastError);
+      expect(held.length).toBeGreaterThan(0);
+      const asked = [...provider.asked];
+      for (const { id, amount } of dashboard) {
+        const told = await fails(debt, provider, id);
+        const owes = await stillOwed(debt, rowId);
+        expect(told).toEqual([expect.objectContaining({ outcome: "not-resent-may-be-held", operationId: rowId, stripeRefundId: id, amountCents: amount, rowOwesCents: owes })]);
+        expect((await rowOf(rowId)).lastError).toMatch(new RegExp(`^Stripe refunds? to check: .*Stripe has since reported .*${id}.* failed`));
+      }
+      expect(await stillOwed(debt, rowId)).toBe(superseded ? CHARGED : OWED);
+      expect(provider.asked).toEqual(asked);
+    });
+
     /** The dashboard refund that answered the debt has failed, and the row raised for it has not run yet. */
     async function raisedForTheDashboardOne() {
       const debt = await owedCardRefund(false);
