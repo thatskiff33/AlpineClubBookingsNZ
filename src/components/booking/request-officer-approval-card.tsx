@@ -3,12 +3,17 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { EXCEPTION_REQUEST_UNVERIFIED } from "@/components/booking-control-refusals";
+import {
+  ExceptionRequestRefusal,
+  type ExceptionRequestSubmitResult,
+} from "@/components/booking/send-exception-request";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import { MEMBER_MESSAGE_MAX_LENGTH } from "@/lib/booking-exception-request-shared";
 import type { ExceptionOffer } from "@/lib/booking-exception-offer";
-import type { PolicyExceptionCapacityMode } from "@/lib/booking-policy-exceptions";
 import {
   MEMBER_EXCEPTION_DISCRETIONARY_NOTICE,
   MEMBER_EXCEPTION_NOT_APPROVED_YET_NOTICE,
@@ -16,7 +21,6 @@ import {
   memberExceptionCapacityWording,
   memberExceptionRuleLabel,
   memberExceptionSubmitCapacityWording,
-  type MemberExceptionProposal,
   type MemberExceptionRequestSource,
 } from "@/lib/member-exception-requests";
 import { countNightsDateOnly, parseDateOnly } from "@/lib/date-only";
@@ -122,20 +126,6 @@ export interface ExceptionRequestProposalView {
   omittedChanges: string[];
 }
 
-/** What the create call answers with — the frozen article. */
-export interface ExceptionRequestSubmitResult {
-  id: string;
-  proposal: MemberExceptionProposal;
-  capacityHeld: boolean;
-  /**
-   * The request's own frozen HOLD-if-any-HOLD aggregate, for the receipt's
-   * capacity sentence. Needed because `capacityHeld: false` has two causes and
-   * only one of them means "this change needs no extra beds" — see
-   * `memberExceptionCapacityWording`.
-   */
-  capacityMode: PolicyExceptionCapacityMode | null;
-}
-
 export interface RequestOfficerApprovalCardProps {
   /** An in-page link target, on the card in both its states (#4945). */
   id?: string;
@@ -150,7 +140,7 @@ export interface RequestOfficerApprovalCardProps {
    * lost claim creates nothing at all.
    */
   replaceRequestId?: string | null;
-  /** Submit. Resolves to the created request, or throws with a message. */
+  /** Submit. Resolves to the created request, or throws an `ApiRefusalError` with the sentence to show. */
   onSubmit: (input: {
     memberMessage: string;
     supersedeRequestId: string | null;
@@ -250,18 +240,10 @@ export function RequestOfficerApprovalCard({
       });
       setSubmitted(created);
     } catch (err) {
-      // The caller throws with the server's own sentence; a `code` on the error
-      // lets the two 409s that have different next steps say so.
-      const code =
-        err && typeof err === "object" && "code" in err
-          ? String((err as { code?: unknown }).code ?? "")
-          : "";
-      setError(
-        err instanceof Error && err.message
-          ? err.message
-          : "The request could not be sent. Try again.",
-      );
-      setErrorCode(code || null);
+      // Only a refusal's own sentence is shown, never the browser's words or a
+      // bug's (#5347); its `code` lets the two 409s with a next step say so.
+      setError(refusalMessageOr(err, EXCEPTION_REQUEST_UNVERIFIED));
+      setErrorCode(err instanceof ExceptionRequestRefusal ? err.code : null);
     } finally {
       setSubmitting(false);
     }

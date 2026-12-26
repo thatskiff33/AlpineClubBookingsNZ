@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { act, renderHook, waitFor } from "@/lib/__tests__/support/club-time-render";
+import "@testing-library/jest-dom/vitest";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -66,6 +67,10 @@ vi.mock("@/components/lodge-select", async (importOriginal) => {
 vi.mock("sonner", () => ({ toast: { info: vi.fn(), success: vi.fn() } }));
 
 import { useBookingWizard } from "@/app/(authenticated)/book/_hooks/use-booking-wizard";
+import { RequestOfficerApprovalCard } from "@/components/booking/request-officer-approval-card";
+import type { RefusalAudience } from "@/hooks/refused-write";
+import { itWordsASharedWrite } from "@/lib/__tests__/support/shared-write-cases";
+import { MEMBER_REQUEST_FORBIDDEN } from "@/lib/member-refusal-copy";
 
 const MIN_STAY_VIOLATION = {
   reasonCode: "MINIMUM_STAY",
@@ -123,7 +128,7 @@ interface Stubs {
   /** What POST /api/bookings answers. */
   create: () => Response;
   /** What POST /api/bookings/exception-requests answers. */
-  request: () => Response;
+  request: () => Response | Promise<Response>;
   /** What the date-step policy precheck answers; valid by default. */
   policyCheck?: () => Response;
 }
@@ -501,6 +506,71 @@ describe("booking wizard — submitting the exception request", () => {
     expect(
       JSON.parse(String((call?.[1] as RequestInit).body)).supersedeRequestId,
     ).toBe("req-old");
+  });
+});
+
+/** The review step's own card, sending through the wizard's own submit. */
+async function askForApproval(_audience: RefusalAudience, request: Stubs["request"]) {
+  const { result } = await seatedWizard({
+    create: () => jsonResponse(MIN_STAY_REFUSAL, false, 400),
+    request,
+  });
+  await act(async () => {
+    await result.current.handleSubmit();
+  });
+  render(
+    <RequestOfficerApprovalCard
+      source="NEW_BOOKING"
+      offer={result.current.exceptionOffer!}
+      proposal={{
+        lodgeName: "Alpine Lodge",
+        checkIn: "2026-06-11",
+        checkOut: "2026-06-12",
+        envelopeNightCount: 1,
+        base: null,
+        priceImpact: null,
+        omittedChanges: [],
+        guests: [],
+      }}
+      onSubmit={result.current.submitExceptionRequest}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/Why are you asking/i), { target: { value: "Back for work." } });
+  fireEvent.click(screen.getByRole("button", { name: /Request Booking Officer approval/i }));
+}
+
+// #5347: the route acts only for the signed-in member, so whoever uses the
+// wizard, an officer included, reads it as the member they are.
+describe("booking wizard — an exception request the server refuses or never answers", () => {
+  itWordsASharedWrite({
+    submit: askForApproval,
+    outcome: "the request was sent",
+    memberForbidden: MEMBER_REQUEST_FORBIDDEN,
+    audiences: ["member"],
+    expectUnsaved: () => {
+      expect(screen.queryByTestId("exception-request-sent")).toBeNull();
+      expect(screen.queryByText(/could not be sent/)).toBeNull();
+      expect(screen.getByLabelText(/Why are you asking/i)).toHaveValue("Back for work.");
+      expect(screen.getByRole("button", { name: /Request Booking Officer approval/i })).toBeEnabled();
+    },
+  });
+
+  it("sends the member to look for the request before sending it again", async () => {
+    await askForApproval("member", () => Promise.reject(new TypeError("Failed to fetch")));
+
+    expect(
+      await screen.findByText(/open My Bookings and look for the request under My booking-rule requests before sending it again\.$/),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["OPEN_EXCEPTION_REQUEST", /replace the request you already have/],
+    ["LOST_SUPERSEDE_CLAIM", /nothing new was sent/],
+  ])("keeps the route's sentence and the next step for a 409 %s", async (code, nextStep) => {
+    await askForApproval("member", () => jsonResponse({ error: "The route's own sentence.", code }, false, 409));
+
+    const alert = (await screen.findByText("The route's own sentence.")).parentElement;
+    expect(alert).toHaveTextContent(nextStep);
   });
 });
 

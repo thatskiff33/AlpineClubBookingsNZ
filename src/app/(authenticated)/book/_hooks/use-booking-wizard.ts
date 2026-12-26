@@ -59,6 +59,7 @@ import {
   DEPENDANT_IDENTITY_UNRESOLVED_CODE,
   DEPENDANT_IDENTITY_UNRESOLVED_MESSAGE,
   findOwnDependantNameCollisions,
+  isDependantIdentityRefusalCode,
   unresolvedOwnDependantCollisions,
   type BookerDependant,
 } from "@/lib/booking-dependant-identity";
@@ -75,7 +76,13 @@ import {
   readExceptionOffer,
   type ExceptionOffer,
 } from "@/lib/booking-exception-offer";
-import type { ExceptionRequestSubmitResult } from "@/components/booking/request-officer-approval-card";
+import { bookingWrite } from "@/components/booking-control-refusals";
+import {
+  ExceptionRequestRefusal,
+  sendExceptionRequest,
+  type ExceptionRequestSubmitResult,
+} from "@/components/booking/send-exception-request";
+import { ApiRefusalError } from "@/lib/api-error-message";
 import {
   formatCapacityShortMessage,
   getCapacityShortNights,
@@ -2135,9 +2142,7 @@ export function useBookingWizard() {
    * refused, not a second construction of it that could differ. The dates come
    * from the same state the create used.
    *
-   * Throws an Error carrying the server's own sentence, plus its `code` where it
-   * sent one, so the card can name the right next step for the two 409s whose
-   * remedy is not "try again".
+   * Throws an `ExceptionRequestRefusal` with the sentence the card shows (#5347).
    */
   async function submitExceptionRequest(input: {
     memberMessage: string;
@@ -2147,65 +2152,45 @@ export function useBookingWizard() {
       setStep("dates");
       setError(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
       setLodgeUnresolved(true);
-      throw new Error(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
+      throw new ApiRefusalError(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
     }
-    const res = await fetch("/api/bookings/exception-requests", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        lodgeId: scopedLodgeId,
-        checkIn: checkIn!,
-        checkOut: checkOut!,
-        guests: buildGuestPayload(),
-        // #2721: an exception request is a CREATE DOOR — approving one builds a
-        // confirmed booking — so it carries the same answers the ordinary create
-        // does. Sending the party without them stripped the declarations from
-        // the one sanctioned route to this door, so a member who had answered
-        // the question honestly was refused as though they had not.
-        dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
-        memberMessage: input.memberMessage,
-        supersedeRequestId: input.supersedeRequestId ?? undefined,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const failure = new Error(
-        typeof data?.error === "string" && data.error
-          ? data.error
-          : "The request could not be sent. Try again.",
-      ) as Error & { code?: string };
-      if (typeof data?.code === "string") failure.code = data.code;
+    try {
+      const created = await sendExceptionRequest(
+        "/api/bookings/exception-requests",
+        {
+          lodgeId: scopedLodgeId,
+          checkIn: checkIn!,
+          checkOut: checkOut!,
+          guests: buildGuestPayload(),
+          // #2721: an exception request is a CREATE DOOR — approving one builds a
+          // confirmed booking — so it carries the same answers the ordinary create
+          // does. Sending the party without them stripped the declarations from
+          // the one sanctioned route to this door, so a member who had answered
+          // the question honestly was refused as though they had not.
+          dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
+          memberMessage: input.memberMessage,
+          supersedeRequestId: input.supersedeRequestId ?? undefined,
+        },
+        // The route acts only for the signed-in member (#5347).
+        bookingWrite("member", "newBookingException"),
+      );
+      // The proposal is now an officer's to decide; the wizard's copy is done.
+      workPersistence.stopKeepingWork();
+      return created;
+    } catch (err) {
       // #2721: the exception door refuses in the create route's own codes, so it
       // gets the create route's own recovery — re-read the family list and send
       // the member to the step that can draw the question. Reaching it means the
       // wizard's picture was stale, and the request panel sits on the review
       // step where the question cannot be answered.
-      if (
-        failure.code === DEPENDANT_IDENTITY_UNRESOLVED_CODE ||
-        failure.code === DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE
-      ) {
+      if (err instanceof ExceptionRequestRefusal && isDependantIdentityRefusalCode(err.code)) {
         handleDependantIdentityRefusal(
-          failure.code === DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE,
-          failure.message,
+          err.code === DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE,
+          err.message,
         );
       }
-      throw failure;
+      throw err;
     }
-    // The proposal is now an officer's to decide; the wizard's copy is done.
-    workPersistence.stopKeepingWork();
-    return {
-      id: String(data.id),
-      proposal: data.proposal,
-      capacityHeld: data.capacityHeld === true,
-      // The frozen aggregate, for the receipt's capacity sentence. Read from the
-      // create response rather than from the refusal, so the receipt describes the
-      // request that was actually written.
-      capacityMode:
-        data.aggregateCapacityMode === "HOLD" ||
-        data.aggregateCapacityMode === "NO_HOLD"
-          ? data.aggregateCapacityMode
-          : null,
-    };
   }
 
   // Whole nights between the two lodge dates, counted as CALENDAR days and so

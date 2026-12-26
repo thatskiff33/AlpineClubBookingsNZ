@@ -99,6 +99,7 @@ export async function sendAdminAlertOnceEver(args: OnceEverAlertArgs): Promise<b
  * - xero-success-after-resolution-alert.ts
  * - email/admin-alerts-email-complaint.ts
  * - dashboard-refund-match-alert.ts
+ * - group-settlement-refund-alert.ts
  */
 
 type OnceEverAlertArgs = {

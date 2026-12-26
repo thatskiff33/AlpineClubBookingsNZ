@@ -10,6 +10,10 @@ import { EditBookingPanel } from "@/components/edit-booking-panel";
 // solely so a test can reach it is the compatibility facade the split was
 // supposed to remove.
 import { exceptionRequestPayloadFromModification } from "@/components/edit-booking/exception-request-payload";
+import type { RefusalAudience } from "@/hooks/refused-write";
+import { itWordsASharedWrite } from "@/lib/__tests__/support/shared-write-cases";
+import { MEMBER_REQUEST_FORBIDDEN } from "@/lib/member-refusal-copy";
+import { TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response";
 
 /**
  * #2562 — the modification half of the member-facing exception workflow.
@@ -117,7 +121,7 @@ const FROZEN_PROPOSAL = {
 
 let quoteResponse: () => Response;
 let modifyResponse: () => Response;
-let requestResponse: () => Response;
+let requestResponse: () => Response | Promise<Response>;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function installFetch() {
@@ -518,6 +522,71 @@ describe("EditBookingPanel — submitting the request", () => {
         "guest name corrections",
       );
     }
+  });
+});
+
+/** The change is refused at the quote, then the reader asks an officer to allow it. */
+async function askForApproval(audience: RefusalAudience, answer: () => Response | Promise<Response>) {
+  quoteResponse = () =>
+    jsonResponse(
+      {
+        error: "There has to be a paid-up adult member on the booking.",
+        code: "PAID_UP_ADULT_MEMBER_REQUIRED",
+        violations: [PAID_UP_VIOLATION],
+        exceptionReview: { violations: [PAID_UP_VIOLATION], capacityMode: "HOLD" },
+      },
+      409,
+    );
+  requestResponse = answer;
+  const viewerRole = audience === "admin" ? "ADMIN" : "MEMBER";
+  render(
+    <EditBookingPanel booking={{ ...makeBooking(), viewerRole, refusalAudience: audience }} onDone={vi.fn()} />,
+  );
+  fireEvent.change(screen.getByLabelText(/Check-out/i), { target: { value: "2026-09-05" } });
+  await screen.findByTestId("request-officer-approval", undefined, { timeout: 2500 });
+  fireEvent.change(screen.getByLabelText(/Why are you asking/i), { target: { value: "Back for work." } });
+  fireEvent.click(screen.getByRole("button", { name: /Request Booking Officer approval/i }));
+}
+
+// #5347: the route admits the owner and an officer acting for them, so each is
+// told what a refusal means for them, and a lost reply is never "not sent".
+describe("EditBookingPanel — a request the server refuses or never answers", () => {
+  itWordsASharedWrite({
+    submit: askForApproval,
+    outcome: "the request was sent",
+    memberForbidden: MEMBER_REQUEST_FORBIDDEN,
+    expectUnsaved: () => {
+      expect(screen.queryByTestId("exception-request-sent")).toBeNull();
+      expect(screen.queryByText(/could not be sent/)).toBeNull();
+      expect(screen.getByLabelText(/Why are you asking/i)).toHaveValue("Back for work.");
+      expect(screen.getByRole("button", { name: /Request Booking Officer approval/i })).toBeEnabled();
+    },
+  });
+
+  it.each<RefusalAudience>(["admin", "member"])("sends the %s to look for the request before sending it again", async (audience) => {
+    await askForApproval(audience, () => Promise.reject(new TypeError("Failed to fetch")));
+
+    expect(
+      await screen.findByText(/open My Bookings and look for the request under My booking-rule requests before sending it again\.$/),
+    ).toBeInTheDocument();
+  });
+
+  it.each<RefusalAudience>(["admin", "member"])("keeps the busy 503 for the %s, which says nothing was saved", async (audience) => {
+    await askForApproval(audience, () => jsonResponse({ error: TRANSACTION_CONTENDED_MESSAGE }, 503));
+
+    expect(await screen.findByText(TRANSACTION_CONTENDED_MESSAGE)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["OPEN_EXCEPTION_REQUEST", "admin", /replace the request you already have/],
+    ["OPEN_EXCEPTION_REQUEST", "member", /replace the request you already have/],
+    ["LOST_SUPERSEDE_CLAIM", "admin", /nothing new was sent/],
+    ["LOST_SUPERSEDE_CLAIM", "member", /nothing new was sent/],
+  ] as const)("keeps the route's sentence and the next step for a 409 %s read by the %s", async (code, audience, nextStep) => {
+    await askForApproval(audience, () => jsonResponse({ error: "The route's own sentence.", code }, 409));
+
+    const alert = (await screen.findByText("The route's own sentence.")).parentElement;
+    expect(alert).toHaveTextContent(nextStep);
   });
 });
 

@@ -245,6 +245,7 @@ the opener's callback.
 | `lib/credit-release-ask-close.ts` | \$transaction | `recordReleasePaidInXeroCash#1` | direct | 10 s / 30 s literal | budget |
 | `lib/cron-complete-bookings.ts` | \$transaction | `completeBookings#1` | direct | defaults | budget |
 | `lib/cron-confirm-pending.ts` | \$transaction | `resolveHoldWindowUnderLock#1` | direct | defaults | budget |
+| `lib/cron-group-settlement-reaper.ts` | \$transaction | `releaseClaimWithNoSettlement#1` | direct | shared budget | budget |
 | `lib/cron-group-settlement-reaper.ts` | \$transaction | `releaseSettlementChildren#1` | direct | defaults | budget |
 | `lib/cron-group-settlement-reaper.ts` | \$transaction | `cancelReapedChildren#1` | direct | defaults | budget |
 | `lib/cron-quote-expiry-reminders.ts` | \$transaction | `releaseExpiredQuoteHolds#1` | direct | defaults | budget |
@@ -260,7 +261,8 @@ the opener's callback.
 | `lib/group-cancel.ts` | \$transaction | `settleGroupBookingOnOrganiserCancel#4` | direct | defaults | budget |
 | `lib/group-late-joiner.ts` | \$transaction | `releaseJoinersLeftBehindPaidSettlements#1` | direct | defaults | budget |
 | `lib/group-organiser-hand-back.ts` | \$transaction | `updateGroupHandBackAlertRecord#1` | direct | defaults | budget |
-| `lib/group-settlement.ts` | \$transaction | `createGroupSettlementIntent#1` | direct | defaults | budget |
+| `lib/group-settlement-release.ts` | \$transaction | `releaseFailedSettleClaim#1` | direct | shared budget | budget |
+| `lib/group-settlement.ts` | \$transaction | `startCardPaymentForClaim#1` | direct | defaults | budget |
 | `lib/group-settlement.ts` | \$transaction | `createGroupSettlementInvoice#1` | direct | defaults | budget |
 | `lib/group-settlement.ts` | \$transaction | `commitChildrenToConfirmed#1` | direct | defaults | budget |
 | `lib/group-settlement.ts` | \$transaction | `settleConfirmedChildrenAndNotify#1` | direct | shared budget | budget |

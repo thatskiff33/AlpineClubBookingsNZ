@@ -29,16 +29,19 @@ export function storedGroupInvoiceChildBookingIds(requestPayload: unknown): stri
   return ids as string[];
 }
 
+/** A child whose bed is held for a payment the organiser has not completed. */
+export const HELD_CHILD_WHERE = {
+  organiserSettled: true,
+  deletedAt: null,
+  status: BookingStatus.CONFIRMED,
+} as const satisfies Prisma.BookingWhereInput;
+
 /**
  * The children a settlement commits and its combined invoice bills: the
  * organiser's CONFIRMED, organiser-settled, undeleted children. The one
- * definition the lines and the export manifest's replay read (`INV-SSOT`).
+ * definition the lines, the export manifest's replay, the settle's own totals
+ * and the clean-up's releases read (`INV-SSOT`).
  */
 export function committedGroupChildrenWhere(organiserBookingId: string) {
-  return {
-    parentBookingId: organiserBookingId,
-    organiserSettled: true,
-    deletedAt: null,
-    status: BookingStatus.CONFIRMED,
-  } satisfies Prisma.BookingWhereInput;
+  return { parentBookingId: organiserBookingId, ...HELD_CHILD_WHERE } satisfies Prisma.BookingWhereInput;
 }

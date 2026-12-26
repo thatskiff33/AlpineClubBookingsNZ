@@ -96,14 +96,14 @@ export function groupSettlementExpiredTemplate(data: {
 ): string {
   return layout(`
     ${heading("Your Group Settlement Has Expired")}
-    ${paragraph("Hi " + escapeHtml(data.firstName) + ", the combined payment you started for your group's stay at " + escapeHtml(CLUB_NAME) + "'s lodge was not completed in time, so the beds held for your joiners have been released.")}
+    ${paragraph("Hi " + escapeHtml(data.firstName) + ", your group's stay at " + escapeHtml(CLUB_NAME) + "'s lodge was not paid for in time, so the beds held for your joiners have been released.")}
     ${infoTable([
       { label: "Check-in", value: emailCalendarDay(data.checkIn) },
       { label: "Check-out", value: emailCalendarDay(data.checkOut) },
       { label: "Joiners affected", value: String(data.joinerCount) },
-      { label: "Amount not charged", value: formatCents(data.totalCents, format) },
+      { label: "Total for these places", value: formatCents(data.totalCents, format) },
     ])}
-    ${paragraph("No money has been taken. If your group still plans to come, restart the payment from your group booking page — the beds are subject to availability.")}
+    ${paragraph("No completed payment is recorded for these places. If your group still plans to come, pay from your group booking page. The beds are subject to availability. If money has left your account for these places, contact the club before you pay again.")}
     ${supportContactSentence("If anything looks wrong, contact the club at ")}
   `);
 }
@@ -116,7 +116,7 @@ export function groupJoinReleasedTemplate(data: {
 }): string {
   return layout(`
     ${heading("Your Held Spot Has Been Released")}
-    ${paragraph("Hi " + escapeHtml(data.firstName) + ", " + escapeHtml(data.organiserName) + " started a combined payment for your stay at " + escapeHtml(CLUB_NAME) + "'s lodge but it was not completed in time, so your held bed has been released.")}
+    ${paragraph("Hi " + escapeHtml(data.firstName) + ", " + escapeHtml(data.organiserName) + " is paying for your stay at " + escapeHtml(CLUB_NAME) + "'s lodge, but no completed payment is recorded for your place, so your held bed has been released.")}
     ${infoTable([
       { label: "Check-in", value: emailCalendarDay(data.checkIn) },
       { label: "Check-out", value: emailCalendarDay(data.checkOut) },
@@ -139,7 +139,7 @@ export function groupJoinCancelledTemplate(data: {
 }): string {
   return layout(`
     ${heading("Your Group Booking Has Been Cancelled")}
-    ${paragraph("Hi " + escapeHtml(data.firstName) + ", the combined group payment " + escapeHtml(data.organiserName) + " started for your stay at " + escapeHtml(CLUB_NAME) + "'s lodge was never completed, so your pending booking has now been cancelled. Nothing has been charged to you.")}
+    ${paragraph("Hi " + escapeHtml(data.firstName) + ", " + escapeHtml(data.organiserName) + " was to pay for your stay at " + escapeHtml(CLUB_NAME) + "'s lodge, but no completed payment is recorded for your place, so your pending booking has now been cancelled. Nothing has been charged to you.")}
     ${infoTable([
       { label: "Check-in", value: emailCalendarDay(data.checkIn) },
       { label: "Check-out", value: emailCalendarDay(data.checkOut) },
