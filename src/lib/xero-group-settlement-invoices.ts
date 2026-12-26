@@ -257,7 +257,8 @@ async function assertLinesBillTheSettledJoiners(
   }
   if (namedIds && lines.operationRecord.childBookingIds.some((id) => !namedIds.includes(id))) {
     // ALP-1144: the same, for a group whose joiners changed and total did not, or
-    // whose total was another when this run named them. One it did not name can be given back at any moment, so is never billed.
+    // whose total was another when this run named them. One it did not name can be
+    // given back at any moment, so is never billed.
     throw new Error(
       `Group settlement ${settlement.id} has joiners confirmed since its invoice was started; no invoice was raised. The organiser settles again for an invoice that covers them.`
     );

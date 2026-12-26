@@ -228,8 +228,8 @@ export async function nameJoinersAboutToBeBilled(
  * it is recorded, a row that failed does not name its joiners unless no other does
  * (an invoice whose email failed).
  *
- * Empty when the run bills nobody. Null when no row says: the worker has not started, or the request was
- * written by a version that did not record them.
+ * Empty when the run bills nobody. Null when no row says: the worker has not
+ * started, or the request was written by a version that did not record them.
  */
 export async function childBookingIdsOnGroupInvoice(
   tx: Prisma.TransactionClient,
