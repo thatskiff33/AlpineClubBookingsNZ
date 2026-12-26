@@ -638,7 +638,7 @@ let harnessRole: { restore: () => void } | undefined;
     });
 
     /** An offer email's row, as the email core or the retry cron would leave it. */
-    async function offerEmailRow(ids: CaseIds, offeredAt: Date, status: "FAILED" | "BOUNCED", attempts: number, handoverState: "PENDING" | "UNCONFIRMED" | null = null) {
+    async function offerEmailRow(ids: CaseIds, offeredAt: Date, status: "FAILED" | "BOUNCED" | "QUEUED", attempts: number, handoverState: "PENDING" | "UNCONFIRMED" | null = null) {
       await prisma.emailLog.create({
         data: {
           id: offerEmailId(ids, offeredAt),
