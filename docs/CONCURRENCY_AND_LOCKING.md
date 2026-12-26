@@ -9939,8 +9939,9 @@ against the matrix. No advisory key is added, and no order changes
 - **The same settle, when the cancel had settled the earlier money** (ALP-1131,
   `INV-PAY-184`). No key, order or row lock is added. Under the locks above it
   also reads the payment's invoice links, the booking's supplementary invoice
-  links, the receipts of other payments on the invoice, and the notices already
-  on record, all plainly, and may write a notice marker (`BookingEvent`) instead
+  links, the receipts of other payments on the invoice, the notices already on
+  record and whether the settle cancelled the booking for want of beds, all
+  plainly, and may write a notice marker (`BookingEvent`) instead
   of a task. Which payments share the invoice is read before the transaction, as
   for the rest of the settle: a link written since is missed, exactly as by a
   delivery that finished just before it was written. Two deliveries of one report queue on `lock(1)` and the second finds

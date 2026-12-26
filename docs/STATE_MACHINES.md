@@ -2409,7 +2409,7 @@ already dealt with = what was credited or handed back as late, or, when an earli
   same cash total again -> nothing, whatever that task's status
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
-  -> no task; a notice marker (`ib_late_cash_unproved`), one per payment and invoice cash total
+  -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
 ```
 
 That marker's email is owed until sent, by the same claim, senders and retry as

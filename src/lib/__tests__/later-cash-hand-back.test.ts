@@ -219,8 +219,8 @@ describe("owing a later transfer back (ALP-1117)", () => {
   });
 
   describe("when the earlier money came before the cancel (ALP-1131)", () => {
-    const notice = (invoiceCashCents: number) => ({
-      snapshot: { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: "INV-1", invoiceCashCents, receiptCents: 12_000, alertClaimedAt: null, alertSentAt: null },
+    const notice = (invoiceCashCents: number, invoiceId = "invoice-1") => ({
+      snapshot: { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId, invoiceNumber: "INV-1", invoiceCashCents, receiptCents: 12_000, alertClaimedAt: null, alertSentAt: null },
     });
     const told = () => noticeCreate.mock.calls.map(([{ data }]) => ({ cents: data.amountCents, invoiceCashCents: data.snapshot.invoiceCashCents, receiptCents: data.snapshot.receiptCents }));
 
@@ -260,6 +260,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       }],
       ["a receipt that is not sized from cash", () => void receiptFindMany.mockResolvedValue([receipt(12_000, IB_RECEIPT_KEPT_REASON)])],
       ["the officers told once before, for less", () => void noticeFindMany.mockResolvedValue([notice(20_000)])],
+      ["the officers told of more, on another invoice", () => void noticeFindMany.mockResolvedValue([notice(40_000, "invoice-2")])],
     ])("MUTATION: proves nothing with %s, so it raises no task and records one notice", async (_name, arrange) => {
       const given = arrange() ?? {};
       // Another booking's payment on the invoice has no receipt of its own here.
@@ -278,7 +279,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
     });
 
     it.each([[[30_000]], [[20_000, 40_000]]])("MUTATION: told of %s cents already, a report of 30000 cents says nothing", async (toldOf) => {
-      noticeFindMany.mockResolvedValue(toldOf.map(notice));
+      noticeFindMany.mockResolvedValue(toldOf.map((cents) => notice(cents)));
       await expect(owe(30_000)).resolves.toBeNull();
       wroteNothing();
       expect(noticeCreate).not.toHaveBeenCalled();

@@ -10,7 +10,7 @@
  * (`owed-marker-alerts.ts`), by a later delivery or the inbound cron if that
  * send is lost.
  *
- * ONCE for each payment and higher invoice cash total. The marker is looked up and
+ * ONCE for each payment, invoice and higher cash total. The marker is looked up and
  * written under the settle's locks (`lock(1)` and the Payment row), so two
  * deliveries of one report take turns and the second finds the first's.
  */
@@ -29,8 +29,8 @@ import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { type OwedAlertScope, type OwedMarkerAlert, sendOwedMarkerAlerts } from "./owed-marker-alerts";
 
-/** The invoice cash totals this payment's officers were already told of, whether or not the email has gone. */
-export async function lateCashTotalsNoticed(tx: Prisma.TransactionClient, payment: { id: string; bookingId: string }): Promise<number[]> {
+/** The notices this payment already has, whether or not the email has gone: each names its invoice and the cash total told of. */
+export async function lateCashNoticesOf(tx: Prisma.TransactionClient, payment: { id: string; bookingId: string }): Promise<IbLateCashUnprovedEventSnapshot[]> {
   const markers = await tx.bookingEvent.findMany({
     where: {
       bookingId: payment.bookingId,
@@ -40,10 +40,10 @@ export async function lateCashTotalsNoticed(tx: Prisma.TransactionClient, paymen
     },
     select: { snapshot: true },
   });
-  return markers.flatMap((marker) => asIbLateCashUnprovedSnapshot(marker.snapshot)?.invoiceCashCents ?? []);
+  return markers.flatMap((marker) => asIbLateCashUnprovedSnapshot(marker.snapshot) ?? []);
 }
 
-/** In the settle's transaction: the notice, its alert owed. The caller has asked `lateCashTotalsNoticed` first. */
+/** In the settle's transaction: the notice, its alert owed. The caller has asked `lateCashNoticesOf` first. */
 export async function recordLateCashNoticeInTransaction(
   tx: Prisma.TransactionClient,
   input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number },

@@ -1379,7 +1379,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   record.
 - **Otherwise it owes nothing and says so once.** Cash beyond what the bank
   receipts hold writes a marker (`ib_late_cash_unproved`) in the settle's
-  transaction, one per payment and rising invoice cash total, and officers are
+  transaction, one per payment, invoice and rising cash total, and officers are
   emailed after it commits. A lost send is retried by a replay or the inbound cron
   (`late-cash-notice.ts`). A payment told of once is never proved again: what an
   officer then did by hand is not on its receipts.

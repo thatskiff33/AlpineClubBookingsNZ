@@ -63,7 +63,7 @@ import {
   isStoredFigureBankReceipt,
   receiptCountsInvoiceCorrections,
 } from "@/lib/xero-inbound/ib-receipt-reasons";
-import { lateCashTotalsNoticed, recordLateCashNoticeInTransaction } from "@/lib/xero-inbound/late-cash-notice";
+import { lateCashNoticesOf, recordLateCashNoticeInTransaction } from "@/lib/xero-inbound/late-cash-notice";
 import { ORGANISATION_LATE_CASH_MARK } from "@/lib/xero-inbound/organisation-hand-back";
 import type { AppliedCreditNote, InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
@@ -249,11 +249,12 @@ export async function oweLaterCashAfterCancel(
   const listedCorrectionCents = sumCents(input.listedCorrections.map((note) => note.appliedCents));
   let alreadyHandledCents = lateCashHandledCents({ creditedCents, tasks, receipts });
   if (alreadyHandledCents === null) {
-    const noticed = await lateCashTotalsNoticed(tx, payment);
+    const noticed = await lateCashNoticesOf(tx, payment);
     const held = await heldBeforeDelivery(tx, { payment, invoiceId: invoice.id, delivery, receipts, listedCorrectionCents, noticed: noticed.length > 0 });
     if (held.provedCents === null) {
-      // Only a total above every one already told of: a lower reading is an older one, delivered late.
-      if (cash.knownCents > Math.max(held.spokenForCents, ...noticed)) {
+      // Only a total above every one already told of for this invoice: a lower reading is an older one, delivered late.
+      const toldOfCents = noticed.filter((notice) => notice.invoiceId === invoice.id).map((notice) => notice.invoiceCashCents);
+      if (cash.knownCents > Math.max(held.spokenForCents, ...toldOfCents)) {
         await recordLateCashNoticeInTransaction(tx, { payment, invoice, invoiceCashCents: cash.knownCents, receiptCents: held.receiptedCents });
       }
       return null;

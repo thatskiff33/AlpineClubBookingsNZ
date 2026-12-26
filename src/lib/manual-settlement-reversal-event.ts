@@ -320,7 +320,7 @@ export function asIbKeptSettleFloorAlertSnapshot(value: unknown): IbKeptSettleFl
  * ALP-1131 (`INV-PAY-184`): more bank-transfer money is on a cancelled booking's
  * invoice than the app's receipts hold, and nothing proves how much was there
  * before the cancel. Nothing is owed or credited; the officers are told once
- * for each cash total. Written, claimed and recorded sent as the floor alert
+ * for each higher cash total. Written, claimed and recorded sent as the floor alert
  * above is (`owed-marker-alerts.ts`). Cancels nothing.
  */
 export const IB_LATE_CASH_UNPROVED_EVENT_KIND = "ib_late_cash_unproved" as const;
