@@ -329,7 +329,7 @@ const NO_EMPTY_SCHEME = `(?!\\\\*["'\`](?:Basic|Bearer)(?=[\\s\\\\])(?:\\s|\\\\$
 /** A character of text joined on to a value: it stops at the next credential. */
 const JOINED_CHAR = `(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})[^,\\s;&])`;
 /** Text joined on after a closed quote. It leaves a quote that closes one around it, and the next name with its own opening quote or written break. */
-const JOINED_ON = `(?:(?!\\\\?["'\`](?!\\w)|\\\\${BREAK_LETTER}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}|\\\\?["'\`](?:${HEADER_IN_QUOTES}|${TEXT_CREDENTIAL_NAMES}(?:"\\s*:|${NAME_QUOTE}\\s*${SEPARATOR})))${JOINED_CHAR})*`;
+const JOINED_ON = `(?:(?!\\\\?["'\`](?!\\w)|\\\\${BREAK_LETTER}(?:${HEADER_IN_QUOTES}|${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR})|\\\\?["'\`](?:${HEADER_IN_QUOTES}|${TEXT_CREDENTIAL_NAMES}(?:"\\s*:|${NAME_QUOTE}\\s*${SEPARATOR})))${JOINED_CHAR})*`;
 /**
  * After a value in escaped quotes or backticks, where `|`, `<` or a written break joins on
  * more of it. After a plain quote or a bracket those start the next column or line, which
@@ -450,8 +450,8 @@ const BEARER_TOKEN_PATTERN = new RegExp(
  * word only ends the quotes, so it is no name.
  */
 const NAME_LEFT_BEHIND = `"${TEXT_CREDENTIAL_NAMES}"\\s*:|(?<=${MARK}\\s+\\\\*["'])${MARK}\\\\*["']\\s*${SEPARATOR}(?=\\s*\\\\*["'\`])|${MARK}\\s*=(?=\\s*(?:Basic|Bearer)\\s)`;
-/** Its value: in quotes, in double quotes with no closing one, or up to where a word ends. */
-const VALUE_LEFT_BEHIND = `(?:"(?:[^"\\\\]|\\\\.)*"|"[^\\n]*|(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED}(?:${JOINING_MARK}${JOINED_ON})?|(?=[^,\\s;&])(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})?[^,\\s;&]*)`;
+/** Its value: in quotes, in double quotes up to the next name or with no closing one, or up to where a word ends. */
+const VALUE_LEFT_BEHIND = `(?:"(?:[^"\\\\]|\\\\.)*(?:(?="[\\w-]+"\\s*${SEPARATOR})|")|"[^\\n]*|(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED}(?:${JOINING_MARK}${JOINED_ON})?|(?=[^,\\s;&])(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})?[^,\\s;&]*)`;
 /**
  * The two together, and the rest of the word, which may hold an address. Where the value
  * ends in a scheme, what follows that goes too. An object or a list is a reply about the

@@ -1019,6 +1019,9 @@ describe("redact-sensitive-json", () => {
       [`"token":password=:Basic ${VALUE} x`, '"token":[REDACTED] x'],
       [`"token":password=:Bearer 'ab ${VALUE}' x`, '"token":[REDACTED] x'],
       [`"token": Bearer Basic ${VALUE} x`, '"token":[REDACTED] x'],
+      // A value with no closing quote leaves the next name its opening quote, so that name is read too.
+      [`{"message":"bad token=ab","token":"cd,"password":"${VALUE}"}`, '{"message":"bad token=[REDACTED],"token":[REDACTED]"password":[REDACTED]}'],
+      [`"token":"ab, "secret" = "${VALUE}" x`, '"token":[REDACTED]"secret"=[REDACTED] x'],
     ])("hides the value after a name in double quotes and a colon: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
@@ -1090,6 +1093,10 @@ describe("redact-sensitive-json", () => {
       [
         `Authorization: Basic "ab c/token=\`k\`\\npassword=z|"Authorization": Bearer 'ab ${VALUE}' x`,
         `Authorization: Basic "[REDACTED] c/token=[REDACTED]\\npassword=[REDACTED]Authorization": Bearer '[REDACTED]' x`,
+      ],
+      [
+        `Authorization: Basic "ab c/token=\\"ab\\"\\nAuthorization\\": Basic \\"${VALUE}\\", x`,
+        `Authorization: Basic "[REDACTED] c/token=[REDACTED]\\nAuthorization\\": Basic \\"[REDACTED]\\", x`,
       ],
       // So does a value that this one is inside of.
       [`Authorization=Bearer ' ${VALUE} secret=\`ab\`|cd' x`, "Authorization=Bearer '[REDACTED]' x"],
