@@ -554,7 +554,7 @@ describe("a refused check of the dates", () => {
   })
 
   it("drops an answer whose body arrives after the officer has moved to another member", async () => {
-    let arrive = (_body: unknown) => {}
+    let arrive: (body: unknown) => void = () => {}
     const late = Response.json({})
     const readBody = vi
       .spyOn(late, "json")
