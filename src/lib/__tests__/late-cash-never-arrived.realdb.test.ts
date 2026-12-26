@@ -343,6 +343,8 @@ async function putBack(taskId: string): Promise<unknown> {
       await deliverPayments([FIRST, MISTAKE, REAL]);
       expect(await newestTask()).toMatchObject({ status: "OPEN", occurrenceKey: `later-cash-hand-back:${PAYMENT_ID}:48000:after:${newer}` });
       await close(older, "never-arrived");
+      // The frozen clock gives both closes one instant: this one came a minute later.
+      await prisma.manualRefundTask.update({ where: { id: older }, data: { completedAt: new Date(Date.parse("2026-07-01T00:01:00.000Z")) } });
       await deliverPayments([FIRST, REAL]);
       expect(await tasksNow()).toHaveLength(3);
       await deliverPayments([FIRST, REAL, secondReal]);
