@@ -269,10 +269,11 @@ describe("whose debt what is left over falls on", () => {
     expect(holding([A, planless, C], [X, Y])).toEqual([]);
     expect(holding([A, planless, C], [X, Y], { unsentOnLedger: new Map([["B", 1_000]]) })).toEqual(["re_y"]);
     // B's own refund was recorded and its reply lost: it is held still, and nothing of it is unsent.
-    const own = { made: { re_b: sentFor(B) } };
-    expect(holding([A, held("B", 9, ["re_y"]), C], [X, Y, refund("re_b", 10)], own)).toEqual(["re_y"]);
-    // The same where the amounts place that refund on the older debt being sent.
-    expect(holding([A, row("D", 5), held("B", 9, ["re_y"])], [X, Y, refund("re_b", 10)], { ...own, sending: "D" })).toEqual(["re_y"]);
+    expect(holding([A, held("B", 9, ["re_y"]), C], [X, Y, refund("re_b", 10)], { made: { re_b: sentFor(B) } })).toEqual(["re_y"]);
+    // 20.00 of A was paid by bank and 20.00 left on R, held on the 40.00 that then turned up: that pays R once, and its other 20.00 is left over.
+    const rest = held("R", 5, ["re_y"], { idempotencyKey: buildCardRefundStillOwedRecoveryKey("record-1"), ...sizes(2_000) });
+    const late = refund("re_y", 7, { stripeCreatedAt: at(2) });
+    expect(holding([closed("A", 0, 5), rest, C], [late], { bankClosedAt: new Map([["A", at(5)]]), carriedTo: new Map([["A", [rest]]]) })).toEqual(["re_y"]);
   });
 
   it("MUTATION: a held debt keeps the refund the amounts place on the one being sent", () => {
