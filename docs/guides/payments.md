@@ -1144,7 +1144,8 @@ invoice and record it here, or ask the treasurer. The app sends no reminder.
 
 If that credit note was voided too, make no invoice: there is nothing to put
 back. In the example Xero then shows $80 and is right, and a new $30 invoice
-would leave it at $50. The job keeps the button; leave it.
+would leave it at $50. If you have already made one, void it in Xero instead of
+recording it. The job keeps the button; leave it.
 
 Until you record the new invoice, the Xero reconciliation report can list the
 payment under "Stripe refund coverage above the refunded total". While the job

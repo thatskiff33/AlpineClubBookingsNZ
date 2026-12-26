@@ -101,6 +101,7 @@ import {
   RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE,
   RESOLVE_REVERSAL_SAID_NONE_MESSAGE,
   RESOLVE_REVERSAL_STALE_MESSAGE,
+  reversalInvoiceForAnotherRefundMessage,
 } from "@/lib/xero-resolve-reversal-copy";
 import { answerReversalResolve, readResolveReversalPrompts, resolveReversalInvoice } from "@/lib/xero-resolve-reversal-invoice";
 
@@ -420,9 +421,10 @@ describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
   // The failed refund's own note voided too: Xero is right already, and a new invoice would leave it short.
   it("MUTATION: says to make no reversal invoice where the failed refund's own credit note is gone too, wherever one is asked for", () => {
     for (const said of [REPLACE_REVERSAL_NOTICE, REPLACE_REVERSAL_NONE_REFUSED_MESSAGE]) {
-      expect(said).toMatch(/credit note (already )?counts again, unless it was voided too\. /);
+      expect(said).toMatch(/credit note (already )?counts again, unless it was voided too\. If another invoice is live in its place, (record it here|give its number), or void it in Xero if that note was voided too\. /);
       expect(said).toMatch(/If that note is no longer live either, make no invoice: there is nothing to put back\.$/);
     }
+    expect(reversalInvoiceForAnotherRefundMessage("INV-9")).toMatch(/If this refund's own credit note is still live in Xero, make another there and give its number\. If not, make none\.$/);
     expect(NO_LIVE_REVERSAL_ADVICE).not.toMatch(/void/i);
     expect(REPLACE_REVERSAL_BEFORE_VOIDING_NOTES).toMatch(/and that refund's own credit note is still live in Xero, do that first/);
   });
