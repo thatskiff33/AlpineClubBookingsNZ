@@ -40,6 +40,7 @@ import {
   type EveryFieldOf,
 } from "@/lib/connection-projection";
 import { HOLD_CONFLICT_CONNECTION_FIELDS } from "@/lib/connection-shapes/bookings-bookings";
+import type { ManualInvoiceReason } from "@/lib/manual-invoice-reason";
 import type { SchoolRecordPreview } from "@/lib/school-organisation-preview";
 
 // ── One request ─────────────────────────────────────────────────────────────
@@ -337,7 +338,8 @@ export type AdminBookingRequestApprovalAnswer =
       priceCents: number;
       guestCount: number;
       invoiceMode: "member" | "paid" | "xero" | "manual" | null;
-      exclusiveHoldConflicts: HoldConflictBooking[];
+      manualInvoiceReason: ManualInvoiceReason | null;
+      exclusiveHoldConflicts: HoldConflictBooking[] | null;
     }
   | {
       success: true;
@@ -346,10 +348,11 @@ export type AdminBookingRequestApprovalAnswer =
       memberId: string | null;
       priceCents: number;
       invoiceMode: "xero" | "manual";
+      manualInvoiceReason: ManualInvoiceReason | null;
       teacherCount: number;
       teacherHutLeaderAssignmentsCreated: boolean;
       alreadyConverted: boolean;
-      exclusiveHoldConflicts: HoldConflictBooking[];
+      exclusiveHoldConflicts: HoldConflictBooking[] | null;
     }
   | {
       success: true;
@@ -371,6 +374,7 @@ export const ADMIN_BOOKING_REQUEST_APPROVAL_CONNECTION_SHAPE = connectionShapeFo
   priceCents: true,
   guestCount: true,
   invoiceMode: true,
+  manualInvoiceReason: true,
   teacherCount: true,
   teacherHutLeaderAssignmentsCreated: true,
   alreadyConverted: true,

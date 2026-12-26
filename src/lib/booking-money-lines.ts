@@ -404,7 +404,7 @@ export function unpaidCreditNoteInput(
 
 /**
  * #2483: the amount an admin must invoice BY HAND for a member whole-lodge
- * booking when the Xero module is off — the same figure, from the same
+ * booking when no Xero invoice is raised — the same figure, from the same
  * resolver, that the member's own confirmation asks them to transfer.
  * See `adminWholeLodgeManualInvoiceTemplate` for why the two must agree and why
  * `"unreconciled"` keeps the gross price.

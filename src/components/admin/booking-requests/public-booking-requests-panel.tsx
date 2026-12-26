@@ -4,6 +4,7 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { adminHref } from "@/lib/admin-hubs";
 import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { approvalResultNotice } from "@/components/admin/booking-requests/approval-result-notice";
 import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 import Link from "next/link";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -1293,54 +1294,13 @@ export function PublicBookingRequestsPanel({
         }
         throw refusals.approve(response, data);
       }
-      if (data.type === "MEMBER_WHOLE_LODGE") {
-        // #2263: the conflict list is ADMIN-ONLY and never reaches the member.
-        // It is surfaced here, after the fact, because ADR-001 decision 1 grants
-        // the hold regardless — the officer is told what now overlaps so they
-        // can sort it out, not asked to approve again.
-        const conflicts = Array.isArray(data.exclusiveHoldConflicts)
-          ? data.exclusiveHoldConflicts
-          : [];
-        // What actually happened to the money, stated plainly (school parity).
-        // The booking is CONFIRMED but (usually) unpaid, so the officer needs
-        // to know where the money stands: left to the member on their booking
-        // page, settled by their credit, invoiced through Xero, or theirs to
-        // invoice by hand.
-        const invoiceSentence =
-          data.invoiceMode === "member"
-            ? " The member has been emailed the amount owing and pays from their booking page — by card, with any account credit they asked for already applied, or by switching to internet banking, which raises the Xero invoice then."
-            : data.invoiceMode === "paid"
-              ? " The booking is paid and nothing is owing."
-              : data.invoiceMode === "xero"
-                ? " The Xero invoice has been raised and the member has been emailed the amount owing and their payment reference."
-                : data.invoiceMode === "manual"
-                  ? " The Xero module is off, so admins have been emailed to invoice the member manually — the member has been told an invoice is coming."
-                  : " This approval was an idempotent replay, so no new invoice or email was raised.";
-        if (conflicts.length > 0) {
-          toast.warning(
-            `Whole-lodge booking confirmed and the lodge is now held for this group. ${
-              conflicts.length === 1
-                ? "1 existing booking overlaps"
-                : `${conflicts.length} existing bookings overlap`
-            } these nights — they were NOT cancelled. Sort them out with the people involved.${invoiceSentence}`,
-          );
-        } else {
-          toast.success(
-            `Whole-lodge booking confirmed. The lodge is now held for this group.${invoiceSentence}`,
-          );
-        }
-      } else if (data.type === "SCHOOL") {
-        toast.success(
-          data.alreadyConverted === true
-            ? "School booking was already confirmed. No new invoice or teacher PIN email was sent."
-            : `School booking confirmed. ${data.teacherHutLeaderAssignmentsCreated === true
-              ? "Teacher hut-leader assignments were created."
-              : "Teacher hut-leader assignments were not created."} ${data.invoiceMode === "xero"
-              ? "Check invoice progress and email delivery."
-              : "The Xero module is off, so manual invoicing is required. Check email delivery."}`
-        );
+      const notice = approvalResultNotice(data, format);
+      if (notice.tone === "warning") {
+        // It names bookings to sort out, too much to read before an ordinary
+        // toast closes, so it stays until the officer closes it (ALP-1143).
+        toast.warning(notice.message, { duration: Infinity, closeButton: true });
       } else {
-        toast.success("Request approved. A payment link has been emailed to the requester.");
+        toast.success(notice.message);
       }
       notifyAdminQueueChanged();
       await fetchRequests();
