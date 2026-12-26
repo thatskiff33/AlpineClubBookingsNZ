@@ -1344,6 +1344,17 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), expect.objectContaining({ xeroObjectId: "inv_supp" }));
   });
 
+  it("MUTATION: every create it sends has the time limit its key's clock allows for (ALP-1154)", async () => {
+    const { installXeroRequestTimeLimit } = await import("@/lib/xero-request-time-limit");
+    const request: { signal?: AbortSignal } = {};
+    createInvoices.mockImplementation(async () => {
+      installXeroRequestTimeLimit({ accountingApi: { setDefaultAuthentication: (hook: { applyToRequest: (request: object) => void }) => hook.applyToRequest(request) } } as never);
+      return { body: { invoices: [{ invoiceID: "inv_supp", invoiceNumber: "INV-0042" }] } };
+    });
+    await expect(createXeroSupplementaryInvoice(params)).resolves.toBe("inv_supp");
+    expect(request.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("MUTATION: asks again before a second send, and a repaired contact's payload keeps what the row bills", async () => {
     mocks.retryXeroWriteWithContactRepair.mockImplementation(async ({ run, buildRequestPayload, persistUpdatedOperation }) => {
       await run({ contactId: "contact_1" }).catch(() => undefined);

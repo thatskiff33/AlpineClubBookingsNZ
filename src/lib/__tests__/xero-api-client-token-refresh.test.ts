@@ -81,6 +81,7 @@ function makeXeroClient() {
   return {
     initialize: vi.fn().mockResolvedValue(undefined),
     setTokenSet: vi.fn(),
+    accountingApi: { setDefaultAuthentication: vi.fn() },
     refreshWithRefreshToken: vi.fn().mockResolvedValue({
       access_token: "new-access",
       refresh_token: "new-refresh",
@@ -122,6 +123,8 @@ describe("getAuthenticatedXeroClient token refresh lease", () => {
     const result = await getAuthenticatedXeroClient();
 
     expect(result).toEqual({ xero, tenantId: "tenant-1" });
+    // ALP-1154: without the hook, a create's time limit would be set and never kept.
+    expect(xero.accountingApi.setDefaultAuthentication).toHaveBeenCalledWith({ applyToRequest: expect.any(Function) });
     expect(mocks.claimXeroTokenRefreshLease).toHaveBeenCalledTimes(1);
     expect(xero.refreshWithRefreshToken).toHaveBeenCalledWith(
       "operational-client",

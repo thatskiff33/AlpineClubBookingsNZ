@@ -21,9 +21,10 @@ import logger from "@/lib/logger";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { asRecord, markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
-import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, type CreateSendingStamp, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
+import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, XERO_CREATE_TIME_LIMIT_MS, type CreateSendingStamp, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { sendThroughSupplementaryInvoiceGate, stopIfOwnSendIsTooOld, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
+import { withXeroRequestTimeLimit } from "@/lib/xero-request-time-limit";
 import {
   buildXeroIdempotencyKey,
   completeXeroSyncOperation,
@@ -432,7 +433,9 @@ export async function createXeroSupplementaryInvoice(params: {
       callXeroApi(
         () =>
           eachTry(() =>
-            xero.accountingApi.createInvoices(tenantId, { invoices: [buildInvoice(resolvedContactId)] }, undefined, undefined, invoiceIdempotencyKey)
+            withXeroRequestTimeLimit(XERO_CREATE_TIME_LIMIT_MS, () =>
+              xero.accountingApi.createInvoices(tenantId, { invoices: [buildInvoice(resolvedContactId)] }, undefined, undefined, invoiceIdempotencyKey)
+            )
           ),
         {
           operation: "createInvoices",

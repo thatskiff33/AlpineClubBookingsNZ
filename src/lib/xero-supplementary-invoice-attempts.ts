@@ -30,9 +30,17 @@ export const CREATE_SENDING_KEY = "createSending";
  * How long after its first send an invoice Xero never answered for may go again
  * under the same key (ALP-1154). Xero remembers a key for 6 minutes from the
  * first call: inside them the same request is answered, not raised again, and
- * past them it is a new invoice. A minute less, for the call itself and the clocks.
+ * past them it is a new invoice. A minute less, which covers the longest a try may
+ * take (`XERO_CREATE_TIME_LIMIT_MS`) and the clocks.
  */
 export const XERO_KEY_REPLAY_MINUTES = 5;
+
+/**
+ * How long one try of the create may take before its request is ended on the wire
+ * (`withXeroRequestTimeLimit`). Without it a try begun inside the 5 minutes could
+ * reach Xero after the 6.
+ */
+export const XERO_CREATE_TIME_LIMIT_MS = 30_000;
 
 /** Whether Xero still remembers the key first sent at `firstSentAt`. Not where that is not known. */
 export const xeroStillKnowsKey = (firstSentAt: string | null): boolean =>
