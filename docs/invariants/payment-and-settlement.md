@@ -5185,8 +5185,8 @@ call in a transaction).
   backed lot, queuing nothing.
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
   pending own-money grant (including receipt and legacy account-less grants) to the
-  contact's member on or after the document's date counts in full. No
-  override (other money: by hand in Xero). A legacy own-money request is no
+  contact's member on or after the document's date counts net of deductions of
+  its own credit ([INV-PAY-186]). A legacy own-money request is no
   longer approved. The app's own receipts are [INV-PAY-174]'s: never
   converted, and nothing on the contact converts while one is unrecorded.
 - **A deduction may take backed credit** (owner decision 3): last, as a
@@ -5496,3 +5496,32 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `card-refund-debt-still-paid.test.ts`,
   `card-refund-failed-later.test.ts`, `card-refund-failed-later-held.test.ts` and
   `card-refund-earlier-key.realdb.test.ts`.
+
+## INV-PAY-186
+
+**Related:** **`INV-PAY-173`** (converting), **`INV-INT-045`** (an officer's
+deduction).
+
+- **Advice to deduct a duplicated grant ends when the duplicate is deducted, or
+  when two officers say it was sorted in Xero** (#5682; owner, 26 Dec 2026).
+- **An earlier grant counts net of deductions of its own credit**
+  (`xero-cash-credit-grant-deductions.ts`), against the hold-back and the
+  advice alike. Spent, voided or shared-note cents still count. A correction
+  still queued ends the advice but frees no room.
+- **A mark** names an approved grant, a document and an amount, through
+  `INV-PAY-173`'s two-person approval. It is refused above what the advice names
+  at a fresh Xero reading, and while a deduction for the member, or for a holder
+  of the document's converted credit, waits for approval.
+- **A mark moves no money**: no credit, journal entry, Xero operation or member
+  notice; an audit row at each step. It ends advice for that grant on every
+  document, and never frees room to convert: the hold-back has no override.
+- **One finance officer withdraws a mark**, with a reason; that only brings
+  advice back. A later deduction leaves the mark nothing to do; a balance back
+  in Xero is held back by itself.
+- **Limits.** A deduction for another reason (a fee) that takes the grant's
+  credit frees the same room. A deduction that lands on another document's
+  converted credit does not end the advice. A request naming a grant on a
+  deduction is refused.
+- Pinned by `xero-cash-credit-duplicate-warnings.realdb.test.ts`,
+  `xero-cash-credit-mismatches.test.ts`, `xero-cash-credit-backing.test.ts`,
+  `member-credit.test.ts` and `admin-member-credit-routes.test.ts`.

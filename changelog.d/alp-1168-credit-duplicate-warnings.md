@@ -1,0 +1,10 @@
+- **Xero Unallocated Payments stops asking for credit to be deducted once the
+  duplicate is dealt with.** Before, when a member had been given ordinary credit
+  for money also converted from a Xero overpayment, the page went on asking for a
+  deduction after finance had already made it, and asked for one when finance had
+  settled the money in Xero instead. Following it took credit the member was owed.
+  Now the advice clears once the deduction comes off that credit. If finance
+  settled it in Xero, use **Mark as sorted in Xero**; a second officer approves the
+  mark, and one officer can withdraw it. A mark changes no credit. One case is
+  still open: a deduction that comes off another overpayment's credit leaves the
+  advice showing. The guide says what to do.

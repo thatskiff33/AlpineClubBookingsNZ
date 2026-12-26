@@ -1295,15 +1295,18 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // balance less the credit already converted from it: the member's credit
   // ledger key alone cannot, because a member merge can leave the document's
   // credit with two members, whose approvals would each fit under one balance.
-  // TWO writers take it through this one helper, each LAST, after
+  // THREE writers take it through this one helper, each LAST, after
   // `lockMemberCreditLedger`: the conversion's approval in
   // `reviewAdminAdjustmentRequest` (after the request's status checks, before
-  // the PENDING -> APPROVED claim), and #5527's stamp of the app's own receipt
+  // the PENDING -> APPROVED claim), the approval there of #5682's mark that an
+  // overlap was sorted in Xero (`INV-PAY-186`; its order is pinned below), and
+  // #5527's stamp of the app's own receipt
   // (`xero-own-money-overpayment.ts`, after the lot owner's key; its order is
   // pinned below). No global or lodge key, and no writer takes them the other
   // way round, so no edge can reverse. Their Xero calls run before the
-  // transaction. Raced in `xero-cash-credit-conversion-race.realdb.test.ts`
-  // and `xero-own-money-receipt.realdb.test.ts`.
+  // transaction. Raced in `xero-cash-credit-conversion-race.realdb.test.ts`,
+  // `xero-cash-credit-duplicate-warnings.realdb.test.ts` and
+  // `xero-own-money-receipt.realdb.test.ts`.
   "src/lib/xero-cash-credit-conversion.ts": 1,
   "src/lib/member-lifecycle-actions.ts": 2,
   // #2593: one canonical helper mints member-lifecycle:{memberId}; it
@@ -2423,6 +2426,40 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "tx.payment.updateMany({ where: asRead, data })",
     ]);
     inOrder(repairs, ["await lockMemberCreditLedger(creditLedgerMemberId, tx);", "accountCreditNoteReadingIsCurrent(creditNoteId, readingMetadata, tx)", "assertNoAppliedCreditDeallocationFence(payment.id, tx)"]);
+  });
+
+  // #5682 (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003): a mark that an overlap was
+  // sorted in Xero takes no global or lodge key. Its approval takes the member's
+  // credit-ledger key, then the document's, looks for a pending deduction before
+  // it reads the backing, and only then claims; Xero is read before the
+  // transaction. A withdrawal takes the member key alone, then a guarded claim.
+  it("keeps a mark's approval on Xero read -> member key -> document key -> pending deduction -> backing -> claim -> audit", () => {
+    const inOrder = (body: string, markers: string[]) => {
+      const at = markers.map((marker) => body.indexOf(marker));
+      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
+      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
+    };
+    const credit = stripComments(sources.find(({ rel }) => rel === "src/lib/member-credit.ts")?.text ?? "");
+    inOrder(credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest(")), [
+      "await readConversionBeforeApproval(",
+      "prisma.$transaction(",
+      "await lockMemberCreditLedger(memberId, tx);",
+      "await assertOverlapMarkApprovable(tx,",
+      "tx.adminCreditAdjustmentRequest.updateMany(",
+      "await recordOverlapMark(tx,",
+    ]);
+    const text = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-cash-credit-overlap-mark.ts")?.text ?? "");
+    expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
+    const at = (name: string) => text.indexOf(`async function ${name}(`);
+    inOrder(text.slice(at("assertOverlapMarkFits"), at("assertOverlapMarkRequestable")), [
+      "tx.adminCreditAdjustmentRequest.findFirst(", "await loadXeroCashCreditBacking(tx,",
+    ]);
+    inOrder(text.slice(at("assertOverlapMarkApprovable"), at("recordOverlapMark")), [
+      "await lockXeroCashCreditDocument(tx, mark.xeroCashCreditId);", "await assertOverlapMarkFits(tx,",
+    ]);
+    inOrder(text.slice(at("withdrawOverlapMark")), [
+      "prisma.$transaction(", "await lockMemberCreditLedger(input.memberId, tx);", "tx.adminCreditAdjustmentRequest.updateMany(", "await recordOverlapMark(tx,",
+    ]);
   });
 
   // #5527 (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003): the receipt stamp takes no

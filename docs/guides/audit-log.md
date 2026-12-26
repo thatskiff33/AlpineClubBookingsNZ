@@ -989,6 +989,15 @@ change, category `payment`, severity `important`, with the amount
 (`invoiceCents`) and the booking change. Check the booking's invoices in Xero and
 bill by hand only what none of them bills.
 
+**An overlap marked as sorted in Xero (#5682).** When finance says an earlier
+grant's overlap with a Xero overpayment was already settled in Xero, each step
+writes an entry, category `payment`:
+`member.credit.overlap_mark.request`, `.approve`, `.reject` and `.withdraw`. It
+names the grant's request, the Xero record, the amount, who asked and the
+reason; a withdrawal adds why. No credit moves, so the amount has no sign and
+the member is not told
+([how marks work](xero.md#marking-an-overlap-as-sorted-in-xero)).
+
 **A refund of card money the booking's Xero invoice never received (#4322).**
 Some card payments never reach the booking's Xero invoice: a second payment
 for a booking that was already paid (refunded automatically, or kept for an
