@@ -20,6 +20,7 @@
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { asRecord } from "@/lib/xero-json";
 import { PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { readQueuedOutboxPayload, readQueuedOutboxRequestFor } from "@/lib/xero-operation-outbox-payload";
@@ -141,9 +142,16 @@ export async function returnOutboxRowToPending(params: {
     written = layeredOverStored(row.requestPayload, fallback) as Prisma.InputJsonValue;
   }
 
-  const returned = await store.xeroSyncOperation.updateMany({
-    where: { AND: [params.where, { id: params.operationId, requestPayload: sameStoredRequest(row.requestPayload) }] },
-    data: { ...params.data, status: "PENDING", ...(written !== undefined ? { requestPayload: written } : {}) },
-  });
+  const returned = await store.xeroSyncOperation
+    .updateMany({
+      where: { AND: [params.where, { id: params.operationId, requestPayload: sameStoredRequest(row.requestPayload) }] },
+      data: { ...params.data, status: "PENDING", ...(written !== undefined ? { requestPayload: written } : {}) },
+    })
+    .catch((error: unknown) => {
+      // ALP-1125: a Retry's own row is now the live one under this key. Not on a
+      // caller's transaction: the violation ended that, so its owner must hear.
+      if (!params.store && isPrismaUniqueConstraintError(error)) return { count: 0 };
+      throw error;
+    });
   return returned.count === 1 ? { outcome: "pending", requestWritten: written !== undefined } : { outcome: "lost" };
 }
