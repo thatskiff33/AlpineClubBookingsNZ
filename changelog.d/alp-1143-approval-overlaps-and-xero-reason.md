@@ -3,8 +3,9 @@
   to five and then how many more, with their dates, and stays until you close
   it. Before, the message said only that the booking was confirmed. A member's
   whole-lodge approval now gives the same warning, and the whole-lodge hold
-  control on a booking uses the same sentence, so they name the bookings too. If the check for other bookings fails, both approval
-  messages say so instead of saying nothing.
+  control on a booking uses the same sentence, so they name the bookings too.
+  If the check for other bookings fails, both approval messages say so instead
+  of saying nothing.
 - **An approval no longer says the Xero module is off when its setting could
   not be read** (ALP-1143). The approval is still saved, no Xero invoice is
   raised, and the message and the admins' email now say that the setting could
