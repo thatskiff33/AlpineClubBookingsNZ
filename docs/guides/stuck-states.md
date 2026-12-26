@@ -918,6 +918,12 @@ signals come from it, or from the daily credit check:
   warning on [Background Jobs](background-jobs.md) and a later night tries
   again. A person with server access runs `pnpm run booking-ledger:census`
   for the full report; the app does not fix these itself.
+  `REFUND_PAYABLE_UNBALANCED` is a refund debt that does not balance between the
+  member records that have held it, for example after two records were merged. It is
+  counted and emailed once per debt. The row says whether the owner's repair can
+  close it or it needs a person; do not pay or charge anyone because of it alone.
+  [The maintenance guide](../MAINTENANCE.md#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668)
+  has the steps.
 - **Known booking money classes not acknowledged** (Info): known history the
   club's owner has not yet signed off. These are not new faults. The server
   has no copy of the owner's sign-off file, so they stay listed. They are

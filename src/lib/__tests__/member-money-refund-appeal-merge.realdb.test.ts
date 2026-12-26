@@ -566,6 +566,68 @@ async function conservationHolds(bookingId: string) {
       await conservationHolds(f.id);
     });
 
+    /**
+     * #5668: the nightly booking money check, its real reads and its real alert claims, over the same rows. Its finding is
+     * the owner's report's, field for field. MUTATION: without the store passing the unsettled bookings on, the check
+     * finds nothing here; keyed by the booking, the family seen from two bookings alerts twice.
+     */
+    it("the nightly check alerts the family once, as the dry run lists it, and nothing for one the keep closed or the repair has closed (#5668)", async () => {
+      const f = await legacyUnbalanced("5668-nightly");
+      const balanced = await lateCaptureOnDuplicate("5668-balanced");
+      await merge(balanced.master, balanced.loser);
+      await refusal(balanced, await reservationStep(balanced), "refused");
+      expect(await keepNow(balanced)).toBe(true);
+      const { censusBookingLedgerProjection } = await import("@/lib/booking-ledger-projection-census-store");
+      const { runBookingMoneyCensus } = await import("@/lib/cron-booking-money-census");
+      const { bookingMoneyCensusAlertKey } = await import("@/lib/booking-money-census-summary");
+      const root = `refund-obligation|capture-return|${f.intent}`;
+      const key = bookingMoneyCensusAlertKey({ class: "integrity:REFUND_PAYABLE_UNBALANCED", bookingId: f.id, refundDebt: { rootKey: root, repairable: true } });
+      await prisma.alertCooldown.deleteMany({ where: { key: { startsWith: "booking-money-census:" } } });
+      const found = async () => (await censusBookingLedgerProjection(prisma)).integrity.findings
+        .filter((x) => x.kind === "REFUND_PAYABLE_UNBALANCED" && [f.id, balanced.id].includes(x.bookingId))
+        .map(({ lineId, detail: _detail, ...finding }) => ({ ...finding, identity: lineId }));
+      const alerted: string[] = [];
+      const night = () => runBookingMoneyCensus({ sendAlert: async ({ classes }) => {
+        alerted.push(...classes.filter((entry) => entry.class === "integrity:REFUND_PAYABLE_UNBALANCED" && entry.repairable).flatMap((entry) => entry.bookingIds));
+        return { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0 };
+      } });
+      try {
+        const listed = (await dryRun(f.id)).filter((x) => x.kind === "REFUND_PAYABLE_UNBALANCED");
+        expect(listed).toMatchObject([{ identity: root, cents: LATE, repairable: true }]);
+        expect(await found()).toEqual(listed);
+
+        await night();
+        expect(alerted).toEqual([f.id]);
+        expect(await prisma.alertCooldown.count({ where: { key } })).toBe(1);
+        const summary = await night();
+        expect(summary.classes.find((entry) => entry.class === "integrity:REFUND_PAYABLE_UNBALANCED" && entry.repairable)?.bookingIds).toContain(f.id);
+        expect(alerted).toEqual([f.id]);
+
+        expect(await repair(f.id)).toBe(1);
+        expect(await found()).toEqual([]);
+      } finally {
+        await prisma.alertCooldown.deleteMany({ where: { key: { startsWith: "booking-money-census:" } } });
+      }
+    });
+
+    /** No writer splits a family's lines across bookings today, so the test moves one in a transaction it rolls back. */
+    it("the nightly check lists a family whose lines sit on two bookings on each, under the one root key (#5668)", async () => {
+      const f = await legacyUnbalanced("5668-two-a");
+      const other = await lateCaptureOnDuplicate("5668-two-b");
+      const { readUnbalancedRefundFindings } = await import("@/lib/member-money");
+      const root = `refund-obligation|capture-return|${f.intent}`;
+      const undo = new Error("rolled back (test)");
+      await expect(prisma.$transaction(async (tx) => {
+        // The journal's lines are immutable by trigger; replica mode lets this transaction alone move one.
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        const line = await tx.memberMoneyLine.findFirstOrThrow({ where: { bookingId: f.id, account: "REFUND_PAYABLE", memberId: f.loser }, orderBy: { id: "asc" }, select: { id: true } });
+        await tx.memberMoneyLine.update({ where: { id: line.id }, data: { bookingId: other.id } });
+        const found = await readUnbalancedRefundFindings(tx, [f.id, other.id]);
+        expect([...found].map(([bookingId, own]) => [bookingId, own.map((x) => x.identity)]).sort()).toEqual([[f.id, [root]], [other.id, [root]]].sort());
+        throw undo;
+      })).rejects.toBe(undo);
+    });
+
     it("the repair run: a booking the journal refuses rolls back alone and is recorded; the bookings either side of it are repaired", async () => {
       const fs = [await legacyUnbalanced("5438-run-a"), await legacyUnbalanced("5438-run-b"), await legacyUnbalanced("5438-run-c")];
       const { repairRefundFamilies } = await import("@/lib/refund-family-repair");

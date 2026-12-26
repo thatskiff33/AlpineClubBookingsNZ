@@ -4912,7 +4912,9 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   bounded summary: verdict, counts and up to 20 booking ids per class),
   alert claims in `AlertCooldown`, and the alert's email rows.
 - **Only drift is emailed, once** (owner decision, 28 Nov 2026). A finding
-  is a census class on a booking; one admin email names each new drift
+  is a census class on a booking, or a refund debt out of balance between its
+  members (`REFUND_PAYABLE_UNBALANCED`, #5668), keyed by the debt and marked
+  repairable or needing a person; one admin email names each new drift
   finding, never again. One instance at a time runs the alert step;
   another skips it. Known classes are never emailed. A send that reached
   nobody is retried; its run warns on Background Jobs.

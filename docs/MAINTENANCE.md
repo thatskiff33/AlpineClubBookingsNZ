@@ -2581,6 +2581,8 @@ known, a payment whose own card refund was counted toward another debt (#5535,
 [A card refund held after a Stripe check](#a-card-refund-held-after-a-stripe-check-4359)). Open
 reservations, dashboard answers that disagree and unbalanced refund debts give
 exit status 2. A failed payment gives 1, whatever is listed.
+The nightly money check raises the same finding (#5668):
+[when it says a refund debt is out of balance](#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668).
 No provider call; nothing is matched by amount or time.
 
 Since Ledger M4d (#5185) it also lists each booking's bank and cash hand-back
@@ -2838,9 +2840,10 @@ It prints:
   (`CONFIRMED_WITHOUT_R01`) a booking created after the journal's first
   confirmation and confirmed on the ledger with none, (`JOURNAL_INACTIVE`,
   once) a club whose currency no card can be charged in, for which the journal
-  posts nothing, and the five M4d hand-back classes (#5185,
+  posts nothing, the five M4d hand-back classes (#5185,
   [card refund reservations](#reconcile-and-census-card-refund-reservations-m4c)
-  explains each).
+  explains each), and `REFUND_PAYABLE_UNBALANCED` (#5668,
+  [what to do about one](#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668)).
   PostgreSQL's update and delete counts for the table are printed as
   information only;
 - **named classes** — expected differences, each matched to the cent from the
@@ -2965,7 +2968,8 @@ It is the same code, read-only, with no acknowledgement file, so every finding
 is reported. It records a bounded summary on its `CronJobRun` row (verdict,
 counts per class, up to 20 booking ids per class, the reconciliation totals)
 and emails admins who receive payment failure alerts once per new drift finding
-(a census class on a booking whose records disagree); known classes are never
+(a census class on a booking whose records disagree, or a refund debt out of
+balance between its members); known classes are never
 emailed, and a night with no new drift sends nothing. Stuck States
 shows the latest good run: drift as **Booking money records disagree**, known
 classes as **Known booking money classes not acknowledged**, and **Money check
@@ -2975,6 +2979,45 @@ What stays operator work: the full report, `--json`, `--fail-on-gap`, checking
 known classes against the owner's `--acknowledged` file, and every repair. Run
 the command above against a non-production copy, or production under a
 SELECT-only role, to see what a finding is.
+
+#### When the nightly check says a refund debt is out of balance (#5668)
+
+`REFUND_PAYABLE_UNBALANCED` means one refund debt does not balance between the
+member records that have held it, so the booking's total can look right while one
+member shows minus $30 and another plus $30. It is an integrity finding: it is
+emailed once per debt, even when the debt is on two bookings, stays on Stuck
+States until it is gone, and holds the cut-over gate. It cannot be acknowledged.
+Nobody should be paid or charged because of the alert alone.
+
+1. See the debt. The booking id is in the alert; member ids are only in this
+   output:
+
+   ```bash
+   pnpm run member-money:refund-reservations --dry-run
+   ```
+
+   Find the booking's `REFUND_PAYABLE_UNBALANCED` row. `nets` is each member's
+   share, and `repairable` says which step is next.
+2. **"That can be repaired"** (`repairable: true`): a refund debt withdrawn after
+   a member merge, left on both records. The owner closes it on the surviving
+   member. This changes the journal only:
+
+   ```bash
+   pnpm run member-money:refund-reservations --repair-refund-families
+   ```
+
+   It closes every repairable debt the dry run lists, not only this one.
+3. Run the dry run again. The row should be gone, and Stuck States clears after
+   the next nightly run.
+4. **"That needs a person"** (`repairable: false`): the repair will not touch it.
+   Report it to the developer as a defect, with the row. One cause is known:
+   a payment whose own card refund was counted toward another debt
+   ([a card refund held after a Stripe check](#a-card-refund-held-after-a-stripe-check-4359)).
+   There the payment's totals and what the member was paid are right. No command
+   clears it yet, so it stays listed and holds the gate.
+
+A debt that was alerted as one kind and later becomes the other is not emailed
+again; Stuck States shows its present kind.
 
 ### Back-post the booking ledger and open the cut-over gate (#3583)
 
