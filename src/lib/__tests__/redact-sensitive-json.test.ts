@@ -1078,13 +1078,18 @@ describe("redact-sensitive-json", () => {
       [`secret=\\"ab\\"<${VALUE} x`, "secret=[REDACTED] x"],
       [`secret=\`ab\`|${VALUE} x`, "secret=[REDACTED] x"],
       // The next name still has a value of its own.
-      [`password=\\"ab\\"\\ntoken=${VALUE} x`, "password=[REDACTED]token=[REDACTED] x"],
+      [`password=\\"ab\\"\\ntoken=${VALUE} x`, "password=[REDACTED]\\ntoken=[REDACTED] x"],
       [`password=\\"ab\\"|"token": ${VALUE} x`, 'password=[REDACTED]"token":[REDACTED] x'],
       [`password=\\"ab\\"|'token': '${VALUE}' x`, "password=[REDACTED]'token':[REDACTED] x"],
       // The sign-in header's name keeps its opening quote too, or that would close the value around it.
       [
         `Authorization: Basic "ab c/token=\\"ab\\"|d"Authorization": Bearer 'ab ${VALUE}' x`,
         `Authorization: Basic "[REDACTED] c/token=[REDACTED]"Authorization": Bearer '[REDACTED]' x`,
+      ],
+      // A name after a written break is read by its own rule, not taken as joined text.
+      [
+        `Authorization: Basic "ab c/token=\`k\`\\npassword=z|"Authorization": Bearer 'ab ${VALUE}' x`,
+        `Authorization: Basic "[REDACTED] c/token=[REDACTED]\\npassword=[REDACTED]Authorization": Bearer '[REDACTED]' x`,
       ],
       // So does a value that this one is inside of.
       [`Authorization=Bearer ' ${VALUE} secret=\`ab\`|cd' x`, "Authorization=Bearer '[REDACTED]' x"],

@@ -1462,9 +1462,10 @@ joined on to that, or at its first space or comma, with or without a bracket. Af
 `"name":`, a value in double quotes goes whole, even over several lines. If its closing
 quote is cut off, everything up to the next double quote goes, which may be on a later
 line and take a stack trace with it, or to the end of its line when none follows. Where
-such a value ends in `Basic` or `Bearer`, the word or quoted value after that goes too,
-from the next line if need be. After a colon, JSON standing alone is a provider's reply
-about that name, and it stays.
+such a value ends in `Basic` or `Bearer`, the word or quoted value after that usually goes
+too, from the next line if need be. In a line whose quotes are broken in more than one
+place, part of a value can stay visible. After a colon, JSON standing alone is a
+provider's reply about that name, and it stays.
 
 ### Operator checklist
 
