@@ -1071,11 +1071,11 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText('password=\\"ab\\"|jane@example.testnewPassword: x used by Jane')).toBe("[REDACTED]");
     });
 
-    it.each([
-      [`'api_key'="Basic\\r\\n\\"Authorization" = Basic ${VALUE}" x`, "'api_key'=\"Basic\\r\\n\\\"Authorization\" = Basic [REDACTED]\" x"],
-      [`secret='Bearer \\n\\'newPassword' = ${VALUE} x`, "secret=[REDACTED]Bearer \\n\\'newPassword'=[REDACTED] x"],
-    ])("does not close a value with the quote of the next name: %s", (line, redacted) => {
-      expect(redactSensitiveText(line)).toBe(redacted);
+    it("hides the value after a name that was taken for the end of the one before it", () => {
+      expect(redactSensitiveText(`'api_key'="Basic\\r\\n\\"Authorization" = Basic ${VALUE}" x`)).toBe(
+        "'api_key'=[REDACTED] =[REDACTED] x"
+      );
+      expect(redactSensitiveText("token=ab = refused")).toBe("token=[REDACTED] = refused");
     });
 
     it.each([
@@ -1099,7 +1099,7 @@ describe("redact-sensitive-json", () => {
     });
 
     it.each([
-      '"secret":', "\"secret\": '", '"secret": "', '"secret": "\\', "'[REDACTED]': '", '"password": Basic ', '"secret-', 'token: Bearer "a"+', '"a"+b',
+      '"secret":', "\"secret\": '", '"secret": "', '"secret": "\\', "'[REDACTED]': '", "[REDACTED] = Basic ", '"password": Basic ', '"secret-', 'token: Bearer "a"+', '"a"+b',
       'password=\\"a\\"|', "password=`a`|", 'password=\\"a\\"\\n', '"secret=" = ', "a", "secret", "\\",
     ])("reads a long line of %j without stalling", (part) => {
       const started = process.hrtime.bigint();
