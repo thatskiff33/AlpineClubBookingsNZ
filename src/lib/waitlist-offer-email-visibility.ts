@@ -145,7 +145,9 @@ function deliveryOf(
 /**
  * #5433 (round 2, item 5c): built on the one definition of what the offer
  * email's row says (`offerEmailRowState`), the same reading the offer's owed
- * notices and the lapse use; the page keeps its own words for each case. Three
+ * notices and the lapse use, except for a row never handed to the mail server,
+ * which those two do not count as told (`isOfferEmailRowTold`, ALP-1141); the
+ * page keeps its own words for each case. Three
  * cases read differently from before, each because the old reading was wrong:
  * a non-production copy's withheld email (it read as retrying or exhausted by
  * its attempts) is now `withheld_non_production`, neutral; a `FAILED` row with

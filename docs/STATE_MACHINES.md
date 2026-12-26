@@ -3731,7 +3731,8 @@ offered-lodge fields.
 
 The admin waitlist view decorates active `WAITLIST_OFFERED` rows with the latest
 `waitlist-offer` EmailLog status, read by the same rule the owed notices use
-(`offerEmailRowState`, #5433). Failed, exhausted, bounced, or missing delivery
+(`offerEmailRowState`, #5433), except that the notices and the lapse do not count
+a row never handed to the mail server as told (ALP-1141). Failed, exhausted, bounced, or missing delivery
 records are surfaced beside the offer with a link to email-deliverability
 recovery, so state changes are not hidden behind best-effort email delivery; a
 `QUEUED` row past its first attempt shows as retrying, a `FAILED` row with no
