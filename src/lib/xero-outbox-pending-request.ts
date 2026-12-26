@@ -20,9 +20,11 @@
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { asRecord } from "@/lib/xero-json";
 import { PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { readQueuedOutboxPayload, readQueuedOutboxRequestFor } from "@/lib/xero-operation-outbox-payload";
+import { withoutUnsentCreate } from "@/lib/xero-supplementary-invoice-attempts";
 
 type OperationStore = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 
@@ -70,6 +72,7 @@ const EXECUTION_RECORD_KEYS: ReadonlySet<string> = new Set([
   "creditNotes", // xero-credit-notes.ts, xero-modification-credit-notes.ts
   "allocation", // xero-credit-notes.ts (refund note)
   "allocations", // xero-modification-credit-notes.ts (booking note)
+  "createSending", // xero-supplementary-invoice-send-gate.ts: whether that invoice reached Xero (`withoutUnsentCreate`)
   "invoices", // booking, group settlement and entrance-fee invoices
   "priceLines", // itemised credit notes
   "promoLines", // booking and group settlement invoices
@@ -139,10 +142,19 @@ export async function returnOutboxRowToPending(params: {
     if (fallback === null || !readQueuedOutboxRequestFor(row.queueType, fallback)) return { outcome: "unclaimable" };
     written = layeredOverStored(row.requestPayload, fallback) as Prisma.InputJsonValue;
   }
+  // ALP-1125 (`INV-PAY-183`): whichever request is left, an extra invoice that was never sent says nothing of a send.
+  written = (withoutUnsentCreate(row.queueType, written ?? row.requestPayload) as Prisma.InputJsonObject | null) ?? written;
 
-  const returned = await store.xeroSyncOperation.updateMany({
-    where: { AND: [params.where, { id: params.operationId, requestPayload: sameStoredRequest(row.requestPayload) }] },
-    data: { ...params.data, status: "PENDING", ...(written !== undefined ? { requestPayload: written } : {}) },
-  });
+  const returned = await store.xeroSyncOperation
+    .updateMany({
+      where: { AND: [params.where, { id: params.operationId, requestPayload: sameStoredRequest(row.requestPayload) }] },
+      data: { ...params.data, status: "PENDING", ...(written !== undefined ? { requestPayload: written } : {}) },
+    })
+    .catch((error: unknown) => {
+      // ALP-1125: a Retry's own row is now the live one under this key. Not on a
+      // caller's transaction: the violation ended that, so its owner must hear.
+      if (!params.store && isPrismaUniqueConstraintError(error)) return { count: 0 };
+      throw error;
+    });
   return returned.count === 1 ? { outcome: "pending", requestWritten: written !== undefined } : { outcome: "lost" };
 }

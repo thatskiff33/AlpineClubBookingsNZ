@@ -8,8 +8,9 @@ import type { Prisma } from "@prisma/client";
 
 import { anchorCaptureHasReceipt } from "@/lib/additional-capture-receipt-link";
 import { asRecord } from "@/lib/xero-json";
-import { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES } from "@/lib/xero-operation-outbox";
 import { readQueuedOutboxRequestFor, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { isActiveAttempt, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
+import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import {
   SUPPLEMENTARY_INVOICE_CREATE_WHERE,
   supplementaryInvoicesNamingIntentWhere,
@@ -110,30 +111,12 @@ export async function reviveRetiredSupplementaryInvoice(
     ? captureRefusalFor(transaction, operation.requestPayload, billedByOthers(others))
     : "unreadable-invoice";
   if (!refusal) {
-    const existingLink = await tx.xeroObjectLink.findFirst({
-      where: {
-        localModel: operation.localModel,
-        localId: anchorId,
-        xeroObjectType: "INVOICE",
-        role: "SUPPLEMENTARY_INVOICE",
-        active: true,
-      },
-      select: { id: true },
-    });
-    if (existingLink) {
+    // ALP-1125 (`INV-PAY-183`): the enqueue's own reading, so an officer's running retry and a combined invoice on another change count.
+    const attempts = await readSupplementaryInvoiceAttempts(tx, { localModel: operation.localModel as XeroSupplementaryInvoiceAnchorModel, changeIds: [anchorId] });
+    if (attempts.links.length > 0) {
       refusal = "invoice-already-linked";
-    } else {
-      const outstanding = await tx.xeroSyncOperation.findFirst({
-        where: {
-          ...SUPPLEMENTARY_INVOICE_CREATE_WHERE,
-          id: { notIn: retiredIds },
-          localModel: operation.localModel,
-          localId: anchorId,
-          status: { in: [...OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES] },
-        },
-        select: { id: true },
-      });
-      if (outstanding) refusal = "another-invoice-queued";
+    } else if (attempts.rows.some((row) => isActiveAttempt(row) && !retiredIds.includes(row.id))) {
+      refusal = "another-invoice-queued";
     }
   }
 

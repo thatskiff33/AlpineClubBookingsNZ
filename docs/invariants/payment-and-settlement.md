@@ -1795,12 +1795,12 @@ refunded total it corrects).
   anchored on the newest marked edit outside the snapshot (and, on a replay,
   after the first create) that moved money and has no review, paid from cash
   the primary left, else unpaid. Otherwise, or for an overcharge, one Xero
-  Operations task; never an automatic credit note.
-- **Limits.** A card capture of the anchor's own ask is recorded against the
-  gap invoice by its own receipt (`INV-PAY-139`). The other link writers store no figures: an edit
-  just before them is unmeasured, and a create finding one's link hands any
-  gap to the treasurer. The credit election changes no price. No payment row,
-  no claim.
+  Operations task, as where another invoice for an edit was or is being sent
+  (ALP-1125); never an automatic credit note.
+- **Limits.** `INV-PAY-139` records a card capture of the anchor's own ask. The
+  other link writers store no figures: an edit just before them is unmeasured,
+  and a create finding one's link hands any gap to the treasurer. No payment
+  row, no claim.
 - **An unlinked Internet Banking increase** has the door queue the primary
   invoice after commit; the claim keeps its fee there once (`INV-PAY-163`).
 - Pinned by `primary-invoice-edit-race.realdb.test.ts`,
@@ -1850,35 +1850,38 @@ release).
 
 **Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-139`** (one recorder).
 
-- **Every retry of a supplementary invoice bills what it was queued to bill**,
-  however often it failed (ALP-1119).
-- **One reader.** A Retry's new row holds only the Xero body, so amounts,
-  captures and `recordPayment` come from the queued row sharing its anchor and
-  correlation key (`planSupplementaryInvoiceRetry`), the PARTIAL repair's too. If
-  any row sharing the key was set unpaid, no payment is recorded.
-- **Refused** when pressed and again when run:
-  - another create for the change, or any change a gap invoice bills, is
-    waiting or running;
-  - one was marked made by hand since this was queued;
-  - a live invoice is linked to any of those changes (voided is not live, except
-    a late capture's);
-  - the same key reached Xero (SUCCEEDED or PARTIAL);
-  - the queued request was withdrawn or marked non-replayable;
-  - another request for the change bills strictly more and was not withdrawn: the
-    largest decides;
-  - no queued request of its own survives, and another failed one does.
-- **Rebuilt from the change** only where no queued row survives and the key matches
-  its figures; otherwise refused.
-- **A lost reply** is retried under the first attempt's Xero key.
-- **Limits.** A gap invoice queued before it named its changes is checked on its
-  anchor only. An unmarked invoice raised by hand is not seen. A larger request
-  whose queued amount is no longer stored is not seen. No lock spans the send
-  (ALP-1125): a share settled during a retry can be billed twice, as the enqueue
-  reads neither a retry's row nor a failed one; and overlapping retries can send two
-  failed requests for the same total split differently between price and fee.
-  During a deploy, the old version's Retry follows the old rules.
-- Pinned by `xero-supplementary-invoice-retry-source.test.ts` and
-  `xero-supplementary-invoice-retry.realdb.test.ts`.
+- **One change, one invoice on its way** (ALP-1125). The enqueue, a Retry and
+  every send read the same attempts and links of each change billed
+  (`readSupplementaryInvoiceAttempts`), under those changes' keys. A retry's row
+  and another change's combined invoice count.
+- **A share or re-issued ask settling meanwhile** goes to an officer unless a
+  live row covers it.
+- **A Retry** bills what the queued row sharing its anchor and key holds
+  (`planSupplementaryInvoiceRetry`). It re-plans and writes its RUNNING row
+  under the keys, before any Xero lookup.
+- **The send gate** stops any send where the claim ended, a linked invoice
+  stands, or another attempt is sending or may be in Xero, else stamps
+  `createSending`; refusal by Xero or our cooldown restores it. An unsent row
+  back on PENDING keeps neither stamp nor body.
+- **May be in Xero:** an unanswered send, reset as stale or whose run lasted 14
+  minutes. Xero
+  [forgets keys](https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/)
+  after 6. An officer checks Xero; the app invoices that change no more, even
+  once resolved.
+- **A Retry is refused** also where one was marked made by hand, its key reached
+  Xero, the request was withdrawn, a larger one stands, another's send went
+  unanswered, or amounts are lost.
+- **Rebuilt from the change** only where no queued row survives and its key
+  matches.
+- **Limits** (ALP-1154). A reply lost under 14 minutes: a larger share still
+  queues beside it, a queued row is still raised, a retry after 6 minutes
+  sends. A mark after a Retry claims is missed. A gap invoice naming no
+  changes is seen on its anchor only, an unmarked hand-made one never.
+  Old-version sends pass no gate.
+- Pinned by `xero-supplementary-invoice-races.realdb.test.ts`,
+  `xero-supplementary-invoice-retry.realdb.test.ts`,
+  `xero-supplementary-invoice-retry-source.test.ts` and
+  `xero-supplementary-invoice-send-gate.test.ts`.
 
 ## INV-PAY-140
 

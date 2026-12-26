@@ -132,6 +132,8 @@ files=(
   src/lib/__tests__/primary-invoice-manifest-combined-cover.realdb.test.ts
   # #5721: a booking invoice replayed after a refused allocation links the card payment its first run sent, once.
   src/lib/__tests__/xero-cooldown-giveback-queued-request.realdb.test.ts
+  # ALP-1125: a booking change is billed once however its settlement, an officer's retry and a slow send overlap.
+  src/lib/__tests__/xero-supplementary-invoice-races.realdb.test.ts
   # #5721: the replay's create-only link write keeps a link already recorded, and racing writers leave one row.
   src/lib/__tests__/xero-object-link-create-only.realdb.test.ts
   # #5343: a late capture's per-refund notes on a bank transfer, held to its capped receipt.

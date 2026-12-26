@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   paymentFindUnique: vi.fn(),
   linkFindMany: vi.fn(),
   linkFindFirst: vi.fn(),
+  changeInvoiceLinks: vi.fn(),
   operationFindFirst: vi.fn(),
   operationFindMany: vi.fn(),
   operationUpdateMany: vi.fn(),
@@ -49,15 +50,10 @@ vi.mock("@/lib/xero-kept-late-capture-invoice", () => ({
   keptLateCaptureDocumentDate: () => "2026-06-10",
   lockKeptLateCaptureTask: (...a: unknown[]) => mocks.lockKeptLateCaptureTask(...a),
 }));
-vi.mock("@/lib/xero-operation-outbox", async () => {
-  // The real revival reads this constant; the rest of the outbox stays mocked.
-  const { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES } = await import("@/lib/xero-supplementary-invoice-statuses");
-  return {
-    kickQueuedXeroOutboxOperationsIfConnected: (...a: unknown[]) =>
-      mocks.kickQueuedXeroOutboxOperationsIfConnected(...a),
-    OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES,
-  };
-});
+vi.mock("@/lib/xero-operation-outbox", () => ({
+  kickQueuedXeroOutboxOperationsIfConnected: (...a: unknown[]) =>
+    mocks.kickQueuedXeroOutboxOperationsIfConnected(...a),
+}));
 vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({
   lockSupplementaryInvoiceAnchor: (...a: unknown[]) => mocks.lockSupplementaryInvoiceAnchor(...a),
 }));
@@ -131,7 +127,9 @@ const store = {
   payment: { findUnique: (...a: unknown[]) => mocks.paymentFindUnique(...a) },
   // The payment's active PRIMARY_INVOICE links (`bookingHasPrimaryXeroInvoice`).
   xeroObjectLink: {
-    findMany: (...a: unknown[]) => mocks.linkFindMany(...a),
+    // ALP-1125: the revival reads a change's own invoice links through the one reader of attempts.
+    findMany: (...a: unknown[]) =>
+      ((a[0] as { where?: { role?: unknown } })?.where?.role === "SUPPLEMENTARY_INVOICE" ? mocks.changeInvoiceLinks : mocks.linkFindMany)(...a),
     findFirst: (...a: unknown[]) => mocks.linkFindFirst(...a),
   },
   xeroSyncOperation: {
@@ -139,7 +137,10 @@ const store = {
     findMany: (...a: unknown[]) => mocks.operationFindMany(...a),
     updateMany: (...a: unknown[]) => mocks.operationUpdateMany(...a),
   },
-  bookingModification: { findUnique: (...a: unknown[]) => mocks.modificationFindUnique(...a) },
+  bookingModification: {
+    findUnique: (...a: unknown[]) => mocks.modificationFindUnique(...a),
+    findMany: async () => [{ id: "mod_change", priceDiffCents: 12_000, changeFeeCents: 0 }],
+  },
   $executeRaw: (...a: unknown[]) => mocks.executeRaw(...a),
 };
 
@@ -166,6 +167,7 @@ beforeEach(() => {
   mocks.paymentFindUnique.mockResolvedValue({ xeroInvoiceId: null });
   mocks.linkFindMany.mockResolvedValue([]);
   mocks.linkFindFirst.mockResolvedValue(null);
+  mocks.changeInvoiceLinks.mockReset().mockResolvedValue([]);
   mocks.operationFindFirst.mockResolvedValue(null);
   mocks.operationFindMany.mockReset().mockResolvedValue([]);
   mocks.operationUpdateMany.mockReset().mockResolvedValue({ count: 1 });
@@ -872,8 +874,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
       ["short-of-ask", () => answerWith(changeInvoice("CANCELLED", "STALE_WAITING_PAYMENT", 20_000))],
       ["invoice-already-linked", () => {
         answerWith(changeInvoice("CANCELLED", "STALE_WAITING_PAYMENT"));
-        mocks.linkFindFirst.mockImplementation(async ({ where }: { where?: { role?: string } } = {}) =>
-          where?.role === "SUPPLEMENTARY_INVOICE" ? { id: "link_other" } : null);
+        mocks.changeInvoiceLinks.mockResolvedValue([{ localId: "mod_change", xeroObjectId: "inv_other", metadata: null }]);
       }],
     ] as const) {
       it(`MUTATION #5220: a retired change invoice refused (${reason}) is stamped captured inside the keep, and only the claim's winner carries the alert`, async () => {

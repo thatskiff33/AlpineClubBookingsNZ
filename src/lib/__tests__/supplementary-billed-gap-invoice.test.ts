@@ -368,6 +368,15 @@ describe("a supplementary invoice that bills several edits is counted for all it
     expect(await noteFigure()).toBe(3_000);
   });
 
+  it("MUTATION ALP-1125: a retry of it that is running now is the same invoice, never the first edit's own beside it", async () => {
+    // $100 less $10: read as the first edit's own, the running retry would make it $100.
+    rows.edits = [edit(FIRST, 10_000), edit(SECOND, -1_000)];
+    const failed = gapQueued(9_000, { status: "FAILED" });
+    rows.operations = [failed];
+    rows.operations.push({ ...queued(FIRST, 9_000, { status: "RUNNING" }), queueType: null, requestPayload: { invoices: [{}] } });
+    expect(await noteFigure()).toBe(9_000);
+  });
+
   it("MUTATION: raised unpaid at its send, it still names every edit it bills", async () => {
     const paid = gapQueued(9_000, { invoiceId: "inv-gap" });
     rows.operations = [{ ...paid, requestPayload: unpaidPrimaryInvoiceGapPayload(paid.requestPayload as Record<string, unknown>, { keepCoverage: false }) }];
