@@ -734,8 +734,10 @@ Nothing is sent to the member and nothing is raised in Xero until you answer:
   refused with "The credit note number starts or ends with a space. Remove it
   and try again."; the app does not tidy the number for you. The app
   reads it from Xero and checks that it is a sales credit note, **approved or
-  paid**, for exactly this amount, for the **same contact** as the booking's
-  invoice, and not allocated to another invoice. It also refuses a note the app
+  paid**, for exactly this amount, for the **same contact** and in the **same
+  currency** as the booking's invoice, and not allocated to another invoice
+  (with no invoice, the currency is the one your Xero organisation keeps its
+  books in). It also refuses a note the app
   already records for another refund, including one whose Xero operation is
   unfinished or that you marked resolved (#4321), including a note you made by
   hand for a failed refund credit note and gave when you resolved it (#4421).
@@ -1037,16 +1039,18 @@ When the app could not raise a refund's credit note in Xero, the job shows as
 credit note yourself in Xero instead (#4421):
 
 1. Make one sales credit note in Xero for exactly that refund's amount, for the
-   booking's Xero contact (the member's, or the organisation's), leave it
-   unallocated to any other invoice, and approve it.
+   booking's Xero contact (the member's, or the organisation's) and in the
+   currency of the booking's invoice (with no invoice, the one your Xero
+   organisation keeps its books in), leave it unallocated to any other invoice,
+   and approve it.
 2. On the failed job, choose **Resolve (fixed in Xero)**. The box shows the
    amount the note must be for. Type the credit note's number as Xero shows it
    (for example `CN-0123`) and a short reason, then **Resolve**. A number
    pasted with a space before or after it is refused, and the box says so:
    remove the space and resolve again.
 3. The box stays open while the app reads the note from Xero and checks it is
-   approved or paid, for that amount and that contact, and not allocated to
-   another invoice. It then records the note against the job and keeps track of
+   approved or paid, for that amount, contact and currency, and not allocated
+   to another invoice. It then records the note against the job and keeps track of
    it, so if the note is ever voided in Xero, the refund comes back to you as a
    voided note does. It refuses a note already recorded against another refund
    or booking here (one credit note records one refund), and refuses while a
@@ -1074,12 +1078,14 @@ Operations**. Fix what the error names and retry it if you can. Otherwise choose
 - **I made the invoice in Xero.** Type its number as Xero shows it (for example
   `INV-0123`). It must be an approved or paid sales invoice, for the booking's
   Xero contact and exactly the amount the box shows, and not recorded here for
-  anything else. It must also be in the same currency as the booking's invoice:
-  the app compares the amount only, and does not check the currency. Also record
-  it as paid into the club's Stripe account in Xero; the app does not check that
-  part either. If you made one invoice for two failed
-  refunds, its amount matches neither job: void it in Xero and make one invoice
-  for each.
+  anything else. It must also be in the same currency as the booking's invoice,
+  or, with no invoice, the currency your Xero organisation keeps its books in.
+  The app refuses it if not, and names both currencies. If Xero does not say one
+  of them, the app checks everything else and leaves the currency to you. Also
+  record it as paid into the club's Stripe account in Xero; the app does not
+  check that part. If you made one invoice for two failed
+  refunds, its amount matches neither job: void it in Xero (remove any payment
+  on it first) and make one invoice for each.
 - **No invoice was made.** Look in Xero first, on the member's contact: the app
   may have made it before the job failed. The failed refund's credit note then
   stays counted.

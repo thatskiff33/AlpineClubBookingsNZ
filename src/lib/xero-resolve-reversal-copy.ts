@@ -3,7 +3,7 @@
  * failed card refund's reversal invoice. Client-safe: the resolve module and
  * the Xero operations panel's dialog both read it.
  */
-import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
+import { CARD_REFUND_VOIDS_TITLE, HAND_MADE_DOCUMENT_CHECKS } from "@/lib/bank-refund-void-follow-up-copy";
 
 export const EXAMPLE_INVOICE_NUMBER = "INV-0123";
 
@@ -18,7 +18,7 @@ export function resolveReversalAnswerCopy(amount: string): Record<"made" | "none
   return {
     made: {
       label: RESOLVE_REVERSAL_MADE_LABEL,
-      help: `It must be for exactly ${amount} and approved, and paid into the club's Stripe account in Xero. The app checks its number, contact and amount.`,
+      help: `It must be for exactly ${amount} and approved, and paid into the club's Stripe account in Xero. The app checks its ${HAND_MADE_DOCUMENT_CHECKS}.`,
     },
     none: {
       label: RESOLVE_REVERSAL_NONE_LABEL,
