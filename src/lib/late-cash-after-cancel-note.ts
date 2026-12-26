@@ -4,7 +4,7 @@
  * shared by its hand-built HTML
  * (`email-templates/admin-late-cash-after-cancel.ts`) and the
  * `{{lateCashNote}}` token (#2268). Like `ib-settlement-figure-note.ts` it
- * imports nothing, and every amount comes in already formatted.
+ * imports nothing: the caller passes the club's money format.
  */
 export function lateCashAfterCancelParagraph(input: {
   /** The invoice's bank-transfer cash, in all. */
@@ -33,4 +33,32 @@ export function lateCashAfterCancelParagraph(input: {
       : null,
     "The app can't tell how much was paid before the cancellation, so it has raised no refund task and credited nothing. Check the invoice in Xero and the bank statement. If money arrived after the cancellation, return it by hand. This is sent once for this amount.",
   ].filter((sentence) => sentence !== null).join(" ");
+}
+
+/** What one notice says, its amounts in integer cents. */
+export type LateCashAfterCancelAmounts = {
+  /** The invoice's bank-transfer cash, in all. */
+  invoiceCashCents: number;
+  /** What the app's receipts held of it before the report that raised the notice. */
+  receiptCents: number;
+  /** Receipts that same report made the app record, or 0. */
+  justRecordedCents: number;
+  /** The highest total an earlier notice named for this invoice, or null on the first. */
+  toldOfCents: number | null;
+  /** What the officers are asked to check. */
+  newMoneyCents: number;
+  /** Whether the payment is, or was once, on another invoice too. */
+  otherInvoice: boolean;
+};
+
+/** The one sentence set the HTML and the {{lateCashNote}} token render (#2268); `money` formats an amount for the club. */
+export function lateCashAfterCancelNote(amounts: LateCashAfterCancelAmounts, money: (cents: number) => string): string {
+  return lateCashAfterCancelParagraph({
+    invoiceCash: money(amounts.invoiceCashCents),
+    receipts: money(amounts.receiptCents),
+    justRecorded: amounts.justRecordedCents > 0 ? money(amounts.justRecordedCents) : null,
+    toldOf: amounts.toldOfCents === null ? null : money(amounts.toldOfCents),
+    newMoney: money(amounts.newMoneyCents),
+    otherInvoice: amounts.otherInvoice,
+  });
 }

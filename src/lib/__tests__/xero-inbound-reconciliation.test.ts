@@ -378,6 +378,8 @@ vi.mock("@/lib/email", () => ({
   sendAdminPaymentFailureAlert: vi.fn().mockResolvedValue(undefined),
   // #3979: the bank-transfer settlement alert, its own unmuteable mail.
   sendAdminBankTransferSettlementFigureAlert: vi.fn().mockResolvedValue(undefined),
+  // ALP-1131: the late-cash notice, its own unmuteable mail.
+  sendAdminLateCashAfterCancelAlert: vi.fn().mockResolvedValue("delivered"),
 }));
 
 vi.mock("@/lib/capacity", async (importOriginal) => {

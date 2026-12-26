@@ -9987,8 +9987,13 @@ against the matrix. No advisory key is added, and no order changes
   plainly, and may write a notice marker (`BookingEvent`) instead
   of a task. Which payments share the invoice is read before the transaction, as
   for the rest of the settle: a link written since is missed, exactly as by a
-  delivery that finished just before it was written. Two deliveries of one report queue on `lock(1)` and the second finds
-  the first's task or marker. The paid cancel holds `lock(1)` too: a delivery
+  delivery that finished just before it was written. The app's own credit
+  allocations on the invoice are read twice, both unlocked: before the invoice is
+  fetched from Xero, and again after, and the larger reading counts for each Xero
+  document. A credit return that commits in between is then still taken off the
+  copy that lists it (`reconcileXeroInvoice`). Two deliveries of one report queue
+  on `lock(1)` and the second finds the first's task or marker, whose total the
+  next notice is measured from. The paid cancel holds `lock(1)` too: a delivery
   after it reads the receipts it left, and a cancel after a delivery reads the
   settled payment, or answers 409 where its claim has gone stale. The email goes
   after the commit by the marker's own claim, one conditional write and no lock

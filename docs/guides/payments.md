@@ -208,15 +208,17 @@ its page rather than reversing each payment here.
 
 When more money arrives on the Xero invoice of a booking that is already
 cancelled, and an earlier payment was already dealt with, the extra appears in
-**Money to settle** as a task of its own. It is for the difference only, never
+**Money to settle** as a task of its own. The app acts only once Xero shows the
+invoice as paid. It is for the difference only, never
 for money your cancellation policy kept. Check the invoice in Xero and the bank
 statement first, because Xero can send an old invoice again: if the extra was
 already sent back, dismiss the task as **Already paid another way**, and if it
 was already added as account credit by hand, as **Raised in error**. Otherwise
 return the money and click **Mark paid back**. When the app cannot tell how much
-was paid before the cancellation it raises no task and emails admins instead,
-once for each booking and higher invoice total; see
-[Internet Banking](internet-banking.md).
+was paid before the cancellation it raises no task. If the invoice then shows
+more than the app's receipts hold, it emails every admin who can edit Finance
+instead, once for each higher invoice total. If the receipts already hold as much
+as the invoice shows, no email goes. See [Internet Banking](internet-banking.md).
 
 ### Pay back a refund for a cash booking
 

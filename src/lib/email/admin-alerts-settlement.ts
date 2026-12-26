@@ -7,11 +7,8 @@
  */
 import { adminSecondInstrumentSettlementConflictTemplate } from "@/lib/email-templates/admin-finance";
 import { adminBankTransferSettlementFigureTemplate } from "@/lib/email-templates/admin-bank-transfer-settlement";
-import {
-  adminLateCashAfterCancelTemplate,
-  type LateCashAfterCancelAmounts,
-  lateCashAfterCancelNote,
-} from "@/lib/email-templates/admin-late-cash-after-cancel";
+import { adminLateCashAfterCancelTemplate } from "@/lib/email-templates/admin-late-cash-after-cancel";
+import { type LateCashAfterCancelAmounts, lateCashAfterCancelNote } from "@/lib/late-cash-after-cancel-note";
 import { adminDuplicateCaptureKeptTemplate } from "@/lib/email-templates/admin-duplicate-capture-kept";
 import { adminSupersededCaptureRefusedTemplate } from "@/lib/email-templates/admin-superseded-capture-refused";
 import { supersededCaptureRefusedAction, supersededCaptureRefusedParagraph } from "@/lib/superseded-capture-refused-note";
@@ -219,7 +216,7 @@ export async function sendAdminLateCashAfterCancelAlert(data: LateCashAfterCance
       xeroObjectUrl: xeroInvoiceUrl ?? "",
       bookingUrl,
       reviewUrl,
-      lateCashNote: lateCashAfterCancelNote(data, format),
+      lateCashNote: lateCashAfterCancelNote(data, (cents) => formatMoneyCents(cents, format)),
     },
     requirement: { area: "finance", level: "edit" },
   });

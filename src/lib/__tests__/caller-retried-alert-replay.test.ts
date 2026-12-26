@@ -152,7 +152,10 @@ vi.mock("@/lib/prisma", () => {
     paymentTransaction: { findUnique: async () => null },
     payment: { findFirst: async () => null },
     groupBookingSettlement: { findUnique: async () => null },
-    booking: { findUnique: async () => null },
+    booking: {
+      findUnique: async () => null,
+      findUniqueOrThrow: async () => ({ ...booking, member: { firstName: "Test", lastName: "Member" }, organisation: null }),
+    },
     $executeRaw: async () => 1,
     alertCooldown: {
       updateMany: async ({ where, data }: { where: Record<string, unknown> & { key: string }; data: { lastAlertedAt?: Date } }) => {
@@ -181,6 +184,10 @@ vi.mock("@/lib/prisma", () => {
           .filter((row) => matchesWhere(row, where)),
     },
     bookingEvent: {
+      findMany: async ({ where }: { where: { snapshot: { equals: unknown } } }) =>
+        [...state.markers.values()]
+          .filter((marker) => (marker.snapshot as { kind: string }).kind === where.snapshot.equals)
+          .map((marker) => ({ id: marker.id, bookingId: "booking_4669", snapshot: structuredClone(marker.snapshot) })),
       findUnique: async ({ where }: { where: { id: string } }) => {
         const marker = state.markers.get(where.id);
         return marker ? { snapshot: structuredClone(marker.snapshot) } : null;
@@ -325,13 +332,14 @@ vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error:
 import { retryFailedEmails } from "@/lib/cron-email-retry";
 import { sendUnmuteableAdminAlert } from "@/lib/email/admin-alerts-shared";
 import { releaseUnreceivedAlertCopies } from "@/lib/email/caller-retried-alert";
-import { IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
+import { IB_LATE_CASH_UNPROVED_EVENT_KIND, IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import {
   recordUnmatchedAppStripePayment,
   recordUnrecognisedStripePayment,
   UnrecognisedStripePaymentAlertNotSentError,
 } from "@/lib/unrecognised-stripe-payment";
 import { recordStripeDispute, StripeDisputeAlertNotSentError } from "@/lib/stripe-dispute";
+import { sendOwedLateCashNotices } from "@/lib/xero-inbound/late-cash-notice";
 import { raiseCashSettlementAlert } from "@/lib/xero-inbound/settle-from-cash-notice";
 import { declareEnvironmentRole, undeclareEnvironmentRole } from "./helpers/environment-role";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -436,8 +444,20 @@ const settlementOwner: Owner = {
   kept: () => typeof (state.markers.get(MARKER_ID)!.snapshot as { alertSentAt: unknown }).alertSentAt === "string",
 };
 
+/** ALP-1131: the marker's own sender, whose retry is a later delivery or the inbound cron. */
+const LATE_CASH_MARKER_ID = "marker_1131";
+const raiseLateCash = () => sendOwedLateCashNotices({ paymentId: "payment_4669" }, CLUB_FORMAT_TEST);
+const lateCashOwner: Owner = {
+  name: "the notice of late cash on a cancelled booking's invoice (ALP-1131)",
+  template: "admin-late-cash-after-cancel",
+  deliver: raiseLateCash,
+  retry: raiseLateCash,
+  kept: () => typeof (state.markers.get(LATE_CASH_MARKER_ID)!.snapshot as { alertSentAt: unknown }).alertSentAt === "string",
+};
+
 const OWNERS: Owner[] = [
   settlementOwner,
+  lateCashOwner,
   stripeOwner("the unrecognised Stripe payment alert (#4532)", "admin-unrecognised-stripe-payment", {}),
   stripeOwner("the unmatched app Stripe payment alert (#4624)", "admin-unmatched-app-stripe-payment", { bookingId: "booking-1" }),
   disputeOwner(),
@@ -469,6 +489,14 @@ describe("a caller-retried admin alert has one retry owner per lost copy (#4669)
         kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND, invoiceId: "invoice_4669", invoiceNumber: "INV-4669",
         refusal: "folded-refund", recordedCents: 10000, cashCents: 12000, cashComplete: true,
         owedCents: null, hasSupplementaryInvoice: false, alertSentAt: null,
+      },
+    });
+    state.markers.set(LATE_CASH_MARKER_ID, {
+      id: LATE_CASH_MARKER_ID,
+      snapshot: {
+        kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment_4669", invoiceId: "invoice_4669", invoiceNumber: "INV-4669",
+        invoiceCashCents: 15000, receiptCents: 10000, toldOfCents: null, justRecordedCents: 0, otherInvoice: false,
+        alertClaimedAt: null, alertSentAt: null,
       },
     });
     state.delivered = [];

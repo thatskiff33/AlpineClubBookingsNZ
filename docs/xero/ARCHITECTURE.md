@@ -2469,10 +2469,13 @@ When the earlier transfer came before the cancel, which settled it under the
 policy, no late credit or task is on record, and the payment's own receipts say
 what was dealt with, if they prove it (ALP-1131, `INV-PAY-184`). Where they do
 not, because one was recorded at the stored figure or is not a bank transfer's,
-two bookings share the invoice, or the payment names another one, nothing is
-owed. If the invoice then holds more than the receipts do, officers are emailed,
-once for each higher invoice total, and a send that is lost is retried; a receipt
-stored above the real cash keeps that quiet. The same applies to a first transfer
+two bookings share the invoice, or the payment is or was once on another one
+(retired links count, the repair tool's reserved rows do not), nothing is owed.
+If the invoice then holds more than the receipts do, officers get an alert of its
+own, once for each higher invoice total, asking only about what no earlier one
+named; a send that is lost is retried, three times in all. A receipt stored above
+the real cash keeps that quiet: $300 recorded before #3979 on an invoice that took
+$200, then $100 late, says nothing. The same applies to a first transfer
 that left nothing to credit or hand back, and to an organisation's booking
 cancelled for want of beds in v0.15.0 or older, which has no task (the ALP-1111
 report lists it). Money the invoice took before the cancel that never reached a
@@ -6644,7 +6647,10 @@ invoice exactly as it lists member money an operator applied from an
 overpayment in bank reconciliation, and the readers of an invoice's cash count
 the latter as a payment (`invoice-cash-evidence.ts`). They take the app's own
 cents off first, per Xero document (`invoice-app-cash-allocations.ts`: every
-cent the booking's slices hold or are still returning). So a hold expiry and
+cent the booking's slices hold or are still returning). A paid invoice's reader
+takes the larger of two readings, before the invoice is fetched and after: a
+return that finishes in between has cleared its cents while the fetched copy
+still lists them, and one reading would count them as a transfer (ALP-1131). So a hold expiry and
 a cancel do not find a payment in the credit the member spent
 (`INV-PAY-107`), and a paid invoice's receipt is its transfer alone
 (`INV-PAY-125`). What an operator applied beyond those cents, or from any

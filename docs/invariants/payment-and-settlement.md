@@ -1376,30 +1376,31 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **Money that reaches a cancelled booking's invoice after a cancel that settled
   an earlier transfer is owed back once** (ALP-1131). With no late credit or
   hand-back on record, the payment's captured receipts are what was dealt with,
-  never what the policy gave back. So a replay owes nothing, and money the club
-  kept is never owed.
+  never what the policy gave back: a replay, or money the club kept, owes nothing.
 - **Only where the receipts prove it** (`provenReceivedCents`,
-  `invoiceProvesReceipts`): every captured one is a bank-transfer PRIMARY sized
-  from cash; no other payment shares the invoice, and the payment is on no other;
-  this delivery captured none; a part payment recognised at the cancel had no
-  supplementary invoice to read; the settle did not itself cancel the booking for
-  want of beds (once, that owed an organisation nothing); and no notice below is on
-  record.
-- **Otherwise it owes nothing and says so once.** Cash beyond what the bank
-  receipts hold writes a marker (`ib_late_cash_unproved`) in the settle's
-  transaction, one per payment, invoice and rising cash total, and officers are
-  emailed after it commits. A lost send is retried by a replay or the inbound cron
-  (`late-cash-notice.ts`). A payment told of once is never proved again: what an
-  officer then did by hand is not on its receipts.
-- A reading that is not complete decides nothing. A part-payment review answers
-  first ([INV-PAY-108]).
-- **Limits.** The notice stays silent where receipts may overstate this
-  invoice's cash: a stored figure, a shared invoice's corrections, a payment's
-  receipt from another invoice, a recognised part payment with a supplementary
-  invoice's. Cash paid before the cancel that no receipt took is owed too. The
-  want-of-beds event is written after the commit; a lost one is not seen.
+  `invoiceProvesReceipts`): each is a bank-transfer PRIMARY sized from cash, none
+  captured by this delivery; no other payment shares the invoice, and the payment
+  is on no other nor was (retired links count); a part payment recognised at the
+  cancel had no supplementary invoice; the settle did not itself cancel for want
+  of beds; and no notice below is on record.
+- **Otherwise it owes nothing and says so once.** Cash beyond the bank receipts
+  writes a marker (`ib_late_cash_unproved`) in the settle's transaction, one per
+  payment, invoice and rising cash total. Finance editors get its own unmuteable
+  email after the commit, asking only for cash above the highest total already
+  told of (`lateCashNewMoneyCents`). A lost send is tried three times, then shows
+  on Stuck states. A payment told of once is never proved again.
+- **The app's own credit is not cash.** Its allocations are read before the
+  invoice and after it, the larger counting: a return finishing between owes
+  nothing.
+- An incomplete reading decides nothing. A part-payment review answers first
+  ([INV-PAY-108]).
+- **Limits.** The notice is silent where receipts overstate this invoice's cash:
+  a stored figure, a shared invoice's corrections, another (or supplementary)
+  invoice's receipt. Cash paid before the cancel that no receipt took is owed too. A want-of-beds
+  event lost after the commit is not seen.
 - Pinned by `late-cash-paid-before-cancel.realdb.test.ts`,
-  `later-cash-hand-back.test.ts` and `late-cash-notice.test.ts`.
+  `later-cash-hand-back.test.ts`, `late-cash-notice.test.ts` and
+  `xero-cash-credit-allocation.realdb.test.ts`.
 
 ## INV-PAY-026
 

@@ -890,7 +890,7 @@ export async function getStuckStateDashboard(input?: {
   addItem(items, {
     id: "payment-settlement-alert-undelivered",
     domain: "payment",
-    title: "Bank transfer amount alerts not delivered",
+    title: "Bank transfer alerts not delivered",
     severity: "critical",
     owner: "Finance",
     count: exhaustedSettlementAlerts,

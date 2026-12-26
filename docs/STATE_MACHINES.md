@@ -2424,8 +2424,10 @@ already dealt with = what was credited or handed back as late, or, when an earli
   -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
 ```
 
-That marker's email is owed until sent, by the same claim, senders and retry as
-the floor alert above (`owed-marker-alerts.ts`).
+That marker keeps the highest total an earlier one told of for the invoice. Its
+email is owed until sent, by the same claim, senders and retry as the floor alert
+above (`owed-marker-alerts.ts`), but stops after three sends that reached nobody
+and then shows on Stuck states, as the settlement figure alert does (#4446).
 
 An invoice-correction note refunds nothing (`INV-PAY-126`): a $300 invoice
 corrected by $100 and paid $200 settles as $200 paid, $0 refunded, and
@@ -5575,9 +5577,9 @@ later sweep -> kind this release does not know -> left in place
 A message whose retry belongs entirely to something else keeps no body
 (`NON_RETRYABLE_EMAIL_LOG_TEMPLATES`), so its `FAILED` row is never replayed.
 
-Three unmuteable admin alerts are retried by their owner when nobody received
-them (`isCallerRetriedAlertTemplate`): the settlement-figure alert by its marker
-(#4446), and the unrecognised and unmatched Stripe payment alerts (#4647,
+Four unmuteable admin alerts are retried by their owner when nobody received
+them (`isCallerRetriedAlertTemplate`): the settlement-figure alert and the
+late-cash notice by their markers (#4446, ALP-1131), and the unrecognised and unmatched Stripe payment alerts (#4647,
 `INV-INT-032`, `INV-INT-033`) by Stripe's redelivery, after the delivery gives
 its once-ever claim back and fails the webhook. They keep their bodies, so the
 retry is split by who received the alert (#4669):
