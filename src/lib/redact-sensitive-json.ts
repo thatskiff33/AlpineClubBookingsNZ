@@ -20,8 +20,10 @@ import {
 import { UUID_SHAPE } from "@/lib/uuid-shape";
 
 export const REDACTED_SECRET = "[REDACTED]";
+/** This redactor's own mark, as a pattern reads it. */
+const MARK = escapeRegExp(REDACTED_SECRET);
 /** Where JSON may start in a line: a bracket that does not open this redactor's own mark. */
-const JSON_START = new RegExp(`(?!${escapeRegExp(REDACTED_SECRET)})[{[]`);
+const JSON_START = new RegExp(`(?!${MARK})[{[]`);
 
 /**
  * Recursion and failure bounds for the object walk (#2683).
@@ -290,10 +292,8 @@ const AUTHORIZATION = `${AUTHORIZATION_NAME}["'\\\\]*\\s*${SEPARATOR}[\\s"'\\\\[
 const NEXT_AUTHORIZATION = `${AUTHORIZATION}(?:Basic|Bearer)\\s`;
 /** The letter of a line break or tab that is written out, as `\n`. */
 const BREAK_LETTER = "[nrt]";
-/** What may close after a value and its quote. */
-const CLOSERS = `["'\`\\\\.:)}\\]>/!?]*`;
 /** Where a quote closes a value, and does not open the next one. */
-const VALUE_CLOSED = `(?=${CLOSERS}(?:[\\s,;&|<]|(?<=\\\\)${BREAK_LETTER}|$))`;
+const VALUE_CLOSED = `(?=["'\`\\\\.:)}\\]>/!?]*(?:[\\s,;&|<]|(?<=\\\\)${BREAK_LETTER}|$))`;
 /**
  * A quoted value, which may be JSON with its quotes escaped, or hold an escaped quote.
  * A backslash may also be its last character: then it ends at the first quote. Node
@@ -332,9 +332,10 @@ const JOINED_CHAR = `(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}|${NAME_S
 const JOINED_ON = `(?:(?!\\\\?["'\`](?!\\w)|\\\\?["'\`]${TEXT_CREDENTIAL_NAMES}(?:"\\s*:|${NAME_QUOTE}\\s*${SEPARATOR}))${JOINED_CHAR})*`;
 /**
  * After a value in escaped quotes or backticks, where `|`, `<` or a written break joins on
- * more of it. After a plain quote those start the next column or line, which stays readable.
+ * more of it. After a plain quote or a bracket those start the next column or line, which
+ * stays readable, and so does a closing tag.
  */
-const JOINING_MARK = `(?<=\\\\["']|\`)(?=${CLOSERS}[|<][^\\w\\s,;&]*\\w|\\\\${BREAK_LETTER})`;
+const JOINING_MARK = `(?<=\\\\["']|\`)(?=["'\`\\\\]*[|<](?!/)[^\\w\\s,;&]*\\w|\\\\${BREAK_LETTER})`;
 const WRITTEN_BREAK_AT_END = new RegExp(`\\\\${BREAK_LETTER}$`);
 /**
  * `name=value` or `name: value` in a sentence. Where the value runs on into another
@@ -342,9 +343,10 @@ const WRITTEN_BREAK_AT_END = new RegExp(`\\\\${BREAK_LETTER}$`);
  * joined on is left to the rules for those. `,`, `;`, `&` and a space end an unquoted
  * value, because they are what separates it from the next pair: a password that
  * holds one keeps what follows it. Text joined on to a quoted value goes with it, but
- * for what `VALUE_CLOSED` takes for the end of one, and is judged with it to the end of
- * the word, because the quoted part may hold a space. A value that is itself an
- * `Authorization` header is left to the scheme rules too, unless it is quoted whole.
+ * for what `VALUE_CLOSED` takes for the end of one and `JOINING_MARK` does not. It is
+ * judged with the value to the end of the word, because the quoted part may hold a space.
+ * A value that is itself an `Authorization` header is left to the scheme rules too, unless
+ * it is quoted whole.
  */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
   `${NAME_START}(${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE})\\s*(${SEPARATOR})\\s*(?:(${WHOLE_QUOTED_VALUE}${VALUE_CLOSED}(?:${JOINING_MARK}(?=(${WHOLE_WORD}))${JOINED_ON})?)|((?:(?!${WHOLE_QUOTED_VALUE})[^,\\s;&]*?${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*)*)(?!(?!${WHOLE_QUOTED_VALUE})["'\\\\]*${NEXT_AUTHORIZATION})${NO_EMPTY_SCHEME}(?=(${WHOLE_WORD}))((?:(${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})(?=(${WHOLE_WORD}))|[^,\\s;&])${JOINED_CHAR}*))`,
@@ -403,11 +405,11 @@ const QUOTED_PHRASE = ['"', "'"]
  * the ones that end a value in `TOKEN_KEY_VALUE_PATTERN`; a quote or backslash ends
  * it too as `INNER_QUOTES` says. It stops where another credential starts.
  * A word may be joined on in front, as in `token: (Bearer <value>)`, or the value may
- * be a whole `Authorization` header. The last group is the whole word: it may hold an
- * address.
+ * be a whole `Authorization` header. The last group is the whole word, and the one before
+ * it is what follows a phrase in its word: either may hold an address.
  */
 const SCHEME_VALUE_PATTERN = new RegExp(
-  `(${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*(?:["'\\\\]*${AUTHORIZATION})?[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES})(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL}|${NAME_ON_NEXT_LINE})${NOT_JSON}(?=(\\S+))${SCHEME_VALUE}?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!${VALUE_CHAR}|${INNER_QUOTES})))`,
+  `(${NAME_START}${TEXT_CREDENTIAL_NAMES}${NAME_QUOTE}\\s*${SEPARATOR}\\s*(?:["'\\\\]*${AUTHORIZATION})?[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES})(?:(${QUOTED_PHRASE})(?=(${WHOLE_WORD}))|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL}|${NAME_ON_NEXT_LINE})${NOT_JSON}(?=(\\S+))${SCHEME_VALUE}?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!${VALUE_CHAR}|${INNER_QUOTES})))`,
   "gi"
 );
 /**
@@ -441,23 +443,22 @@ const BEARER_TOKEN_PATTERN = new RegExp(
   `\\b(Bearer\\s+)?Bearer\\s+(?!${NEXT_AUTHORIZATION}|(?:Basic|Bearer)\\s)([A-Za-z0-9\\-._~+/]+=*)\\b`,
   "gi"
 );
-/** This redactor's own mark, left by an earlier rule. */
-const MARK = escapeRegExp(REDACTED_SECRET);
 /**
  * A name the rules above do not read: one that fills its double quotes before a colon, one
- * they hid, before a value in quotes, and one they hid as the end of a value, before `=`
- * and a scheme. In `curl "Authorization: Basic password-V2": 401` a word only ends the
- * quotes, so it is no name.
+ * they hid in quotes after a scheme, before a value in quotes, and one they hid as the end
+ * of a value, before `=` and a scheme. In `curl "Authorization: Basic password-V2": 401` a
+ * word only ends the quotes, so it is no name.
  */
-const NAME_LEFT_BEHIND = `"${TEXT_CREDENTIAL_NAMES}"\\s*:|(?<=["'])${MARK}\\\\*["']\\s*${SEPARATOR}(?=\\s*\\\\*["'\`])|${MARK}\\s*=(?=\\s*(?:Basic|Bearer)\\s)`;
+const NAME_LEFT_BEHIND = `"${TEXT_CREDENTIAL_NAMES}"\\s*:|(?<=${MARK}\\s+\\\\*["'])${MARK}\\\\*["']\\s*${SEPARATOR}(?=\\s*\\\\*["'\`])|${MARK}\\s*=(?=\\s*(?:Basic|Bearer)\\s)`;
 /** Its value: in quotes, in double quotes with no closing one, or up to where a word ends. */
 const VALUE_LEFT_BEHIND = `(?:"(?:[^"\\\\]|\\\\.)*"|"[^\\n]*|(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED}(?:${JOINING_MARK}${JOINED_ON})?|(?=[^,\\s;&])(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})?[^,\\s;&]*)`;
 /**
- * The two together. An object or a list is left to be read as JSON. This runs last, on
- * what the other rules leave, so it can hide more but never shows anything.
+ * The two together, and the rest of the word, which may hold an address. An object or a
+ * list is a reply about the name. This runs last, on what the other rules leave, so it
+ * undoes nothing they hid.
  */
 const LEFT_BEHIND_PATTERN = new RegExp(
-  `(${NAME_LEFT_BEHIND})\\s*(?![{[]|"${MARK}")((?:(?:Basic|Bearer)\\s+)?${VALUE_LEFT_BEHIND})`,
+  `(${NAME_LEFT_BEHIND})\\s*(?![{[]|"${MARK}")((?:(?:Basic|Bearer)\\s+${NOT_JSON})?${VALUE_LEFT_BEHIND})(?=(${WHOLE_WORD}))`,
   "gi"
 );
 /** `membership`, `Oil`, `ACCESS`: a word, though its letters are base64 too. */
@@ -909,7 +910,7 @@ function redactSecretsInText(value: string, hideJson = true): string {
   const redacted = (hideJson ? redactJsonCredentials(pairs) : pairs)
     .replace(
       SCHEME_VALUE_PATTERN,
-      (_match, name: string, phrase = "", word = "") => `${name}${markFor(phrase || word)}`
+      (_match, name: string, phrase = "", after = "", word = "") => `${name}${markFor(phrase ? phrase + after : word)}`
     )
     .replace(
       TOKEN_KEY_VALUE_PATTERN,
@@ -930,7 +931,7 @@ function redactSecretsInText(value: string, hideJson = true): string {
     redactSchemeValues(redacted, BASIC_VALUE_PATTERN, isBasicCredential),
     BEARER_VALUE_PATTERN,
     isBearerCredential
-  ).replace(LEFT_BEHIND_PATTERN, (_match, name: string, value: string) => `${name}${markFor(value)}`);
+  ).replace(LEFT_BEHIND_PATTERN, (_match, name: string, value: string, after: string) => `${name}${markFor(value + after)}`);
 }
 
 /**

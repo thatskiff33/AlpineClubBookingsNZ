@@ -1029,6 +1029,10 @@ describe("redact-sensitive-json", () => {
         expect(redactSensitiveText(`"secret": ${value} used by Jane`)).toBe("[REDACTED]");
         expect(redactSensitiveText(`{"token": '${value}'} used by Jane`)).toBe("[REDACTED]");
       }
+      // An address may run on past the comma that ends the value.
+      for (const start of ['"newPassword": ', 'token: Bearer "x"+']) {
+        expect(redactSensitiveText(`${start}jane@mail,example.test used by Jane`)).toBe("[REDACTED]");
+      }
     });
 
     it.each([
@@ -1036,8 +1040,18 @@ describe("redact-sensitive-json", () => {
       'refused: "secret": ["is too short"] x',
       'the "password" was not saved: try again',
       '"secretary": Jane Smith',
+      `Bearer "[REDACTED]": "401 Unauthorized" from Xero`,
+      `Key '[REDACTED]': 'No such key' from Stripe`,
     ])("keeps what a reply says beside a name in double quotes: %s", (line) => {
       expect(redactSensitiveText(line)).toBe(line);
+    });
+
+    it.each([
+      ['401 "token": Bearer {"Message":"bad"} x', '401 "token":[REDACTED] {"Message":"bad"} x'],
+      ['{\\"token\\":\\"ab\\"}|refused|400 x', '{\\"token\\":[REDACTED]}|refused|400 x'],
+      ["<p>token: `ab`</p><p>Refused</p>", "<p>token:[REDACTED]</p><p>Refused</p>"],
+    ])("keeps the reply after a value: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
     });
 
     it("does not take a token that ends in a credential's word for a name", () => {
