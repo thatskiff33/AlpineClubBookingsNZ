@@ -636,9 +636,8 @@ export async function sendAdminSchoolManualInvoiceEmail(data: {
 /**
  * #2263 — approved MEMBER whole-lodge request confirmed with an unpaid Internet
  * Banking receivable while the Xero module is off, or its setting could not be
- * read (ALP-1143). Sibling of
- * sendAdminSchoolManualInvoiceEmail with member-appropriate wording (the owner
- * is a real signed-in member, not a non-login school contact) and carrying the
+ * read (ALP-1143). Sibling of sendAdminSchoolManualInvoiceEmail with
+ * member-appropriate wording (the owner is a real signed-in member, not a non-login school contact) and carrying the
  * payment reference the member was told to quote, so the hand-written invoice
  * matches what they will pay against.
  *

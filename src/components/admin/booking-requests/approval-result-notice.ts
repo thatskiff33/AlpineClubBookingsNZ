@@ -52,7 +52,7 @@ function memberWholeLodgeNotice(
   // regardless: the officer is told what now overlaps so they can sort it out,
   // not asked to approve again.
   const overlap = overlappingBookingsSentence(answer.exclusiveHoldConflicts, format);
-  const money = memberMoneySentence(answer);
+  const money = wholeLodgePaymentSentence(answer);
   return overlap
     ? {
         tone: "warning",
@@ -70,7 +70,7 @@ function memberWholeLodgeNotice(
  * the money stands: left to the member on their booking page, settled by their
  * credit, invoiced through Xero, or theirs to invoice by hand.
  */
-function memberMoneySentence(answer: ApprovalAnswer<"MEMBER_WHOLE_LODGE">): string {
+function wholeLodgePaymentSentence(answer: ApprovalAnswer<"MEMBER_WHOLE_LODGE">): string {
   switch (answer.invoiceMode) {
     case "member":
       return "The member has been emailed the amount owing and pays from their booking page — by card, with any account credit they asked for already applied, or by switching to internet banking, which raises the Xero invoice then.";

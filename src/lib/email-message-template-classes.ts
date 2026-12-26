@@ -168,9 +168,9 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   "admin-school-manual-invoice",
   // #2263: the same money-critical alert for an approved MEMBER whole-lodge
   // request converted while the Xero module is off or its setting could not be
-  // read. Its own registry entry
-  // rather than a variant of the school one — the wording names a member, not a
-  // school — and delivery-locked on the same grounds (see below).
+  // read. Its own registry entry rather than a variant of the school one — the
+  // wording names a member, not a school — and delivery-locked on the same
+  // grounds (see below).
   "admin-whole-lodge-manual-invoice",
   // #1967/#1994: split non-member guest portion unpaid at hold expiry (no card
   // on file). Ships via sendToAdmins, so it classifies as an admin alert.

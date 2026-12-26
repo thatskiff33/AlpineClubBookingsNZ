@@ -417,8 +417,8 @@ export function adminSchoolManualInvoiceTemplate(data: {
  * invoice. Its own registered template rather than a reuse of
  * `adminSchoolManualInvoiceTemplate`: that one names a school and addresses a
  * non-login school contact, and this booking is owned by a real signed-in
- * member. Same money-critical class, so it is delivery-locked on the same grounds — muting it would let a confirmed whole-lodge stay go
- * un-invoiced.
+ * member. Same money-critical class, so it is delivery-locked on the same
+ * grounds — muting it would let a confirmed whole-lodge stay go un-invoiced.
  */
 /**
  * #2263 × #2483 — the admin's instruction to raise a whole-lodge invoice BY
