@@ -59,6 +59,13 @@ describe("returnOutboxRowToPending on a supplementary invoice (ALP-1125)", () =>
     expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: { ...QUEUED, ...BODY }, responsePayload: { response: { statusCode: 400 } } }, { keep: true })).toEqual(QUEUED);
   });
 
+  it.each([["its own claim", CLAIMED_AT, false], ["a later claim, whose contact lookup was refused", "2026-06-30T00:02:00.000Z", true]])("MUTATION: a refusal that ended %s: the send stays on the row: %s, %s (ALP-1154)", async (_which, startedAt, kept) => {
+    const sent = { createSending: { ...stamp(CLAIMED_AT).createSending, sentAt: CLAIMED_AT, earlierSendUnanswered: false } };
+    const stored = { ...QUEUED, ...BODY, ...sent };
+    const answer = await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: stored, startedAt: new Date(startedAt), responsePayload: { response: { statusCode: 400 } } }, { keep: true });
+    expect(answer).toEqual(kept ? stored : QUEUED);
+  });
+
   it("MUTATION: another queue type keeps what its handler recorded", async () => {
     const queued = { queueType: "BOOKING_INVOICE", bookingId: "booking_1" };
     const stored = { ...BODY, ...stamp(null) };

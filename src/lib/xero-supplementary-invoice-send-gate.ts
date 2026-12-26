@@ -14,6 +14,7 @@ import {
   ownSendIsTooOld,
   readCreateSendingStamp,
   readSupplementaryInvoiceAttempts,
+  sharesKey,
   unansweredSend,
   unansweredSendTimes,
   xeroStillKnowsKey,
@@ -89,10 +90,9 @@ async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryIn
   const sending = others.find(isSendingToXero);
   if (sending) return { stop: ALREADY_ON_ITS_WAY_REASON(sending.id) };
   if (attempts.links.some(isStandingInvoiceLink)) return { stop: officerReason(ALREADY_IN_XERO_REASON, send) };
-  const sharesKey = (row: AttemptRow) => own.correlationKey !== null && row.correlationKey === own.correlationKey;
   const maybeSent = others.find((row) => {
     const answer = unansweredSend(row, attempts.rows);
-    return answer === "unknown" || (answer === "replayable" && !sharesKey(row));
+    return answer === "unknown" || (answer === "replayable" && !sharesKey(own, row));
   });
   if (maybeSent) return { stop: officerReason(MAY_BE_IN_XERO_REASON(maybeSent.id), send) };
   const ownFirstSentAt = readCreateSendingStamp(own.requestPayload)?.firstSentAt ?? null;
@@ -194,14 +194,15 @@ export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoic
 }
 
 /**
- * Puts back what the row said of its sends before one that was refused. Under
- * the changes' keys again, and the stamp only: the rest of the payload is as the
- * row holds it now. A refusal can come back after the stale reset failed this
- * claim's row, so it lands there too, or that row would say for good that Xero
- * never answered. One that cannot be written leaves the row saying so, which
- * only stops a send, and never hides Xero's own answer.
+ * Writes what the row says of its sends once one has failed: what it said before
+ * a send that was refused, or that this one was never answered. Under the
+ * changes' keys again, and the stamp only: the rest of the payload is as the row
+ * holds it now. A refusal can come back after the stale reset failed this claim's
+ * row, so it lands there too, or that row would say for good that Xero never
+ * answered. A stamp that cannot be written leaves the row saying it was sent, and
+ * never hides Xero's own answer.
  */
-async function putBackUnsentStamp(send: SupplementaryInvoiceSend, unsent: CreateSendingStamp): Promise<void> {
+async function storeStampAfterFailure(send: SupplementaryInvoiceSend, stamp: CreateSendingStamp): Promise<void> {
   const own = { id: send.claim.id, ...outcomeWriteGuard(send.claim, "FAILED", {}) };
   try {
     await prisma.$transaction(async (tx) => {
@@ -209,34 +210,34 @@ async function putBackUnsentStamp(send: SupplementaryInvoiceSend, unsent: Create
       await lockSupplementaryInvoiceAnchors(tx, { bookingId: send.bookingId, billedChangeIds: send.billedChangeIds, mayRecordUnnamedCapture: false });
       const row = await tx.xeroSyncOperation.findFirst({ where: own, select: { requestPayload: true } });
       if (!row) return;
-      await tx.xeroSyncOperation.updateMany({ where: own, data: { requestPayload: sanitizeForJson({ ...asRecord(row.requestPayload), [CREATE_SENDING_KEY]: unsent }) } });
+      await tx.xeroSyncOperation.updateMany({ where: own, data: { requestPayload: sanitizeForJson({ ...asRecord(row.requestPayload), [CREATE_SENDING_KEY]: stamp }) } });
     });
   } catch (error) {
-    logger.warn({ err: error, operationId: send.claim.id }, "A refused supplementary invoice could not be recorded as not sent (INV-PAY-183)");
+    logger.warn({ err: error, operationId: send.claim.id }, "What a failed supplementary invoice send left in Xero could not be recorded on its row (INV-PAY-183)");
   }
 }
 
 /**
  * One create, asked about first. `create` is the Xero call, outside the gate's
  * transaction, and puts every try of it through `eachTry` (`onlyWhileXeroKnowsKey`);
- * `unsent` is what the row said before this send, put back where
- * our own cooldown or Xero itself refused it, so it is not there. A send that got
- * no answer is written into `unsent`: a repeat on a repaired contact stores it
- * again, and its refusal says nothing of the first. Null where a waiver closed
- * the row.
+ * `unsent` is what the row said before this send, put back where our own cooldown
+ * or Xero itself refused it, so it is not there. A send that got no answer is
+ * written into `unsent` and on the row (ALP-1154): a repeat on a repaired contact
+ * stores it again, and neither its refusal nor the repair's own says anything of
+ * the first. Null where a waiver closed the row.
  */
 export async function sendThroughSupplementaryInvoiceGate<T>(
   send: SupplementaryInvoiceSend,
   call: { create: (eachTry: ReturnType<typeof onlyWhileXeroKnowsKey>) => Promise<T>; unsent: CreateSendingStamp },
 ): Promise<T | null> {
+  const sentAt = new Date().toISOString();
   const passed = await passSupplementaryInvoiceSendGate(send);
   if (passed === "waived") return null;
-  const sentAt = new Date().toISOString();
   try {
     return await call.create(onlyWhileXeroKnowsKey(passed.keyFirstSentAt, () => mayBeInXero(send.claim.id, send)));
   } catch (error) {
-    if (raisedNothing(error)) await putBackUnsentStamp(send, call.unsent);
-    else Object.assign(call.unsent, { sentAt, firstSentAt: call.unsent.firstSentAt ?? sentAt, earlierSendUnanswered: true } satisfies Partial<CreateSendingStamp>);
+    if (!raisedNothing(error)) Object.assign(call.unsent, { sentAt, firstSentAt: call.unsent.firstSentAt ?? sentAt, earlierSendUnanswered: true } satisfies Partial<CreateSendingStamp>);
+    await storeStampAfterFailure(send, call.unsent);
     throw error;
   }
 }

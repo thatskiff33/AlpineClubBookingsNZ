@@ -831,12 +831,30 @@ function latch() {
         expect(invoicesCents()).toEqual([9_000]);
       });
 
+      it("MUTATION: put back in time, its contact lookup is refused: that is not Xero's answer to the $90.00, so no larger share or late Retry goes out", async () => {
+        const { bookingId, anchor, row } = await lostNinety();
+        await putBack(row);
+        pass(2);
+        atLookup = async () => { throw xeroRefusal("Contact name is required"); };
+        await drain(row);
+
+        expect(await settleShare(bookingId, anchor, 3_000)).toMatchObject({ outcome: "short-in-flight" });
+        expect(await recordedForAnOfficer(bookingId)).toBe(1);
+        pass(20);
+        expect(await refusedRetry(row)).toContain("may already be in Xero");
+        await putBack(row);
+        await drain(row);
+        expect(invoicesCents()).toEqual([9_000]);
+      });
+
       it("MUTATION: a queued row holding the previous version's body and no send time is not sent, however new it is", async () => {
         const bookingId = await invoicedBooking();
         const anchor = await change(bookingId, "only", 0);
         const row = (await settleShare(bookingId, anchor, 9_000)).queueOperationId!;
         const queued = (await readRow(row)).requestPayload as Record<string, never>;
         await prisma.xeroSyncOperation.update({ where: { id: row }, data: { requestPayload: { ...queued, invoices: [{ type: "ACCREC" }] } } });
+        // Its contact lookup would be refused, which would read as Xero's answer to that send: it is not reached.
+        atLookup = async () => { throw xeroRefusal("Contact name is required"); };
         await drain(row);
         const after = await readRow(row);
         expect(after).toMatchObject({ status: "FAILED", requestPayload: { ...queued, invoices: [{ type: "ACCREC" }] } });

@@ -22,11 +22,12 @@ const h = vi.hoisted(() => ({
   // ALP-1125: the invoices already out for the reducing edit, and the officer records written.
   attempts: [] as Array<{ status?: string; requestPayload: unknown }>,
   covers: vi.fn((row: unknown, request: unknown) => { void row; void request; return false; }),
+  standsInXero: vi.fn((row: unknown) => { void row; return false; }),
   audits: [] as Array<{ action: string; targetId?: string | null; summary?: string | null; details?: unknown; metadata?: unknown }>,
 }));
 vi.mock("@/lib/xero-supplementary-invoice-attempts", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-supplementary-invoice-attempts")),
-  readSupplementaryInvoiceAttempts: vi.fn(async () => ({ rows: h.attempts, covers: h.covers })),
+  readSupplementaryInvoiceAttempts: vi.fn(async () => ({ rows: h.attempts, covers: h.covers, standsInXero: h.standsInXero })),
 }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn(async (row: (typeof h.audits)[number]) => { h.audits.push(row); }) }));
 vi.mock("@/lib/club-format-settings", async () => ({ getClubFormat: async () => (await import("./support/club-format-fixture")).CLUB_FORMAT_TEST }));
@@ -339,12 +340,19 @@ describe("ALP-1125: the re-issued ask's invoice was not queued, because another 
     expect(h.audits).toEqual([]);
   });
 
-  it.each([["PENDING", 0], ["PARTIAL", 0], ["FAILED", 1]])("MUTATION: a %s invoice that bills the figure already: %s record(s) (ALP-1154)", async (status, records) => {
+  it.each([
+    ["queued", "PENDING", false, 0],
+    ["standing in Xero", "SUCCEEDED", true, 0],
+    ["voided in Xero", "SUCCEEDED", false, 1],
+    ["failed", "FAILED", false, 1],
+  ])("MUTATION: an invoice that bills the figure already, %s: %s, %s: %s record(s) (ALP-1154)", async (_which, status, stands, records) => {
     h.attempts = [{ ...anotherInvoice, status }];
     h.covers.mockReturnValue(true);
+    h.standsInXero.mockReturnValue(stands);
     notQueued("short-in-flight");
     await queueReissuedAskSupplementaryInvoice(CALL);
     h.covers.mockReturnValue(false);
+    h.standsInXero.mockReturnValue(false);
     expect(h.audits).toHaveLength(records);
     if (records === 0) expect(h.covers).toHaveBeenCalledWith(h.attempts[0], { localId: "mod_reduction", changeIds: ["mod_reduction"], cents: 3_000 });
   });

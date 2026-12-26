@@ -188,6 +188,25 @@ export async function createXeroSupplementaryInvoice(params: {
     return endUnraised("No original Xero invoice exists for this booking.");
   }
 
+  // #3635 round-3 R2: a KEPT LATE CAPTURE's change invoice is its card
+  // receipt, dated the day Stripe took the money; every other supplementary
+  // invoice is unchanged. Read on the outbox path only, stored on the row
+  // before the Xero call so a retry never drifts.
+  const queuedRequest = await readQueuedRequestWithChargeDay(syncOperation);
+  const { keptCaptureOn } = queuedRequest;
+  let queuedRequestPayload = queuedRequest.payload;
+  // #3193: a second ask is anchored on the review task whose share it bills, so
+  // the link it writes cannot be mistaken for the booking change's own invoice
+  // by any of the reads that decide whether one is already going out.
+  const localModel = shortfallReviewTaskId
+    ? ("ManualRefundTask" as const)
+    : ("BookingModification" as const);
+  const localId = shortfallReviewTaskId ?? bookingModificationId;
+  // ALP-1125: what this row bills. ALP-1154: an earlier send of this row that Xero never answered is not repeated once
+  // Xero may have forgotten its key. Asked before any Xero call, whose refusal would read as Xero's answer to that send.
+  const billedChangeIds = retryClaim ? retryClaim.retry.billedChangeIds : billedChangeIdsOfPayload(localId, queuedRequestPayload);
+  if (syncOperation) stopIfOwnSendIsTooOld(syncOperation.id, queuedRequestPayload, { billedChangeIds, recordPayment });
+
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   // The INVOICED PARTY, not the booking's member (#3368; #3367's leftover).
   // A supplementary invoice bills the same customer the original invoice did,
@@ -274,13 +293,6 @@ export async function createXeroSupplementaryInvoice(params: {
     bookingModification?.createdAt ?? new Date(),
     await readClubTimeZoneOutsideRequest(),
   );
-  // #3635 round-3 R2: a KEPT LATE CAPTURE's change invoice is its card
-  // receipt, dated the day Stripe took the money; every other supplementary
-  // invoice is unchanged. Read on the outbox path only, stored on the row
-  // before the Xero call so a retry never drifts.
-  const queuedRequest = await readQueuedRequestWithChargeDay(syncOperation);
-  const { keptCaptureOn } = queuedRequest;
-  let queuedRequestPayload = queuedRequest.payload;
   // #4494 (`INV-ADDPAY-046`): a gap invoice queued before the fix, or by the
   // previous colour, may pay from cash overlapping the credit-release sweep's
   // share. Raised unpaid instead; the payload is stored below before the Xero call.
@@ -295,17 +307,6 @@ export async function createXeroSupplementaryInvoice(params: {
   const supplementaryInvoiceIssueDate =
     keptCaptureOn ?? xeroDocumentDateForClubToday(await readClubTimeZoneOutsideRequest());
 
-  // #3193: a second ask is anchored on the review task whose share it bills, so
-  // the link it writes cannot be mistaken for the booking change's own invoice
-  // by any of the reads that decide whether one is already going out.
-  const localModel = shortfallReviewTaskId
-    ? ("ManualRefundTask" as const)
-    : ("BookingModification" as const);
-  const localId = shortfallReviewTaskId ?? bookingModificationId;
-  // ALP-1125: what this row bills. ALP-1154: an earlier send of this row that Xero never answered is not
-  // repeated once Xero may have forgotten its key; asked before anything is planned, or stored over that request.
-  const billedChangeIds = retryClaim ? retryClaim.retry.billedChangeIds : billedChangeIdsOfPayload(localId, queuedRequestPayload);
-  if (syncOperation) stopIfOwnSendIsTooOld(syncOperation.id, queuedRequestPayload, { billedChangeIds, recordPayment });
   // The same mint the outbox uses for the row's correlation key, so the key sent
   // to Xero and the key stored beside it can never describe different documents.
   const invoiceIdempotencyKey = buildXeroSupplementaryInvoiceKey({

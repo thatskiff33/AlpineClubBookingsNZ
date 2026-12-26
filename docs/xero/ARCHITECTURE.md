@@ -1445,7 +1445,8 @@ note.
    amount can still be raised. Only the stamp of the row's own claim can say so
    (ALP-1154): the previous version keeps a stamp it does not know as it sends,
    and "never sent" would hide that send. A FAILED row put back is unsent where
-   Xero's stored answer refused its only send.
+   Xero's stored answer refused its only send, and that answer ended the claim
+   that sent it: a refused contact lookup in a later claim says nothing of it.
    The writers, each with the suite that proves it
    (`xero-pending-writer-census.test.ts` names every file):
 

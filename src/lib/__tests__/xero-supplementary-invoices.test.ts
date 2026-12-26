@@ -1364,8 +1364,8 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     createInvoices.mockRejectedValue(error);
     await expect(createXeroSupplementaryInvoice(params)).rejects.toThrow();
     const stamps = mocks.xeroSyncOperationUpdateMany.mock.calls.map(([args]) => args.data.requestPayload.createSending);
-    expect(stamps.length, "a second write puts the earlier stamp back").toBe(unsentAgain ? 2 : 1);
-    expect(stamps.at(-1).sentAt).toEqual(unsentAgain ? null : expect.any(String));
+    expect(stamps, "the gate's write, then what became of the send").toHaveLength(2);
+    expect(stamps.at(-1)).toMatchObject(unsentAgain ? { sentAt: null, firstSentAt: null, earlierSendUnanswered: false } : { sentAt: expect.any(String), firstSentAt: expect.any(String), earlierSendUnanswered: true });
     expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), error);
   });
 

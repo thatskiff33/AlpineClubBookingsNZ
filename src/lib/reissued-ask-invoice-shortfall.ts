@@ -16,7 +16,7 @@ import { getClubFormat } from "@/lib/club-format-settings";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { asRecord } from "@/lib/xero-json";
-import { isActiveAttempt, reachedXero, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
+import { isActiveAttempt, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
 import { withCard } from "@/lib/xero-supplementary-invoice-refusals";
 import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 
@@ -37,9 +37,10 @@ const WORDING = {
 /**
  * Records it once for a change. Not where the invoice in the way is this ask's
  * own, sent or failed: it bills the same money and is on the operations list
- * itself. Nor where one queued or in Xero already bills the figure. The door and
- * its recovery's replay both ask, one after the other: the recovery's claim
- * keeps them apart. Returns whether a record was written.
+ * itself. Nor where one queued, or standing in Xero, already bills the figure.
+ * The door and its recovery's replay both ask, one after the other: the
+ * recovery's claim keeps them apart. No lock does, so a later edit asking in the
+ * same instant could leave a second copy to read. It moves no money. Returns whether a record was written.
  */
 export async function recordReissuedAskInvoiceNotQueued(ask: {
   kind: keyof typeof WORDING;
@@ -52,10 +53,10 @@ export async function recordReissuedAskInvoiceNotQueued(ask: {
   if (ask.outcome !== "short-sent" && ask.outcome !== "short-in-flight") return false;
   const { bookingId, bookingModificationId, paymentIntentId, invoiceCents } = ask;
 
-  const { rows, covers } = await readSupplementaryInvoiceAttempts(prisma, { localModel: "BookingModification", changeIds: [bookingModificationId] });
+  const { rows, covers, standsInXero } = await readSupplementaryInvoiceAttempts(prisma, { localModel: "BookingModification", changeIds: [bookingModificationId] });
   if (rows.some((row) => asRecord(row.requestPayload)?.paymentIntentId === paymentIntentId)) return false;
   const billed = { localId: bookingModificationId, changeIds: [bookingModificationId], cents: invoiceCents };
-  if (rows.some((row) => (isActiveAttempt(row) || reachedXero(row)) && covers(row, billed))) return false;
+  if (rows.some((row) => (isActiveAttempt(row) || standsInXero(row)) && covers(row, billed))) return false;
 
   const recorded = await prisma.auditLog.findMany({
     where: { action: REISSUED_ASK_INVOICE_NOT_QUEUED_ACTION, targetId: bookingId },

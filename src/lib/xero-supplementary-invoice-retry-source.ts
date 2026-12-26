@@ -16,6 +16,7 @@ import {
   isStandingInvoiceLink,
   reachedXero,
   readSupplementaryInvoiceAttempts,
+  sharesKey,
   unansweredSend,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, isXeroSupplementaryInvoiceKeyForAnchor, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
@@ -249,14 +250,12 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
 
   if (attempts.links.some(isStandingInvoiceLink)) return refused(withCardUnlessUnpaid(withOtherChanges(ALREADY_IN_XERO_REASON, changeIds), [source]), true);
 
-  const sharesKey = (row: XeroSyncOperation) => Boolean(operation.correlationKey) && row.correlationKey === operation.correlationKey;
-  const sentBefore = others.find((row) => sharesKey(row) && reachedXero(row));
+  const sentBefore = others.find((row) => sharesKey(operation, row) && reachedXero(row));
   if (sentBefore) return refused(withCardUnlessUnpaid(SENT_BEFORE_REASON(sentBefore.id), [source]));
 
   const mayBeInXero = (row: XeroSyncOperation) => refused(withCardUnlessUnpaid(withOtherChanges(MAY_BE_IN_XERO_REASON(row.id), changeIds), [source, requestOf(row, attempts.rows)]));
-  const isOwnRequest = (row: XeroSyncOperation) => row.id === operation.id || sharesKey(row);
   const unanswered = attempts.rows.filter((row) => unansweredSend(row, attempts.rows) !== "none");
-  const maybeSent = unanswered.find((row) => !isOwnRequest(row) || unansweredSend(row, attempts.rows) === "unknown");
+  const maybeSent = unanswered.find((row) => !sharesKey(operation, row) || unansweredSend(row, attempts.rows) === "unknown");
   if (maybeSent) return mayBeInXero(maybeSent);
   // Where a larger request stands, its own retry would only send the officer back here.
   const refusedForLarger = (reason: string) => (unanswered[0] ? mayBeInXero(unanswered[0]) : refused(reason));
@@ -277,7 +276,7 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   const rebuild = await readRebuild(operation, db);
   const larger = largerThan(rebuild?.billsCents ?? null);
   if (larger.length > 0) return refusedForLarger(largerRequestReason(null, larger, rows));
-  const queuedOtherwise = others.filter((row) => !sharesKey(row) && readSupplementaryPayload(row.requestPayload));
+  const queuedOtherwise = others.filter((row) => !sharesKey(operation, row) && readSupplementaryPayload(row.requestPayload));
   const [stored] = queuedOtherwise.filter((row) => row.status === "FAILED").sort((left, right) => billedCents(right) - billedCents(left));
   if (stored) return refusedForLarger(retryTheOtherReason(null, stored, rows, "stored"));
   if (queuedOtherwise.some((row) => isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)))) return refused(withCard(WITHDRAWN_REASON));

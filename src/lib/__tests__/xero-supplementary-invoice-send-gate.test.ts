@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma, XeroSyncOperation } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { matchesWhere } from "./support/prisma-where";
@@ -44,7 +44,7 @@ vi.mock("@/lib/prisma", () => {
 });
 
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
-import { readCreateSendingStamp, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
+import { readCreateSendingStamp, readSupplementaryInvoiceAttempts, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
 import { GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { onlyWhileXeroKnowsKey, passSupplementaryInvoiceSendGate, sendThroughSupplementaryInvoiceGate, SupplementaryInvoiceSendStoppedError, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
@@ -260,6 +260,27 @@ describe("readSupplementaryInvoiceAttempts covers (ALP-1125)", () => {
   });
 });
 
+describe("readSupplementaryInvoiceAttempts standsInXero (ALP-1154)", () => {
+  const VOIDED = { status: "VOIDED" };
+  it.each([
+    ["finished, and its link stands", { status: "SUCCEEDED" }, [{ xeroObjectId: "inv_1" }], true],
+    ["raised with its payment still to record", { status: "PARTIAL" }, [{ xeroObjectId: "inv_1" }], true],
+    ["voided there, though its link stays active", { status: "SUCCEEDED" }, [{ xeroObjectId: "inv_1", metadata: VOIDED }], false],
+    ["voided there, beside another invoice that stands", { status: "SUCCEEDED" }, [{ xeroObjectId: "inv_1", metadata: VOIDED }, { xeroObjectId: "inv_2" }], false],
+    ["the same invoice id on another change", { status: "SUCCEEDED" }, [{ xeroObjectId: "inv_1", localId: "mod_2" }], false],
+    ["failed", { status: "FAILED" }, [{ xeroObjectId: "inv_1" }], false],
+  ] as Array<[string, Partial<XeroSyncOperation>, Array<Record<string, unknown>>, boolean]>)("MUTATION: %s", async (_which, over, links, stands) => {
+    const mineRow = row("op_1", { xeroObjectId: "inv_1", requestPayload: stamp({ billedChangeIds: ["mod_1", "mod_2"] }), ...over });
+    const db = {
+      bookingModification: { findMany: async () => [{ id: "mod_1", priceDiffCents: 9_000, changeFeeCents: 0 }, { id: "mod_2", priceDiffCents: 0, changeFeeCents: 0 }] },
+      xeroSyncOperation: { findMany: async () => [mineRow] },
+      xeroObjectLink: { findMany: async () => links.map((link) => ({ localId: "mod_1", metadata: null, ...link })) },
+    } as unknown as Prisma.TransactionClient;
+    const attempts = await readSupplementaryInvoiceAttempts(db, { localModel: "BookingModification", changeIds: ["mod_1", "mod_2"] });
+    expect(attempts.standsInXero(attempts.rows[0]!)).toBe(stands);
+  });
+});
+
 /** What becomes of the stamp where the send the gate let through is answered with a refusal. */
 describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
   const refusal = Object.assign(new Error("Account code 200 has been archived"), { response: { statusCode: 400, body: {} } });
@@ -298,6 +319,13 @@ describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
   it("MUTATION: no answer at all leaves the send on the row", async () => {
     await expect(send(() => undefined, new Error("socket hang up"))).rejects.toThrow("socket hang up");
     expect(mine().requestPayload).toMatchObject({ createSending: { sentAt: expect.any(String) } });
+  });
+
+  it("MUTATION: a try left unanswered is written on the row, so a refused contact repair after it is not read as Xero's answer (ALP-1154)", async () => {
+    await expect(send(() => undefined, Object.assign(new Error("Contact archived"), { response: { statusCode: 400, body: {} }, earlierTryUnanswered: true }))).rejects.toThrow("Contact archived");
+    Object.assign(mine(), { status: "FAILED", responsePayload: { response: { statusCode: 429 } } });
+    const failed = mine() as unknown as XeroSyncOperation;
+    expect(unansweredSend(failed, [failed])).not.toBe("none");
   });
 
   it("MUTATION: what an earlier send left unanswered is counted at every try of this one (ALP-1154)", async () => {
