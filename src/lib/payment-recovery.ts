@@ -60,6 +60,7 @@ import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-suppleme
 import { attachRecoveredIntentToWaitingSupplementaryInvoice } from "@/lib/xero-supplementary-invoice-late-capture";
 import { followSupersededAskInvoicesSafely } from "@/lib/superseded-ask-invoice-carry";
 import { queueFoldedAskInvoices, queueReissuedAskSupplementaryInvoice } from "@/lib/reissued-ask-invoice";
+import { recordReissuedAskInvoiceNotQueued } from "@/lib/reissued-ask-invoice-shortfall";
 import {
   mintedIntentCustomerId,
   mintReissuedAskIntent,
@@ -3003,7 +3004,7 @@ async function processCreateAdditionalPaymentIntentOperation(
     if (bookingModificationId && !reissuesReducedAsk) {
       // Read above the mint, deliberately: see the hoist's own comment.
       if (modificationToBill) {
-        await raiseDeferredSupplementaryInvoiceForRecoveredIntent({
+        const attempt = await raiseDeferredSupplementaryInvoiceForRecoveredIntent({
           operationId: operation.id,
           bookingId: operation.bookingId,
           bookingModificationId,
@@ -3015,6 +3016,22 @@ async function processCreateAdditionalPaymentIntentOperation(
           hadIssuedXeroInvoice: operation.hadIssuedXeroInvoice,
           originalPaymentStatus: payment.status,
         });
+        // ALP-1154: another invoice for this change stands in the way, so this one was not queued; nothing else lists that money.
+        if (attempt.status === "queued") {
+          await recordReissuedAskInvoiceNotQueued({
+            kind: "booking-change-added",
+            outcome: attempt.outcome,
+            bookingId: operation.bookingId,
+            bookingModificationId,
+            paymentIntentId,
+            invoiceCents: modificationToBill.priceDiffCents + modificationToBill.changeFeeCents,
+          }).catch((err) =>
+            logger.error(
+              { err, operationId: operation.id, bookingModificationId },
+              "Failed to record that a recovered additional payment's Xero invoice was not queued (ALP-1154)",
+            ),
+          );
+        }
         // #3954 round 6: the re-issues this increase folded in are asked for on
         // this intent, so their own invoices wait on it.
         await queueFoldedAskInvoices({

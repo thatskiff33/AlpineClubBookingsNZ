@@ -130,7 +130,8 @@ export async function returnOutboxRowToPending(params: {
   const store = params.store ?? prisma;
   const row = await store.xeroSyncOperation.findUnique({
     where: { id: params.operationId },
-    select: { queueType: true, requestPayload: true },
+    // The rest is what `withoutUnsentCreate` reads.
+    select: { id: true, queueType: true, requestPayload: true, status: true, startedAt: true, completedAt: true, correlationKey: true, responsePayload: true, lastErrorCode: true, xeroObjectId: true },
   });
   if (!row) return { outcome: "lost" };
 
@@ -144,7 +145,7 @@ export async function returnOutboxRowToPending(params: {
     written = layeredOverStored(row.requestPayload, fallback) as Prisma.InputJsonValue;
   }
   // ALP-1125 (`INV-PAY-183`): whichever request is left, an extra invoice that was never sent says nothing of a send.
-  written = (withoutUnsentCreate(row.queueType, written ?? row.requestPayload) as Prisma.InputJsonObject | null) ?? written;
+  written = (withoutUnsentCreate({ ...row, requestPayload: (written as Prisma.JsonValue | undefined) ?? row.requestPayload }) as Prisma.InputJsonObject | null) ?? written;
 
   const returned = await store.xeroSyncOperation
     .updateMany({

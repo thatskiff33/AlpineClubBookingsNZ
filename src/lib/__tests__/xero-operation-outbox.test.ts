@@ -439,6 +439,7 @@ import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-inv
 import { NAMES_NO_QUEUE_TYPE } from "@/lib/xero-stuck-queued-request";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { storedInvoiceRequestLines } from "@/lib/xero-json";
+import { sameStoredRequest } from "@/lib/xero-outbox-pending-request";
 import { earlierAttemptSentOtherLineTax } from "@/lib/xero-line-tax-mismatches";
 import { TEST_XERO_CLAIMED_AT, xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
@@ -6446,8 +6447,9 @@ describe("restatePendingSupplementaryInvoiceAmount (#3170)", () => {
         // nothing here, so the write cannot contradict an ask already going out.
         status: { in: ["PENDING", "WAITING_PAYMENT"] },
         // #3403 review (C1): and still on the request it was read on, so a
-        // superseded change's invoice moved since is never written back.
-        requestPayload: { path: ["paymentIntentId"], equals: "pi_additional_1" },
+        // superseded change's invoice moved since is never written back. ALP-1154:
+        // the whole of it, so neither is one that was sent and given back since.
+        requestPayload: sameStoredRequest(waitingOperation().requestPayload),
       },
       data: {
         requestPayload: expect.objectContaining({
@@ -6468,18 +6470,21 @@ describe("restatePendingSupplementaryInvoiceAmount (#3170)", () => {
     });
   });
 
-  it("keeps the request an earlier attempt stored: the marker that it may be in Xero (`INV-INT-041`), whose lines bill the old amount and so never count as an earlier attempt under the new key (#5473)", async () => {
+  it("MUTATION: leaves alone one an earlier attempt stored its request on: it may be in Xero, so its amount and key must not change (ALP-1154, `INV-PAY-183`)", async () => {
     const earlier = waitingOperation();
+    mocks.findManyOperations.mockResolvedValue([{ ...earlier, requestPayload: { ...earlier.requestPayload, invoices: [{ lineItems: [{ description: "old amount", quantity: 1, unitAmount: 200 }] }] } }]);
+
+    await expect(
+      restatePendingSupplementaryInvoiceAmount({ bookingModificationId: "mod_1", priceDiffCents: 23000, changeFeeCents: 0 })
+    ).resolves.toEqual({ restated: 0, alreadyCovering: 0 });
+    expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+  });
+
+  it("stored lines that bill another amount never count as an earlier attempt under the new key (#5473)", () => {
     const oldLines = [{ description: "old amount", quantity: 1, unitAmount: 200 }];
-    mocks.findManyOperations.mockResolvedValue([{ ...earlier, requestPayload: { ...earlier.requestPayload, invoices: [{ lineItems: oldLines }] } }]);
-
-    await restatePendingSupplementaryInvoiceAmount({ bookingModificationId: "mod_1", priceDiffCents: 23000, changeFeeCents: 0 });
-
-    const written = mocks.updateManyOperation.mock.calls.at(-1)?.[0]?.data?.requestPayload as Record<string, unknown>;
-    expect(written).toMatchObject({ priceDiffCents: 23000, paymentIntentId: "pi_additional_1", invoices: [{ lineItems: oldLines }] });
-    const { storedLines } = storedInvoiceRequestLines(written);
+    const { storedLines } = storedInvoiceRequestLines({ ...waitingOperation().requestPayload, invoices: [{ lineItems: oldLines }] });
     expect(storedLines).toEqual(oldLines);
-    // The restated send bills 230.00 with the journal's tax; the kept lines bill 200.00 and sent none.
+    // The new send bills 230.00 with the journal's tax; the kept lines bill 200.00 and sent none.
     const restated = [{ description: "new amount", quantity: 1, unitAmount: 230, taxAmount: 30 }];
     expect(earlierAttemptSentOtherLineTax([{ lines: storedLines!, outcome: "UNKNOWN" }], restated)).toBe(false);
     expect(earlierAttemptSentOtherLineTax([{ lines: [{ ...oldLines[0]!, unitAmount: 230 }], outcome: "UNKNOWN" }], restated)).toBe(true);

@@ -22,8 +22,12 @@ export const SENT_BEFORE_REASON = (operationId: string) =>
 export const WITHDRAWN_REASON =
   "The request this invoice was first queued with was withdrawn or marked non-replayable, so there is nothing to retry. If the member still owes money for this booking change, raise the invoice by hand in Xero and then mark this operation resolved.";
 /** ALP-1125: no retry can settle it, so the way out is by hand, for every failed operation of the change. */
-export const MAY_BE_IN_XERO_REASON = (operationId: string) =>
-  `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero and retrying this one could bill the member twice. Check Xero for that one. Raise by hand only what is missing there. Once the full amount is billed, mark every failed operation for this booking change resolved.`;
+const BY_HAND_WAY_OUT = "Check Xero for that one. Raise by hand only what is missing there. Once the full amount is billed, mark every failed operation for this booking change resolved.";
+const NEVER_ANSWERED = (operationId: string) =>
+  `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero`;
+export const MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)} and retrying this one could bill the member twice. ${BY_HAND_WAY_OUT}`;
+/** ALP-1154: the enqueue's own, where the money asked for was not queued beside such an attempt, nor added to it. */
+export const NOT_QUEUED_MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)}. Nothing more was queued beside it, because that could bill the member twice. ${BY_HAND_WAY_OUT}`;
 /** Added where one invoice bills several changes: what was found may be only one change's, so it says nothing of the rest. */
 const BILLS_SEVERAL_CHANGES =
   "This operation bills more than one booking change on one invoice, so the invoice you find may cover only part of it. Compare the two amounts before you raise anything by hand.";

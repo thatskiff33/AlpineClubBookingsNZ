@@ -23,7 +23,7 @@ import { asRecord } from "@/lib/xero-json";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
-import { sendThroughSupplementaryInvoiceGate, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
+import { sendThroughSupplementaryInvoiceGate, unsentStamp, stopIfOwnSendIsTooOld } from "@/lib/xero-supplementary-invoice-send-gate";
 import {
   buildXeroIdempotencyKey,
   completeXeroSyncOperation,
@@ -302,6 +302,10 @@ export async function createXeroSupplementaryInvoice(params: {
     ? ("ManualRefundTask" as const)
     : ("BookingModification" as const);
   const localId = shortfallReviewTaskId ?? bookingModificationId;
+  // ALP-1125: what this row bills. ALP-1154: an earlier send of this row that Xero never answered is not
+  // repeated once Xero may have forgotten its key; asked before anything is planned, or stored over that request.
+  const billedChangeIds = retryClaim ? retryClaim.retry.billedChangeIds : billedChangeIdsOfPayload(localId, queuedRequestPayload);
+  if (syncOperation) stopIfOwnSendIsTooOld(syncOperation.id, queuedRequestPayload, { billedChangeIds, recordPayment });
   // The same mint the outbox uses for the row's correlation key, so the key sent
   // to Xero and the key stored beside it can never describe different documents.
   const invoiceIdempotencyKey = buildXeroSupplementaryInvoiceKey({
@@ -370,7 +374,6 @@ export async function createXeroSupplementaryInvoice(params: {
   let operationId = operationClaim?.id ?? null;
   // ALP-1125: what this row bills, and that it is not in Xero yet. Every write
   // of the payload carries both; the send gate alone says when it was sent.
-  const billedChangeIds = retryClaim ? retryClaim.retry.billedChangeIds : billedChangeIdsOfPayload(localId, queuedRequestPayload);
   const createSending = unsentStamp(queuedRequestPayload, { claim: operationClaim, key: invoiceIdempotencyKey, cents: netAmountCents, billedChangeIds });
   const buildStoredPayload = (resolvedContactId: string) => ({
     ...(queuedRequestPayload ?? {}),
@@ -412,15 +415,17 @@ export async function createXeroSupplementaryInvoice(params: {
   let billedLines: LineItem[] = [];
   let sentPayment: { paymentId: string; key: string; reference: string; bankCode: string } | null = null; // #4525: once Xero returns its id
   try {
-    const sendCreate = (resolvedContactId: string) =>
+    const sendCreate = (resolvedContactId: string, eachTry: <T>(attempt: () => Promise<T>) => Promise<T>) =>
       callXeroApi(
         () =>
-          xero.accountingApi.createInvoices(
-            tenantId,
-            { invoices: [buildInvoice(resolvedContactId)] },
-            undefined,
-            undefined,
-            invoiceIdempotencyKey
+          eachTry(() =>
+            xero.accountingApi.createInvoices(
+              tenantId,
+              { invoices: [buildInvoice(resolvedContactId)] },
+              undefined,
+              undefined,
+              invoiceIdempotencyKey
+            )
           ),
         {
           operation: "createInvoices",
@@ -451,7 +456,7 @@ export async function createXeroSupplementaryInvoice(params: {
       run: ({ contactId: resolvedContactId }) =>
         sendThroughSupplementaryInvoiceGate(
           { claim: operationClaim!, bookingId, localModel, billedChangeIds, recordPayment, organiserExtraChangeId: organiserBilling && localModel === "BookingModification" ? localId : null },
-          { create: () => sendCreate(resolvedContactId), unsent: createSending },
+          { create: (eachTry) => sendCreate(resolvedContactId, eachTry), unsent: createSending },
         ),
     });
     if (!response) return null; // Waived.

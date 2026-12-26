@@ -6,7 +6,7 @@
  * `xero-supplementary-invoice-retry.realdb.test.ts`.
  */
 import type { XeroSyncOperation } from "@prisma/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   operations: [] as Record<string, unknown>[],
@@ -74,6 +74,8 @@ function row(id: string, localId: string, cents: number, over: Partial<Row> = {}
     correlationKey: buildXeroSupplementaryInvoiceKey({ localModel: localModel as "BookingModification", localId, priceDiffCents: cents, changeFeeCents: 0 }),
     requestPayload: null,
     xeroObjectId: null,
+    // ALP-1154: Xero refused it. One left unanswered is asked about on its own.
+    responsePayload: { response: { statusCode: 400 } },
     replayable: true,
     manuallyResolvedAt: null,
     createdAt: new Date(QUEUED_AT.getTime() + ++minute * 60_000),
@@ -391,6 +393,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
   const unanswered = (cents: number, minutes: number, over: Partial<Row> = {}): Partial<Row> => ({
     startedAt: SENT_AT,
     completedAt: new Date(SENT_AT.getTime() + minutes * 60_000),
+    responsePayload: null,
     requestPayload: {
       invoices: [{ type: "ACCREC" }],
       createSending: { claimStartedAt: SENT_AT.toISOString(), sentAt: SENT_AT.toISOString(), firstSentAt: SENT_AT.toISOString(), earlierSendUnanswered: false, key: "k", cents, billedChangeIds: [FIRST] },
@@ -398,16 +401,26 @@ describe("a send Xero never answered (ALP-1125)", () => {
     ...over,
   });
 
-  it("MUTATION: past 14 minutes its own retry is refused, with the way out; under them it is replayed under the same key", async () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("MUTATION: from 5 minutes after it was sent its own retry is refused, with the way out; under them it is replayed under the same key (ALP-1154)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 5 * 60_000 });
     queued("queued", FIRST, 5_000);
-    const slow = attempt("slow", FIRST, 5_000, unanswered(5_000, 14));
+    const slow = attempt("slow", FIRST, 5_000, unanswered(5_000, 1));
     const reason = await refusal(slow);
     expect(reason).toContain("operation slow");
     expect(reason).toContain("Check Xero for that one. Raise by hand only what is missing there. Once the full amount is billed, mark every failed operation for this booking change resolved.");
     expect(reason).toContain(CARD);
     db.operations = [];
     queued("queued", FIRST, 5_000);
-    expect(await replayedCents(attempt("quick", FIRST, 5_000, unanswered(5_000, 13.9)))).toBe(5_000);
+    vi.setSystemTime(SENT_AT.getTime() + 5 * 60_000 - 1);
+    expect(await replayedCents(attempt("quick", FIRST, 5_000, unanswered(5_000, 1)))).toBe(5_000);
+  });
+
+  it("MUTATION: its own retry is refused at any age where the previous version stored no send time on it (ALP-1154)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 60_000 });
+    queued("queued", FIRST, 5_000);
+    expect(await refusal(attempt("old", FIRST, 5_000, unanswered(5_000, 1, { requestPayload: { invoices: [{ type: "ACCREC" }] } as never })))).toContain("operation old");
   });
 
   it("MUTATION: a stale reset counts at any length, and an officer's resolve does not end it", async () => {
@@ -441,7 +454,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
   });
 
   it("MUTATION: a combined invoice's own slow send stops a retry of the other change it bills", async () => {
-    combined({ startedAt: SENT_AT, completedAt: SENT_AT, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE }, { invoices: [{}] });
+    combined({ startedAt: SENT_AT, completedAt: SENT_AT, responsePayload: null, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE }, { invoices: [{}] });
     expect(await refusal(queued("other", SECOND, 4_000))).toContain("operation queued");
   });
 

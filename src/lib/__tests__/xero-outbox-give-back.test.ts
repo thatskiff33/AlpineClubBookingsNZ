@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ row: null as null | { queueType: string | null; requestPayload: unknown }, updateMany: vi.fn() }));
+const db = vi.hoisted(() => ({ row: null as null | Record<string, unknown>, updateMany: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: { findUnique: async () => db.row, updateMany: db.updateMany } } }));
 
 import { returnOutboxRowToPending, UNCLAIMED } from "@/lib/xero-outbox-pending-request";
@@ -15,7 +15,7 @@ const stamp = (firstSentAt: string | null) => ({
 
 /** What the row holds once it is given back; `stored` where the request was not written. */
 async function givenBack(row: { queueType: string | null; requestPayload: unknown }, request: Parameters<typeof returnOutboxRowToPending>[0]["request"]) {
-  db.row = row;
+  db.row = { id: "op_1", status: "FAILED", correlationKey: "k", startedAt: new Date(CLAIMED_AT), ...row };
   db.updateMany.mockReset().mockResolvedValue({ count: 1 });
   const answer = await returnOutboxRowToPending({ operationId: "op_1", where: { status: "FAILED" }, data: UNCLAIMED, request });
   const { data } = db.updateMany.mock.calls[0]![0] as { data: Record<string, unknown> };

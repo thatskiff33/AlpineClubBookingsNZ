@@ -12,12 +12,11 @@ import {
   type QueuedSupplementaryInvoiceOutboxPayload,
 } from "@/lib/xero-operation-outbox-payload";
 import {
-  hasStampedUnansweredSend,
   isActiveAttempt,
   isStandingInvoiceLink,
-  mayHaveBeenSentSlowly,
   reachedXero,
   readSupplementaryInvoiceAttempts,
+  unansweredSend,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, isXeroSupplementaryInvoiceKeyForAnchor, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import {
@@ -229,8 +228,9 @@ function retryTheOtherReason(source: SupplementaryRetrySource | null, queued: Xe
  * combined invoice was queued, `queuePrimaryInvoiceWorthGap`). Then it refuses
  * wherever a larger request for the change stands, whatever became of it
  * (`largestRequestAbove`): this one would bill part of that money. ALP-1125: and
- * wherever a send Xero never answered may have raised its invoice - this one's
- * own where Xero has forgotten its key since, or any other request's.
+ * wherever a send Xero never answered may have raised its invoice: any other
+ * request's, or this one's own once Xero may have forgotten its key (ALP-1154,
+ * `unansweredSend`).
  */
 export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: Prisma.TransactionClient = prisma): Promise<SupplementaryRetryPlan | null> {
   if (!isRetriedCreate(operation)) return null;
@@ -255,8 +255,8 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
 
   const mayBeInXero = (row: XeroSyncOperation) => refused(withCardUnlessUnpaid(withOtherChanges(MAY_BE_IN_XERO_REASON(row.id), changeIds), [source, requestOf(row, attempts.rows)]));
   const isOwnRequest = (row: XeroSyncOperation) => row.id === operation.id || sharesKey(row);
-  const unanswered = attempts.rows.filter((row) => hasStampedUnansweredSend(row, attempts.rows));
-  const maybeSent = attempts.rows.find((row) => mayHaveBeenSentSlowly(row, attempts.rows)) ?? unanswered.find((row) => !isOwnRequest(row));
+  const unanswered = attempts.rows.filter((row) => unansweredSend(row, attempts.rows) !== "none");
+  const maybeSent = unanswered.find((row) => !isOwnRequest(row) || unansweredSend(row, attempts.rows) === "unknown");
   if (maybeSent) return mayBeInXero(maybeSent);
   // Where a larger request stands, its own retry would only send the officer back here.
   const refusedForLarger = (reason: string) => (unanswered[0] ? mayBeInXero(unanswered[0]) : refused(reason));

@@ -20,7 +20,9 @@ import { startXeroSyncOperation } from "@/lib/xero-sync";
 import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { anchorCaptureHasReceipt, bookingHasUnattributedCaptures, keptInvoiceBillsChangeCapture } from "@/lib/additional-capture-receipt-link";
 import { supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
-import { billedChangeIdsOfPayload, isActiveAttempt, mayHaveBeenSentSlowly, readSupplementaryInvoiceAttempts, sameChanges } from "@/lib/xero-supplementary-invoice-attempts";
+import { sameStoredRequest } from "@/lib/xero-outbox-pending-request";
+import { billedChangeIdsOfPayload, isActiveAttempt, queuedRowMayHaveBeenSent, readSupplementaryInvoiceAttempts, sameChanges, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
+import { NOT_QUEUED_MAY_BE_IN_XERO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES, restatableSupplementaryInvoiceOperationsWhere, type XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 /**
  * Single-flights the link-check -> queued-check -> raise-or-create transaction
@@ -369,6 +371,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
       // Raised only where this row is the one attempt there is, was queued for
       // exactly these changes and has not been claimed. Anything else is left as
       // it is, and covers the request only where it already asks for all of it.
+      // The restate itself leaves alone one that may have been sent (ALP-1154).
       const raisable =
         otherActive.length === 0 &&
         active.localId === localId &&
@@ -411,7 +414,9 @@ async function enqueueSupplementaryInvoiceForAnchor(
             ? "Xero supplementary invoice already queued for this change was raised to the combined amount."
             : coversTotal
               ? "Xero supplementary invoice is already queued for background processing."
-              : "Xero supplementary invoice for this change is already being sent and could not be raised.",
+              : active.status === "PENDING" && queuedRowMayHaveBeenSent(active, attempts.rows)
+                ? NOT_QUEUED_MAY_BE_IN_XERO_REASON(active.id)
+                : "Xero supplementary invoice for this change is already being sent and could not be raised.",
       };
     }
 
@@ -435,14 +440,15 @@ async function enqueueSupplementaryInvoiceForAnchor(
     }
 
     // ALP-1125: a send Xero never answered may have raised its invoice, so nothing
-    // is queued beside it. Not `short-sent`: no one knows that it did.
-    const maybeSent = attempts.rows.find((row) => mayHaveBeenSentSlowly(row, attempts.rows));
+    // is queued beside it, however short a time ago it went and for the same
+    // amount too (ALP-1154). Not `short-sent`: no one knows that it did.
+    const maybeSent = attempts.rows.find((row) => unansweredSend(row, attempts.rows) !== "none");
     if (maybeSent) {
       logger.warn({ bookingId, localModel, localId, operationId: maybeSent.id, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued: an earlier attempt for this booking change may already be in Xero (ALP-1125)");
       return {
         queueOperationId: null,
         outcome: "short-in-flight" as XeroSupplementaryInvoiceEnqueueOutcome,
-        message: `An invoice for this booking change may already be in Xero (operation ${maybeSent.id}), so none was queued beside it. Check Xero and raise what is missing by hand.`,
+        message: NOT_QUEUED_MAY_BE_IN_XERO_REASON(maybeSent.id),
       };
     }
 
@@ -561,6 +567,14 @@ async function enqueueSupplementaryInvoiceForAnchor(
  * `alreadyCovering` instead: nothing is written, and the caller still knows not
  * to queue a second invoice behind it.
  *
+ * NOR DOES IT CHANGE ONE THAT MAY HAVE BEEN SENT (ALP-1154, `INV-PAY-183`). A
+ * waiting row is not always one that never ran: a cooldown can give back a row
+ * whose earlier send Xero never answered, and Xero may hold that invoice. Raised,
+ * it would go again under the new amount's key, as a second invoice for all of
+ * it. So it is left as it is (`queuedRowMayHaveBeenSent`) and counted in neither.
+ * The write asks for the whole request it read, because the caller that holds no
+ * key can meet a claim, a lost reply and a give-back between its two statements.
+ *
  * The correlation key moves with the amount, because it is built FROM the amount:
  * leaving it stale would let a later enqueue for the new total find no match and
  * queue a duplicate.
@@ -616,7 +630,6 @@ export async function restatePendingSupplementaryInvoiceAmount({
       localModel,
       localId: bookingModificationId,
     }),
-    select: { id: true, requestPayload: true },
   });
 
   // The SAME shape the enqueue mints, prefix included: it derives the prefix
@@ -632,6 +645,8 @@ export async function restatePendingSupplementaryInvoiceAmount({
   });
 
   const requestedNetCents = priceDiffCents + changeFeeCents;
+
+  const attempts = operations.length > 0 ? await readSupplementaryInvoiceAttempts(store, { localModel, changeIds: billedChangeIds }) : null;
 
   let restated = 0;
   let alreadyCovering = 0;
@@ -650,6 +665,7 @@ export async function restatePendingSupplementaryInvoiceAmount({
       alreadyCovering += 1;
       continue;
     }
+    if (!attempts || queuedRowMayHaveBeenSent(operation, attempts.rows)) continue;
     // `updateMany` rather than `update`, carrying the same status predicate the
     // read used: an operation the outbox claimed between the two statements
     // matches nothing and is left exactly as the worker found it.
@@ -658,7 +674,8 @@ export async function restatePendingSupplementaryInvoiceAmount({
         id: operation.id,
         status: { in: [...RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES] },
         // #3403 review (C1): still waiting on the request it was read on; an invoice a supersession moved since is not written back.
-        ...(typeof payload.paymentIntentId === "string" ? { requestPayload: { path: ["paymentIntentId"], equals: payload.paymentIntentId } } : {}),
+        // ALP-1154: the whole of it, so neither is one sent and given back since.
+        requestPayload: sameStoredRequest(operation.requestPayload),
       },
       data: {
         requestPayload: {

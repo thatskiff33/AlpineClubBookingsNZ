@@ -20,10 +20,14 @@ const h = vi.hoisted(() => ({
   complete: vi.fn(async (...args: unknown[]) => { void args; return "queued"; }),
   error: vi.fn(),
   // ALP-1125: the invoices already out for the reducing edit, and the officer records written.
-  attempts: [] as Array<{ requestPayload: unknown }>,
+  attempts: [] as Array<{ status?: string; requestPayload: unknown }>,
+  covers: vi.fn((row: unknown, request: unknown) => { void row; void request; return false; }),
   audits: [] as Array<{ action: string; targetId?: string | null; summary?: string | null; details?: unknown; metadata?: unknown }>,
 }));
-vi.mock("@/lib/xero-supplementary-invoice-attempts", () => ({ readSupplementaryInvoiceAttempts: vi.fn(async () => ({ rows: h.attempts })) }));
+vi.mock("@/lib/xero-supplementary-invoice-attempts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/xero-supplementary-invoice-attempts")>()),
+  readSupplementaryInvoiceAttempts: vi.fn(async () => ({ rows: h.attempts, covers: h.covers })),
+}));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn(async (row: (typeof h.audits)[number]) => { h.audits.push(row); }) }));
 vi.mock("@/lib/club-format-settings", async () => ({ getClubFormat: async () => (await import("./support/club-format-fixture")).CLUB_FORMAT_TEST }));
 vi.mock("@/lib/prisma", () => ({
@@ -333,6 +337,53 @@ describe("ALP-1125: the re-issued ask's invoice was not queued, because another 
     notQueued("short-sent");
     await queueReissuedAskSupplementaryInvoice(CALL);
     expect(h.audits).toEqual([]);
+  });
+
+  it.each([["PENDING", 0], ["PARTIAL", 0], ["FAILED", 1]])("MUTATION: a %s invoice that bills the figure already: %s record(s) (ALP-1154)", async (status, records) => {
+    h.attempts = [{ ...anotherInvoice, status }];
+    h.covers.mockReturnValue(true);
+    notQueued("short-in-flight");
+    await queueReissuedAskSupplementaryInvoice(CALL);
+    h.covers.mockReturnValue(false);
+    expect(h.audits).toHaveLength(records);
+    if (records === 0) expect(h.covers).toHaveBeenCalledWith(h.attempts[0], { localId: "mod_reduction", changeIds: ["mod_reduction"], cents: 3_000 });
+  });
+
+  describe("an increase folded into a later one (ALP-1154)", () => {
+    const fold = () => queueFoldedAskInvoices({ bookingId: "booking_1", increaseModificationId: "mod_later", paymentIntentId: "pi_later" });
+    beforeEach(() => {
+      h.byId = {
+        mod_later: unpaidAskOffsetHistory({
+          ...NO_UNPAID_ASK_SETTLEMENT,
+          foldedWaitingAsks: { ...NO_FOLDED_WAITING_ASKS, cents: 3_000, invoiceCents: 3_000, increases: [{ modificationId: "mod_increase", askCents: 3_000, invoiceCents: 3_000, invoiceUnsure: false, hadIssuedXeroInvoice: true }] },
+        }),
+        mod_increase: { newData: {}, priceDiffCents: 2_500, changeFeeCents: 500, booking: { payment: { status: "SUCCEEDED" } } },
+      };
+    });
+    afterEach(() => { h.complete.mockReset().mockResolvedValue("queued"); });
+
+    it("MUTATION: its invoice was not queued beside another one: the change and its $30.00 are recorded once, with all three steps", async () => {
+      h.complete.mockResolvedValue("short-in-flight");
+      await fold();
+      await fold();
+      expect(h.audits).toHaveLength(1);
+      expect(h.audits[0]).toMatchObject({
+        summary: "No Xero invoice was queued for the $30.00 a change to this booking added",
+        metadata: { bookingModificationId: "mod_increase", paymentIntentId: "pi_later", invoiceCents: 3_000 },
+      });
+      expect(h.audits[0]!.details).toMatch(/^A booking change added \$30\.00 for the member to pay, .*Check the Xero invoices for this booking\..*bill what is missing by hand\. Only once everything owed for this booking change is billed, mark every failed operation for it resolved/);
+    });
+
+    it("MUTATION: a queued one records nothing, and a record that fails is logged, never thrown", async () => {
+      h.complete.mockResolvedValue("covers-total");
+      await fold();
+      expect(h.audits).toEqual([]);
+      const { createAuditLog } = await import("@/lib/audit");
+      vi.mocked(createAuditLog).mockRejectedValueOnce(new Error("database is down"));
+      h.complete.mockResolvedValue("short-in-flight");
+      await expect(fold()).resolves.toBe(true);
+      expect(h.error).toHaveBeenCalledWith(expect.objectContaining({ bookingModificationId: "mod_increase" }), expect.stringContaining("not recorded for an officer"));
+    });
   });
 
   it.each(["covers-total", "none"])("MUTATION: %s records nothing", async (outcome) => {

@@ -1872,7 +1872,7 @@ describe("retryXeroSyncOperation", () => {
   describe("the row an earlier Retry ran on", () => {
     const retriedAndQueued = (localModel: "BookingModification" | "ManualRefundTask", localId: string, payload: Record<string, unknown>, other: Record<string, unknown> | null = null) => {
       const shared = { localModel, localId, correlationKey: buildXeroSupplementaryInvoiceKey({ localModel, localId, priceDiffCents: 3000, changeFeeCents: 0 }) };
-      const retried = makeOperation({ ...shared, createdAt: new Date("2026-06-21T00:00:00.000Z"), requestPayload: { invoices: [{ total: 30 }] } });
+      const retried = makeOperation({ ...shared, createdAt: new Date("2026-06-21T00:00:00.000Z"), responsePayload: { response: { statusCode: 400 } }, requestPayload: { invoices: [{ total: 30 }] } });
       const queued = makeOperation({
         ...shared,
         id: "op_queued",
