@@ -563,6 +563,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/rate-derived-night-price-backfill.ts::runRateDerivedNightPriceBackfill.rows#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.stored-night-price.rate-derived"},
   "src/lib/recorded-card-refund-notes.ts::noteUnreceivedCaptureRefunded#0": {"category":"payment","sink":"logAudit","action":"booking.payment.unreceived_capture_refunded"},
   "src/lib/refund-family-repair.ts::repairRefundFamilies.closes#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.refund-family.closed-by-operator"},
+  "src/lib/reissued-ask-invoice-shortfall.ts::recordReissuedAskInvoiceNotQueued#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) REISSUED_ASK_INVOICE_NOT_QUEUED_ACTION"},
   "src/lib/release-ask-officer-signal.ts::signalCreditReleaseToOfficers#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) ACTION"},
   "src/lib/requested-room-write.ts::writeRequestedRoom#0": {"category":"booking","sink":"createAuditLog","action":"(dynamic) input.requestedRoomId ? \"booking.requested_room.updated\" : \"booking.requested_room.cleared\""},
   "src/lib/saved-card-charge-claim.ts::recoverStaleSavedCardClaims#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) SAVED_CARD_CLAIM_RECOVERED_AUDIT_ACTION"},

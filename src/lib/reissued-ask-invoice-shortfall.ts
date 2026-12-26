@@ -9,6 +9,7 @@
  * (`recordUncollectedEditReviewChargeShare`).
  */
 import { createAuditLog } from "@/lib/audit";
+import { bookingOwner } from "@/lib/booking-owner";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
@@ -47,7 +48,7 @@ export async function recordReissuedAskInvoiceNotQueued(ask: {
   const amount = formatCents(invoiceCents, await getClubFormat());
   await createAuditLog({
     action: REISSUED_ASK_INVOICE_NOT_QUEUED_ACTION,
-    subjectMemberId: booking?.memberId ?? null,
+    subjectMemberId: booking ? bookingOwner(booking).memberId : null,
     targetId: bookingId,
     entityType: "Booking",
     entityId: bookingId,

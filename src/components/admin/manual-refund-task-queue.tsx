@@ -47,7 +47,7 @@ import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
 import { setAsideLine, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { ManualRefundTaskDismissReasons } from "@/components/admin/manual-refund-task-dismiss-reasons";
 import { figuresShownOnCard } from "@/components/admin/manual-refund-task-shown-figures";
-import { ManualRefundTaskWithheldShareInstruction } from "@/components/admin/manual-refund-task-withheld-share-instruction";
+import { ManualRefundTaskWithheldShareInstruction, ManualRefundTaskWithheldShareIntro } from "@/components/admin/manual-refund-task-withheld-share-instruction";
 import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
 import { PartPaymentReviewXeroPaidLine } from "@/components/admin/part-payment-review-xero-paid-line";
@@ -783,26 +783,7 @@ export function ManualRefundTaskQueue() {
                 sends nothing to Xero.
               </p>
             ) : null}
-            {hasWithheldShareRows ? (
-              <p
-                className="text-sm text-muted-foreground"
-                data-testid="manual-refund-task-withheld-share-intro"
-              >
-                Some of these are amounts the club may not have asked for. A
-                booking change was settled as money the member owes, but the Xero
-                invoice for that change was already on its way, or may already be
-                in Xero, so it could not be raised to include the extra. Nothing was
-                invoiced automatically, on purpose: an invoice in that state can
-                still come back and go out at the full amount, and a second one
-                raised now could bill the member twice. Check the booking&apos;s
-                invoices in Xero first — if they already come to the settled
-                total, nothing is owed and you can close the item saying so. If
-                they fall short, bill the difference by hand. Only once the full
-                total for the booking change is billed, mark every failed
-                operation for that change resolved in Xero Operations: a failed
-                one retried later would bill the member again.
-              </p>
-            ) : null}
+            {hasWithheldShareRows ? <ManualRefundTaskWithheldShareIntro /> : null}
             {hasLateCaptureRows ? (
               <p
                 className="text-sm text-muted-foreground"
