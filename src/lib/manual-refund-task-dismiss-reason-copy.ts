@@ -124,8 +124,10 @@ const DECLINED_APPEAL: MemberDeclinedWords = {
 export const memberDeclinedWords = (isAppealHandBack: boolean): MemberDeclinedWords => (isAppealHandBack ? DECLINED_APPEAL : DECLINED_AND_KEPT);
 
 /** How the recently dismissed list names what a four-way dismissal recorded, an appeal's in its own words. */
-export const dismissalOutcomeLabel = (outcome: HandBackDismissalOutcome, isAppealHandBack: boolean): string =>
-  outcome === "CLUB_KEEPS" ? memberDeclinedWords(isAppealHandBack).outcomeLabel : "Raised in error";
+export const dismissalOutcomeLabel = (outcome: HandBackDismissalOutcome, isAppealHandBack: boolean): string => {
+  const labels: Record<HandBackDismissalOutcome, string> = { CLUB_KEEPS: memberDeclinedWords(isAppealHandBack).outcomeLabel, RAISED_IN_ERROR: "Raised in error" };
+  return labels[outcome];
+};
 
 /**
  * #5740: the journal refused to cancel a declined appeal's debt whole, as it does one already paid in part. No door

@@ -332,7 +332,8 @@ async function conservationHolds(bookingId: string) {
         expect(await withdrew(fixture.id)).toBe(true);
         expect(await receivable(fixture.id, fixture.loser)).toBe(0);
         expect(await receivable(fixture.id, fixture.master)).toBe(before - door.cents);
-        // MUTATION: reading the owner plainly before the booking row, or deleting the residue move, leaves the reversal here.
+        // MUTATION: on a door whose reversal leaves a receivable (`cents` above 0), reading the owner plainly before the booking
+        // row, or deleting the residue move, leaves it here. A declined appeal's two receivable legs cancel, so it has none to move.
         expect(await residues(fixture.id)).toBe(door.cents === 0 ? 0 : 1);
         await door.replay();
         expect(await residues(fixture.id)).toBe(door.cents === 0 ? 0 : 1);

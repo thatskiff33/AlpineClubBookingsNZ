@@ -36,7 +36,8 @@
  * never closed out is the refund census's (`KEPT_REST_WITHOUT_CLOSE_OUT`).
  * #5355: a bank or cash hand-back the member declined (DISMISSED,
  * `dismissalOutcome` CLUB_KEEPS) is closed out under its own task's id, and its
- * record keeps the whole of its amount (`keptByCloseOutRecord`).
+ * record keeps the whole of its amount (`keptByCloseOutRecord`). An approved
+ * appeal's (#5740) is withdrawn instead, so no close-out asks for its record.
  *
  * #4516 (M4d): a late capture the treasurer keeps, and no invoice already bills,
  * is the other journal charge with no legacy line (`kept-capture:<intent>`).

@@ -10,6 +10,7 @@ import {
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
 import { MemberMoneyPlanError, memberMoneyEventKeys } from "@/lib/member-money";
+import logger from "@/lib/logger";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import {
   DISPUTED_HAND_BACK_FULLY_LOST_REDUCTION_REFUSAL, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_NOTHING_TO_REDUCE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL,
@@ -153,6 +154,8 @@ export type JournalHandBackDismissal = {
   asksReason: boolean;
   /** What the officer's reason records on the task (`dismissalOutcome`), or null: decided by the door, never the rule. */
   outcome: ManualRefundTaskDismissalOutcome | null;
+  /** #5740: an approved appeal's bank part the member declined, whose debt is withdrawn whole with its goodwill. Decided with `outcome`. */
+  declinedAppeal: boolean;
   reduction: { cents: number; lostDisputeIds: string[] } | null;
   /** Why the reduction is refused, in the officer's words, or null when `reduction` is offered. */
   reductionRefusal: string | null;
@@ -166,7 +169,7 @@ export type JournalHandBackDismissal = {
   markPaidRefusal: string | null;
 };
 const notThisRules: JournalHandBackDismissal = {
-  refusal: null, withdraws: false, disputeLost: false, asksReason: false, outcome: null, reduction: null, reductionRefusal: NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
+  refusal: null, withdraws: false, disputeLost: false, asksReason: false, outcome: null, declinedAppeal: false, reduction: null, reductionRefusal: NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
   unappliedLostCents: 0, markPaidRefusal: null,
 };
 
@@ -314,7 +317,8 @@ export function withDismissReason(task: HandBackFacts & { amountCents: number | 
   if (reason !== "club-keeps" && reason !== "raised-in-error") throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_REQUIRED, 400);
   const exclusion = reason === "club-keeps" ? clubKeepsExclusion(task) : null;
   if (exclusion) return { ...dismissal, refusal: HAND_BACK_CLUB_KEEPS_NOT_OFFERED[exclusion] };
-  return { ...dismissal, withdraws: reason === "raised-in-error" || isRefundRequestHandBackTask(task), outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
+  const declinedAppeal = reason === "club-keeps" && isRefundRequestHandBackTask(task);
+  return { ...dismissal, withdraws: reason === "raised-in-error" || declinedAppeal, declinedAppeal, outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
 }
 
 /** #5355: what each reason that closes a task as DISMISSED writes in its `dismissalOutcome`. */
@@ -356,7 +360,7 @@ export async function lockCancellationHandBackBeforeClaim(tx: Prisma.Transaction
  * - #5355 "raised in error" (`RAISED_IN_ERROR`): the same exact withdrawal, under the same key.
  * - #5355 "the member declined, so the club keeps it" (`CLUB_KEEPS`): the debt is closed out to booking revenue
  *   (`postHandBackCloseOut`), at the task's amount; refused (409, rolling the claim back) when the open debt differs.
- * - #5740 the same answer on an approved appeal's bank part (`CLUB_KEEPS`, `withdraws`): its goodwill and its debt are
+ * - #5740 the same answer on an approved appeal's bank part (`declinedAppeal`): its goodwill and its debt are
  *   reversed together, whole, so nothing reaches revenue and nothing is owed. No `part` is named, because a partial
  *   withdrawal can leave the goodwill standing; a debt already paid in part is refused (409) instead.
  */
@@ -366,8 +370,7 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
   actingMemberId: string;
 }): Promise<void> {
   const { task, dismissal } = input;
-  const declinedAppeal = dismissal.outcome === "CLUB_KEEPS" && dismissal.withdraws;
-  if (dismissal.outcome === "CLUB_KEEPS" && !declinedAppeal) {
+  if (dismissal.outcome === "CLUB_KEEPS" && !dismissal.declinedAppeal) {
     const kept = await postHandBackCloseOut(tx, journal, { bookingId: task.bookingId, taskId: task.id, paymentId: task.paymentId, amountCents: task.amountCents ?? 0,
       actorMemberId: input.actingMemberId });
     if (kept === "debt-differs") throw new ManualBookingPaymentError(HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, 409);
@@ -375,11 +378,12 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
   }
   if (!dismissal.withdraws) return;
   const withdrawal = { bookingId: task.bookingId, scope: "hand-back", id: task.id, actorMemberId: input.actingMemberId, senderKeyPrefix: `hand-back-dismiss:${task.id}` } as const;
-  if (declinedAppeal) {
+  if (dismissal.declinedAppeal) {
     try {
       await withdrawRefundObligation(tx, journal, { ...withdrawal, reason: "Approved appeal's refund cancelled: the member declined it" });
     } catch (error) {
       if (!(error instanceof MemberMoneyPlanError)) throw error;
+      logger.error({ err: error, taskId: task.id, bookingId: task.bookingId, problems: error.problems }, "A declined appeal's refund was not cancelled: the member-money journal refused to withdraw its debt (#5740)");
       throw new ManualBookingPaymentError(APPEAL_DECLINED_DEBT_DIFFERS, 409);
     }
     return;

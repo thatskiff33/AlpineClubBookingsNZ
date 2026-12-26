@@ -161,6 +161,10 @@ async function balances(bookingId: string): Promise<Record<string, number>> {
   return Object.fromEntries(Object.entries(out).filter(([, cents]) => cents !== 0).sort(([a], [b]) => a.localeCompare(b)));
 }
 
+/** The audit entries saying a door finished a reopen an older server left. */
+const finishAudits = async (taskId: string) => (await db.auditLog.findMany({ where: { entityId: taskId, action: "booking-payment.manual-refund-task.reopen" }, select: { metadata: true } }))
+  .filter((row) => (row.metadata as { finishesOlderReopen?: string } | null)?.finishesOlderReopen === "true").length;
+
 /** A day before any hand-back event in this database: when a cancel made before M4d raised its task. */
 const BEFORE_HAND_BACK_ERA = new Date("2026-01-01T00:00:00.000Z");
 
@@ -746,7 +750,8 @@ async function cleanup() {
       const [held, arrived] = await queuedInOrder(inOrder);
 
       expect(held).toMatchObject({ status: "fulfilled" });
-      // MUTATION: dropping the claim's status guard lets the second officer's entry post as well.
+      // The second waits on `lock(1)` and re-reads the task under it. MUTATION: posting the decline without that lock never
+      // queues it here. The claim's own status guard is `manual-refund-task.test.ts`'s ("a lost claim").
       expect(arrived).toMatchObject({ status: "rejected", reason: { status: 409, message: expect.stringContaining("already been closed") } });
       expect(await batches(id)).toBe(batchesBefore + 1);
       expect(await audits(taskId)).toBe(auditsBefore + 1);
@@ -764,14 +769,73 @@ async function cleanup() {
       }
       await expectConsistent(id);
     });
+
+    it.each([
+      ["declined first", ["club-keeps", "raised-in-error"], "CLUB_KEEPS"],
+      ["raised in error first", ["raised-in-error", "club-keeps"], "RAISED_IN_ERROR"],
+    ] as const)("two officers with different answers, %s: one outcome, one reversal", async (_label, reasons, outcome) => {
+      const { id, before, taskId } = await approvedOnCancelled();
+      const batchesBefore = await batches(id);
+      const auditsBefore = await audits(taskId);
+
+      const [held, arrived] = await queuedInOrder(reasons.map((reason) => () => answer(taskId, reason)));
+
+      expect(held).toMatchObject({ status: "fulfilled" });
+      expect(arrived).toMatchObject({ status: "rejected", reason: { status: 409, message: expect.stringContaining("already been closed") } });
+      expect(await taskRow(taskId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: outcome });
+      expect([await batches(id), await audits(taskId)]).toEqual([batchesBefore + 1, auditsBefore + 1]);
+      expect(await balances(id)).toEqual(before);
+      await expectConsistent(id);
+    });
+
+    it("the card payment beside it disputed and lost after the approval: the bank part still asks why, and declining it returns the books to before the approval", async () => {
+      const id = await bookingPaidByReceipts([["INTERNET_BANKING", APPEAL_CENTS], ["STRIPE", CARD_CENTS]]);
+      await db.booking.update({ where: { id }, data: { status: "CANCELLED" } });
+      const fixtureApart = await disagreeing(id);
+      stripeRaceHooks.refund = async (args) => ({ id: `re_${id}`, object: "refund", status: "succeeded", amount: args.amountCents, currency: "nzd", created: 1, payment_intent: args.paymentIntentId, metadata: args.metadata ?? {} });
+      const { taskId } = await approveAppeal(id, CARD_CENTS + APPEAL_CENTS);
+      const approved = await balances(id);
+      const capture = await db.paymentTransaction.findFirstOrThrow({ where: { paymentId: `${id}-payment`, source: "STRIPE" }, select: { id: true, stripePaymentIntentId: true } });
+      const opened = new Date("2026-06-25T00:00:00.000Z");
+      await db.stripeDispute.create({ data: { stripeDisputeId: `dp_${id}`, stripeChargeId: `ch_${id}`, stripePaymentIntentId: capture.stripePaymentIntentId!, paymentTransactionId: capture.id,
+        paymentId: `${id}-payment`, bookingId: id, amountCents: CARD_CENTS, currency: "nzd", reason: "fraudulent", status: "LOST", stripeStatus: "lost",
+        stripeCreatedAt: opened, lastEventCreatedAt: opened, stripeEventId: `evt_${id}` } });
+
+      await answer(taskId, "club-keeps");
+
+      const { REFUND_PAYABLE: owed, ...untouched } = approved;
+      expect(owed).toBe(-APPEAL_CENTS);
+      expect(await balances(id)).toEqual({ ...untouched, GOODWILL: CARD_CENTS });
+      expect(await eventOf(memberMoneyEventKeys.refundCloseOut(taskId))).toBeNull();
+      await expectConsistent(id, fixtureApart);
+    });
+
+    it("put back by an older server, which restored the debt and left the answer on the task, then marked paid: it ends where a straight Mark paid does", async () => {
+      const straight = await approvedOnCancelled();
+      await markPaid(straight.taskId);
+      const expected = await balances(straight.id);
+      const { id, requestId, taskId } = await approvedOnCancelled();
+      await answer(taskId, "club-keeps");
+      await reopen(taskId);
+      await db.manualRefundTask.update({ where: { id: taskId }, data: { dismissalOutcome: "CLUB_KEEPS" } });
+      const batchesBefore = await batches(id);
+
+      await markPaid(taskId);
+
+      // MUTATION: finishing the reopen by reversing a close-out it never had, or restoring a debt already live, posts more than R14.
+      expect(await batches(id)).toBe(batchesBefore + 1);
+      expect(await taskRow(taskId)).toMatchObject({ status: "COMPLETED", dismissalOutcome: null });
+      expect(await balances(id)).toEqual(expected);
+      expect(await appealReads(requestId)).toEqual({ officer: APPEAL_CENTS, member: APPEAL_CENTS, declined: 0 });
+      expect(await finishAudits(taskId)).toBe(1);
+      await expectConsistent(id);
+    });
   });
 
   describe("a reopen an older server left unfinished (review MEDIUM 2)", () => {
     /** What the old colour's reopen writes: OPEN, the closure cleared, the outcome (and any close-out) left as they were. */
     const oldColourReopen = (taskId: string) => db.manualRefundTask.update({ where: { id: taskId },
       data: { status: "OPEN", completedAt: null, completedByMemberId: null } });
-    const finishAudits = async (taskId: string) => (await db.auditLog.findMany({ where: { entityId: taskId, action: "booking-payment.manual-refund-task.reopen" }, select: { metadata: true } }))
-      .filter((row) => (row.metadata as { finishesOlderReopen?: string } | null)?.finishesOlderReopen === "true").length;
 
     it("kept, reopened by the old colour, then marked paid: the door finishes the reopen first and ends equal to a straight Mark paid", async () => {
       const straight = await cashCancel();
