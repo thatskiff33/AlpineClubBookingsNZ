@@ -175,7 +175,7 @@ export async function readReversalStandingByClose(db: Pick<Prisma.TransactionCli
     const closeTaskId = reversalLinkCloseId(link.metadata);
     if (closeTaskId) byClose.set(closeTaskId, [...(byClose.get(closeTaskId) ?? []), link]);
   }
-  return new Map([...byClose].map(([closeTaskId, ofClose]) => {
+  return new Map([...byClose].map(([closeTaskId, ofClose]): [string, CloseReversalStanding] => {
     const live = liveReversalLink(ofClose);
     if (!live) return [closeTaskId, { live: false }];
     const inPlaceOf = ofClose.filter((link) => isInvoiceLinkCancelledInXero(link.metadata)).map((link) => link.xeroObjectId);
