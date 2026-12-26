@@ -7740,8 +7740,15 @@ release first leaves the row FAILED, and the press is given a new payment.
 The counterpart writers are the card apply, the card attach, the bank-transfer
 settle, the refunded and failed marks, the failed-claim release and the reaper,
 all on `lock(1)`. An officer's capacity hold is not: its route takes only the lodge
-key, so one placed after the reaper has read a joiner whose time is up can be
-cleared with the booking (ALP-1190). Two
+key, which the reaper's cancel of the reverted children does not take. No lock
+orders those two, so the row does (ALP-1190). The cancel's guarded `updateMany` also
+requires the joiner's place time to be the one it judged (`groupPlaceUnchangedWhere`),
+and a hold moves that time in its own statement. A hold saved first makes the cancel
+match nothing: the joiner keeps their place, and nothing is recorded, emailed or
+counted for them. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`, so
+one that reaches the row after any cancel answers 409 and is not audited. A release
+clears no hold and acts on CONFIRMED children, whom the hold route refuses. Both
+orders run in `group-clean-up-capacity-hold-race.realdb.test.ts`. Two
 settlement writes take no `lock(1)`: the refund flips in
 `settleGroupBookingOnOrganiserCancel` and `executeGroupSettlementRefundPlan`
 (`group-cancel.ts`). They are safe because they act only on a SUCCEEDED
