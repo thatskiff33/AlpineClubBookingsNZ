@@ -254,7 +254,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     expect(alerts()).toEqual([]);
   });
 
-  it("shows Google's answer when the card cannot be read again after the save", async () => {
+  it("shows Google's answer, and that the save went through, when the card cannot be read again after it", async () => {
     let reads = 0;
     vi.stubGlobal(
       "fetch",
@@ -269,6 +269,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(REMOVE_IT_YOURSELF)).toBeInTheDocument();
+    expect(await screen.findByText("The bounce mailbox was saved, but this card could not be read again. Reload the page.")).toBeInTheDocument();
     expect(reads).toBe(2);
   });
 

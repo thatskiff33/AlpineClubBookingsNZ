@@ -21,6 +21,7 @@ import {
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
+import { ApiRefusalError } from "@/lib/api-error-message";
 import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_LIMITS,
@@ -51,6 +52,7 @@ import {
 const ENDPOINT = "/api/admin/email-bounce-mailbox";
 const LOAD_FALLBACK = "Failed to load the bounce mailbox settings";
 const SAVE_FALLBACK = "Failed to save the bounce mailbox";
+const SAVED_NOT_READ = "The bounce mailbox was saved, but this card could not be read again. Reload the page.";
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
 const SIGN_IN_ENDPOINT = BOUNCE_MAILBOX_SIGN_IN_PATH;
 const SIGN_IN_FALLBACK = "Failed to start the sign-in";
@@ -249,7 +251,9 @@ export function BounceMailboxSection() {
       if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       // Shown before the status is read again: a read that fails must not lose it.
       signInResult.showGoogleAccess(((await res.json()) as { googleAccess?: unknown }).googleAccess);
-      return loadStatus();
+      return loadStatus().catch(() => {
+        throw new ApiRefusalError(SAVED_NOT_READ);
+      });
     },
     successMessage: "Bounce mailbox saved. It is read within 30 minutes.",
     loadErrorFallback: LOAD_FALLBACK,
