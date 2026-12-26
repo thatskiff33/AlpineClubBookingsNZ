@@ -74,6 +74,17 @@ describe("the bound group-settlement invoice's race proof stays wired into CI (#
     expect(suite).toContain("the dropped payment is not handed back");
     expect(suite).toContain("the outstanding $90.00 payment is taken and refunded after this press read it");
     expect(suite).toContain("another tab has claimed a $20.00 joiner this press never listed");
+    expect(suite).toContain("a card press fails once the worker has started another window's $90.00 bank transfer, and a third window's new $20.00 joiner means it names nobody: all three keep their beds");
+    expect(suite).toContain("the same with two windows, when a joiner leaves before the worker starts: the other keeps their bed");
+    expect(suite).toContain("an old worker is starting again on a row whose earlier run %s a joiner who has left: the press's own joiner of the same total keeps their bed");
+    // ALP-1144: late joiners, a payment handed back, a bill about to be raised, and the count.
+    expect(suite).toContain("someone joins a group whose payment failed long ago as the clean-up waits to expire it: the older joiners are cancelled, and the new one has the usual time of their own");
+    expect(suite).toContain("the organiser is handed the $90.00 payment an hour before the deadline: the beds stay two hours more, the payment is not cancelled, and it settles the group");
+    expect(suite).toContain("the organiser asks for the payment again every half hour: the beds are still released two hours after the deadline");
+    expect(suite).toContain("the press is handed the payment just before the clean-up reaches the group");
+    expect(suite).toContain("a bank-transfer press fails once the worker has built an invoice of the same total for someone else");
+    expect(suite).toContain("the same press while the invoice is only queued");
+    expect(suite).toContain("Stuck States counts what the clean-up then acts on, or keeps for a person: %s");
     expect(suite).toContain("pg_advisory_xact_lock(1)");
   });
 });

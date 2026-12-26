@@ -25,6 +25,7 @@ import { heldCardNoteRetryRefusal } from "@/lib/card-refund-void-retry";
 import type { ClubFormat } from "@/lib/club-format";
 import { STALE_RUNNING_XERO_OPERATION_MINUTES } from "@/lib/xero-stale-operations";
 import { supplementaryInvoiceRetryRefusal } from "@/lib/xero-supplementary-invoice-retry-source";
+import { SupplementaryInvoiceSendStoppedError } from "@/lib/xero-supplementary-invoice-send-gate";
 import { xeroSyncErrorText } from "@/lib/xero-sync-error-text";
 import { XeroRefundCreditNoteCoverMovedError, XeroRefundCreditNoteInFlightError } from "@/lib/xero-applied-credit-operation-serialization";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
@@ -428,6 +429,11 @@ async function describeQueuedRetryFailure(
     return `${head} The original operation could not be read; find it in the operations list before requeueing.`;
   }
   if (original.status === "FAILED") {
+    // ALP-1125: a refused retry, or a send stopped at the last moment, already says what to do next,
+    // which is often not to requeue it.
+    if ((error instanceof XeroOperationRetryError && error.status === 409) || error instanceof SupplementaryInvoiceSendStoppedError) {
+      return `${head} The original operation is still FAILED.`;
+    }
     // "Back to FAILED" only when this retry claimed the original and its
     // abandon really returned it; otherwise the original never moved.
     return retryAbandonedItsClaim(error)

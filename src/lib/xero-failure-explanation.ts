@@ -1,10 +1,11 @@
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app";
-import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { REDACTED_SECRET, redactSensitiveText } from "@/lib/redact-sensitive-json";
 import {
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
+  XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE,
 } from "@/lib/xero-operation-error-codes";
 import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
@@ -27,6 +28,9 @@ import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reve
  * duplicate-contact wording does) is never repeated in the plain version; it stays
  * in `technicalDetail`.
  *
+ * A stopped extra invoice (ALP-1125) is the exception: its message is the app's
+ * own instructions, so it is redacted again and shown whole.
+ *
  * HOW IT DECIDES, in order: a code the app itself names, then Xero's own wording
  * (a table; each entry has a test), then the HTTP status, then a generic line.
  * Never blank, never throws.
@@ -38,6 +42,8 @@ export interface XeroFailureInput {
   message: string | null | undefined;
   /** `XeroSyncOperation.entityType`, for the noun ("invoice", "credit note"). */
   entityType?: string | null;
+  /** ALP-1125: the row is an extra invoice for a booking change (`isSupplementaryInvoiceCreate`), whose Retry may be refused. */
+  extraInvoice?: boolean;
 }
 
 export type XeroFailureKind =
@@ -52,6 +58,7 @@ export type XeroFailureKind =
   | "LOST_TRACK"
   | "NOTE_NOT_RECORDED"
   | "REVERSAL_NOT_RECORDED"
+  | "INVOICE_STOPPED"
   | "PERIOD_LOCKED"
   | "ACCOUNT_CODE"
   | "CONTACT_ARCHIVED"
@@ -145,8 +152,24 @@ function known(kind: XeroFailureKind, headline: string, whatItMeans: string, nex
   return { kind, headline, whatItMeans, nextStep };
 }
 
+/**
+ * The job was started and never finished. ALP-1125 (`INV-PAY-183`): a Retry of
+ * an extra invoice that may be in Xero is refused, whoever presses it, so that
+ * row is settled by hand.
+ */
+function lostTrack(noun: string, extraInvoice: boolean): Template {
+  return known(
+    "LOST_TRACK",
+    "The app lost track of this job.",
+    "It was started but never finished, usually because the app restarted. Whether Xero received it is not known.",
+    extraInvoice
+      ? "Check Xero for this invoice. Retry is refused where the invoice may be there, because the member could be billed twice. Raise by hand in Xero only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved."
+      : `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background.`,
+  );
+}
+
 /** Xero's own wordings, most specific first. Every entry has a test. */
-function matchKnownWording(text: string, noun: string): Template | null {
+function matchKnownWording(text: string, noun: string, extraInvoice: boolean): Template | null {
   if (/daily api limit reached/i.test(text)) {
     const seconds = /retry after (\d+) seconds/i.exec(text);
     const wait = roundedWait(seconds ? Number(seconds[1]) : Number.NaN);
@@ -202,12 +225,7 @@ function matchKnownWording(text: string, noun: string): Template | null {
     );
   }
   if (/stuck running past the staleness threshold/i.test(text)) {
-    return known(
-      "LOST_TRACK",
-      "The app lost track of this job.",
-      "It was started but never finished, usually because the app restarted. Whether Xero received it is not known.",
-      `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background.`,
-    );
+    return lostTrack(noun, extraInvoice);
   }
   if (/period is locked|lock date|locked period|before the (?:end of year )?lock/i.test(text)) {
     return known(
@@ -246,7 +264,8 @@ function matchKnownWording(text: string, noun: string): Template | null {
       "TIMED_OUT",
       "Xero did not answer in time.",
       `The request was sent but no reply came back, so the app cannot be sure whether Xero received it.`,
-      "Press Retry in background. Each request carries a unique key, so Xero ignores a repeat of one it already completed. Check the record in Xero first if you want to be sure.",
+      // ALP-1125: Xero forgets a request's key after about 6 minutes, so a repeat is not safe by itself.
+      `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background. Xero ignores a repeat of a request for only about 6 minutes, so do not retry without checking.`,
     );
   }
   return null;
@@ -325,6 +344,17 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
   const done = (template: Template): XeroFailureExplanation => ({ ...template, technicalDetail });
 
   try {
+    // ALP-1125: before any wording is matched. Its sentences are the app's own, and mention paid cards and earlier attempts.
+    if (code === XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE) {
+      return done(
+        known(
+          "INVOICE_STOPPED",
+          "The app did not send this extra invoice to Xero.",
+          !message || message === REDACTED_SECRET ? "The reason was not recorded." : redactSensitiveText(message),
+          "Follow the steps in that message. Check Xero for the invoice before you raise one by hand.",
+        ),
+      );
+    }
     if (code === CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE) {
       return done(
         known(
@@ -349,14 +379,7 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     // ALP-1102: likewise, and before the hidden-detail check, whatever became of its message.
     if (code === XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE) return done(explainUnrecordedReversal(message));
     if (code === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE) {
-      return done(
-        known(
-          "LOST_TRACK",
-          "The app lost track of this job.",
-          "It was started but never finished, usually because the app restarted. Whether Xero received it is not known.",
-          `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background.`,
-        ),
-      );
+      return done(lostTrack(noun, input.extraInvoice === true));
     }
 
     // A message that is only a redaction marker carries no cause at all.
@@ -376,7 +399,7 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     const searchText = [analysed, ...sentences].join(" \n ");
     const status = statusOf(code);
 
-    const byWording = matchKnownWording(searchText, noun);
+    const byWording = matchKnownWording(searchText, noun, input.extraInvoice === true);
     if (byWording) return done(byWording);
 
     if (/rate limit|too many requests/i.test(searchText)) {

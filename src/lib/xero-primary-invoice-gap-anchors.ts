@@ -33,7 +33,8 @@ import {
   PRIMARY_INVOICE_FEE_AT_LINK_KEY,
   type PrimaryInvoiceFeeAtLink,
 } from "@/lib/xero-primary-invoice-fee-at-link";
-import { XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { isPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
+import { readQueuedOutboxPayload, supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 
 export type MarkedPrimaryInvoiceEdit = {
   id: string;
@@ -208,6 +209,20 @@ export async function readGapInvoiceOnAnchors(
     }),
   ]);
   return { operation, link };
+}
+
+/** ALP-1125: the invoice this gap queued itself on these anchors, not withdrawn, that bills at least the gap; null where another invoice stands there. */
+export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[], gapCents: number) {
+  const { operation } = await readGapInvoiceOnAnchors(anchorIds);
+  if (!operation || operation.status === "CANCELLED" || !isPrimaryInvoiceGapPayload(asRecord(operation.requestPayload))) return null;
+  if ((supplementaryInvoiceBilledCents(operation.requestPayload) ?? 0) < gapCents) return null;
+  return { queueOperationId: operation.id, alreadyQueued: true as const, cashTakenCents: cashTakenByQueuedInvoice(operation.requestPayload) };
+}
+
+/** What the invoice a gap run queued takes of the captured cash: all it bills where it records a payment, else nothing. */
+export function cashTakenByQueuedInvoice(requestPayload: unknown): number {
+  const queued = readQueuedOutboxPayload(requestPayload);
+  return queued?.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE && queued.recordPayment === true ? queued.priceDiffCents + queued.changeFeeCents : 0;
 }
 
 /**

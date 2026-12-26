@@ -36,7 +36,9 @@ import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review
 import {
   primaryInvoiceGapAnchors,
   primaryInvoiceReplayCutoff,
+  cashTakenByQueuedInvoice,
   readGapInvoiceOnAnchors,
+  readQueuedGapInvoiceCovering,
   readPrimaryInvoiceFeeAtLink,
   racingMarkedEdits,
   racingReductionSettlement,
@@ -66,10 +68,6 @@ import {
   readSupplementaryRecordedIntents,
 } from "@/lib/additional-capture-recorder";
 import { queueReceiptsForUnrecordedCaptures } from "@/lib/additional-capture-receipt-enqueue";
-import {
-  readQueuedOutboxPayload,
-  XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
-} from "@/lib/xero-operation-outbox-payload";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 /** The change fee an invoice's lines bill: its change-fee lines, as Xero adds them. */
@@ -535,6 +533,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     message: string,
     racing?: ReturnType<typeof racingReductionSettlement>,
     keptInvoiceBillsAnchorId?: string,
+    anotherInvoiceForChange = false,
   ) => {
     const figures = racing
       ? { ...context, reductionModificationIds: racing.modificationIds, reductionsSettledBy: racing.settledBy }
@@ -550,6 +549,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
       figures,
       settledBy: racing?.settledBy,
       keptInvoiceBillsChange: keptInvoiceBillsAnchorId !== undefined,
+      anotherInvoiceForChange,
       createdByMemberId: input.createdByMemberId,
     });
     return { ...NO_GAP, gapCents, reviewOperationId: review.operationId };
@@ -578,11 +578,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
   const { operation: earlierOperation, link: earlierLink } = await readGapInvoiceOnAnchors(anchorIds);
   if (earlierOperation || earlierLink) {
     // What the earlier run decided the gap invoice takes of the cash, as it queued it.
-    const earlier = readQueuedOutboxPayload(earlierOperation?.requestPayload);
-    const cashTakenCents =
-      earlier?.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE && earlier.recordPayment === true
-        ? earlier.priceDiffCents + earlier.changeFeeCents
-        : 0;
+    const cashTakenCents = cashTakenByQueuedInvoice(earlierOperation?.requestPayload);
     logger.info(
       { ...context, gapCents, queueOperationId: earlierOperation?.id ?? null },
       "The booking's primary Xero invoice gap is already queued (#3955 X4, #3980)",
@@ -659,6 +655,17 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     queueOperationId: queued.queueOperationId,
     enqueueOutcome: queued.outcome,
   };
+  // ALP-1125: another invoice may have got there while the anchor's key was waited for. One this gap
+  // queued itself, for at least the gap, is the gap's; any other leaves a remainder the treasurer is told of.
+  if (queued.outcome === "short-sent" || queued.outcome === "short-in-flight") {
+    const standing = await readQueuedGapInvoiceCovering(anchorIds, gapCents);
+    if (standing) return { ...NO_GAP, gapCents, ...standing };
+    return raiseReview(
+      "UNDERBILLED",
+      "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and another invoice for an edit that would carry the remainder is being sent or was sent, so the remainder was not queued; a Xero Operations task asks the treasurer to bill what is still due (#3980, ALP-1125)",
+      undefined, undefined, true,
+    );
+  }
   // No earlier operation on any anchor, so "covers-total" is the fresh one
   // (or a concurrent run's of this same gap, which the enqueue's anchor lock
   // makes the one operation). Anything else bills nothing.

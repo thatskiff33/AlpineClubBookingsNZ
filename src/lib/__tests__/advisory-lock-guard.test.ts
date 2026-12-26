@@ -1538,9 +1538,16 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // raw site, no new key.
   // #4299 S1 (`INV-PAY-148`): the enqueue refuses, under this key, a change
   // whose organiser extra a waiver retired whole before it was raised, and
-  // the organiser create re-asks in a short transaction holding this key
-  // alone, from the outbox worker or an officer's retry holding nothing,
-  // before its Xero call. Same helper, no new raw site, no new key.
+  // the organiser create re-asks inside the send gate below, before its Xero
+  // call. Same helper, no new raw site, no new key.
+  // ALP-1125 (`INV-PAY-183`): three more callers of that helper, through
+  // `lockSupplementaryInvoiceAnchors`: an officer's retry claiming its row, the
+  // late-capture requeue (both `xero-supplementary-invoice-retry-claim.ts`,
+  // the booking's key first where the enqueue would take it, then the changes
+  // sorted, then the clicked and queued rows by id) and the send gate
+  // (`xero-supplementary-invoice-send-gate.ts`, the changes sorted) before
+  // every supplementary create. One short transaction each, opened holding
+  // nothing, no Xero call inside. No new raw site, no new key.
 };
 
 // Every entry here is now a LOCK-ONLY statement (#2289): it selects a constant,

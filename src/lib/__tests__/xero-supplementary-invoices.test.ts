@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => ({
   readStripeCaptureDocumentDate: vi.fn(),
   queueWaitingPaidAnotherWayNote: vi.fn(),
   // #4299 S1: the anchor-locked check just before the Xero call.
-  lockAnchor: vi.fn(),
+  lockAnchors: vi.fn(),
   xeroSyncOperationFindFirst: vi.fn(),
   xeroSyncOperationUpdateMany: vi.fn(),
   // #4494: the gap invoice's send-time check (resets to undefined: no overlap).
@@ -67,13 +67,21 @@ vi.mock("@/lib/credit-release-xero-payment", () => ({
   unpaidGapPayloadIfOverlapping: async (...a: unknown[]) => (await mocks.unpaidGapPayloadIfOverlapping(...a)) ?? null,
 }));
 
-vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({ lockSupplementaryInvoiceAnchor: mocks.lockAnchor }));
+vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({ lockSupplementaryInvoiceAnchors: mocks.lockAnchors }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    // #4299 S1: the organiser create's short anchor-locked transaction.
+    // ALP-1125: the send gate's short anchor-locked transaction, which finds this
+    // claim's own row and no other attempt (its own suite covers those); the
+    // waiver (#4299 S1) is the one read naming a queue type.
     $transaction: async (run: (tx: unknown) => unknown) => run({
-      xeroSyncOperation: { findFirst: mocks.xeroSyncOperationFindFirst, updateMany: mocks.xeroSyncOperationUpdateMany },
+      bookingModification: { findMany: async () => [] },
+      xeroObjectLink: { findMany: async () => [] },
+      xeroSyncOperation: {
+        findMany: async () => [],
+        findFirst: async (args: { where: { queueType?: string } }) => (args.where.queueType ? mocks.xeroSyncOperationFindFirst(args) : { requestPayload: {} }),
+        updateMany: async (args: unknown) => (await mocks.xeroSyncOperationUpdateMany(args)) ?? { count: 1 },
+      },
     }),
     booking: {
       findUnique: mocks.bookingFindUnique,
@@ -93,6 +101,8 @@ vi.mock("@/lib/prisma", () => ({
     },
     xeroSyncOperation: {
       update: mocks.xeroSyncOperationUpdate,
+      // ALP-1125: a claimed row's payload is stored on that claim alone.
+      updateMany: async (args: unknown) => (await mocks.xeroSyncOperationUpdate(args), { count: 1 }),
       findUnique: mocks.xeroSyncOperationFindUnique,
       findMany: mocks.xeroSyncOperationFindMany,
     },
@@ -1018,6 +1028,7 @@ describe("a second ask survives a Xero rejection replayably (#3193)", () => {
       expect.any(Error),
     );
     expect(mocks.xeroSyncOperationUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.xeroSyncOperationUpdate.mock.calls[0][0].where).toEqual({ status: "RUNNING", ...xeroClaim("op_q") });
     return mocks.xeroSyncOperationUpdate.mock.calls[0][0].data.requestPayload;
   };
 
@@ -1151,6 +1162,8 @@ describe("a second ask survives a Xero rejection replayably (#3193)", () => {
       // The first update is the corrected payload, stored before any Xero call.
       const stored = mocks.xeroSyncOperationUpdate.mock.calls[0][0].data.requestPayload;
       expect(stored.keptLateCaptureDay).toBe("2026-06-10");
+      // MUTATION (ALP-1125): stored on this claim alone, so a run held up in Stripe past the stale reset writes over nobody's row.
+      expect(mocks.xeroSyncOperationUpdate.mock.calls[0][0].where).toEqual({ status: "RUNNING", ...xeroClaim("op_q") });
       // The last is the invoice the run recorded: dated the real day, never 30 February.
       const recorded = mocks.xeroSyncOperationUpdate.mock.calls.at(-1)![0].data.requestPayload;
       expect(recorded.invoices[0].date).toBe("2026-06-10");
@@ -1283,6 +1296,119 @@ describe("a second ask survives a Xero rejection replayably (#3193)", () => {
 });
 
 
+/**
+ * ALP-1125 (`INV-PAY-183`): an officer's retry claims its own row before the
+ * Xero lookups. What that row says it bills, and whether it went to Xero, has
+ * to survive every write of its payload, and no early end may strand it.
+ */
+describe("an officer's claimed retry, and what its row says of the send (ALP-1125)", () => {
+  const claim = xeroClaim("op_retry");
+  const retry = { sourceId: "op_q", cents: 3000, billedChangeIds: ["mod_123"] };
+  const params = {
+    format: CLUB_FORMAT_TEST, bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false,
+    retryClaim: { ...claim, retry },
+  };
+  const createInvoices = vi.fn();
+  const refusedByXero = Object.assign(new Error("Account code 200 has been archived"), { response: { statusCode: 400, body: {} } });
+  /** Every payload the row was given outside the gate, first to last. */
+  const stored = () => mocks.xeroSyncOperationUpdate.mock.calls.map(([args]) => args.data.requestPayload);
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.manualRefundTaskFindMany.mockResolvedValue([]);
+    mocks.bookingFindUnique.mockResolvedValue({ id: "bk1", memberId: "mem1", payment: { xeroInvoiceId: "inv_orig" } });
+    mocks.bookingModificationFindUnique.mockResolvedValue({ createdAt: new Date("2026-01-01T00:00:00Z") });
+    mocks.getAuthenticatedXeroClient.mockResolvedValue({ xero: { accountingApi: { createInvoices } }, tenantId: "tenant_1" });
+    mocks.findOrCreateXeroContact.mockResolvedValue("contact_1");
+    mocks.getResolvedAccountMapping.mockResolvedValue({ code: "200", itemCode: undefined, codeExplicitlyConfigured: false });
+    mocks.getAccountMapping.mockResolvedValue("606");
+    mocks.callXeroApi.mockImplementation((fn: () => unknown) => fn());
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(({ run }: { run: (at: { contactId: string }) => unknown }) => run({ contactId: "contact_1" }));
+    createInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv_supp", invoiceNumber: "INV-0042" }] } });
+  });
+
+  it("MUTATION: raises the invoice on the claimed row, saying what it bills and that it has not been sent, before the gate says it has", async () => {
+    await expect(createXeroSupplementaryInvoice(params)).resolves.toBe("inv_supp");
+    expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    // The claimed row was never queued, so the queued payload of no row is read for it.
+    expect(mocks.xeroSyncOperationFindUnique).not.toHaveBeenCalled();
+    expect(stored()).toEqual([expect.objectContaining({
+      supplementaryRetry: retry,
+      createSending: { claimStartedAt: claim.startedAt!.toISOString(), sentAt: null, firstSentAt: null, earlierSendUnanswered: false, key: expect.any(String), cents: 3000, billedChangeIds: ["mod_123"] },
+    })]);
+    const [[passed]] = mocks.xeroSyncOperationUpdateMany.mock.calls;
+    expect(passed.data.requestPayload.createSending.sentAt).toEqual(expect.any(String));
+    expect(mocks.xeroSyncOperationUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(createInvoices.mock.invocationCallOrder[0]!);
+    expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), expect.objectContaining({ xeroObjectId: "inv_supp" }));
+  });
+
+  it("MUTATION: asks again before a second send, and a repaired contact's payload keeps what the row bills", async () => {
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(async ({ run, buildRequestPayload, persistUpdatedOperation }) => {
+      await run({ contactId: "contact_1" }).catch(() => undefined);
+      await persistUpdatedOperation({ contactId: "contact_2", requestPayload: buildRequestPayload("contact_2") });
+      return run({ contactId: "contact_2" });
+    });
+    createInvoices.mockRejectedValueOnce(refusedByXero);
+    await expect(createXeroSupplementaryInvoice(params)).resolves.toBe("inv_supp");
+    // Let through, put back when Xero refused it, let through again: each under the keys.
+    expect(mocks.xeroSyncOperationUpdateMany.mock.calls.map(([args]) => args.data.requestPayload.createSending.sentAt !== null)).toEqual([true, false, true]);
+    expect(mocks.lockAnchors).toHaveBeenCalledTimes(3);
+    expect(stored().at(-1)).toMatchObject({ supplementaryRetry: retry, createSending: { sentAt: null }, invoices: [{ contact: { contactID: "contact_2" } }] });
+  });
+
+  it.each([
+    ["Xero refused the invoice", refusedByXero, true],
+    ["our own cooldown kept it back", Object.assign(new Error("Xero is cooling down"), { name: "XeroTransientOutageError", preHttp: true }), true],
+    ["Xero never answered", new Error("socket hang up"), false],
+  ])("MUTATION: where %s, the row says so", async (_which, error, unsentAgain) => {
+    createInvoices.mockRejectedValue(error);
+    await expect(createXeroSupplementaryInvoice(params)).rejects.toThrow();
+    const stamps = mocks.xeroSyncOperationUpdateMany.mock.calls.map(([args]) => args.data.requestPayload.createSending);
+    expect(stamps.length, "a second write puts the earlier stamp back").toBe(unsentAgain ? 2 : 1);
+    expect(stamps.at(-1).sentAt).toEqual(unsentAgain ? null : expect.any(String));
+    expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), error);
+  });
+
+  it("a throw before anything is sent leaves the claimed row to the retry that claimed it", async () => {
+    mocks.getAuthenticatedXeroClient.mockRejectedValue(new Error("Xero is disconnected"));
+    await expect(createXeroSupplementaryInvoice(params)).rejects.toThrow("Xero is disconnected");
+    expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a contact repair after a send Xero never answered still says so, whatever Xero says of the repeat", async () => {
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(async ({ run, buildRequestPayload, persistUpdatedOperation }) => {
+      await run({ contactId: "contact_1" }).catch(() => undefined);
+      await persistUpdatedOperation({ contactId: "contact_2", requestPayload: buildRequestPayload("contact_2") });
+      return run({ contactId: "contact_2" });
+    });
+    // The first try got no answer; the one after it said the contact is archived.
+    createInvoices.mockRejectedValueOnce(Object.assign(new Error("Contact archived"), { response: { statusCode: 400, body: {} }, earlierTryUnanswered: true })).mockRejectedValueOnce(refusedByXero);
+    await expect(createXeroSupplementaryInvoice(params)).rejects.toBe(refusedByXero);
+    const unanswered = { sentAt: expect.any(String), firstSentAt: expect.any(String), earlierSendUnanswered: true };
+    expect(stored().at(-1)).toMatchObject({ createSending: unanswered, invoices: [{ contact: { contactID: "contact_2" } }] });
+    expect(mocks.xeroSyncOperationUpdateMany.mock.calls.at(-1)![0].data.requestPayload.createSending).toMatchObject(unanswered);
+  });
+
+  it.each([
+    ["a booking with no invoice to add to", {}, "No original Xero invoice"],
+    ["an amount that is not a charge", { priceDiffCents: 0 }, "not positive"],
+  ])("MUTATION: %s fails the retry, and never finishes its row as if it had repaired the one it replays", async (_which, over, reason) => {
+    mocks.bookingFindUnique.mockResolvedValue({ id: "bk1", memberId: "mem1", payment: null });
+    await expect(createXeroSupplementaryInvoice({ ...params, ...over })).rejects.toThrow(reason);
+    expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a queued row sent again keeps when it first went out unanswered", async () => {
+    const firstSentAt = "2026-06-30T00:00:00.000Z";
+    mocks.xeroSyncOperationFindUnique.mockResolvedValue({ requestPayload: {
+      queueType: "SUPPLEMENTARY_INVOICE", bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false,
+      createSending: { claimStartedAt: firstSentAt, sentAt: firstSentAt, firstSentAt, earlierSendUnanswered: false, key: "k", cents: 3000, billedChangeIds: ["mod_123"] },
+    } });
+    await createXeroSupplementaryInvoice({ ...params, retryClaim: undefined, syncOperation: xeroClaim("op_q") });
+    expect(stored()[0].createSending).toMatchObject({ claimStartedAt: claim.startedAt!.toISOString(), sentAt: null, firstSentAt, earlierSendUnanswered: true });
+  });
+});
+
 describe("organiser-paid bank group supplementary invoice (#4299)", () => {
   const createPayments = vi.fn();
   beforeEach(() => {
@@ -1306,6 +1432,13 @@ describe("organiser-paid bank group supplementary invoice (#4299)", () => {
     mocks.xeroSyncOperationFindFirst.mockResolvedValue(null);
     waivers([]);
   });
+  /** The repair helper running the send itself, so the gate before it is asked. */
+  const sendForReal = () => {
+    const createInvoices = vi.fn().mockResolvedValue({ body: { invoices: [{ invoiceID: "extra", invoiceNumber: "INV-EXTRA" }] } });
+    mocks.getAuthenticatedXeroClient.mockResolvedValue({ xero: { accountingApi: { createInvoices, createPayments } }, tenantId: "tenant" });
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(({ run }: { run: (at: { contactId: string }) => unknown }) => run({ contactId: "organiser-contact" }));
+    return createInvoices;
+  };
   /** The invoice debts a cancel or reduction reserved while this invoice was queued. */
   const waivers = (amounts: number[]) => mocks.xeroSyncOperationFindMany.mockImplementation(async ({ where }: { where: { queueType: string } }) =>
     where.queueType === "SUPPLEMENTARY_INVOICE"
@@ -1344,13 +1477,14 @@ describe("organiser-paid bank group supplementary invoice (#4299)", () => {
   });
   it("S1: a retry or re-enqueue after a waiver retired the extra whole is refused under the anchor lock, before createInvoices", async () => {
     const startedAt = new Date("2026-07-01T00:00:00.000Z");
+    const createInvoices = sendForReal();
     mocks.startXeroSyncOperation.mockResolvedValue({ id: "retry-row", startedAt });
     mocks.xeroSyncOperationFindFirst.mockResolvedValue({ id: "skipped-original" });
     expect(await create()).toBeNull();
-    expect(mocks.lockAnchor).toHaveBeenCalledWith(expect.anything(), "change");
+    expect(mocks.lockAnchors).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ billedChangeIds: ["change"] }));
     expect(mocks.xeroSyncOperationFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       localModel: "BookingModification", localId: "change", status: "SKIPPED", lastErrorCode: "ORGANISER_EXTRA_WAIVED_BEFORE_RAISED" }) }));
-    expect(mocks.retryXeroWriteWithContactRepair).not.toHaveBeenCalled();
+    expect(createInvoices).not.toHaveBeenCalled();
     expect(mocks.sendOrganiserEmail).not.toHaveBeenCalled();
     // Its own row is closed with the waiver's code, so the state reads the extra waived, not owed.
     expect(mocks.xeroSyncOperationUpdateMany).toHaveBeenCalledWith({ where: { id: "retry-row", status: "RUNNING", startedAt },
@@ -1358,9 +1492,12 @@ describe("organiser-paid bank group supplementary invoice (#4299)", () => {
   });
   it("S1: with no waiver on the change the anchor check passes and the invoice is raised", async () => {
     mocks.xeroSyncOperationFindFirst.mockResolvedValue(null);
+    const createInvoices = sendForReal();
     expect(await create()).toBe("extra");
-    expect(mocks.lockAnchor).toHaveBeenCalledOnce();
-    expect(mocks.xeroSyncOperationUpdateMany).not.toHaveBeenCalled();
+    expect(createInvoices).toHaveBeenCalledOnce();
+    expect(mocks.lockAnchors).toHaveBeenCalledOnce();
+    // Its one write says the invoice is on its way; none closes the row.
+    expect(mocks.xeroSyncOperationUpdateMany.mock.calls.map(([args]) => Object.keys(args.data))).toEqual([["requestPayload"]]);
   });
   it("refuses a missing combined record before contacting Xero", async () => {
     mocks.groupBookingFindUnique.mockResolvedValue({ settlement: { source: "INTERNET_BANKING", xeroInvoiceId: null } });

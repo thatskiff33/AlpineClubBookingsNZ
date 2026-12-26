@@ -1795,12 +1795,12 @@ refunded total it corrects).
   anchored on the newest marked edit outside the snapshot (and, on a replay,
   after the first create) that moved money and has no review, paid from cash
   the primary left, else unpaid. Otherwise, or for an overcharge, one Xero
-  Operations task; never an automatic credit note.
-- **Limits.** A card capture of the anchor's own ask is recorded against the
-  gap invoice by its own receipt (`INV-PAY-139`). The other link writers store no figures: an edit
-  just before them is unmeasured, and a create finding one's link hands any
-  gap to the treasurer. The credit election changes no price. No payment row,
-  no claim.
+  Operations task, as where another invoice for an edit was or is being sent
+  (ALP-1125); never an automatic credit note.
+- **Limits.** `INV-PAY-139` records a card capture of the anchor's own ask. The
+  other link writers store no figures: an edit just before them is unmeasured,
+  and a create finding one's link hands any gap to the treasurer. No payment
+  row, no claim.
 - **An unlinked Internet Banking increase** has the door queue the primary
   invoice after commit; the claim keeps its fee there once (`INV-PAY-163`).
 - Pinned by `primary-invoice-edit-race.realdb.test.ts`,
@@ -1850,35 +1850,38 @@ release).
 
 **Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-139`** (one recorder).
 
-- **Every retry of a supplementary invoice bills what it was queued to bill**,
-  however often it failed (ALP-1119).
-- **One reader.** A Retry's new row holds only the Xero body, so amounts,
-  captures and `recordPayment` come from the queued row sharing its anchor and
-  correlation key (`planSupplementaryInvoiceRetry`), the PARTIAL repair's too. If
-  any row sharing the key was set unpaid, no payment is recorded.
-- **Refused** when pressed and again when run:
-  - another create for the change, or any change a gap invoice bills, is
-    waiting or running;
-  - one was marked made by hand since this was queued;
-  - a live invoice is linked to any of those changes (voided is not live, except
-    a late capture's);
-  - the same key reached Xero (SUCCEEDED or PARTIAL);
-  - the queued request was withdrawn or marked non-replayable;
-  - another request for the change bills strictly more and was not withdrawn: the
-    largest decides;
-  - no queued request of its own survives, and another failed one does.
-- **Rebuilt from the change** only where no queued row survives and the key matches
-  its figures; otherwise refused.
-- **A lost reply** is retried under the first attempt's Xero key.
-- **Limits.** A gap invoice queued before it named its changes is checked on its
-  anchor only. An unmarked invoice raised by hand is not seen. A larger request
-  whose queued amount is no longer stored is not seen. No lock spans the send
-  (ALP-1125): a share settled during a retry can be billed twice, as the enqueue
-  reads neither a retry's row nor a failed one; and overlapping retries can send two
-  failed requests for the same total split differently between price and fee.
-  During a deploy, the old version's Retry follows the old rules.
-- Pinned by `xero-supplementary-invoice-retry-source.test.ts` and
-  `xero-supplementary-invoice-retry.realdb.test.ts`.
+- **One change, one invoice on its way** (ALP-1125). The enqueue, a Retry and
+  every send read the same attempts and links of each change billed
+  (`readSupplementaryInvoiceAttempts`), under those changes' keys. A retry's row
+  and another change's combined invoice count.
+- **A share or re-issued ask settling meanwhile** goes to an officer unless a
+  live row covers it.
+- **A Retry** bills what the queued row sharing its anchor and key holds
+  (`planSupplementaryInvoiceRetry`). It re-plans and writes its RUNNING row
+  under the keys, before any Xero lookup.
+- **The send gate** stops any send where the claim ended, a linked invoice
+  stands, or another attempt is sending or may be in Xero, else stamps
+  `createSending`; refusal by Xero or our cooldown restores it. An unsent row
+  back on PENDING keeps neither stamp nor body.
+- **May be in Xero:** an unanswered send, reset as stale or whose run lasted 14
+  minutes. Xero
+  [forgets keys](https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/)
+  after 6. An officer checks Xero; the app invoices that change no more, even
+  once resolved.
+- **A Retry is refused** also where one was marked made by hand, its key reached
+  Xero, the request was withdrawn, a larger one stands, another's send went
+  unanswered, or amounts are lost.
+- **Rebuilt from the change** only where no queued row survives and its key
+  matches.
+- **Limits** (ALP-1154). A reply lost under 14 minutes: a larger share still
+  queues beside it, a queued row is still raised, a retry after 6 minutes
+  sends. A mark after a Retry claims is missed. A gap invoice naming no
+  changes is seen on its anchor only, an unmarked hand-made one never.
+  Old-version sends pass no gate.
+- Pinned by `xero-supplementary-invoice-races.realdb.test.ts`,
+  `xero-supplementary-invoice-retry.realdb.test.ts`,
+  `xero-supplementary-invoice-retry-source.test.ts` and
+  `xero-supplementary-invoice-send-gate.test.ts`.
 
 ## INV-PAY-140
 
@@ -2095,10 +2098,14 @@ and **`INV-PAY-147`** (slice evidence).
 
 - Committing organiser-pays group children to CONFIRMED before payment has an
   expiry path: the `group-settlement-reaper` cron releases the beds when the
-  group stays unpaid past its window (never past check-in), voids the open
-  intent, and notifies the organiser and joiners, idempotently. A payment that
+  group stays unpaid past its window (never past check-in, but for the waits
+  below), voids the open intent, and notifies the organiser and joiners,
+  idempotently. A payment that
   lands first always wins. So does one just recorded, or a bed claimed in the
   last two hours: both are asked again under the lock (ALP-1126).
+- **A press given back the outstanding card payment never restarts that window**
+  (ALP-1144): the release waits two hours from the press, never more than two
+  past the deadline.
 - **Unpaid covers every way beds are held for no money** (ALP-1126): a PENDING or
   FAILED settlement; a REFUNDED one on a live group, which stays REFUNDED so the
   refunded payment can never settle it; and beds claimed with no settlement
@@ -2107,12 +2114,15 @@ and **`INV-PAY-147`** (slice evidence).
 - **A settle that starts no payment, card or bank transfer, gives back the
   joiners it claimed**, in its own `lock(1)` step, unless the group is cancelled,
   paid, on a payment the claim did not see, or on an outstanding payment, or
-  an invoice not yet raised, for this total. An invoice raised since the claim
-  keeps the joiners it names; the rest go back.
+  an invoice nobody has started on, for this total. An invoice started or raised
+  since the claim that names joiners keeps them; the rest go back. Its worker
+  names them first, and bills nobody else (ALP-1144).
+- Stuck States counts the groups this clean-up still has work for.
 - The organiser's email gives the released places' own total and never says that
   no money was taken: a payment can be taken and not yet recorded.
 - Pinned by `cron-group-settlement-reaper.test.ts`,
-  `group-settlement-release.test.ts` and
+  `group-settlement-clean-up.test.ts`, `group-settlement-release.test.ts`,
+  `stuck-state-group-settlements.test.ts` and
   `group-settlement-invoice-binding-races.realdb.test.ts`.
 
 ## INV-PAY-033
@@ -2124,11 +2134,13 @@ and **`INV-PAY-147`** (slice evidence).
   settlement retry (which flips the row back to PENDING and resets its clock)
   always keeps the children alive — both are re-checked on the fresh row
   under the shared lock.
+- **Each joiner has a full window of their own first**, from when their booking
+  last changed (ALP-1144): the row keeps its old clock while people go on joining,
+  so a new joiner, or one an officer has just approved, would otherwise be
+  cancelled at the next run.
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
-  who joined before its clock last started and whose own booking has sat a full
-  window: the row stays REFUNDED, so a later joiner, or one an officer approves
-  later, would otherwise be cancelled on an old deadline. Not once check-in day
-  has passed ([INV-PAY-016]).
+  who joined before its clock last started: the row stays REFUNDED for good. Not
+  once check-in day has passed ([INV-PAY-016]).
 - A retry that starts no payment and gives its joiners back restarts the clock.
 
 ## INV-PAY-034

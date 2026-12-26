@@ -59,7 +59,7 @@ export const ISSUE_REFUSAL_TEXT: Record<IssueRefusal, string> = {
   "invoice-already-linked":
     "this booking change already has a supplementary invoice in Xero (raised since, probably by the booking-vs-Xero repair tool), so issuing it would bill it twice",
   "another-invoice-queued":
-    "another supplementary invoice for this booking change is already queued, so issuing it would bill it twice",
+    "another supplementary invoice for this booking change is already queued or being sent, so issuing it would bill it twice",
 };
 
 export type CapturedTransaction = { status: PaymentStatus; amountCents: number } | null;

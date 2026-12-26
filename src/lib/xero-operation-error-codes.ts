@@ -90,3 +90,11 @@ export const GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE = "GROUP_SETTLEMENT_IN
  * left PENDING without ever being sent from there.
  */
 export const XERO_STUCK_QUEUED_REQUEST_RELEASED_CODE = "QUEUED_REQUEST_RELEASED";
+
+/**
+ * ALP-1125 (`INV-PAY-183`): the app itself stopped an extra invoice, at its
+ * last question before a send or as an officer's Retry was refused. The stored
+ * message is written for the officer and shown whole. It says nothing of an
+ * earlier send of the same row, which `createSending` does.
+ */
+export const XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE = "SUPPLEMENTARY_INVOICE_STOPPED";

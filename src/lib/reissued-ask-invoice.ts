@@ -15,7 +15,9 @@
  * Best-effort, like every after-commit Xero leg: a failure is logged, and the
  * booking-vs-Xero repair pass reports the reduction's missing invoice. The
  * enqueue's one-invoice-per-anchor lock makes a second call (door and replay
- * both reaching here) queue nothing.
+ * both reaching here) queue nothing. ALP-1125: that report needs the change to
+ * hold no invoice at all, so where another one is in the way the amount is
+ * recorded for an officer instead (`recordReissuedAskInvoiceNotQueued`).
  *
  * ONLY ON A LIVE ASK (review round 7). The door queues after its Stripe
  * cancels, which can take a while, and a later reduction may have retired the
@@ -47,7 +49,9 @@ import {
   recordedReissuedAskInvoiceCents,
   type FoldedIncreaseAsk,
 } from "@/lib/unpaid-ask-offset-marker";
+import { recordReissuedAskInvoiceNotQueued } from "@/lib/reissued-ask-invoice-shortfall";
 import { enqueueXeroSupplementaryInvoiceOperation } from "@/lib/xero-supplementary-invoice-enqueue";
+import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 
 /**
  * Whether a just-minted ask is still live: not retired since. Paid counts as
@@ -133,21 +137,32 @@ async function queueReissuedAskInvoice({
   bookingModificationId: string;
   paymentIntentId: string;
 }): Promise<void> {
+  let invoiceCents = 0;
+  let outcome: XeroSupplementaryInvoiceEnqueueOutcome;
   try {
     const modification = await prisma.bookingModification.findUnique({
       where: { id: bookingModificationId },
       select: { newData: true },
     });
-    const invoiceCents = recordedReissuedAskInvoiceCents(modification?.newData);
+    invoiceCents = recordedReissuedAskInvoiceCents(modification?.newData);
     if (invoiceCents <= 0) return;
-    await enqueueXeroSupplementaryInvoiceOperation(
+    ({ outcome } = await enqueueXeroSupplementaryInvoiceOperation(
       { bookingId, priceDiffCents: invoiceCents, changeFeeCents: 0, bookingModificationId },
       { paymentIntentId, waitForConfirmedAdditionalPayment: true, recordPayment: true },
-    );
+    ));
   } catch (err) {
     logger.error(
       { err, bookingId, bookingModificationId, paymentIntentId },
       "Failed to queue the supplementary Xero invoice for a re-issued additional ask (#3954); the booking-vs-Xero repair pass reports it",
+    );
+    return;
+  }
+  try {
+    await recordReissuedAskInvoiceNotQueued({ outcome, bookingId, bookingModificationId, paymentIntentId, invoiceCents });
+  } catch (err) {
+    logger.error(
+      { err, bookingId, bookingModificationId, paymentIntentId, invoiceCents, outcome },
+      "A re-issued additional ask's Xero invoice was not queued beside another one for the same change, and that was not recorded for an officer (ALP-1125)",
     );
   }
 }
