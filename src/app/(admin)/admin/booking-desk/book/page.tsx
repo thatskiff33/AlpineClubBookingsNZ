@@ -466,8 +466,7 @@ export default function AdminBookPage() {
         { signal: controller.signal },
       );
       if (!ownsCurrentLodge()) return;
-      // ALP-1184: the guests step warns from this answer, so a refusal stays on
-      // the dates, as a dropped connection does.
+      // ALP-1184: the guests step warns from this answer, so stay on the dates.
       if (!res.ok) {
         actionFailure.fail(DATES_NOT_CHECKED);
         return;
@@ -914,6 +913,7 @@ export default function AdminBookPage() {
                     // that only the server would reject at submit.
                     if (!e.target.checked && checkIn && checkIn < todayStr) {
                       changeStay(null, null);
+                      actionFailure.clear();
                     }
                   }}
                   className="mt-0.5 rounded border-border"

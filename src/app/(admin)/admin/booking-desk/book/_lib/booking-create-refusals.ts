@@ -17,7 +17,7 @@ export const QUOTE_FORBIDDEN =
 export const QUOTE_FAILED = "Failed to calculate price";
 /** The check for free beds got no answer or was refused, so the page stays on the dates. */
 export const DATES_NOT_CHECKED =
-  "The free beds for these dates could not be checked. Check your connection, then choose the dates again.";
+  "The free beds for these dates could not be checked. Check your connection, then choose the dates again. If this keeps happening, reload the page.";
 export const CREATE_FAILED = "Failed to create booking";
 export const DRAFT_FAILED = "Failed to save draft";
 

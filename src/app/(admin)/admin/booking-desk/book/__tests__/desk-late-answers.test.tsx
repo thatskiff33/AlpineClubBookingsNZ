@@ -542,6 +542,18 @@ describe("a refused check of the dates", () => {
     expect(screen.getByRole("button", { name: "Save as Draft" })).toBeEnabled()
   })
 
+  it("goes when unticking the past stay clears the dates it was about", async () => {
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    const past = await screen.findByRole("checkbox", { name: /Record a past stay/ })
+    fireEvent.click(past)
+    datesAnswer = FAULT
+    await click("Two past nights")
+    await expectStillOnDates()
+    fireEvent.click(past)
+    expect(banner()).toBeEmptyDOMElement()
+  })
+
   it("says nothing about dates the officer has since left", async () => {
     render(<AdminBookPage />)
     await click("Pick Alex")
