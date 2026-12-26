@@ -799,8 +799,85 @@ describe("redact-sensitive-json", () => {
     });
 
     it.each([
+      ["double quotes", `expected HTTP Basic "Authorization: Basic ${BASIC}" but got 401`, 'expected HTTP Basic "Authorization: Basic [REDACTED]" but got 401'],
+      ["single quotes", `expected HTTP Basic 'Authorization: Basic ${BASIC}' but got 401`, "expected HTTP Basic 'Authorization: Basic [REDACTED]' but got 401"],
+      ["a proxy's header", `expected HTTP Basic "Proxy-Authorization: Bearer ${VALUE}" but got 401`, 'expected HTTP Basic "Proxy-Authorization: Bearer [REDACTED]" but got 401'],
+      ["a line of its own", `expected HTTP Basic\n"Authorization: Basic ${BASIC}" but got 401`, 'expected HTTP Basic\n"Authorization: Basic [REDACTED]" but got 401'],
+      ["quotes in quotes", `sent Bearer "the header 'Authorization: Bearer ${VALUE}' is old"`, "sent Bearer \"the header 'Authorization: Bearer [REDACTED]' is old\""],
+      ["a phrase that starts with a value", `Bearer "${VALUE}, then Authorization: Bearer ${VALUE}"`, 'Bearer "[REDACTED], then Authorization: Bearer [REDACTED]"'],
+    ])("reads the phrase quoted after a scheme for another credential: %s", (_what, line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it("judges the whole word of a value, not the part before its comma", () => {
+      for (const start of ["newPassword=", "newPassword: Bearer ", "Authorization: Bearer "]) {
+        expect(redactSensitiveText(`${start}P@ss,w0rd.9 was refused`)).toBe("[REDACTED]");
+      }
+    });
+
+    it.each([
+      ["an object as Node prints it", `{ 'x-mcp-principal': '${VALUE}', status: 'open' }`, "{ 'x-mcp-principal':[REDACTED], status: 'open' }"],
+      ["JSON inside a string", `body "{\\"newPassword\\":\\"${VALUE}\\",\\"status\\":\\"open\\"}"`, 'body "{\\"newPassword\\":[REDACTED],\\"status\\":\\"open\\"}"'],
+      ["double quotes and an equals sign", `"newPassword" = "${VALUE}" was refused`, '"newPassword"=[REDACTED] was refused'],
+      ["the second of two names", `secret: 'password': '${VALUE}' was refused`, "secret:[REDACTED] was refused"],
+    ])("hides the value after a name in quotes: %s", (_what, line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it.each([
+      "{ 'password': ['is too short'] }",
+      "{ 'secret': { message: 'has expired' } }",
+      'body "{\\"newPassword\\":[\\"is too short\\"]}" was refused',
+      "the 'password' was not saved",
+    ])("keeps what a reply says about a name in quotes: %s", (line) => {
+      expect(redactSensitiveText(line)).toBe(line);
+    });
+
+    it("still judges the line by a number after a name in quotes", () => {
+      expect(redactSensitiveText("{ 'token': 20261225 } used by Jane")).toBe("[REDACTED]");
+      expect(redactSensitiveText("Map(1) { 'token' => 20261225 } used by Jane")).toBe("[REDACTED]");
+    });
+
+    it.each([
+      [`newPassword="ab\\"${VALUE}" was refused`, "newPassword=[REDACTED] was refused"],
+      [`newPassword='ab\\'${VALUE}' was refused`, "newPassword=[REDACTED] was refused"],
+      [`newPassword="ab \\" ${VALUE}", status: "open"`, 'newPassword=[REDACTED], status: "open"'],
+      // The backslash is the value's own last character.
+      ['newPassword="ab\\" was refused by "Xero"', 'newPassword=[REDACTED] was refused by "Xero"'],
+      [`newPassword="ab"${VALUE} was refused`, "newPassword=[REDACTED] was refused"],
+    ])("reads a quoted value to its own end: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it.each([
+      [`newPassword => ${VALUE} was refused`, "newPassword=>[REDACTED] was refused"],
+      [`Map(1) { 'newPassword' => '${VALUE}' }`, "Map(1) { 'newPassword'=>[REDACTED] }"],
+      [`newPassword => {"v":"x","w":"${VALUE}"} was refused`, "newPassword=>[REDACTED] was refused"],
+      [`Authorization => Bearer ${VALUE} was refused`, "Authorization => Bearer [REDACTED] was refused"],
+    ])("reads an arrow between a name and its value: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it("reads a value that is a whole authorisation header", () => {
+      expect(redactSensitiveText(`password: Authorization: Basic ${BASIC} was refused`)).toBe(
+        "password: Authorization: Basic [REDACTED] was refused"
+      );
+      expect(redactSensitiveText("password: Authorization: Bearer 0211234567 used by Jane")).toBe("[REDACTED]");
+    });
+
+    it.each([
+      [`secret="x y"newPassword: ${VALUE} was refused`, "secret=[REDACTED]newPassword:[REDACTED] was refused"],
+      [`Basic "${BASIC}"then{Authorization=Bearer '${VALUE}'`, `Basic "[REDACTED]Authorization=Bearer '[REDACTED]'`],
+      [`token: Bearer 'authorization': Basic '${VALUE}'`, "token:[REDACTED] 'authorization': Basic '[REDACTED]'"],
+      [`newPassword => {"v":"x Authorization: Bearer\n${VALUE}`, "newPassword=>[REDACTED] Authorization: Bearer [REDACTED]"],
+    ])("keeps the name of a second credential that is joined on: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it.each([
       "a-", "a-a", "newPassword", "password-", "secretary-", "x-newPassword: ", "secret: ", "secret={", "password=a[", "password: password:,",
       'Bearer "a.', "token: Bearer p@ss", 'token: Bearer "', "token: Bearer (", "token=a.", "'authorization", "authorization'", '"', "'", "\\",
+      'Basic "Basic \'a ', 'Basic "x Basic a:b ', "'password': ", '\\"password\\":\\"a b\\",', 'newPassword="a\\"', "newPassword => ", "newPassword=a,",
     ])("reads a long line of %j without stalling", (part) => {
       const started = process.hrtime.bigint();
       for (const start of ["", "token: Bearer ", 'Authorization: Bearer "', "newPassword="]) {

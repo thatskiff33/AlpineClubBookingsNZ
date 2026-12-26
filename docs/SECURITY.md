@@ -1419,16 +1419,19 @@ Without that name, a word after "Basic" goes only when it decodes to a user name
 password, so "Basic membership" stays readable. A quoted value after "Bearer", or the
 first word of one, goes only when it holds the characters of a token, with a digit or a
 capital inside it. `Bearer "invalid_token"` stays, and so does a token made only of
-plain words, which cannot be told from it.
+plain words, which cannot be told from it. A quoted phrase after either word is read
+again for another authorisation inside it.
 
 A name that holds a credential hides the value after it, in a sentence
 (`newPassword=...`, `token: Bearer ...`) as in JSON. Both read the names from
 `src/lib/sensitive-json-keys.ts`; `CREDENTIAL_NAMES` in
 `src/lib/token-bearing-url.ts` adds the ones that are not hidden as a JSON key, such
 as `token`. The value ends at a space, `,`, `;` or `&` unless it is in quotes, so a
-password holding one of those keeps what follows it. The rule goes by the name
-alone. "Signing secret: not set" loses "not", and `passwordResetCount=4` loses its
-number.
+password holding one of those keeps what follows it. The name may be in quotes, as
+Node prints an object and as JSON is written inside a string, and `=>` separates the
+two as `=` does. A list or an object after a quoted name stays, since a reply uses one
+to say what is wrong with the field. The rule goes by the name alone. "Signing
+secret: not set" loses "not", and `passwordResetCount=4` loses its number.
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.
@@ -1453,8 +1456,10 @@ address or a phone-like number. So a bearer token before JSON that holds a
 millisecond timestamp costs Sentry that line, because each event is redacted twice.
 JSON that is itself the value of a credential, as in `password={...}`, is hidden
 whole, and so is a bracket that is part of one, as in `password=abc[1]`, when it closes
-on the same line within 1,000 characters. The words inside it go too. After a colon,
-JSON standing alone is a provider's reply about that name, and it stays.
+on the same line within 1,000 characters. The words inside it go too. A bracket that
+follows a scheme, or a `:` or `=` inside the value, is read as any other character, so
+the value still ends at its first space or comma and what follows it stays. After a
+colon, JSON standing alone is a provider's reply about that name, and it stays.
 
 ### Operator checklist
 
