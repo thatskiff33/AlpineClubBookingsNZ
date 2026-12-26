@@ -5,8 +5,9 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { HAND_BACK_DISMISS_NO_AMOUNT } from "@/lib/manual-refund-task-dismiss-reason-copy";
-import { handBackDismissReasons, journalHandBackDismissal, NO_HAND_BACK_DISPUTES, type PaymentHandBackTask } from "@/lib/manual-refund-task-hand-back-journal";
+import { laterCashHandBackOccurrenceKey, ORGANISATION_LATE_CASH_MARK } from "@/lib/late-cash-task-marks";
+import { HAND_BACK_DISMISS_NO_AMOUNT, HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { handBackDismissReasons, journalHandBackDismissal, NO_HAND_BACK_DISPUTES, type PaymentHandBackTask, withDismissReason } from "@/lib/manual-refund-task-hand-back-journal";
 
 // The rule is pure, but its module imports the journal doors, which import the Prisma client: never built here.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -30,6 +31,25 @@ describe("handBackDismissReasons (#5355)", () => {
     ["a hand-back with no amount to keep", { amountCents: null, raisedAmountCents: null }, false, ["paid-another-way", "raised-in-error", "not-now"]],
   ])("%s offers its reasons", (_label, facts, cancelled, expected) => {
     expect(handBackDismissReasons(task(facts), NO_HAND_BACK_DISPUTES, cancelled)).toEqual(expected);
+  });
+
+  // ALP-1136 (`INV-PAY-184`): only a late bank transfer's money can turn out never to have arrived.
+  it.each([
+    ["a later transfer's hand-back", { occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 30_000, null) }],
+    ["an organisation's late cash", { reason: `Booking b was cancelled. Return the money ${ORGANISATION_LATE_CASH_MARK}.` }],
+  ])("%s also offers that the money never arrived, which withdraws its debt", (_label, facts) => {
+    expect(handBackDismissReasons(task(facts), NO_HAND_BACK_DISPUTES, true)).toEqual(["paid-another-way", "club-keeps", "raised-in-error", "never-arrived", "not-now"]);
+    const dismissal = journalHandBackDismissal(task(facts), NO_HAND_BACK_DISPUTES);
+    expect(withDismissReason(task(facts), dismissal, "dismissed", "never-arrived")).toMatchObject({ refusal: null, withdraws: true, outcome: "RAISED_IN_ERROR" });
+  });
+
+  it.each([
+    ["a cash cancellation's hand-back", {}],
+    ["a card shortfall's bank part", { occurrenceKey: "cancel-card-shortfall:b" }],
+    ["an edit hand-back", { occurrenceKey: "edit-refund-hand-back:mod-1" }],
+  ])("MUTATION: %s cannot be closed as money that never arrived", (_label, facts) => {
+    const dismissal = journalHandBackDismissal(task(facts), NO_HAND_BACK_DISPUTES);
+    expect(() => withDismissReason(task(facts), dismissal, "dismissed", "never-arrived")).toThrow(HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH);
   });
 
   it.each([

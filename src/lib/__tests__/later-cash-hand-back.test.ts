@@ -33,7 +33,7 @@ import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-r
 import { IB_LATE_CAPACITY_CANCEL_REASON, IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { type LateCashDelivery, lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, provenReceivedCents, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
-import { lateCashCents } from "@/lib/xero-inbound/organisation-hand-back";
+import { handBackOrganisationLateCash, lateCashCents } from "@/lib/xero-inbound/organisation-hand-back";
 
 type Tasks = Parameters<typeof lateCashHandledCents>[0]["tasks"];
 type Receipts = Parameters<typeof lateCashHandledCents>[0]["receipts"];
@@ -433,6 +433,36 @@ describe("owing a later transfer back (ALP-1117)", () => {
     // It may be an invoice changed in Xero, not a new transfer, so it says what the invoice holds and not what arrived.
     expect(alert.errorMessage).toMatch(/^The invoice of a cancelled booking holds \$180\.00 of Internet Banking cash that has not been dealt with \(/);
     for (const text of ["$180.00", "$300.00", "$120.00", "manual refund task has been raised"]) expect(alert.errorMessage).toContain(text);
+  });
+});
+
+describe("an organisation's late cash that Xero did not give in full (ALP-1136)", () => {
+  const taskCreate = vi.fn();
+  const tx = { manualRefundTask: { findFirst: vi.fn(), create: taskCreate } } as never;
+  const raise = async (arm: "alreadyCancelled" | "noBedsLeft", mint: { cashUnverified: boolean; cashUnread: boolean }, complete = false) => {
+    taskCreate.mockReset().mockResolvedValue({ id: "task-1" });
+    await handBackOrganisationLateCash(tx, {
+      arm, owed: true, cents: 30_000, journal: null, review: { routed: false }, mint: { ...mint, aggregateCapped: false },
+      payment: { id: "payment-1", bookingId: "clxbooking0000000000000001", xeroRefundCreditNoteId: null, booking: { organisationId: "organisation-1" } },
+      delivery: { invoiceId: "invoice-1", cash: { knownCents: 30_000, complete, listedIds: ["xero-1"] }, newReceiptIds: ["receipt-1"] },
+    });
+    return (taskCreate.mock.calls[0]![0] as { data: { reason: string; lateCashXeroPaymentIds: string[]; lateCashReceiptId: string | null } }).data;
+  };
+
+  it.each([
+    ["alreadyCancelled", { cashUnverified: true, cashUnread: false }],
+    ["alreadyCancelled", { cashUnverified: false, cashUnread: true }],
+    ["noBedsLeft", { cashUnverified: true, cashUnread: false }],
+    ["noBedsLeft", { cashUnverified: false, cashUnread: true }],
+  ] as const)("MUTATION: %s with %o says what to do if nothing arrived, whole, within a task's length", async (arm, mint) => {
+    const { reason } = await raise(arm, mint);
+    expect(reason).toMatch(/ Check the bank statement first\. If nothing arrived, dismiss this as "The money never arrived"\. If another amount did, dismiss it as "Raised in error", return that and raise its Xero credit note by hand\.$/);
+    expect(reason.length).toBeLessThanOrEqual(MANUAL_REFUND_TASK_REASON_MAX);
+  });
+
+  it("MUTATION: records the payments only from a full reading, and the receipt from any", async () => {
+    await expect(raise("alreadyCancelled", { cashUnverified: false, cashUnread: true })).resolves.toMatchObject({ lateCashXeroPaymentIds: [], lateCashReceiptId: "receipt-1" });
+    await expect(raise("alreadyCancelled", { cashUnverified: false, cashUnread: false }, true)).resolves.toMatchObject({ lateCashXeroPaymentIds: ["xero-1"], lateCashReceiptId: "receipt-1" });
   });
 });
 

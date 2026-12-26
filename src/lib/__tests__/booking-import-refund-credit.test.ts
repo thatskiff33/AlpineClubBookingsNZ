@@ -238,7 +238,7 @@ describe("giveImportedRefundAsCredit", () => {
   // back having written nothing; the reopen is finished in its own transaction, then the credit runs once more.
   // MUTATION: dropping `assertNoUnfinishedReopen` from the door completes the task on the first run and fails this.
   it("#5355: finishes an older server's unfinished reopen before its own claim, then gives the credit once", async () => {
-    const unfinished = importedTask({ dismissalOutcome: "RAISED_IN_ERROR", note: null, completedAt: null, completedByMemberId: null });
+    const unfinished = importedTask({ dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: null, note: null, completedAt: null, completedByMemberId: null });
     // The door's first re-read and the finish's re-read find it unfinished; the door's second run finds it finished.
     h.tx.manualRefundTask.findUniqueOrThrow.mockResolvedValueOnce(unfinished).mockResolvedValueOnce(unfinished);
 
@@ -251,8 +251,8 @@ describe("giveImportedRefundAsCredit", () => {
       "withdraw debt", "xero note", "audit", "commit", "email",
     ]);
     expect(h.tx.manualRefundTask.updateMany.mock.calls[0]![0]).toEqual({
-      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "RAISED_IN_ERROR" },
-      data: { dismissalOutcome: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
+      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: null },
+      data: { dismissalOutcome: null, neverArrivedReceiptCents: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
     });
     expect(restoreReopenedHandBackDebt).toHaveBeenCalledExactlyOnceWith(h.tx, { on: true }, expect.objectContaining({ origin: "OFFICER", actorMemberId: "officer-1" }));
     expect(createCancellationCredit).toHaveBeenCalledTimes(1);

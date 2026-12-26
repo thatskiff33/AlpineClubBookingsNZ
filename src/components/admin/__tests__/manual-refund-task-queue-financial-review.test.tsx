@@ -319,6 +319,17 @@ describe("a real bank or cash hand-back's Dismiss asks why (#5355, owner decisio
     expect(postBody(fetchMock)).toEqual({ resolution: "dismissed", confirmed: true, note: "Member said keep it", dismissReason: "club-keeps" });
   });
 
+  it("a late bank transfer's: says the money never arrived, and posts that reason (ALP-1136)", async () => {
+    const fetchMock = await renderQueue({ tasks: [{ ...HAND_BACK_TASK, dismissReasons: ["paid-another-way", "club-keeps", "raised-in-error", "never-arrived", "not-now"] }], viewerCanViewBookings: true }).then(() => vi.mocked(fetch));
+    fireEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));
+    fireEvent.click(await screen.findByLabelText(/^The money never arrived/));
+    fireEvent.change(screen.getByLabelText(/note \(required\)/i), { target: { value: "Typed twice in Xero" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel the refund" }));
+
+    await waitFor(() => expect(postCount(fetchMock)).toBe(1));
+    expect(postBody(fetchMock)).toEqual({ resolution: "dismissed", confirmed: true, note: "Typed twice in Xero", dismissReason: "never-arrived" });
+  });
+
   it("paid another way: asks bank or cash before it can be recorded", async () => {
     const fetchMock = await renderQueue({ tasks: [{ ...HAND_BACK_TASK, dismissReasons: FOUR_WAY }], viewerCanViewBookings: true }).then(() => vi.mocked(fetch));
     fireEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));

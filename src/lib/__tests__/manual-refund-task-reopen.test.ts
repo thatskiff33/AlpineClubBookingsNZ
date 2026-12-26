@@ -79,6 +79,9 @@ const mocks = vi.hoisted(() => ({
   /** ALP-907: a live superseded capture's hold-back on the payment (none unless a test says). */
   heldBackCents: 0,
   heldBackRead: vi.fn(),
+  // ALP-1136: a late transfer's receipt set to 0, and the newer task that keeps it there.
+  putNeverArrivedReceiptBack: vi.fn(),
+  refuseIfNewerLateCashTask: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -99,6 +102,13 @@ vi.mock("@/lib/superseded-capture-hold-back", () => ({
     mocks.heldBackRead(...a);
     return { byTransaction: new Map(), totalCents: mocks.heldBackCents };
   },
+}));
+vi.mock("@/lib/late-cash-never-arrived", () => ({
+  putNeverArrivedReceiptBack: (...a: unknown[]) => {
+    if ((a[2] as { neverArrivedReceiptCents?: number | null }).neverArrivedReceiptCents) calls.push("receipt back");
+    return mocks.putNeverArrivedReceiptBack(...a);
+  },
+  refuseIfNewerLateCashTask: (...a: unknown[]) => mocks.refuseIfNewerLateCashTask(...a),
 }));
 vi.mock("@/lib/booking-row-lock", () => ({
   lockBookingRowForOwnerRead: (...a: unknown[]) => {
@@ -258,6 +268,8 @@ describe("reopening a dismissed money task (#3498 D2)", () => {
         completedByMemberId: null,
         // #5355: the four-way dismissal's outcome describes the closure undone here, and a "not now" it overtook.
         dismissalOutcome: null,
+        // ALP-1136: and the cents of a receipt that dismissal set to 0.
+        neverArrivedReceiptCents: null,
         setAsideAt: null,
         setAsideNote: null,
         setAsideByMemberId: null,
@@ -1413,6 +1425,35 @@ describe("reopening any journal hand-back restores its debt (#5480)", () => {
     expect(mocks.restoreHandBackObligation).toHaveBeenCalledTimes(1);
   });
 
+  // ALP-1136 (`INV-PAY-184`). MUTATION: reading the cash before the receipt is back refuses this reopen, and skipping the
+  // newer-task check fails the next test.
+  describe("a late bank transfer closed as money that never arrived", () => {
+    const NEVER_ARRIVED = { ...CHECK_PART, occurrenceKey: "later-cash-hand-back:pay-1:30000", dismissalOutcome: "RAISED_IN_ERROR", lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 };
+
+    it("puts the receipt back under the Payment row, before the claim (whose amount is capped at the cash it holds) and the debt", async () => {
+      mocks.findUnique.mockResolvedValue(NEVER_ARRIVED);
+
+      await reopen();
+
+      const steps = calls.filter((call) => !call.startsWith("lock:"));
+      expect(steps.filter((step) => ["paymentRow", "receipt back", "updateMany"].includes(step))).toEqual(["paymentRow", "receipt back", "updateMany"]);
+      expect(mocks.refuseIfNewerLateCashTask).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ id: "task-1" }));
+      expect(mocks.putNeverArrivedReceiptBack).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 }));
+      expect(mocks.putNeverArrivedReceiptBack.mock.invocationCallOrder[0]).toBeLessThan(mocks.restoreHandBackObligation.mock.invocationCallOrder[0]!);
+      expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ receiptPutBackCents: 18_000 }) }), tx);
+    });
+
+    it("is refused beside a newer task, leaving the receipt and the debt alone", async () => {
+      mocks.findUnique.mockResolvedValue(NEVER_ARRIVED);
+      mocks.refuseIfNewerLateCashTask.mockRejectedValueOnce(new Error("newer"));
+
+      await expect(reopen()).rejects.toThrow("newer");
+
+      expect(mocks.putNeverArrivedReceiptBack).not.toHaveBeenCalled();
+      expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+    });
+  });
+
   it("CONTROL: a task the journal holds no hand-back debt for (a group organiser's) takes no booking row and restores nothing", async () => {
     mocks.findUnique.mockResolvedValue({ ...CHECK_PART, occurrenceKey: "group-organiser-hand-back:settlement-1" });
 
@@ -1440,6 +1481,7 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     amountCents: 6000,
     raisedAmountCents: 6000,
     dismissalOutcome: "RAISED_IN_ERROR",
+    neverArrivedReceiptCents: null,
     booking: { memberId: "member-1", status: "CANCELLED", organisation: null },
   };
 
@@ -1503,8 +1545,8 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     expect(mocks.lockBookingRow).toHaveBeenCalledExactlyOnceWith(tx, "booking-1");
     // The claim is guarded on what it read: OPEN and still carrying that outcome, so of two doors one finishes it.
     expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "RAISED_IN_ERROR" },
-      data: { dismissalOutcome: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
+      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: null },
+      data: { dismissalOutcome: null, neverArrivedReceiptCents: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
     });
     expect(mocks.restoreHandBackObligation).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({
       bookingId: "booking-1", taskId: "task-1", amountCents: 6000, origin: "OFFICER", actorMemberId: "admin-1",
@@ -1531,8 +1573,23 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     ]);
     expect(mocks.lockPaymentForRefundedTotal).toHaveBeenCalledExactlyOnceWith(tx, "pay-1");
     expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "CLUB_KEEPS" },
+      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "CLUB_KEEPS", neverArrivedReceiptCents: null },
     }));
+  });
+
+  it("ALP-1136: an older server left a late transfer's receipt at 0: put back under its Payment row, and no newer task stops it", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
+
+    await finishing(closureDoor());
+
+    expect(calls).toEqual([
+      "door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany",
+      "receipt back", "restore", "audit", "door",
+    ]);
+    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: null, neverArrivedReceiptCents: 18_000 },
+    }));
+    expect(mocks.refuseIfNewerLateCashTask).not.toHaveBeenCalled();
   });
 
   it("a kept hand-back with no payment takes no Payment row", async () => {

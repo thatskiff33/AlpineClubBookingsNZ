@@ -359,7 +359,7 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
     await lockBookingRowForOwnerRead(tx, head.bookingId);
     const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: REOPEN_TASK_SELECT });
     if (!hasUnfinishedReopen(task)) return;
-    if ((task.dismissalOutcome === "CLUB_KEEPS" || task.neverArrivedReceiptCents !== null) && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
+    if ((task.dismissalOutcome === "CLUB_KEEPS" || task.neverArrivedReceiptCents != null) && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
     const claimed = await tx.manualRefundTask.updateMany({
       where: { id: task.id, status: ManualRefundTaskStatus.OPEN, dismissalOutcome: task.dismissalOutcome, neverArrivedReceiptCents: task.neverArrivedReceiptCents },
       data: CLEARED_FOUR_WAY_STATE,
@@ -452,7 +452,7 @@ async function reopenInTransaction(
     }
   }
   // ALP-1136 (`INV-PAY-184`): the money did arrive after all, so its receipt holds it again before the cash is read.
-  if (task.neverArrivedReceiptCents !== null) {
+  if (task.neverArrivedReceiptCents != null) {
     await refuseIfNewerLateCashTask(tx, task);
     await putNeverArrivedReceiptBack(tx, journal, task);
   }
@@ -532,7 +532,7 @@ async function reopenInTransaction(
 
 /** ALP-1136: the cents a reopen put back on a receipt set to 0 because its money never arrived. */
 const neverArrivedMetadata = (task: Pick<ReopenTask, "neverArrivedReceiptCents">): Record<string, number> =>
-  task.neverArrivedReceiptCents === null ? {} : { receiptPutBackCents: task.neverArrivedReceiptCents };
+  task.neverArrivedReceiptCents == null ? {} : { receiptPutBackCents: task.neverArrivedReceiptCents };
 
 /** ALP-907: a reopen for less than the task was dismissed at, and the raised amount that keeps its reductions as they were. */
 type ReopenedForLess = { dismissedCents: number; reopenedCents: number; raisedCents: number | null };

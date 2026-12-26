@@ -463,6 +463,7 @@ describe("the rows an officer could put back (#3498, owner decision D2)", () => 
     reason: "Cancelled after a cash payment.",
     note: "Nothing owed either way.",
     completedAt: new Date("2026-06-25T02:00:00.000Z"),
+    neverArrivedReceiptCents: null,
     booking: {
       checkIn: CHECK_IN,
       checkOut: CHECK_OUT,
@@ -519,6 +520,7 @@ describe("the rows an officer could put back (#3498, owner decision D2)", () => 
         reason: "Cancelled after a cash payment.",
         note: "Nothing owed either way.",
         dismissedAt: "2026-06-25T02:00:00.000Z",
+        neverArrived: false,
         bookingDeleted: false,
         memberName: "Ada Lovelace",
         checkIn: CHECK_IN.toISOString(),

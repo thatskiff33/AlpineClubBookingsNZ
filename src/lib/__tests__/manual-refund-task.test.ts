@@ -36,6 +36,9 @@ const mocks = vi.hoisted(() => ({
   bookingUpdateMany: vi.fn(),
   bookingModificationCreate: vi.fn(),
   applyLocalRefundAllocation: vi.fn<(...args: unknown[]) => Promise<{ transactionId: string; cents: number }[]>>(async () => []), // #4516 (M4d): the receipts it consumed
+  // ALP-1136: a late transfer's receipt, and setting it to 0.
+  findNeverArrivedReceipt: vi.fn(),
+  takeNeverArrivedReceiptOut: vi.fn(),
   createAuditLog: vi.fn(),
   recordBookingEvent: vi.fn(),
   // #3032: the two canonical settlement paths a confirmed review amount is
@@ -121,6 +124,10 @@ const mocks = vi.hoisted(() => ({
 // #4516 (M4c): R05 posts on PostgreSQL (`member-money-refunds.realdb.test.ts`), not on this fake store.
 // #5290: whether Stripe holds a record of the payment is read from the ledger this fake store does not model;
 // every card payment here has one. The no-record route is proved on PostgreSQL (`modification-refund-prepersist`).
+vi.mock("@/lib/late-cash-never-arrived", () => ({
+  findNeverArrivedReceipt: mocks.findNeverArrivedReceipt,
+  takeNeverArrivedReceiptOut: mocks.takeNeverArrivedReceiptOut,
+}));
 vi.mock("@/lib/refundable-card-intent", () => ({
   readRefundableCardIntentId: vi.fn(async () => "pi_recorded"),
   paymentHasRefundableCardIntent: vi.fn(async () => true),
@@ -860,7 +867,7 @@ describe("resolveManualRefundTask", () => {
   // fails every "refuses" case here, because the claim then writes DISMISSED. Owner decision, 15 Nov 2026: a card
   // shortfall's part to check keeps its plain dismissal; MUTATION: asking it a reason fails the "dismisses" cases.
   describe("#4516, #5355: a real bank or cash hand-back's dismissal needs its reason, a part to check and every other kind keep their dismissal", () => {
-    const dismissTask = (dismissReason: "club-keeps" | "raised-in-error" | null = null) => resolveManualRefundTask({
+    const dismissTask = (dismissReason: "club-keeps" | "raised-in-error" | "never-arrived" | null = null) => resolveManualRefundTask({
       taskId: "task-1", resolution: "dismissed", note: "member said keep it", actingMemberId: "admin-1", recordedNightPrices: null, dismissReason,
     }, CLUB_FORMAT_TEST);
     const withFacts = async (facts: Record<string, unknown>) =>
@@ -1185,6 +1192,47 @@ describe("resolveManualRefundTask", () => {
       // lock(1), booking row, then its Payment row before the claim, for every kind (an appeal's part took none before #5355).
       expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
       expect(vi.mocked(postHandBackCloseOut)).not.toHaveBeenCalled();
+    });
+
+    // ALP-1136 (`INV-PAY-184`): the money never arrived. The receipt itself is `late-cash-never-arrived.test.ts`'s.
+    describe("a late bank transfer whose money never arrived", () => {
+      const LATE = { occurrenceKey: "later-cash-hand-back:payment-1:30000", lateCashXeroPaymentIds: ["xero-1"], lateCashReceiptId: "receipt-2" };
+
+      it("records the receipt's cents in the claim, withdraws the debt, then takes the receipt out", async () => {
+        await withFacts(LATE);
+        mocks.findNeverArrivedReceipt.mockResolvedValue({ receiptId: "receipt-2", cents: 18_000 });
+
+        await dismissTask("never-arrived");
+
+        expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+          data: expect.objectContaining({ status: ManualRefundTaskStatus.DISMISSED, dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: 18_000, lateCashReceiptId: "receipt-2" }),
+        }));
+        expect(vi.mocked(withdrawRefundObligation)).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ id: "task-1", reason: expect.stringMatching(/never arrived/) }));
+        expect(mocks.takeNeverArrivedReceiptOut).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ receipt: { receiptId: "receipt-2", cents: 18_000 } }));
+        const order = [mocks.lockPaymentForRefundedTotal, mocks.findNeverArrivedReceipt, mocks.manualRefundTaskUpdateMany, vi.mocked(withdrawRefundObligation), mocks.takeNeverArrivedReceiptOut]
+          .map((step) => step.mock.invocationCallOrder[0]!);
+        expect(order).toEqual([...order].sort((a, b) => a - b));
+      });
+
+      it("a refusal leaves the task open; a lost claim leaves the receipt", async () => {
+        await withFacts(LATE);
+        mocks.findNeverArrivedReceipt.mockRejectedValueOnce(new Error("paid back"));
+        await expect(dismissTask("never-arrived")).rejects.toThrow("paid back");
+        expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+
+        mocks.findNeverArrivedReceipt.mockResolvedValue({ receiptId: "receipt-2", cents: 18_000 });
+        mocks.manualRefundTaskUpdateMany.mockResolvedValueOnce({ count: 0 });
+        await expect(dismissTask("never-arrived")).rejects.toMatchObject({ status: 409 });
+        expect(mocks.takeNeverArrivedReceiptOut).not.toHaveBeenCalled();
+        expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
+      });
+
+      it("CONTROL: closed as raised in error, its receipt is never touched", async () => {
+        await withFacts(LATE);
+        await dismissTask("raised-in-error");
+        expect(mocks.findNeverArrivedReceipt).not.toHaveBeenCalled();
+        expect(mocks.takeNeverArrivedReceiptOut).not.toHaveBeenCalled();
+      });
     });
 
     it("#5355 (INV-PAY-117): raised in error on a cancelled booking's edit refund keeps the after-cancel refusal", async () => {

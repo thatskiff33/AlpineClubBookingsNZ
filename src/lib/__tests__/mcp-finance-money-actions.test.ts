@@ -695,6 +695,7 @@ describe("list_manual_refund_tasks", () => {
     note: "Member kept it as credit",
     dismissedAt: "2026-06-26T00:00:00.000Z",
     dismissalOutcome: "CLUB_KEEPS",
+    neverArrived: false,
     bookingDeleted: false,
     memberName: "Aroha Ngata",
     checkIn: "2026-07-10T00:00:00.000Z",

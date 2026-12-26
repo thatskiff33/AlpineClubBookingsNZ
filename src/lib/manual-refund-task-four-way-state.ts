@@ -35,7 +35,7 @@ type DismissalState = { status: string; dismissalOutcome: HandBackDismissalOutco
 
 /** An OPEN task still carrying what a dismissal recorded: a reopen the old colour made and did not finish. */
 export function hasUnfinishedReopen(task: DismissalState): boolean {
-  return task.status === "OPEN" && (Boolean(task.dismissalOutcome) || task.neverArrivedReceiptCents !== null);
+  return task.status === "OPEN" && (Boolean(task.dismissalOutcome) || task.neverArrivedReceiptCents != null);
 }
 
 /** Thrown by a closure door before its claim; never shown to an officer (the door finishes the reopen and retries). */
