@@ -8,7 +8,7 @@ Before or during the deploy, tell every finance officer to leave late bank trans
 
 Once the old version has fully stopped, check whether any late bank transfer refund was closed, put back, paid or given as credit while both versions were running. If none was, go on to the last part. For each one:
 
-1. Open its booking and use **Sync from Xero now**, so the new version reads the invoice again and owes anything the old version left out.
+1. Open its booking and use **Sync from Xero now**, so the new version reads the invoice again and owes what the old version left out. If two or more refunds on the booking were closed as **The money never arrived**, or the old version raised two or more refunds after one was, the app can still leave some out and say nothing: ask the treasurer to work out what is still owed (below).
 2. If it was put back and shows less than the bank transfer, do not return the difference yet. If the booking has a newer refund, or any of the transfer was returned another way or kept by the club, ask the treasurer to work out what is still owed (below). Otherwise return the rest by hand and raise its Xero credit note by hand.
 3. If it was put back and then closed again as **Raised in error** or as kept by the club, it still reads "The money never arrived" or shows the transfer missing from the booking's payments. Put it back and close it again the same way, so the payments count the transfer. If the app says a newer refund may be for the same money, leave it closed: that refund's receipt already counts the transfer. The exception is a newer refund that was itself closed as **The money never arrived**: the payments then stay short by that transfer, so ask the treasurer to note it.
 4. If it was put back and marked paid, the booking's payments stay short by that transfer: ask the treasurer to note it.
@@ -20,8 +20,9 @@ How the treasurer works out what is still owed on a booking:
 1. Add up the bank transfers for the booking on the bank statement.
 2. Take off everything already returned: account credit, refunds marked paid, and credit or payments given by hand.
 3. Take off what the club keeps: under its cancellation policy, or because the member declined it.
-4. Take off any refund still in the queue that the app does not refuse to pay. An officer pays that one as usual.
-5. Return what is left by hand, raise its Xero credit note by hand, and note that the booking's payments do not show it.
+4. Take off any refund still in the queue that the app does not refuse to pay. An officer pays that one as usual, unless step 5 says to wait.
+5. If the answer is below zero, too much is queued: no officer pays any refund still in the queue for this booking until the treasurer has checked each one.
+6. If the answer is above zero, return it by hand, raise its Xero credit note by hand, and note that the booking's payments do not show it.
 
 Then look for a refund that was closed as **Raised in error** before this update because the money never came. If there is none, there is nothing more to do. Closed tasks are listed for 30 days in **Money to settle**, on the admin payments page. For each one:
 

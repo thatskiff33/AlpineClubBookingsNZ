@@ -2432,10 +2432,10 @@ already dealt with = what was credited or handed back as late, or, when an earli
      + ledger REFUND_OBLIGATION, and an alert after commit
      + after a task closed as never arrived, the key ends :after:<the one closed last>, or, when a task also closed
        as never arrived holds that key, :after:<the holder>
-     + after one closed as never arrived, a holder of that key whose recorded payments are no longer all listed gives
-       :changed:<the holder>: the total came round again as other money
+     + after one closed as never arrived, a holder of that key whose recorded payments are no longer all listed, or
+       that was raised before the latest such close, gives :changed:<the holder>: the total came round again as other money
   same cash total again -> nothing, whatever that task's status: with no task closed as never arrived, even when the
-     payments changed; after one, while the holder's payments are all still listed
+     payments changed; after one, while the holder's payments are all still listed and it was raised since the latest such close
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
   -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total

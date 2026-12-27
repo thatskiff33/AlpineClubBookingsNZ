@@ -281,13 +281,16 @@ member is told the club will arrange their refund.
    A task dismissed as declined, raised in error or never arrived can be reopened
    like any other dismissal: the refund is owed again exactly as before, and a
    payment set to nothing gets its amount back. One closed as never arrived can't
-   be reopened once a newer task covers the transfer that replaced it. Marking it paid
+   be reopened once a newer task may be for the same transfer. Work from the newer
+   task, and ask the treasurer if the bank statement shows more money than it is for. Marking it paid
    or dismissing it clears any "Set aside" line. Rarely, while the app is being
    updated, **Mark paid back** (or, on an imported booking, giving account
    credit) is refused on a late bank transfer's task because
    an older refund on the booking, once closed as never arrived, was put back and
-   marked paid: the two may be for the same transfer. Check the bank statement
-   and follow the message (ALP-1136).
+   then marked paid, closed as raised in error or kept by the club: the two may be
+   for the same transfer. Refunds raised on that payment afterwards can be refused
+   too, even one that is owed. Check the bank statement and follow the message; it
+   may send you to the treasurer (ALP-1136).
    This applies to every hand-back the club pays by bank transfer or in cash:
    a cash cancellation's, a booking change's, an approved appeal's, and the
    bank-transfer part of a card refund shortfall. A card refund
