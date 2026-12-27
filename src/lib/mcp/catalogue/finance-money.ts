@@ -128,7 +128,7 @@ export const FINANCE_MONEY_MCP_ACTIONS: readonly McpAction[] = [
     id: "get_member_credits",
     title: "Get a member's account credit",
     summary:
-      "One member's account credit: the balance they can spend, every credit and deduction on their ledger with the booking it came from or went to, and their adjustment requests still waiting for approval. `id` is the member. Amounts are integer cents.",
+      "One member's account credit: the balance they can spend, every credit and deduction on their ledger with the booking it came from or went to, and their adjustment requests still waiting for approval. A waiting request with `overlapGrantRequestId` is a mark that a duplicate was sorted in Xero and adds no credit: `list_credit_adjustment_requests` explains its figures. `id` is the member. Amounts are integer cents.",
     method: "GET",
     path: "/api/admin/members/[id]/credits",
     params: routeIdParamsSchema,

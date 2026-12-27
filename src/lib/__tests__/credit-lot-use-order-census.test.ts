@@ -125,8 +125,8 @@ const NOT_A_USE_ORDER: Record<string, string> = {
     "hand-back returns to, and the planner's lots still come from the loader.",
   "src/lib/xero-cash-credit-grant-deductions.ts > grantOwnDeductions":
     "#5682: replays the write-down rows a credit note already has, in the order they were written, to count which of " +
-    "the officers' deductions still stand for the finance queue. The rows are spent already: no lot is used, " +
-    "allocated or minted from them, and its one read of free lots goes through loadFreeCreditLots.",
+    "the officers' deductions still stand, for the finance queue and the conversion's cap. None of these rows is a " +
+    "spendable lot, so none is used, allocated or minted from; its one read of free lots goes through loadFreeCreditLots.",
 };
 
 /**
