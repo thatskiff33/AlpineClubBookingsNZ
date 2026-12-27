@@ -14,9 +14,10 @@
   get this check yet. Nor does a refund out of a group organiser's card payment. A
   dashboard refund counts for a debt only when it was made on that debt's own card
   charge and for its exact amount. Any other is read as goodwill, so it never stops
-  a later refund, even where it paid a debt a second time (ALP-1203). A goodwill
-  refund that looks like a second payment of an earlier debt can stop every later
-  refund on that payment, one after another, though each is still owed. And a stopped refund that turns
-  out to be paid can still show an amount owed until a later release can close it.
+  a refund that falls due after it, even where it paid a debt a second time
+  (ALP-1203). A goodwill refund that looks like a second payment of an earlier debt
+  can stop every later refund on that payment, one after another, though each is
+  still owed. And a stopped refund that turns out to be paid can still show an amount
+  owed until a later release can close it.
   [Stuck States](../docs/guides/stuck-states.md#one-debt-paid-twice-and-another-still-listed)
   says what to do in each case.

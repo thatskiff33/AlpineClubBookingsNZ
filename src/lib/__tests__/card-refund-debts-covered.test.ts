@@ -186,6 +186,10 @@ describe("where the debt a refund was for stands now", () => {
     // A mark by a refund that failed pays nothing: the bank paid that slice too, and the good mark stands.
     const failedMark = closed("A", 0, 5, undefined, { amountCents: 8_000, allocationPlan: [slice("re_y"), slice("re_f")] as unknown as Prisma.JsonArray });
     expect(holding([failedMark, B], [Y, refund("re_f", 3, { status: "failed" })], { bankCloses: byBankAt("A", 5) })).toEqual([]);
+    // re_x paid the first slice before the close, the bank paid the second, and re_y was marked on that one since: only re_y is left over.
+    const lateSecond = closed("A", 0, 5, undefined, { amountCents: 9_000, allocationPlan: [slice("re_x"), slice("re_y", { amountCents: 5_000 })] as unknown as Prisma.JsonArray });
+    const held = holding([lateSecond, B], [X, { ...late, amountCents: 5_000 }], { bankCloses: byBankAt("A", 5, 5_000) });
+    expect(held).toEqual(["re_y"]);
     // Not closed by bank at all: an ordinary mark.
     expect(holding([closed("A", 0, 5, "re_y"), B], [late])).toEqual([]);
   });

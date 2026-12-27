@@ -9795,13 +9795,14 @@ runner claims and holds it, and its close takes no Payment row: the row is then
 paid by its own request, the refund it was held on is spare again, and another
 debt sent meanwhile on the strength of that hold has gone (ALP-1196). A
 process that stops after the hold commits and before the email, or loses the
-commit's reply, leaves the row on Stuck States with nobody emailed, as after any
-terminal failure. A refund that fails between that commit and the email has the
+commit's reply, leaves the row on Stuck States with nobody emailed and no audit
+entry, as after any terminal failure. A refund that fails between that commit and the email has the
 failure's email sent first, and the hold's older words after it; the row keeps the
 right ones. Where this reading's own transaction fails on the last attempt, the row
 is dead and names no refund, as for any read here that fails. Last, on a row of
 several slices closed only in part by bank, a dashboard refund recorded before the
-close and marked on the row after it can be missed.
+close and marked on the row after it can be missed, or put the row's other marked
+refunds in doubt with it.
 
 Counterparts reconciled for ALP-1129: #6088, #6049, #6047, #6045, #6027, #5949,
 #5918, #5906, #5887 and #5799, and by file also #6022, #5981 and #5939. None of

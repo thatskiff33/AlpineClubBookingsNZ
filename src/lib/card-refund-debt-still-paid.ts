@@ -140,8 +140,10 @@ function markedSincePaidByBank(payment: Payment, bankCloses: BankCloses, counts:
       const close = bankCloses.get(row.id);
       if (!close) return [];
       const slices = parseRefundAllocationPlan(row.allocationPlan) ?? [];
-      const paidMore = close.paidCents > slices.reduce((cents, slice) => cents + (slice.owedAgain || (slice.madeRefundId && counts.has(slice.madeRefundId)) ? 0 : slice.amountCents), 0);
-      return madeRefundIdsOfPlan(slices).filter((id) => paidMore || recordedAfterClose(row, recordedAt.get(id) ?? null));
+      const late = (id: string) => recordedAfterClose(row, recordedAt.get(id) ?? null);
+      // A slice marked with a refund recorded since the close was not paid at it: the bank paid that one, and no other mark is in doubt for it.
+      const paidMore = close.paidCents > slices.reduce((cents, slice) => cents + (slice.owedAgain || (slice.madeRefundId && counts.has(slice.madeRefundId) && !late(slice.madeRefundId)) ? 0 : slice.amountCents), 0);
+      return madeRefundIdsOfPlan(slices).filter((id) => paidMore || late(id));
     }),
   );
 }
