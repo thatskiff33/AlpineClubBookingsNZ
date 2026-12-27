@@ -22,16 +22,21 @@ const EXEMPT: Readonly<Record<string, string>> = {
   "scripts/rehearse-epic-deploy.ts": "builds a class it loads at run time as `any`, so nothing is compared",
 };
 
-const BUILT = new RegExp(String.raw`\bnew\s+(?:[\w$]+\s*\.\s*)*\w*(?:PrismaClient|\bClient)\s*${TYPE_ARGUMENTS}\(\s*(?:\{\s*(\w+))?`, "g");
+const BUILT = new RegExp(String.raw`\bnew\s+(?:[\w$]+\s*\.\s*)*([\w$]+)\s*${TYPE_ARGUMENTS}\(\s*(?:\{\s*(\w+))?`, "g");
+/** The name a file gives the class: `{ PrismaClient: Name }` on a dynamic import, `PrismaClient as Name` on a static one. */
+const RENAMED = /\bPrismaClient\s*(?::|\bas\b)\s*([\w$]+)/g;
+const TYPED = new RegExp(String.raw`<[^<>]*\b${CLIENT_OPTIONS_ARGUMENT.replace(".", String.raw`\.`)}>\s*\(`);
 
 /** Each client `source` builds without the written type, as the text found. */
 function clientsWithoutType(source: string): string[] {
-  if (!source.includes("Client")) return [];
-  return [...stripCommentsAndStrings(source).matchAll(BUILT)]
-    // A `pg` client has the same short name some suites give Prisma's, and takes no adapter.
-    .filter(([text, option]) => text.includes("PrismaClient") || option === "adapter")
+  if (!source.includes("Client") && !source.includes("adapter")) return [];
+  const code = stripCommentsAndStrings(source);
+  const names = new Set([...code.matchAll(RENAMED)].map(([, name]) => name));
+  return [...code.matchAll(BUILT)]
+    // By its own name, by the name this file gives it, or by the option only a Prisma client takes.
+    .filter(([, name, option]) => name.endsWith("PrismaClient") || names.has(name) || option === "adapter")
     .map(([text]) => text)
-    .filter((text) => !new RegExp(String.raw`<[^<>]*\b${CLIENT_OPTIONS_ARGUMENT.replace(".", String.raw`\.`)}>\s*\(`).test(text));
+    .filter((text) => !TYPED.test(text));
 }
 
 describe("Prisma clients are built with their options type written out", () => {
@@ -40,6 +45,9 @@ describe("Prisma clients are built with their options type written out", () => {
     expect(clientsWithoutType(`db = new SeparatePrismaClient({ adapter: a });`)).toHaveLength(1);
     expect(clientsWithoutType(`db = new P.PrismaClient({ adapter: a });`)).toHaveLength(1);
     expect(clientsWithoutType(`db = new Client({ adapter: a });`)).toHaveLength(1);
+    expect(clientsWithoutType(`db = new Prisma({ adapter: a });`)).toHaveLength(1);
+    expect(clientsWithoutType(`const { PrismaClient: Db } = await import("x"); db = new Db(options);`)).toHaveLength(1);
+    expect(clientsWithoutType(`import { PrismaClient as Db } from "x"; db = new Db(options);`)).toHaveLength(1);
     expect(clientsWithoutType(`db = new PrismaClient<{ adapter: A }>({ adapter: a });`)).toHaveLength(1);
   });
 

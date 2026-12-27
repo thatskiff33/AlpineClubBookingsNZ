@@ -316,7 +316,7 @@ async function resentTwice(debt: Debt) {
     const separate = new URL(url);
     separate.searchParams.set("connection_limit", "1");
     separate.searchParams.set("application_name", "race-1085-holder");
-    holder = releaseOnDisconnect(new SeparateClient({ adapter: createPrismaPgAdapter(separate.toString()) }));
+    holder = releaseOnDisconnect(new SeparateClient<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(separate.toString()) }));
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
     if (rows.length !== 2 || rows.some((row) => row.finished_at === null)) {
