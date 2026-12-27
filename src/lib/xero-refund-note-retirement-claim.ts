@@ -16,11 +16,8 @@ import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow
 import { bankRefundsOfOtherNotesCents, lineCents, noteHandBackTaskId, recordedBankRefundsCents } from "@/lib/bank-refund-void-scan";
 import { liveLines } from "@/lib/booking-ledger-modification-posting";
 import { findPostedSettlementLines } from "@/lib/booking-ledger-read";
-import { formatBookingReference } from "@/lib/booking-reference";
-import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
-import { isLateCashHandBack } from "@/lib/manual-refund-task-hand-back-population";
+import type { ClubFormat } from "@/lib/club-format";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import { NOT_NON_CANCELLATION_HAND_BACK_WHERE, REFUND_REQUEST_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
@@ -44,6 +41,7 @@ import {
   xeroCreditNoteSnapshotMetadata,
 } from "@/lib/xero-refund-note-status";
 import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents, type ResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
+import { editHandBackPastPaid, editHandBackPastPaidMessage, handBackRaisedSince, handBackRaisedSinceMessage } from "@/lib/xero-refund-note-undo-hand-backs";
 import { linkReviewTaskId, queuedReviewTaskId } from "@/lib/xero-review-task-key";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
@@ -192,25 +190,6 @@ async function maybeSameRefundMessage(db: Db, link: StoredRefundNoteLink, other:
   return `The app cannot tell whether the ${itemOf(other)}, which ${state}, is for the same refund as ${retiredNoteName(link.xeroObjectNumber)}, and the payment's records do not hold both, so nothing was changed. If it is the same refund, ${route}. If they are different refunds, have the payment's records checked before undoing.`;
 }
 
-/**
- * A hand-back worked out after the retirement, so without the refund the note records, and still open: paying it beside
- * the note would refund the member twice. A cancellation's own (a part-payment to check included) and a refund
- * request's are worked out from what is left to refund. An edit's is priced by the edit, and a bank refund to
- * re-confirm is the refund itself, so neither is asked about here. Nor is a later bank transfer's own hand-back
- * (`isLateCashHandBack`): it is worked out from the new cash, which the note's refund never touched.
- */
-async function handBackRaisedSince(db: Db, paymentId: string, since: Date): Promise<boolean> {
-  const cancellation = { kind: "CANCELLED_BOOKING_HAND_BACK", ...NOT_NON_CANCELLATION_HAND_BACK_WHERE } as const;
-  const raised = await db.manualRefundTask.findMany({
-    where: {
-      status: "OPEN", createdAt: { gte: since },
-      AND: [{ OR: [{ paymentId, ...REFUND_REQUEST_HAND_BACK_WHERE }, { paymentId, ...cancellation }, { partPaymentReviewPaymentId: paymentId, ...cancellation }] }],
-    },
-    select: { kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true },
-  });
-  return raised.some((task) => !isLateCashHandBack(task));
-}
-
 /** The refund a link records for its note: the row that raised it included for a payment's own note, else its stored total. */
 export async function retiredLinkFigureCents(
   db: Pick<Db, "xeroSyncOperation">, link: Pick<StoredRefundNoteLink, "localModel" | "localId" | "xeroObjectType" | "xeroObjectId" | "role" | "metadata">,
@@ -312,7 +291,7 @@ async function knownOnlyFromThisNote(db: Db, payment: RefundedPayment, link: Sto
  */
 export async function refuseReplacedRetiredNote(
   db: Db,
-  input: { link: StoredRefundNoteLink; amountCents: number; completingTaskId?: string },
+  input: { link: StoredRefundNoteLink; amountCents: number; completingTaskId?: string; format: ClubFormat },
 ): Promise<void> {
   const { link } = input;
   const name = retiredNoteName(link.xeroObjectNumber);
@@ -351,27 +330,7 @@ export async function refuseReplacedRetiredNote(
     refuse(noteWaitingMessage("this payment", link.xeroObjectNumber));
   }
 
-  const refuseBesideHandBack = async () => {
-    // A card payment's total is what Stripe refunded, with the note or without it (`INV-PAY-126`), so no hand-back leaves it out.
-    if (payment.source === PaymentSource.STRIPE || !(await handBackRaisedSince(db, paymentId, since))) return;
-    refuse(`A hand-back for booking ${formatBookingReference(payment.bookingId)} ${retiredAt ? "was" : "may have been"} raised after ${name} was retired and is still open, so it may leave out its refund: counting the note again and paying both could refund the member twice. Dismiss that item on the refund list (if it asks why, as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}"), undo the retirement, then put the item back on the queue if the member is still owed it. Nothing was changed.`);
-  };
-
-  if (link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE) {
-    await refuseBesideHandBack();
-    const refundRequestId = readRefundRequestIdFromPayload(link.metadata);
-    if (refundRequestId && (await refundRequestOwnNotes(paymentId, refundRequestId, db)).live) replaced("its refund request has another credit note");
-    return;
-  }
-
   const resolved = await readResolvedRefundCreditNoteCoverage(paymentId, db);
-  if (resolved.unreadableOperationIds.length > 0) refuse("Refund-note coverage could not be read. Resolve the Xero operation before undoing. Nothing was changed.");
-  const cannotCount = (because: string, next: string) => refuse(`${name} cannot be counted again: ${because}. Nothing was changed. ${next}`);
-  const haveChecked = "If it records a refund of its own, have the payment's records checked first.";
-  const twin = await noteOfSameHandBack(db, link, payment.bookingId, input.amountCents, resolved);
-  if (twin?.number) cannotCount(`credit note ${twin.number} already records the same refund`, `Void whichever of the two is the duplicate in Xero. If that is ${twin.number}, then undo the retirement of ${link.xeroObjectNumber ?? "this credit note"} again.`);
-  // One recorded by hand with no number cannot be named or voided from here.
-  if (twin) cannotCount("another credit note already records the same refund", haveChecked);
   const detail = await db.paymentTransaction.aggregate({ where: { paymentId }, _sum: { refundedAmountCents: true } });
   const detailCents = Math.max(0, detail._sum.refundedAmountCents ?? 0);
   // What the open follow-ups about this refund took back out of the records goes back with the undo.
@@ -380,9 +339,39 @@ export async function refuseReplacedRetiredNote(
   // Less the refunds no refund note answers: account credit, and a booking edit's or refund request's, which have notes of their own.
   const noteCashCents = (await refundNoteCashCents(db, payment, detailCents)) + comingBackCents;
   const coveredElsewhereCents = await sumRefundCreditNoteCoverageCents(paymentId, resolved, db);
+
+  // The two hand-back questions, asked last, of an undo that would otherwise go through. A card payment's total is what
+  // Stripe refunded, with the note or without it (`INV-PAY-126`), so no hand-back leaves it out.
+  const bank = payment.source !== PaymentSource.STRIPE;
+  const refuseEditPastPaid = async (noteCents: number) => {
+    // The open follow-ups are left out of these refunds: they are open hand-backs, which `editHandBackPastPaid` adds.
+    const refundedCents = detailCents + Math.max(0, coveredElsewhereCents + noteCents - noteCashCents);
+    const edit = bank ? await editHandBackPastPaid(db, { paymentId, paidCents: payment.amountCents, refundedCents }) : null;
+    if (edit) refuse(editHandBackPastPaidMessage(name, payment.bookingId, edit, payment.amountCents, input.format));
+  };
+  const refuseRaisedSince = async () => {
+    if (bank && (await handBackRaisedSince(db, paymentId, since))) refuse(handBackRaisedSinceMessage(name, payment.bookingId, retiredAt !== undefined));
+  };
+
+  if (link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE) {
+    // Its refund is on record as the request's own, so the note adds nothing to the total.
+    await refuseEditPastPaid(0);
+    await refuseRaisedSince();
+    const refundRequestId = readRefundRequestIdFromPayload(link.metadata);
+    if (refundRequestId && (await refundRequestOwnNotes(paymentId, refundRequestId, db)).live) replaced("its refund request has another credit note");
+    return;
+  }
+
+  if (resolved.unreadableOperationIds.length > 0) refuse("Refund-note coverage could not be read. Resolve the Xero operation before undoing. Nothing was changed.");
+  const cannotCount = (because: string, next: string) => refuse(`${name} cannot be counted again: ${because}. Nothing was changed. ${next}`);
+  const haveChecked = "If it records a refund of its own, have the payment's records checked first.";
+  const twin = await noteOfSameHandBack(db, link, payment.bookingId, input.amountCents, resolved);
+  if (twin?.number) cannotCount(`credit note ${twin.number} already records the same refund`, `Void whichever of the two is the duplicate in Xero. If that is ${twin.number}, then undo the retirement of ${link.xeroObjectNumber ?? "this credit note"} again.`);
+  // One recorded by hand with no number cannot be named or voided from here.
+  if (twin) cannotCount("another credit note already records the same refund", haveChecked);
   const withThisCents = coveredElsewhereCents + input.amountCents;
   // The records hold a refund for this note beside every other one's.
-  if (withThisCents <= noteCashCents) return;
+  if (withThisCents <= noteCashCents) return refuseEditPastPaid(input.amountCents);
 
   // They do not: the refund is noted twice, or was known only from this note.
   const knownFromNote = followUps.length === 0 && coveredElsewhereCents >= noteCashCents
@@ -408,7 +397,8 @@ export async function refuseReplacedRetiredNote(
       ? "this payment's other credit notes already cover the refunds its records show"
       : "with it, this payment's credit notes would come to more than was refunded");
   }
-  await refuseBesideHandBack();
+  await refuseEditPastPaid(input.amountCents);
+  await refuseRaisedSince();
 }
 
 /** What the retirement, and the void follow-ups that read it as one, wrote on a link: all of it goes with the retirement. */
@@ -535,8 +525,8 @@ export async function restoreRetiredRefundNoteLink(tx: Db, link: StoredRefundNot
  * written. `completingTaskId` is the follow-up the caller is closing beside them, which replaced nothing.
  */
 export async function restoreRetiredRefundNoteLinks(
-  tx: Db, links: readonly StoredRefundNoteLink[], note: LiveRefundNoteReading & { amountCents: number }, completingTaskId?: string,
+  tx: Db, links: readonly StoredRefundNoteLink[], note: LiveRefundNoteReading & { amountCents: number }, format: ClubFormat, completingTaskId?: string,
 ): Promise<void> {
-  for (const link of links) await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents, completingTaskId });
+  for (const link of links) await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents, completingTaskId, format });
   for (const link of inRestoreOrder(links)) await restoreRetiredRefundNoteLink(tx, link, note);
 }

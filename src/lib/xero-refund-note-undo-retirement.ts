@@ -124,8 +124,8 @@ async function readStanding(creditNoteId: string) {
 }
 
 /** Every link of the note is asked, so an undo that could not finish on one payment never starts on another. */
-async function refuseIfReplaced(retired: readonly StoredRefundNoteLink[], amountCents: number): Promise<void> {
-  for (const link of retired) await refuseReplacedRetiredNote(prisma, { link, amountCents });
+async function refuseIfReplaced(retired: readonly StoredRefundNoteLink[], amountCents: number, format: ClubFormat): Promise<void> {
+  for (const link of retired) await refuseReplacedRetiredNote(prisma, { link, amountCents, format });
 }
 
 /** The invoices the app itself recorded this note against: the one it was made for, and every allocation it has seen. */
@@ -198,7 +198,7 @@ async function readLiveNote(input: { link: StoredRefundNoteLink; retired: readon
  * floor's alert, and is owed until it finishes. A follow-up's completion needs none of this, for it is refused unless
  * the payment's records hold the note's whole refund, and it rebuilds the total from them.
  */
-async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, paymentIds: readonly string[], by: RetirementUndoneBy): Promise<boolean> {
+async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, paymentIds: readonly string[], by: RetirementUndoneBy, format: ClubFormat): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     for (const paymentId of paymentIds) await lockPaymentForRefundedTotal(tx, paymentId);
@@ -208,7 +208,7 @@ async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, pay
     if (retired.length === 0) throw new ManualBookingPaymentError(retirementNotStandingMessage(links[0] ?? null), 409);
     if (retired.some((link) => link.localModel === "Payment" && !paymentIds.includes(link.localId))) return false;
     if ((await openFollowUpsOf(tx, retired)).length > 0) return false;
-    await restoreRetiredRefundNoteLinks(tx, retired, note);
+    await restoreRetiredRefundNoteLinks(tx, retired, note, format);
     for (const id of paymentIds) await decideBankTransferRefundedTotal(tx, { id, invoiceId: null, creditNoteId: note.creditNoteId }, true);
     await recordRetirementUndoneBy(tx, by, note, retired);
     return true;
@@ -228,9 +228,9 @@ async function undoStandingRetirement(input: { note: VerifiedHandMadeRefundNote;
       if (changed) return;
       throw new ManualBookingPaymentError(retirementNotStandingMessage((await storedRefundNoteLinks(note.creditNoteId, prisma))[0] ?? null), 409);
     }
-    await refuseIfReplaced(retired, note.amountCents);
+    await refuseIfReplaced(retired, note.amountCents, input.format);
     if (followUps.length === 0) {
-      if (await restoreLinksWithoutFollowUp(note, paymentIds, by)) {
+      if (await restoreLinksWithoutFollowUp(note, paymentIds, by, input.format)) {
         changed = true;
         input.onChanged(null);
       }
@@ -283,7 +283,7 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
     const recountOnly = link !== undefined && retired.length === 0 && owesRecount(link);
     audit.recountOnly = recountOnly;
     if (!link || (!isStandingRetirement(link) && !recountOnly)) throw new XeroSyncNowError(retirementNotStandingMessage(link ?? null), 409);
-    await refuseIfReplaced(retired, (await retiredLinkFigureCents(prisma, link)) ?? 0);
+    await refuseIfReplaced(retired, (await retiredLinkFigureCents(prisma, link)) ?? 0, input.format);
 
     const organisation = await missingRefundNoteOrganisation();
     audit.organisationName = organisation.organisationName;

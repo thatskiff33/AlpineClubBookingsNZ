@@ -403,11 +403,12 @@ export type RefundAppealCapDb = Pick<PrismaClient, "manualRefundTask" | "memberC
 
 /**
  * #3827 (`INV-PAY-118`): the sum of EVERY open hand-back on one payment - any
- * kind, the cancellation's own included. Only a refund appeal's cap reads
- * this; an edit or a cancel reads `openNonCancellationHandBackCents`, which
- * leaves the cancellation's task out by design.
+ * kind, the cancellation's own included. A refund appeal's cap reads this, and
+ * so does the undo of a refund note's retirement beside an edit's hand-back
+ * (`INV-PAY-189`); an edit or a cancel reads `openNonCancellationHandBackCents`,
+ * which leaves the cancellation's task out by design.
  */
-export async function openHandBackCentsForRefundAppeal(
+export async function openHandBackCents(
   db: Pick<PrismaClient, "manualRefundTask">,
   paymentId: string,
 ): Promise<number> {
@@ -465,7 +466,7 @@ export async function refundAppealHandedBackParts(
   supersededHeldBack: SupersededCaptureHeldBackReading = { byTransaction: new Map(), totalCents: 0 },
 ): Promise<RefundAppealHandedBack> {
   return {
-    handBackCents: await openHandBackCentsForRefundAppeal(db, payment.id),
+    handBackCents: await openHandBackCents(db, payment.id),
     lateCashCreditCents: await sumInternetBankingMintedCentsForBookings(db, [payment.bookingId]),
     cardRefundOwedCents: await openCardRefundDebtCents(db, payment.id, supersededHeldBack),
   };

@@ -328,14 +328,14 @@ export async function refuseAlreadyRecordedHandMadeNote(
  */
 async function recordRetirementUndoneInTransaction(
   tx: Prisma.TransactionClient,
-  input: { paymentId: string; task: { id: string; occurrenceKey: string | null }; amountCents: number; note: VerifiedHandMadeRefundNote; by: RetirementUndoneBy },
+  input: { paymentId: string; task: { id: string; occurrenceKey: string | null }; amountCents: number; note: VerifiedHandMadeRefundNote; by: RetirementUndoneBy; format: ClubFormat },
 ): Promise<void> {
-  const { note, paymentId } = input;
+  const { note, paymentId, format } = input;
   const taskId = input.task.id;
   const links = await storedRefundNoteLinks(note.creditNoteId, tx);
   const link = links.find((row) => row.localId === paymentId && isRefundNoteLinkOf(row));
   if (!link || !isStandingRetirement(link)) throw new ManualBookingPaymentError(retirementNotStandingMessage(link ?? null), 409);
-  await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents, completingTaskId: taskId });
+  await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents, completingTaskId: taskId, format });
   const followUps = await followUpsOfRetiredNote(tx, link, taskId);
   if (!followUps.some((task) => task.id === taskId)) throw new ManualBookingPaymentError(changedWhileUndoingMessage(note.creditNoteNumber), 409);
   if (followUps.length > 1) {
@@ -350,7 +350,7 @@ async function recordRetirementUndoneInTransaction(
       },
     });
     const others = links.filter((row) => row.id !== link.id && isStandingRetirement(row) && (row.localModel !== "Payment" || row.localId === paymentId));
-    await restoreRetiredRefundNoteLinks(tx, others, note, taskId);
+    await restoreRetiredRefundNoteLinks(tx, others, note, format, taskId);
     await recordRetirementUndoneBy(tx, input.by, note, [link, ...others]);
   }
   if (!isBankRefundVoidKeyOfNote(input.task.occurrenceKey, paymentId, note.creditNoteId)) return;
@@ -570,6 +570,7 @@ export async function recordBankRefundVoidAnswerInTransaction(input: {
   route: { kind: string; paymentId?: string | null; refundCents?: number } | null;
   answer: ResolvedBankRefundVoidAnswer | null;
   actingMemberId: string;
+  format: ClubFormat;
   store: Prisma.TransactionClient;
 }): Promise<void> {
   const followUp = isBankRefundVoidFollowUpTask(input.task);
@@ -584,7 +585,7 @@ export async function recordBankRefundVoidAnswerInTransaction(input: {
     if (route?.kind !== "local-allocation" || !route.paymentId || !route.refundCents || route.refundCents <= 0) {
       throw new ManualBookingPaymentError("This refund cannot be put back on the payment's records, so its credit note's retirement was not undone. Nothing was changed.", 409);
     }
-    await recordRetirementUndoneInTransaction(input.store, { paymentId: route.paymentId, task: input.task, amountCents: route.refundCents, note: answer.note, by: answer.by });
+    await recordRetirementUndoneInTransaction(input.store, { paymentId: route.paymentId, task: input.task, amountCents: route.refundCents, note: answer.note, by: answer.by, format: input.format });
     return;
   }
   if (!answer || route?.kind !== "local-allocation" || !route.paymentId || !route.refundCents || route.refundCents <= 0) return;
