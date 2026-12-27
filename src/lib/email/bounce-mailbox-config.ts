@@ -15,6 +15,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { cancelGoogleGrant, googleAccessCancelNext, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
+import { whyNotTheLiveSite } from "./bounce-mailbox-live-site";
 import { bounceMailboxRedirectUri, type ProviderFetch } from "./bounce-mailbox-oauth";
 import {
   BOUNCE_MAILBOX_OAUTH_IMAP,
@@ -149,10 +150,11 @@ async function readBounceMailboxSecrets(db: Pick<Prisma.TransactionClient, "inte
 }
 
 export async function getBounceMailboxStatus(): Promise<BounceMailboxStatus> {
-  const [row, secrets, pending] = await Promise.all([
+  const [row, secrets, pending, notReadBecause] = await Promise.all([
     prisma.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } }),
     readBounceMailboxSecrets(prisma),
     readIntegrationCredentialRow(prisma, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY),
+    whyNotTheLiveSite(),
   ]);
   const signIn = row?.signIn ?? "PASSWORD";
   return {
@@ -174,6 +176,7 @@ export async function getBounceMailboxStatus(): Promise<BounceMailboxStatus> {
     lastCheckOutcome: row?.lastCheckOutcome ?? null,
     lastBouncesApplied: row?.lastBouncesApplied ?? null,
     nonBounceMessagesSeen: row?.nonBounceMessagesSeen ?? 0,
+    notReadBecause,
   };
 }
 

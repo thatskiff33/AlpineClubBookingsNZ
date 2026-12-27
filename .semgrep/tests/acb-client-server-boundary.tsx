@@ -88,7 +88,7 @@ import { readEnvironmentClubFormatSeed } from "@/lib/club-format-env";
 // ruleid: acb-client-server-boundary
 import { readEnvironmentRoleDeclaration } from "@/lib/environment-role-declaration";
 // ruleid: acb-client-server-boundary
-import { getEnvironmentRole } from "@/lib/environment-role";
+import { resolveEnvironmentRole } from "@/lib/environment-role";
 
 // RE-EXPORTS. `export … from …` evaluates the module and puts it in the bundle
 // exactly as an import does, while reading like harmless barrel plumbing. All

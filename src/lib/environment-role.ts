@@ -457,6 +457,11 @@ export function decideEnvironmentRole(
  * changes WHICH connection answers and nothing about the answer: the declaration
  * still comes from the process environment, and `decideEnvironmentRole` is the
  * same pure function either way. Omit it everywhere else.
+ *
+ * There is deliberately no `isProduction()` / `isStaging()` convenience helper.
+ * A boolean cannot express UNKNOWN, so every such helper forces a caller to
+ * collapse it into one of the other two — and whichever it picks is a silent
+ * policy decision made at the call site instead of here.
  */
 export async function resolveEnvironmentRole(
   store?: EnvironmentSafetySettingsStore,
@@ -464,17 +469,4 @@ export async function resolveEnvironmentRole(
   const declaration = readEnvironmentRoleDeclaration();
   const databaseOverride = await readEnvironmentRoleDatabaseOverride(store);
   return decideEnvironmentRole(declaration, databaseOverride);
-}
-
-/**
- * The effective role alone, for the callers that only need to branch on it
- * (#3035's delivery boundary, #3036's Xero containment).
- *
- * There is deliberately no `isProduction()` / `isStaging()` convenience helper.
- * A boolean cannot express UNKNOWN, so every such helper forces a caller to
- * collapse it into one of the other two — and whichever it picks is a silent
- * policy decision made at the call site instead of here.
- */
-export async function getEnvironmentRole(): Promise<EnvironmentRole> {
-  return (await resolveEnvironmentRole()).role;
 }

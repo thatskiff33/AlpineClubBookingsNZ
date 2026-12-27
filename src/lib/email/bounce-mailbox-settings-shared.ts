@@ -1,5 +1,7 @@
 import type { BounceMailboxCheckOutcome } from "@prisma/client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
+import type { DeliveryBlockReason } from "@/lib/environment-delivery-policy";
 import type { IntegrationCredentialNamespace } from "@/lib/integration-credential-namespaces";
 import { isBlockedDestinationHost, normaliseDestinationHost } from "@/lib/private-destination-hosts";
 import type { BounceMailboxSignInMethod } from "./bounce-mailbox-oauth-shared";
@@ -63,6 +65,28 @@ export type BounceMailboxDraft = {
 /** Whether a stored secret can be used: saved, never saved, or saved under a key that changed. */
 export type BounceMailboxSecretState = "set" | "not-set" | "needs-reentry";
 
+/** How the card and the audit log word a site that has not been confirmed as the live one, whatever it held back. */
+export const NOT_THE_LIVE_SITE = "this site is not confirmed as the club's live site";
+
+/** ALP-1181: why this site does not read the mailbox (`INV-INT-057`): it is a copy, or it cannot tell what it is. */
+export type BounceMailboxNotReadReason = "copy" | DeliveryBlockReason;
+
+const DECLARE_THIS_SITE =
+  "If this is the live site, ask whoever runs it to set APP_ENVIRONMENT_ROLE=production and restart it. If it is a copy, set it to non-production.";
+
+/** The card's words for each reason, and the failed run's: what is not happening, why, and what to do. */
+export const BOUNCE_MAILBOX_NOT_READ: Readonly<Record<BounceMailboxNotReadReason, string>> = {
+  copy:
+    `This site does not read the mailbox, because it is set as a copy, not the club's live site. Reading it here would mark the live site's bounce reports as read. Nothing needs doing on a copy. Any last check shown here may be the live site's, from before this copy was made. If this is the live site, ask a Full Admin to open ${adminMenuPath("environment")}, which says what makes it a copy.`,
+  declaration_missing:
+    `Bounces are not being read, because ${NOT_THE_LIVE_SITE}: APP_ENVIRONMENT_ROLE is not set. ${DECLARE_THIS_SITE}`,
+  declaration_invalid:
+    `Bounces are not being read, because ${NOT_THE_LIVE_SITE}: APP_ENVIRONMENT_ROLE is set to something other than production or non-production. ${DECLARE_THIS_SITE}`,
+  // The declaration may be right already, so this does not send anyone to change it.
+  override_unreadable:
+    `Bounces are not being read, because ${NOT_THE_LIVE_SITE}: it could not read its own safety setting from the database. It tries again every 30 minutes. If this message stays, ask whoever runs the site to check the database and that every migration has been applied.`,
+};
+
 /** What the admin route answers and the screen shows; never the password, client secret or token. */
 export type BounceMailboxStatus = {
   settings: BounceMailboxDraft | null;
@@ -88,6 +112,8 @@ export type BounceMailboxStatus = {
   lastBouncesApplied: number | null;
   /** Messages read in this mailbox that were not bounce reports. Only the number is kept. */
   nonBounceMessagesSeen: number;
+  /** ALP-1181: why this site does not read the mailbox, asked afresh with each status; null on the club's live site. */
+  notReadBecause: BounceMailboxNotReadReason | null;
 };
 
 /** Where a new setup starts: IMAP over TLS on its standard port, reading the inbox. */

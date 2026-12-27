@@ -144,6 +144,8 @@ files=(
   src/lib/__tests__/late-capture-card-refund-note-cap.realdb.test.ts
   # #5535: a dashboard refund's answer, its Undo and a later failure in the member-money journal.
   src/lib/__tests__/card-refund-dashboard-answer-journal.realdb.test.ts
+  # ALP-1129: a debt the payment's other refunds already cover is held, and one nothing has paid is still sent.
+  src/lib/__tests__/card-refund-debts-covered.realdb.test.ts
   # #5535: a re-send after a dashboard refund fails is held on the app's own refund made under an earlier key.
   src/lib/__tests__/card-refund-earlier-key.realdb.test.ts
   # #5473: the journal's GST on supplementary invoices and edit credit notes, over the Xero fake.

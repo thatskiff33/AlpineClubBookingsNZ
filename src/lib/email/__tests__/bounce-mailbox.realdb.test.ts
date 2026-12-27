@@ -170,7 +170,11 @@ let oauth: typeof import("../bounce-mailbox-oauth");
     else process.env.AUTH_SECRET = savedAuthSecret;
   });
 
-  /** Declare the club's live site: only it asks Google to cancel an access (`INV-CONFIG-003`). */
+  /**
+   * Declare the club's live site: only it reads the mailbox (`INV-INT-057`) and
+   * asks Google to cancel an access. Per test, so one that asks Google does so
+   * on purpose, with Google stubbed.
+   */
   const asLiveSite = () => vi.stubEnv(ENVIRONMENT_ROLE_ENV_VAR, "production");
   /** Google's revocation endpoint, stubbed: it confirms. */
   const googleConfirms = () => vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 200 }));
@@ -185,6 +189,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   }
 
   it("applies a bounce to the one email it names, blocks the address, and records where it got to", async () => {
+    asLiveSite();
     const named = await sent(NAMED_ID);
     const other = await sent(OTHER_ID);
     await nameMailbox();
@@ -209,6 +214,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   });
 
   it("changes nothing reading the same bounce again", async () => {
+    asLiveSite();
     await sent(NAMED_ID);
     await nameMailbox();
     const message = { uid: 7n, raw: postfixBounce(NAMED_ID) };
@@ -224,7 +230,24 @@ let oauth: typeof import("../bounce-mailbox-oauth");
     expect(await suppression()).toEqual(before);
   });
 
+  it("leaves the mailbox and its saved position alone on a copy of the live site (ALP-1181)", async () => {
+    vi.stubEnv(ENVIRONMENT_ROLE_ENV_VAR, "non-production");
+    const named = await sent(NAMED_ID);
+    await nameMailbox();
+    const before = await prisma.bounceMailboxSettings.findUniqueOrThrow({ where: { id: "default" } });
+    const open = fakeMailbox([{ uid: 8n, raw: postfixBounce(NAMED_ID) }]);
+
+    await expect(runBounceMailboxJob({ open })).resolves.toEqual({ status: "SKIPPED", reason: "not-live-site" });
+
+    expect(open).not.toHaveBeenCalled();
+    expect(open.markedRead).toEqual([]);
+    expect(await statusOf(named.id)).toBe("SENT");
+    expect(await suppression()).toBeNull();
+    expect(await prisma.bounceMailboxSettings.findUniqueOrThrow({ where: { id: "default" } })).toEqual(before);
+  });
+
   it("changes nothing for a forged id or another address", async () => {
+    asLiveSite();
     const named = await sent(NAMED_ID);
     await nameMailbox();
     await runBounceMailboxJob({
@@ -284,6 +307,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   }
 
   it("counts one temporary bounce once when two runs reach its email together", async () => {
+    asLiveSite();
     const named = await sent(NAMED_ID);
     await nameMailbox();
     const message = { uid: 11n, raw: expiredBounce(NAMED_ID) };
@@ -300,6 +324,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   });
 
   it("writes no suppression when another writer marks the email while the run waits to", async () => {
+    asLiveSite();
     const named = await sent(NAMED_ID);
     await nameMailbox();
     // The run finds the email unmarked, then queues on its row. The holder
@@ -320,6 +345,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   });
 
   it("counts one temporary bounce once across runs started together, round after round", async () => {
+    asLiveSite();
     for (let round = 0; round < 5; round += 1) {
       await cleanUp();
       resetCache();
@@ -360,6 +386,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   });
 
   it("marks the bounce report as read, and of other mail keeps only a count that moves with the read position", async () => {
+    asLiveSite();
     await sent(NAMED_ID);
     await nameMailbox();
     const first = [ordinaryMail(20n), { uid: 21n, raw: postfixBounce(NAMED_ID) }, ordinaryMail(22n)];

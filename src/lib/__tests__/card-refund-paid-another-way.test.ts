@@ -231,6 +231,7 @@ vi.mock("@/lib/prisma", () => {
   };
 });
 
+import { closedAfterHold, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import {
   CardRefundPaidAnotherWayError,
   closeCardRefundPaidAnotherWay,
@@ -371,7 +372,7 @@ describe("closing a dead card refund as paid another way", () => {
     await close();
 
     expect(mocks.claim).toHaveBeenCalledWith({
-      where: { id: "op-1", ...deadCardRefundOperationWhere, allocationPlan: { equals: deadOperation().allocationPlan } },
+      where: { id: "op-1", ...deadCardRefundOperationWhere, allocationPlan: { equals: deadOperation().allocationPlan }, lastError: deadOperation().lastError },
       data: expect.objectContaining({
         status: "SUCCEEDED",
         nextRetryAt: null,
@@ -1247,6 +1248,21 @@ describe("a close that must not happen writes nothing", () => {
     await expectRefusal(refused, 409);
     await expect(refused).rejects.toThrow("changed while you were closing it");
     expect(calls).toEqual(["lock(1)", "read-operation", "lock-payment-row", "read-payment", "claim"]);
+  });
+
+  it("MUTATION (INV-PAY-186): a failure that rewrites a held row's words between its read and the claim fails the claim", async () => {
+    // The row as it stands at the claim: a refund failed after the close read it, and the words now name one more (`tellOfHeldRows`).
+    const stored = refundsToCheckSentence(["re_held", "re_failed"]);
+    mocks.findOperation.mockResolvedValue(deadOperation({ lastError: refundsToCheckSentence(["re_held"]) }));
+    mocks.claim.mockImplementation(async ({ where }: { where: { lastError?: string | null } }) => ({ count: where.lastError === stored ? 1 : 0 }));
+    const refused = close();
+    await expectRefusal(refused, 409);
+    await expect(refused).rejects.toThrow("changed while you were closing it");
+    expect(calls).toEqual(["lock(1)", "read-operation", "lock-payment-row", "read-payment", "claim"]);
+    // Read with the words as they stand, it closes, and keeps every refund they name.
+    mocks.findOperation.mockResolvedValue(deadOperation({ lastError: stored }));
+    await close();
+    expect(mocks.claim).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastError: closedAfterHold(stored, PAID_ANOTHER_WAY_MARKER) }) }));
   });
 
   it("a second click that reads the refund already closed never reaches the claim", async () => {

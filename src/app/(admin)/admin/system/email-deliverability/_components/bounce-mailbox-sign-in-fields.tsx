@@ -147,7 +147,7 @@ export function useSignInResult(): SignInResult & {
     if (!startedHere) return;
     setResult({
       success: isBounceMailboxOAuthProvider(connected)
-        ? `Signed in with ${BOUNCE_MAILBOX_PROVIDER_LABEL[connected]}. The mailbox is read within 30 minutes.`
+        ? `Signed in with ${BOUNCE_MAILBOX_PROVIDER_LABEL[connected]}.`
         : "",
       error: isBounceMailboxSignInError(error) ? BOUNCE_MAILBOX_SIGN_IN_ERRORS[error] : "",
       unsavedGoogleAccess: isBounceMailboxSignInError(error) && leavesGoogleAccess(error),
@@ -212,7 +212,9 @@ export function BounceMailboxLastCheck({ status }: { status: BounceMailboxStatus
         (status.lastCheckOutcome === "OK" && status.lastBouncesApplied !== null
           ? `, ${status.lastBouncesApplied} ${status.lastBouncesApplied === 1 ? "bounce" : "bounces"} applied.`
           : ".")
-      : "Not checked yet. The first check runs within 30 minutes.";
+      : status?.notReadBecause
+        ? "Not checked yet."
+        : "Not checked yet. The first check runs within 30 minutes.";
   const otherMail = status?.nonBounceMessagesSeen ?? 0;
   const otherMailNote =
     otherMail === 1

@@ -599,7 +599,9 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   Admin → Help & system → Email Deliverability. The server, user name and folder
   live in `BounceMailboxSettings`; changing the server or user name requires
   the password again in the same save, so a stored password is never sent to
-  a server it was not entered for. For a Google or Microsoft mailbox (#5518,
+  a server it was not entered for. The job uses the stored password or token
+  only on the club's declared live site (`INV-INT-057`), so a restored copy
+  holding them, with the live key, does not open the mailbox by itself. For a Google or Microsoft mailbox (#5518,
   `INV-INT-052`) it holds instead the club's OAuth client secret, the refresh
   token, and while a sign-in is under way a pending sign-in (the app, its
   secret, the `state` and PKCE verifier, the admin and an expiry at the end

@@ -234,7 +234,7 @@ const NOT_ENVIRONMENT_SAFETY_READS: Allowance[] = [
     // BUILD" is what separates a developer running `next dev`, where resolving
     // to localhost:3010 is the expected answer, from a deploy where it means
     // nothing is configured. Whether the installation is PRODUCTION — the
-    // question `getEnvironmentRole()` answers from the declaration and the
+    // question `resolveEnvironmentRole()` answers from the declaration and the
     // database override — would not change the address either, and asking it
     // would put a database read on the per-click join path to decide whether to
     // print a line.
@@ -336,7 +336,7 @@ function censusReads(): Map<string, number> {
 
 const REMEDY =
   `Deciding whether this installation is production is ` +
-  `resolveEnvironmentRole() / getEnvironmentRole() in src/lib/environment-role.ts, ` +
+  `resolveEnvironmentRole() in src/lib/environment-role.ts, ` +
   `which reads the ${ENVIRONMENT_ROLE_ENV_VAR} declaration and the database ` +
   `safer override and answers PRODUCTION / NON_PRODUCTION / UNKNOWN ` +
   `(INV-CONFIG-003). NODE_ENV is a build mode and APP_RUNTIME_ROLE is a ` +
@@ -433,7 +433,7 @@ describe("environment-role inference census (INV-CONFIG-003)", () => {
         `production?" that does not consult the database safer override, so a ` +
         `copy an administrator has deliberately forced safer would still be ` +
         `treated as the live site by that caller (INV-CONFIG-003). Call ` +
-        `resolveEnvironmentRole() / getEnvironmentRole() from ` +
+        `resolveEnvironmentRole() from ` +
         `src/lib/environment-role.ts instead, or readEnvironmentRoleDeclaration() ` +
         `if you genuinely want the deployment's declaration alone and not the ` +
         `effective role — which is what src/lib/health-check.ts does, and why it ` +

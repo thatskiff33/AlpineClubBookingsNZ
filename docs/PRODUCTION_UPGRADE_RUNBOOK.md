@@ -1806,8 +1806,8 @@ event, not a recurring one.
 Open **Admin → Club settings → Setup** and read the **Production Or Non-Production** step. It
 must say **production**, with a green tick. A deployment that declares
 *non-production* shows an amber warning there instead (#4980), saying members are
-getting no email and Xero contact addresses are being replaced, until an
-administrator acknowledges it as a real copy. **Admin → Club settings →
+getting no email, Xero contact addresses are being replaced and the bounce mailbox
+is not being read, until an administrator acknowledges it as a real copy. **Admin → Club settings →
 Environment Safety** (`/admin/settings/environment`) says the same in more detail.
 
 If it says anything else, member email and writes into the club's Xero

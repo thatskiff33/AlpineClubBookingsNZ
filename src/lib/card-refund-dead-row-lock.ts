@@ -41,7 +41,9 @@ import { onPlanWhere } from "@/lib/card-refund-plan-write";
  * still dead (`deadCardRefundOperationWhere`) and still on the plan read
  * (`onPlanWhere`; #4312 F2, `INV-ADDPAY-047`). A close moves it to SUCCEEDED and
  * a re-arm to PENDING with its attempts reset, so of any two settlements of one
- * row the second matches nothing and writes nothing (#4492).
+ * row the second matches nothing and writes nothing (#4492). "Paid another way"
+ * holds its claim to the `lastError` it read as well (`INV-PAY-186`): it keeps the
+ * refunds those words name, and this lock is taken after the row is read.
  */
 
 /** What a settlement says when the row is not one it may settle. */
@@ -114,7 +116,7 @@ export async function lockDeadCardRefundRow(
   return { operation, payment, booking };
 }
 
-/** The one status-guarded claim every settlement writes: still dead, still on the plan read. */
+/** The one status-guarded claim every settlement writes: still dead, still on the plan read. `closeCardRefundPaidAnotherWay` adds `lastError`. */
 export function deadRowClaimWhere(operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): Prisma.PaymentRecoveryOperationWhereInput {
   return { id: operation.id, ...deadCardRefundOperationWhere, ...onPlanWhere(operation.allocationPlan) };
 }

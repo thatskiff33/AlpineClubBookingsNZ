@@ -52,7 +52,7 @@ import {
   ENVIRONMENT_ROLE_ENV_VAR,
   type EnvironmentRoleDeclaration,
 } from "@/lib/environment-role-declaration";
-import { getEnvironmentRole, type EnvironmentRole } from "@/lib/environment-role";
+import { resolveEnvironmentRole, type EnvironmentRole } from "@/lib/environment-role";
 
 /**
  * Declare what this suite's installation is.
@@ -126,7 +126,7 @@ export async function expectEnvironmentRolePremise(
   expected: EnvironmentRole,
 ): Promise<void> {
   expect(
-    await getEnvironmentRole(),
+    (await resolveEnvironmentRole()).role,
     `This suite means to run as ${expected}. It is not, so #3035's delivery ` +
       `boundary will behave differently from what the assertions below expect. ` +
       `Check BOTH halves: declareEnvironmentRole("...") for the ` +

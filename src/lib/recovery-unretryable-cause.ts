@@ -7,7 +7,7 @@
  * the next attempt will meet again, which only burns the backoff before anyone
  * hears of it.
  *
- * Five such refusals today. The first: an edit's ask write that finds its intent already
+ * Six such refusals today. The first: an edit's ask write that finds its intent already
  * recorded for another edit (`AdditionalAskAttributionConflictError`,
  * `INV-MOD-060`). Edit X's recovery adopted edit Y's intent, Y's write was
  * refused, and Y's retry that re-derives the same figure (the frozen fallback,
@@ -33,6 +33,10 @@
  * cardholder back, so every retry is refused the same way until a person acts.
  * Stripe was not asked for it; the row goes dead for the treasurer.
  *
+ * The sixth (ALP-1129, `INV-PAY-186`): a card refund whose payment has another
+ * card charge that Stripe says does not exist (`OtherCardChargeUnreadError`),
+ * so the app cannot see whether a refund there already paid the debt.
+ *
  * So the runner's failure path (`failPaymentRecoveryOperation`) ends the
  * recovery on the first such failure, through the one terminal transition
  * (`markPaymentRecoveryOperationFailed`, `INV-PAY-056`): FAILED with no retry,
@@ -45,6 +49,7 @@ import { namedDisputes } from "@/lib/stripe-dispute-note";
 
 import { CARRIED_ASK_PAYMENT_WAIT_MAX_MS, CarriedAskPaymentWaitExpiredError } from "@/lib/additional-ask-recovery-replay";
 import { bookingModificationTypeLabel } from "@/lib/booking-money-lines";
+import { OtherCardChargeUnreadError } from "@/lib/card-refund-other-charge-unread";
 import logger from "@/lib/logger";
 import {
   AdditionalAskAttributionConflictError,
@@ -92,6 +97,7 @@ export async function unretryableRecoveryCause(
   if (isCardRefundReservationRefusal(error)) return CARD_REFUND_RESERVATION_REFUSED_CAUSE;
   const disputed = disputedCaptureRefusal(error);
   if (disputed) return disputedCaptureRefundCause(disputed.disputes);
+  if (error instanceof OtherCardChargeUnreadError && error.permanent) return error.message;
   if (operation.type !== PaymentRecoveryOperationType.CREATE_ADDITIONAL_PAYMENT_INTENT) {
     return null;
   }

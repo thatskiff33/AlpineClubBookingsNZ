@@ -199,9 +199,10 @@ vi.mock("@/lib/prisma", () => {
     },
     payment: {
       // #4858: the superseded runner's hold reads the attribution's relations; a fixture that names none has none.
-      findUnique: async (...args: unknown[]) => {
-        const row = (await mockPaymentFindUnique(...args)) as Record<string, unknown> | null | undefined;
-        const select = (args[0] as { select?: { refunds?: unknown } } | undefined)?.select;
+      // The resend preflight's reading of the payment's debts (INV-PAY-186) includes them, and a fixture sees one shape for both.
+      findUnique: async (query?: { select?: { refunds?: unknown }; include?: { refunds?: unknown } }) => {
+        const select = query?.select ?? (query?.include?.refunds ? query.include : undefined);
+        const row = (await mockPaymentFindUnique(select ? { ...query, select } : query)) as Record<string, unknown> | null | undefined;
         return row && select?.refunds ? { dashboardRefundAnswers: [], recoveryOperations: [], refunds: [], ...row } : row;
       },
       update: (...args: unknown[]) => mock4316.paymentUpdate(...args),
@@ -218,7 +219,11 @@ vi.mock("@/lib/prisma", () => {
     bookingEvent: {
       create: (...args: unknown[]) => mockBookingEventCreate(...args),
       findMany: (...args: unknown[]) => mockBookingEventFindMany(...args),
+      // INV-PAY-186: no cancellation and no debt closed by bank; the reading itself is `card-refund-debts-covered.realdb.test.ts`'s.
+      findFirst: async () => null,
     },
+    manualRefundTask: { findMany: async () => [] },
+    cardRefundDashboardAnswer: { findMany: async () => [] },
   };
   // #3954 review round 4: the additional-intent replay writes its row under a
   // claim hold, in one transaction, on these same mocks.
@@ -545,6 +550,7 @@ import {
   runPaymentRecoveryOperationNow,
   queueSupersededPaymentIntentRefundRecovery,
 } from "@/lib/payment-recovery";
+import { REFUNDS_BEYOND_DEBTS_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import {
@@ -559,6 +565,7 @@ import { PENDING_ASK_NETTED_BY_REDUCTION_NOTE } from "@/lib/additional-ask-recov
 import { WAITING_REISSUE_FOLDED_BY_INCREASE_NOTE } from "@/lib/additional-ask-reissue";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
+import { holdRowUnderPaymentLock } from "@/lib/card-refund-row-hold";
 
 /**
  * #4516 review: the superseded capture's SUCCEEDED flip is a status-guarded
@@ -1234,6 +1241,20 @@ describe("payment recovery worker", () => {
     expect(mockFollowSupersededAskInvoices).toHaveBeenCalledWith({ paymentId: "payment-1" });
   });
 
+  it("MUTATION (INV-PAY-186): the superseded runner has the payment's other captured charges listed with its own", async () => {
+    // A debt of the payment paid twice on another charge is only seen if that charge's refunds are listed before this one is sent.
+    mockPaymentRecoveryFindUnique.mockResolvedValue(makeOperation({ type: PaymentRecoveryOperationType.REFUND_SUPERSEDED_PAYMENT }));
+    const charge = { paymentId: "payment-1", amountCents: 10000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, source: PaymentSource.STRIPE };
+    mockPaymentTransactionFindUnique.mockResolvedValue({ ...charge, id: "txn-1", stripePaymentIntentId: "pi_superseded" });
+    mockPaymentTransactionFindMany.mockResolvedValueOnce([{ ...charge, id: "txn-2", stripePaymentIntentId: "pi_other_charge" }]);
+    mockListRefundsForPaymentIntent.mockClear();
+
+    await processPaymentRecoveryOperations({ limit: 1 });
+
+    expect(mockPaymentTransactionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { paymentId: "payment-1", id: { not: "txn-1" } } }));
+    expect(mockListRefundsForPaymentIntent.mock.calls.map(([intentId]) => intentId)).toEqual(expect.arrayContaining(["pi_superseded", "pi_other_charge"]));
+  });
+
   it("does not double-count a previously written refund when the recovery retries", async () => {
     // First attempt scenario: refund partially succeeded in Stripe and the
     // ledger entry was written, but the paymentTransaction row update never
@@ -1655,8 +1676,8 @@ describe("payment recovery worker", () => {
 
       expect(result).toMatchObject({ failed: 0 });
       expect(mockRefundPaymentTransactions).toHaveBeenCalledTimes(1);
-      // One read of the payment's refunds, the slice evidence's (#5535): the superseded row's hold makes none of its own.
-      expect(mockPaymentFindUnique.mock.calls.filter(([args]) => args?.select?.refunds)).toHaveLength(1);
+      // Two reads of the payment's refunds, the slice evidence's (#5535) and its debts' (INV-PAY-186): the superseded row's hold makes none of its own.
+      expect(mockPaymentFindUnique.mock.calls.filter(([args]) => args?.select?.refunds)).toHaveLength(2);
     });
   });
 
@@ -1859,6 +1880,68 @@ describe("payment recovery worker", () => {
       expect(mockPaymentRecoveryUpdateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCEEDED" }) }));
       expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(/: Stripe refund to check: re_dashboard\. .*Paid another way/) }), CLUB_FORMAT_TEST);
       expect(mockCreateAuditLog).toHaveBeenCalledWith(expect.objectContaining({ category: "payment", action: "booking-payment.card-refund.resend-held" }));
+    });
+
+    describe("a debt the payment's other refunds already cover (INV-PAY-186)", () => {
+      const REFUNDS = PaymentRecoveryOperationType.REFUND_BOOKING_MODIFICATION;
+      const SUPERSEDED = PaymentRecoveryOperationType.REFUND_SUPERSEDED_PAYMENT;
+      const earlier = new Date("2026-06-29T12:00:00.000Z");
+      /** An equal debt raised the day before closed on re_marked, and re_again had been made for it too. */
+      function paidTwice(type: PaymentRecoveryOperationType) {
+        const op = queueRefund(type);
+        const madeAt = new Date(earlier.getTime() + 60_000);
+        const other = makeOperation({ id: "recovery-paid", type: REFUNDS, status: "SUCCEEDED", idempotencyKey: "payment_recovery_modification_refund_mod-0", createdAt: earlier, succeededAt: op.createdAt, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4000, madeRefundId: "re_marked" }] });
+        const refunds = ["re_marked", "re_again"];
+        const read = mockPaymentFindUnique.getMockImplementation() ?? (async () => ({}));
+        mockPaymentFindUnique.mockImplementation(async (...args: unknown[]) => ({
+          ...((await read(...args)) as object), recoveryOperations: [other, op],
+          refunds: refunds.map((id) => ({ id, stripeRefundId: id, paymentTransactionId: "txn-1", amountCents: 4000, status: "succeeded", createdAt: madeAt, stripeCreatedAt: madeAt })),
+        }));
+        mockListRefundsForPaymentIntent.mockResolvedValue(refunds.map((id) => ({ ...dashboardRefund, id, created: madeAt.getTime() / 1000 })));
+        return op;
+      }
+      const audited = () => mockCreateAuditLog.mock.calls.filter(([entry]) => entry.action === "booking-payment.card-refund.resend-held");
+      const failures = () => mockPaymentRecoveryUpdateMany.mock.calls.map(([query]) => query).filter(({ data }) => data.status === "FAILED");
+
+      it.each([REFUNDS, SUPERSEDED])("MUTATION: %s is held in one write, on this run's exact claim, then emailed once and audited once", async (type) => {
+        const op = paidTwice(type);
+        mockPaymentRecoveryUpdateMany.mockClear();
+        expect(await runPaymentRecoveryOperationNow(op.id, CLUB_FORMAT_TEST)).toBe("failed");
+        expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+        expect(mockProcessRefund).not.toHaveBeenCalled();
+        expect(failures()).toEqual([{
+          where: { id: op.id, status: { in: ["PROCESSING"] }, AND: [{ processingStartedAt: op.processingStartedAt }, { attempts: op.attempts, processingStartedAt: { not: null } }] },
+          data: { status: "FAILED", processingStartedAt: null, nextRetryAt: null, attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, lastError: expect.stringMatching(/^Stripe refund to check: re_again\./) },
+        }]);
+        const { lastError } = failures()[0].data;
+        expect(lastError).toContain(REFUNDS_BEYOND_DEBTS_HOLD_REASON);
+        expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorMessage: expect.stringContaining(REFUNDS_BEYOND_DEBTS_HOLD_REASON) }), CLUB_FORMAT_TEST);
+        expect(audited()).toEqual([[expect.objectContaining({ category: "payment", entityId: op.id, summary: lastError, metadata: { stripeRefundIds: ["re_again"], paymentId: "payment-1" } })]]);
+      });
+
+      it("MUTATION: a run whose claim another took is not emailed or audited as a hold, and sends nothing", async () => {
+        const op = paidTwice(REFUNDS);
+        mockPaymentRecoveryUpdateMany.mockImplementation(({ data }) => Promise.resolve({ count: data.status === "FAILED" ? 0 : 1 }));
+        expect(await runPaymentRecoveryOperationNow(op.id, CLUB_FORMAT_TEST)).not.toBe("succeeded");
+        expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+        expect(audited()).toEqual([]);
+        expect(mockSendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: the hold is written through the reading's own transaction, never beside it", async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const tx = { paymentRecoveryOperation: { updateMany } } as unknown as Parameters<ReturnType<typeof holdRowUnderPaymentLock>>[0];
+        mockPaymentRecoveryUpdateMany.mockClear();
+        expect(await holdRowUnderPaymentLock(paidTwice(REFUNDS) as never, CLUB_FORMAT_TEST)(tx, "held")).toBe(true);
+        expect([updateMany.mock.calls.length, mockPaymentRecoveryUpdateMany.mock.calls.length]).toEqual([1, 0]);
+      });
+
+      it("a hold whose audit entry cannot be written is still a hold", async () => {
+        const op = paidTwice(REFUNDS);
+        mockCreateAuditLog.mockRejectedValueOnce(new Error("connection reset"));
+        expect(await runPaymentRecoveryOperationNow(op.id, CLUB_FORMAT_TEST)).toBe("failed");
+        expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("holds the failed-later debt itself before the runner can re-send it", async () => {
@@ -3405,6 +3488,8 @@ describe("payment recovery worker", () => {
     );
     // The anchor payment is never read and no refund is derived from it.
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+    // Nor do the refund preflight and its reading of a payment's debts taken together (INV-PAY-186) run on it.
+    expect(mockListRefundsForPaymentIntent).not.toHaveBeenCalled();
     expect(mockPaymentRecoveryUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: heldClaimWhere("recovery-group-settlement"),
@@ -3439,6 +3524,8 @@ describe("payment recovery worker", () => {
       CLUB_FORMAT_TEST,
     );
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+    // Two group members on one card charge: that reading covers one booking's payment, so neither comes to it.
+    expect(mockListRefundsForPaymentIntent).not.toHaveBeenCalled();
     expect(mockExecuteGroupSettlementRefundPlan).not.toHaveBeenCalled();
   });
 
