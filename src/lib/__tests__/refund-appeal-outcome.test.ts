@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { readApprovedAppealEvidence, readApprovedAppealOutcomes, readMemberAppealOutcomes, readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
 import { approvedAppealRefundedCents, memberAppealLines, refundAppealOutstandingLines } from "@/lib/refund-request-card-refund-copy";
+import { DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER, NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
-import { buildCardRefundFailedLaterRecoveryKey, buildCardRefundStillOwedRecoveryKey, buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, buildOrganiserChildAppealRefundKey, buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 
 const AT = new Date("2026-06-20T00:00:05.000Z");
 const MADE_AT = new Date("2026-06-20T00:00:01.000Z");
@@ -41,6 +42,7 @@ function db({
     { stripeRefundId: "re_made", paymentTransactionId: "txn-new", amountCents: 1_500, status: "succeeded", createdAt: MADE_AT, stripeCreatedAt: MADE_AT },
   ] as Array<Record<string, unknown>>,
   answers = [] as Array<{ id: string; paymentRecoveryOperationId: string }>,
+  dashboardRefundAnswers = [] as Array<Record<string, unknown>>,
 } = {}) {
   return {
     payment: {
@@ -51,7 +53,7 @@ function db({
           status: "PARTIALLY_REFUNDED",
           amountCents,
           refundedAmountCents,
-          dashboardRefundAnswers: [],
+          dashboardRefundAnswers,
           recoveryOperations: operations,
           refunds,
         },
@@ -68,7 +70,10 @@ const approved = { id: "rq-1", status: "APPROVED", approvedAmountCents: 2_500, b
 describe("what the records support on an approved appeal", () => {
   const appeal = { ...approved, approvedAmountCents: 10_000 };
   const read = async (store: ReturnType<typeof db>) => (await readMemberAppealOutcomes(store as never, "p-1", [appeal])).get(appeal.id);
-  const paid = operation({ status: "SUCCEEDED", succeededAt: AT, amountCents: 10_000 });
+  // The door freezes a plan of exactly the row's amount (`plannedAmountCents`), so these rows' plans total theirs.
+  const planOf = (amountCents: number) => [{ paymentTransactionId: "txn-new", amountCents }];
+  const paidFor = (amountCents: number) => operation({ status: "SUCCEEDED", succeededAt: AT, amountCents, allocationPlan: planOf(amountCents) });
+  const paid = paidFor(10_000);
   const failed = (id: string, madeByOperationId: string | null) => operation({
     id, idempotencyKey: buildCardRefundFailedLaterRecoveryKey(id), amountCents: 10_000,
     allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 10_000, madeByOperationId }],
@@ -107,7 +112,7 @@ describe("what the records support on an approved appeal", () => {
   });
   it("a part close on a failed refund carries the rest, even if its next refund fails again", async () => {
     const record = { id: "close", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(repaid.id, { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 3_000, raisedAmountCents: 3_000 };
-    const rest = operation({ id: "rest", status: "SUCCEEDED", succeededAt: AT, idempotencyKey: buildCardRefundStillOwedRecoveryKey(record.id), amountCents: 7_000 });
+    const rest = operation({ id: "rest", status: "SUCCEEDED", succeededAt: AT, idempotencyKey: buildCardRefundStillOwedRecoveryKey(record.id), amountCents: 7_000, allocationPlan: planOf(7_000) });
     const outstanding = operation({ ...failed("last", rest.id), amountCents: 7_000, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 7_000, madeByOperationId: rest.id }] });
     const store = db({ operations: [outstanding, rest, repaid, paid], tasks: [record], refunds: [], refundedAmountCents: 3_000 });
     expect(await read(store)).toMatchObject({ refundedAmountCents: 3_000, cardPendingAmountCents: 7_000, closedUnpaidAmountCents: 0 });
@@ -159,9 +164,266 @@ describe("what the records support on an approved appeal", () => {
       expect(both.get("rq-2")).toMatchObject({ refundedAmountCents: 0, cardPendingAmountCents: 10_000, unverifiedAmountCents: 0 });
     });
   });
+  // ALP-1200 review: SUCCEEDED says a row has nothing more to send, not that it was paid.
+  describe("a closed row counts only for what stands behind it", () => {
+    const RAISED = new Date("2026-06-20T00:00:06.000Z");
+    const PAID = new Date("2026-06-20T06:00:00.000Z");
+    const CLOSED = new Date("2026-06-21T00:00:00.000Z");
+    const LATER = new Date("2026-06-22T00:00:00.000Z");
+    const idOf = (name: string) => ["re", name].join("_");
+    const refund = (name: string, amountCents: number, over: Record<string, unknown> = {}) =>
+      ({ stripeRefundId: idOf(name), paymentTransactionId: "txn-old", amountCents, status: "succeeded", createdAt: PAID, stripeCreatedAt: PAID, ...over });
+    const slice = (amountCents: number, over: Record<string, unknown> = {}) => ({ paymentTransactionId: "txn-old", amountCents, ...over });
+    type Row = ReturnType<typeof operation> & { lastError: string | null };
+    const row = (over: Record<string, unknown> = {}): Row =>
+      ({ lastError: null, ...operation({ status: "SUCCEEDED", createdAt: RAISED, succeededAt: CLOSED, amountCents: 10_000, allocationPlan: [slice(10_000)], ...over }) }) as Row;
+    const dead = { status: "FAILED", succeededAt: null, attempts: 5, nextRetryAt: null };
+    const laterRow = (name: string, maker: string, over: Record<string, unknown> = {}) =>
+      row({ id: `later-${name}`, idempotencyKey: buildCardRefundFailedLaterRecoveryKey(idOf(name)), allocationPlan: [slice(10_000, { madeByOperationId: maker })], ...over });
+    const outcome = async (over: Parameters<typeof db>[0], approvedAmountCents = 10_000) => {
+      const request = { ...appeal, approvedAmountCents };
+      const store = db({ refundRequests: [{ id: appeal.id, approvedAmountCents }], amountCents: 30_000, ...over });
+      const { refundedAmountCents, cardPendingAmountCents, closedUnpaidAmountCents, unverifiedAmountCents } = (await readMemberAppealOutcomes(store as never, "p-1", [request])).get(appeal.id)!;
+      return { refunded: refundedAmountCents, owed: cardPendingAmountCents, closedUnpaid: closedUnpaidAmountCents, noRecord: unverifiedAmountCents };
+    };
+    const REFUNDED = { refunded: 10_000, owed: 0, closedUnpaid: 0, noRecord: 0 };
+    const NO_RECORD = { refunded: 0, owed: 0, closedUnpaid: 0, noRecord: 10_000 };
+    const closeOf = (id: string, amountCents: number, raisedAmountCents: number) =>
+      ({ id: `close-${id}`, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(id, { xeroRefundNote: "now" }), status: "COMPLETED", amountCents, raisedAmountCents });
+
+    describe("finding 1: a debt the cap had cut down, then closed", () => {
+      const fifty = { amountCents: 5_000, allocationPlan: [slice(5_000)] };
+      const byHand = refund("hand", 9_000);
+      const capped = { amountCents: 10_000, refundedAmountCents: 9_000, refunds: [byHand] };
+      it("$50.00 approved with $10.00 left: $10.00 owed and $40.00 with no record while open; paying that $10.00 refunds only it", async () => {
+        expect(await outcome({ ...capped, operations: [row({ ...fifty, ...dead })] }, 5_000)).toEqual({ refunded: 0, owed: 1_000, closedUnpaid: 0, noRecord: 4_000 });
+        const closed = { ...capped, refundedAmountCents: 10_000, operations: [row(fifty)], tasks: [closeOf("op-1", 1_000, 1_000)] };
+        expect(await outcome(closed, 5_000)).toEqual({ refunded: 1_000, owed: 0, closedUnpaid: 0, noRecord: 4_000 });
+      });
+      it("its twin, uncapped and paid in full another way, reads the whole $50.00", async () => {
+        const closed = { refundedAmountCents: 5_000, refunds: [], operations: [row(fifty)], tasks: [closeOf("op-1", 5_000, 5_000)] };
+        expect(await outcome(closed, 5_000)).toEqual({ refunded: 5_000, owed: 0, closedUnpaid: 0, noRecord: 0 });
+      });
+      it("two appeals of $50.00 with $60.00 left: each reads what its own close paid", async () => {
+        const second = { ...appeal, id: "rq-2", approvedAmountCents: 5_000 };
+        const older = row({ ...fifty, id: "op-2", idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey("rq-2"), createdAt: AT });
+        const store = db({
+          amountCents: 20_000, refundedAmountCents: 20_000, refunds: [refund("hand", 14_000)], operations: [older, row(fifty)],
+          tasks: [closeOf("op-1", 5_000, 5_000), closeOf("op-2", 1_000, 1_000)],
+          refundRequests: [{ id: "rq-1", approvedAmountCents: 5_000 }, { id: "rq-2", approvedAmountCents: 5_000, createdAt: new Date("2026-06-18T00:00:00.000Z") }],
+        });
+        const both = await readMemberAppealOutcomes(store as never, "p-1", [{ ...appeal, approvedAmountCents: 5_000 }, second]);
+        expect(both.get("rq-1")).toMatchObject({ refundedAmountCents: 5_000, unverifiedAmountCents: 0 });
+        expect(both.get("rq-2")).toMatchObject({ refundedAmountCents: 1_000, unverifiedAmountCents: 4_000 });
+      });
+      it("closed by a developer's repair with nothing left on the payment: none of it has a record", async () => {
+        const closed = { amountCents: 10_000, refundedAmountCents: 10_000, refunds: [refund("hand", 9_900)], operations: [row({ lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER })] };
+        expect(await outcome(closed)).toEqual(NO_RECORD);
+      });
+      it("the same repair on a row whose first part was made: that part stands", async () => {
+        const plan = [slice(6_000, { madeRefundId: idOf("first") }), slice(4_000, { paymentTransactionId: "txn-new" })];
+        const closed = { refundedAmountCents: 6_000, refunds: [refund("first", 6_000)], operations: [row({ allocationPlan: plan, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER })] };
+        expect(await outcome(closed)).toEqual({ refunded: 6_000, owed: 0, closedUnpaid: 0, noRecord: 4_000 });
+      });
+    });
+
+    describe("finding 2: the refund behind a close fails", () => {
+      const own = row({ allocationPlan: [slice(10_000, { madeRefundId: idOf("first") })], succeededAt: RAISED });
+      const settled = laterRow("first", own.id, { createdAt: new Date("2026-06-20T03:00:00.000Z"), lastError: NOTHING_LEFT_OWED_MARKER });
+      const first = refund("first", 10_000, { status: "failed", createdAt: RAISED, stripeCreatedAt: RAISED });
+      it.each([["fails", "failed", NO_RECORD], ["is canceled", "canceled", NO_RECORD], ["is pending", "pending", REFUNDED], ["stands", "succeeded", REFUNDED]])(
+        "\"Nothing left owed\" on a dashboard refund that %s", async (_case, status, expected) => {
+          expect(await outcome({ operations: [own, settled], refunds: [first, refund("dashboard", 10_000, { status })], refundedAmountCents: 0 })).toEqual(expected);
+        });
+      it("and a new refund of exactly that amount, made since, pays it", async () => {
+        const again = refund("again", 10_000, { createdAt: LATER, stripeCreatedAt: LATER });
+        const refunds = [first, refund("dashboard", 10_000, { status: "failed" }), again];
+        expect(await outcome({ operations: [own, settled], refunds, refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+        expect(await outcome({ operations: [own, settled], refunds: [...refunds.slice(0, 2), { ...again, amountCents: 9_999 }], refundedAmountCents: 10_000 })).toEqual(NO_RECORD);
+        expect(await outcome({ operations: [own, settled], refunds: [...refunds.slice(0, 2), { ...again, paymentTransactionId: "txn-new" }], refundedAmountCents: 10_000 })).toEqual(NO_RECORD);
+      });
+      it("but not one an officer has said paid none of the debts", async () => {
+        const again = refund("again", 10_000, { createdAt: LATER, stripeCreatedAt: LATER });
+        const dashboardRefundAnswers = [{ stripeRefundId: again.stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: null }];
+        expect(await outcome({ operations: [own, settled], refunds: [first, again], refundedAmountCents: 10_000, dashboardRefundAnswers })).toEqual(NO_RECORD);
+      });
+      it("nor one another debt has used", async () => {
+        const other = row({ id: "other", idempotencyKey: "cancel-row", createdAt: LATER, succeededAt: LATER, allocationPlan: [slice(10_000, { madeRefundId: idOf("again") })] });
+        const again = refund("again", 10_000, { createdAt: LATER, stripeCreatedAt: LATER });
+        expect(await outcome({ operations: [own, settled, other], refunds: [first, again], refundedAmountCents: 10_000 })).toEqual(NO_RECORD);
+      });
+      it("one refund stands behind one debt: two closed on nothing read one paid", async () => {
+        const closed = row({ allocationPlan: [slice(5_000), slice(5_000)], lastError: NOTHING_LEFT_OWED_MARKER });
+        expect(await outcome({ operations: [closed], refunds: [refund("one", 5_000, { createdAt: LATER, stripeCreatedAt: LATER })], refundedAmountCents: 5_000 })).toEqual({ refunded: 5_000, owed: 0, closedUnpaid: 0, noRecord: 5_000 });
+      });
+      it.each([["marked with it", { madeRefundId: idOf("own") }], ["not marked", {}]])("an ordinary close, its slice %s, whose refund failed with no debt raised for it (before #4104)", async (_case, mark) => {
+        const closed = row({ allocationPlan: [slice(10_000, mark)] });
+        expect(await outcome({ operations: [closed], refunds: [refund("own", 10_000, { status: "failed" })], refundedAmountCents: 0 })).toEqual(NO_RECORD);
+        expect(await outcome({ operations: [closed], refunds: [refund("own", 10_000)], refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+      });
+      it.each([
+        ["of another amount", { amountCents: 9_000 }],
+        ["on another charge", { paymentTransactionId: "txn-new" }],
+        ["made before the row was raised", { stripeCreatedAt: new Date("2026-06-20T00:00:05.000Z") }],
+        ["made after it closed", { stripeCreatedAt: LATER }],
+      ])("a failed refund %s is not an ordinary closed row's, so the row keeps its amount", async (_case, over) => {
+        expect(await outcome({ operations: [row()], refunds: [refund("else", 10_000, { status: "failed", ...over })], refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+      });
+      it("nor is one that another row is marked with, or was sent again for", async () => {
+        const failed = refund("else", 10_000, { status: "failed" });
+        const marked = row({ id: "other", idempotencyKey: "cancel-row", createdAt: AT, allocationPlan: [slice(10_000, { madeRefundId: failed.stripeRefundId })] });
+        const sentAgain = row({ id: "other", idempotencyKey: "cancel-row", createdAt: AT, allocationPlan: [slice(10_000, { failedRefundIds: [failed.stripeRefundId] })] });
+        for (const other of [marked, sentAgain]) expect(await outcome({ operations: [row(), other], refunds: [failed], refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+      });
+      it("one failed refund counts against one of two equal debts", async () => {
+        const closed = row({ allocationPlan: [slice(5_000), slice(5_000)] });
+        expect(await outcome({ operations: [closed], refunds: [refund("one", 5_000, { status: "failed" })], refundedAmountCents: 5_000 })).toEqual({ refunded: 5_000, owed: 0, closedUnpaid: 0, noRecord: 5_000 });
+      });
+      it("Stripe was asked at the approval, before the row was written, and that refund failed", async () => {
+        const refundRequests = [{ id: appeal.id, approvedAmountCents: 10_000, reviewedAt: new Date("2026-06-20T00:00:00.000Z") }];
+        const early = refund("inline", 10_000, { status: "failed", createdAt: MADE_AT, stripeCreatedAt: MADE_AT });
+        expect(await outcome({ refundRequests, operations: [row()], refunds: [early], refundedAmountCents: 0 })).toEqual(NO_RECORD);
+      });
+      it("a debt moved to a row of its own by an undone match is read there, once", async () => {
+        const undone = row({ allocationPlan: [slice(10_000, { owedAgain: true })], lastError: NOTHING_LEFT_OWED_MARKER });
+        const carried = row({ ...dead, id: "carried", idempotencyKey: buildCardRefundOwedAfterUndoRecoveryKey("ans9") });
+        const read = (next: Row, refunds: Array<Record<string, unknown>>) => outcome({ operations: [undone, next], refunds, refundedAmountCents: 0, answers: [{ id: "ans9", paymentRecoveryOperationId: undone.id }] });
+        expect(await read(carried, [])).toEqual({ refunded: 0, owed: 10_000, closedUnpaid: 0, noRecord: 0 });
+        expect(await read({ ...carried, status: "SUCCEEDED", succeededAt: LATER }, [refund("carried", 10_000)])).toEqual(REFUNDED);
+      });
+      it("and its own row's other slice keeps the refund that paid it", async () => {
+        const undone = row({ allocationPlan: [slice(5_000, { owedAgain: true }), slice(5_000)], lastError: NOTHING_LEFT_OWED_MARKER });
+        const carried = row({ ...dead, id: "carried", createdAt: new Date("2026-06-23T00:00:00.000Z"), amountCents: 5_000, allocationPlan: [slice(5_000)], idempotencyKey: buildCardRefundOwedAfterUndoRecoveryKey("ans9") });
+        const refunds = [refund("since", 5_000, { createdAt: LATER, stripeCreatedAt: LATER })];
+        expect(await outcome({ operations: [undone, carried], refunds, refundedAmountCents: 5_000, answers: [{ id: "ans9", paymentRecoveryOperationId: undone.id }] })).toEqual({ refunded: 5_000, owed: 5_000, closedUnpaid: 0, noRecord: 0 });
+      });
+      it("nor one made before the debt was raised", async () => {
+        const before = refund("before", 10_000, { createdAt: AT, stripeCreatedAt: AT });
+        expect(await outcome({ operations: [row({ lastError: NOTHING_LEFT_OWED_MARKER })], refunds: [before], refundedAmountCents: 10_000 })).toEqual(NO_RECORD);
+      });
+      it("a developer's repair of a row with one part standing, one failed and raised again, one never sent: each is counted once", async () => {
+        const plan = [slice(3_000, { madeRefundId: idOf("late") }), slice(3_000, { madeRefundId: idOf("stands") }), slice(4_000)];
+        const again = laterRow("late", "op-1", { ...dead, createdAt: LATER, amountCents: 3_000, allocationPlan: [slice(3_000, { madeByOperationId: "op-1" })] });
+        const refunds = [refund("late", 3_000, { status: "failed" }), refund("stands", 3_000)];
+        const closed = row({ allocationPlan: plan, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER });
+        expect(await outcome({ operations: [closed, again], refunds, refundedAmountCents: 3_000 })).toEqual({ refunded: 3_000, owed: 3_000, closedUnpaid: 0, noRecord: 4_000 });
+      });
+      describe("with $60.00 of it made at the approval", () => {
+        const inline = {
+          refundRequests: [{ id: appeal.id, approvedAmountCents: 10_000, reviewedAt: new Date("2026-06-20T00:00:00.000Z") }],
+          audits: [{ targetId: appeal.id, metadata: null, createdAt: AT }],
+        };
+        const plan = [slice(6_000), slice(4_000, { paymentTransactionId: "txn-new" })];
+        it("an earlier try at that $60.00 which failed is not a missing refund", async () => {
+          const refunds = [refund("tried", 6_000, { status: "failed" }), refund("now", 6_000, { createdAt: MADE_AT, stripeCreatedAt: MADE_AT })];
+          expect(await outcome({ ...inline, operations: [row({ allocationPlan: plan })], refunds, refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+        });
+        it("a row with no plan, closed by a developer's repair, has only the other $40.00 with no record", async () => {
+          const closed = row({ allocationPlan: null, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER });
+          const refunds = [refund("now", 6_000, { createdAt: MADE_AT, stripeCreatedAt: MADE_AT })];
+          expect(await outcome({ ...inline, operations: [closed], refunds, refundedAmountCents: 6_000 })).toEqual({ refunded: 6_000, owed: 0, closedUnpaid: 0, noRecord: 4_000 });
+        });
+        it("and failed later, raised on a row of its own: a developer's repair of the rest reads $40.00 with no record", async () => {
+          const refunds = [refund("now", 6_000, { status: "failed", createdAt: MADE_AT, stripeCreatedAt: MADE_AT })];
+          const again = laterRow("now", "op-1", { ...dead, createdAt: LATER, amountCents: 6_000, allocationPlan: [slice(6_000, { madeByOperationId: "op-1" })] });
+          expect(await outcome({ ...inline, operations: [row({ allocationPlan: plan, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER }), again], refunds, refundedAmountCents: 0 })).toEqual({ refunded: 0, owed: 6_000, closedUnpaid: 0, noRecord: 4_000 });
+        });
+      });
+    });
+
+    describe("finding 3: a part close on a row that holds the whole plan", () => {
+      const refundRequests = [{ id: appeal.id, approvedAmountCents: 10_000, reviewedAt: new Date("2026-06-20T00:00:00.000Z") }];
+      const audits = [{ targetId: appeal.id, metadata: null, createdAt: AT }];
+      const atOnce = refund("now", 6_000, { createdAt: MADE_AT, stripeCreatedAt: MADE_AT });
+      const plan = [slice(6_000), slice(4_000, { paymentTransactionId: "txn-new" })];
+      const base = { refundRequests, audits, refunds: [atOnce] };
+      const rest = (over: Record<string, unknown>) => row({ id: "rest", idempotencyKey: buildCardRefundStillOwedRecoveryKey("close-op-1"), createdAt: CLOSED, amountCents: 6_000, allocationPlan: [slice(6_000)], ...over });
+      it("while open, only the $40.00 is owed", async () => {
+        expect(await outcome({ ...base, refundedAmountCents: 6_000, operations: [row({ ...dead, allocationPlan: plan })] })).toEqual({ refunded: 6_000, owed: 4_000, closedUnpaid: 0, noRecord: 0 });
+      });
+      it("the missing $40.00 paid and the club keeps the row's other $60.00: all $100.00 went back", async () => {
+        expect(await outcome({ ...base, refundedAmountCents: 10_000, operations: [row({ allocationPlan: plan })], tasks: [closeOf("op-1", 4_000, 10_000)] })).toEqual(REFUNDED);
+      });
+      it("or the row's other $60.00 is carried as still owed: all $100.00 went back", async () => {
+        expect(await outcome({ ...base, refundedAmountCents: 10_000, operations: [row({ allocationPlan: plan }), rest(dead)], tasks: [closeOf("op-1", 4_000, 4_000)] })).toEqual(REFUNDED);
+      });
+      it("its twin, where nothing was made at once: the $60.00 is closed unpaid, or owed", async () => {
+        const none = { ...base, refunds: [], refundedAmountCents: 4_000 };
+        expect(await outcome({ ...none, operations: [row({ allocationPlan: plan })], tasks: [closeOf("op-1", 4_000, 10_000)] })).toEqual({ refunded: 4_000, owed: 0, closedUnpaid: 6_000, noRecord: 0 });
+        expect(await outcome({ ...none, operations: [row({ allocationPlan: plan }), rest(dead)], tasks: [closeOf("op-1", 4_000, 4_000)] })).toEqual({ refunded: 4_000, owed: 6_000, closedUnpaid: 0, noRecord: 0 });
+      });
+      it("a carried rest then closed by an ordinary success counts beside the close, with a plan or none", async () => {
+        for (const allocationPlan of [[slice(6_000)], null]) {
+          expect(await outcome({ refundRequests, audits, refunds: [], refundedAmountCents: 10_000, operations: [row({ allocationPlan: plan }), rest({ succeededAt: LATER, allocationPlan })], tasks: [closeOf("op-1", 4_000, 4_000)] })).toEqual(REFUNDED);
+        }
+      });
+      it("and one whose own refund failed with no debt raised for it does not", async () => {
+        const refunds = [refund("rest", 6_000, { status: "failed", createdAt: CLOSED, stripeCreatedAt: CLOSED })];
+        expect(await outcome({ refundRequests, audits, refunds, refundedAmountCents: 4_000, operations: [row({ allocationPlan: plan }), rest({ succeededAt: LATER })], tasks: [closeOf("op-1", 4_000, 4_000)] })).toEqual({ refunded: 4_000, owed: 0, closedUnpaid: 0, noRecord: 6_000 });
+      });
+    });
+
+    describe("finding 4: a row queued with no plan, which closed for less than its amount", () => {
+      const short = { allocationPlan: [slice(4_000)] };
+      const sent = refund("sent", 4_000);
+      it.each([["closed", {}], ["still open", dead]])("the runner planned $40.00 of $100.00: the row, %s, reads $60.00 with no record", async (_case, over) => {
+        expect(await outcome({ operations: [row({ ...short, ...over })], refunds: [sent], refundedAmountCents: 4_000 })).toEqual({ refunded: 4_000, owed: 0, closedUnpaid: 0, noRecord: 6_000 });
+      });
+      it("its twin, where Stripe had made that $60.00 at the approval or an officer refunded exactly it since, reads $100.00", async () => {
+        const inline = {
+          refundRequests: [{ id: appeal.id, approvedAmountCents: 10_000, reviewedAt: new Date("2026-06-20T00:00:00.000Z") }],
+          audits: [{ targetId: appeal.id, metadata: null, createdAt: AT }],
+          operations: [row(short)], refundedAmountCents: 10_000,
+        };
+        expect(await outcome({ ...inline, refunds: [sent, refund("now", 6_000, { createdAt: MADE_AT, stripeCreatedAt: MADE_AT })] })).toEqual(REFUNDED);
+        // No more than the plan leaves out: a larger refund made at the approval is not its part.
+        expect(await outcome({ ...inline, refunds: [sent, refund("now", 6_001, { createdAt: MADE_AT, stripeCreatedAt: MADE_AT })] })).toEqual({ refunded: 4_000, owed: 0, closedUnpaid: 0, noRecord: 6_000 });
+        const since = refund("since", 6_000, { paymentTransactionId: "txn-new", createdAt: LATER, stripeCreatedAt: LATER });
+        expect(await outcome({ operations: [row(short)], refunds: [sent, since], refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+      });
+      it("with no plan stored, every cent the payment gave back is another refund's: none of it was sent", async () => {
+        const used = refund("used", 30_000, { createdAt: AT, stripeCreatedAt: AT });
+        expect(await outcome({ operations: [row({ allocationPlan: null })], refunds: [used], refundedAmountCents: 30_000 })).toEqual(NO_RECORD);
+      });
+      it("its twins, a row closed before plans were kept: its own refunds are recorded, or the payment's total holds money no record explains", async () => {
+        const closed = row({ allocationPlan: null });
+        expect(await outcome({ operations: [closed], refunds: [refund("a", 7_000), refund("b", 3_000, { paymentTransactionId: "txn-new" })], refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+        expect(await outcome({ operations: [closed], refunds: [], refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+        expect(await outcome({ operations: [closed], refunds: [refund("a", 7_000)], refundedAmountCents: 9_000 })).toEqual({ refunded: 9_000, owed: 0, closedUnpaid: 0, noRecord: 1_000 });
+      });
+    });
+
+    describe("a group organiser's row, whose refund names no transaction here", () => {
+      const organiser = (over: Record<string, unknown> = {}) => row({ idempotencyKey: buildOrganiserChildAppealRefundKey(appeal.id), allocationPlan: null, ...over });
+      it("made on the organiser's card, it counts whole", async () => {
+        expect(await outcome({ operations: [organiser()], refunds: [refund("group", 10_000, { paymentTransactionId: null })], refundedAmountCents: 0 })).toEqual(REFUNDED);
+        expect(await outcome({ operations: [organiser()], refunds: [], refundedAmountCents: 0 })).toEqual(REFUNDED);
+      });
+      it("closed by a bank payment of the whole amount, it counts whole", async () => {
+        expect(await outcome({ operations: [organiser()], refunds: [], refundedAmountCents: 0, tasks: [closeOf("op-1", 10_000, 10_000)] })).toEqual(REFUNDED);
+      });
+      it("open again after its refund failed, it is owed", async () => {
+        expect(await outcome({ operations: [organiser(dead)], refunds: [], refundedAmountCents: 0 })).toEqual({ refunded: 0, owed: 10_000, closedUnpaid: 0, noRecord: 0 });
+      });
+    });
+
+    it.each([
+      ["an ordinary success, its slice not marked", {}, [refund("own", 10_000)]],
+      ["an ordinary success with no refund recorded, which proves nothing either way", {}, []],
+      ["a slice marked with a refund that is not recorded here", { allocationPlan: [slice(10_000, { madeRefundId: idOf("gone") })] }, []],
+      ["\"Nothing left owed\", its slice marked with the dashboard refund that paid it", { allocationPlan: [slice(10_000, { madeRefundId: idOf("own") })], lastError: NOTHING_LEFT_OWED_MARKER }, [refund("own", 10_000)]],
+      ["closed with other words in its last error", { lastError: "Something else" }, []],
+    ])("really paid: %s", async (_case, over, refunds) => {
+      expect(await outcome({ operations: [row(over)], refunds, refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+    });
+    it("really paid twice: a full close, then the same refund by card as well", async () => {
+      const closed = { operations: [row()], tasks: [closeOf("op-1", 10_000, 10_000)], refunds: [refund("own", 10_000)], refundedAmountCents: 20_000 };
+      expect(await outcome(closed)).toEqual(REFUNDED);
+    });
+  });
   it.each([0, 7_000])("the approval planned %i cents and never arranged the rest", async (cardRefundPlannedCents) => {
     const audits = [{ targetId: appeal.id, metadata: { cardRefundPlannedCents, bankTransferCents: 0 } }];
-    const store = db({ operations: cardRefundPlannedCents ? [{ ...paid, amountCents: cardRefundPlannedCents }] : [], audits });
+    const store = db({ operations: cardRefundPlannedCents ? [paidFor(cardRefundPlannedCents)] : [], audits });
     expect(await read(store)).toMatchObject({ refundedAmountCents: cardRefundPlannedCents, unverifiedAmountCents: 10_000 - cardRefundPlannedCents });
   });
   it("an older Internet Banking approval with no task proves no bank refund", async () => {
@@ -378,7 +640,7 @@ describe("what the records support on an approved appeal", () => {
   });
   it.each(["OPEN", "COMPLETED", "DISMISSED"])("a mixed approval counts its %s bank task once", async (status) => {
     const tasks = [{ occurrenceKey: "refund-request-hand-back:rq-1", status, amountCents: 3_000 }];
-    const store = db({ operations: [{ ...paid, amountCents: 7_000 }], tasks });
+    const store = db({ operations: [paidFor(7_000)], tasks });
     expect(await read(store)).toMatchObject({ refundedAmountCents: status === "COMPLETED" ? 10_000 : 7_000, unverifiedAmountCents: 0 });
   });
   it("a short plan and a retry are separate parts of the same approval", async () => {

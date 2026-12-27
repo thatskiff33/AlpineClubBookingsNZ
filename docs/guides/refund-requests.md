@@ -95,6 +95,11 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    later, the part owed again drops out of **Refunded** until it is paid. A part
    already closed as **Paid another way** stays in, for the amount that close
    says was paid, even if a late card refund for the same money then fails.
+   Closing a card refund does not by itself count it as refunded. One closed as
+   **Nothing left owed**, or by a developer because the payment had nothing left
+   to give, counts only the refunds recorded for it. If the refund behind a closed
+   debt later fails, that amount comes out of **Refunded** too. Where an older
+   closed refund's records do not say what paid it, the app keeps counting it.
    Appeals share the payment's remaining balance, newest first, even across pages.
    An older card appeal counts the card refunds made as it was approved, where the
    records show they were its own. Approvals before 6 October 2026 did not record
@@ -105,9 +110,12 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    up the payment's balance (so a **Paid another way** close may cover less than
    was approved), or an older appeal has no task or matching refund.
    It may have been refunded another way, so check Stripe, Xero and the bank
-   records with the treasurer before paying it. Nothing in the app clears the
-   line, and it stays after the amount is paid, so note the payment in your
-   records. A short card plan creates no task for the difference.
+   records with the treasurer before paying it. No button in the app clears the
+   line, and closing the card refund as **Paid another way** leaves it there. It
+   stays after the amount is paid by bank or cash, so note the payment in your
+   records. Stripe's own records can still change it: a later refund of exactly
+   the missing amount clears it where the app can match it to this card refund.
+   A short card plan creates no task for the difference.
 
    **What the member sees.** Lines say what has no refund recorded, what is
    still to be refunded by bank transfer or in cash, how much of a card refund

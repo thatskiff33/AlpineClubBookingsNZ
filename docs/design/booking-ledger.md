@@ -640,7 +640,9 @@ cancel: it returns more than the cancel kept and no charge line says so. It is
 sized from each approved appeal's own outcome as the refund-requests screen
 reads it (`readApprovedAppealOutcomes`, `approvedAppealRefundedCents`), by
 card (its own, or the group organiser's, #3956) or by its own completed
-hand-back, and never from the lines. An appeal's hand-back is never the
+hand-back, and never from the lines. A closed card refund counts only for what
+stands behind it, so a by-hand refund that is not the appeal's stays a
+disagreement (`INV-PAY-118`). An appeal's hand-back is never the
 cancel's in-flight or dismissed one, nor is its card refund still retrying the
 cancel's in-flight refund, because the cancel never netted either. A hand-back
 dismissed as raised in error (#5355) may duplicate one another task or line

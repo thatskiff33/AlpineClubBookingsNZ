@@ -3060,7 +3060,8 @@ _Legacy: settles tasks raised before #4317._
     concession (#5740).
   - **Refunded** (`readApprovedAppealOutcomes`): members, too
     (`readMemberAppealOutcomes`). One shared cap per payment, newest first.
-    Follow failures and carries. Exclude parts no record shows refunded.
+    Follow failures and carries. Exclude parts no record shows refunded,
+    closed rows' too (limits: `backingOfCardRefundRows`).
   - **A cash-settled payment is refused**: a dismissed cancellation
     hand-back reads refundable, so an appeal could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**

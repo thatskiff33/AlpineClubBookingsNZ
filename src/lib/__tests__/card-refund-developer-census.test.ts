@@ -66,7 +66,7 @@ const CENSUS: Record<string, { quoted: string; procedure: copy.DeadCardRefundRep
 };
 
 /** Names in the copy module that are not a sentence shown about a stuck row. */
-const NOT_A_ROW_SENTENCE = new Set(["DEAD_CARD_REFUND_REPAIR_SECTION", "DEAD_CARD_REFUND_REPAIR_COMMAND", "DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER"]);
+const NOT_A_ROW_SENTENCE = new Set(["DEAD_CARD_REFUND_REPAIR_SECTION", "DEAD_CARD_REFUND_REPAIR_COMMAND", "DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER", "NOTHING_LEFT_OWED_MARKER"]);
 
 const sentences = Object.entries(copy).filter((entry): entry is [string, string] => typeof entry[1] === "string" && !NOT_A_ROW_SENTENCE.has(entry[0]));
 
