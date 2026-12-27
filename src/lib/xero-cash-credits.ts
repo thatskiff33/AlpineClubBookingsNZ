@@ -466,7 +466,7 @@ export interface XeroCashCreditQueueRow {
    */
   convertLimitedBy: ConversionLimit | typeof BACKING_UNREAD | null;
   /**
-   * Marks that an earlier grant's overlap was sorted in Xero (`INV-PAY-186`),
+   * Marks that an earlier grant's overlap was sorted in Xero (`INV-PAY-187`),
    * waiting or in force, on every document the grant counts against and on
    * the one it was recorded on, whoever its contact is linked to now.
    */

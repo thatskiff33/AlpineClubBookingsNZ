@@ -3667,7 +3667,7 @@ approved, not by card -> OPEN officer refund task -> COMPLETED records the refun
 admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
 Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back net of deductions of their own credit; backed lot, no note) / rejected (#5204)
-mark that a grant's overlap with a Xero overpayment was sorted in Xero requested -> approved (Xero balance re-read; no credit written; the advice to deduct ends) / rejected; approved -> withdrawn by one officer with a reason, status stays APPROVED (#5682, INV-PAY-186)
+mark that a grant's overlap with a Xero overpayment was sorted in Xero requested -> approved (Xero balance re-read; no credit written; the advice to deduct ends) / rejected; approved -> withdrawn by one officer with a reason, status stays APPROVED (#5682, INV-PAY-187)
 "Member's own money" credit requested (receipt account chosen) -> approved: usable credit + one OWN_MONEY_OVERPAYMENT queued / rejected (#5527)
 "Member's own money" request made before #5527 (no receipt account) -> approval refused; rejected only (#5527)
 admin deduction of overpayment-backed credit approved -> applied at once, nothing sent to Xero, queue flags the overpayment (#5204)

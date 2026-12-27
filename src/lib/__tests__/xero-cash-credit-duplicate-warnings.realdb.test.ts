@@ -5,7 +5,7 @@
  * - Case 1: a duplicate taken off the grant's own credit in the app clears by itself, and
  *   frees exactly that much of the overpayment to convert, once its Xero correction is done.
  * - Case 2: an overlap finance settled in Xero is marked as sorted by two officers
- *   (`INV-PAY-186`), which ends the advice, adds no credit and frees nothing.
+ *   (`INV-PAY-187`), which ends the advice, adds no credit and frees nothing.
  * - Case 3: a deduction that lands on an older overpayment's credit does not clear the newer
  *   one, whose advice still says to check the member's history first (the lasting fix is a
  *   later release's).

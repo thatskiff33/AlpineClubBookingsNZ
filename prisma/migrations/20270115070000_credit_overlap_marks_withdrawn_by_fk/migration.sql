@@ -1,4 +1,4 @@
--- #5682 (INV-PAY-186): the key from a withdrawn mark to the officer who withdrew
+-- #5682 (INV-PAY-187): the key from a withdrawn mark to the officer who withdrew
 -- it. On its own, so that nothing here needs the whole requests table: a member
 -- merge or hard delete the draining release is running reads the requests, then
 -- writes Member, and could deadlock with a migration that wanted both.

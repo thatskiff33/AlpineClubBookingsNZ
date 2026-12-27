@@ -26,7 +26,7 @@ interface OverlapMarkActionProps {
 }
 
 /**
- * #5682 (`INV-PAY-186`): beside the advice to deduct, each grant it may come
+ * #5682 (`INV-PAY-187`): beside the advice to deduct, each grant it may come
  * from and a control to say finance already sorted that overlap in Xero. It
  * asks for the same two-person approval as a credit, and adds none.
  */

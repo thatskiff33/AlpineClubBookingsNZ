@@ -535,7 +535,7 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
     ]);
   });
 
-  // INV-PAY-186: a mark is on the grant, so it shows beside every document the grant counts against.
+  // INV-PAY-187: a mark is on the grant, so it shows beside every document the grant counts against.
   it("lists each mark that an overlap was sorted in Xero, naming its own request and the grant's", async () => {
     const own = { kind: "OVERPAYMENT", documentDate: requireCalendarDate("2026-06-01"), totalCents: 30_000, remainingCents: 6_000 } as const;
     const other = { kind: "PREPAYMENT", documentDate: null, totalCents: 2_500, remainingCents: 2_500 } as const;

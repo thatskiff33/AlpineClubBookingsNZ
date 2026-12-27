@@ -6535,7 +6535,7 @@ the advice to deduct but frees no room to convert until it completes. The app
 cannot tell a deduction that removes a duplicate from one made for another
 reason, such as a fee: both free the same room.
 
-**A mark that an overlap was sorted in Xero** (#5682, `INV-PAY-186`,
+**A mark that an overlap was sorted in Xero** (#5682, `INV-PAY-187`,
 `xero-cash-credit-overlap-mark.ts`). When finance settles the held-back cents
 by hand in Xero, the balance falls and the grant reads as credited twice though
 the member holds the right money. Xero does not say which grant a refund or an

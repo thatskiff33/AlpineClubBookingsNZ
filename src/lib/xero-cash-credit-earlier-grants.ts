@@ -25,7 +25,7 @@
  * applies what the cap holds back by hand in Xero, as before #5204.
  *
  * Finance can mark a grant's overlap with a document as sorted in Xero
- * (`INV-PAY-186`, `xero-cash-credit-overlap-mark.ts`). A mark is a request
+ * (`INV-PAY-187`, `xero-cash-credit-overlap-mark.ts`). A mark is a request
  * like these, but adds no credit, so it is never counted as a grant. An
  * approved one that was not withdrawn ends the advice to deduct for its cents
  * on every document, because one grant is one payment's money; it never frees

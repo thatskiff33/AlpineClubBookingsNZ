@@ -432,7 +432,7 @@ describe("converting a Xero overpayment through POST /api/admin/members/[id]/cre
   });
 });
 
-// INV-PAY-186 (#5682): a mark that an overlap was sorted in Xero is asked for on the same POST, naming the grant and the
+// INV-PAY-187 (#5682): a mark that an overlap was sorted in Xero is asked for on the same POST, naming the grant and the
 // document; approved on the same PATCH; and withdrawn, with a reason, on its own route. All of it needs finance edit.
 describe("marking an overlap as sorted in Xero (#5682)", () => {
   const sortedInXero = { grantRequestId: "grant-1", xeroCashCreditId: "cash-row" };

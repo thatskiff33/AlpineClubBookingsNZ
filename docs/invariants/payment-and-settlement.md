@@ -5187,7 +5187,7 @@ call in a transaction).
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
   pending own-money grant (including receipt and legacy account-less grants) to the
   contact's member on or after the document's date counts net of deductions of
-  its own credit ([INV-PAY-186]). A legacy own-money request is no
+  its own credit ([INV-PAY-187]). A legacy own-money request is no
   longer approved. The app's own receipts are [INV-PAY-174]'s: never
   converted, and nothing on the contact converts while one is unrecorded.
 - **A deduction may take backed credit** (owner decision 3): last, as a
@@ -5498,7 +5498,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `card-refund-failed-later.test.ts`, `card-refund-failed-later-held.test.ts` and
   `card-refund-earlier-key.realdb.test.ts`.
 
-## INV-PAY-186
+## INV-PAY-187
 
 **Related:** **`INV-PAY-173`** (converting), **`INV-INT-045`** (an officer's
 deduction).

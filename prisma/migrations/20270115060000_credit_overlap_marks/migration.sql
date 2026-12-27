@@ -1,4 +1,4 @@
--- #5682 (INV-PAY-186): a finance officer's mark that the overlap between a
+-- #5682 (INV-PAY-187): a finance officer's mark that the overlap between a
 -- member's own-money grant and a Xero overpayment or prepayment was settled in
 -- Xero, on the two-person credit adjustment request. Expand only: nullable
 -- columns with no default and no backfill, three indexes, two foreign keys

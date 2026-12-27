@@ -2309,7 +2309,7 @@ describe("converting a Xero overpayment into credit", () => {
   });
 });
 
-// INV-PAY-186 (#5682): a mark that an overlap was sorted in Xero goes through the same two-person approval, and moves no
+// INV-PAY-187 (#5682): a mark that an overlap was sorted in Xero goes through the same two-person approval, and moves no
 // money. Its cap, races and withdrawal are proved in `xero-cash-credit-duplicate-warnings.realdb.test.ts`.
 describe("a mark that a grant's overlap was sorted in Xero", () => {
   const SYNCED_AT = new Date("2026-06-30T00:00:00.000Z");

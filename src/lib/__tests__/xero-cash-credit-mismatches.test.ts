@@ -269,7 +269,7 @@ describe("xeroCashCreditMismatches", () => {
     expect(conversionRoom(30_000, converted(20_000, netOf(0, 10_000))).cents).toBe(0);
   });
 
-  // INV-PAY-186: $300 paid, a $100 grant, $200 converted, and finance took the $100 held back off the overpayment in Xero.
+  // INV-PAY-187: $300 paid, a $100 grant, $200 converted, and finance took the $100 held back off the overpayment in Xero.
   it("ends the advice for the cents finance marked as sorted in Xero, once approved, and never touches the hold-back (#5682)", () => {
     const mark = (amountCents: number, pending = false) => ({ requestId: `mark-${amountCents}`, amountCents, pending, document: { id: "document", kind: "OVERPAYMENT" as const, documentDate: null, totalCents: 30_000, remainingCents: 10_000 } });
     const settled = (grant: Partial<ReturnType<typeof earlierGrant>>) => backing({ freeCentsByMember: new Map([["m1", 20_000]]), earlierGrants: [earlierGrant(10_000, grant)] });

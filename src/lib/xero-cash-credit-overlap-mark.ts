@@ -1,5 +1,5 @@
 /**
- * #5682 (owner decision, 26 Dec 2026; `INV-PAY-186`): finance's mark that the
+ * #5682 (owner decision, 26 Dec 2026; `INV-PAY-187`): finance's mark that the
  * overlap between an ordinary own-money grant and a Xero overpayment or
  * prepayment was sorted in Xero. When finance settles the money the conversion
  * held back by hand in Xero, the document's balance falls and the queue reads

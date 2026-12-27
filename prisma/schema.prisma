@@ -8691,7 +8691,7 @@ model AdminCreditAdjustmentRequest {
   /// naming neither, never raises a note for it.
   ownMoneyReceiptAccount OwnMoneyReceiptAccount?
   ownMoneyGrantConfirmation Json?
-  /// #5682 (`INV-PAY-186`): a mark that finance settled in Xero the overlap
+  /// #5682 (`INV-PAY-187`): a mark that finance settled in Xero the overlap
   /// between this approved grant and the overpayment or prepayment below.
   /// Approving it adds no credit. Both names or neither, and never beside
   /// another source (CHECK `admin_credit_request_overlap_names`), so the

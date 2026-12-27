@@ -128,7 +128,7 @@ describe("Refunds & Credits: a refused credit review", () => {
   itShowsEveryRefusal(failure);
 });
 
-// INV-PAY-186 (#5682): a mark that an overlap was sorted in Xero adds no credit.
+// INV-PAY-187 (#5682): a mark that an overlap was sorted in Xero adds no credit.
 describe("Refunds & Credits: a mark that an overlap was sorted in Xero", () => {
   const MARK = {
     ...CREDIT_APPROVAL, grantAccount: null, amountCents: 10_000, description: "Refunded in Xero", overlapGrantRequestId: "grant",

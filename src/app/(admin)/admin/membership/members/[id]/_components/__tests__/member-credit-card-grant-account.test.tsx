@@ -245,7 +245,7 @@ describe("MemberCreditCard grant account (#4431)", () => {
     expect(onReviewAdjustment).toHaveBeenCalledWith("req-convert", "APPROVE");
   });
 
-  // INV-PAY-186 (#5682): a mark adds no credit, so it carries no plus sign, and names the grant and the document.
+  // INV-PAY-187 (#5682): a mark adds no credit, so it carries no plus sign, and names the grant and the document.
   it("shows a mark that an overlap was sorted in Xero as no credit, naming what it is for", () => {
     const onReviewAdjustment = vi.fn();
     render(<MemberCreditCard {...props({

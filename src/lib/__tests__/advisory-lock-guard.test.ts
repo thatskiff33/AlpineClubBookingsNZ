@@ -1299,7 +1299,7 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // `lockMemberCreditLedger`: the conversion's approval in
   // `reviewAdminAdjustmentRequest` (after the request's status checks, before
   // the PENDING -> APPROVED claim), the approval there of #5682's mark that an
-  // overlap was sorted in Xero (`INV-PAY-186`; its order is pinned below), and
+  // overlap was sorted in Xero (`INV-PAY-187`; its order is pinned below), and
   // #5527's stamp of the app's own receipt
   // (`xero-own-money-overpayment.ts`, after the lot owner's key; its order is
   // pinned below). No global or lodge key, and no writer takes them the other

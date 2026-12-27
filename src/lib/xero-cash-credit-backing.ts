@@ -125,7 +125,7 @@ export function conversionRoom(remainingCents: number, backing: XeroCashCreditBa
  * while credit is on its way back to the document, and not when a booking's
  * use of the document last changed at or after the reading was taken: either
  * side may then be short only because one of them moved. The finance queue's
- * balance flags and the cap of a mark (`INV-PAY-186`) both ask (`INV-SSOT`).
+ * balance flags and the cap of a mark (`INV-PAY-187`) both ask (`INV-SSOT`).
  */
 export function readingIsSettled(room: ConversionRoom, backing: XeroCashCreditBacking, readAt: Date): boolean {
   const fresh = backing.lastSliceChangeAt === null || readAt > backing.lastSliceChangeAt;
@@ -163,7 +163,7 @@ export interface DuplicateAdvice {
  * Xero still backs, up to that credit. A grant whose approver confirmed on the
  * record it was different money (#5527) is left out: the stored confirmation
  * is read, never re-derived. So are the cents finance marked as sorted in
- * Xero (`INV-PAY-186`); the mark's own approval reads this figure too.
+ * Xero (`INV-PAY-187`); the mark's own approval reads this figure too.
  * Nothing is judged for the app's own receipt, or while credit is on its way
  * back.
  *
@@ -173,7 +173,7 @@ export interface DuplicateAdvice {
  * duplicate after those rejections, and deducting it never takes money the
  * member paid.
  *
- * A mark (`INV-PAY-186`) may name more than the advice to deduct, which stops
+ * A mark (`INV-PAY-187`) may name more than the advice to deduct, which stops
  * at the converted credit: of $150 overpaid, $100 granted and $50 converted,
  * finance settles $100 in Xero and all of it was the grant's. So it may cover
  * every cent past the hold-back that left Xero's balance outside the app.
