@@ -877,6 +877,41 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
     await expectHeld(provider, b, [own]);
   });
 
+  describe("Stripe cannot list the payment's other charge, and the debt's own is healthy", () => {
+    async function unlisted(failure: Error) {
+      const paid = await paidByCard();
+      const provider = stripe(paid);
+      const b = await owes(paid, "B", 0);
+      const lists = stripeRaceHooks.listRefunds!;
+      stripeRaceHooks.listRefunds = vi.fn(async (intentId: string) => {
+        if (intentId === paid.other.intentId) throw failure;
+        return lists(intentId);
+      });
+      return { paid, provider, b, heals: () => void (stripeRaceHooks.listRefunds = lists) };
+    }
+    const attempt = (id: string) => db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id }, select: { status: true, attempts: true, nextRetryAt: true, lastError: true } });
+
+    it("MUTATION: Stripe has no such charge: the first run stops it, naming that charge, and an officer can still settle it", async () => {
+      const { paid, provider, b } = await unlisted(Object.assign(new Error("No such payment_intent"), { type: "StripeInvalidRequestError", code: "resource_missing" }));
+      expect(await run(b)).toBe("failed");
+      expect(await attempt(b.id)).toMatchObject({ status: "FAILED", attempts: 5, nextRetryAt: null, lastError: expect.stringContaining(`Look for ${paid.other.intentId} in the Stripe dashboard`) });
+      expect(provider.asked).toEqual([]);
+      const listed = (await anotherWay.listDeadCardRefunds()).find((each) => each.operationId === b.id);
+      expect(listed).toMatchObject({ owedCents: OWED, paidAnotherWayRefusal: null });
+      await paidByBank(paid, b);
+      expect((await rowOf(b.id)).status).toBe("SUCCEEDED");
+    });
+
+    it("a failure that passes is tried again, and the debt is sent once", async () => {
+      const { paid, provider, b, heals } = await unlisted(new Error("read timeout"));
+      expect(await run(b)).toBe("failed");
+      expect(await attempt(b.id)).toMatchObject({ status: "FAILED", attempts: 1, nextRetryAt: expect.any(Date), lastError: expect.stringContaining(paid.other.intentId) });
+      heals();
+      expect(await run(b)).toBe("succeeded");
+      expect(provider.out()).toBe(OWED);
+    });
+  });
+
   describe("the reading takes the payment row", () => {
     /** Runs the row, and holds its reading open until `during` is waiting for it, or has committed before it. */
     async function whileReading(debt: Owed, during: () => Promise<unknown>) {

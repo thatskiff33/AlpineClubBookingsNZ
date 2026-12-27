@@ -21,7 +21,7 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   lockPaymentForRefundedTotal: lockPayment,
   PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 30_000 },
 }));
-import { closedAfterHold, heldOnAppRefund, heldOnRefundsBeyondDebts, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
+import { closedAfterHold, heldOnAppRefund, heldOnRefundsBeyondDebts, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
@@ -34,6 +34,9 @@ import {
   RefundsBeyondDebtsBeforeResendError,
   UnattributedCardRefundBeforeResendError,
 } from "@/lib/card-refund-resend-preflight";
+import { OtherCardChargeUnreadError } from "@/lib/card-refund-other-charge-unread";
+import { unretryableRecoveryCause } from "@/lib/recovery-unretryable-cause";
+import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
 import * as dashboardAnswers from "@/lib/card-refund-dashboard-answer-store";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { heldPaymentRecoveryClaimWhere } from "@/lib/payment-recovery-constants";
@@ -492,7 +495,7 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
     lists({ pi_other: [onOther("re_marked"), dashboard] });
   });
 
-  it("MUTATION: lists and records the payment's other captured charge after the row's own, reads once under the Payment row, and holds", async () => {
+  it("MUTATION: lists and records the payment's other captured charge after the row's own, reads once under the Payment row in the app's one order of rows, and holds", async () => {
     transaction.mockImplementationOnce(async (work: (tx: unknown) => Promise<unknown>) => {
       expect(list).toHaveBeenCalledTimes(2);
       return work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: async (query: unknown) => (calls.push("read"), paymentFindUnique(query)) }, manualRefundTask: { findMany: closesFindMany }, bookingEvent: { findFirst: cancelledFindFirst } });
@@ -508,6 +511,8 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({ where: heldPaymentRecoveryClaimWhere(args.operation), data: { lastError: (error as Error).message } });
     expect(transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { maxWait: 10_000, timeout: 30_000 });
     expect(claimFindUnique).not.toHaveBeenCalled();
+    // Which of two equal debts a refund is counted on first must not turn on how PostgreSQL returns them.
+    expect(paymentFindUnique).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ include: expect.objectContaining({ recoveryOperations: expect.objectContaining({ orderBy: CARD_REFUND_OPERATION_ORDER_BY }) }) }));
   });
 
   it("MUTATION: a run whose claim another took holds nothing: that run asks for itself", async () => {
@@ -565,14 +570,44 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
     expect(transaction).not.toHaveBeenCalled();
   });
 
-  it("MUTATION: another charge Stripe cannot list is a retry that sends nothing, not a hold", async () => {
-    list.mockImplementation(async (intent: string) => {
-      if (intent === "pi_other") throw new Error("read timeout");
-      return [];
+  describe("a charge Stripe cannot list", () => {
+    const cannotList = (intent: string, failure: Error) =>
+      list.mockImplementation(async (asked: string) => {
+        if (asked === intent) throw failure;
+        return [];
+      });
+    const missing = (message = "No such payment_intent: 'pi_other'") => Object.assign(new Error(message), { type: "StripeInvalidRequestError", code: "resource_missing" });
+    const failureOf = async (transactions = both.transactions) => (await checkCardRefundResend({ ...both, transactions }).then(() => null, (reason: unknown) => reason)) as Error;
+    const causeOf = (error: unknown) => unretryableRecoveryCause({ type: "REFUND_BOOKING_MODIFICATION" }, error);
+
+    it("MUTATION: another charge, for now, is a retry that sends nothing: it names that charge, not the row's own", async () => {
+      cannotList("pi_other", new Error("read timeout"));
+      const error = await failureOf();
+      expect(error).toBeInstanceOf(OtherCardChargeUnreadError);
+      expect(error).not.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
+      expect(error.message).toContain("another card charge of this payment, pi_other,");
+      expect(error.message).toContain("Stripe said: read timeout. If the app has stopped trying, look at the refunds on pi_other in the Stripe dashboard first.");
+      expect(await causeOf(error)).toBeNull();
+      expect(transaction).not.toHaveBeenCalled();
     });
-    const checked = checkCardRefundResend(both);
-    await expect(checked).rejects.toThrow("read timeout");
-    await expect(checked).rejects.not.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
+
+    it.each(["No such payment_intent: 'pi_other'", "No such payment_intent: 'pi_other'; a similar object exists in live mode, but a test mode key was used to make this request."])("MUTATION: another charge Stripe does not have stops the row at once, in its own words: %s", async (said) => {
+      cannotList("pi_other", missing(said));
+      const error = await failureOf();
+      expect(await causeOf(error)).toBe(error.message);
+      expect(error.message).toContain("Look for pi_other in the Stripe dashboard, in live and test mode.");
+      expect(error.message).not.toContain("If the app has stopped trying");
+      // Nothing was asked of Stripe, so it must not read as a refund Stripe may have made.
+      expect(lastErrorSuggestsStripeMayHaveRefunded(error.message)).toBe(false);
+    });
+
+    it("MUTATION: the row's own charge fails as it always has, and is tried again", async () => {
+      const failure = missing("No such payment_intent: 'pi_test'");
+      cannotList("pi_test", failure);
+      const error = await failureOf();
+      expect(error).toBe(failure);
+      expect(await causeOf(error)).toBeNull();
+    });
   });
 
   it("MUTATION: reads no other charge once the row's own charge shows every slice made", async () => {

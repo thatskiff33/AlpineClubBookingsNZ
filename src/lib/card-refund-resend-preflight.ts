@@ -9,6 +9,7 @@ import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from
 import { APP_REFUND_HOLD_REASON, COUNT_EVERYTHING_BEFORE_PAYING, HELD_ROW_NO_BANK_CLOSE_ADVICE, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { LIVE_DASHBOARD_ANSWERS_READ } from "@/lib/card-refund-live-answers";
 import { HELD_ROW_ALREADY_PAID_ADVICE } from "@/lib/card-refund-repair-copy";
+import { OtherCardChargeUnreadError } from "@/lib/card-refund-other-charge-unread";
 import { cardRefundCarriedTo, readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
@@ -136,7 +137,10 @@ export async function preflightCardRefundResend({
     if (index >= charges.length && owesNothing()) break;
     if (!charge.stripePaymentIntentId) throw new Error("Refund preflight charge has no Stripe intent (INV-PAY-145)");
     // One bounded page, the refunds on this charge only (`listRefundsOnCardCharge`, #4368 review F3).
-    const onCharge = await listRefundsOnCardCharge(charge.stripePaymentIntentId);
+    const intentId = charge.stripePaymentIntentId;
+    const onCharge = await listRefundsOnCardCharge(intentId).catch((error: unknown) => {
+      throw index < charges.length ? error : new OtherCardChargeUnreadError(intentId, error);
+    });
     listedByTransaction.set(charge.id, onCharge);
     if (onCharge.length === 0) continue;
     // The writer deduplicates unseen refunds and refreshes known statuses. Its
