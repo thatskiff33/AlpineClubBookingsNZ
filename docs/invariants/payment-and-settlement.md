@@ -5505,29 +5505,31 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 - **Before the recovery runner sends a card refund, it asks whether the
   payment's debts, taken together, are already covered** (ALP-1129,
-  `refundsBeyondDebtsOn`). Two $80.00 debts, one refunded twice: the second is
-  held.
+  `refundsBeyondDebtsOn`).
 - **A refund counts for a debt only on the debt's own charge and for its exact
   amount.** Anything else reads as goodwill and covers none (ALP-1203).
 - **Cover** is one Stripe lists that counts, that no officer said paid none, and
   that is marked or placed on nothing, on this row, on a row bank-closed before it
-  was recorded, or on one being sent now and not held on it.
+  was recorded, or on one being sent now.
 - **It pays first any debt it could have been for that is still owed**
   (`debtEnds`). One counted by a cancellation that kept nothing covers none.
 - **This hold puts no cent of a refund on two rows**: a held row keeps what it
-  owes, or once closed what the club kept. `INV-PAY-147`'s may too.
-- **When any refund on the payment fails, a row held here says so and officers
-  are told**.
-- The preflight first records the payment's other captured charges. One it cannot
-  list sends nothing; a missing one stops the row.
-- It reads and writes under the Payment row (`INV-LOCK-001` to `INV-LOCK-003`).
+  owes, or once closed what the club kept. `INV-PAY-147`'s
+  separate hold can name the same refund.
+- **When any refund on the payment fails, a row held here and still showing money
+  owed says so, and officers are told**.
+- The preflight first records the payment's other charges. One it cannot list
+  sends nothing; a missing one stops the row.
+- It decides and holds in one commit, under the Payment row (`INV-LOCK-001` to
+  `INV-LOCK-003`).
 - **Limits:**
   - Never asks: a refund sent by the action that raised it, or a group's
     organiser-card refund.
-  - A door can close a row just held; a debt sent on that hold has gone.
+  - A door can close a row just held, after a debt was sent on that hold.
   - What commits between this reading and Stripe's reply goes unseen.
-  - One goodwill refund of an earlier debt's amount on its charge holds every
-    later debt in turn. An unanswered one on another charge holds too.
+  - A goodwill refund of an earlier debt's amount on its charge, or a second
+    payment marked Resolved, holds every later debt. An unanswered one on another
+    charge holds too.
   - A held row can read as owed when nothing is.
 - Pinned by `card-refund-debts-covered.test.ts`,
   `card-refund-debts-covered.realdb.test.ts` and

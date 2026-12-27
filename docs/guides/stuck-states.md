@@ -655,7 +655,7 @@ and compare it with everything they were owed. Then:
 - **They have had none of it.** Pay them and close it with **Paid another way**.
 
 If Stripe later fails any refund on the payment, the debt it was for is owed again,
-the row says so and officers are emailed.
+a row stopped here that still shows an amount owed says so, and officers are emailed.
 The row may then not offer **Paid another way** or **Try the card again**: see "When
 this row does not offer Paid another way" under
 [Close a card refund Stripe gave up on](#close-a-card-refund-stripe-gave-up-on).
@@ -667,8 +667,9 @@ organiser's card payment. If a member had already been refunded
 twice, check what they have had before you make a change that refunds them again.
 
 A refund counts for a debt only when it was made on the same card charge as that
-debt and for its exact amount. The app reads any other dashboard refund as goodwill,
-and it stops nothing (ALP-1203). If a debt was paid a second time that way, say
+debt and for its exact amount. The app reads any other dashboard refund as goodwill
+that covered no debt (ALP-1203). One made after a debt arose still stops that debt
+until someone records what it paid. If a debt was paid a second time that way, say
 $50.00 and then $30.00 for an $80.00 debt, or $80.00 on the booking's other card
 charge before the next refund was owed, the app does not see it, and still sends a
 later refund that is owed. Count what the member has had yourself before the next
@@ -683,6 +684,10 @@ another one was for:
   use **Paid another way**. The app cannot tell what the refund was for, so it then
   stops the next refund the payment owes too, and every one after it: check each the
   same way.
+- **A second payment already put right.** Marking it **Resolved** is a note, and the
+  app can't tell whether the member gave the money back or it was set against the
+  next refund. It still stops later refunds of that amount. If the member gave it
+  back, pay what is owed and use **Paid another way**.
 - **A dashboard refund of any amount on another card charge of the same booking**,
   made after this debt arose, with nobody having said what it paid. Record that it
   paid none of these debts, then use **Try the card again**.

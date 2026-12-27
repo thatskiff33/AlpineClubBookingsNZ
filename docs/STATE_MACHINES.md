@@ -6812,13 +6812,11 @@ and last of all the payment's debts are taken together: where refunds that have
 gone out come to more than the other debts they were for, and what is left over
 falls on this row, it stops for an officer too (ALP-1129, `INV-PAY-186`). A held
 row keeps the names of the refunds it was held on when "Paid another way" closes
-it, so what they paid of it holds no later debt. A worker that stops once the
-reason is written has its hold finished by the stale sweep, not retried, unless
-the refunds it names no longer cover the debt or any refund on the payment has
-failed since. A charge the row does not refund that Stripe says does not exist
-also stops the row at once, naming that charge. An
-incomplete page or unavailable evidence fails the attempt without sending, using normal
-backoff. Marked slices are not sent or checked. The specialised combined-group
+it, so what they paid of it holds no later debt. The hold and its reason are
+one write, so a worker that stops leaves the row either held or untouched. A charge
+the row does not refund that Stripe says does not exist also stops the row at once,
+naming that charge. An incomplete page or unavailable evidence fails the attempt
+without sending, using normal backoff. Marked slices are not sent or checked. The specialised combined-group
 executors retain their own replay protocols.
 
 A refund Stripe answers `failed` or `canceled` on a booking edit, a cancellation
