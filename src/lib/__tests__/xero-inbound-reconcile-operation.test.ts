@@ -20,7 +20,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/xero-sync", () => ({ startXeroSyncOperation: mocks.start }));
 
-import { startInboundReconcileOperation, XeroInboundReconcileInFlightError } from "@/lib/xero-inbound/reconcile-operation";
+import { inboundInvoiceCashReadInFull, startInboundReconcileOperation, XeroInboundReconcileInFlightError } from "@/lib/xero-inbound/reconcile-operation";
 
 const NOW = new Date(FROZEN_TEST_CLOCK_BASE_ISO);
 const KEY = "xero-webhook:event-1";
@@ -39,6 +39,31 @@ function activeRow(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+describe("inboundInvoiceCashReadInFull (ALP-1202, INV-PAY-188)", () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it("MUTATION: asks the event's newest finished reconcile, never a failed or running one", async () => {
+    mocks.findFirst.mockResolvedValueOnce({ responsePayload: { internetBankingPaymentSync: { invoiceCashIncomplete: false } } });
+    await expect(inboundInvoiceCashReadInFull(KEY)).resolves.toBe(true);
+    expect(mocks.findFirst).toHaveBeenCalledExactlyOnceWith({
+      where: { correlationKey: KEY, direction: "INBOUND", operationType: "WEBHOOK_RECONCILE", status: "SUCCEEDED" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { responsePayload: true },
+    });
+  });
+
+  it.each([
+    ["cash read only in part", { responsePayload: { internetBankingPaymentSync: { invoiceCashIncomplete: true } } }],
+    ["an older server's answer, without the field", { responsePayload: { internetBankingPaymentSync: { matchedInternetBankingPayments: 1 } } }],
+    ["an answer with no bank transfer settle in it", { responsePayload: { handled: false } }],
+    ["no answer stored", { responsePayload: null }],
+    ["no finished reconcile", null],
+  ])("MUTATION: %s is not known to be read in full", async (_name, finished) => {
+    mocks.findFirst.mockResolvedValueOnce(finished);
+    await expect(inboundInvoiceCashReadInFull(KEY)).resolves.toBe(false);
+  });
+});
 
 describe("startInboundReconcileOperation (INV-INT-038)", () => {
   beforeEach(() => {

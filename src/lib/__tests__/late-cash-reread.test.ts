@@ -6,10 +6,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ paymentFind: vi.fn(), eventCreate: vi.fn(), eventFind: vi.fn(), processStored: vi.fn(), warn: vi.fn() }));
+const mocks = vi.hoisted(() => ({ paymentFind: vi.fn(), eventCreate: vi.fn(), eventFind: vi.fn(), processStored: vi.fn(), readInFull: vi.fn(), warn: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroInboundEvent: { findUnique: mocks.eventFind } } }));
 vi.mock("@/lib/logger", () => ({ default: { warn: mocks.warn } }));
 vi.mock("@/lib/xero-inbound/event-processing", () => ({ processStoredXeroInboundEvents: mocks.processStored }));
+vi.mock("@/lib/xero-inbound/reconcile-operation", () => ({ inboundInvoiceCashReadInFull: mocks.readInFull }));
 
 import { NEVER_ARRIVED_REREAD_SOURCE, queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
@@ -23,7 +24,8 @@ beforeEach(() => {
   mocks.paymentFind.mockResolvedValue({ xeroInvoiceId: "invoice-1" });
   mocks.eventCreate.mockResolvedValue({ id: "event-1" });
   mocks.processStored.mockResolvedValue({ found: 1, processed: 1, succeeded: 1, failed: 0, skipped: 0 });
-  mocks.eventFind.mockResolvedValue({ status: "PROCESSED" });
+  mocks.eventFind.mockResolvedValue({ status: "PROCESSED", correlationKey: "key-1" });
+  mocks.readInFull.mockResolvedValue(true);
 });
 
 describe("storing the reading with the close", () => {
@@ -68,7 +70,8 @@ describe("running the stored reading after the commit", () => {
   it("MUTATION: runs that event alone, asking Xero only as long as an officer can wait", async () => {
     await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("read");
     expect(mocks.processStored).toHaveBeenCalledExactlyOnceWith({ eventIds: ["event-1"], limit: 1, read: HAND_MADE_DOCUMENT_READ });
-    expect(mocks.eventFind).toHaveBeenCalledExactlyOnceWith({ where: { id: "event-1" }, select: { status: true } });
+    expect(mocks.eventFind).toHaveBeenCalledExactlyOnceWith({ where: { id: "event-1" }, select: { status: true, correlationKey: true } });
+    expect(mocks.readInFull).toHaveBeenCalledExactlyOnceWith("key-1");
   });
 
   it("MUTATION: with nothing stored it reads nothing, and says the app cannot", async () => {
@@ -77,8 +80,15 @@ describe("running the stored reading after the commit", () => {
   });
 
   it.each(["FAILED", "RECEIVED", "PROCESSING"])("MUTATION: an event left %s is still to be read, whatever this run counted", async (status) => {
-    mocks.eventFind.mockResolvedValue({ status });
+    mocks.eventFind.mockResolvedValue({ status, correlationKey: "key-1" });
     await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("retrying");
+    expect(mocks.readInFull).not.toHaveBeenCalled();
+  });
+
+  it.each([["this run", 1], ["the inbound job", 0]])("MUTATION: ALP-1202: finished by %s, but Xero's answer did not give the cash in full: the officer is told to sync, as when it was not read", async (_by, found) => {
+    mocks.processStored.mockResolvedValue({ found, processed: found, succeeded: found, failed: 0, skipped: 0 });
+    mocks.readInFull.mockResolvedValue(false);
+    await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("not-read");
   });
 
   it("MUTATION: the inbound job took the event first and finished it: it is read", async () => {

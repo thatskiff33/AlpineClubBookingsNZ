@@ -21,7 +21,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE,
+  HAND_BACK_NEVER_ARRIVED_NOT_READ, HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE,
   REOPEN_NEWER_LATE_CASH_TASK_MESSAGE,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
@@ -292,6 +292,8 @@ async function putBack(taskId: string): Promise<unknown> {
   let cancelledEmail: ReturnType<typeof vi.spyOn>;
   /** The reading of the invoice from Xero after a close as never arrived: nothing new, unless a test says what is there. */
   let reread: ReturnType<typeof vi.spyOn>;
+  /** What Xero lists then, settled for real, in the shape `reconcileXeroInvoice` answers. */
+  const rereadFinds = (deliver: () => ReturnType<typeof deliverCash>) => reread.mockImplementation((async () => ({ internetBankingPaymentSync: await deliver() })) as never);
   const DELIVERED = { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0 };
   const alertedCents = () => (alert.mock.calls as unknown[][]).map((call) => (call[0] as { amountCents: number }).amountCents);
   const noticesSent = () => (notice.mock.calls as unknown[][]).map((call) => call[0] as Parameters<typeof import("@/lib/email").sendAdminLateCashAfterCancelAlert>[0]);
@@ -317,7 +319,7 @@ async function putBack(taskId: string): Promise<unknown> {
     alert = vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue(DELIVERED as never);
     notice = vi.spyOn(email, "sendAdminLateCashAfterCancelAlert").mockResolvedValue("sent");
     cancelledEmail = vi.spyOn(email, "sendBookingCancelledEmail").mockResolvedValue(undefined as never);
-    reread = vi.spyOn(await import("@/lib/xero-inbound/invoice"), "reconcileXeroInvoice").mockResolvedValue({} as never);
+    reread = vi.spyOn(await import("@/lib/xero-inbound/invoice"), "reconcileXeroInvoice").mockResolvedValue({ internetBankingPaymentSync: { invoiceCashIncomplete: false } } as never);
   });
 
   afterEach(() => {
@@ -399,7 +401,7 @@ async function putBack(taskId: string): Promise<unknown> {
       const mistakeId = await mistakeRaised("MEMBER");
       await deliverPayments([FIRST, REAL]);
       expect(await tasksNow()).toHaveLength(1);
-      reread.mockImplementation((async () => ({ ...(await deliverPayments([FIRST, REAL])) as object })) as never);
+      rereadFinds(() => deliverPayments([FIRST, REAL]));
       await expect(close(mistakeId, "never-arrived")).resolves.toMatchObject({ invoiceReread: "read" });
       expect(reread).toHaveBeenCalledExactlyOnceWith(await invoiceId(), expect.anything(), { yearEndMonth: expect.any(Number), read: HAND_MADE_DOCUMENT_READ });
       const [stored] = await rereadsNow();
@@ -432,7 +434,7 @@ async function putBack(taskId: string): Promise<unknown> {
       expect(await tasksNow()).toHaveLength(1);
 
       // Two runs of the job and the door's own reading, all at once: one claims the event, and Xero is asked once.
-      reread.mockImplementation((async () => ({ ...(await deliverPayments([FIRST, REAL])) as object })) as never);
+      rereadFinds(() => deliverPayments([FIRST, REAL]));
       const { rereadInvoiceOfNeverArrivedTask } = await import("@/lib/late-cash-reread");
       await Promise.all([inboundJob(), rereadInvoiceOfNeverArrivedTask({ taskId: mistakeId, eventId: stored!.id }), inboundJob()]);
       expect(reread).toHaveBeenCalledTimes(1);
@@ -447,7 +449,7 @@ async function putBack(taskId: string): Promise<unknown> {
 
     it("MUTATION MISTAKE STILL IN XERO: the stored reading finds the mistake still listed and raises nothing for it", async () => {
       const mistakeId = await mistakeRaised("MEMBER");
-      reread.mockImplementation((async () => ({ ...(await deliverPayments([FIRST, MISTAKE])) as object })) as never);
+      rereadFinds(() => deliverPayments([FIRST, MISTAKE]));
       await expect(close(mistakeId, "never-arrived")).resolves.toMatchObject({ invoiceReread: "read" });
       await inboundJob();
       expect(reread).toHaveBeenCalledTimes(1);
@@ -468,7 +470,7 @@ async function putBack(taskId: string): Promise<unknown> {
       await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
 
       // Not before its wait is over; then the job tries it again and Xero answers.
-      reread.mockImplementation((async () => ({ ...(await deliverPayments([FIRST, REAL])) as object })) as never);
+      rereadFinds(() => deliverPayments([FIRST, REAL]));
       await inboundJob();
       expect(reread).toHaveBeenCalledTimes(1);
       await prisma.$executeRaw`UPDATE "XeroInboundEvent" SET "updatedAt" = "updatedAt" - interval '1 day' WHERE "source" = ${NEVER_ARRIVED_REREAD_SOURCE} AND "payload"->>'paymentId' = ${PAYMENT_ID}`;
@@ -477,6 +479,38 @@ async function putBack(taskId: string): Promise<unknown> {
       expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
       expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
       await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("MUTATION READ IN PART: Xero answers but its cash can't be read in full: nothing is decided, the officer is told to sync, and the next full reading raises the real transfer", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await deliverPayments([FIRST, REAL]);
+      rereadFinds(() => deliverCash({ cents: 30_000, besideUnreadable: true }));
+      await expect(close(mistakeId, "never-arrived")).resolves.toMatchObject({ invoiceReread: "not-read" });
+      expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000]]);
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
+
+      await deliverPayments([FIRST, REAL]);
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("MUTATION READ IN PART BY THE JOB: the inbound job finished the reading first, and only in part: the door still tells the officer to sync", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      rereadFinds(() => deliverCash({ cents: 30_000, besideUnreadable: true }));
+      const events = await import("@/lib/xero-inbound/event-processing");
+      const run = events.processStoredXeroInboundEvents;
+      const door = vi.spyOn(events, "processStoredXeroInboundEvents").mockImplementationOnce(async (options) => {
+        await inboundJob();
+        return run(options);
+      });
+      try {
+        await expect(close(mistakeId, "never-arrived")).resolves.toMatchObject({ invoiceReread: "not-read" });
+      } finally {
+        door.mockRestore();
+      }
+      expect(reread).toHaveBeenCalledTimes(1);
+      expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
     });
 
     it("CONTROL: a task with no payments recorded stores no reading, so a mistake still in Xero is not read as new money", async () => {
@@ -962,6 +996,20 @@ async function putBack(taskId: string): Promise<unknown> {
       await expectBooks({ netCents: 0, receivedCents: 31_000, refundedCents: 0, owedCents: 19_000 });
     });
 
+    it.each([
+      ["in full", [FIRST, REAL], null],
+      ["in part", null, HAND_BACK_NEVER_ARRIVED_NOT_READ],
+    ] as const)("MUTATION OLDER SERVER, REPLACED, READ %s: the door that closes it again tells the officer to sync only when Xero's cash was not read in full", async (_how, listed, note) => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      await raisedByOlderServer(mistakeId, { ...REAL, cents: 19_000 }, 1_000);
+      await putBackByOlderServer(mistakeId, at(23, 30));
+      rereadFinds(() => (listed ? deliverPayments(listed) : deliverCash({ cents: 31_000, besideUnreadable: true })));
+      const refusal = await markPaid(mistakeId).then(() => "", (error: Error) => error.message);
+      expect(refusal).not.toBe("");
+      expect(refusal.includes(HAND_BACK_NEVER_ARRIVED_NOT_READ)).toBe(note !== null);
+    });
+
     it.each(OWNERS)("MUTATION OLDER SERVER, SHORT TASK, %s: the 180 dollars it counted as dealt with are owed at the next reading, once", async (owner) => {
       const owedForTheFirst = owner === "ORGANISATION" ? 12_000 : 0;
       const real = { ...REAL, cents: 19_000 };
@@ -1391,7 +1439,7 @@ async function putBack(taskId: string): Promise<unknown> {
 
     it.each(["the close first", "the transfer first"] as const)("CLOSE AGAINST SETTLE, %s: they take turns, and the real transfer is owed once", async (order) => {
       const mistakeId = await mistakeRaised("MEMBER");
-      reread.mockImplementation((async () => ({ ...(await deliverPayments([FIRST, REAL])) as object })) as never);
+      rereadFinds(() => deliverPayments([FIRST, REAL]));
       const runs = [() => close(mistakeId, "never-arrived"), () => deliverPayments([FIRST, REAL])] as const;
       await (order === "the close first" ? bothOverlapping(runs[0], runs[1]) : bothOverlapping(runs[1], runs[0]));
       // Delivered before the close, it was still counted as the open task's money: the reading after the close raises it.
