@@ -88,7 +88,7 @@ export interface CreateSendingStamp {
 export type AttemptRow = Pick<XeroSyncOperation, "id" | "status" | "correlationKey" | "startedAt" | "completedAt" | "requestPayload" | "responsePayload" | "lastErrorCode" | "xeroObjectId">;
 
 /** What says whether a row was sent. In a browser its start is text. */
-type SentRow = Pick<AttemptRow, "requestPayload"> & { startedAt?: Date | string | null };
+type SentRow = { requestPayload?: unknown; startedAt?: Date | string | null };
 
 const stringsOf = (value: unknown): string[] | null => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : null);
 
