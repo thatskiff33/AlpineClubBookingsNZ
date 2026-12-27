@@ -8994,7 +8994,12 @@ when the document's contact was linked to somebody else after it was converted.
 The checks (`assertNamedDeductionFits`): the grant is still on the member whose
 key is held; no mark on the grant waits; no other deduction waits for either
 member or for any holder of the document's converted credit, or names the
-grant; and the amount is within `namedDeductionCapCents`. No global or lodge
+grant; no approved mark on the document names money Xero still holds; and the
+amount is within `namedDeductionCapCents`, which leaves out a booking's use the
+app has not recorded. A mark beside an approved named deduction on its document
+is checked the other way round: only for money that left Xero beyond that
+deduction (`duplicateAdvice`). Both run again at approval, under the document
+key, so the later of the two is the one refused. No global or lodge
 key (`INV-LOCK-001`): no booking or settlement money changes. Order is member,
 then document (`INV-LOCK-002`), and no key is new.
 
@@ -9014,12 +9019,17 @@ then document (`INV-LOCK-002`), and no key is new.
   for a waiting named one, and any waiting request can be rejected. Two named
   ones can wait together after a merge, or when two holders ask at once: each
   is refused for the other until one is rejected.
+- **No entry nobody can clear.** Each refusal beside a mark or another named
+  deduction tells the officer the way out: settle it in Xero, or withdraw the
+  mark, put back what an ordinary deduction took and deduct the whole by name.
+  `xero-cash-credit-duplicate-model.test.ts` follows that way out from random
+  sequences.
 - **What it cannot see.** A deduction another holder of the credit asks for
   after the check is not seen; its own approver decides it with this one on
   record. A booking's use of the document that Xero shows but the app has not
-  stamped yet reads as money gone, so the advice, and this, can be too high by
-  that much. A named deduction cannot be withdrawn: finance applies that amount
-  by hand in Xero for the member.
+  stamped yet reads as money gone, so the advice can be too high by that much;
+  this takes only the advice less that use. A named deduction cannot be
+  withdrawn: finance applies that amount by hand in Xero for the member.
 
 Registered in `advisory-lock-guard.test.ts`'s scoped inventory
 (`INV-LOCK-003`). `xero-cash-credit-duplicate-warnings.realdb.test.ts` races it

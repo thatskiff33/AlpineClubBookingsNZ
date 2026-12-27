@@ -6,6 +6,9 @@
   page went on asking; a second deduction then left the member short. Now the
   advice clears for that grant, and the page asks finance only to resolve the
   same amount in Xero. It is refused when the member has too little of that
-  credit left. A second officer approves it and sees the grant, the document,
+  credit left. While a mark on the same document names money still in Xero, it
+  is refused too, and beside such a deduction a mark covers only money that left
+  Xero beyond it: the page would otherwise ask for one sum twice. Each says what
+  to do instead. A second officer approves it and sees the grant, the document,
   what left it in Xero outside the app, and what was deducted since the grant
   without naming a duplicate. The ordinary deduction form works as before.

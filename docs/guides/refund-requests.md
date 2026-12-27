@@ -210,7 +210,9 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    which you can check in the member's credit history. If they still have it
    twice, reject the mark and
    [deduct the duplicate](xero.md#deducting-a-duplicate-by-name) instead, even
-   if the grant itself was spent.
+   if the grant itself was spent. A mark and a deduction of a duplicate on one
+   document can refuse each other: the message says what to do
+   ([why](xero.md#when-one-document-needs-both)).
 4. Credit converted from an overpayment is deducted last, after the member's
    other credit, oldest first. Nothing changes in Xero: the money stays on the overpayment,
    and **Xero Unallocated Payments** lists it as out of step with the app until

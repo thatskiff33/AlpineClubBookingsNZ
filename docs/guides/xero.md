@@ -873,7 +873,12 @@ whose credit in the app no longer matches Xero:
     entry stays listed although the member's balance is right. Do not deduct
     again. Mark the duplicate as sorted in Xero, giving the deduction as the
     reason; the second officer checks the deduction in the member's credit
-    history. If that deduction came off credit converted from another document,
+    history. The mark does not record why it was made, so if a held-back part
+    is settled in Xero later, the page asks for that much more to be deducted:
+    count this deduction first, and mark the held-back part too. If a duplicate
+    on this document was already deducted by name, no mark is taken: see
+    [one duplicate dealt with both ways](#when-one-document-needs-both).
+    If that deduction came off credit converted from another document,
     that document lists the amount as held back, or as deducted in the app. Do
     not convert it again on the strength of that. Resolve the amount there in
     Xero, without paying it to the member or using it for something they owe.
@@ -963,6 +968,12 @@ $500 and $200.
   and each is refused because of the other: reject one, then ask for it again.
   Neither button shows for a grant while a mark or a named deduction for it
   waits.
+- **It is also refused** while a mark on this document names money Xero still
+  holds ([why, and what to do](#when-one-document-needs-both)). While a
+  booking's use of the document's credit is not yet recorded in the app, it can
+  take only the advice less that use, because Xero may already have given that
+  money out. Wait for it to be recorded, refresh, and deduct the rest. If the
+  page lists a problem with that booking's use, fix that first.
 - **If the member was paid back more than it can take**, for example because
   they have spent some of this document's credit, deduct the rest on their
   **Account Credit** card.
@@ -975,6 +986,41 @@ $500 and $200.
 - **After merging members**, the request waits on the surviving member and is
   approved there. If the document's Xero contact is then linked to nobody, the
   approval is refused until that is fixed.
+
+#### When one document needs both
+
+An ordinary deduction can take one part of a duplicate off the member's other
+credit, and leave another part to deduct by name. If the first part were marked
+and the second deducted by name, finance would settle the second in Xero, and
+the page would read that as the marked money leaving. It would then ask for the
+same money again. So the app refuses whichever comes second, and the page shows
+the reason in place of the button:
+
+- **Marked first**: nothing can be deducted by name while Xero still holds the
+  marked money. If finance has settled it since, click **Refresh from Xero**.
+  If the mark was a mistake, withdraw it.
+- **Deducted by name first**: a mark can cover only money that has left Xero
+  beyond that deduction, such as a held-back part finance settles later.
+
+To finish, deal with the whole duplicate by name:
+
+1. If you marked it because of the ordinary deduction, withdraw that mark.
+2. Put back what the ordinary deduction took. Add it as **Goodwill** credit on
+   the member's **Account Credit** card. If it came off another overpayment or
+   prepayment, add no credit: the app holds that room back until step 3 is
+   approved, and that document then offers it to convert again.
+3. Click **Deduct the duplicate** for the whole duplicate, and have it
+   approved.
+4. Convert again on the other document, if step 2 said so.
+5. Finance resolves the deducted amount in Xero, as for any deduction by name.
+
+For example, a member overpaid $400 and holds $100 of goodwill. $300 of the
+overpayment was converted, and $300 of it was also granted. An ordinary $100
+deduction took the goodwill. Put the $100 of goodwill back, then deduct $200 by
+name. The member ends with $500: the $400 they paid and the $100 goodwill.
+
+If the member has spent some of the converted credit since, the page asks only
+for what is left. Put back only that much, and deduct the same amount.
 
 #### Marking an overlap as sorted in Xero
 
