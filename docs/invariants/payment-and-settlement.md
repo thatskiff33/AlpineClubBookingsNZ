@@ -1419,21 +1419,21 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **The next full reading** takes the task's cents, or its receipt's if more, off
   the cash while its payments are all listed. Then all is owed, the key gaining
   `:after:` and the task closed last, or that key's holder if never arrived too;
-  `:changed:` and the holder if it, or such a close after it, has a payment
-  gone. If only another went, the mistake is owed again.
-- **"Raised in error" stays dealt with**: credit may be by hand.
+  `:changed:` and the holder if it, or a later such close, has a payment
+  gone. If only another went, it is owed again.
+- **"Raised in error" stays dealt with for ever**: credit may be by hand.
   Payments changed or unrecorded: finance editors told once
   (`ib_late_cash_unproved`); again only for an untold payment or, unlisted,
   higher total.
 - **Reopening** restores the receipt before reading free cash; refused when
-  another may hold its money (`mayHoldMoneyOf`). For less: a refund
-  request's part stays dealt with (`requestTook`), even if it is closed unpaid:
+  another task may hold its money (`mayHoldMoneyOf`). For less: a refund
+  request's part stays dealt with (`requestTook`), even with the request closed unpaid:
   what is still owed needs a further refund appeal.
 - **Older servers**: `late-cash-older-server.ts`,
   `BLUE_GREEN_MIGRATION_SAFETY.tsv`.
 - **Limits.** No backfill. Lowered cents no request took are owed again beside a
-  stored figure. A retired clearing note stays unsent. An overpayment changed
-  keeps its id. Without ids, a reading owes a listed mistake again or hides a
+  stored figure. A retired clearing note stays unsent. Changed overpayments
+  keep their id. Without ids, a reading owes a listed mistake again or hides a
   LATER payment. A receipt above its task leaves a real payment beside the
   mistake short until it goes. A part-read retry tells nobody.
 - Pinned by `late-cash-*.test.ts`, `listed-cash-ids.test.ts`,

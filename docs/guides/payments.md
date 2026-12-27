@@ -451,9 +451,11 @@ appeal could still be approved for.
   dismissed at. The app never raises this task's amount again, even if the
   other money is later freed (say the other refund task is dismissed), and what
   an approved refund request had used is not asked for again when a later bank
-  transfer arrives (ALP-1218). That holds even if the request's own task is
-  then closed without being paid: no later transfer raises that part again, so
-  what is still owed goes through a further refund appeal. How the
+  transfer arrives (ALP-1218). Where the app recorded which
+  request used it, that holds even if the request's own task is then closed
+  without being paid: no later transfer raises that part again, so what is still
+  owed goes through a further refund appeal. Check first that no later task
+  already covers it. How the
   rest is settled depends on how the booking was paid. Where a further refund
   appeal is the route, the member, or a Full Admin for them, uses **Request
   Refund Appeal** on the cancelled booking's page, and an admin approves it

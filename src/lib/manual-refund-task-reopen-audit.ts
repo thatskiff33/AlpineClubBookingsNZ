@@ -37,8 +37,13 @@ export const MANUAL_REFUND_TASK_REOPEN_ACTION = "booking-payment.manual-refund-t
  * What the entries do not say is owed again: a put-back before this key or by an
  * older server, one of a task closed as never arrived, the part of a request paid
  * by card, a request approved, or last put back, before the task was last closed,
- * and an entry pruned at the end of its retention (kept as "critical", 7 years at
- * least).
+ * a second lowering of a task whose first one was named late, by another task's
+ * put-back, and an entry pruned at the end of its retention (kept as "critical", 7
+ * years at least).
+ *
+ * An older server ignores `requestTook`, so during a deploy or after a rollback it
+ * can raise a named part again. The next transfer is then measured against that
+ * task too, and may raise less than its own cents: the total raised stays right.
  *
  * Not `server-only`, because the inbound sync also runs from scripts.
  */
@@ -163,8 +168,8 @@ const sumCents = (rows: readonly { cents: number }[]) => rows.reduce((sum, { cen
  * what an entry names an earlier request for, whose close freed those cents to be asked for again. So only what it has
  * left can be a lowered task's. Cents recorded already pay nothing more. From the rest, `lowered` first, then what an
  * earlier put-back lowered and no entry has named yet: its request may have been paying the task that goes back now.
- * But not once a later transfer's task was raised since that put-back, or at its very moment: that task owes again
- * whatever nobody was named for, so naming it now would count it twice. No cent of a request or of a task is named twice.
+ * But not once a later transfer's task was raised since that put-back, or at its very moment: that task may owe
+ * those cents again already, and naming them now would count them twice. In doubt they are owed again. No cent of a request or of a task is named twice.
  */
 function shareLowered(lowered: Lowering, tasks: readonly LateCashTaskRow[], entries: readonly ReopenEntry[]): RequestTook[] {
   const own = tasks.filter((task) => isCancellationOwnHandBack(task) && !isClosedAsNeverArrived(task));
