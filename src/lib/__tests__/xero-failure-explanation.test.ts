@@ -339,6 +339,8 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
     expect(extra.nextStep).toBe(EXTRA_STEPS);
     expect(extra.nextStep).not.toMatch(/Resolve \(fixed in Xero\)|press Retry/i);
     expect(extra.whatItMeans).toMatch(/cannot be sure whether Xero (received|raised) it/);
+    // The request sent may be an earlier try's, on the row a Retry repeats, so the text never says it was this one.
+    if (kind === "TIMED_OUT") expect(extra.whatItMeans).toMatch(/^A request for this invoice was sent but no reply came back/);
     // Any other document keeps the step it had.
     const other = explainXeroFailure({ code, message, entityType: "INVOICE" });
     expect(other.nextStep).toMatch(/Retry in background/);

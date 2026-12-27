@@ -50,7 +50,7 @@ export interface XeroFailureInput {
   invoiceInXero?: boolean;
   /** ALP-1154: Xero never answered a send of that invoice, on this row or the one its Retry repeats, whatever this failure says. */
   earlierSendUnanswered?: boolean;
-  /** ALP-1154: the row shows that nothing of that invoice can be in Xero. Left out where the row cannot say. */
+  /** ALP-1154: this row sent nothing of that invoice, and repeats no unanswered send. A later Retry's own row may differ. Left out where the row cannot say. */
   nothingOfItInXero?: boolean;
 }
 
@@ -167,7 +167,7 @@ function known(kind: XeroFailureKind, headline: string, whatItMeans: string, nex
 /**
  * ALP-1125 (`INV-PAY-183`): WHAT AN OFFICER DOES WITH AN EXTRA INVOICE THAT MAY
  * BE IN XERO. One text for every failure that leaves that open (ALP-1154): the
- * job was lost, Xero did not answer, Xero failed on its own side, Xero holds
+ * job was lost (said whatever its row shows, to be safe), Xero did not answer, Xero failed on its own side, Xero holds
  * another request under its key, or an earlier send of it got no answer. A Retry
  * is refused where it could bill twice, whoever presses it. The row is never said
  * to be finished because one invoice was found: the invoice found may bill less
@@ -304,7 +304,8 @@ function matchKnownWording(text: string, noun: string, { extraInvoice, nothingOf
     return known(
       "TIMED_OUT",
       "Xero did not answer in time.",
-      `The request was sent but no reply came back, so the app cannot be sure whether Xero received it.`,
+      // ALP-1154: on an extra invoice's Retry, the request sent may be the one it repeats.
+      `${extraInvoice ? "A request for this invoice" : "The request"} was sent but no reply came back, so the app cannot be sure whether Xero received it.`,
       // ALP-1125: Xero forgets a request's key after about 6 minutes, so a repeat is not safe by itself.
       extraInvoice
         ? EXTRA_INVOICE_STEPS

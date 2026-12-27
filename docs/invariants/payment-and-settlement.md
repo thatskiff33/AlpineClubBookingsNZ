@@ -1903,7 +1903,7 @@ release).
   checked and ended at 30 seconds. Nothing else is queued, raised, revived
   or sent for that change, even once resolved: an officer checks Xero, bills
   what is missing, resolves.
-- **A Retry is refused** where one was made by hand, its key reached
+- **A Retry is refused** where one was marked made by hand, its key reached
   Xero, the request was withdrawn, a larger one stands, or amounts are lost.
 - **Rebuilt from the change** only where no queued row survives and its key
   matches.
