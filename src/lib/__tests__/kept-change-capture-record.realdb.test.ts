@@ -358,7 +358,7 @@ async function holdLock(lock: (tx: Prisma.TransactionClient) => Promise<unknown>
     const observerUrl = new URL(RACE_DB_URL);
     observerUrl.searchParams.set("connection_limit", "1");
     observerUrl.searchParams.set("application_name", "race-4324-observer");
-    observerClient = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(observerUrl.toString()) }));
+    observerClient = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(observerUrl.toString()) }));
     await observerClient.$connect();
 
     await clean();

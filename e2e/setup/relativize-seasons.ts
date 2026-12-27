@@ -10,11 +10,11 @@
 // The single source of truth for the spans is SEEDED_SEASONS in
 // prisma/e2e-fixtures.ts, which e2e/helpers/stay-dates.ts also reads, so the DB
 // seasons and the specs' winter/summer rate-column math can never drift.
-import { PrismaClient } from "@prisma/client";
+import { type Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaPgAdapter } from "../../src/lib/prisma-adapter";
 import { SEEDED_SEASONS } from "../../prisma/e2e-fixtures";
 
-const prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
+const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter() });
 
 // Convert a YYYY-MM-DD (date-only) string to the UTC-midnight Date the schema's
 // @db.Date columns store — matching prisma/seed.ts's own `new Date("YYYY-MM-DD")`.

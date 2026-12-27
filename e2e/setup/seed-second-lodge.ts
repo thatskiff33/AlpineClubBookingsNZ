@@ -13,7 +13,7 @@
 // Idempotent: the stack drops the schema before every prepare and the demo
 // seed clears bookings each run, but this script also clears its own fixtures
 // up front so a standalone re-run is safe.
-import { BookingStatus, PrismaClient } from "@prisma/client";
+import { type Prisma, BookingStatus, PrismaClient } from "@prisma/client";
 import { createPrismaPgAdapter } from "../../src/lib/prisma-adapter";
 import { getDefaultLodgeId } from "../../src/lib/lodges";
 import { quoteWaitlistEntryAtLodge } from "../../src/lib/waitlist-cross-lodge";
@@ -37,7 +37,7 @@ import {
 } from "../../prisma/e2e-fixtures";
 import { refuseBookingsWithFinancialHistory } from "../../prisma/seed-financial-history-guard";
 
-const prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
+const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter() });
 
 // Deterministic id for the lodge-A roster arrival so the up-front cleanup can
 // target it (it lives on lodge A, so lodgeId-scoped deletion cannot reach it).

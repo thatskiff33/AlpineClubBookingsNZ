@@ -9,7 +9,7 @@
  * every global processor consumer also calls the ownership assertion BEFORE
  * processing or parking rows. Own pending work is legitimate within a suite.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./race-db-url";
@@ -43,7 +43,7 @@ afterAll(async () => {
     import("@prisma/client"),
     import("@/lib/prisma-adapter"),
   ]);
-  const store = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
+  const store = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url) });
   try {
     await assertNoForeignPendingXeroOperations(store);
   } finally {

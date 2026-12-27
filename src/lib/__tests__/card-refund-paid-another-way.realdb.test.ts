@@ -190,7 +190,7 @@ const LOCK_POLL_TIMEOUT_MS = 5_000;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = separate("race-3372-paw-webhook");
       observerClient = separate("race-3372-paw-observer");

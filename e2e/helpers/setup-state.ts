@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { type Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaPgAdapter } from "../../src/lib/prisma-adapter";
 
 /**
@@ -30,7 +30,7 @@ export function e2eDatabaseClient() {
   // Passed explicitly rather than through DATABASE_URL: the adapter module
   // pulls in `dotenv/config`, and the Playwright process must not end up
   // pointing at whatever a developer's local .env happens to hold.
-  return new PrismaClient({ adapter: createPrismaPgAdapter(url) });
+  return new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url) });
 }
 
 /**
