@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => {
   const tx = {
     booking: {
       findUnique: vi.fn(),
-      update: vi.fn(),
       updateMany: vi.fn(),
     },
     auditLog: {
@@ -434,9 +433,15 @@ describe("DELETE /api/admin/bookings/[id]/capacity-hold (Admin Unhold)", () => {
 
     expect(response.status).toBe(200);
     expect(body).toEqual({ success: true });
-    expect(mocks.tx.booking.update).toHaveBeenCalledWith(
+    expect(mocks.tx.booking.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "booking-1" },
+        where: {
+          id: "booking-1",
+          deletedAt: null,
+          status: "PAYMENT_PENDING",
+          adminCapacityHoldAt: new Date("2026-07-10T00:00:00.000Z"),
+          adminCapacityHoldByMemberId: "admin-2",
+        },
         data: {
           adminCapacityHoldAt: null,
           adminCapacityHoldByMemberId: null,
@@ -452,6 +457,17 @@ describe("DELETE /api/admin/bookings/[id]/capacity-hold (Admin Unhold)", () => {
     });
   });
 
+  it("returns 409 without auditing a release when the booking changed after the read", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(heldBooking());
+    mocks.tx.booking.updateMany.mockResolvedValue({ count: 0 });
+
+    const response = await DELETE(holdRequest({}, "DELETE"), routeParams());
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/hold was not released/i);
+    expect(mocks.tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
   it("refuses once the booking holds capacity naturally (pay-while-held disables unhold)", async () => {
     mocks.tx.booking.findUnique.mockResolvedValue(
       heldBooking({ status: "PAID" }),
@@ -462,7 +478,7 @@ describe("DELETE /api/admin/bookings/[id]/capacity-hold (Admin Unhold)", () => {
 
     expect(response.status).toBe(409);
     expect(body.error).toMatch(/can no longer be released/i);
-    expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
     expect(mocks.tx.auditLog.create).not.toHaveBeenCalled();
   });
 
@@ -474,7 +490,7 @@ describe("DELETE /api/admin/bookings/[id]/capacity-hold (Admin Unhold)", () => {
 
     expect(response.status).toBe(409);
     expect(body.error).toMatch(/no admin capacity hold/i);
-    expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
   });
 
   it("403s a non-admin caller", async () => {
