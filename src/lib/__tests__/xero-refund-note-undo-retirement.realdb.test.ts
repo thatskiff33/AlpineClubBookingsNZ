@@ -1553,6 +1553,98 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     });
   });
 
+  /** The real inbound settle: Xero reports a bank transfer on the invoice of a booking already cancelled. */
+  describe("a bank transfer that arrives after the cancel, beside the note (`INV-PAY-189`)", () => {
+    const ORGANISATION_ID = `${P}organisation`;
+    beforeEach(async () => {
+      const email = await import("@/lib/email");
+      vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue(undefined as never);
+      vi.spyOn(email, "sendBookingCancelledEmail").mockResolvedValue(undefined as never);
+      await db.organisation.create({ data: { id: ORGANISATION_ID, name: "Race 5678 School", email: `${ORGANISATION_ID}@example.invalid` } });
+      await db.booking.update({ where: { id: BOOKING_ID }, data: { memberId: null, organisationId: ORGANISATION_ID } });
+    });
+    afterEach(async () => {
+      await db.booking.update({ where: { id: BOOKING_ID }, data: { memberId: MEMBER_ID, organisationId: null } });
+      await clearRun();
+      await db.organisation.deleteMany({ where: { id: ORGANISATION_ID } });
+    });
+
+    const unpaid = async () => {
+      await db.payment.update({ where: { id: PAYMENT_ID }, data: { status: "PENDING" } });
+      await db.paymentTransaction.updateMany({ where: { paymentId: PAYMENT_ID }, data: { status: "PENDING" } });
+    };
+    /** `listed`: each transfer Xero lists, in cents, or `null` for one whose amount it does not give. */
+    async function deliver(listed: ReadonlyArray<number | null>) {
+      const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
+      const read = listed.every((cents) => cents !== null);
+      const invoice = {
+        invoiceID: invoiceId, invoiceNumber: "INV-5678", status: "PAID", total: PAID / 100, creditNotes: [],
+        ...(read ? { amountPaid: listed.reduce<number>((sum, cents) => sum + (cents ?? 0), 0) / 100 } : {}),
+        payments: listed.map((cents, index) => ({ paymentID: `${P}transfer-${index}`, amount: cents === null ? "unreadable" : cents / 100, status: "AUTHORISED" })),
+      };
+      await syncInternetBankingPaymentsForPaidInvoice(invoice as never, [PAYMENT_ID], CLUB_FORMAT_TEST);
+    }
+    const items = () => db.manualRefundTask.findMany({ where: { paymentId: PAYMENT_ID }, orderBy: { createdAt: "asc" }, select: { id: true, status: true, amountCents: true, occurrenceKey: true } });
+
+    it("MUTATION (organisation's first transfer): one raised while the note was retired is sized without its refund, and stops the undo", async () => {
+      const noteId = await knownFromItsNote();
+      await unpaid();
+      await deliver([null]);
+      const [item] = await items();
+      expect(item).toMatchObject({ status: "OPEN", amountCents: PAID, occurrenceKey: null });
+      const before = await books();
+      expect((await refusal(undoLink(noteId))).message).toContain("cannot be counted again yet: a hand-back for booking");
+      expect(await books()).toEqual(before);
+      // The way out it gives.
+      await clubKeepsIt(item.id, "raised-in-error");
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
+      // Put back, it is held to the $80 the note leaves.
+      await reopen(item.id);
+      expect(await items()).toMatchObject([{ status: "OPEN", amountCents: PAID - REFUND }]);
+      // Xero reporting the same transfer again raises nothing more.
+      await deliver([null]);
+      expect(await items()).toHaveLength(1);
+    });
+
+    it("the twin that fits: one raised with the note counted is for the $80 left, and a retirement since is undone with it open, then paid", async () => {
+      const noteId = await knownFromItsNote();
+      await undoLink(noteId);
+      await unpaid();
+      await deliver([null]);
+      const [item] = await items();
+      expect(item).toMatchObject({ status: "OPEN", amountCents: PAID - REFUND, occurrenceKey: null });
+      await retireAgainstDemo(noteId);
+      await connectClub();
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
+      expect(await taskStatus(item.id)).toBe("OPEN");
+      await markPaid(item.id);
+      expect(await books()).toMatchObject({ refunded: PAID, status: "REFUNDED", liveNotes: [noteId] });
+    });
+
+    it("MUTATION (later transfer): a second transfer's own item, raised while the note was retired, stays open through the undo and is paid in full", async () => {
+      const noteId = await knownFromItsNote();
+      await undoLink(noteId);
+      await unpaid();
+      await deliver([PAID]);
+      const [first] = await items();
+      // Raised before the retirement: the frozen clock gives both one time.
+      await db.manualRefundTask.update({ where: { id: first.id }, data: { createdAt: new Date("2026-06-15T00:00:00.000Z") } });
+      await retireAgainstDemo(noteId);
+      await connectClub();
+      await deliver([PAID, 50_00]);
+      const later = (await items())[1];
+      expect(later).toMatchObject({ status: "OPEN", amountCents: 50_00 });
+      expect(await books()).toMatchObject({ refunded: 0, detail: 0 });
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
+      expect(await taskStatus(later.id)).toBe("OPEN");
+      await markPaid(later.id);
+      expect(await items()).toMatchObject([{ status: "OPEN" }, { status: "COMPLETED", amountCents: 50_00 }]);
+    });
+  });
+
   describe("what an undo leaves on record, and what a stopped one can pick up", () => {
     const undoneRows = () => db.auditLog.findMany({ where: { action: "xero.refund_note.retirement_undone", targetId: BOOKING_ID } });
 
