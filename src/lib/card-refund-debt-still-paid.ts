@@ -25,7 +25,7 @@ import {
 import { isRowBeingWorked } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
-import { REFUND_SLICE_KEY_METADATA, sameCardDebt } from "@/lib/refund-slice-evidence";
+import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA, sameCardDebt } from "@/lib/refund-slice-evidence";
 
 /**
  * #5535 (`INV-PAY-185`): ONE CARD DEBT, TWO REFUNDS, AND ONE OF THEM FAILS.
@@ -118,12 +118,33 @@ type DebtLinks = {
   rows: readonly Row[];
   /** The refunds that count now. */
   counts: ReadonlySet<string>;
-  /** A mark by this refund says nothing: it is the one that failed. */
-  setAside?: string;
-  /** The rows an Undo or a part close moved debt to (`cardRefundCarriedTo`), and when each row was closed as paid by bank. Left out where the caller has asked those first. */
+  /** A mark by one of these says nothing of what paid the debt: the one that failed, or one marked after a bank transfer had paid it (`markedSincePaidByBank`). */
+  setAside: ReadonlySet<string>;
+  /** The rows an Undo or a part close moved debt to (`cardRefundCarriedTo`), and what closed each row as paid by bank. Left out where the caller has asked those first. */
   carriedTo?: ReadonlyMap<string, readonly Row[]>;
-  bankClosedAt?: ReadonlyMap<string, Date>;
+  bankCloses?: BankCloses;
 };
+
+/** When a bank transfer closed each row "Paid another way", and what it paid, by row. */
+type BankCloses = ReadonlyMap<string, { closedAt: Date; paidCents: number }>;
+
+/**
+ * The refunds marked on a row only after a bank transfer had closed it (`markOwnRefundsOnMovedDebts`), so that officers see the member paid twice.
+ * That mark does not say what paid the debt: the bank did. Told by when the app first recorded the refund; or, for one it had recorded
+ * before that close, by the bank having paid more than the slices no refund pays come to, which it could only do for a slice not marked yet.
+ */
+function markedSincePaidByBank(payment: Payment, bankCloses: BankCloses, counts: ReadonlySet<string>): Set<string> {
+  const recordedAt = new Map(payment.refunds.map((refund) => [refund.stripeRefundId, refund.createdAt]));
+  return new Set(
+    payment.recoveryOperations.flatMap((row) => {
+      const close = bankCloses.get(row.id);
+      if (!close) return [];
+      const slices = parseRefundAllocationPlan(row.allocationPlan) ?? [];
+      const paidMore = close.paidCents > slices.reduce((cents, slice) => cents + (slice.owedAgain || (slice.madeRefundId && counts.has(slice.madeRefundId)) ? 0 : slice.amountCents), 0);
+      return madeRefundIdsOfPlan(slices).filter((id) => paidMore || recordedAfterClose(row, recordedAt.get(id) ?? null));
+    }),
+  );
+}
 
 /**
  * Where one slice's debt is now, once everything that moved it is followed. `refund`: marked with a refund that counts. `failed`: marked
@@ -148,13 +169,13 @@ function debtEnds(fit: FitSlice, links: DebtLinks, through: readonly string[] = 
     next.length === 0 || next.some((each) => through.includes(each.row.id)) ? [{ ...here, by: "lost" }] : next.flatMap((each) => debtEnds(each, links, [...through, each.row.id]));
 
   if (slice?.owedAgain && links.carriedTo) return follow(slicesOn("undone-answer").filter((each) => sameCardDebt(each.slice, slice)));
-  const refundId = slice?.madeRefundId === links.setAside ? undefined : slice?.madeRefundId;
+  const refundId = slice?.madeRefundId === undefined || links.setAside.has(slice.madeRefundId) ? undefined : slice.madeRefundId;
   if (refundId !== undefined) {
     if (links.counts.has(refundId)) return [{ ...here, by: "refund", refundId }];
     const raised = links.rows.find((each) => each.idempotencyKey === buildCardRefundFailedLaterRecoveryKey(refundId));
     if (raised) return through.includes(raised.id) ? [{ ...here, by: "lost", refundId }] : follow(planSlices(raised).slice(0, 1));
   }
-  const closedAt = links.bankClosedAt?.get(row.id);
+  const closedAt = links.bankCloses?.get(row.id)?.closedAt;
   if (closedAt) {
     // What is left owed keeps its charge (`stillOwedRestSlices`), so a charge with no rest was paid by bank in full.
     const rest = slicesOn("part-close").filter((each) => each.slice.paymentTransactionId === slice?.paymentTransactionId);
@@ -224,7 +245,7 @@ export function failedRefundDebtStillPaid({
   const owedOn = new Set<string>();
   const failingToo = new Set<string>();
   const standing = (fit: FitSlice): Standing => {
-    const [end] = debtEnds(fit, { rows, counts, setAside: refund.id });
+    const [end] = debtEnds(fit, { rows, counts, setAside: new Set([refund.id]) });
     if (end?.by === "refund") return "paid";
     if (end?.by === "unmarked") {
       if (!isOpen(end.row)) return end.moved || now.has(at(end.row.id, end.sliceIndex)) ? "unclear" : "owed";
@@ -329,8 +350,9 @@ export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<
  * itself: they have really gone out, they come to more than the debts they were for still needed, and the money left over falls on
  * this row. None where it is still owed. The caller reads the payment under its row lock, after recording what Stripe lists.
  *
- * WHICH REFUNDS. One Stripe lists now, that counts, that no slice is marked with, that no officer said paid none of the debts, and that
- * the owed figure places on nothing, on this row, or on a row closed by bank before it was recorded. One placed on another open row
+ * WHICH REFUNDS. One Stripe lists now, that counts, that no slice is marked with but one a bank transfer had already paid
+ * (`markedSincePaidByBank`), that no officer said paid none of the debts, and that the owed figure places on nothing, on this row, or on a
+ * row closed by bank before it was recorded. One placed on another open row
  * is that row's to be held on, by this same rule when it runs, unless that row may be being sent now (`isRowBeingWorked`) and is not held on it.
  *
  * WHAT IS LEFT OVER. Each was made for the debt that names it (`ownRefundIds`), or the slices the app's own could have been made for,
@@ -348,7 +370,7 @@ export function refundsBeyondDebtsOn({
   plan,
   listed,
   carriedTo,
-  bankClosedAt,
+  bankCloses,
   keptAtClose,
   unsentOnLedger,
   keptNothingAt,
@@ -360,7 +382,7 @@ export function refundsBeyondDebtsOn({
   /** Every refund Stripe lists on the payment's charges, by id. */
   listed: ReadonlyMap<string, { metadata: Record<string, string> | null }>;
   carriedTo: ReadonlyMap<string, readonly Row[]>;
-  bankClosedAt: ReadonlyMap<string, Date>;
+  bankCloses: BankCloses;
   /** What the club kept of each row an officer closed as paid in part, by row. */
   keptAtClose: ReadonlyMap<string, number>;
   /** What the runner would send now for each row it sizes on its charge's ledger (`isSizedOnLedger`), by row. */
@@ -382,7 +404,8 @@ export function refundsBeyondDebtsOn({
   });
   const marked = refundIdsMarkedOnRows(rows);
   const paidNone = new Set(payment.dashboardRefundAnswers.filter(answeredPaidNone).map((each) => each.stripeRefundId));
-  const links: DebtLinks = { rows, counts: new Set(counted.keys()), carriedTo, bankClosedAt };
+  const counts = new Set(counted.keys());
+  const links: DebtLinks = { rows, counts, setAside: markedSincePaidByBank(now, bankCloses, counts), carriedTo, bankCloses };
 
   const madeFor = (refund: Payment["refunds"][number]): FitSlice[] => {
     const debt = { paymentTransactionId: refund.paymentTransactionId ?? "", amountCents: refund.amountCents };
@@ -411,9 +434,9 @@ export function refundsBeyondDebtsOn({
   const spare = new Map<string, number>();
   for (const refund of [...counted.values()].sort(compareRecordedCardRefunds)) {
     const id = refund.stripeRefundId;
-    if (!listed.has(id) || marked.has(id) || paidNone.has(id)) continue;
+    if (!listed.has(id) || (marked.has(id) && !links.setAside.has(id)) || paidNone.has(id)) continue;
     const on = rows.find((row) => row.id === placedOn.get(id));
-    const paidLate = on && bankClosedAt.has(on.id) && recordedAfterClose(on, refund.createdAt);
+    const paidLate = on && bankCloses.has(on.id) && (links.setAside.has(id) || recordedAfterClose(on, refund.createdAt));
     if (on && on.id !== operationId && !paidLate && (!isRowBeingWorked(on) || refundsToCheckIn(on.lastError).includes(id))) continue;
     const ends = madeFor(refund).flatMap((fit) => debtEnds(fit, links)).map((end) => ({ end, paid: paidAt(end, id) }));
     if (ends.length === 0) continue;

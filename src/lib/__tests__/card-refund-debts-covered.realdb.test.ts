@@ -771,6 +771,58 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       expect([provider.out(), [own.id].concat(provider.kept.map(({ id }) => id))]).toEqual([2 * OWED, expect.arrayContaining(held)]);
     });
 
+    /** The debt moves to a row of its own by an officer's Undo of X, which paid none of the debts, and a bank transfer closes that row for `cents` of it. The app's own refund is recorded only then, by `by`. */
+    async function movedAndPaidByBank(cents = OWED, rest: "club-keeps" | "still-owed" = "still-owed", before: (moved: { id: string }) => Promise<unknown> = async () => {}) {
+      const { paid, provider, a, own } = await lostReply();
+      const x = provider.dashboard("X", 2);
+      clock(3);
+      await webhook(paid, [x]);
+      expect(await run(a)).toBe("succeeded");
+      clock(4);
+      await undo(a, x);
+      const moved = await db.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: paid.id, status: { not: "SUCCEEDED" } }, select: { id: true } });
+      await answer(paid, { id: moved.id, cents: OWED, charge: paid.charge }, x, true);
+      clock(5);
+      await before(moved);
+      await paidByBank(paid, moved, cents, rest);
+      clock(8);
+      return { paid, provider, own, x, moved };
+    }
+
+    it.each([["the webhook records", true], ["the second debt's own run records", false]] as const)("moved by an Undo and then by bank transfer in full, before %s the app's own refund", async (_what, byWebhook) => {
+      const { paid, provider, own, x, moved } = await movedAndPaidByBank();
+      if (byWebhook) await webhook(paid, [own, x]);
+      const b = await owes(paid, "B", 9);
+      clock(10);
+      await expectHeld(provider, b, [own]);
+      expect((await rowOf(moved.id)).allocationPlan).toMatchObject([{ madeRefundId: own.id }]);
+      expect(provider.out()).toBe(2 * OWED);
+    });
+
+    it("moved by an Undo, its own run held on the app's own refund, and then paid by bank transfer in full all the same", async () => {
+      const { paid, provider, own, moved } = await movedAndPaidByBank(OWED, "still-owed", (debt) => run(debt));
+      expect((await rowOf(moved.id)).allocationPlan).not.toMatchObject([{ madeRefundId: own.id }]);
+      const b = await owes(paid, "B", 9);
+      clock(10);
+      await expectHeld(provider, b, [own]);
+      // The recorder marks it on the closed row then, though it had recorded it before that close.
+      expect((await rowOf(moved.id)).allocationPlan).toMatchObject([{ madeRefundId: own.id }]);
+      expect(provider.out()).toBe(2 * OWED);
+    });
+
+    it.each([["open", 0], ["paid by bank transfer too", 1]] as const)("moved by an Undo and then by bank transfer in part, the rest %s, before the app's own refund is recorded", async (_what, paidToo) => {
+      const { paid, provider, own, x } = await movedAndPaidByBank(3_000);
+      const rest = await db.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: paid.id, status: { not: "SUCCEEDED" } }, select: { id: true, amountCents: true } });
+      expect(rest.amountCents).toBe(5_000);
+      if (paidToo) await paidByBank(paid, rest, 5_000);
+      clock(8.5);
+      await webhook(paid, [own, x]);
+      const b = await owes(paid, "B", 9);
+      clock(10);
+      await expectHeld(provider, b, [own]);
+      expect(provider.out()).toBe(2 * OWED);
+    });
+
     it.each([["open", "A first"], ["open", "B first"], ["closed", "A first"], ["closed", "B first"]] as const)("the match with the first debt is undone, its row %s: %s", async (row, order) => {
       const { paid, provider, a } = await lostReply();
       const x = provider.dashboard("X", 2);

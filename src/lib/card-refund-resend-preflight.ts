@@ -297,7 +297,7 @@ async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["op
       plan,
       listed: new Map(listed.map((refund) => [refund.id, refund])),
       carriedTo: await cardRefundCarriedTo(tx, payment.recoveryOperations),
-      bankClosedAt: new Map(closedByBank.map((close) => [close.operationId, close.createdAt])),
+      bankCloses: new Map(closedByBank.map((close) => [close.operationId, { closedAt: close.createdAt, paidCents: close.amountCents ?? 0 }])),
       // A close whose rest is still owed records only what it paid, so nothing reads as kept.
       keptAtClose: new Map(closedByBank.map((close) => [close.operationId, paidAnotherWayUnpaidCents(close)])),
       unsentOnLedger: new Map(payment.recoveryOperations.filter(isSizedOnLedger).map((row) => [row.id, reArmWouldSendCents(row) ?? row.amountCents])),
