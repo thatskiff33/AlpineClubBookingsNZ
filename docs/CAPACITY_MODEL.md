@@ -155,7 +155,9 @@ and every cancel path — member/admin cancel, group-child cancel, settlement
 reaper, Internet Banking hold expiry, capacity-failed settlement — clears the
 hold fields via the shared `RELEASE_ADMIN_CAPACITY_HOLD_UPDATE` fragment, so
 no orphaned hold records survive a cancellation. Both hold and unhold write
-audit rows (`booking.admin_capacity_hold.*`).
+audit rows (`booking.admin_capacity_hold.*`). Admin Unhold checks the status,
+hold time and officer again as it clears the hold. If any changed or the booking
+was deleted after the read, it returns 409 and writes no release audit row.
 
 ## Imported paid future bookings (#5005)
 
