@@ -8,6 +8,7 @@ import {
 import { loginPersona, proveRecentAuth } from "./helpers/auth";
 import {
   completeMemberDetailsGateIfShown,
+  datesStepHeading,
   selectCalendarDay,
 } from "./helpers/booking";
 import { E2E_ADMIN, NOMINATOR_TWO, WAITLISTER } from "./helpers/fixtures";
@@ -72,7 +73,7 @@ const GUESTS_STEP_WINDOW = stayWindow(11);
 async function openGuestsStep(page: Page): Promise<void> {
   await page.goto("/book");
   await completeMemberDetailsGateIfShown(page);
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await selectCalendarDay(page, GUESTS_STEP_WINDOW.checkIn);
   await selectCalendarDay(page, GUESTS_STEP_WINDOW.checkOut);
 }

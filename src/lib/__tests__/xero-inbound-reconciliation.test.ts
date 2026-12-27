@@ -4878,6 +4878,14 @@ describe("processStoredXeroInboundEvents", () => {
       data: { status: "PAID", draftExpiresAt: null },
     });
     expect(sendBookingConfirmedEmail).toHaveBeenCalled();
+
+    // ALP-1202: and the settle's answer says the cash was read in full.
+    expect(mocks.auditLogCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: "xero.invoice.reconciled",
+        metadata: expect.objectContaining({ internetBankingPaymentSync: expect.objectContaining({ invoiceCashIncomplete: false }) }),
+      }),
+    });
   });
 
   it("fails the event when the PAID payload carries neither amountPaid nor payments (#1435 owner default)", async () => {
@@ -4955,6 +4963,13 @@ describe("processStoredXeroInboundEvents", () => {
       keptReason: "cash-incomplete",
       recordedCents: 12345,
     });
+    // ALP-1202: and the settle's answer says only part of the cash could be read.
+    expect(mocks.auditLogCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: "xero.invoice.reconciled",
+        metadata: expect.objectContaining({ internetBankingPaymentSync: expect.objectContaining({ invoiceCashIncomplete: true }) }),
+      }),
+    });
     // The primary-invoice link records the allocation for the settled-cash audit.
     expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -5002,6 +5017,27 @@ describe("processStoredXeroInboundEvents", () => {
           action: "xero.invoice.reconciled",
           metadata: expect.objectContaining({
             internetBankingPaymentSync: expect.objectContaining({ skippedNoCashEvidencePayments: 1, paidInternetBankingBookings: 0 }),
+          }),
+        }),
+      });
+    });
+
+    it("MUTATION: ALP-1202: settles nothing on the app's own credit with no applied amount, and its answer says the cash was not read in full", async () => {
+      spentCredit(12345);
+      mockPendingInternetBankingInboundEvent({
+        amountPaid: 0,
+        invoicePayments: [],
+        invoiceOverpayments: [{ overpaymentID: "xover_1", total: 500 }],
+      });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
+
+      expect(mocks.bookingUpdate).not.toHaveBeenCalled();
+      expect(mocks.auditLogCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: "xero.invoice.reconciled",
+          metadata: expect.objectContaining({
+            internetBankingPaymentSync: expect.objectContaining({ skippedNoCashEvidencePayments: 1, invoiceCashIncomplete: true }),
           }),
         }),
       });

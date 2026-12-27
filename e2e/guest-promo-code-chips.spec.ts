@@ -7,6 +7,7 @@ import {
 import { loginPersona, storageStatePath } from "./helpers/auth";
 import {
   completeMemberDetailsGateIfShown,
+  datesStepHeading,
   selectCalendarDay,
 } from "./helpers/booking";
 import { E2E_ADMIN } from "./helpers/fixtures";
@@ -146,7 +147,7 @@ test("the review step offers the guest's code as an opt-in chip that covers that
   const page = await aliceContext.newPage();
   await page.goto("/book");
   await completeMemberDetailsGateIfShown(page);
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await selectCalendarDay(page, REVIEW_WINDOW.checkIn);
   await selectCalendarDay(page, REVIEW_WINDOW.checkOut);
 

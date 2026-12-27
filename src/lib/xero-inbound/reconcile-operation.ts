@@ -26,6 +26,7 @@ import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-stat
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
+import type { reconcileXeroInvoice } from "./invoice";
 
 /** The operation row's identity, also read by the stale-event takeover's attempt cap (`INV-INT-039`). */
 export const INBOUND_RECONCILE_DIRECTION = "INBOUND";
@@ -94,6 +95,22 @@ export async function startInboundReconcileOperation(
     // Lost: another attempt took it over, or an officer's reset ended it. Read again.
   }
   throw new XeroInboundReconcileInFlightError(correlationKey, held);
+}
+
+/**
+ * Whether the finished reconcile of this invoice event read the invoice's cash in full
+ * (ALP-1202, `INV-PAY-188`). Asked of the answer stored on its operation row, so it holds
+ * whichever run finished the event. No stored answer, or one a server older than the
+ * field wrote, is not known to be full.
+ */
+export async function inboundInvoiceCashReadInFull(correlationKey: string): Promise<boolean> {
+  const finished = await prisma.xeroSyncOperation.findFirst({
+    where: { correlationKey, direction: INBOUND_RECONCILE_DIRECTION, operationType: INBOUND_RECONCILE_OPERATION_TYPE, status: "SUCCEEDED" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { responsePayload: true },
+  });
+  const answer = finished?.responsePayload as Partial<Awaited<ReturnType<typeof reconcileXeroInvoice>>> | null | undefined;
+  return answer?.internetBankingPaymentSync?.invoiceCashIncomplete === false;
 }
 
 /**

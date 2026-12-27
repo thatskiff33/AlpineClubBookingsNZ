@@ -11,6 +11,7 @@ import { E2E_ADMIN, EXCEPTION_REQUESTERS } from "./helpers/fixtures";
 import {
   bookSelfToReviewStep,
   completeMemberDetailsGateIfShown,
+  datesStepHeading,
   selectCalendarDay,
 } from "./helpers/booking";
 import {
@@ -197,9 +198,7 @@ async function submitGuestStepForQuote(
   await page.goto("/book");
   await completeMemberDetailsGateIfShown(page);
 
-  await expect(
-    page.getByRole("heading", { name: "Select Your Dates" }),
-  ).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await selectCalendarDay(page, checkIn);
   await selectCalendarDay(page, checkOut);
 
@@ -564,9 +563,7 @@ test("replacing a request supersedes the old one and leaves exactly one live", a
   // of the one an officer is already reading.
   await expect(page).toHaveURL(new RegExp(`replaceRequest=${before.id}`));
   await completeMemberDetailsGateIfShown(page);
-  await expect(
-    page.getByRole("heading", { name: "Select Your Dates" }),
-  ).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await selectCalendarDay(page, shortStay.checkIn);
   await selectCalendarDay(page, shortCheckOut);
   await expect(

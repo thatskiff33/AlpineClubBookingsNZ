@@ -2510,9 +2510,13 @@ waits on it. If that does not finish, the close stands, the officer is told the
 app will try again by itself, and the inbound job takes the event like any
 other, with the usual retry after a failure. A task with no ids kept stores no
 reading, because the mistake could still be listed; the officer is told to sync
-the booking once it is out of Xero. A reading that Xero answers only in part
-counts as done (a stated limit, ALP-1202). While a deploy or a rollback
-overlaps, a server on the release before can leave such a task in ways this
+the booking once it is out of Xero. An answer that does not give the invoice's
+cash in full decides nothing and is not read again by itself, so the officer is
+told the same (ALP-1202): the settle's stored answer says so
+(`invoiceCashIncomplete`), whether the door's run or the inbound job finished it
+before the door looked. Stated limit: a reading the job finishes later, after the
+officer was told it will try again, tells nobody if it too is incomplete.
+While a deploy or a rollback overlaps, a server on the release before can leave such a task in ways this
 release reads for what they are (`late-cash-older-server.ts`; the migration's
 row in `BLUE_GREEN_MIGRATION_SAFETY.tsv` lists each). A payment that stays in Xero after such a close is left out of the next reading; once it is gone, all the cash
 there is owed as usual. One closed as "Raised in error" counts as dealt with for
