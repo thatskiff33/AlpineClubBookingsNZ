@@ -8,7 +8,7 @@ import { UndoRetiredRefundNoteDialog } from "@/components/admin/undo-retired-ref
 const h = vi.hoisted(() => ({ fetch: vi.fn(), write: vi.fn(), edit: true as boolean | undefined }));
 vi.mock("@/components/confirm-its-you", () => ({ fetchWithRecentAuth: h.write }));
 vi.mock("@/hooks/use-admin-area-edit-access", async (original) => ({
-  ...await original<typeof import("@/hooks/use-admin-area-edit-access")>(), useAdminAreaEditAccess: () => h.edit,
+  ...((await original()) as typeof import("@/hooks/use-admin-area-edit-access")), useAdminAreaEditAccess: () => h.edit,
 }));
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 function mount(target: { linkId: string } | { taskId: string } = { linkId: "retired-link" }) {
