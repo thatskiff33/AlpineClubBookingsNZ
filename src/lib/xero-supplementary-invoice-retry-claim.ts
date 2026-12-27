@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { asRecord } from "@/lib/xero-json";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { supplementaryRetryFields, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
+import { supplementaryRetryFields, type StoredSend, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import { CHANGED_MEANWHILE_REASON, STARTED_MEANWHILE_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { planSupplementaryInvoiceRetry, retriedChangeIds, type SupplementaryRetryPlan, type SupplementaryRetrySource } from "@/lib/xero-supplementary-invoice-retry-source";
@@ -24,6 +24,9 @@ import { NOT_AN_UNRECORDED_REVERSAL_INVOICE } from "@/lib/xero-unrecorded-revers
 
 /** `refused` says why to the officer; `lost` names the row another writer moved first. Neither wrote a row. */
 export type SupplementaryRetryClaimRefusal = { outcome: "refused"; reason: string } | { outcome: "lost"; operationId: string };
+
+/** A retry's own claimed row, what it bills, and the stored request it repeats, if any. */
+export type SupplementaryRetryClaim = XeroOperationClaim & { retry: SupplementaryRetryRecord; repeats: StoredSend | null };
 
 interface RetryUnderKeys {
   /** The row the officer clicked. */
@@ -74,11 +77,12 @@ async function planUnderTheKeys(tx: Prisma.TransactionClient, retry: RetryUnderK
  * Claims the retry's own row, RUNNING, under the keys of every change it
  * bills. It holds no `queueType`, so no outbox pass takes it, and says what it
  * replays (`supplementaryRetry`). `recordPayment` is read again there: a
- * payment recorded elsewhere meanwhile wins.
+ * payment recorded elsewhere meanwhile wins. `repeats` is the stored request it
+ * sends again, where Xero never answered one (ALP-1179).
  */
 export async function claimSupplementaryInvoiceRetry(
   retry: Omit<RetryUnderKeys, "mayRecordPaymentOf"> & { bookingId: string; recordPayment: boolean; figures: { priceDiffCents: number; changeFeeCents: number }; createdByMemberId?: string },
-): Promise<{ outcome: "claimed"; claim: XeroOperationClaim & { retry: SupplementaryRetryRecord }; recordPayment: boolean } | SupplementaryRetryClaimRefusal> {
+): Promise<{ outcome: "claimed"; claim: SupplementaryRetryClaim; recordPayment: boolean } | SupplementaryRetryClaimRefusal> {
   const { operation, source, figures } = retry;
   const localModel = operation.localModel as XeroSupplementaryInvoiceAnchorModel;
   const localId = operation.localId!;
@@ -91,7 +95,7 @@ export async function claimSupplementaryInvoiceRetry(
         sourceId: source?.row.id ?? operation.id,
         cents: figures.priceDiffCents + figures.changeFeeCents,
         billedChangeIds: retriedChangeIds(operation, source),
-        repeatsUnansweredSend: planned.plan.repeatsUnansweredSend,
+        repeatsUnansweredSend: planned.plan.repeats !== null,
       };
       const row = await startXeroSyncOperation({
         direction: "OUTBOUND",
@@ -106,7 +110,7 @@ export async function claimSupplementaryInvoiceRetry(
         store: tx,
       });
       const recordPayment = retry.recordPayment && (planned.plan.kind !== "replay" || planned.plan.source.recordPayment);
-      return { outcome: "claimed" as const, claim: { id: row.id, startedAt: row.startedAt, retry: record }, recordPayment };
+      return { outcome: "claimed" as const, claim: { id: row.id, startedAt: row.startedAt, retry: record, repeats: planned.plan.repeats }, recordPayment };
     })
     .catch((error: unknown) => {
       // The key's one live row is someone else's: its invoice, never this retry's.

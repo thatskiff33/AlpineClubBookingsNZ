@@ -317,7 +317,7 @@ function makeOperation(overrides: Record<string, unknown> = {}) {
 const RESOLVED_AT = new Date("2026-06-20T00:00:00.000Z");
 
 /** ALP-1125: the RUNNING row an officer's retry of `op_123` claims before its invoice is raised. */
-const claimedRetry = (cents: number, billedChangeIds: string[], sourceId = "op_123") => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z"), retry: { sourceId, cents, billedChangeIds, repeatsUnansweredSend: false } });
+const claimedRetry = (cents: number, billedChangeIds: string[], sourceId = "op_123") => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z"), retry: { sourceId, cents, billedChangeIds, repeatsUnansweredSend: false }, repeats: null });
 
 describe("#4688: a row whose refund note Xero made but the app could not record is never offered for retry", () => {
   const unrecorded = (overrides: Record<string, unknown> = {}) =>

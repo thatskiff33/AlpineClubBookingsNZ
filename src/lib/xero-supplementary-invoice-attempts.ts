@@ -1,6 +1,7 @@
 import type { Prisma, XeroSyncOperation } from "@prisma/client";
 
 import { isPrimaryInvoiceGapPayload, readGapBilledChangeIds } from "@/lib/additional-capture-receipt-payload";
+import { holdsRedactionMark } from "@/lib/redact-sensitive-json";
 import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
 import { asRecord, createLeftNothingInXero, readNumber, readString } from "@/lib/xero-json";
@@ -333,6 +334,41 @@ export function unansweredSendTimes(row: AttemptRow, rows: readonly AttemptRow[]
 export function unansweredSend(row: AttemptRow, rows: readonly AttemptRow[]): "none" | "replayable" | "unknown" {
   if (!hasUnansweredSend(row, rows)) return "none";
   return unansweredSendTimes(row, rows).every(xeroStillKnowsKey) ? "replayable" : "unknown";
+}
+
+/** A request Xero never answered, as the row that sent it stored it: what a repeat sends, unchanged (ALP-1179). */
+export interface StoredSend {
+  /** The row that made the send. */
+  operationId: string;
+  /** The body of the create, exactly as stored. */
+  invoices: unknown[];
+  /** How its lines were built, stored beside them. */
+  priceLines: unknown;
+  /** When Xero first heard the key, as far as any row knows. */
+  firstUsedAt: string;
+}
+
+/**
+ * ALP-1179 (`INV-PAY-183`): THE REQUEST A REPEAT OF `row` SENDS. Xero answers a key
+ * it remembers only for the same request, so a repeat is the earliest unanswered
+ * send of that key word for word, never one built again: its date, contact or lines
+ * could differ by then. Null where no send is unanswered, so there is nothing to
+ * repeat. `unrepeatable` where there is one that must not go again: Xero may have
+ * forgotten the key, no body or send time is stored, or something in the body was
+ * hidden as it was stored.
+ */
+export function storedSendToRepeat(row: AttemptRow, rows: readonly AttemptRow[]): StoredSend | "unrepeatable" | null {
+  const sends = rows
+    .filter((other) => sharesKey(row, other) && hasUnansweredSend(other, rows))
+    .map((sent) => ({ sent, stamp: readCreateSendingStamp(sent.requestPayload), request: asRecord(sent.requestPayload) }));
+  if (sends.length === 0) return null;
+  if (sends.some(({ stamp, request }) => !stamp?.firstSentAt || !holdsXeroBody(request))) return "unrepeatable";
+  const sentAt = ({ stamp, sent }: (typeof sends)[number]) => [stamp!.firstSentAt, stamp!.sentAt ?? stamp!.firstSentAt, sent.id].join(" ");
+  const first = sends.sort((left, right) => (sentAt(left) < sentAt(right) ? -1 : 1))[0]!;
+  const firstUsedAt = [keyFirstUsedAt(first.stamp!.key, rows), first.stamp!.firstSentAt!].filter((at) => at !== null).sort()[0]!;
+  const invoices = first.request!.invoices as unknown[];
+  if (!xeroStillKnowsKey(firstUsedAt) || invoices.length !== 1 || holdsRedactionMark(invoices)) return "unrepeatable";
+  return { operationId: first.sent.id, invoices, priceLines: first.request!.priceLines ?? null, firstUsedAt };
 }
 
 /**

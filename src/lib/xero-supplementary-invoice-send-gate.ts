@@ -19,11 +19,13 @@ import {
   readSupplementaryInvoiceAttempts,
   sentUnderAnotherKey,
   sharesKey,
+  storedSendToRepeat,
   unansweredSend,
   unansweredSendTimes,
   xeroStillKnowsKey,
   type AttemptRow,
   type CreateSendingStamp,
+  type StoredSend,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON, WAITING_FOR_CARD_PAYMENT_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-refusals";
@@ -85,6 +87,22 @@ const mayBeInXero = (operationId: string, send: InvoiceSaid) => new Supplementar
  */
 export function stopIfOwnSendIsTooOld(operationId: string, claimedPayload: unknown, send: InvoiceSaid & { key: string }): void {
   if (ownSendIsTooOld(claimedPayload, send.key)) throw mayBeInXero(operationId, send);
+}
+
+/**
+ * ALP-1179: the stored request a queued row's own re-run sends again, where Xero
+ * never answered a send under its key, or null where there is none. Asked before
+ * this attempt looks anything up or writes over what is stored.
+ */
+export async function storedSendOfQueuedRow(
+  operationId: string,
+  send: InvoiceSaid & { key: string; localModel: XeroSupplementaryInvoiceAnchorModel },
+): Promise<StoredSend | null> {
+  const { rows } = await readSupplementaryInvoiceAttempts(prisma, { localModel: send.localModel, changeIds: send.billedChangeIds });
+  const own = rows.find((row) => row.id === operationId);
+  const repeats = own ? storedSendToRepeat({ ...own, correlationKey: send.key }, rows) : null;
+  if (repeats === "unrepeatable") throw mayBeInXero(operationId, send);
+  return repeats;
 }
 
 /**

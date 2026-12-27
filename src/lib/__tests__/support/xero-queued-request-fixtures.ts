@@ -7,6 +7,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { expect, vi } from "vitest";
+import { ObjectSerializer } from "xero-node";
 
 import type { SuiteEnvironmentRoleDeclaration } from "../helpers/environment-role";
 import { createGroupHistory, groupHistory, type GroupHistory } from "./booking-ledger-group-history";
@@ -24,6 +25,9 @@ let documents = 0;
 /** How long Xero remembers an idempotency key, from the call it first came with (`remembersKeys`). */
 const XERO_KEY_MEMORY_MS = 6 * 60_000;
 
+/** A create's body as xero-node puts it on the wire: keys in its own order, whatever order they were stored in. */
+export const asSentToXero = (body: unknown): string => JSON.stringify(ObjectSerializer.serialize(body, "Invoices"));
+
 type Lines = Array<{ unitAmount?: number; quantity?: number }>;
 const linesCents = (lines: Lines) => lines.reduce((sum, line) => sum + Math.round((line.unitAmount ?? 0) * 100) * (line.quantity ?? 1), 0);
 
@@ -34,7 +38,7 @@ const linesCents = (lines: Lines) => lines.reduce((sum, line) => sum + Math.roun
  * error `callXeroApi` raises for it, once, before any call. `paid`, when given,
  * records each payment sent. With `remembersKeys`, an invoice asked for again
  * under a key Xero still knows is answered with the first one, and a changed
- * body under that key with a 400 that raises nothing (what
+ * body under that key, as xero-node sends it, with a 400 that raises nothing (what
  * `docs/xero/ARCHITECTURE.md` expects of Xero). Returns the undo of its own
  * stand-ins, for a suite that cannot restore every mock.
  */
@@ -51,7 +55,7 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
     createInvoices: async (_tenant: string, body: { invoices: Array<{ lineItems: Lines }> }, _summarizeErrors?: boolean, _unitdp?: number, idempotencyKey?: string) => {
       const known = idempotencyKey ? answered.get(idempotencyKey) : undefined;
       if (known && Date.now() - known.at < XERO_KEY_MEMORY_MS) {
-        if (known.body !== JSON.stringify(body)) throw xeroRefusal("The Idempotency-Key was already used for a different request");
+        if (known.body !== asSentToXero(body)) throw xeroRefusal("The Idempotency-Key was already used for a different request");
         return known.reply;
       }
       const cents = linesCents(body.invoices[0]!.lineItems);
@@ -60,7 +64,7 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
       const invoice = { invoiceID: id, invoiceNumber: `INV-${id}`, status: "AUTHORISED", total: cents / 100, amountDue: cents / 100, amountPaid: 0 };
       invoices.set(id, invoice);
       const reply = { body: { invoices: [invoice] } };
-      if (remembersKeys && idempotencyKey) answered.set(idempotencyKey, { at: Date.now(), body: JSON.stringify(body), reply });
+      if (remembersKeys && idempotencyKey) answered.set(idempotencyKey, { at: Date.now(), body: asSentToXero(body), reply });
       return reply;
     },
     // The joining fee looks for an invoice already raised under its reference first: none here.

@@ -17,7 +17,9 @@ import {
   reachedXero,
   readSupplementaryInvoiceAttempts,
   sharesKey,
+  storedSendToRepeat,
   unansweredSend,
+  type StoredSend,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, isXeroSupplementaryInvoiceKeyForAnchor, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import {
@@ -66,11 +68,11 @@ export interface SupplementaryRetrySource {
   recordPayment: boolean;
 }
 
-/** `repeatsUnansweredSend` (ALP-1154): Xero never answered an earlier send of this same request, so the retry's own row says so too. */
+/** `repeats` (ALP-1154): an earlier send of this same request that Xero never answered, which goes again as it was stored (ALP-1179); null where none did. */
 export type SupplementaryRetryPlan =
-  | { kind: "replay"; source: SupplementaryRetrySource; repeatsUnansweredSend: boolean }
+  | { kind: "replay"; source: SupplementaryRetrySource; repeats: StoredSend | null }
   /** No queued request survives, and the key is the booking change's own figures: rebuilt from the change (#1356). */
-  | { kind: "rebuild"; repeatsUnansweredSend: boolean }
+  | { kind: "rebuild"; repeats: StoredSend | null }
   | { kind: "refused"; reason: string; source: SupplementaryRetrySource | null; alreadyInXero: boolean };
 
 /** The card sentences, unless every request concerned survives and records no payment. */
@@ -232,7 +234,8 @@ function retryTheOtherReason(source: SupplementaryRetrySource | null, queued: Xe
  * (`largestRequestAbove`): this one would bill part of that money. ALP-1125: and
  * wherever a send Xero never answered may have raised its invoice: any other
  * request's, or this one's own once Xero may have forgotten its key (ALP-1154,
- * `unansweredSend`).
+ * `unansweredSend`). ALP-1179: this one's own goes again only as it was stored, and
+ * no attempt goes once any attempt under its key is marked non-replayable.
  */
 export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: Prisma.TransactionClient = prisma): Promise<SupplementaryRetryPlan | null> {
   if (!isRetriedCreate(operation)) return null;
@@ -258,18 +261,22 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   const unanswered = attempts.rows.filter((row) => unansweredSend(row, attempts.rows) !== "none");
   const maybeSent = unanswered.find((row) => !sharesKey(operation, row) || unansweredSend(row, attempts.rows) === "unknown");
   if (maybeSent) return mayBeInXero(maybeSent);
-  const repeatsUnansweredSend = unanswered.length > 0;
-  // Where a larger request stands, its own retry would only send the officer back here.
-  const refusedForLarger = (reason: string) => (unanswered[0] ? mayBeInXero(unanswered[0]) : refused(reason));
+  const repeats = unanswered[0] ? storedSendToRepeat(unanswered[0], attempts.rows) : null;
+  if (repeats === "unrepeatable") return mayBeInXero(unanswered[0]!);
+  // Where a larger request stands, its own retry would only send the officer back here; and what may be in Xero is said before any way out by hand.
+  const refusedUnlessSent = (reason: string) => (unanswered[0] ? mayBeInXero(unanswered[0]) : refused(reason));
+
+  // ALP-1179: a mark on any attempt under this key says no more of it goes out, whichever one was clicked.
+  if (rows.some((row) => sharesKey(operation, row) && row.replayable === false)) return refusedUnlessSent(withCard(WITHDRAWN_REASON));
 
   const largerThan = (retryCents: number | null) => (retryCents === null ? [] : largestRequestAbove(retryCents, others));
 
   if (source) {
-    if (source.row.id !== operation.id && (source.row.status !== "FAILED" || source.row.replayable === false)) return refused(withCard(WITHDRAWN_REASON));
+    if (source.row.id !== operation.id && source.row.status !== "FAILED") return refused(withCard(WITHDRAWN_REASON));
     const larger = largerThan(supplementaryInvoiceBilledCents(source.row.requestPayload));
-    if (larger.length > 0) return refusedForLarger(largerRequestReason(source, larger, rows));
+    if (larger.length > 0) return refusedUnlessSent(largerRequestReason(source, larger, rows));
     if (operation.localModel === "ManualRefundTask" && !isSecondAskPayload(source.payload)) return refused(SECOND_ASK_AMOUNTS_LOST_REASON);
-    return { kind: "replay", source, repeatsUnansweredSend };
+    return { kind: "replay", source, repeats };
   }
   if (withdrawn) return refused(withCard(WITHDRAWN_REASON));
   if (operation.localModel === "ManualRefundTask") return refused(SECOND_ASK_AMOUNTS_LOST_REASON);
@@ -277,12 +284,12 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   // No queued request leads here, so only a rebuild could bill it, and any failed request that is stored comes first.
   const rebuild = await readRebuild(operation, db);
   const larger = largerThan(rebuild?.billsCents ?? null);
-  if (larger.length > 0) return refusedForLarger(largerRequestReason(null, larger, rows));
+  if (larger.length > 0) return refusedUnlessSent(largerRequestReason(null, larger, rows));
   const queuedOtherwise = others.filter((row) => !sharesKey(operation, row) && readSupplementaryPayload(row.requestPayload));
   const [stored] = queuedOtherwise.filter((row) => row.status === "FAILED").sort((left, right) => billedCents(right) - billedCents(left));
-  if (stored) return refusedForLarger(retryTheOtherReason(null, stored, rows, "stored"));
+  if (stored) return refusedUnlessSent(retryTheOtherReason(null, stored, rows, "stored"));
   if (queuedOtherwise.some((row) => isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)))) return refused(withCard(WITHDRAWN_REASON));
-  return rebuild ? { kind: "rebuild", repeatsUnansweredSend } : refused(withCard(AMOUNT_LOST_REASON));
+  return rebuild ? { kind: "rebuild", repeats } : refused(withCard(AMOUNT_LOST_REASON));
 }
 
 /**
