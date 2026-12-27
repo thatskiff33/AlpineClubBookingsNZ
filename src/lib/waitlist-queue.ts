@@ -33,7 +33,8 @@ export const WAITLIST_QUEUE_ORDER_BY: Prisma.BookingOrderByWithRelationInput[] =
 /**
  * The offer pass's candidate filter: a `WAITLISTED` entry whose nights overlap
  * the range (half-open: a stay checking out on the range's first night does not
- * overlap it), at any lodge.
+ * overlap it), at an active lodge. Deactivation pauses the whole entry,
+ * including its opt-ins, without changing its join time.
  *
  * #2258: an entry with the "No emails" switch on is NOT a candidate. Making an
  * offer stamps `waitlistOfferExpiresAt` and starts the offer clock; the offer
@@ -52,6 +53,7 @@ export function waitlistCandidateWhere(range: {
 }) {
   return {
     status: BookingStatus.WAITLISTED,
+    lodge: { active: true },
     noEmails: false,
     checkIn: { lt: range.checkOut },
     checkOut: { gt: range.checkIn },
@@ -285,7 +287,7 @@ type WaitlistPositionDb = Pick<
  * only, entries from other lodges that named its lodge as an alternate and
  * joined earlier.
  *
- * Each key is placed by the key itself, whatever its stored status or "No
+ * In quote mode each key is placed by the key itself, whatever its status or "No
  * emails" switch: an email path may ask for a booking the offer pass would not
  * consider (one just offered, or silenced). `getDisplayedWaitlistPositions` is
  * the rule for what a screen shows.
@@ -299,6 +301,7 @@ type WaitlistPositionDb = Pick<
 export async function getWaitlistPositions(
   db: WaitlistPositionDb,
   keys: readonly WaitlistPositionKey[],
+  mode: "quote" | "display" = "quote",
 ): Promise<Map<string, number>> {
   const positions = new Map<string, number>();
   if (keys.length === 0) return positions;
@@ -349,6 +352,7 @@ export async function getWaitlistPositions(
       .filter((entry) => entry.id === key.id || bookingsOverlap(entry, key))
       .map((entry) => (entry.id === key.id ? target : entry));
     if (!entries.includes(target)) {
+      if (mode === "display") continue;
       const at = entries.findIndex(
         (entry) => compareWaitlistJoinOrder(target, entry) < 0,
       );
@@ -401,8 +405,8 @@ export function isWaitlistPositionShown(row: {
 }
 
 /**
- * The position each row shows, or `null` where `isWaitlistPositionShown` says
- * none. One batch read for the whole page.
+ * Show a number only for entries still in the live queue. In particular,
+ * never insert a hypothetical position for a lodge that has closed.
  */
 export async function getDisplayedWaitlistPositions(
   db: WaitlistPositionDb,
@@ -414,6 +418,7 @@ export async function getDisplayedWaitlistPositions(
   const positions = await getWaitlistPositions(
     db,
     rows.filter(isWaitlistPositionShown),
+    "display",
   );
   return new Map(rows.map((row) => [row.id, positions.get(row.id) ?? null]));
 }

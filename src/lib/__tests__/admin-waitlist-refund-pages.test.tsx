@@ -155,6 +155,27 @@ describe("Admin waitlist page", () => {
     );
   });
 
+  it("shows a paused waitlist entry without suggesting it just needs a bed", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        entries: [{
+          ...waitlistEntry(),
+          status: "WAITLISTED",
+          waitlistPosition: null,
+          noEmails: false,
+          waitlistOfferedAt: null,
+          waitlistOfferExpiresAt: null,
+        }],
+        page: 1,
+        pageSize: 10,
+        total: 1,
+      }),
+    });
+    render(<AdminWaitlistPage />);
+    expect(await screen.findByText(/Offers paused/)).toBeInTheDocument();
+  });
+
   it("surfaces failed waitlist offer email recovery state", async () => {
     openAt("");
     fetchMock.mockResolvedValue({

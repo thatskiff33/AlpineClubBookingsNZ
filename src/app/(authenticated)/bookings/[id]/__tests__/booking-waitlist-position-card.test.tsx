@@ -33,6 +33,7 @@ describe("member booking page waitlist position (#5402)", () => {
     const html = render(1, 3);
     expect(html).toContain("On the Waitlist");
     expect(html).toContain("Position: #1<");
+    expect(html).not.toContain("Offers are paused");
     expect(html).not.toContain("#3");
   });
 
@@ -40,5 +41,7 @@ describe("member booking page waitlist position (#5402)", () => {
     const html = render(null, 2);
     expect(html).toContain("On the Waitlist");
     expect(html).not.toContain("Position:");
+    expect(html).toContain("Offers are paused");
+    expect(html).not.toContain("email you");
   });
 });

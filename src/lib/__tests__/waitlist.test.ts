@@ -1977,10 +1977,9 @@ describe("the lodges an offer pass locks (ALP-1197)", () => {
 
     await processWaitlistForDates({ ...range, lodgeId: "lodge-freed" }, CLUB_FORMAT_TEST);
 
-    // Not only the active ones: an officer can switch a lodge off with entries waiting.
     expect(mockTx.lodge.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { OR: [{ active: true }, { bookings: { some: waitlistCandidateWhere(range) } }] },
+        where: { active: true },
       }),
     );
     const locked = vi.mocked(acquireLodgeCapacityLock).mock.calls.map(([, lodgeId]) => lodgeId);

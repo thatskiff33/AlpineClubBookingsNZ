@@ -21,6 +21,7 @@ import {
 // itself is proven against Postgres in `waitlist-queue-position.realdb.test.ts`.
 
 type Row = {
+  lodgeActive: boolean;
   id: string;
   lodgeId: string;
   checkIn: Date;
@@ -37,6 +38,7 @@ const at = (minute: number) => new Date(Date.UTC(2026, 5, 1, 0, minute));
 function row(input: Partial<Row> & { id: string; minute: number }): Row {
   return {
     id: input.id,
+    lodgeActive: input.lodgeActive ?? true,
     lodgeId: input.lodgeId ?? "lodge-a",
     checkIn: input.checkIn ?? day(10),
     checkOut: input.checkOut ?? day(12),
@@ -49,6 +51,7 @@ function row(input: Partial<Row> & { id: string; minute: number }): Row {
 
 type Range = { lt?: Date; gt?: Date; lte?: Date };
 type Where = {
+  lodge?: { active: boolean };
   status?: string;
   noEmails?: boolean;
   checkIn?: Range;
@@ -60,7 +63,7 @@ type Where = {
   >;
 };
 
-const KNOWN_WHERE_KEYS = new Set(["status", "noEmails", "checkIn", "checkOut", "createdAt", "OR"]);
+const KNOWN_WHERE_KEYS = new Set(["status", "lodge", "noEmails", "checkIn", "checkOut", "createdAt", "OR"]);
 
 function inRange(value: Date, range: Range | undefined): boolean {
   if (!range) return true;
@@ -83,6 +86,7 @@ function fakeDb(rows: Row[], crossLodgeOrder: WaitlistCrossLodgeOrder | null) {
       .filter(
         (r) =>
           (where.status === undefined || r.status === where.status) &&
+          (!where.lodge || r.lodgeActive === where.lodge.active) &&
           (where.noEmails === undefined || r.noEmails === where.noEmails) &&
           inRange(r.checkIn, where.checkIn) &&
           inRange(r.checkOut, where.checkOut) &&
@@ -205,6 +209,7 @@ describe("the queue order shared by the offer pass and the position reader", () 
     expect(WAITLIST_QUEUE_ORDER_BY).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
     expect(waitlistCandidateWhere({ checkIn: day(10), checkOut: day(12) })).toEqual({
       status: "WAITLISTED",
+      lodge: { active: true },
       noEmails: false,
       checkIn: { lt: day(12) },
       checkOut: { gt: day(10) },
@@ -299,6 +304,14 @@ describe("getWaitlistPositions and the display rule", () => {
 
   it("numbers three entries on the same nights 1, 2, 3", async () => {
     expect(await positionsOf(three())).toEqual({ c1: 1, c2: 2, c3: 3 });
+  });
+
+  it("leaves a paused entry out of both its own and its alternate lodge's positions", async () => {
+    const paused = row({ id: "first", minute: 1, lodgeActive: false, alternates: ["lodge-b"] });
+    const next = row({ id: "next", minute: 2, lodgeId: "lodge-b" });
+    expect(await positionsOf([paused, next], "MERGED")).toEqual({ first: null, next: 1 });
+    paused.lodgeActive = true;
+    expect(await positionsOf([paused, next], "MERGED")).toEqual({ first: 1, next: 2 });
   });
 
   it.each([

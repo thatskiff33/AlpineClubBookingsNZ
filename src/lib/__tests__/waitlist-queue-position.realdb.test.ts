@@ -379,14 +379,12 @@ async function deleteCrossLodgeSeason() {
       await expectEverywhere(three, [null, 1, 2]);
     });
 
-    it("an offer at a switched-off lodge waits for that lodge's key before it writes the booking (ALP-1197)", async () => {
+    it("waits for the entry's lodge key and sees a closure committed while waiting (ALP-1197)", async () => {
       const id = `${PREFIX}off`;
       await seed({ id, lodgeId: LODGE_B, checkIn: "2031-08-04", checkOut: "2031-08-06", createdAt: joined(1) });
       await setCapacity(LODGE_B, 2);
-      await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
       try {
         let pass: ReturnType<typeof waitlist.processWaitlistForDates> | undefined;
-        // What a member merge does in this order: the lodge's key, then who created the booking.
         await prisma.$transaction(async (tx) => {
           await acquireLodgeCapacityLock(tx, LODGE_B);
           const holderPid = await backendPid(tx);
@@ -395,10 +393,11 @@ async function deleteCrossLodgeSeason() {
             CLUB_FORMAT_TEST,
           );
           await untilBlockedChain(prisma, holderPid, 1);
-          await tx.booking.update({ where: { id }, data: { createdById: `${id}m` } });
+          await tx.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
         }, RACE_TRANSACTION_BUDGET);
-        expect(await pass).toMatchObject({ offeredBookingId: id });
-        expect(await status(id)).toBe("WAITLIST_OFFERED");
+        expect(await pass).toEqual({ offeredBookingId: null });
+        expect(await status(id)).toBe("WAITLISTED");
+        expect(email.sendWaitlistOfferEmail).not.toHaveBeenCalled();
       } finally {
         await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
       }
@@ -407,7 +406,7 @@ async function deleteCrossLodgeSeason() {
     it("leaves an entry that became offerable while it waited, at a lodge it never locked, for a later pass (ALP-1197)", async () => {
       const id = `${PREFIX}late`;
       const range = { checkIn: day("2031-08-11"), checkOut: day("2031-08-13"), lodgeId: LODGE_A };
-      await seed({ id, lodgeId: LODGE_B, checkIn: "2031-08-11", checkOut: "2031-08-13", createdAt: joined(1), noEmails: true });
+      await seed({ id, lodgeId: LODGE_B, checkIn: "2031-08-11", checkOut: "2031-08-13", createdAt: joined(1) });
       await setCapacity(LODGE_B, 2);
       await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
       try {
@@ -417,14 +416,52 @@ async function deleteCrossLodgeSeason() {
           const holderPid = await backendPid(tx);
           pass = waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST);
           await untilBlockedChain(prisma, holderPid, 1);
-          // The "No emails" switch takes no advisory lock, so it can clear while the pass waits.
-          await prisma.booking.update({ where: { id }, data: { noEmails: false } });
+          await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
         }, RACE_TRANSACTION_BUDGET);
         expect(await pass).toEqual({ offeredBookingId: null });
         expect(await status(id)).toBe("WAITLISTED");
         expect(await waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST)).toMatchObject({ offeredBookingId: id });
       } finally {
         await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
+      }
+    });
+
+    it("pauses a closed lodge's entries even in a merged queue and restores join order", async () => {
+      const nights = { checkIn: "2031-08-18", checkOut: "2031-08-20" };
+      const range = { checkIn: day(nights.checkIn), checkOut: day(nights.checkOut), lodgeId: LODGE_A };
+      const first = `${PREFIX}paused`;
+      const next = `${PREFIX}next`;
+      await setCrossLodgeOrder("MERGED");
+      await seed({ id: first, ...nights, lodgeId: LODGE_B, createdAt: joined(1), alternates: [LODGE_A] });
+      await seed({ id: next, ...nights, createdAt: joined(2) });
+      await setCapacity(LODGE_B, 2);
+      await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
+      try {
+        expect(await waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST)).toEqual({ offeredBookingId: null });
+        expect(email.sendWaitlistOfferEmail).not.toHaveBeenCalled();
+        expect(await shownByAdminApi(nights.checkIn, nights.checkOut)).toEqual({ [first]: null, [next]: 1 });
+      } finally {
+        await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
+      }
+      expect(await shown([first, next])).toEqual({ [first]: 1, [next]: 2 });
+      expect(await waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST)).toMatchObject({ offeredBookingId: first });
+    });
+
+    it("offers a priced alternate only after it reopens", async () => {
+      const id = `${PREFIX}alternate`;
+      const range = { checkIn: day("2031-11-04"), checkOut: day("2031-11-06"), lodgeId: LODGE_A };
+      await seed({ id, lodgeId: LODGE_B, checkIn: "2031-11-04", checkOut: "2031-11-06", createdAt: joined(1), alternates: [LODGE_A] });
+      await setCapacity(LODGE_A, 2);
+      await createCrossLodgeSeason();
+      try {
+        await prisma.lodge.update({ where: { id: LODGE_A }, data: { active: false } });
+        expect(await waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST)).toEqual({ offeredBookingId: null });
+        expect(email.sendWaitlistOfferEmail).not.toHaveBeenCalled();
+        await prisma.lodge.update({ where: { id: LODGE_A }, data: { active: true } });
+        expect(await waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST)).toMatchObject({ offeredBookingId: id });
+      } finally {
+        await prisma.lodge.update({ where: { id: LODGE_A }, data: { active: true } });
+        await deleteCrossLodgeSeason();
       }
     });
 

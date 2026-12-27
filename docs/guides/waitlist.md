@@ -58,6 +58,10 @@ which by definition that booking is not. See
    party fits, so a smaller party further back can be offered first. An entry
    with an offer out shows the offer instead of a number.
 
+   A [deactivated lodge](lodges.md#deactivate-a-lodge) gets no new offers.
+   Its waitlist entries stay visible without numbers and receive no offers
+   elsewhere. When the lodge reopens, their original join times count again.
+
 4. **When an offer lapses.** The entry goes back to its original place and
    number, and in the same run the place is offered to the next party behind it
    that fits. The member whose offer lapsed is considered last for that place,

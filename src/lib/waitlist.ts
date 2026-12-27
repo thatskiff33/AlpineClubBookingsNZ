@@ -406,8 +406,7 @@ export async function processWaitlistForDates(freedDates: {
       const freedLodgeId = freedDates.lodgeId ?? defaultLodgeId;
       // Own-lodge checks span every candidate's lodge and the cross-lodge
       // pass offers at the freed lodge, so hold both and every active lodge's
-      // capacity lock, sorted, before any booking row (ALP-1197). A candidate's
-      // lodge can be inactive: an officer can switch one off with entries waiting.
+      // capacity lock, sorted, before any booking row (ALP-1197).
       //
       // Accepted trade-off (#1565, owner-decided 2026-07-08): this
       // serializes the whole waitlist path club-wide, partly negating the
@@ -418,7 +417,7 @@ export async function processWaitlistForDates(freedDates: {
       // lodges} only if real-world contention is ever observed, and only
       // with careful re-validation under lock to stay double-offer-safe.
       const lodgesToLock = await tx.lodge.findMany({
-        where: { OR: [{ active: true }, { bookings: { some: waitlistCandidateWhere(freedDates) } }] },
+        where: { active: true },
         select: { id: true },
         orderBy: { id: "asc" },
       });
@@ -440,7 +439,7 @@ export async function processWaitlistForDates(freedDates: {
           member: { select: { id: true, email: true, firstName: true, lastName: true } },
           // #3369: the owner may be an Organisation; bookingOwner() reads both.
           organisation: { select: { name: true, email: true } },
-          waitlistAlternateLodges: { select: { lodgeId: true } },
+          waitlistAlternateLodges: { where: { lodge: { active: true } }, select: { lodgeId: true } },
           // Full promo shape for the offer-time reprice (upstream #1035);
           // the cross-lodge quote only needs its existence.
           promoRedemptions: {

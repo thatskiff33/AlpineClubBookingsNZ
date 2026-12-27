@@ -283,14 +283,14 @@ export default function AdminLodgesPage() {
           const d = data.dependencies;
           const parts = [
             d.futureBookings ? `${d.futureBookings} future booking(s)` : null,
-            d.waitlistEntries ? `${d.waitlistEntries} waitlist entry(ies)` : null,
+            d.waitlistEntries ? `${d.waitlistEntries} waitlist ${d.waitlistEntries === 1 ? "entry" : "entries"}` : null,
             d.hutLeaderAssignments
               ? `${d.hutLeaderAssignments} hut-leader assignment(s)`
               : null,
             d.kioskBindings ? `${d.kioskBindings} bound kiosk account(s)` : null,
           ].filter(Boolean);
           const proceed = window.confirm(
-            `${lodge.name} still has ${parts.join(", ")}. Deactivating stops new bookings but leaves these in place. Deactivate anyway?`,
+            `${lodge.name} still has ${parts.join(", ")}. Deactivating leaves these in place but stops new bookings and new waitlist offers here. Entries on this lodge's waitlist also stop receiving offers at other lodges. When you reactivate the lodge, they rejoin in their original order. Deactivate anyway?`,
           );
           if (proceed) {
             await setActive(lodge, active, true);

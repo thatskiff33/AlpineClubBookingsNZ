@@ -179,7 +179,7 @@ function getWaitlistActionContext(clubTime: BoundClubTime, entry: WaitlistEntry)
     return `Position #${entry.waitlistPosition} waiting for capacity`;
   }
 
-  return "Waiting for capacity";
+  return "Offers paused. The entry keeps its original join time.";
 }
 
 function offerEmailDetail(clubTime: BoundClubTime, delivery: WaitlistOfferEmailDelivery) {

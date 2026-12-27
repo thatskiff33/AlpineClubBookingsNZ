@@ -167,7 +167,9 @@ export function BookingPaymentCards({
               </p>
             )}
             <p className="text-sm text-cat1-11">
-              {nonOwnerAdminViewer ? (
+              {waitlistPosition === null ? (
+                "Offers are paused. When they resume, the queue will use the original date and time this booking joined the waitlist."
+              ) : nonOwnerAdminViewer ? (
                 <>
                   We&apos;ll email the member when a spot opens up. They&apos;ll
                   have {WAITLIST_OFFER_HOURS} hours to confirm the booking.

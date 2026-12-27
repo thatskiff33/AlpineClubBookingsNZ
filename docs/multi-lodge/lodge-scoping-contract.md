@@ -581,7 +581,10 @@ operational documents (which may carry door/emergency access details).
   confirmation email reads it under the selected lodge's capacity lock, and
   every screen reads it from that lodge's live queue through
   `getWaitlistPositions` (#5402, `INV-CAP-041`); entries at other lodges count
-  only as `MERGED` opt-ins that named this lodge.
+  only as `MERGED` opt-ins that named this lodge. Only active lodges can
+  receive offers, including as alternates. Entries at an inactive lodge
+  pause everywhere, without a displayed position, until it reopens. They
+  keep their original join time.
 - **Booking admission and lodge deactivation share one lodge lock** (#2701).
   Draft, confirmed and waitlist creation take the selected lodge's immutable
   capacity key before re-reading active status, member access and requested-room

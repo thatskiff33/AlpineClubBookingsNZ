@@ -1695,7 +1695,7 @@ capacity or double-booking violation.
 
 - **A waitlist position is derived on read from the offer order, and nothing
   stores it** (#5402, owner decision 22 Nov 2026). `src/lib/waitlist-queue.ts`
-  owns the queue: the candidate filter (`WAITLISTED`, "No emails" off,
+  owns the queue: the candidate filter (`WAITLISTED`, active lodge, "No emails" off,
   half-open overlap), the join order `(createdAt, id)`, and the own-lodge
   versus cross-lodge ordering `processWaitlistForDates` walks. Every screen,
   API field, email and audit row that shows a position reads it through
@@ -1704,8 +1704,10 @@ capacity or double-booking violation.
 - **The number:** one plus the opportunities the offer pass would consider
   before the entry's own if a bed freed at its lodge on all its nights. Under
   `MERGED` that includes older entries from other lodges that named this lodge;
-  under `OWN_LODGE_FIRST` it does not. An offered or silenced entry shows none
-  (`INV-LOCKOUT-060`). It is an upper bound, not a promise: a smaller party
+  under `OWN_LODGE_FIRST` it does not. Offered, silenced (`INV-LOCKOUT-060`)
+  and inactive-lodge entries show no number. Deactivation pauses the entry
+  everywhere without changing its join time. An inactive lodge cannot receive
+  a new offer even as an alternate. The number is an upper bound: a smaller party
   behind can be offered first. A lapsed offer changes no number: the reordering
   in `INV-CAP-042` is applied only by the pass that re-offers that place.
 - **`Booking.waitlistPosition` is retired.** No path writes a non-null value
