@@ -24,7 +24,7 @@
  * cleans its `race-alp1190-` fixtures. The `realdb-all` job runs it in a shard.
  */
 import { NextRequest } from "next/server";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "@/lib/__tests__/helpers/clock";
@@ -112,7 +112,7 @@ let restoreBudget = () => {};
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       rowHolderClient = separateClient("race-alp1190-row-holder");
       observerClient = separateClient("race-alp1190-observer");

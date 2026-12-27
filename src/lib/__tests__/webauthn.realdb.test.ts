@@ -12,7 +12,7 @@
  */
 import { randomUUID } from "node:crypto";
 
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { issueActionToken } from "@/lib/action-tokens";
@@ -49,10 +49,10 @@ let passkeySignIn: typeof import("@/lib/passkey-sign-in");
       url.searchParams.set("connection_limit", "1");
       const own = new URL(url.toString());
       own.searchParams.set("application_name", "race-4617");
-      prisma = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(own.toString()) }));
+      prisma = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(own.toString()) }));
       const watching = new URL(RACE_DB_URL);
       watching.searchParams.set("application_name", "race-4617-observer");
-      observer = releaseOnDisconnect(new SeparatePrismaClient({
+      observer = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({
         adapter: createPrismaPgAdapter(watching.toString()),
       }));
       await Promise.all([prisma.$connect(), observer.$connect()]);

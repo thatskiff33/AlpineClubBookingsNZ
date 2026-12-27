@@ -38,7 +38,7 @@ const reserve = (attemptKey = "attempt:one", amountCents = 60) => prisma.$transa
     await scratch.owner.query(`INSERT INTO "PaymentTransaction" VALUES ('transaction4691','payment4691','capture4691')`);
     const { PrismaClient: Prisma } = await import("@prisma/client");
     const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    prisma = new Prisma({ adapter: createPrismaPgAdapter(scratch.appUrl) });
+    prisma = new Prisma<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(scratch.appUrl) });
     app = new Client({ connectionString: scratch.appUrl }); await app.connect();
     await post(bookingChargePlan({ eventKey: keys.bookingCharge(booking.bookingId), debtor, grossCents: 100, booking }));
     await post({ kind: "REFUND_OBLIGATION", eventKey: obligationKey, origin: "APP", source: source(), reason: "refund owed",

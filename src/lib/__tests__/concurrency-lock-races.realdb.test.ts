@@ -1615,7 +1615,7 @@ describe("concurrency race DB safety guard (#1881)", () => {
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({
           adapter: createPrismaPgAdapter(url.toString()),
         }));
       };

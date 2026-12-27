@@ -17,14 +17,14 @@
 // run and restore it afterwards, so the rest of the suite keeps the default
 // card-payment flow. Both restore in afterAll, and workers=1 keeps them serial,
 // so the toggle-and-restore choreography never collides.
-import { PrismaClient } from "@prisma/client";
+import { type Prisma, PrismaClient } from "@prisma/client";
 import {
   CLUB_MODULE_SETTINGS_COLUMN_SELECT,
   CLUB_MODULE_SETTINGS_ID,
 } from "../../src/config/modules";
 import { createPrismaPgAdapter } from "../../src/lib/prisma-adapter";
 
-const prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
+const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter() });
 
 const MODULES = {
   twoFactor: true,
