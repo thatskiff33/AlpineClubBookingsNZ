@@ -971,13 +971,24 @@ Four rules follow, and a new spec must satisfy all four:
 ### 2. A streaming route renders the same text twice for a beat
 
 Every route segment with a `loading.tsx` (`/book`, `/bookings`,
-`/bookings/[id]`, `/dashboard`, `/admin/bookings`, `/admin/dashboard`,
-`/admin/members`, `/finance`) is a React streaming (Suspense) boundary. During
-the reveal the content exists **twice** — once in a `hidden` streamed template
-and once live — so a bare `getByText("…")` resolves to two elements and strict
-mode fails the assertion outright (`resolved to 2 elements … unexpected value
-"hidden"`). This is what broke `waitlist.spec.ts`'s offer card, and `#21` before
-it in `multi-lodge/member-cross-lodge.spec.ts`.
+`/bookings/[id]`, `/bookings/consent/[guestId]`, `/dashboard`,
+`/admin/bookings`, `/admin/dashboard`, `/admin/members`, `/finance`) is a React
+streaming (Suspense) boundary. During the reveal the content exists **twice** —
+once in a `hidden` streamed template and once live — so a bare
+`getByText("…")` resolves to two elements and strict mode fails the assertion
+outright (`resolved to 2 elements … unexpected value "hidden"`). This is what
+broke `waitlist.spec.ts`'s offer card, and `#21` before it in
+`multi-lodge/member-cross-lodge.spec.ts`.
+
+React does not reveal the streamed content the moment it arrives. It queues the
+reveal for the next frame, or for up to about 300 ms after its last one, and the
+client can draw its own copy while the queue waits. In that gap the page is
+visible and usable and the server's copy is still in the document, so a text
+search fails at once rather than retrying. The gap is usually missed, which is
+why one of these reads as a flake. Holding React's reveal back by three seconds
+makes it certain: on `/book`, `getByText("Select Your Dates")` then failed six
+loads out of six and `getByRole("heading", …)` passed all six (Sekreton
+ALP-1217).
 
 - **Prefer `getByRole` / a `getByTestId`-scoped locator.** The streamed template
   is `hidden`, i.e. `display: none`, so it is out of the accessibility tree and
@@ -985,6 +996,8 @@ it in `multi-lodge/member-cross-lodge.spec.ts`.
   has a CSS or `#id` locator: `adult-member-hosting.spec.ts` read
   `#hosting-coverage-incidents` on `/admin/bookings` and resolved to two
   elements (Sekreton ALP-1044).
+- **To wait for the `/book` wizard, use `datesStepHeading(page)`** from
+  `e2e/helpers/booking.ts`. It is the one place that heading is named.
 - **If text is the only handle, add `.filter({ visible: true })`** so the
   assertion converges on the revealed node instead of the template.
 - **Assert "it is gone" on the UNFILTERED locator** (`toHaveCount(0)`), so "gone"
