@@ -36,7 +36,7 @@ const mocks = vi.hoisted(() => ({
 
 const lodgeLock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/lodge-capacity-lock", async (original) => ({
-  ...await original<typeof import("@/lib/lodge-capacity-lock")>(),
+  ...((await original()) as typeof import("@/lib/lodge-capacity-lock")),
   acquireLodgeCapacityLock: lodgeLock,
 }));
 
