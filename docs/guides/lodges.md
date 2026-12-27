@@ -138,8 +138,9 @@ an alternative goes back on their own lodge's waitlist when they try to accept.
 
 While the lodge is closed, a member can still get an email saying their offer
 expired or their waitlist place is back. It gives the place they keep for when
-the lodge reopens and says they will hear if a bed opens up. It does not say
-the lodge is closed.
+the lodge reopens. The place-is-back email says you will email them if you can
+offer them a place, which holds whether the lodge is open or closed. Neither
+email says the lodge is closed.
 
 ### Edit your own lodge's details
 

@@ -73,7 +73,8 @@ which by definition that booking is not. See
    members from other lodges who opted into this one and have not had the
    offer come before the lodge's own member who just let it lapse. If offers
    keep lapsing, the place moves on down the queue and only comes back to the
-   front once everyone has had a turn.
+   front once everyone has had a turn. This also holds when the member's offers
+   are paused: the place still goes to the people behind them first.
 
    Things to know:
 

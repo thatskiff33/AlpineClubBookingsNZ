@@ -1705,19 +1705,18 @@ capacity or double-booking violation.
   before the entry's own if a bed freed at its lodge on all its nights. Under
   `MERGED` that includes older entries from other lodges that named this
   lodge; under `OWN_LODGE_FIRST` it does not. Offered, silenced
-  (`INV-LOCKOUT-060`) and inactive-lodge entries show none. Deactivation
-  pauses an entry everywhere, keeping its join time; an inactive lodge gets no
-  new offers, even as an alternate. Emails and audit rows there quote its
+  (`INV-LOCKOUT-060`) and inactive-lodge entries show none; screens word a
+  pause only from its `pausedReason`. Deactivation pauses an entry
+  everywhere, keeping its join time; an inactive lodge gets no new offers, even as an alternate. Emails and audit rows there quote its
   place if that lodge alone reopened. It is an upper bound: a smaller party
   behind can be offered first. A lapsed offer changes no number: `INV-CAP-042`
   reorders only the pass re-offering that place.
 - **`Booking.waitlistPosition` is retired.** No path writes a non-null value
   and none reads it; exits keep writing `null` until the column is dropped.
 - **Reads take no lock.** A writer passes its own `tx` after its locks; a
-  screen passes `prisma`. No advisory key, order or transaction changed. A
-  quoted figure can be one place out when an unexcluded change commits at the
-  same moment (a "No emails" flip, another lodge's opt-in under `MERGED`, two
-  same-lodge creates); screens correct on the next read and nothing branches on
+  screen passes `prisma`. A quoted figure can be one place out when an
+  unexcluded change commits at the same moment (a "No emails" flip, another lodge's opt-in under `MERGED`, two
+  same-lodge creates); screens correct on the next read, nothing branches on
   it (`docs/CONCURRENCY_AND_LOCKING.md`).
 - Guards: `waitlist-queue.test.ts` (the order against the old inline code, the
   reader against the offer pass's walk), `waitlist-position-census.test.ts`,
@@ -1729,9 +1728,10 @@ capacity or double-booking violation.
   22 Nov 2026). `expireStaleOffers` makes one offer pass per lapsed offer, in
   join order, handing it that lapse and every other lapse of the same run. The
   pass walks `orderWaitlistOffers`: the `INV-CAP-041` order, started just after
-  the lapsed opportunity and wrapped to the front, then any opportunity of
+  the lapsed opportunity's join place, even if that entry is now silenced or its
+  lodge inactive, and wrapped to the front, then any opportunity of
   another booking that lapsed in the run, then the lapsed opportunity, so two
-  members who lapse together cannot pass the places between them. A queue of
+  members who lapse together cannot pass places between them. A queue of
   one is re-offered.
 - **Only the opportunity at the offered lodge moves.** Under `OWN_LODGE_FIRST`
   each part rotates separately, but the lapses go after both: a member who just

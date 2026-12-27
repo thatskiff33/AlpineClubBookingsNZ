@@ -139,7 +139,9 @@ Two behaviours were pinned down during implementation:
   opportunity at the offered lodge is the lapse; the entry's own-lodge
   opportunity is not moved as one. Under `MERGED` the one list rotates, and an
   own-lodge opportunity that was ahead of the lapsed place wraps round with
-  everyone else who was.
+  everyone else who was. The place is the entry's join time, so the pass starts
+  there even when the entry has since been silenced or its own lodge deactivated
+  (ALP-1211).
 - **A stated exception to `OWN_LODGE_FIRST`: a lapsed offer goes behind the
   opt-ins** (#5410, owner decision 23 Nov 2026). Each part still rotates on its
   own, but the lapsed opportunity, and any opportunity of another booking whose

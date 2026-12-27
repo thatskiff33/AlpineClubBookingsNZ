@@ -297,7 +297,10 @@ lock. It reads entries only at lodges it locked (ALP-1197): one that becomes
 offerable elsewhere while it waits keeps its place for a later pass.
 The lapse it is handed only reorders the
 candidates it has already read under those locks (`orderWaitlistOffers` is
-pure), and the offer write is unchanged. A sweep can now run more passes, each
+pure). A lapse from another lodge also makes the pass read the club's
+cross-lodge order setting, inside the same transaction, even when no opt-in is
+waiting (ALP-1211); before, only a waiting opt-in did. That read takes no lock,
+and the offer write is unchanged. A sweep can now run more passes, each
 its own short transaction, so none holds a lock for longer. No key, tier,
 order, guarded claim or budget changed.
 

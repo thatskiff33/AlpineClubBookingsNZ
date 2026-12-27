@@ -3848,7 +3848,8 @@ write `waitlistPosition: null` until that column is dropped.
 **An expired offer's place goes on down the queue (#5410, `INV-CAP-042`).**
 `expireStaleOffers` reverts each stale `WAITLIST_OFFERED` entry to `WAITLISTED`,
 then makes one offer pass per lapsed offer, in join order. That pass starts just
-after the lapsed entry's place, wraps to the front, and reaches the lapsed entry
+after the lapsed entry's join place, even when the entry itself is now silenced
+or its lodge deactivated and so cannot be offered it (ALP-1211), wraps to the front, and reaches the lapsed entry
 last, with any opportunity of another booking whose offer lapsed in the same
 run, at any lodge, just before it. Under
 `OWN_LODGE_FIRST` the lapses go after the cross-lodge opt-ins as well (owner
