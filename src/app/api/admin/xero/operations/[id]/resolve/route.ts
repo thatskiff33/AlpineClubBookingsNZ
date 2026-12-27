@@ -24,10 +24,13 @@ import { offeredHandMadeNoteNumber, RESOLVE_NOTE_NOT_ASKED_MESSAGE } from "@/lib
 import {
   claimResolvedInXeroMark,
   findRetryOverlappingMark,
+  overtakenMarkRefusal,
   resolvePrecheckRefusal,
   retryRunningRefusal,
   withdrawResolvedInXeroMark,
 } from "@/lib/xero-operation-resolve-guards";
+import { markSupplementaryInvoiceAttempt } from "@/lib/xero-supplementary-invoice-mark";
+import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 
 export async function POST(
   request: NextRequest,
@@ -143,6 +146,7 @@ export async function POST(
     let recordedNote: VerifiedHandMadeRefundNote | null = null;
     let resolvedAt = new Date();
     let claimed: boolean;
+    const lookedUnderKeys = isRetriedCreate(operation);
     if (shape.kind === "asks-number") {
       // #4421: checked in Xero, then claimed with the resolve under `lock(1)`
       // and the Payment row (`resolveRecordingRefundNote`).
@@ -161,7 +165,13 @@ export async function POST(
         resolvedAt = result.resolvedAt;
       }
     } else {
-      claimed = await claimResolvedInXeroMark({ id, resolvedAt, reason: parsed.data.reason, resolvedById: session.user.id });
+      const mark = { id, resolvedAt, reason: parsed.data.reason, resolvedById: session.user.id };
+      if (lookedUnderKeys) {
+        // ALP-1179: written under the keys a retry claims its row under, and rolled back where anything that could bill the same changes is found beside it.
+        const marked = await markSupplementaryInvoiceAttempt(operation, { says: "made-by-hand", write: (tx) => claimResolvedInXeroMark(mark, tx) });
+        if (marked.outcome === "overtaken") return refuse(409, overtakenMarkRefusal(marked.beside));
+        claimed = marked.outcome === "marked";
+      } else claimed = await claimResolvedInXeroMark(mark);
     }
     if (!claimed) {
       const current = await prisma.xeroSyncOperation.findUnique({
@@ -180,8 +190,9 @@ export async function POST(
     // the mark is written: a drain that read the row before the mark landed
     // had already claimed its queued row, so this read sees it - still RUNNING,
     // or finished in the moments since (review N4) - and the mark is withdrawn;
-    // a drain that reads after the mark refuses to run.
-    const runningRetry = await findRetryOverlappingMark(id, resolvedAt);
+    // a drain that reads after the mark refuses to run. A supplementary
+    // invoice's mark looked before it committed (ALP-1179).
+    const runningRetry = lookedUnderKeys ? null : await findRetryOverlappingMark(id, resolvedAt);
     if (runningRetry) {
       if (recordedNote && shape.kind === "asks-number") {
         const withdrawn = await withdrawRecordedNoteOrAlert({

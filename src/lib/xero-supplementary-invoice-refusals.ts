@@ -66,6 +66,9 @@ const CARD_ALREADY_TAKEN =
 export const withCard = (reason: string) => `${reason} ${CARD_ALREADY_TAKEN}`;
 export const SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON =
   "This invoice is already queued or being sent again, so marking this attempt would not stop it. Wait for that to finish, then check Xero.";
+/** ALP-1179: a resolve says the money was billed by hand, so nothing that could bill it again may still go. */
+export const RESOLVE_WHILE_ONE_MAY_GO_REASON = (operationId: string) =>
+  `Another Xero invoice for this booking change is queued, running or waiting for a card payment (operation ${operationId}), so this one was not marked resolved. Wait for that to finish, then check Xero before resolving this one.`;
 export const SECOND_ASK_AMOUNTS_LOST_REASON =
   "This second supplementary invoice cannot be replayed from this screen: the amounts it was queued with were overwritten by an earlier attempt. Check Xero for an invoice against this booking review before raising one by hand.";
 /** ALP-1154: a stop speaks for its own try only. The same operation may have gone to Xero before, on a try Xero never answered. */

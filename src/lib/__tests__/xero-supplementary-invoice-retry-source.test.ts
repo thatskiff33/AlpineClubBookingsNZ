@@ -35,7 +35,6 @@ vi.mock("@/lib/prisma", async () => {
   };
 });
 
-import { prisma } from "@/lib/prisma";
 import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
@@ -46,7 +45,6 @@ import {
   planSupplementaryInvoiceRetry,
   secondAskMayBeRetried,
   sourceLeavesCardPaymentOut,
-  supplementaryInvoiceIsSending,
   supplementaryInvoiceRetryRefusal,
 } from "@/lib/xero-supplementary-invoice-retry-source";
 
@@ -604,24 +602,6 @@ it("MUTATION: a row waiting for the member's card payment says so, instead of as
   await expect(refusal(operation)).resolves.toBe(
     "Another Xero invoice for this booking change is waiting for the member's card payment (operation waiting), so retrying this one could bill the member twice. It can go to Xero only once that payment is made.",
   );
-});
-
-describe("marking an attempt non-replayable while its invoice is being sent", () => {
-  const sending = (operation: Row) => supplementaryInvoiceIsSending(prisma as never, operation);
-
-  it.each([["PENDING", true], ["RUNNING", true], ["WAITING_PAYMENT", false], ["FAILED", false]])("MUTATION: another row sharing the key that is %s", async (status, expected) => {
-    combined({ status: status as never });
-    await expect(sending(attempt("retried", FIRST, 9_000))).resolves.toBe(expected);
-  });
-
-  it("MUTATION: never itself, another amount, a row with no key or another document", async () => {
-    const alone = combined({ status: "RUNNING" });
-    await expect(sending(alone)).resolves.toBe(false);
-    await expect(sending(attempt("fifty", FIRST, 5_000))).resolves.toBe(false);
-    attempt("unkeyed-elsewhere", SECOND, 4_000, { correlationKey: null, status: "RUNNING" });
-    await expect(sending(attempt("unkeyed", FIRST, 9_000, { correlationKey: null }))).resolves.toBe(false);
-    await expect(sending(attempt("note", FIRST, 9_000, { entityType: "CREDIT_NOTE" }))).resolves.toBe(false);
-  });
 });
 
 describe("a second ask for one review share", () => {

@@ -11,6 +11,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operation-serialization";
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
+import { RESOLVE_WHILE_ONE_MAY_GO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 
@@ -230,6 +231,12 @@ export function retryRunningRefusal(
   return "A retry of this Xero operation is running, so it was not marked resolved. Wait for the retry to finish, then check Xero: if the retry stood down because of this attempt, nothing ran and you can resolve it again.";
 }
 
+/** ALP-1179: why a supplementary invoice's resolve was rolled back: `beside` is still going, or ran while the officer was resolving. */
+export function overtakenMarkRefusal(beside: ConflictingRetry): string {
+  const stillGoing = XERO_ACTIVE_OPERATION_STATUSES.some((status) => status === beside.status);
+  return stillGoing && !isStaleRunningXeroOperation(beside, new Date()) ? RESOLVE_WHILE_ONE_MAY_GO_REASON(beside.id) : retryRunningRefusal(beside);
+}
+
 /**
  * The resolve route's checks before any mark (moved here from the route,
  * #4421, so the route stays within its size budget): the refusal to answer,
@@ -279,8 +286,8 @@ export async function resolvePrecheckRefusal(operation: {
  * retry claims' `manuallyResolvedAt: null` guard, so a retry that claimed the
  * row after the route's read wins. True when this call wrote it.
  */
-export async function claimResolvedInXeroMark(input: { id: string; resolvedAt: Date; reason: string; resolvedById: string }): Promise<boolean> {
-  const claimed = await prisma.xeroSyncOperation.updateMany({
+export async function claimResolvedInXeroMark(input: { id: string; resolvedAt: Date; reason: string; resolvedById: string }, db: OperationReader = prisma): Promise<boolean> {
+  const claimed = await db.xeroSyncOperation.updateMany({
     where: { id: input.id, status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null },
     data: { manuallyResolvedAt: input.resolvedAt, manuallyResolvedReason: input.reason, manuallyResolvedById: input.resolvedById },
   });

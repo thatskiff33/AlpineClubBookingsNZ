@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { xeroOperationReasonBodySchema } from "@/lib/admin-xero-sync-schemas";
@@ -9,9 +10,11 @@ import { requireAdmin } from "@/lib/session-guards";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { readAppliedCreditLedgerQueueType } from "@/lib/xero-applied-credit-operation-serialization";
 import { SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
-import { supplementaryInvoiceIsSending } from "@/lib/xero-supplementary-invoice-retry-source";
+import { markSupplementaryInvoiceAttempt } from "@/lib/xero-supplementary-invoice-mark";
+import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import logger from "@/lib/logger";
+import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { readOwnMoneyOverpaymentPayload } from "@/lib/own-money-overpayment-payload";
 
 export async function POST(
@@ -72,9 +75,7 @@ export async function POST(
     // failed audit never leaves an unattributed override behind a 500.
     // #4256: guarded on the status read, so a retry that claimed the row
     // (RUNNING) after that read is never marked under it, and no audit is written.
-    const marked = await prisma.$transaction(async (tx) => {
-      // ALP-1119: a retry can send a supplementary invoice from another row, which marking this one would not stop.
-      if (await supplementaryInvoiceIsSending(tx, operation)) return "sending";
+    const write = async (tx: Prisma.TransactionClient) => {
       const flagged = await tx.xeroSyncOperation.updateMany({
         where: { id, status: { in: ["FAILED", "PARTIAL"] } },
         data: {
@@ -108,11 +109,16 @@ export async function POST(
         },
       }, tx);
       return true;
-    });
-    if (marked === "sending") {
+    };
+    // ALP-1179: a retry sends a supplementary invoice on another row, so its mark is written under the keys a
+    // retry claims that row under, and rolled back where one is found beside it.
+    const marked = isRetriedCreate(operation)
+      ? (await markSupplementaryInvoiceAttempt(operation, { says: "one-request", write })).outcome
+      : (await prisma.$transaction(write)) ? "marked" : "lost";
+    if (marked === "overtaken") {
       return NextResponse.json({ error: SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON }, { status: 409 });
     }
-    if (!marked) {
+    if (marked === "lost") {
       return NextResponse.json(
         { error: "A retry is running on this operation; try again when it finishes." },
         { status: 409 }
@@ -124,6 +130,8 @@ export async function POST(
       message: "Xero operation marked non-replayable with an audit record.",
     }, XERO_OPERATION_MARKED_CONNECTION_SHAPE);
   } catch (error) {
+    const contended = transactionContendedResponse(error, "Xero operation mark non-replayable contended for a lock", { context: { operationId: id } });
+    if (contended) return contended;
     logger.error({ err: error, operationId: id }, "Failed to mark Xero operation non-replayable");
     return NextResponse.json(
       { error: "Failed to mark Xero operation non-replayable" },

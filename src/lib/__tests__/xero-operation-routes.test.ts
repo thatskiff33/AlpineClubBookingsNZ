@@ -24,8 +24,7 @@ const mocks = vi.hoisted(() => ({
   getXeroOperationRetryMeta: vi.fn(),
   getXeroApiErrorInfo: vi.fn(),
   transaction: vi.fn(),
-  // Only on the transaction's client, so a read outside the transaction fails.
-  txOperationFindFirst: vi.fn(),
+  markSupplementaryInvoiceAttempt: vi.fn(),
   // Records every write made on the bare client rather than a transaction
   // client (#3462), so a rollback test can prove its write was inside the
   // transaction: one on the bare client would commit on its own in Postgres.
@@ -38,7 +37,6 @@ const mocks = vi.hoisted(() => ({
 const txClient = {
   xeroSyncOperation: {
     findUnique: mocks.xeroOperationFindUnique,
-    findFirst: mocks.txOperationFindFirst,
     update: mocks.xeroOperationUpdate,
     updateMany: mocks.xeroOperationUpdateMany,
   },
@@ -118,6 +116,9 @@ vi.mock("@/lib/xero-refund-credit-note-gap", () => ({ readRefundCreditNoteGap: m
 // here, so that a constant the route later reads from this module — it now takes
 // the stale-reset error code from it — does not arrive `undefined` and turn the
 // route 500 with nothing in the assertion to say why.
+// ALP-1179: the keys and the looks are its own suite's, and are raced in `xero-supplementary-invoice-races.realdb.test.ts`.
+vi.mock("@/lib/xero-supplementary-invoice-mark", () => ({ markSupplementaryInvoiceAttempt: mocks.markSupplementaryInvoiceAttempt }));
+
 vi.mock("@/lib/xero-stale-operations", async (importOriginal) => ({
   // The cast sits OUTSIDE the call, not in a type argument: Semgrep cannot
   // parse the latter and silently stops scanning the rest of the file (#3318).
@@ -660,30 +661,81 @@ describe("Xero operation admin retry routes", () => {
     });
   });
 
-  // ALP-1119: a retry of this row can send the invoice from the row it was queued on.
-  it("MUTATION: refuses to mark a supplementary invoice's attempt while the same invoice is queued or being sent", async () => {
-    const invoice = {
-      id: "op_attempt", status: "FAILED", replayable: true, direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE",
-      localModel: "BookingModification", localId: "edit-1", correlationKey: "shared-key", queueType: null, requestPayload: { invoices: [] },
-    };
-    mocks.xeroOperationFindUnique.mockResolvedValue(invoice);
-    mocks.xeroOperationUpdateMany.mockResolvedValue({ count: 1 });
-    const mark = () => markNonReplayableOperation(new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Fixed by hand" }) }), { params: Promise.resolve({ id: "op_attempt" }) });
-
-    mocks.txOperationFindFirst.mockResolvedValueOnce({ id: "op_queued" });
-    const refused = await mark();
-    expect(refused.status).toBe(409);
-    await expect(refused.json()).resolves.toEqual({
-      error: "This invoice is already queued or being sent again, so marking this attempt would not stop it. Wait for that to finish, then check Xero.",
+  describe("a supplementary invoice's attempt is marked under its keys (ALP-1179)", () => {
+    const attempt = (over: Record<string, unknown> = {}) => ({
+      id: "op_attempt", status: "FAILED", replayable: true, manuallyResolvedAt: null, direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE",
+      localModel: "BookingModification", localId: "edit-1", correlationKey: "shared-key", queueType: null, requestPayload: { invoices: [] }, ...over,
     });
-    expect(mocks.txOperationFindFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ correlationKey: "shared-key", id: { not: "op_attempt" }, status: { in: ["PENDING", "RUNNING"] } }) }),
-    );
-    expect(mocks.xeroOperationUpdateMany).not.toHaveBeenCalled();
-    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    const press = (route: typeof markNonReplayableOperation) =>
+      route(new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Fixed by hand" }) }), { params: Promise.resolve({ id: "op_attempt" }) });
+    const beside = (over: Record<string, unknown> = {}) => ({ id: "op_beside", status: "RUNNING", startedAt: new Date(), completedAt: null, ...over });
 
-    mocks.txOperationFindFirst.mockResolvedValueOnce(null);
-    expect((await mark()).status).toBe(200);
+    beforeEach(() => {
+      mocks.xeroOperationFindUnique.mockResolvedValue(attempt());
+      mocks.xeroOperationUpdateMany.mockResolvedValue({ count: 1 });
+      // The module runs what the route gave it on its own transaction.
+      mocks.markSupplementaryInvoiceAttempt.mockImplementation(async (_operation: unknown, mark: { write: (tx: typeof txClient) => Promise<boolean> }) => ({ outcome: (await mark.write(txClient)) ? "marked" : "lost" }));
+    });
+
+    it("MUTATION: Mark non-replayable writes the row and its audit in the transaction that holds the keys", async () => {
+      expect((await press(markNonReplayableOperation)).status).toBe(200);
+      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), { says: "one-request", write: expect.any(Function) });
+      expect(mocks.transaction).not.toHaveBeenCalled();
+      expect(mocks.bareClientWrite).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: "xero.operation.marked_non_replayable" }), txClient);
+    });
+
+    it("MUTATION: Mark non-replayable answers the same 409 where a retry was found beside it, and where the row had moved", async () => {
+      mocks.markSupplementaryInvoiceAttempt.mockResolvedValueOnce({ outcome: "overtaken", beside: beside() });
+      const overtaken = await press(markNonReplayableOperation);
+      expect(overtaken.status).toBe(409);
+      await expect(overtaken.json()).resolves.toEqual({
+        error: "This invoice is already queued or being sent again, so marking this attempt would not stop it. Wait for that to finish, then check Xero.",
+      });
+
+      mocks.xeroOperationUpdateMany.mockResolvedValue({ count: 0 });
+      const lost = await press(markNonReplayableOperation);
+      expect(lost.status).toBe(409);
+      await expect(lost.json()).resolves.toEqual({ error: "A retry is running on this operation; try again when it finishes." });
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: a mark that could not have the keys in time asks the officer to try again", async () => {
+      mocks.markSupplementaryInvoiceAttempt.mockRejectedValue(Object.assign(new Error("Transaction already closed"), { code: "P2028" }));
+      expect((await press(markNonReplayableOperation)).status).toBe(503);
+      expect((await press(resolveOperation)).status).toBe(503);
+    });
+
+    it("MUTATION: Resolve writes in the transaction that holds the keys, and looks for no retry after it", async () => {
+      expect((await press(resolveOperation)).status).toBe(200);
+      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), { says: "made-by-hand", write: expect.any(Function) });
+      expect(mocks.bareClientWrite).not.toHaveBeenCalled();
+      expect(mocks.xeroOperationUpdateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("MUTATION: Resolve names what is still going, sends the officer to Xero where one has just run, to the reset where one is stuck, and audits no success for either", async () => {
+      const refusal = async (found: Record<string, unknown>) => {
+        mocks.markSupplementaryInvoiceAttempt.mockResolvedValueOnce({ outcome: "overtaken", beside: beside(found) });
+        const response = await press(resolveOperation);
+        expect(response.status).toBe(409);
+        return ((await response.json()) as { error: string }).error;
+      };
+      const going = "Another Xero invoice for this booking change is queued, running or waiting for a card payment (operation op_beside), so this one was not marked resolved. Wait for that to finish, then check Xero before resolving this one.";
+      await expect(refusal({})).resolves.toBe(going);
+      await expect(refusal({ status: "WAITING_PAYMENT", startedAt: null })).resolves.toBe(going);
+      await expect(refusal({ status: "SUCCEEDED", completedAt: new Date() })).resolves.toMatch(/^A retry of this Xero operation is running, .* then check Xero/);
+      await expect(refusal({ startedAt: new Date(0) })).resolves.toMatch(/Reset stale running operations/);
+      expect(JSON.stringify([mocks.createAuditLog.mock.calls, mocks.logAudit.mock.calls])).not.toContain('"outcome":"success"');
+    });
+
+    it("MUTATION: every other operation keeps its own transaction", async () => {
+      for (const other of [{ localModel: "Booking", localId: "booking-1" }, { entityType: "CREDIT_NOTE" }]) {
+        mocks.xeroOperationFindUnique.mockResolvedValue(attempt(other));
+        expect((await press(markNonReplayableOperation)).status).toBe(200);
+      }
+      expect(mocks.transaction).toHaveBeenCalledTimes(2);
+      expect(mocks.markSupplementaryInvoiceAttempt).not.toHaveBeenCalled();
+    });
   });
 
   it("refuses to archive an own-money receipt that finance still needs to repair", async () => {

@@ -1,0 +1,153 @@
+/**
+ * ALP-1179 (`INV-PAY-183`): what an officer's mark of a supplementary invoice's
+ * attempt compares, and in what order it works. The same mark raced against real
+ * retries, through its routes, is in `xero-supplementary-invoice-races.realdb.test.ts`.
+ */
+import type { XeroSyncOperation } from "@prisma/client";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const world = vi.hoisted(() => ({
+  attempts: [] as Record<string, unknown>[],
+  requeues: [] as Record<string, unknown>[],
+  steps: [] as string[],
+  lock: vi.fn(),
+  committed: vi.fn(),
+}));
+vi.mock("@/lib/prisma", () => {
+  const tx = {
+    xeroSyncOperation: {
+      findMany: async ({ where }: { where: { operationType: string; correlationKey: { in: string[] } } }) =>
+        world.requeues.filter((row) => row.operationType === where.operationType && where.correlationKey.in.includes(row.correlationKey as string)).map((row) => ({ ...row })),
+    },
+  };
+  return { prisma: { $transaction: async (run: (client: typeof tx) => Promise<unknown>) => { const answer = await run(tx); world.committed(); return answer; } } };
+});
+vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({ lockSupplementaryInvoiceAnchors: world.lock }));
+vi.mock("@/lib/xero-supplementary-invoice-attempts", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/xero-supplementary-invoice-attempts");
+  const bills = (row: Record<string, unknown>) => actual.billedChangeIdsOfPayload(row.localId as string, row.requestPayload);
+  return {
+    ...actual,
+    readSupplementaryInvoiceAttempts: async (_db: unknown, { changeIds }: { changeIds: readonly string[] }) => {
+      world.steps.push("look");
+      return { rows: world.attempts.filter((row) => bills(row).some((id) => changeIds.includes(id))).map((row) => ({ ...row })), links: [], billedChangeIds: bills };
+    },
+  };
+});
+
+import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
+import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-operation-queue";
+import { markSupplementaryInvoiceAttempt } from "@/lib/xero-supplementary-invoice-mark";
+
+const at = (minute: number) => new Date(Date.UTC(2026, 5, 30, 0, minute));
+const attempt = (id: string, over: Partial<XeroSyncOperation> = {}) => {
+  const row = { id, status: "FAILED", localModel: "BookingModification", localId: "edit-1", correlationKey: "ninety", requestPayload: {}, startedAt: at(0), completedAt: at(1), ...over } as XeroSyncOperation;
+  world.attempts.push(row as never);
+  return row;
+};
+const requeueOf = (id: string, over: Record<string, unknown> = {}) =>
+  world.requeues.push({ id: `requeue-${id}`, operationType: "REQUEUE", correlationKey: buildXeroOperationRequeueCorrelationKey(id), status: "PENDING", startedAt: null, completedAt: null, ...over });
+
+type Says = "one-request" | "made-by-hand";
+const both = ["one-request", "made-by-hand"] as const;
+const write = vi.fn(async () => true);
+const mark = (operation: XeroSyncOperation, says: Says) => markSupplementaryInvoiceAttempt(operation, { says, write });
+/** What another writer commits while the mark waits for the keys. */
+const whileItWaits = (change: () => void) => world.lock.mockImplementation(async () => { world.steps.push("keys"); change(); });
+
+beforeEach(() => {
+  world.attempts.length = 0;
+  world.requeues.length = 0;
+  world.steps.length = 0;
+  world.committed.mockReset();
+  whileItWaits(() => {});
+  write.mockReset().mockImplementation(async () => { world.steps.push("write"); return true; });
+});
+
+it.each(both)("MUTATION: %s looks, takes the keys of every change the invoice bills, writes, and looks last", async (says) => {
+  const row = attempt("combined", { requestPayload: primaryInvoiceGapPayload({ coveredCaptures: [], billedChangeIds: ["edit-1", "edit-2"] }) as never });
+  await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
+  expect(world.lock).toHaveBeenCalledWith(expect.anything(), { bookingId: "", billedChangeIds: ["edit-1", "edit-2"], mayRecordUnnamedCapture: false });
+  expect(world.steps.slice(-4)).toEqual(["look", "keys", "write", "look"]);
+  expect(world.committed).toHaveBeenCalledTimes(1);
+});
+
+it.each(both)("MUTATION: %s of a row that had moved is lost, whatever stands beside it", async (says) => {
+  const row = attempt("clicked");
+  attempt("running", { status: "RUNNING" });
+  write.mockResolvedValue(false);
+  await expect(mark(row, says)).resolves.toEqual({ outcome: "lost" });
+});
+
+describe("a send that may still go", () => {
+  it.each([
+    ["PENDING", "one-request", true], ["RUNNING", "one-request", true], ["WAITING_PAYMENT", "one-request", false], ["FAILED", "one-request", false],
+    ["PENDING", "made-by-hand", true], ["RUNNING", "made-by-hand", true], ["WAITING_PAYMENT", "made-by-hand", true], ["FAILED", "made-by-hand", false],
+  ] as const)("MUTATION: another row of the same invoice is %s, for %s: refused %s", async (status, says, refused) => {
+    const row = attempt("clicked");
+    attempt("other", { status });
+    await expect(mark(row, says)).resolves.toEqual(refused ? { outcome: "overtaken", beside: expect.objectContaining({ id: "other" }) } : { outcome: "marked" });
+    // Thrown out of the transaction, so what was written rolls back.
+    expect(world.committed).toHaveBeenCalledTimes(refused ? 0 : 1);
+  });
+
+  it("MUTATION: another amount for the same change stops only a resolve, and another change's invoice stops neither", async () => {
+    const row = attempt("clicked");
+    attempt("elsewhere", { status: "RUNNING", localId: "edit-9" });
+    for (const says of both) await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
+    attempt("larger", { status: "RUNNING", correlationKey: "one-twenty" });
+    await expect(mark(row, "one-request")).resolves.toEqual({ outcome: "marked" });
+    await expect(mark(row, "made-by-hand")).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "larger" } });
+  });
+
+  it.each(both)("MUTATION: %s is refused beside a queued Retry of any row it covers, and not by one that ended before", async (says) => {
+    const row = attempt("clicked");
+    attempt("sibling");
+    requeueOf("sibling", { status: "SUCCEEDED", startedAt: at(1), completedAt: at(2) });
+    await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
+    requeueOf("sibling", { id: "going" });
+    await expect(mark(row, says)).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "going" } });
+  });
+});
+
+describe("what changed while the mark waited", () => {
+  it.each([
+    ["started again", { startedAt: at(5) }],
+    ["finished again", { completedAt: at(6) }],
+    ["billed", { status: "SUCCEEDED" }],
+  ])("MUTATION: a sibling %s", async (_name, moved) => {
+    const row = attempt("clicked");
+    attempt("sibling");
+    whileItWaits(() => Object.assign(world.attempts[1]!, moved));
+    for (const says of both) {
+      Object.assign(world.attempts[1]!, { status: "FAILED", startedAt: at(0), completedAt: at(1) });
+      await expect(mark(row, says)).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "sibling" } });
+    }
+  });
+
+  it.each(both)("MUTATION: %s is refused for a whole attempt, or a whole queued Retry, that began and ended", async (says) => {
+    const row = attempt("clicked");
+    whileItWaits(() => { if (world.attempts.length === 1) attempt("began-and-ended"); });
+    await expect(mark(row, says)).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "began-and-ended" } });
+    whileItWaits(() => { if (world.requeues.length === 0) requeueOf("clicked", { status: "FAILED", startedAt: at(5), completedAt: at(6) }); });
+    await expect(mark(row, says)).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "requeue-clicked" } });
+  });
+
+  it.each(both)("MUTATION: %s is held to the row as the route read it: one repaired and failed again since is refused", async (says) => {
+    const asRead = attempt("clicked", { status: "PARTIAL" });
+    world.attempts[0] = { ...asRead, startedAt: at(5), completedAt: at(6) };
+    await expect(mark(asRead, says)).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "clicked" } });
+  });
+
+  it.each(both)("MUTATION: %s is not stopped by another officer's mark", async (says) => {
+    const row = attempt("clicked");
+    attempt("sibling");
+    whileItWaits(() => Object.assign(world.attempts[1]!, { replayable: false, manuallyResolvedAt: at(5), updatedAt: at(5) }));
+    await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
+  });
+});
+
+it("MUTATION: any other failure is thrown, never read as a retry beside the mark", async () => {
+  write.mockRejectedValue(new Error("audit insert failed"));
+  await expect(mark(attempt("clicked"), "one-request")).rejects.toThrow("audit insert failed");
+});

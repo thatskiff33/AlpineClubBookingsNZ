@@ -102,7 +102,7 @@ export function secondAskMayBeRetried(operation: Pick<RetriedRow, "requestPayloa
 }
 
 /** An invoice create of a booking change or of a review share's second ask; a booking's own is not retried from here. */
-const isRetriedCreate = (operation: RetriedRow) => operation.localModel !== "Booking" && isSupplementaryInvoiceCreate(operation);
+export const isRetriedCreate = (operation: RetriedRow) => operation.localModel !== "Booking" && isSupplementaryInvoiceCreate(operation);
 
 const newestFirst = (left: XeroSyncOperation, right: XeroSyncOperation) => right.createdAt.getTime() - left.createdAt.getTime() || (left.id < right.id ? 1 : -1);
 
@@ -290,20 +290,6 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   if (stored) return refusedUnlessSent(retryTheOtherReason(null, stored, rows, "stored"));
   if (queuedOtherwise.some((row) => isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)))) return refused(withCard(WITHDRAWN_REASON));
   return rebuild ? { kind: "rebuild", repeats } : refused(withCard(AMOUNT_LOST_REASON));
-}
-
-/**
- * Whether a send of this same invoice is queued or running, so marking the
- * attempt non-replayable would not stop it (the mark route's question, in its
- * own transaction). Not one waiting for a card payment: that wait can last 14 days.
- */
-export async function supplementaryInvoiceIsSending(db: Prisma.TransactionClient, operation: RetriedRow): Promise<boolean> {
-  if (!isRetriedCreate(operation) || !operation.correlationKey) return false;
-  const sending = await db.xeroSyncOperation.findFirst({
-    where: { ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE, id: { not: operation.id }, correlationKey: operation.correlationKey, status: { in: ["PENDING", "RUNNING"] } },
-    select: { id: true },
-  });
-  return sending !== null;
 }
 
 /** Whether the queued request names a card payment that its rows say the invoice must not record; never a bank transfer's request. */
