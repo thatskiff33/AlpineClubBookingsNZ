@@ -9,7 +9,7 @@ import {
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
-import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
+import { callXeroApi, getAuthenticatedXeroClient, type MeteredXeroCallOptions } from "@/lib/xero-api-client";
 import {
   buildSubscriptionInvoiceMatchOptions,
   checkMembershipStatus,
@@ -66,6 +66,13 @@ async function buildSeasonYearFromInvoice(invoice: Invoice, yearEndMonth: number
   return seasonYearOfCalendarDate(invoiceDate, yearEndMonth);
 }
 
+export type XeroInvoiceReconcileOptions = {
+  skipSubscriptionRefresh?: boolean;
+  yearEndMonth?: number;
+  /** How long to keep asking Xero for the invoice, when an officer waits on the answer (ALP-1136). */
+  read?: Pick<MeteredXeroCallOptions, "maxRetries" | "maxWaitSec" | "armTransientBreaker">;
+};
+
 export async function reconcileXeroInvoice(
   invoiceId: string,
   /**
@@ -74,7 +81,7 @@ export async function reconcileXeroInvoice(
    * audit lines with amounts in them.
    */
   format: ClubFormat,
-  options?: { skipSubscriptionRefresh?: boolean; yearEndMonth?: number }
+  options?: XeroInvoiceReconcileOptions,
 ) {
   const yearEndMonth = options?.yearEndMonth ?? await refreshFinancialYearConfig();
   const { xero, tenantId } = await getAuthenticatedXeroClient();
@@ -87,6 +94,7 @@ export async function reconcileXeroInvoice(
       resourceType: "INVOICE",
       workflow: "reconcileXeroInvoice",
       context: `reconcileXeroInvoice(${invoiceId})`,
+      ...options?.read,
     }
   );
   const invoice = response.body.invoices?.[0];

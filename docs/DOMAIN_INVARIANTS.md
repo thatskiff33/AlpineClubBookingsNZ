@@ -357,6 +357,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-024` | Applied credit also reduces the card charge; intent mints effective amount |
 | `INV-PAY-025` | Payment on a cancelled booking's stale invoice needs cash evidence before crediting |
 | `INV-PAY-184` | Cash after a cancel that settled an earlier transfer is owed once |
+| `INV-PAY-188` | A closed late-transfer task stands only for the payments it recorded |
 | `INV-PAY-026` | The same cash-evidence rule gates Internet Banking settlement on both inbound surfaces |
 | `INV-PAY-027` | Payment, refund and credit operations are idempotent across retries, replays and reruns |
 | `INV-PAY-028` | The Stripe webhook dedup claim is a processing lease, not "seen" |

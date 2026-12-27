@@ -509,7 +509,9 @@ Giving a cancelled imported booking's refund as account credit (child D,
 locks in its order: `lock(1)`, the booking row (`lockBookingRowForOwnerRead`),
 the owner's `lockMemberCreditLedger`, then the Payment row. Mark paid back
 (`resolveManualRefundTask`) takes `lock(1)` first for the same task, so the two
-buttons serialise and the second finds the task closed. The claim is an
+buttons serialise and the second finds the task closed. Like it, this refuses a
+late transfer's task before the claim where an older server settled what may be the
+same money (`refuseIfOlderServerSettledSameMoney`, ALP-1136). The claim is an
 `updateMany` on status OPEN and the amount shown; the allocation, credit,
 journal withdrawal and the Xero note's outbox row follow it in the same
 transaction, on `LOCK1_HOLDER_TRANSACTION_BUDGET`. The registered site is
@@ -10355,6 +10357,28 @@ against the matrix. No advisory key is added, and no order changes
   after the commit by the marker's own claim, one conditional write and no lock
   (`owed-marker-alerts.ts`, shared with the floor alert), from the settle, a
   replay or the inbound cron.
+- **The same settle, beside a task an officer closed** (ALP-1136,
+  `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
+  under the locks above, now give their Xero payment ids and what a close as
+  "The money never arrived" took out; the notices already on record are read the
+  same way. The settle saves the invoice's ids and its receipt's id on the task
+  it raises. That close and its reopen hold `lock(1)` too, so a delivery reads
+  the task and its receipt both before or both after either. An older server's
+  reopen leaves the receipt at 0 until it is finished (below): a delivery between
+  the two reads it as holding its cents again, so it writes no second receipt,
+  unless a newer task may hold its money or that server has raised one since
+  (`asOlderServerLeft`).
+  A real transfer delivered before the close is counted as the open task's money,
+  so the close stores a reading of the invoice in its own transaction, after its
+  claim: one `XeroInboundEvent` insert that takes no lock
+  (`queueNeverArrivedReread`). After the commit, outside every lock, the door runs
+  that event (`rereadInvoiceOfNeverArrivedTask`), or the inbound job does: each
+  claims the event first, so one runs it. That delivery is this same settle.
+  For a task that was closed as never arrived the settle also reads its dismissal
+  and reopen audit entries (`readNeverArrivedHistories`), under the same locks:
+  every writer of one, on either release, holds `lock(1)`, so the newest entry is
+  the last act. The reopen and Mark paid read them too, under their `lock(1)`.
+  It is a read of committed rows and takes no lock of its own.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
   the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`
@@ -10436,8 +10460,19 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   clearing the set-aside columns), and
   only after a won claim the journal (`recordHandBackDismissal`): the close-out
   (`postHandBackCloseOut`) or the exact withdrawal (`withdrawRefundObligation`),
-  each re-taking the Payment row it holds. A lost claim posts and audits
-  nothing. An approved appeal's bank part the member declined (#5740) takes the
+  each re-taking the Payment row it holds. "The money never arrived"
+  (ALP-1136, `INV-PAY-188`) is this dismissal under the same locks and order: it
+  reads its receipt before the claim, so a refusal leaves the task open, and
+  after the withdrawal sets that receipt to 0 and recounts the payment and the
+  journal, under the Payment row it holds. A lost claim posts and audits
+  nothing, and stores no reading. A completion of a late transfer's task, or its
+  credit on an imported booking, first
+  reads the payment's other tasks for one an older server put back and settled
+  (`refuseIfOlderServerSettledSameMoney`), under `lock(1)` and before its claim, so
+  a refusal writes nothing. A completion reads the receipts of the payment's other unpaid tasks,
+  open or dismissed, under `lock(1)`, which every close, reopen and raise of one
+  holds, and places its refund on them last, the open ones' at the very end.
+  An approved appeal's bank part the member declined (#5740) takes the
   same order and the same claim, writing `CLUB_KEEPS`, and posts the withdrawal,
   never the close-out; no lock, key or order is new.
 - **"Not now"** (`setAsideManualRefundTask`) moves no money and changes no state
@@ -10450,8 +10485,16 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
 - **The reopen** (`reopenInTransaction#1`) keeps its #5197/#5480 order and also
   takes the Payment row for a `CLUB_KEEPS` task, after `lock(1)` and the booking
   row and before the claim, then reverses the close-out
-  (`reverseHandBackCloseOut`) before the debt restore. A declined appeal's has
-  no close-out, so only its restore posts (#5740).
+  (`reverseHandBackCloseOut`) before the debt restore. A declined
+  appeal's has no close-out, so only its restore posts (#5740). A late bank transfer's
+  hand-back takes that row already; closed as "The money never arrived"
+  (ALP-1136), its receipt is restored under it before the free cash is read, so
+  the claim's amount is capped by the cash the payment then holds. A task that may
+  hold its money (`mayHoldMoneyOf`), read under the same `lock(1)`, refuses it first.
+  The receipt write comes before the claim, in the same transaction: a lost
+  claim throws, so the write rolls back with it. A dismissed task that still
+  holds `neverArrivedReceiptCents` under another outcome (an older server closed
+  it again) takes the same Payment row and the same restore.
 - **The unfinished reopen's finish** (`finishUnfinishedReopen#1`, blue-green
   overlap). An older server's reopen leaves the task OPEN with
   `dismissalOutcome` set and a kept hand-back's close-out live. Every closure
@@ -10460,9 +10503,14 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   under its own locks before its claim and throws, rolling back with nothing
   written; `finishingUnfinishedReopen` then runs a separate transaction in the
   reopen's exact order (`lock(1)`, the task read, the booking row, the task
-  re-read, a `CLUB_KEEPS` task's Payment row), claims with `updateMany where
-  { id, status: OPEN, dismissalOutcome }` clearing the outcome and set-aside,
-  reverses the close-out and audits, and the door runs once more. Doing it
+  re-read, a `CLUB_KEEPS` task's Payment row, or one whose receipt is still at 0),
+  claims with `updateMany where { id, status: OPEN, dismissalOutcome,
+  neverArrivedReceiptCents }` clearing the outcome, those cents and the set-aside,
+  restores the receipt (ALP-1136), reverses the close-out and audits, and the door runs once more. When a newer
+  task has replaced a never-arrived one, the same claim closes it again, withdraws
+  the debt and audits, so the door then finds it closed (409); it names no officer
+  as closing it, so no server puts it back again, and the invoice is read again
+  after the commit. Doing it
   inside the door would take the Payment row out of a completion's order (a
   cancellation's after its member-credit key), so it is never inlined. Two
   doors finishing at once: one claims, the other finds it done. A door that

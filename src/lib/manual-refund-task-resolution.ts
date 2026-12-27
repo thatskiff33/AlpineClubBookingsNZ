@@ -19,6 +19,7 @@ import { giveBackCancelledShareCredit, writeEditReviewAccountCredit, type EditRe
 import { cancelledBookingRefundInvoiceId, queueCancelledBookingHandBackNoteInTransaction, queueRefundRequestCreditNoteInTransaction, refundMethodForEditReviewRoute } from "@/lib/edit-financial-review-xero-leg";
 import { releaseOrganiserExtraRefundNotes } from "@/lib/organiser-extra-netting";
 import { applyGroupSettlementMirrorRefund, isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back"; // #3949
+import { findNeverArrivedReceipt, receiptsOfOtherUnpaidTasks, refuseIfOlderServerSettledSameMoney, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
 import { MANUAL_PAYMENT_NOTE_MAX, normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
 import { lockBookingOwnerCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -81,6 +82,7 @@ import {
 } from "@/lib/late-capture-kept-xero";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { assertNoUnfinishedReopen, CLEARED_SET_ASIDE } from "@/lib/manual-refund-task-four-way-state";
+import { queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
 /** A lost claim, or (ALP-1047 review) a task whose late-capture marker moved under the completion: one sentence. */
@@ -193,6 +195,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       throw new ManualBookingPaymentError(editRefundHandBackDismissAfterCancelMessage(task.booking), 409); // #3949: names the organiser on a group child
     }
     const groupRefusal = groupOrganiserHandBackRefusal(task, resolution, confirmedAmountCents, format); if (groupRefusal) throw new ManualBookingPaymentError(groupRefusal, 409); if (journalDismissal.refusal) throw new ManualBookingPaymentError(journalDismissal.refusal, 409); // #4042; #4516
+    const neverArrived = resolution === "dismissed" && input.dismissReason === "never-arrived" ? await findNeverArrivedReceipt(tx, task) : null; // ALP-1136 (`INV-PAY-188`): under the Payment row the dismissal took, before the claim, so a refusal leaves the task open
+    if (resolution === "completed") await refuseIfOlderServerSettledSameMoney(tx, task); // ALP-1136 (`INV-PAY-188`): an older server put another task back and settled it, for what may be the same transfer
     const laterRemoval = resolution === "completed" && input.refuseIfGuestRemovedSinceRaised === true ? await editReviewLaterRemovalRefusal(tx, task, resolution) : null; if (laterRemoval) throw new ManualBookingPaymentError(laterRemoval, 409); // #4343: the clean-up's opt-in, under lock(1), which a consent removal also holds; an officer is warned instead (owner, 24 Oct)
     const isEditReview = task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW;
 
@@ -338,13 +342,11 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     const claimed = await tx.manualRefundTask.updateMany({
       where: { id: task.id, status: ManualRefundTaskStatus.OPEN },
       data: {
-        status:
-          resolution === "completed"
-            ? ManualRefundTaskStatus.COMPLETED
-            : ManualRefundTaskStatus.DISMISSED,
+        status: resolution === "completed" ? ManualRefundTaskStatus.COMPLETED : ManualRefundTaskStatus.DISMISSED,
         completedByMemberId: actingMemberId,
         completedAt: now,
         note: trimmedNote, ...CLEARED_SET_ASIDE, dismissalOutcome: journalDismissal.outcome, // #5355: what a dismissal's reason recorded (null on a completion), and no "not now" left
+        ...(neverArrived ? { neverArrivedReceiptCents: neverArrived.cents, lateCashReceiptId: neverArrived.receiptId } : {}),
         // #3030: only a completion writes an amount. A dismissal deliberately
         // leaves it exactly as it was — including null — because DISMISSED means
         // "reviewed, and this system moved no money for this occurrence", and
@@ -366,7 +368,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       },
     });
     if (claimed.count === 0) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409);
-    await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
+    await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, neverArrived: neverArrived !== null, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
+    if (neverArrived) await takeNeverArrivedReceiptOut(tx, journal, { task, receipt: neverArrived });
     let handBackFunding: readonly string[] = [];
     if (settlement && settlementRoute) {
       // #3835: the credit part goes back FIRST: member ledger lock before any Payment row (INV-LOCK-002).
@@ -394,7 +397,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
           handBackFunding = (await applyLocalRefundAllocation({ // #4516 (M4d): the receipts it consumed fund the R14
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents, ...(noCardRefundWillPost && !settlementRoute.cardShortfall ? { preferNonCardCharges: true } : {}), // #5290 (PR #5650 review)
-            store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds, onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154
+            store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds ?? (task.lateCashReceiptId ? [task.lateCashReceiptId] : undefined), onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154; ALP-1136: a late transfer's own receipt, so another can still be closed as never arrived
+            deferTransactionIds: await receiptsOfOtherUnpaidTasks(tx, { taskId: task.id, paymentId: settlementRoute.paymentId }), // ALP-1136
             heldBackByTransaction: heldBack.byTransaction, journal, // #5290: an intentless row's receipt posts before R14
           })).map((placed) => placed.transactionId);
         }
@@ -639,11 +643,9 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       nonCancellationHandBackSnapshot: isNonCancellationHandBackTask(task)
         ? nonCancellationHandBackCompletedSnapshot({ id: task.id, kind: task.kind, occurrenceKey: task.occurrenceKey })
         : null,
-      status:
-        resolution === "completed"
-          ? ManualRefundTaskStatus.COMPLETED
-          : ManualRefundTaskStatus.DISMISSED,
+      status: resolution === "completed" ? ManualRefundTaskStatus.COMPLETED : ManualRefundTaskStatus.DISMISSED,
       keptLateCaptureXeroPlan, chargeInvoice, // #3947: the invoice route's queued invoice
+      neverArrivedReread: neverArrived ? await queueNeverArrivedReread(tx, task) : null, // ALP-1136: its invoice is read again below, or by the inbound job
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET));
 
@@ -657,9 +659,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       // #3827 (`INV-PAY-117`): an edit's refund on a live booking, or an
       // appeal's decided after the cancel - marked so the narrative never reads
       // it as the cancellation's settlement.
-      ...(result.nonCancellationHandBackSnapshot
-        ? { snapshot: result.nonCancellationHandBackSnapshot }
-        : {}),
+      ...(result.nonCancellationHandBackSnapshot ? { snapshot: result.nonCancellationHandBackSnapshot } : {}),
     });
   }
 
@@ -689,8 +689,9 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     });
 
   // #3635: the kept capture's Xero record, after the commit; never returned.
-  const { keptLateCaptureXeroPlan, ...closed } = result;
+  const { keptLateCaptureXeroPlan, neverArrivedReread, ...closed } = result;
   await finishKeptLateCaptureXeroRecord(keptLateCaptureXeroPlan);
+  const invoiceReread = neverArrivedReread ? await rereadInvoiceOfNeverArrivedTask(neverArrivedReread) : null; // ALP-1136: null when none was due
 
-  return { ...closed, stripeRefundId, additionalPaymentIntentId, chargeBookingCancelled };
+  return { ...closed, invoiceReread, stripeRefundId, additionalPaymentIntentId, chargeBookingCancelled };
 }

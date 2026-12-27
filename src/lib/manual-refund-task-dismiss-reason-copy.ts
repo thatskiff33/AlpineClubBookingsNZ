@@ -1,6 +1,7 @@
 /**
  * #5355 (`INV-PAY-175`, owner decisions of 14 and 15 Nov 2026 on #4516): THE FOUR-WAY DISMISS of a bank or cash
- * hand-back, as the officer reads it. Dismissing one asks why, and each answer is recorded as what it is:
+ * hand-back, as the officer reads it, and the fifth answer a late bank transfer's has (ALP-1136). Dismissing one asks
+ * why, and each answer is recorded as what it is:
  *
  * - `paid-another-way`: the member already has the money, by bank transfer or in cash. Recorded as a payment, exactly
  *   as Mark paid records one (the task is COMPLETED).
@@ -9,6 +10,8 @@
  *   debt are reversed together, as if it had not been agreed (`memberDeclinedWords`).
  * - `raised-in-error`: a duplicate, or a refund recorded elsewhere. Its refund debt is withdrawn exactly. A refund
  *   the member was never owed is refused here (Q2): the cancellation's figure is corrected instead.
+ * - `never-arrived` (`INV-PAY-188`, a late bank transfer's hand-back only): Xero showed a payment that was a mistake.
+ *   Its refund debt is withdrawn exactly and its receipt is set to 0 (`late-cash-never-arrived.ts`).
  * - `not-now`: nothing is recorded in the money records and the task stays open; the reason and note are audited
  *   and shown on the queue.
  *
@@ -19,11 +22,11 @@
 
 import type { HandBackDismissalOutcome } from "@/lib/manual-refund-task-four-way-state";
 
-/** The four reasons, in the order the dialog lists them. */
-export const HAND_BACK_DISMISS_REASONS = ["paid-another-way", "club-keeps", "raised-in-error", "not-now"] as const;
+/** The reasons, in the order the dialog lists them. */
+export const HAND_BACK_DISMISS_REASONS = ["paid-another-way", "club-keeps", "raised-in-error", "never-arrived", "not-now"] as const;
 export type HandBackDismissReason = (typeof HAND_BACK_DISMISS_REASONS)[number];
-/** The two reasons that close the task as DISMISSED, each with what it records (`dismissalOutcome`). */
-export type HandBackDismissalReason = Extract<HandBackDismissReason, "club-keeps" | "raised-in-error">;
+/** The reasons that close the task as DISMISSED, each with what it records (`dismissalOutcome`). */
+export type HandBackDismissalReason = Extract<HandBackDismissReason, "club-keeps" | "raised-in-error" | "never-arrived">;
 
 /** Each reason's choice in the dialog: its label and what choosing it records. */
 export const HAND_BACK_DISMISS_REASON_COPY: Readonly<Record<HandBackDismissReason, { label: string; description: string }>> = {
@@ -39,6 +42,10 @@ export const HAND_BACK_DISMISS_REASON_COPY: Readonly<Record<HandBackDismissReaso
     label: "Raised in error",
     description: "A duplicate, or a refund already recorded elsewhere: the refund owed is cancelled exactly. If the member was never owed it, don't use this: correct the cancellation instead.",
   },
+  "never-arrived": {
+    label: "The money never arrived",
+    description: "Xero showed a payment that was a mistake, so the club never received this money. The refund owed is cancelled, and any payment recorded with this refund is taken out of this booking's records. Fix the mistake in Xero as well. If the money did arrive and you have already given it back as account credit, choose Raised in error instead.",
+  },
   "not-now": {
     label: "Not now",
     description: "Nothing is recorded in the money records and the refund stays on this list as owed. Your note is kept with the task so the next person can see it was looked at.",
@@ -47,11 +54,31 @@ export const HAND_BACK_DISMISS_REASON_COPY: Readonly<Record<HandBackDismissReaso
 
 /** Said when a bank or cash hand-back's dismissal arrives with no reason: an older screen, or a hand-made request. */
 export const HAND_BACK_DISMISS_REASON_REQUIRED =
-  "Choose why this refund is being dismissed: already paid another way, the member declined it, raised in error, or not now.";
+  "Choose why this refund is being dismissed: already paid another way, the member declined it, raised in error, the money never arrived (late bank transfers only), or not now.";
 
 /** Said when a reason arrives for a task that is not a bank or cash hand-back, which keeps its own Dismiss. */
 export const HAND_BACK_DISMISS_REASON_NOT_THIS_TASK =
   "This item is not a bank or cash refund, so it is closed without a reason. Reload the page and try again.";
+
+/** ALP-1136 (`INV-PAY-188`): why a refund can't be closed as money that never arrived, one message for each reason. */
+export const HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH =
+  "This refund is not for a late bank transfer, so it can't be closed as money that never arrived. Reload the page and choose another reason.";
+export const HAND_BACK_NEVER_ARRIVED_PAID_BACK =
+  "Some of this transfer is already recorded as paid back, so it can't be closed as money that never arrived. Check the booking's payments, or choose Not now.";
+export const HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN =
+  "The app can't tell which recorded payment this refund is for. Ask the treasurer to check the booking's payments, or choose Not now.";
+/** ...and why one can't be put back on the queue: its money may be the newer task's. */
+export const REOPEN_NEWER_LATE_CASH_TASK_MESSAGE =
+  "A newer refund on this booking may be for the same bank transfer, so this one can't be put back. Work from the newer one. If the bank statement shows more money than the newer one is for, ask the treasurer to work out what is still owed.";
+/** ...and why a newer one can't be marked paid, or given as account credit: an older server put the task before it back and marked the same amount paid (`refuseIfOlderServerSettledSameMoney`). */
+export const MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE =
+  "Another refund on this booking for the same amount, closed earlier because its money never arrived, was put back and marked paid while the app was being updated. It may be for the same bank transfer as this one, so this one can't be paid as well. Check the bank statement. If only one bank transfer on it can be what these two refunds are for, close this refund as Raised in error. Otherwise choose Not now and ask the treasurer to check the booking's payments.";
+/** ...or it settled that task another way, for another amount, or before a third was raised: only the treasurer can say what is still owed. */
+export const MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE =
+  "Another refund on this booking, closed earlier because its money never arrived, was put back and then paid or closed another way while the app was being updated. It may cover some of the same money as this one, so this one can't be paid from here. Choose Not now and ask the treasurer to check the bank statement, any account credit given by hand and the booking's payments.";
+/** ...or the app closed it so itself beside a newer task (`recloseReplacedLateCash`), or the officer who did is no longer on record. */
+export const REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE =
+  "This refund was closed because the money never arrived, and no officer is on record as closing it, so it can't be put back. If the money did arrive, look for a newer refund task on this booking. If there is none, return the money and raise its Xero credit note by hand.";
 
 /**
  * Why "the club keeps it" is not offered on a task (`clubKeepsExclusion`), one message each, so no refusal names a
@@ -88,8 +115,30 @@ export const HAND_BACK_DISMISS_NOTE_REQUIRED = "Say why — a note is required."
 export const HAND_BACK_DISMISS_REASON_MESSAGE: Readonly<Record<HandBackDismissalReason | "not-now", string>> = {
   "club-keeps": "Refund closed: the member declined it, so the club keeps it.",
   "raised-in-error": "Refund cancelled as raised in error.",
+  "never-arrived": "Refund cancelled: the money never arrived.",
   "not-now": "Noted. The refund stays on the list as owed.",
 };
+
+/**
+ * ALP-1136: what became of the reading of the invoice after a close as never arrived: done, still to be done by the app
+ * itself, or not one the app can make (`late-cash-reread.ts`).
+ */
+export type NeverArrivedReread = "read" | "retrying" | "not-read";
+
+/** Added to "The money never arrived" when the app cannot read the invoice again by itself. */
+export const HAND_BACK_NEVER_ARRIVED_NOT_READ =
+  "The app has not checked the invoice for another payment. Once the mistake is out of Xero, open the booking and choose Sync from Xero now.";
+/** ...and when it has not finished reading it. */
+export const HAND_BACK_NEVER_ARRIVED_RETRYING =
+  "The app has not finished checking the invoice for another payment. It will try again by itself, and raise a new refund task if it finds one.";
+
+const NEVER_ARRIVED_REREAD_NOTE: Readonly<Record<NeverArrivedReread, string | null>> = { read: null, retrying: HAND_BACK_NEVER_ARRIVED_RETRYING, "not-read": HAND_BACK_NEVER_ARRIVED_NOT_READ };
+
+/** The officer's message, with what is still to be known of the invoice. `reread` is null when no reading was due. */
+export function withNeverArrivedReread(message: string, reread: NeverArrivedReread | null): string {
+  const note = reread && NEVER_ARRIVED_REREAD_NOTE[reread];
+  return note ? `${message} ${note}` : message;
+}
 
 /** The line the queue shows for a task an officer set aside. */
 export function setAsideLine(input: { on: string; byName: string | null; note: string }): string {
@@ -132,11 +181,18 @@ const DECLINED_APPEAL: MemberDeclinedWords = {
  */
 export const memberDeclinedWords = (isAppealHandBack: boolean): MemberDeclinedWords => (isAppealHandBack ? DECLINED_APPEAL : DECLINED_AND_KEPT);
 
-/** How the recently dismissed list names what a four-way dismissal recorded, an appeal's in its own words. */
-export const dismissalOutcomeLabel = (outcome: HandBackDismissalOutcome, isAppealHandBack: boolean): string => {
-  const labels: Record<HandBackDismissalOutcome, string> = { CLUB_KEEPS: memberDeclinedWords(isAppealHandBack).outcomeLabel, RAISED_IN_ERROR: "Raised in error" };
-  return labels[outcome];
-};
+/**
+ * How the recently dismissed list names what a dismissal's reason recorded, or null when it asked for none: a declined
+ * appeal's in its own words, and money that never arrived (ALP-1136) told apart from a task raised in error.
+ */
+export function dismissalOutcomeLabel(task: { dismissalOutcome: HandBackDismissalOutcome | null; refundRequestHandBack: boolean; neverArrived: boolean }): string | null {
+  if (task.neverArrived) return HAND_BACK_DISMISS_REASON_COPY["never-arrived"].label;
+  const labels: Record<HandBackDismissalOutcome, string> = {
+    CLUB_KEEPS: memberDeclinedWords(task.refundRequestHandBack).outcomeLabel,
+    RAISED_IN_ERROR: HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label,
+  };
+  return task.dismissalOutcome && labels[task.dismissalOutcome];
+}
 
 /**
  * #5740: the journal refused to cancel a declined appeal's debt whole, as it does one already paid in part. No door

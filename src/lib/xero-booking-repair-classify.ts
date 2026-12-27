@@ -94,6 +94,7 @@ import { isStripeCardRefundEdit, modificationNoteInvoiceRefusal, ownModification
 import { addKeptLateCaptureRefundByHandFinding, addLateCaptureCardRefundByHandFindings, addPaidAnotherWayReceiptFinding, closedChangeCapture } from "./xero-booking-repair-paid-another-way";
 import { addKeptChangeCaptureFinding, addUnrecordedAdditionalCaptureFindings, keptInvoiceBillsChange } from "./xero-booking-repair-additional-capture";
 import { addRefundRequestNoteNotQueuedFindings, paidBackRefundRequestCents } from "./xero-booking-repair-request-notes";
+import { addRetiredClearingNoteFinding } from "./xero-booking-repair-retired-clearing-note";
 import { isRecordedBookingInvoicePayment } from "@/lib/xero-inbound/object-links";
 import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-reason";
 import {
@@ -1519,17 +1520,7 @@ export function classifyBookingContext(
         operation.status === "CANCELLED"
     )
   );
-  if (cashRetiredClearingNote && payment && primaryInvoice) {
-    addFinding(findings, {
-      code: "MANUAL_REVIEW_REQUIRED",
-      severity: "info",
-      summary:
-        "Cash was recorded on this cancelled booking's invoice, so its invoice-clearing credit note was retired and no such note is owed. This says nothing about money to pay back: if Money to settle has an open task for this booking, it still needs doing.",
-      safeToAutoApply: false,
-      details: { paymentId: payment.id, invoiceId: primaryInvoice.objectId },
-      actionKeys: [],
-    });
-  }
+  if (cashRetiredClearingNote && payment && primaryInvoice) addRetiredClearingNoteFinding(findings, payment, primaryInvoice.objectId);
 
   // #3643 delta D2: the cancel path recorded Xero's part payment as the
   // payment's receipt (a SUCCEEDED internet banking row) and, in the same

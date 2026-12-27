@@ -175,7 +175,9 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
 /**
  * ALP-1131 (`INV-PAY-184`): a cancelled booking's Xero invoice holds more bank
  * transfer money than the app's receipts, and the app can't tell how much was
- * paid before the cancel, so it raised no task and credited nothing. It first
+ * paid before the cancel, so it raised no task and credited nothing; or
+ * (ALP-1136) some of that money rests on a refund task closed as raised in
+ * error, and the invoice's payments may have changed since. It first
  * went out through `sendAdminPaymentFailureAlert` ("Payment Failed"), which
  * misdescribed it and let the `adminPaymentFailure` checkbox mute it. ITS OWN
  * SUBJECT, NOT GATED ON A NOTIFICATION PREFERENCE and delivery-locked in the

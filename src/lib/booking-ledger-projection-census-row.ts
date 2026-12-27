@@ -122,6 +122,8 @@ export type BookingLedgerCensusRow = {
     raisedAmountCents?: number | null;
     /** #5355: a hand-back dismissed as declined (`CLUB_KEEPS`) kept its whole amount, closed out under its id; an approved appeal's (#5740) kept nothing. */
     dismissalOutcome?: ManualRefundTaskDismissalOutcome | null;
+    /** ALP-1136: what a late transfer's receipt held before it was set to 0, because the money never arrived. */
+    neverArrivedReceiptCents?: number | null;
   }>;
   modifications: ReadonlyArray<{
     id: string;
