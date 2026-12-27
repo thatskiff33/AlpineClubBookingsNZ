@@ -96,6 +96,9 @@ const stringsOf = (value: unknown): string[] | null => (Array.isArray(value) ? v
 /** The payload fields a retry's row carries, for every write of that row's payload. */
 export const supplementaryRetryFields = (retry: SupplementaryRetryRecord) => ({ [SUPPLEMENTARY_RETRY_KEY]: retry });
 
+/** The queued row a retry's own row says it replays; null for any other row. */
+export const replayedRequestId = (requestPayload: unknown): string | null => readString(asRecord(asRecord(requestPayload)?.[SUPPLEMENTARY_RETRY_KEY])?.sourceId);
+
 export function readCreateSendingStamp(requestPayload: unknown): CreateSendingStamp | null {
   const stamp = asRecord(asRecord(requestPayload)?.[CREATE_SENDING_KEY]);
   if (!stamp) return null;
@@ -282,6 +285,20 @@ function keyOf(row: KeyedRow): string | null {
 export const sharesKey = (row: KeyedRow, other: KeyedRow) => other.id === row.id || (keyOf(row) !== null && keyOf(other) === keyOf(row));
 /** The same, where a row that never said its key may share any other's, asked of either: its retry's row has one and it has none (ALP-1179). */
 export const mayShareKey = (row: KeyedRow, other: KeyedRow) => keyOf(row) === null || keyOf(other) === null || sharesKey(row, other);
+
+/**
+ * ALP-1179: THE TWO MARKS AN OFFICER CAN PUT ON AN ATTEMPT, and what each stops.
+ * A Retry's plan and the last question before every send both ask here, under
+ * the keys a mark is written under.
+ */
+/** The row that says the invoice queued as `queuedId` at `queuedAt` was made by hand: that row itself, or any marked since. */
+export function markedMadeByHand<Row extends Pick<XeroSyncOperation, "id" | "manuallyResolvedAt">>(rows: readonly Row[], queuedId: string | undefined, queuedAt: Date | undefined): Row | undefined {
+  return rows.find((row) => row.manuallyResolvedAt && (row.id === queuedId || (queuedAt && row.manuallyResolvedAt > queuedAt)));
+}
+/** The row that says no more of `row`'s request goes out: any attempt under its key marked non-replayable. A row with no key may be another's first try. `rows` are of one anchor. */
+export function markedNonReplayable<Row extends KeyedRow & Pick<XeroSyncOperation, "replayable">>(row: KeyedRow, rows: readonly Row[]): Row | undefined {
+  return rows.find((other) => mayShareKey(row, other) && other.replayable === false);
+}
 
 /** When Xero first heard `key`, on any try any of `rows` wrote down; null where none did. */
 export function keyFirstUsedAt(key: string, rows: readonly Pick<AttemptRow, "requestPayload">[]): string | null {

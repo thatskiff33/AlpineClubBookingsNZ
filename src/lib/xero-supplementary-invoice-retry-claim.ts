@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { asRecord } from "@/lib/xero-json";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { MAY_RUN_AGAIN } from "@/lib/xero-operation-resolution";
 import { supplementaryRetryFields, type StoredSend, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import { CHANGED_MEANWHILE_REASON, STARTED_MEANWHILE_REASON } from "@/lib/xero-supplementary-invoice-refusals";
@@ -55,7 +56,7 @@ async function planUnderTheKeys(tx: Prisma.TransactionClient, retry: RetryUnderK
 
   for (const id of [...new Set([operation.id, source?.row.id ?? operation.id])].sort()) {
     const held = await tx.xeroSyncOperation.updateMany({
-      where: { id, status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE },
+      where: { id, status: "FAILED", ...MAY_RUN_AGAIN, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE },
       data: { replayable: true },
     });
     if (held.count === 0) return { outcome: "lost", operationId: id };

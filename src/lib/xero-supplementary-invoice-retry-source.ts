@@ -14,7 +14,8 @@ import {
 import {
   isActiveAttempt,
   isStandingInvoiceLink,
-  mayShareKey,
+  markedMadeByHand,
+  markedNonReplayable,
   reachedXero,
   readSupplementaryInvoiceAttempts,
   sharesKey,
@@ -163,11 +164,6 @@ async function readRebuild(operation: RetriedRow, db: Prisma.TransactionClient):
   return { billsCents: change.priceDiffCents + change.changeFeeCents };
 }
 
-/** The row that says the invoice queued at `queuedAt` was made by hand: the queued row itself, or any marked since. */
-function markedMadeByHand(rows: XeroSyncOperation[], queuedId: string | undefined, queuedAt: Date | undefined): XeroSyncOperation | undefined {
-  return rows.find((row) => row.manuallyResolvedAt && (row.id === queuedId || (queuedAt && row.manuallyResolvedAt > queuedAt)));
-}
-
 const billedCents = (row: XeroSyncOperation) => supplementaryInvoiceBilledCents(row.requestPayload) ?? Number.NEGATIVE_INFINITY;
 
 /** The surviving queued request behind any create on the anchor. */
@@ -270,7 +266,7 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   const refusedUnlessSent = (reason: string) => (unanswered[0] ? mayBeInXero(unanswered[0]) : refused(reason));
 
   // ALP-1179: a mark on any attempt under this key says no more of it goes out, whichever one was clicked. A row with no key may be another's first try.
-  if (rows.some((row) => mayShareKey(operation, row) && row.replayable === false)) return refusedUnlessSent(withCard(WITHDRAWN_REASON));
+  if (markedNonReplayable(operation, rows)) return refusedUnlessSent(withCard(WITHDRAWN_REASON));
 
   const largerThan = (retryCents: number | null) => (retryCents === null ? [] : largestRequestAbove(retryCents, others));
 

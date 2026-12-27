@@ -1175,6 +1175,58 @@ function latch() {
         expect(invoicesCents()).toEqual([]);
       });
 
+      /** Our own cooldown refuses the send of a queued row, and `meanwhile` runs before the row goes back on the queue. */
+      async function refusedByOurCooldown(row: string, meanwhile: () => Promise<unknown>) {
+        const pending = await import("@/lib/xero-outbox-pending-request");
+        const giveBack = pending.returnOutboxRowToPending;
+        const ran = vi.fn(meanwhile);
+        vi.spyOn(pending, "returnOutboxRowToPending").mockImplementationOnce(async (params) => {
+          await ran();
+          return giveBack(params);
+        });
+        refuse.set("createInvoices", await breakerRefusal());
+        await runOutboxRow(prisma, row, PREFIX);
+        expect(ran).toHaveBeenCalledTimes(1);
+      }
+
+      it("MUTATION: a queued $90.00 our own cooldown refused is marked non-replayable before it goes back on the queue: it stays off it, and is never sent", async () => {
+        const { anchor, row } = await refusedNinety();
+        await putBack(row);
+        let answer: Awaited<ReturnType<(typeof press)[Button]>> | null = null;
+        await refusedByOurCooldown(row, async () => (answer = await press["Mark non-replayable"](row)));
+
+        expect(answer).toEqual(MARKED);
+        expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row } })).toMatchObject({ status: "FAILED", replayable: false });
+        await sendWhatIsQueued(anchor);
+        expect(invoicesCents()).toEqual([]);
+      });
+
+      it.each(buttons)("MUTATION: %s of a sibling lands in that window: the queued row goes back on the queue, and is never sent", async (button) => {
+        const { anchor, row, sibling } = await twiceRefusedNinety();
+        await putBack(row);
+        let answer: Awaited<ReturnType<(typeof press)[Button]>> | null = null;
+        await refusedByOurCooldown(row, async () => (answer = await press[button](sibling)));
+
+        expect(answer).toEqual(MARKED);
+        await sendWhatIsQueued(anchor);
+        expect(invoicesCents()).toEqual([]);
+        // A resolve of its twin closes the queued row before it is claimed (`INV-INT-025`); the other mark is found at the gate.
+        expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row } })).toMatchObject(
+          button === "Resolve" ? { status: "CANCELLED" } : { status: "FAILED", lastErrorMessage: expect.stringContaining("marked non-replayable") },
+        );
+      });
+
+      it.each(buttons)("MUTATION: %s of a failed $90.00 lands in that window beside a queued $120.00: only a resolve, which says the money is billed, stops the $120.00", async (button) => {
+        const { bookingId, anchor, row } = await refusedNinety();
+        const larger = (await queueInvoice({ bookingId, anchor, cents: 12_000 })).queueOperationId!;
+        let answer: Awaited<ReturnType<(typeof press)[Button]>> | null = null;
+        await refusedByOurCooldown(larger, async () => (answer = await press[button](row)));
+
+        expect(answer).toEqual(MARKED);
+        await sendWhatIsQueued(anchor);
+        expect(invoicesCents()).toEqual(button === "Resolve" ? [] : [12_000]);
+      });
+
       it("MUTATION: another officer's mark is no Retry: both rows are marked at once", async () => {
         const { anchor, row, sibling } = await twiceRefusedNinety();
         const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");

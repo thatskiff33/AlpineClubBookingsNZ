@@ -312,6 +312,48 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     await expect(pass()).rejects.not.toThrow("already paid this charge by card");
   });
 
+  /** A queued row that went back on the queue, or was queued, beside the row an officer marked: no Retry's plan stands between them. */
+  describe("an officer's mark on another attempt (ALP-1179)", () => {
+    const failed = (id: string, over: Record<string, unknown>) =>
+      row(id, { status: "FAILED", createdAt: EARLIER, startedAt: EARLIER, completedAt: EARLIER, lastErrorCode: "400", responsePayload: { response: { statusCode: 400 } }, replayable: true, ...over });
+    beforeEach(() => {
+      Object.assign(mine(), { createdAt: EARLIER, replayable: true });
+    });
+
+    it.each([
+      ["its own key's, marked non-replayable", { correlationKey: "op_mine", replayable: false }, "marked non-replayable"],
+      ["one that never said its key, marked non-replayable", { correlationKey: null, replayable: false }, "marked non-replayable"],
+      ["another request's, marked as made by hand since this one was queued", { manuallyResolvedAt: STARTED }, "made by hand in Xero (operation op_marked)"],
+      ["another change's on the same invoice, marked as made by hand", { localId: "mod_2", manuallyResolvedAt: STARTED }, "made by hand in Xero (operation op_marked)"],
+    ])("MUTATION: %s stops it, and nothing is stamped as sent", async (_which, over, said) => {
+      store.operations.push(failed("op_marked", over));
+      await expect(pass({ billedChangeIds: ["mod_1", "mod_2"] })).rejects.toThrow(said);
+      expect(readCreateSendingStamp(mine().requestPayload)?.sentAt).toBeNull();
+    });
+
+    it.each([
+      ["another request's, only marked non-replayable", { replayable: false }],
+      ["its own key's on another change, marked non-replayable", { localId: "mod_2", correlationKey: "op_mine", replayable: false }],
+      ["another request's, marked as made by hand before this one was queued", { manuallyResolvedAt: new Date(EARLIER.getTime() - 1) }],
+      ["its own key's, with no mark", { correlationKey: "op_mine" }],
+    ])("%s stops nothing", async (_which, over) => {
+      store.operations.push(failed("op_marked", over));
+      await expect(pass({ billedChangeIds: ["mod_1", "mod_2"] })).resolves.toMatchObject({ unanswered: false });
+    });
+
+    it("MUTATION: a retry's own row is held to when the request it replays was queued, never to when the retry began", async () => {
+      Object.assign(mine(), { createdAt: STARTED, requestPayload: { ...body, ...myStamp(), supplementaryRetry: { sourceId: "op_queued", cents: 9000, billedChangeIds: ["mod_1"] } } });
+      store.operations.push(failed("op_queued", { correlationKey: "op_mine" }), failed("op_marked", { manuallyResolvedAt: new Date(EARLIER.getTime() + 1) }));
+      await expect(pass()).rejects.toThrow("made by hand in Xero (operation op_marked)");
+    });
+
+    it("MUTATION: where a send under its key went unanswered, a mark is told as that: its invoice may be there", async () => {
+      const at = minutesAgo(1).toISOString();
+      store.operations.push(failed("op_lost", { correlationKey: "op_mine", lastErrorCode: "TIMEOUT", responsePayload: null, replayable: false, requestPayload: { ...body, ...stamp({ claimStartedAt: EARLIER.toISOString(), sentAt: at, firstSentAt: at, key: "op_mine" }) } }));
+      await expect(pass()).rejects.toThrow(/may already be in Xero/);
+    });
+  });
+
   it("MUTATION: a second ask is held to its own review share, never to its change's own invoice", async () => {
     store.links = [{ localModel: "BookingModification", localId: "mod_1", xeroObjectType: "INVOICE", role: "SUPPLEMENTARY_INVOICE", active: true, xeroObjectId: "inv_1", metadata: null }];
     mine().localModel = "ManualRefundTask";

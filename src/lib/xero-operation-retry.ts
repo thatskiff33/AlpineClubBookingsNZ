@@ -56,6 +56,7 @@ import { returnOutboxRowToPending, UNCLAIMED } from "@/lib/xero-outbox-pending-r
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import {
   isResolvedInXero,
+  MAY_RUN_AGAIN,
   RESOLVED_IN_XERO_RETRY_REASON,
 } from "@/lib/xero-operation-resolution";
 import {
@@ -255,7 +256,7 @@ async function putOutboxRowBackForRetry(
   // with a request the outbox cannot claim (`returnOutboxRowToPending`).
   const queued = await returnOutboxRowToPending({
     operationId,
-    where: { status: fromStatuses.length === 1 ? fromStatuses[0] : { in: fromStatuses }, manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE },
+    where: { status: fromStatuses.length === 1 ? fromStatuses[0] : { in: fromStatuses }, ...MAY_RUN_AGAIN, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE },
     data: UNCLAIMED,
     request: requestPayload ? { replace: requestPayload as Prisma.InputJsonObject } : { keep: true },
     ...(store ? { store } : {}),
@@ -356,8 +357,7 @@ async function runWithClaimedOriginal<T>(
     where: {
       id: operationId,
       status: options?.from ?? (options?.marker ? "FAILED" : { in: ["FAILED", "PARTIAL"] }),
-      manuallyResolvedAt: null,
-      replayable: true,
+      ...MAY_RUN_AGAIN,
     },
     data: {
       status: "RUNNING",

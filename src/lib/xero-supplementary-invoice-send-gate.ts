@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma, XeroSyncOperation } from "@prisma/client";
 
 import { organiserExtraWaivedBeforeRaised, ORGANISER_EXTRA_WAIVED_UNRAISED_CODE } from "@/lib/organiser-extra-state";
 import logger from "@/lib/logger";
@@ -14,21 +14,23 @@ import {
   isSendingToXero,
   isStandingInvoiceLink,
   keyFirstUsedAt,
+  markedMadeByHand,
+  markedNonReplayable,
   ownSendIsTooOld,
   readCreateSendingStamp,
   readSupplementaryInvoiceAttempts,
+  replayedRequestId,
   sentUnderAnotherKey,
   sharesKey,
   storedSendToRepeat,
   unansweredSend,
   unansweredSendTimes,
   xeroStillKnowsKey,
-  type AttemptRow,
   type CreateSendingStamp,
   type StoredSend,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
-import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON, WAITING_FOR_CARD_PAYMENT_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-refusals";
+import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MADE_BY_HAND_REASON, MAY_BE_IN_XERO_REASON, WAITING_FOR_CARD_PAYMENT_REASON, WITHDRAWN_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-refusals";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 /**
@@ -125,9 +127,11 @@ const forgotten = (clock: KeyClock) => clock.unanswered && !xeroStillKnowsKey(cl
  * else what Xero knows of its key. Every other row that may be in Xero stops it,
  * whatever its status, unless it went under this same key and Xero still
  * remembers that. One still queued or claimed is said to be on its way: it may
- * yet go again by itself, so nobody is sent to raise it by hand.
+ * yet go again by itself, so nobody is sent to raise it by hand. An officer's mark
+ * stops it by the rules a Retry's plan uses: a mark is written under these same
+ * keys, so one that answered them before this send is found here.
  */
-async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryInvoiceSend, claimed: AttemptRow): Promise<{ stop: string } | KeyClock> {
+async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryInvoiceSend, claimed: XeroSyncOperation): Promise<{ stop: string } | KeyClock> {
   // Asked of the key that goes, whatever the row's column says.
   const own = { ...claimed, correlationKey: send.key };
   const attempts = await readSupplementaryInvoiceAttempts(tx, { localModel: send.localModel, changeIds: send.billedChangeIds });
@@ -144,7 +148,16 @@ async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryIn
   if (sentUnderAnotherKey(own.requestPayload, send.key)) return { stop: officerReason(MAY_BE_IN_XERO_REASON(own.id), send) };
   const unanswered = [readCreateSendingStamp(own.requestPayload)?.firstSentAt ?? null, ...unansweredSendTimes(own, attempts.rows)].filter((at) => at !== null);
   const clock = { firstUsedAt: [keyFirstUsedAt(send.key, attempts.rows), ...unanswered].filter((at) => at !== null).sort()[0] ?? null, unanswered: unanswered.length > 0 };
-  return forgotten(clock) ? { stop: officerReason(MAY_BE_IN_XERO_REASON(own.id), send) } : clock;
+  if (forgotten(clock)) return { stop: officerReason(MAY_BE_IN_XERO_REASON(own.id), send) };
+
+  // ALP-1179: an officer's mark a Retry's plan would have found, on a row that went back on the queue, or was queued, beside it.
+  const queued = attempts.rows.find((row) => row.id === replayedRequestId(own.requestPayload)) ?? own;
+  const byHand = markedMadeByHand(attempts.rows, queued.id, queued.createdAt);
+  if (byHand) return { stop: officerReason(MADE_BY_HAND_REASON(byHand.id), send) };
+  if (markedNonReplayable(own, attempts.rows.filter((row) => row.localId === own.localId))) {
+    return { stop: officerReason(clock.unanswered ? MAY_BE_IN_XERO_REASON(own.id) : WITHDRAWN_REASON, send) };
+  }
+  return clock;
 }
 
 /**

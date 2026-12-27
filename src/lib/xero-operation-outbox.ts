@@ -29,6 +29,7 @@ import {
   upsertXeroObjectLink,
 } from "@/lib/xero-sync";
 import { holdsRecordedXeroSuccess, NOT_A_XERO_REPAIR_CLAIM, ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { MAY_RUN_AGAIN } from "@/lib/xero-operation-resolution";
 import {
   createXeroInvoiceForBooking,
   updateXeroBookingInvoiceForBooking,
@@ -2466,8 +2467,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
           where: {
             // #4373/#4687: RUNNING or self-failed FAILED only under this dispatch's own claim, never a later one's (`INV-INT-029`).
             AND: [{ status: { in: ["RUNNING", "FAILED"] }, startedAt: outcomeClaim.startedAt }],
-            // Never revive a row an officer resolved (#3635, `INV-INT-025`), nor a repair's marked claim (#4356).
-            manuallyResolvedAt: null,
+            // Never revive a row an officer resolved (#3635, `INV-INT-025`) or marked non-replayable (ALP-1179), nor a repair's marked claim (#4356).
+            ...MAY_RUN_AGAIN,
             ...NOT_A_XERO_REPAIR_CLAIM,
           },
           data: UNCLAIMED,
