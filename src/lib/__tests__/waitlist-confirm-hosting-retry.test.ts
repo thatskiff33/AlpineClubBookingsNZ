@@ -443,8 +443,6 @@ describe("zero-dollar waitlist participant contention (#2597)", () => {
   });
 });
 
-// INV-LOCK-006: phase one (`confirmWaitlistOffer`) now rethrows contention
-// instead of folding it into a generic failure; the route answers the 503.
 describe("what a member is told once their place is restored (ALP-1211)", () => {
   it.each([
     ["the bed went", WAITLIST_OFFER_RELEASED_CAPACITY_BODY],
@@ -456,6 +454,8 @@ describe("what a member is told once their place is restored (ALP-1211)", () => 
   });
 });
 
+// INV-LOCK-006: phase one (`confirmWaitlistOffer`) now rethrows contention
+// instead of folding it into a generic failure; the route answers the 503.
 describe("waitlist offer acceptance contention (INV-LOCK-006)", () => {
   beforeEach(() => {
     vi.clearAllMocks();

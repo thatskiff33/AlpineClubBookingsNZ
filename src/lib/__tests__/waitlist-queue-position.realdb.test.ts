@@ -731,13 +731,16 @@ async function deleteCrossLodgeSeason() {
     });
 
     it.each([
-      ["its own lodge was deactivated", "gonec", "2031-11-14", "2031-11-16"],
-      ["it was silenced", "gones", "2031-11-24", "2031-11-26"],
-    ] as const)("under MERGED, a cross-lodge offer that lapses after %s goes to the next entry, not back to the front (ALP-1211)", async (why, tag, checkIn, checkOut) => {
+      ["MERGED", "its own lodge was deactivated", "gonec", "2031-11-14", "2031-11-16", "g"],
+      ["MERGED", "it was silenced", "gones", "2031-11-24", "2031-11-26", "g"],
+      // Only the opt-ins turn: the lodge's own queue comes first, from its front,
+      // just as it does while X is still waiting.
+      ["OWN_LODGE_FIRST", "its own lodge was deactivated", "goneo", "2031-11-27", "2031-11-29", "f"],
+    ] as const)("under %s, a cross-lodge offer that lapses after %s is passed on from its own place (ALP-1211)", async (mode, why, tag, checkIn, checkOut, next) => {
       // F (lodge A), X (lodge B, opted into A) and G (lodge A) joined in that
       // order. F has had its turn; X's offer of lodge A lapses while X is paused,
       // so X is not in the list the pass walks.
-      await setCrossLodgeOrder("MERGED");
+      await setCrossLodgeOrder(mode);
       const [f, x, g] = [`${PREFIX}${tag}f`, `${PREFIX}${tag}x`, `${PREFIX}${tag}g`];
       const silenced = why === "it was silenced";
       await createCrossLodgeSeason();
@@ -751,7 +754,11 @@ async function deleteCrossLodgeSeason() {
         if (!silenced) await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
         await setCapacity(LODGE_A, 2);
         await waitlist.expireStaleOffers(CLUB_FORMAT_TEST);
-        expect(await statuses([f, x, g])).toEqual({ [f]: "WAITLISTED", [x]: "WAITLISTED", [g]: "WAITLIST_OFFERED" });
+        expect(await statuses([f, x, g])).toEqual({
+          [f]: next === "f" ? "WAITLIST_OFFERED" : "WAITLISTED",
+          [x]: "WAITLISTED",
+          [g]: next === "g" ? "WAITLIST_OFFERED" : "WAITLISTED",
+        });
       } finally {
         await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
         await setCapacity(LODGE_A, 0);
