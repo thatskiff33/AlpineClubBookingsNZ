@@ -61,7 +61,8 @@ function harness({ row = operation(), others = [] as Array<ReturnType<typeof ope
       count: vi.fn(async () => 0),
     },
     paymentTransaction: { findMany: vi.fn(async () => []) },
-    paymentRefund: { findUnique: vi.fn(async () => ({ paymentId: "pay-1", stripeCreatedAt: REFUNDED })) },
+    manualRefundTask: { findMany: vi.fn(async () => []) },
+    bookingEvent: { findFirst: vi.fn(async () => null) },
     // A booking with no journal: what the journal records is card-refund-dashboard-answer-journal.realdb.test.ts.
     memberMoneyEvent: { findUnique: vi.fn(async () => null) },
     auditLog: { create: vi.fn(async ({ data }: { data: { metadata: Record<string, unknown> } }) => (writes.audits.push(data), {})) },
@@ -73,6 +74,8 @@ const undo = () => undoDashboardRefundAnswer({ operationId: "op-1", stripeRefund
 const nothing = { plans: [], raised: [], questions: [], audits: [] };
 
 beforeEach(() => {
+  vi.spyOn(prisma.paymentRecoveryOperation, "findUnique").mockResolvedValue({ paymentId: "pay-1" } as never);
+  vi.spyOn(prisma.paymentTransaction, "findMany").mockResolvedValue([] as never);
   vi.spyOn(prisma.paymentTransaction, "findUnique").mockResolvedValue({ stripePaymentIntentId: "pi_1" } as never);
   vi.spyOn(prisma.paymentRefund, "findMany").mockResolvedValue([] as never);
 });
@@ -199,7 +202,7 @@ describe("recording which card refund a dashboard refund paid", () => {
   it("MUTATION: records nothing when another writer changed the card refund first, and the 80.00 slice when none did", async () => {
     const lost = harness({ answered: false, row: open(), claims: 0 });
     await expect(paidThis()).rejects.toMatchObject({ status: 409 });
-    expect(lost).toEqual(nothing);
+    expect([lost.plans, lost.raised]).toEqual([[], []]); // the transaction takes the answer and its audit entry back with it
     const won = harness({ answered: false, row: open() });
     await paidThis();
     expect(won.plans).toEqual([[{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash" }]]);

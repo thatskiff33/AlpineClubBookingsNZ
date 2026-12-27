@@ -1,0 +1,208 @@
+/**
+ * ALP-1203 (`INV-PAY-190`): AN OFFICER'S ANSWER SETTLES THE CARD REFUNDS HELD ON THAT STRIPE REFUND, in the transaction that records it.
+ *
+ * What it does to each is `planAnswer`'s; this writes it. The caller holds `lock(1)` and the Payment row (`INV-LOCK-001`,
+ * `INV-LOCK-002`), and has recorded the answer: the owed figure, the preflight and "Try the card again" all read it. Each row is one
+ * status-guarded write. A row sent goes through the refusals "Try the card again" makes (`rearmDeadCardRefundRow`): one it refuses keeps
+ * the cut and its hold, and the officer is told why.
+ *
+ * ONLY THIS QUEUES THE REST OF A CUT SLICE. The rest of a card refund an officer paid partly by bank is owed on a row of its own that the
+ * app never sends (`INV-PAY-149`, #4516); nothing here writes or reads those as its own.
+ *
+ * Stripe is asked before the transaction, for what it holds on the payment's charges (`listPaymentRefunds`): the app's own whole refund
+ * may have been made after all. The send itself is the runner's, after the commit (`sendAnsweredRows`), with every check it makes.
+ */
+import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
+import { createAuditLog } from "@/lib/audit";
+import { answeredRowDueAt, answerRecordedOn, heldOnNamedRefunds, planAnswer, type AnsweredRow, type AnswerPlan, type AnswerRefusal, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
+import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
+import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
+import { rearmDeadCardRefundRow, STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
+import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
+import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
+import { closedAfterHold, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
+import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
+import { AppRefundBeforeResendError, RefundsBeyondDebtsBeforeResendError } from "@/lib/card-refund-resend-preflight";
+import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
+import type { ClubFormat } from "@/lib/club-format";
+import logger from "@/lib/logger";
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { capturedStripeTransactions } from "@/lib/payment-transactions";
+import { prisma } from "@/lib/prisma";
+
+/** What an answer did to one held card refund, for the officer who gave it. */
+export interface SettledRow {
+  operationId: string;
+  kind: AnsweredRow["kind"];
+  /** What the app sends, and when it may first do so; 0 and null where it sends nothing. */
+  sendCents: number;
+  sendAt: Date | null;
+  /** Why a row the answer released is not sent after all. */
+  reason: string | null;
+}
+
+/** Every refund Stripe lists on the payment's captured charges, read before any lock. Null where one could not be read. */
+export async function listPaymentRefunds(paymentId: string): Promise<ListedRefund[] | null> {
+  const charges = await prisma.paymentTransaction.findMany({
+    where: { paymentId, stripePaymentIntentId: { not: null } },
+    select: { id: true, source: true, status: true, stripePaymentIntentId: true },
+    orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
+  });
+  const listed: ListedRefund[] = [];
+  for (const charge of capturedStripeTransactions(charges)) {
+    try {
+      listed.push(...(await listRefundsOnCardCharge(charge.stripePaymentIntentId!)).map((refund) => ({ ...refund, paymentTransactionId: charge.id })));
+    } catch (err) {
+      logger.warn({ err, paymentId, paymentTransactionId: charge.id }, "Stripe's refunds could not be read for an officer's answer (INV-PAY-190)");
+      return null;
+    }
+  }
+  return listed;
+}
+
+/** What the figures already know of the answered refunds, where Stripe cannot be read: enough for an answer that sends nothing. */
+export const recordedAnsweredRefunds = (debts: DebtsTakenTogether, stripeRefundId: string): ListedRefund[] =>
+  debts.payment.refunds
+    .filter((refund) => refund.stripeRefundId === stripeRefundId || debts.payment.dashboardRefundAnswers.some((answer) => answer.stripeRefundId === refund.stripeRefundId))
+    .map((refund) => ({ id: refund.stripeRefundId, amount: refund.amountCents, status: refund.status, metadata: null, paymentTransactionId: refund.paymentTransactionId ?? "" }));
+
+const REFUSED: Record<AnswerRefusal, string> = {
+  "debt-changed": DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
+  "made-before-debt": "This Stripe refund was made before that card refund was owed, so it cannot have repaid it. Choose another card refund, or record that it paid none of them.",
+  "still-trying": "The app is still trying that card refund by itself, so part of it cannot be recorded as repaid yet. Wait until it is sent or the app stops trying it, then refresh the list.",
+  "being-sent": "This card refund is being sent. Wait until that finishes, then refresh the list.",
+  "whole-only": "The app cannot send the rest of that card refund by itself, so only a Stripe refund of its exact amount, on its own card payment, can be recorded as repaying it.",
+  "resends-failure": "That card refund sends again a refund Stripe failed, so part of it cannot be recorded as repaid.",
+};
+/** In words, for the dialog and the answer's refusal. */
+export const answerRefusedBecause = (refusal: AnswerRefusal): string => REFUSED[refusal];
+
+/** Reads the payment's debts under the caller's locks and says what the answer does. Throws where nothing may be recorded. */
+export async function planAnswerUnderLock(
+  tx: Prisma.TransactionClient,
+  given: GivenAnswer & { paymentId: string; bookingId: string },
+  listed: readonly ListedRefund[] | null,
+): Promise<{ plan: AnswerPlan; debts: DebtsTakenTogether } | { refusal: AnswerRefusal }> {
+  const debts = await readDebtsTakenTogether(tx, given);
+  if (!debts) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+  const plan = planAnswer(debts, given, listed ?? recordedAnsweredRefunds(debts, given.stripeRefundId));
+  if ("refusal" in plan) return plan;
+  // Nothing unread can show that a send is safe, and the officer can give the same answer in a few minutes.
+  if (listed === null && plan.rows.some((row) => row.sendCents > 0)) throw new DeadCardRefundActionError(STRIPE_UNREADABLE, 409);
+  return { plan, debts };
+}
+
+/** Writes what the answer does to each row. The caller has recorded the answer. */
+export async function settleAnsweredRows(
+  tx: Prisma.TransactionClient,
+  { plan, debts, listed, stripeRefundId, actingMemberId }: { plan: AnswerPlan; debts: DebtsTakenTogether; listed: readonly ListedRefund[] | null; stripeRefundId: string; actingMemberId: string },
+): Promise<SettledRow[]> {
+  const settled: SettledRow[] = [];
+  const now = new Date();
+  for (const outcome of plan.rows) {
+    const row = debts.payment.recoveryOperations.find((each) => each.id === outcome.operationId)!;
+    const claimed = (written: boolean) => {
+      if (!written) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+    };
+    const kept = { operationId: row.id, kind: outcome.kind, sendCents: 0, sendAt: null, reason: null };
+    if (outcome.kind === "close") {
+      claimed(await writeAnsweredPlan(tx, row, outcome.plan!, {
+        status: PaymentRecoveryOperationStatus.SUCCEEDED,
+        succeededAt: now,
+        nextRetryAt: null,
+        processingStartedAt: null,
+        lastError: closedAfterHold(row.lastError, NOTHING_LEFT_OWED_MARKER),
+      }));
+      await auditSettled(tx, row, stripeRefundId, actingMemberId, `Card refund closed with nothing left owed: Stripe refund ${stripeRefundId} was recorded as repaying it`);
+    } else if (outcome.kind === "held" || outcome.kind === "late") {
+      const outside = outcome.on.filter((id) => (listed ?? []).some((refund) => refund.id === id && madeOutsideApp(refund)));
+      const hold = outcome.kind === "late" ? new AppRefundBeforeResendError(outcome.on) : new RefundsBeyondDebtsBeforeResendError([...outcome.on], outside);
+      const words = lastErrorSuggestsStripeMayHaveRefunded(row.lastError) ? `${hold.message} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : hold.message;
+      if (outcome.kind === "late" || !sameIds(refundsToCheckIn(row.lastError), outcome.on)) {
+        // Its own time is kept (`updatedAt`): what a cut slice's rest waits out is counted from when the runner last had the row.
+        const written = await tx.paymentRecoveryOperation.updateMany({
+          where: { id: row.id, status: row.status, attempts: row.attempts, lastError: row.lastError },
+          data: { lastError: words, updatedAt: row.updatedAt },
+        });
+        claimed(written.count === 1);
+      }
+    } else if (outcome.plan) {
+      claimed(await writeAnsweredPlan(tx, row, outcome.plan, { updatedAt: row.updatedAt }));
+    }
+    if (outcome.kind !== "release" && outcome.kind !== "part") {
+      settled.push(kept);
+      continue;
+    }
+    const sendAt = answeredRowDueAt(row, outcome.plan, now);
+    // As the database keeps it, which is what the re-arm compares.
+    const { allocationPlan } = await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: row.id }, select: { allocationPlan: true } });
+    try {
+      const { owedCents } = await rearmDeadCardRefundRow(tx, {
+        operationId: row.id,
+        expectedOwedCents: outcome.sendCents,
+        actingMemberId,
+        read: { allocationPlan, listed: listed ?? [] },
+        sendAt,
+        summary: `Card refund released by an officer's answer about Stripe refund ${stripeRefundId}. Stripe is checked before anything is sent.`,
+      });
+      settled.push({ ...kept, sendCents: owedCents, sendAt });
+    } catch (error) {
+      // Its refusals write nothing, so the answer and the cut stand and the row stays held for what it still owes.
+      if (!(error instanceof DeadCardRefundActionError)) throw error;
+      settled.push({ ...kept, reason: error.message });
+    }
+  }
+  return settled;
+}
+
+const sameIds = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((id) => right.includes(id));
+
+async function auditSettled(tx: Prisma.TransactionClient, row: { id: string; bookingId: string; paymentId: string }, stripeRefundId: string, actingMemberId: string, summary: string): Promise<void> {
+  await createAuditLog({
+    action: "booking-payment.card-refund.nothing-left-owed",
+    targetId: row.bookingId,
+    actorMemberId: actingMemberId,
+    entityType: "PaymentRecoveryOperation",
+    entityId: row.id,
+    category: "payment",
+    severity: "important",
+    outcome: "success",
+    summary,
+    metadata: { operationId: row.id, paymentId: row.paymentId, bookingId: row.bookingId, stripeRefundId },
+  }, tx);
+}
+
+/**
+ * Each answer that named a debt before any of its cents were marked, and the one just given, is put on the slice they fell on: the
+ * journal posts from that mark. Returns the refunds whose answers moved.
+ */
+export async function recordAnswersOnTheirSlices(tx: Prisma.TransactionClient, { paymentId, bookingId }: { paymentId: string; bookingId: string }): Promise<string[]> {
+  const debts = await readDebtsTakenTogether(tx, { paymentId, bookingId });
+  const table = dashboardAnswerDelegate(tx);
+  if (!debts || !table) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+  const rows = debts.payment.recoveryOperations;
+  const moved: string[] = [];
+  for (const answer of debts.payment.dashboardRefundAnswers) {
+    const debtId = answer.paymentRecoveryOperationId;
+    if (!answer.answered || debtId === null || answer.sliceIndex !== null) continue;
+    const named = rows.find((row) => row.id === debtId);
+    const on = answerRecordedOn(rows, answer.stripeRefundId, debtId, named !== undefined && heldOnNamedRefunds(named));
+    if (on.sliceIndex === null) continue;
+    const written = await table.updateMany({
+      where: { stripeRefundId: answer.stripeRefundId, undoneAt: null, answered: true, paymentRecoveryOperationId: debtId },
+      data: { paymentRecoveryOperationId: on.operationId, sliceIndex: on.sliceIndex },
+    });
+    if (written.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+    moved.push(answer.stripeRefundId);
+  }
+  return moved;
+}
+
+/** After the commit, the runner takes each row that is due. One it does not finish stays in the queue for its next run. */
+export async function sendAnsweredRows(rows: readonly SettledRow[], format: ClubFormat): Promise<void> {
+  const due = rows.filter((row) => row.sendAt !== null && row.sendAt <= new Date());
+  if (due.length === 0) return;
+  const { runPaymentRecoveryOperationNow } = await import("@/lib/payment-recovery");
+  for (const row of due) await runPaymentRecoveryOperationNow(row.operationId, format);
+}

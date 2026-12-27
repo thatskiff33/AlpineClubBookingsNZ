@@ -87,6 +87,12 @@ export function closedAfterHold(lastError: string | null, closedMarker: string):
   return named.length === 0 ? closedMarker : `${refundsToCheckSentence(named)} ${closedMarker}`;
 }
 
+/** How it was closed, without those refunds: what `closedAfterHold` was given. */
+export function closedMarkerOf(lastError: string | null): string | null {
+  const named = refundsToCheckIn(lastError);
+  return named.length === 0 ? lastError : lastError!.slice(refundsToCheckSentence(named).length + 1);
+}
+
 /** The refunds a held row's last failure names, and so it still does once closed (`closedAfterHold`); none when it failed any other way, or an older release held it. */
 export function refundsToCheckIn(lastError: string | null): string[] {
   const named = /^Stripe refunds? to check: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError ?? "");

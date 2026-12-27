@@ -1,27 +1,28 @@
 /**
- * An officer's answer to which dashboard refund paid a card-refund debt,
- * and undoing that answer (INV-PAY-176). Sends nothing and does not re-queue
- * the row. Each has the member-money journal follow the answer in its own
- * transaction (#5535). The match and the automatic writer stay in
- * card-refund-dashboard-answer-store.ts.
+ * An officer's answer to what a dashboard refund was for, and undoing that
+ * answer (INV-PAY-176). The answer settles the card refunds held on that refund
+ * by itself: sent whole, closed, or cut so the app sends the rest (INV-PAY-190,
+ * card-refund-answer-settlement.ts). Each has the member-money journal follow
+ * the answer in its own transaction (#5535). The match and the automatic writer
+ * stay in card-refund-dashboard-answer-store.ts.
  */
 import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
-import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-refund-dashboard-answer";
+import type { ListedRefund } from "@/lib/card-refund-answer-plan";
+import { answerRefusedBecause, listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, sendAnsweredRows, settleAnsweredRows, type SettledRow } from "@/lib/card-refund-answer-settlement";
+import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
 import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo, hasEqualDebt, openMatchUndoRefusal, paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
 import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundPlanWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
-  debtView,
   followDashboardAnswersInJournal,
+  recordOfficerAnswer,
   refundsMarkedOnPayment,
   settleListedDashboardRefunds,
-  sliceResendsAFailure,
-  writeDecisions,
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
-import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
+import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import {
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_PAYMENT_SELECT,
@@ -38,12 +39,12 @@ import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { sendDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import logger from "@/lib/logger";
-import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
+import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { isGroupSettlementRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
-import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
+import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 
@@ -72,116 +73,94 @@ async function owedNow(tx: Prisma.TransactionClient, operation: { id: string; id
   return deadCardRefundStillOwed(await paymentUnderLock(tx, operation.paymentId), operation.id).owedCents;
 }
 
+/** The live answer or question for the refund, and what is known of it: a hold can name one nobody was asked about yet. */
+async function refundAskedAbout(tx: Prisma.TransactionClient, stripeRefundId: string, paymentId: string, listed: readonly ListedRefund[] | null) {
+  const live = (await dashboardAnswerDelegate(tx)!.findMany({ where: { stripeRefundId, undoneAt: null } })) as StoredAnswer[];
+  const prior = live[0] ?? null;
+  if (prior) return prior.paymentId === paymentId ? { prior, amountCents: prior.amountCents, paymentTransactionId: prior.paymentTransactionId } : null;
+  const recorded = await tx.paymentRefund.findUnique({ where: { stripeRefundId }, select: { paymentId: true, paymentTransactionId: true, amountCents: true, status: true } });
+  const outside = (listed ?? []).some((refund) => refund.id === stripeRefundId && madeOutsideApp(refund));
+  if (!recorded?.paymentTransactionId || recorded.paymentId !== paymentId || !isRecordedRefundStatus(recorded.status) || !outside) return null;
+  return { prior, amountCents: recorded.amountCents, paymentTransactionId: recorded.paymentTransactionId };
+}
+
 /**
- * The officer's answer to an open question. Does not send a refund and does
- * not put the row back in the queue: Try the card again is that step.
+ * The officer's answer: the refund repaid the debt named, or none of them. In
+ * the same transaction it settles every card refund held on that refund
+ * (INV-PAY-190), and after the commit the runner sends what is due. Giving the
+ * answer already recorded settles again: a card refund can be held on a refund
+ * after it was answered. Returns what became of each held row.
  */
 export async function answerDashboardRefund(input: {
+  /** The card refund the officer answered from. */
   operationId: string;
   stripeRefundId: string;
   actingMemberId: string;
   expectedOwedCents: number;
   paysNone: boolean;
-}): Promise<void> {
+  /** The debt it repaid, where it is not the row answered from. */
+  debtOperationId?: string;
+  /** What the officer was told the app would send, over every held row. */
+  expectedSendCents?: number;
+}): Promise<SettledRow[]> {
   if (!dashboardAnswerDelegate(prisma)) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+  const debtId = input.paysNone ? null : (input.debtOperationId ?? input.operationId);
   const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
-  await prisma.$transaction(async (tx) => {
-    const table = dashboardAnswerDelegate(tx);
-    if (!table) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+  const viewed = await prisma.paymentRecoveryOperation.findUnique({ where: { id: input.operationId }, select: { paymentId: true } });
+  if (!viewed) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+  const listed = await listPaymentRefunds(viewed.paymentId); // no provider call runs under the locks
+  const format = await getClubFormat();
+  const settled = await prisma.$transaction(async (tx) => {
+    if (!dashboardAnswerDelegate(tx)) throw new DeadCardRefundActionError(NOT_WAITING, 409);
     // lock(1) first, then the Payment row (INV-LOCK-001/002), as every dead-row
     // settlement does: Paid another way on the same debt waits, so one refund
     // cannot pay two debts.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    const live = (await table.findMany({ where: { stripeRefundId: input.stripeRefundId, undoneAt: null } })) as StoredAnswer[];
-    const prior = live[0];
-    if (!prior) throw new DeadCardRefundActionError(NOT_WAITING, 409);
-    if (prior.answered) throw new DeadCardRefundActionError(ALREADY, 409);
-    await lockPaymentForRefundedTotal(tx, prior.paymentId);
+    await lockPaymentForRefundedTotal(tx, viewed.paymentId);
+    const refund = await refundAskedAbout(tx, input.stripeRefundId, viewed.paymentId, listed);
+    if (!refund) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+    const { prior } = refund;
+    const again = prior?.answered === true && prior.source === "officer" && prior.paymentRecoveryOperationId === debtId;
+    if (prior?.answered && !again) throw new DeadCardRefundActionError(ALREADY, 409);
     const operation = await tx.paymentRecoveryOperation.findUnique({
       where: { id: input.operationId },
-      select: {
-        id: true,
-        status: true,
-        attempts: true,
-        amountCents: true,
-        allocationPlan: true,
-        createdAt: true,
-        processingStartedAt: true,
-        idempotencyKey: true,
-        type: true,
-        bookingId: true,
-        paymentId: true,
-      },
+      select: { id: true, status: true, amountCents: true, idempotencyKey: true, bookingId: true, paymentId: true },
     });
-    if (!operation || operation.paymentId !== prior.paymentId) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+    if (!operation) throw new DeadCardRefundActionError(NOT_WAITING, 409);
     if (operation.status === "PROCESSING") throw new DeadCardRefundActionError(DASHBOARD_REFUND_BEING_SENT, 409);
     if (!isOpenCardRefundOperationStatus(operation.status)) throw new DeadCardRefundActionError(CLOSED, 409);
     if ((await owedNow(tx, operation)) !== input.expectedOwedCents) {
       throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
     }
-    // The refund's Stripe time, not this debt's. The debt's own raise would
-    // make the "raised at or before the refund" half of the candidate rule
-    // always pass, so an officer could record the refund against a debt opened
-    // after it and clear the hold on the debts that refund can have paid.
-    const recorded = input.paysNone
-      ? null
-      : await tx.paymentRefund.findUnique({
-          where: { stripeRefundId: prior.stripeRefundId },
-          select: { paymentId: true, stripeCreatedAt: true },
-        });
-    if (!input.paysNone && (!recorded?.stripeCreatedAt || recorded.paymentId !== prior.paymentId)) {
-      throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-    }
-    const view: DashboardRefundView = {
-      id: prior.stripeRefundId,
-      amountCents: prior.amountCents,
-      createdSeconds: stripeSecondOf(recorded?.stripeCreatedAt ?? operation.createdAt),
-      outsideAppCounted: true,
-      refused: false,
-    };
-    if (input.paysNone) {
-      const refusal = paysNoneRefusal(await paymentUnderLock(tx, prior.paymentId), prior.stripeRefundId);
-      if (refusal !== null) throw new DeadCardRefundActionError(`${refusal} ${dashboardRefundRefusedAdvice(prior.stripeRefundId)} ${PAYS_NONE_REFUSED_EXIT}`, 409);
-      await writeDecisions(tx, {
-        paymentId: prior.paymentId,
-        paymentTransactionId: prior.paymentTransactionId,
-        views: [view],
-        decisions: new Map(),
-        existing: [prior],
-        operations: [operation],
-        source: "officer",
-        memberId: input.actingMemberId,
-        paysNoneRefundId: prior.stripeRefundId,
-      });
-      await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, justAnswered: new Set([prior.stripeRefundId]) });
-      return;
+    if (!again && debtId === null) {
+      const refusal = paysNoneRefusal(await paymentUnderLock(tx, viewed.paymentId), input.stripeRefundId);
+      if (refusal !== null) throw new DeadCardRefundActionError(`${refusal} ${dashboardRefundRefusedAdvice(input.stripeRefundId)} ${PAYS_NONE_REFUSED_EXIT}`, 409);
     }
     // Marked on a row, closed or open: that debt is the one it paid (#5535).
-    if ((await refundsMarkedOnPayment(tx, prior.paymentId)).has(prior.stripeRefundId)) throw new DeadCardRefundActionError(PAID_ANOTHER_DEBT, 409);
-    const found = dashboardRefundCandidates(view, [debtView(operation)], prior.paymentTransactionId);
-    // Two slices of the same amount are not ordered into one. One match is
-    // the officer's "this debt": a slice on this charge. Anything else would
-    // leave the slices to be sent after the refund was recorded as paying them.
-    const match = found[0];
-    if (found.length !== 1 || !match) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-    const sliceIndex = match.sliceIndex;
-    const plan = parseRefundAllocationPlan(operation.allocationPlan);
-    if (sliceResendsAFailure(operation, plan, sliceIndex)) throw new DeadCardRefundActionError(resendsFailure(input.expectedOwedCents), 409);
-    const next = plan ? markSlice(plan, sliceIndex, prior.stripeRefundId) : null;
-    if (!next) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-    if (!(await writeAnsweredPlan(tx, operation, next))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-    await writeDecisions(tx, {
-      paymentId: prior.paymentId,
-      paymentTransactionId: prior.paymentTransactionId,
-      views: [view],
-      decisions: new Map([[prior.stripeRefundId, { kind: "adopt", operationId: operation.id, sliceIndex }]]),
-      existing: [prior],
-      operations: [operation],
-      source: "officer",
-      memberId: input.actingMemberId,
-    });
-    await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, justAnswered: new Set([prior.stripeRefundId]) });
+    if (!again && debtId !== null && (await refundsMarkedOnPayment(tx, viewed.paymentId)).has(input.stripeRefundId)) {
+      throw new DeadCardRefundActionError(PAID_ANOTHER_DEBT, 409);
+    }
+    const given = { stripeRefundId: input.stripeRefundId, amountCents: refund.amountCents, paymentTransactionId: refund.paymentTransactionId, debtId, paymentId: viewed.paymentId, bookingId: operation.bookingId };
+    const planned = await planAnswerUnderLock(tx, given, listed);
+    if ("refusal" in planned) {
+      throw new DeadCardRefundActionError(planned.refusal === "resends-failure" ? resendsFailure(input.expectedOwedCents) : answerRefusedBecause(planned.refusal), 409);
+    }
+    if (again && planned.plan.rows.length === 0) throw new DeadCardRefundActionError(ALREADY, 409);
+    const willSend = planned.plan.rows.reduce((sum, row) => sum + row.sendCents, 0);
+    if (input.expectedSendCents !== undefined && willSend !== input.expectedSendCents) {
+      throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+    }
+    // The answer first: the owed figure the rows are settled by reads it.
+    if (!again) {
+      await recordOfficerAnswer(tx, { ...given, questionId: prior?.id ?? null, memberId: input.actingMemberId });
+    }
+    const rows = await settleAnsweredRows(tx, { ...planned, listed, stripeRefundId: input.stripeRefundId, actingMemberId: input.actingMemberId });
+    const moved = await recordAnswersOnTheirSlices(tx, given);
+    await followDashboardAnswersInJournal(tx, journal, { paymentId: viewed.paymentId, justAnswered: new Set([input.stripeRefundId, ...moved]) });
+    return rows;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  await sendAnsweredRows(settled, format);
+  return settled;
 }
 
 /** Refuses the Undo with the whole of what the list says of the match, an equal card refund included. */

@@ -61,7 +61,8 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
   );
   const refundFindUnique = vi.fn(async () => ({ paymentId: "pay-1", stripeCreatedAt: new Date(CREATED * 1000) as Date | null }));
   const refundFindMany = vi.fn(async (): Promise<Array<{ stripeRefundId: string; status: string }>> => []);
-  const paymentFindUnique = vi.fn(async (): Promise<{ bookingId: string | null; recoveryOperations: unknown[]; dashboardRefundAnswers: unknown[] } | null> => ({ bookingId: "booking-1", recoveryOperations: rows, dashboardRefundAnswers: [] }));
+  const recorded = { stripeRefundId: "re_dash", paymentTransactionId: "txn-1", amountCents: 4_000, status: "succeeded", createdAt: new Date(CREATED * 1000), stripeCreatedAt: new Date(CREATED * 1000) as Date | null };
+  const paymentFindUnique = vi.fn(async (): Promise<{ bookingId: string | null; recoveryOperations: unknown[]; refunds: unknown[]; dashboardRefundAnswers: unknown[] } | null> => ({ bookingId: "booking-1", recoveryOperations: rows, refunds: [recorded], dashboardRefundAnswers: answers }));
   const tx = {
     paymentRecoveryOperation: {
       findMany,
@@ -81,6 +82,9 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
       count: vi.fn(async () => 0),
     },
     payment: { findUnique: paymentFindUnique, findUniqueOrThrow: paymentFindUnique },
+    // No bank close and no cancellation stand beside the debts (`readDebtsTakenTogether`).
+    manualRefundTask: { findMany: vi.fn(async () => []) },
+    bookingEvent: { findFirst: vi.fn(async () => null) },
     // A booking with no journal: what the journal records is card-refund-dashboard-answer-journal.realdb.test.ts.
     memberMoneyEvent: { findUnique: vi.fn(async () => null) },
     paymentRefund: { findUnique: refundFindUnique, findMany: refundFindMany },
@@ -99,7 +103,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
     },
     $executeRaw: vi.fn(async () => 1),
   };
-  return { tx, created, updates, audits, owed, findMany, findUnique, refundFindUnique };
+  return { tx, created, updates, audits, owed, findMany, findUnique, recorded };
 }
 
 describe("applyDashboardRefundAnswers", () => {
@@ -370,6 +374,7 @@ describe("an officer's answer", () => {
       stripeRefundId: "re_dash",
       amountCents: 4_000,
       answered: false,
+      source: "automatic",
       paymentId: "pay-1",
       paymentTransactionId: "txn-1",
       paymentRecoveryOperationId: null,
@@ -377,7 +382,10 @@ describe("an officer's answer", () => {
     };
   }
 
+  /** The door names the payment and lists its charges before the transaction; Stripe's own reads are the real-PostgreSQL suites'. */
   function withTransaction(tx: object) {
+    vi.spyOn(prisma.paymentRecoveryOperation, "findUnique").mockResolvedValue({ paymentId: "pay-1" } as never);
+    vi.spyOn(prisma.paymentTransaction, "findMany").mockResolvedValue([] as never);
     return vi.spyOn(prisma, "$transaction").mockImplementation(((fn: (client: object) => Promise<unknown>) => fn(tx)) as never);
   }
 
@@ -407,9 +415,9 @@ describe("an officer's answer", () => {
 
   it("refuses to name a debt when the refund has no Stripe time", async () => {
     const op = { ...operation({ idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
-    const { tx, updates, findUnique, refundFindUnique } = txFor([op], [question()]);
+    const { tx, updates, findUnique, recorded } = txFor([op], [question()]);
     findUnique.mockResolvedValue(op);
-    refundFindUnique.mockResolvedValue({ paymentId: "pay-1", stripeCreatedAt: null });
+    recorded.stripeCreatedAt = null;
     const spy = withTransaction(tx);
     await expect(
       answerDashboardRefund({
@@ -551,7 +559,7 @@ describe("an officer's answer", () => {
     expect((await paysNone(5_500)).refused).toBeNull(); // $15.00 left: listed at that
   });
 
-  it("refuses to pick one slice when two of the same amount are unmarked", async () => {
+  it("marks one of two equal slices on one charge, and leaves the other owed (INV-PAY-190)", async () => {
     const op = {
       ...operation({
         idempotencyKey: "group_settlement_refund_recovery_set-1",
@@ -563,18 +571,15 @@ describe("an officer's answer", () => {
       }),
       paymentId: "pay-1",
     };
-    const { tx, findUnique } = txFor([op], [question()]);
+    const { tx, updates, findUnique } = txFor([op], [question()]);
     findUnique.mockResolvedValue(op);
     const spy = withTransaction(tx);
-    await expect(
-      answerDashboardRefund({
-        operationId: "op-1",
-        stripeRefundId: "re_dash",
-        actingMemberId: "member-1",
-        expectedOwedCents: 8_000,
-        paysNone: false,
+    await answerDashboardRefund({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1", expectedOwedCents: 8_000, paysNone: false });
+    expect(updates).toEqual([
+      expect.objectContaining({
+        data: { allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }, { paymentTransactionId: "txn-1", amountCents: 4_000 }], updatedAt: undefined },
       }),
-    ).rejects.toMatchObject({ status: 409 });
+    ]);
     spy.mockRestore();
   });
 

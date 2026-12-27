@@ -88,6 +88,7 @@ export type StoredAnswer = {
   stripeRefundId: string;
   amountCents: number;
   answered: boolean;
+  source: string;
   paymentId: string;
   paymentTransactionId: string;
   paymentRecoveryOperationId: string | null;
@@ -317,7 +318,6 @@ export async function applyDashboardRefundAnswers(
     decisions,
     existing,
     operations,
-    source: "automatic",
   });
   return {
     plans,
@@ -327,8 +327,8 @@ export async function applyDashboardRefundAnswers(
   };
 }
 
-/** Write each decision and audit it. Returns the answers that name a debt: for the automatic match, what it matched. */
-export async function writeDecisions(
+/** Write each decision of the automatic match and audit it. Returns the answers that name a debt: what it matched. */
+async function writeDecisions(
   tx: DashboardAnswerClient,
   input: {
     paymentId: string;
@@ -337,10 +337,6 @@ export async function writeDecisions(
     decisions: ReadonlyMap<string, DashboardRefundDecision>;
     existing: readonly StoredAnswer[];
     operations: readonly OpenRow[];
-    source: "automatic" | "officer";
-    memberId?: string;
-    /** Officer pays-none, which the automatic rule never emits. */
-    paysNoneRefundId?: string;
   },
 ): Promise<string[]> {
   const table = dashboardAnswerDelegate(tx);
@@ -348,13 +344,12 @@ export async function writeDecisions(
   const matched: string[] = [];
   for (const view of input.views) {
     const decision = input.decisions.get(view.id);
-    const paysNone = input.paysNoneRefundId === view.id;
-    if (!paysNone && decision?.kind !== "adopt" && decision?.kind !== "ask") continue;
+    if (decision?.kind !== "adopt" && decision?.kind !== "ask") continue;
     const prior = input.existing.find((row) => row.stripeRefundId === view.id);
-    if (prior?.answered && !paysNone) continue;
-    const operationId = paysNone ? null : decision?.kind === "adopt" ? decision.operationId : null;
-    const sliceIndex = paysNone ? null : decision?.kind === "adopt" ? decision.sliceIndex : null;
-    const answered = paysNone || decision?.kind === "adopt";
+    if (prior?.answered) continue;
+    const operationId = decision.kind === "adopt" ? decision.operationId : null;
+    const sliceIndex = decision.kind === "adopt" ? decision.sliceIndex : null;
+    const answered = decision.kind === "adopt";
     if (!answered && prior) continue;
     const data = {
       paymentId: input.paymentId,
@@ -364,26 +359,23 @@ export async function writeDecisions(
       paymentRecoveryOperationId: operationId,
       sliceIndex,
       answered,
-      source: input.source,
-      answeredByMemberId: input.memberId ?? null,
+      source: "automatic",
+      answeredByMemberId: null,
     };
     let answerId = prior?.id;
-    if (prior && !prior.answered) {
+    if (prior) {
       const updated = await table.updateMany({
         where: { id: prior.id, undoneAt: null, answered: false },
         data: {
           answered,
           paymentRecoveryOperationId: operationId,
           sliceIndex,
-          source: input.source,
-          answeredByMemberId: input.memberId ?? null,
+          source: "automatic",
+          answeredByMemberId: null,
         },
       });
-      if (updated.count !== 1) {
-        if (input.source === "officer") throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-        continue;
-      }
-    } else if (!prior) {
+      if (updated.count !== 1) continue;
+    } else {
       // Every writer of this payment's answers holds its Payment row, so a
       // second live row for the refund cannot be inserted between the read
       // and here. A unique violation aborts the transaction: it is not caught.
@@ -399,11 +391,32 @@ export async function writeDecisions(
       paymentId: input.paymentId,
       stripeRefundId: view.id,
       operationId,
-      source: input.source,
-      memberId: input.memberId,
+      source: "automatic",
     });
   }
   return matched;
+}
+
+/**
+ * An officer's answer (`INV-PAY-190`): the refund paid the debt named, or, with none, none of them. It answers the open question, or
+ * makes the record where a hold named a refund nobody had asked about. A debt is recorded with no slice until the refund's cents have
+ * fallen on one (`recordAnswersOnTheirSlices`); the audit entry keeps the debt the officer picked.
+ */
+export async function recordOfficerAnswer(
+  tx: Prisma.TransactionClient,
+  input: { questionId: string | null; paymentId: string; paymentTransactionId: string; stripeRefundId: string; amountCents: number; bookingId: string; debtId: string | null; memberId: string },
+): Promise<void> {
+  const table = dashboardAnswerDelegate(tx);
+  const answer = { answered: true, paymentRecoveryOperationId: input.debtId, sliceIndex: null, source: "officer", answeredByMemberId: input.memberId } as const;
+  if (!table) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+  if (input.questionId === null) {
+    const { paymentId, paymentTransactionId, stripeRefundId, amountCents } = input;
+    await table.create({ data: { paymentId, paymentTransactionId, stripeRefundId, amountCents, ...answer } });
+  } else {
+    const written = await table.updateMany({ where: { id: input.questionId, undoneAt: null, answered: false }, data: answer });
+    if (written.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+  }
+  await auditAnswer(tx, { bookingId: input.bookingId, paymentId: input.paymentId, stripeRefundId: input.stripeRefundId, operationId: input.debtId, source: "officer", memberId: input.memberId });
 }
 
 /**

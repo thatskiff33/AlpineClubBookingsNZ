@@ -228,95 +228,111 @@ export async function tryDeadCardRefundAgain(input: TryCardAgainInput): Promise<
   }
   // Review B: Stripe's refunds on the row's charges, read before any lock (no provider call runs under them).
   const read = await stripeRefundsOnRowCharges(input.operationId);
-  return prisma.$transaction(async (tx) => {
-    const { operation, payment, booking } = await lockDeadCardRefundRow(tx, input.operationId, REFUSALS);
-    const owed = deadCardRefundStillOwed(payment, operation.id);
-    // Review S1: a superseded intent's charge, read under the Payment row its refund writers take: its runner sizes
-    // one request on it, and "Paid another way" closes it only while it holds exactly what the row owes.
-    const charge =
-      operation.type === "REFUND_SUPERSEDED_PAYMENT" && operation.paymentTransactionId
-        ? await tx.paymentTransaction.findUnique({
-            where: { id: operation.paymentTransactionId },
-            select: { paymentId: true, amountCents: true, refundedAmountCents: true },
-          })
-        : null;
-    const rowWithCharge = { ...operation, paymentTransaction: charge };
-    // Case 3 reads the charge. The other two refusals do not, so an ordinary re-arm takes no extra read.
-    const charges =
-      cardRefundFailedLaterRefundId(operation.idempotencyKey) === null
-        ? []
-        : await tx.paymentTransaction.findMany({
-            where: { paymentId: payment.id },
-            select: { id: true, amountCents: true, refundedAmountCents: true },
-            orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
-          });
-    const bankCloseRefusal = paidAnotherWayRefusal(payment, operation, owed, charges);
-    const refusal = tryCardAgainRefusal(payment, rowWithCharge, owed, bankCloseRefusal);
-    if (refusal) throw new DeadCardRefundActionError(refusal, 409);
-    // Review F4: Stripe was read for the charges of the plan read then; a plan moved since is not the one checked.
-    if (read !== null && JSON.stringify(read.allocationPlan ?? null) !== JSON.stringify(operation.allocationPlan ?? null)) {
-      throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
-    }
-    // Review R1: a plan-less superseded row's ledger sizing is trusted only while every refund the owed figure gives
-    // it is one its own request made.
-    const foreign = foreignRefundsSizingSupersededRow(payment, operation, read?.listed ?? []);
-    if (foreign.length > 0) {
-      throw new DeadCardRefundActionError(
-        `This refund's card charge was part refunded by another refund (${foreign.join(", ")}), and if that refund failed later the app would owe it twice, so the card cannot be tried again. ${deadRowSettleHint(rowWithCharge, owed, bankCloseRefusal)}`,
-        409,
-      );
-    }
-    const unadopted = unadoptedOwnStripeRefunds(payment, operation, read?.listed ?? []);
-    if (unadopted.length > 0) {
-      throw new DeadCardRefundActionError(
-        `Stripe holds a refund made by this booking's same kind of refund (${unadopted.join(", ")}) that the app cannot match to what is owed, so a new request could pay the member twice and the card cannot be tried again. Check it in the Stripe dashboard, and settle anything still owed with Paid another way.`,
-        409,
-      );
-    }
-    if (owed.owedCents !== input.expectedOwedCents) {
-      throw new DeadCardRefundActionError(
-        "What is still owed on this card refund changed since you opened it. The list has been refreshed: check the amount and try again.",
-        409,
-      );
-    }
-
-    const claimed = await tx.paymentRecoveryOperation.updateMany({
-      where: deadRowClaimWhere(operation),
-      data: rearmedPaymentRecoveryOperationData(new Date()),
-    });
-    if (claimed.count === 0) throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
-
-    await createAuditLog(
-      {
-        action: "booking-payment.card-refund.try-card-again",
-        memberId: input.actingMemberId,
-        actorMemberId: input.actingMemberId,
-        subjectMemberId: bookingOwner(booking).memberId,
-        targetId: operation.bookingId,
-        entityType: "PaymentRecoveryOperation",
-        entityId: operation.id,
-        category: "payment",
-        severity: "important",
-        outcome: "success",
-        summary: "Card refund Stripe gave up on put back to try the card again. Stripe is checked before anything is sent.",
-        metadata: {
-          operationId: operation.id,
-          bookingId: operation.bookingId,
-          paymentId: payment.id,
-          operationType: operation.type,
-          owedCents: owed.owedCents,
-          previousAttempts: operation.attempts,
-          previousStatus: operation.status,
-          previousLastError: operation.lastError?.slice(0, 500) ?? null,
-        },
-      },
-      tx,
-    );
-    return { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, owedCents: owed.owedCents };
-  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  return prisma.$transaction((tx) => rearmDeadCardRefundRow(tx, { ...input, read }), LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
-const STRIPE_UNREADABLE =
+/**
+ * The half of that under the locks, which an officer's answer about a hand-made refund runs too (ALP-1203,
+ * `card-refund-answer-settlement.ts`): every refusal and the claim are one rule for whoever puts a dead card refund back in the queue
+ * (`INV-SSOT`). It takes the locks itself. `sendAt` is when the runner may first take it.
+ */
+export async function rearmDeadCardRefundRow(
+  tx: Prisma.TransactionClient,
+  input: TryCardAgainInput & {
+    /** Stripe's refunds on the row's charges, with the plan they were read for. */
+    read: { allocationPlan: unknown; listed: readonly ListedStripeRefund[] } | null;
+    sendAt?: Date;
+    summary?: string;
+  },
+): Promise<TryCardAgainResult> {
+  const { read } = input;
+  const { operation, payment, booking } = await lockDeadCardRefundRow(tx, input.operationId, REFUSALS);
+  const owed = deadCardRefundStillOwed(payment, operation.id);
+  // Review S1: a superseded intent's charge, read under the Payment row its refund writers take: its runner sizes
+  // one request on it, and "Paid another way" closes it only while it holds exactly what the row owes.
+  const charge =
+    operation.type === "REFUND_SUPERSEDED_PAYMENT" && operation.paymentTransactionId
+      ? await tx.paymentTransaction.findUnique({
+          where: { id: operation.paymentTransactionId },
+          select: { paymentId: true, amountCents: true, refundedAmountCents: true },
+        })
+      : null;
+  const rowWithCharge = { ...operation, paymentTransaction: charge };
+  // Case 3 reads the charge. The other two refusals do not, so an ordinary re-arm takes no extra read.
+  const charges =
+    cardRefundFailedLaterRefundId(operation.idempotencyKey) === null
+      ? []
+      : await tx.paymentTransaction.findMany({
+          where: { paymentId: payment.id },
+          select: { id: true, amountCents: true, refundedAmountCents: true },
+          orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
+        });
+  const bankCloseRefusal = paidAnotherWayRefusal(payment, operation, owed, charges);
+  const refusal = tryCardAgainRefusal(payment, rowWithCharge, owed, bankCloseRefusal);
+  if (refusal) throw new DeadCardRefundActionError(refusal, 409);
+  // Review F4: Stripe was read for the charges of the plan read then; a plan moved since is not the one checked.
+  if (read !== null && JSON.stringify(read.allocationPlan ?? null) !== JSON.stringify(operation.allocationPlan ?? null)) {
+    throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
+  }
+  // Review R1: a plan-less superseded row's ledger sizing is trusted only while every refund the owed figure gives
+  // it is one its own request made.
+  const foreign = foreignRefundsSizingSupersededRow(payment, operation, read?.listed ?? []);
+  if (foreign.length > 0) {
+    throw new DeadCardRefundActionError(
+      `This refund's card charge was part refunded by another refund (${foreign.join(", ")}), and if that refund failed later the app would owe it twice, so the card cannot be tried again. ${deadRowSettleHint(rowWithCharge, owed, bankCloseRefusal)}`,
+      409,
+    );
+  }
+  const unadopted = unadoptedOwnStripeRefunds(payment, operation, read?.listed ?? []);
+  if (unadopted.length > 0) {
+    throw new DeadCardRefundActionError(
+      `Stripe holds a refund made by this booking's same kind of refund (${unadopted.join(", ")}) that the app cannot match to what is owed, so a new request could pay the member twice and the card cannot be tried again. Check it in the Stripe dashboard, and settle anything still owed with Paid another way.`,
+      409,
+    );
+  }
+  if (owed.owedCents !== input.expectedOwedCents) {
+    throw new DeadCardRefundActionError(
+      "What is still owed on this card refund changed since you opened it. The list has been refreshed: check the amount and try again.",
+      409,
+    );
+  }
+
+  const claimed = await tx.paymentRecoveryOperation.updateMany({
+    where: deadRowClaimWhere(operation),
+    data: rearmedPaymentRecoveryOperationData(input.sendAt ?? new Date()),
+  });
+  if (claimed.count === 0) throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
+
+  await createAuditLog(
+    {
+      action: "booking-payment.card-refund.try-card-again",
+      memberId: input.actingMemberId,
+      actorMemberId: input.actingMemberId,
+      subjectMemberId: bookingOwner(booking).memberId,
+      targetId: operation.bookingId,
+      entityType: "PaymentRecoveryOperation",
+      entityId: operation.id,
+      category: "payment",
+      severity: "important",
+      outcome: "success",
+      summary: input.summary ?? "Card refund Stripe gave up on put back to try the card again. Stripe is checked before anything is sent.",
+      metadata: {
+        operationId: operation.id,
+        bookingId: operation.bookingId,
+        paymentId: payment.id,
+        operationType: operation.type,
+        owedCents: owed.owedCents,
+        previousAttempts: operation.attempts,
+        previousStatus: operation.status,
+        previousLastError: operation.lastError?.slice(0, 500) ?? null,
+      },
+    },
+    tx,
+  );
+  return { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, owedCents: owed.owedCents };
+}
+
+export const STRIPE_UNREADABLE =
   "Stripe's refunds on this card could not be read just now, so the app cannot check that a new request would not pay the member twice. Try again in a few minutes, or settle it with Paid another way.";
 
 /**
