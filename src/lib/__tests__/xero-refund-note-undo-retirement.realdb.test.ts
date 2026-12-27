@@ -1084,10 +1084,12 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     it.each([["a cancellation's", null], ["an appeal's", `refund-request-hand-back:${P}request`]] as const)(
       "MUTATION (raised since): %s hand-back worked out without the refund stops the undo until it is declined", async (_name, occurrenceKey) => {
         const noteId = await knownFromItsNote();
-        await openHandBack(occurrenceKey);
+        // No more than is left, so only when it was raised says it may leave the refund out.
+        await openHandBack(occurrenceKey, { cents: PAID - REFUND });
         const refused = await refusal(undoLink(noteId));
         expect(refused).toMatchObject({ status: 409 });
-        expect(refused.message).toContain(`Credit note ${NUMBER} cannot be counted again yet: a hand-back for booking ${formatBookingReference(BOOKING_ID)} was raised after it was retired and is still open`);
+        const item = occurrenceKey ? "a refund of $80.00 from a refund request on" : "a hand-back of $80.00 for cancelled";
+        expect(refused.message).toContain(`Credit note ${NUMBER} cannot be counted again yet: ${item} booking ${formatBookingReference(BOOKING_ID)} was put on the refund list after the note was retired and is still open`);
         expect(refused.message).toContain("may leave out the note's refund");
         expect(refused.message).toContain('Dismiss that item on the refund list (if it asks why, as "Raised in error")');
         expect(await books()).toMatchObject({ refunded: 0 });
@@ -1298,7 +1300,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       const { noteId, before } = await besideAnOlderNote();
       await retiredByMistake(noteId, false);
       await openHandBack(null, { cents: 80_00 });
-      expect((await refusal(undoLink(noteId))).message).toContain("cannot be counted again yet: a hand-back for booking");
+      expect((await refusal(undoLink(noteId))).message).toContain("cannot be counted again while a hand-back of $80.00 for cancelled booking");
       await clubKeepsIt(LATER_ID, "raised-in-error");
       await undoLink(noteId);
       expect(await books()).toEqual(before);
@@ -1315,7 +1317,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     it("MUTATION (records hold the refund): a hand-back worked out while a bank refund was still in the records does not stop the undo", async () => {
       const noteId = await alexsRefund();
       await retireAgainstDemo(noteId);
-      await openHandBack(null);
+      await openHandBack(null, { cents: PAID - REFUND });
       await connectClub();
       await undoLink(noteId);
       expect(await books()).toMatchObject({ refunded: REFUND, detail: REFUND, noted: REFUND, liveNotes: [noteId] });
@@ -1484,8 +1486,9 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(await books()).toMatchObject({ refunded: REFUND });
     });
 
-    // Why closing a "Refund to re-confirm" item needs no total of its own: the records must hold the note's whole refund
-    // first, and putting the item's refund back rebuilds the total from them (`applyLocalRefundAllocation`).
+    // Closing a "Refund to re-confirm" item decides the payment's total in the undo's own transaction too
+    // (`recordRetirementUndoneInTransaction`). The records must hold the note's whole refund first, so the total is never
+    // left waiting on a recount for part of the note.
     it("an item for less than its note is refused, so an item never leaves part of the note to the recount", async () => {
       await paid();
       const noteId = await clubNote("alex", REFUND);
@@ -1669,6 +1672,45 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
         expect(await books()).toMatchObject({ refunded: REFUND_360, detail: REFUND_360, liveNotes: [noteId] });
       });
 
+      it.each([["raised since the retirement", false], ["put back since the retirement", true]] as const)("MUTATION (which item): a cancellation's hand-back %s is named, not the edit's correct 200 dollars, and 400 dollars goes back in all", async (_name, putBack) => {
+        const noteId = await knownFromItsNote({ paidCents: PAID_400 });
+        await undoLink(noteId);
+        // Worked out with the note's $120 counted: $280 was left, so the edit's $200 is right.
+        await edit(CUT);
+        const edited = await editItem();
+        expect(edited).toMatchObject({ status: "OPEN", amountCents: 200_00 });
+        await db.manualRefundTask.update({ where: { id: edited.id }, data: { createdAt: new Date("2026-06-20T00:00:00.000Z") } });
+        await db.payment.update({ where: { id: PAYMENT_ID }, data: { manuallyMarkedPaidAt: new Date("2026-06-01T00:00:00.000Z") } });
+        await retireAgainstDemo(noteId);
+        await connectClub();
+        expect((await cancel()).status).toBe(200);
+        const own = () => db.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING_ID, occurrenceKey: null }, select: { id: true, status: true, amountCents: true } });
+        const cancelled = await own();
+        expect(cancelled).toMatchObject({ status: "OPEN", amountCents: 200_00 });
+        if (putBack) {
+          await db.manualRefundTask.update({ where: { id: cancelled.id }, data: { createdAt: new Date("2026-06-10T00:00:00.000Z") } });
+          await clubKeepsIt(cancelled.id, "raised-in-error");
+          await reopen(cancelled.id);
+        }
+
+        const { message } = await refusal(undoLink(noteId));
+        expect(message).toContain(`cannot be counted again while a hand-back of $200.00 for cancelled booking ${formatBookingReference(BOOKING_ID)} is open`);
+        expect(message).toContain("come to $320.00 of the $400.00 paid");
+        for (const wrong of ["from a change to", "Do not send it"]) expect(message).not.toContain(wrong);
+
+        // The way out it gives: $120 + $200 + $80 = $400.
+        await clubKeepsIt(cancelled.id, "raised-in-error");
+        await undoLink(noteId);
+        await reopen(cancelled.id);
+        expect(await own()).toMatchObject({ status: "OPEN", amountCents: 80_00 });
+        expect(await editItem()).toMatchObject({ status: "OPEN", amountCents: 200_00 });
+        await markPaid(edited.id);
+        await markPaid(cancelled.id);
+        expect(await books()).toMatchObject({ detail: 280_00, liveNotes: expect.arrayContaining([noteId]) });
+        const back = await db.manualRefundTask.aggregate({ where: { bookingId: BOOKING_ID, status: "COMPLETED" }, _sum: { amountCents: true } });
+        expect(REFUND + (back._sum.amountCents ?? 0)).toBe(PAID_400);
+      });
+
       it("MUTATION (edit past what was paid, cancelled since): the refusal does not send the officer to a dismissal the refund list refuses", async () => {
         const noteId = await mostOfItRefunded();
         await edit(CUT);
@@ -1712,7 +1754,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
         await openHandBack(key(), { cents, reason });
         const before = await books();
         if (stops) {
-          expect((await refusal(undoLink(noteId))).message).toMatch(/cannot be counted again (yet: a hand-back|while a refund of)/);
+          expect((await refusal(undoLink(noteId))).message).toMatch(cents === LEFT ? /cannot be counted again yet: / : /cannot be counted again while /);
           expect(await books()).toEqual(before);
         } else {
           await undoLink(noteId);
@@ -1733,7 +1775,98 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(await books()).toMatchObject({ refunded, detail: LEFT, liveNotes: expect.arrayContaining([noteId]) });
     });
 
+    /**
+     * A put-back keeps the date the item was first raised, so only what it adds up to can say it leaves the refund out.
+     * Each was worked out at the whole $200 and dismissed, and is put back while the note is retired.
+     */
+    const PUT_BACK = [KINDS[0], KINDS[1], KINDS[2]].flatMap((row) => ([["one retirement", false], ["two", true]] as const).map(([times, twice]) => ({ ...row, times, twice })));
+    it.each(PUT_BACK)("MUTATION (put back while retired): $kind, over $times, stops the undo until it is dismissed, and 200 dollars goes back in all", async ({ kind, key, reason, twice }) => {
+      const noteId = await knownFromItsNote();
+      await openHandBack(key(), { cents: PAID, reason, createdAt: new Date("2026-06-15T00:00:00.000Z") });
+      if (twice) expect((await refusal(undoLink(noteId))).message).toContain("cannot be counted again while ");
+      await clubKeepsIt(LATER_ID, "raised-in-error");
+      if (twice) {
+        await undoLink(noteId);
+        expect(await books()).toMatchObject({ refunded: REFUND });
+        await retireAgainstDemo(noteId);
+        await connectClub();
+      }
+      await reopen(LATER_ID);
+      const item = () => db.manualRefundTask.findUniqueOrThrow({ where: { id: LATER_ID }, select: { status: true, amountCents: true } });
+      expect(await item()).toEqual({ status: "OPEN", amountCents: PAID });
+
+      const before = await books();
+      const { message } = await refusal(undoLink(noteId));
+      expect(message).toContain("come to $120.00 of the $200.00 paid, so sending that $200.00 too would give back more than was paid.");
+      expect(await books()).toEqual(before);
+
+      // The way out it gives, and what it says of the item afterwards.
+      await clubKeepsIt(LATER_ID, "raised-in-error");
+      await undoLink(noteId);
+      if (kind === "a refund request's") {
+        expect(message).toContain("The item cannot go back on the queue unless the payment still holds that much, so have the treasurer check");
+        await expect(reopen(LATER_ID)).rejects.toMatchObject({ status: 409 });
+        expect(await item()).toMatchObject({ status: "DISMISSED" });
+        // What is still owed goes on an item of its own.
+        await db.manualRefundTask.update({ where: { id: LATER_ID }, data: { id: `${P}declined`, occurrenceKey: `${key()}-declined` } });
+        await openHandBack(key(), { cents: LEFT });
+      } else {
+        expect(message).toContain("Then put the item back on the queue: it comes back for what the payment still holds, if anything is left.");
+        await reopen(LATER_ID);
+      }
+      expect(await item()).toEqual({ status: "OPEN", amountCents: LEFT });
+      await markPaid(LATER_ID);
+      await xeroMakesTheWaitingNote();
+      // The payment's total takes in the $80 as Xero reports the note made for it, as it does with no retirement.
+      await webhook((await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectNumber: `CN-${LEFT}` }, select: { xeroObjectId: true } })).xeroObjectId);
+      // A refund request's note is counted under a role of its own.
+      expect(await books()).toMatchObject({ refunded: PAID, detail: LEFT, noted: kind === "a refund request's" ? REFUND : PAID });
+      expect(inXero(club).map((note) => note.cents).sort()).toEqual([REFUND, LEFT].sort());
+    });
+
+    it("the re-confirm item open: a cancellation's item put back beside it returns for the 80 dollars left, and does not stop the undo", async () => {
+      const noteId = await alexsRefund();
+      await openHandBack(null, { cents: PAID, createdAt: new Date("2026-06-15T00:00:00.000Z") });
+      await clubKeepsIt(LATER_ID, "raised-in-error");
+      const followUpId = await retiredFollowedUpAndReconnected(noteId);
+      await reopen(LATER_ID);
+      expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: LATER_ID }, select: { status: true, amountCents: true } })).toEqual({ status: "OPEN", amountCents: LEFT });
+      await undo({ taskId: followUpId });
+      expect(await books()).toMatchObject({ refunded: REFUND, detail: REFUND, liveNotes: [noteId] });
+      expect(await taskStatus(LATER_ID)).toBe("OPEN");
+    });
+
     const EDIT = `edit-refund-hand-back:${P}change`;
+    it.each([
+      ["raised since", new Date(), false],
+      ["raised before it and put back since", new Date("2026-06-10T00:00:00.000Z"), true],
+    ] as const)("MUTATION (which item): a refund request's item %s the retirement is named, not the older edit's, which is right", async (_name, createdAt, putBack) => {
+      const noteId = await knownFromItsNote();
+      const REQUEST = `refund-request-hand-back:${P}request`;
+      await openHandBack(REQUEST, { cents: PAID, createdAt });
+      if (putBack) {
+        await clubKeepsIt(LATER_ID, "raised-in-error");
+        await reopen(LATER_ID);
+      }
+      await db.manualRefundTask.create({ data: {
+        id: `${P}beside-edit`, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: EDIT, amountCents: 60_00, raisedAmountCents: 60_00, status: "OPEN", reason: P,
+        createdAt: new Date("2026-06-20T00:00:00.000Z"),
+      } });
+      await db.booking.update({ where: { id: BOOKING_ID }, data: { status: "PAID" } });
+      try {
+        const { message } = await refusal(undoLink(noteId));
+        expect(message).toContain("cannot be counted again while a refund of $200.00 from a refund request on booking");
+        expect(message).not.toContain("from a change to");
+        await clubKeepsIt(LATER_ID, "raised-in-error");
+        // The edit's $60.00 fits beside the note's $120.00, so it stays to be paid.
+        await undoLink(noteId);
+        expect(await taskStatus(`${P}beside-edit`)).toBe("OPEN");
+        expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
+      } finally {
+        await db.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+      }
+    });
+
     /** Which refunds the records hold with the note, and the note that comes back. */
     const ON_RECORD = [
       ["the refund still on record", async () => {
@@ -1769,7 +1902,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(await taskStatus(LATER_ID)).toBe("OPEN");
     });
 
-    it("MUTATION (every promise): a cancellation's own hand-back counts beside an edit's, and a later transfer's does not", async () => {
+    it("MUTATION (every promise): every open hand-back counts beside the others, a later transfer's against the cash that came with it", async () => {
       const noteId = await knownFromItsNote();
       await openHandBack(EDIT, { cents: 60_00 });
       const beside = async (occurrenceKey: string | null) => db.manualRefundTask.create({ data: {
@@ -1778,9 +1911,12 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
         createdAt: new Date("2026-06-15T00:00:00.000Z"),
       } });
       await beside(null);
-      expect((await refusal(undoLink(noteId))).message).toContain("come to $170.00 of the $200.00 paid, so sending that $60.00 too");
+      // The edit's fits by itself and cannot be dismissed on a cancelled booking, so the other one is named.
+      expect((await refusal(undoLink(noteId))).message).toContain("come to $180.00 of the $200.00 paid, so sending that $50.00 too");
       await db.manualRefundTask.delete({ where: { id: `${P}beside-edit` } });
       await beside(`later-cash-hand-back:${PAYMENT_ID}:${PAID + 50_00}`);
+      expect((await refusal(undoLink(noteId))).message).toContain("a refund of $60.00 from a change to booking");
+      await db.payment.update({ where: { id: PAYMENT_ID }, data: { amountCents: PAID + 50_00 } });
       await undoLink(noteId);
       expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
     });
@@ -1835,7 +1971,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       const [item] = await items();
       expect(item).toMatchObject({ status: "OPEN", amountCents: PAID, occurrenceKey: null });
       const before = await books();
-      expect((await refusal(undoLink(noteId))).message).toContain("cannot be counted again yet: a hand-back for booking");
+      expect((await refusal(undoLink(noteId))).message).toContain("cannot be counted again while a hand-back of $200.00 for cancelled booking");
       expect(await books()).toEqual(before);
       // The way out it gives.
       await clubKeepsIt(item.id, "raised-in-error");
@@ -1871,14 +2007,15 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await unpaid();
       await deliver([PAID]);
       const [first] = await items();
-      // Raised before the retirement: the frozen clock gives both one time.
-      await db.manualRefundTask.update({ where: { id: first.id }, data: { createdAt: new Date("2026-06-15T00:00:00.000Z") } });
+      // Raised before the retirement (the frozen clock gives both one time), and for the $80 left, so only the sum is asked.
+      await db.manualRefundTask.update({ where: { id: first.id }, data: { amountCents: PAID - REFUND, createdAt: new Date("2026-06-15T00:00:00.000Z") } });
       await retireAgainstDemo(noteId);
       await connectClub();
       await deliver([PAID, 50_00]);
       const later = (await items())[1];
       expect(later).toMatchObject({ status: "OPEN", amountCents: 50_00 });
       expect(await books()).toMatchObject({ refunded: 0, detail: 0 });
+      // The second transfer raised what was paid to $250.00, so $120.00 + $80.00 + $50.00 fits to the cent.
       await undoLink(noteId);
       expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
       expect(await taskStatus(later.id)).toBe("OPEN");

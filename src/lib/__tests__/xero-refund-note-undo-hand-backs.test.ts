@@ -1,89 +1,132 @@
 /**
- * Unit proof of which open hand-backs stop an undone refund note from counting again (#5678, `INV-PAY-189`), and what
- * the officer is told. The real-database suite (`xero-refund-note-undo-retirement.realdb.test.ts`) proves the reads
- * against PostgreSQL, one row a kind; here the payment's open items are held in memory.
+ * Unit proof of which open hand-backs stop an undone refund note from counting again (#5678, `INV-PAY-189`), and which
+ * one the officer is told of. The real-database suite (`xero-refund-note-undo-retirement.realdb.test.ts`) proves the
+ * reads, and that the way on each refusal gives works; here the payment's open items are held in memory.
  */
 import { describe, expect, it, vi } from "vitest";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
-import {
-  editHandBackPastPaid, editHandBackPastPaidMessage, handBackRaisedSince, handBackRaisedSinceMessage,
-} from "@/lib/xero-refund-note-undo-hand-backs";
+import { MANUAL_REFUND_TASK_REOPEN_ACTION } from "@/lib/manual-refund-task-reopen-audit";
+import { openHandBackRefusal } from "@/lib/xero-refund-note-undo-hand-backs";
 
-const SINCE = new Date("2026-06-30T00:00:00.000Z");
-const LATER_KEY = laterCashHandBackOccurrenceKey("pay-1", 32_000, null);
+const SINCE = new Date("2026-06-20T00:00:00.000Z");
+const [JUNE_10, JUNE_15, JUNE_25, JUNE_28] = ["10", "15", "25", "28"].map((day) => new Date(`2026-06-${day}T00:00:00.000Z`));
+const EDIT = "edit-refund-hand-back:change-1";
+const REQUEST = "refund-request-hand-back:request-1";
+const LATER = laterCashHandBackOccurrenceKey("pay-1", 32_000, null);
+const RECONFIRM = "bank-refund-void:pay-1:cn-1";
 
-/** The payment's open items: the newest edit's hand-back, every open one's total, and a later transfer's part of it. */
-function fakeDb(state: { raised?: Array<{ occurrenceKey: string | null }>; edit?: { amountCents: number | null; status: string }; openCents?: number | null; laterCents?: number | null }) {
+type Item = { key: string | null; cents: number | null; at: Date; putBack?: Date[]; cancelled?: boolean };
+
+/** $400.00 paid, $120.00 of it refunded with the note counted, unless the case says otherwise. */
+async function ask(items: Item[], over: { refundedCents?: number; paidCents?: number; retired?: { at: Date; certain: boolean } | null } = {}) {
   const manualRefundTask = {
-    findMany: vi.fn(async () => state.raised ?? []),
-    findFirst: vi.fn(async () => (state.edit ? { amountCents: state.edit.amountCents, booking: { status: state.edit.status } } : null)),
-    aggregate: vi.fn(async ({ where }: { where: { occurrenceKey?: unknown } }) => ({ _sum: { amountCents: (where.occurrenceKey ? state.laterCents : state.openCents) ?? null } })),
+    findMany: vi.fn(async () => items.map((item, index) => ({
+      id: `item-${index}`, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: item.key, amountCents: item.cents, createdAt: item.at, booking: { status: item.cancelled ? "CANCELLED" : "PAID" },
+    }))),
   };
-  return { db: { manualRefundTask } as never, manualRefundTask };
+  const auditLog = {
+    findMany: vi.fn(async () => items.flatMap((item, index) => (item.putBack ?? []).map((createdAt) => ({ entityId: `item-${index}`, createdAt }))).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())),
+  };
+  const message = await openHandBackRefusal({ manualRefundTask, auditLog } as never, {
+    name: "Credit note CN-0120", payment: { id: "pay-1", bookingId: "booking-1", amountCents: over.paidCents ?? 40_000 },
+    refundedCents: over.refundedCents ?? 12_000, retired: over.retired === undefined ? { at: SINCE, certain: true } : over.retired, format: CLUB_FORMAT_TEST,
+  });
+  return { message, manualRefundTask, auditLog };
 }
+const refusal = async (...asked: Parameters<typeof ask>) => (await ask(...asked)).message;
 
-describe("handBackRaisedSince", () => {
-  it("reads only open items raised since the retirement", async () => {
-    const { db, manualRefundTask } = fakeDb({});
-    await expect(handBackRaisedSince(db, "pay-1", SINCE)).resolves.toBe(false);
-    expect(manualRefundTask.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "OPEN", createdAt: { gte: SINCE } }) }));
+describe("openHandBackRefusal", () => {
+  it("reads the payment's open hand-backs, a part payment to check included, and when each was put back", async () => {
+    const { message, manualRefundTask, auditLog } = await ask([{ key: null, cents: 1_000, at: JUNE_10 }]);
+    expect(message).toBeNull();
+    expect(manualRefundTask.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK", OR: [{ paymentId: "pay-1" }, { partPaymentReviewPaymentId: "pay-1" }] },
+    }));
+    expect(auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { entityType: "ManualRefundTask", entityId: { in: ["item-0"] }, action: MANUAL_REFUND_TASK_REOPEN_ACTION } }));
   });
 
-  it("MUTATION: passes over a later transfer's own item and nothing else: an organisation's first late transfer stops the undo", async () => {
-    const raised = (...keys: Array<string | null>) => handBackRaisedSince(fakeDb({ raised: keys.map((occurrenceKey) => ({ occurrenceKey })) }).db, "pay-1", SINCE);
-    await expect(raised(LATER_KEY)).resolves.toBe(false);
-    // A cancellation's own item, and an organisation's for its first late transfer, carry no key.
-    await expect(raised(null)).resolves.toBe(true);
-    await expect(raised(LATER_KEY, null)).resolves.toBe(true);
+  it("asks nothing more where none is a new promise", async () => {
+    const { message, auditLog } = await ask([{ key: RECONFIRM, cents: 90_000, at: JUNE_25 }, { key: LATER, cents: 90_000, at: JUNE_25 }]);
+    expect(message).toBeNull();
+    expect(auditLog.findMany).not.toHaveBeenCalled();
   });
 
-  it("says whether the item was, or only may have been, raised after the retirement", () => {
-    expect(handBackRaisedSinceMessage("Credit note CN-0120", "booking-1", true)).toContain(" was raised after it was retired and is still open");
-    expect(handBackRaisedSinceMessage("Credit note CN-0120", "booking-1", false)).toContain(" may have been raised after it was retired and is still open");
+  describe("more than was paid", () => {
+    it.each([["a cancellation's", null], ["a refund request's", REQUEST], ["an edit's", EDIT]] as const)("MUTATION: %s, raised before the retirement, passes when it fits to the cent and stops the undo at the next", async (_name, key) => {
+      await expect(refusal([{ key, cents: 28_000, at: JUNE_10 }])).resolves.toBeNull();
+      await expect(refusal([{ key, cents: 28_001, at: JUNE_10 }])).resolves.toContain("come to $120.00 of the $400.00 paid, so sending that $280.01 too would give back more than was paid.");
+      // The records already hold the refund, so no date is asked about, but the sum still is.
+      await expect(refusal([{ key, cents: 28_001, at: JUNE_10 }], { retired: null })).resolves.toContain("would give back more than was paid");
+    });
+
+    it.each([["a bank refund to re-confirm", RECONFIRM], ["a later transfer's", LATER]] as const)("MUTATION: counts %s item, and never names it, though it is the newest", async (_name, key) => {
+      const beside = (cents: number) => refusal([{ key: null, cents: 20_000, at: JUNE_10 }, { key, cents, at: JUNE_28 }]);
+      await expect(beside(8_000)).resolves.toBeNull();
+      const message = await beside(8_001);
+      expect(message).toContain("while a hand-back of $200.00 for cancelled booking");
+      expect(message).toContain("come to $200.01 of the $400.00 paid");
+    });
+
+    it("MUTATION: names the item last put on the refund list, raised or put back, not an older edit's", async () => {
+      const edit = { key: EDIT, cents: 20_000, at: JUNE_15 };
+      await expect(refusal([edit, { key: null, cents: 15_000, at: JUNE_25 }])).resolves.toContain("while a hand-back of $150.00 for cancelled booking");
+      await expect(refusal([edit, { key: null, cents: 15_000, at: JUNE_10, putBack: [JUNE_25] }])).resolves.toContain("while a hand-back of $150.00 for cancelled booking");
+      await expect(refusal([edit, { key: REQUEST, cents: 15_000, at: JUNE_10, putBack: [JUNE_25] }])).resolves.toContain("while a refund of $150.00 from a refund request on booking");
+      // Put back twice, its last time counts; an edit's put back later still is the newest.
+      await expect(refusal([{ ...edit, putBack: [JUNE_10, JUNE_28] }, { key: null, cents: 15_000, at: JUNE_25 }])).resolves.toContain("while a refund of $200.00 from a change to booking");
+    });
+
+    it("MUTATION: passes over an edit's that cannot be dismissed on a cancelled booking, unless it alone is too much", async () => {
+      const edit = (cents: number) => ({ key: EDIT, cents, at: JUNE_28, cancelled: true });
+      const own = { key: null, cents: 10_000, at: JUNE_10, cancelled: true };
+      const other = await refusal([edit(28_000), own]);
+      expect(other).toContain("while a hand-back of $100.00 for cancelled booking");
+      expect(other).toContain("Dismiss that item on the refund list");
+      const stuck = await refusal([edit(28_001), own]);
+      expect(stuck).toContain("while a refund of $280.01 from a change to booking");
+      expect(stuck).toContain("cannot be dismissed. Do not send it: take it to the treasurer to correct the cancelled booking first.");
+      expect(stuck).not.toContain("Dismiss that item");
+    });
+
+    it("never names one with no amount", async () => {
+      await expect(refusal([{ key: null, cents: 30_000, at: JUNE_10 }, { key: null, cents: null, at: JUNE_28 }])).resolves.toContain("while a hand-back of $300.00 for");
+    });
   });
-});
 
-describe("editHandBackPastPaid", () => {
-  /** $400.00 paid, $360.00 refunded with the note. */
-  const asked = { paymentId: "pay-1", paidCents: 40_000, refundedCents: 36_000 };
+  describe("one that fits, but was worked out while the note was retired", () => {
+    it.each([["a cancellation's", null, true], ["a refund request's", REQUEST, true], ["an edit's", EDIT, false]] as const)("MUTATION: %s, raised at the moment of the retirement", async (_name, key, stops) => {
+      const message = await refusal([{ key, cents: 1_000, at: SINCE }]);
+      if (stops) expect(message).toContain("cannot be counted again yet: ");
+      else expect(message).toBeNull();
+      await expect(refusal([{ key, cents: 1_000, at: new Date(SINCE.getTime() - 1) }])).resolves.toBeNull();
+      // Where the records held the refund, whatever was left was worked out with it.
+      await expect(refusal([{ key, cents: 1_000, at: SINCE }], { retired: null })).resolves.toBeNull();
+    });
 
-  it("asks nothing more of a payment with no open edit's hand-back", async () => {
-    const { db, manualRefundTask } = fakeDb({ openCents: 99_000 });
-    await expect(editHandBackPastPaid(db, asked)).resolves.toBeNull();
-    expect(manualRefundTask.aggregate).not.toHaveBeenCalled();
+    it("MUTATION: one with no amount counts from when it was last put back, since no sum can answer for it", async () => {
+      await expect(refusal([{ key: null, cents: null, at: JUNE_10 }])).resolves.toBeNull();
+      const message = await refusal([{ key: null, cents: null, at: JUNE_10, putBack: [JUNE_25] }]);
+      expect(message).toMatch(/a hand-back with no amount yet, for booking \S+, was put on the refund list after the note was retired/);
+      expect(message).toContain("Then put the item back on the queue if it still needs checking.");
+      // One with an amount was held to what was left when it came back, and that fits.
+      await expect(refusal([{ key: null, cents: 1_000, at: JUNE_10, putBack: [JUNE_25] }])).resolves.toBeNull();
+    });
+
+    it("says whether the item was, or only may have been, raised after the retirement", async () => {
+      const raised = (certain: boolean) => refusal([{ key: null, cents: 1_000, at: JUNE_25 }], { retired: { at: SINCE, certain } });
+      await expect(raised(true)).resolves.toMatch(/for cancelled booking \S+ was put on the refund list after the note was retired/);
+      await expect(raised(false)).resolves.toMatch(/for cancelled booking \S+ may have been put on the refund list after the note was retired/);
+    });
   });
 
-  it("MUTATION: lets one that fits to the cent through, and stops the next cent", async () => {
-    await expect(editHandBackPastPaid(fakeDb({ edit: { amountCents: 4_000, status: "PAID" }, openCents: 4_000 }).db, asked)).resolves.toBeNull();
-    await expect(editHandBackPastPaid(fakeDb({ edit: { amountCents: 4_001, status: "PAID" }, openCents: 4_001 }).db, asked)).resolves.toEqual({ amountCents: 4_001, othersCents: 36_000, bookingCancelled: false });
-  });
-
-  it("MUTATION: counts every other open hand-back, but a later transfer's, whose cash came on top of what was paid", async () => {
-    const edit = { amountCents: 4_000, status: "CANCELLED" };
-    await expect(editHandBackPastPaid(fakeDb({ edit, openCents: 5_000 }).db, asked)).resolves.toEqual({ amountCents: 4_000, othersCents: 37_000, bookingCancelled: true });
-    await expect(editHandBackPastPaid(fakeDb({ edit, openCents: 5_000, laterCents: 1_000 }).db, asked)).resolves.toBeNull();
-  });
-
-  it("an edit's item with no amount promises nothing on record", async () => {
-    await expect(editHandBackPastPaid(fakeDb({ edit: { amountCents: null, status: "PAID" }, openCents: null }).db, asked)).resolves.toBeNull();
-  });
-});
-
-describe("editHandBackPastPaidMessage", () => {
-  const say = (bookingCancelled: boolean) =>
-    editHandBackPastPaidMessage("Credit note CN-0120", "booking-1", { amountCents: 20_000, othersCents: 36_000, bookingCancelled }, 40_000, CLUB_FORMAT_TEST);
-
-  it("names the item and the sums", () => {
-    expect(say(false)).toContain("a refund of $200.00 from a change to booking");
-    expect(say(false)).toContain("come to $360.00 of the $400.00 paid, so sending that $200.00 too would give back more than was paid.");
-  });
-
-  it("MUTATION: sends the officer to dismiss it only while the booking stands, for the refund list refuses that once it is cancelled", () => {
-    expect(say(false)).toContain('Dismiss that item on the refund list (if it asks why, as "Raised in error"), then undo the retirement.');
-    expect(say(true)).not.toContain("Dismiss that item");
-    expect(say(true)).toContain("cannot be dismissed. Do not send it: take it to the treasurer");
-    for (const message of [say(true), say(false)]) expect(message).toMatch(/Nothing was changed\.$/);
+  it("MUTATION: promises a put-back for what is left only where the refund list gives one: a cancellation's own", async () => {
+    const wayOn = (key: string | null) => refusal([{ key, cents: 28_001, at: JUNE_25 }]);
+    const COMES_BACK = "Then put the item back on the queue: it comes back for what the payment still holds, if anything is left.";
+    const MAY_NOT = "The item cannot go back on the queue unless the payment still holds that much, so have the treasurer check whether any of it is still owed.";
+    const DISMISS = 'Dismiss that item on the refund list (if it asks why, as "Raised in error"), then undo the retirement.';
+    await expect(wayOn(null)).resolves.toContain(`${DISMISS} ${COMES_BACK} Nothing was changed.`);
+    for (const key of [EDIT, REQUEST]) await expect(wayOn(key)).resolves.toContain(`${DISMISS} ${MAY_NOT} Nothing was changed.`);
   });
 });

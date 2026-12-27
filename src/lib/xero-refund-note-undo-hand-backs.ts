@@ -1,11 +1,12 @@
 import { type Prisma } from "@prisma/client";
 
+import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { formatBookingReference } from "@/lib/booking-reference";
 import type { ClubFormat } from "@/lib/club-format";
-import { EDIT_REFUND_HAND_BACK_WHERE, openHandBackCents } from "@/lib/edit-refund-hand-back";
-import { isLaterTransfersTask, LATER_CASH_HAND_BACK_KEY_PREFIX } from "@/lib/late-cash-task-marks";
+import { isLaterTransfersTask } from "@/lib/late-cash-task-marks";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
-import { CANCELLATION_HAND_BACK_WHERE, REFUND_REQUEST_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
+import { MANUAL_REFUND_TASK_REOPEN_ACTION } from "@/lib/manual-refund-task-reopen-audit";
+import { isEditRefundHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { formatCents } from "@/lib/utils";
 
 /**
@@ -13,65 +14,111 @@ import { formatCents } from "@/lib/utils";
  * note is retired, a refund known only from it is missing from the payment's total, so a hand-back worked out then can
  * promise the same money a second time. A card payment's total is what Stripe refunded, with the note or without it
  * (`INV-PAY-126`), so its callers never ask. Asked inside the undo's transaction, under its caller's locks.
+ *
+ * One question covers every kind, whatever its date: with the note counted, would the refunds and every open hand-back
+ * come to more than was paid? An item's own date cannot answer it, for one put back on the queue keeps the date it was
+ * first raised. A LATER bank transfer's item (`isLaterTransfersTask`) counts too, since its cash is part of what the
+ * payment holds, but it never stops an undo by itself: it was worked out from the new cash alone.
  */
 
-type Db = Prisma.TransactionClient;
-const RAISED_IN_ERROR = `(if it asks why, as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}")`;
+const OPEN_ITEM_SELECT = {
+  id: true, kind: true, occurrenceKey: true, amountCents: true, createdAt: true, booking: { select: { status: true } },
+} satisfies Prisma.ManualRefundTaskSelect;
+type OpenItem = Prisma.ManualRefundTaskGetPayload<{ select: typeof OPEN_ITEM_SELECT }>;
+/** `queuedAt`: when it was last put on the refund list, raised or put back. */
+type QueuedItem = OpenItem & { queuedAt: Date };
+
+export type UndoHandBackQuestion = {
+  /** The note, as the refusal opens with it. */
+  name: string;
+  payment: { id: string; bookingId: string; amountCents: number };
+  /** The payment's refunds with the note counted, those already on record. */
+  refundedCents: number;
+  /**
+   * When the note was retired, and whether that is on record. Null where the records hold the note's refund: whatever
+   * is left to refund was then worked out with it, retired or not.
+   */
+  retired: { at: Date; certain: boolean } | null;
+  format: ClubFormat;
+};
 
 /**
- * A hand-back worked out after the retirement, so without the refund the note records, and still open: paying it beside
- * the note would refund that money twice. A cancellation's own (a part-payment to check included), an organisation's
- * first late transfer and a refund request's are all worked out from what is left to refund. Three are not asked about
- * here: a LATER bank transfer's own (`isLaterTransfersTask`), which is worked out from the new cash; an edit's, which
- * is held to what was paid instead (`editHandBackPastPaid`); and a bank refund to re-confirm, which is the refund itself.
+ * Why the payment's open hand-backs stop the undo, for the officer, or null when none does. The one it names is the last
+ * put on the refund list, for that was worked out with the least left to refund: an older one was right without it, so
+ * dismissing that instead would withhold money that is owed. Counted but never named: a bank refund to re-confirm, which
+ * is a refund already made, and a later transfer's.
  */
-export async function handBackRaisedSince(db: Db, paymentId: string, since: Date): Promise<boolean> {
-  const raised = await db.manualRefundTask.findMany({
-    where: {
-      status: "OPEN", createdAt: { gte: since },
-      OR: [{ paymentId, ...REFUND_REQUEST_HAND_BACK_WHERE }, { AND: [CANCELLATION_HAND_BACK_WHERE, { OR: [{ paymentId }, { partPaymentReviewPaymentId: paymentId }] }] }],
-    },
-    select: { occurrenceKey: true },
+export async function openHandBackRefusal(db: Prisma.TransactionClient, asked: UndoHandBackQuestion): Promise<string | null> {
+  const open = await db.manualRefundTask.findMany({
+    // Every hand-back shares the one kind; a part payment to check names its payment in a column of its own.
+    where: { status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK", OR: [{ paymentId: asked.payment.id }, { partPaymentReviewPaymentId: asked.payment.id }] },
+    select: OPEN_ITEM_SELECT,
   });
-  return raised.some((task) => !isLaterTransfersTask(task));
+  const promises = open.filter((item) => !isBankRefundVoidFollowUpTask(item) && !isLaterTransfersTask(item));
+  if (promises.length === 0) return null;
+  const items = await withQueuedAt(db, promises);
+
+  const totalCents = asked.refundedCents + centsOf(open);
+  if (totalCents > asked.payment.amountCents) {
+    // Once its booking is cancelled the refund list refuses to dismiss an edit's (`INV-PAY-117`). Where dismissing all the
+    // others would still leave too much, naming one of them would send the officer round in a circle.
+    const fixed = items.filter(cannotBeDismissed);
+    const leftCents = totalCents - centsOf(items) + centsOf(fixed);
+    const stuck = fixed.length > 0 && leftCents > asked.payment.amountCents;
+    const newest = lastQueued((stuck ? fixed : items.filter((item) => !cannotBeDismissed(item))).filter((item) => centsOf([item]) > 0));
+    if (newest) return pastPaidMessage(asked, newest, totalCents);
+  }
+
+  const { retired } = asked;
+  if (!retired) return null;
+  // One that fits may still have been worked out without the note's refund. An edit's is priced by the edit, so one that
+  // fits is right. A part payment to check has no amount to add up, so the date it was put back counts for it too.
+  const since = lastQueued(items.filter((item) => !isEditRefundHandBackTask(item) && (item.amountCents === null ? item.queuedAt : item.createdAt) >= retired.at));
+  return since ? raisedSinceMessage(asked, since, retired.certain) : null;
 }
 
-/** The refusal beside such a hand-back. `certain`: when the note was retired is on record. */
-export function handBackRaisedSinceMessage(name: string, bookingId: string, certain: boolean): string {
-  return `${name} cannot be counted again yet: a hand-back for booking ${formatBookingReference(bookingId)} ${certain ? "was" : "may have been"} raised after it was retired and is still open, so that hand-back may leave out the note's refund. Counting the note again and paying both could give the same money back twice. Dismiss that item on the refund list ${RAISED_IN_ERROR}, undo the retirement, then put the item back on the queue if any of it is still owed. Nothing was changed.`;
+const centsOf = (items: readonly OpenItem[]) => items.reduce((sum, item) => sum + Math.max(0, item.amountCents ?? 0), 0);
+const cannotBeDismissed = (item: OpenItem) => isEditRefundHandBackTask(item) && item.booking.status === "CANCELLED";
+const lastQueued = (items: readonly QueuedItem[]): QueuedItem | null =>
+  [...items].sort((a, b) => b.queuedAt.getTime() - a.queuedAt.getTime() || b.id.localeCompare(a.id))[0] ?? null;
+
+/** A put-back leaves `createdAt` alone; its audit entry, written in its own transaction, says when it was. */
+async function withQueuedAt(db: Prisma.TransactionClient, items: readonly OpenItem[]): Promise<QueuedItem[]> {
+  const putBack = await db.auditLog.findMany({
+    where: { entityType: "ManualRefundTask", entityId: { in: items.map((item) => item.id) }, action: MANUAL_REFUND_TASK_REOPEN_ACTION },
+    orderBy: { createdAt: "asc" }, select: { entityId: true, createdAt: true },
+  });
+  const at = new Map(putBack.map((entry) => [entry.entityId, entry.createdAt]));
+  return items.map((item) => ({ ...item, queuedAt: at.get(item.id) ?? item.createdAt }));
 }
 
-/**
- * An open booking edit's hand-back that would take the payment past what was paid, if any: the newest, for it was sized
- * with the least left to refund. An edit's is priced by the edit AND held to what is left to refund, so one that still
- * fits is right whenever it was raised, and needs no date. `refundedCents` is the payment's refunds with the note,
- * those already on record; every open hand-back on the payment is added to them, for each is money promised back, but
- * a later transfer's own: that cash came on top of what was paid.
- */
-export async function editHandBackPastPaid(
-  db: Db, input: { paymentId: string; paidCents: number; refundedCents: number },
-): Promise<{ amountCents: number; othersCents: number; bookingCancelled: boolean } | null> {
-  const edit = await db.manualRefundTask.findFirst({
-    where: { paymentId: input.paymentId, status: "OPEN", ...EDIT_REFUND_HAND_BACK_WHERE },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { amountCents: true, booking: { select: { status: true } } },
-  });
-  if (!edit) return null;
-  const laterTransfers = await db.manualRefundTask.aggregate({
-    where: { paymentId: input.paymentId, status: "OPEN", occurrenceKey: { startsWith: LATER_CASH_HAND_BACK_KEY_PREFIX } }, _sum: { amountCents: true },
-  });
-  const promisedCents = input.refundedCents + (await openHandBackCents(db, input.paymentId)) - (laterTransfers._sum.amountCents ?? 0);
-  const amountCents = edit.amountCents ?? 0;
-  return promisedCents > input.paidCents ? { amountCents, othersCents: promisedCents - amountCents, bookingCancelled: edit.booking.status === "CANCELLED" } : null;
+function describe({ payment, format }: UndoHandBackQuestion, item: OpenItem): string {
+  const booking = `booking ${formatBookingReference(payment.bookingId)}`;
+  if (item.amountCents === null) return `a hand-back with no amount yet, for ${booking},`;
+  const cents = formatCents(item.amountCents, format);
+  if (isEditRefundHandBackTask(item)) return `a refund of ${cents} from a change to ${booking}`;
+  if (isRefundRequestHandBackTask(item)) return `a refund of ${cents} from a refund request on ${booking}`;
+  return `a hand-back of ${cents} for cancelled ${booking}`;
 }
 
-/** The refusal beside such an edit's hand-back. Once its booking is cancelled the refund list refuses to dismiss it (`INV-PAY-117`). */
-export function editHandBackPastPaidMessage(
-  name: string, bookingId: string, edit: { amountCents: number; othersCents: number; bookingCancelled: boolean }, paidCents: number, format: ClubFormat,
-): string {
-  const item = formatCents(edit.amountCents, format);
-  const why = `${name} cannot be counted again while a refund of ${item} from a change to booking ${formatBookingReference(bookingId)} is open on the refund list. With the note, the payment's other refunds, sent or still to send, come to ${formatCents(edit.othersCents, format)} of the ${formatCents(paidCents, format)} paid, so sending that ${item} too would give back more than was paid.`;
-  const route = edit.bookingCancelled
-    ? "The booking has been cancelled since, so that item cannot be dismissed. Do not send it: take it to the treasurer to correct the cancelled booking first. The note stays retired until then."
-    : `Dismiss that item on the refund list ${RAISED_IN_ERROR}, then undo the retirement. The item cannot go back on the queue unless the payment still holds that much, so have the treasurer check whether any of it is still owed.`;
-  return `${why} ${route} Nothing was changed.`;
+/** What to do about the item. Only a cancellation's own goes back on the queue for less than it was dismissed at. */
+function wayOn(item: OpenItem): string {
+  if (cannotBeDismissed(item)) {
+    return "The booking has been cancelled since, so that item cannot be dismissed. Do not send it: take it to the treasurer to correct the cancelled booking first. The note stays retired until then.";
+  }
+  const dismiss = `Dismiss that item on the refund list (if it asks why, as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}"), then undo the retirement.`;
+  if (isEditRefundHandBackTask(item) || isRefundRequestHandBackTask(item)) {
+    return `${dismiss} The item cannot go back on the queue unless the payment still holds that much, so have the treasurer check whether any of it is still owed.`;
+  }
+  if (item.amountCents === null) return `${dismiss} Then put the item back on the queue if it still needs checking.`;
+  return `${dismiss} Then put the item back on the queue: it comes back for what the payment still holds, if anything is left.`;
+}
+
+function pastPaidMessage(asked: UndoHandBackQuestion, item: OpenItem, totalCents: number): string {
+  const [cents, others, paid] = [centsOf([item]), totalCents - centsOf([item]), asked.payment.amountCents].map((amount) => formatCents(amount, asked.format));
+  return `${asked.name} cannot be counted again while ${describe(asked, item)} is open on the refund list. With the note, the payment's other refunds, sent or still to send, come to ${others} of the ${paid} paid, so sending that ${cents} too would give back more than was paid. ${wayOn(item)} Nothing was changed.`;
+}
+
+function raisedSinceMessage(asked: UndoHandBackQuestion, item: OpenItem, certain: boolean): string {
+  return `${asked.name} cannot be counted again yet: ${describe(asked, item)} ${certain ? "was" : "may have been"} put on the refund list after the note was retired and is still open, so it may leave out the note's refund. Counting the note again and paying both could give the same money back twice. ${wayOn(item)} Nothing was changed.`;
 }

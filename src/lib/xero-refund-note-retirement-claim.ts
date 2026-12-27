@@ -41,7 +41,7 @@ import {
   xeroCreditNoteSnapshotMetadata,
 } from "@/lib/xero-refund-note-status";
 import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents, type ResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
-import { editHandBackPastPaid, editHandBackPastPaidMessage, handBackRaisedSince, handBackRaisedSinceMessage } from "@/lib/xero-refund-note-undo-hand-backs";
+import { openHandBackRefusal } from "@/lib/xero-refund-note-undo-hand-backs";
 import { linkReviewTaskId, queuedReviewTaskId } from "@/lib/xero-review-task-key";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
@@ -361,23 +361,20 @@ export async function refuseReplacedRetiredNote(
   const noteCashCents = (await refundNoteCashCents(db, payment, detailCents)) + comingBackCents;
   const coveredElsewhereCents = await sumRefundCreditNoteCoverageCents(paymentId, resolved, db);
 
-  // The two hand-back questions, asked last, of an undo that would otherwise go through. A card payment's total is what
-  // Stripe refunded, with the note or without it (`INV-PAY-126`), so no hand-back leaves it out.
-  const bank = payment.source !== PaymentSource.STRIPE;
-  const refuseEditPastPaid = async (noteCents: number) => {
-    // The open follow-ups are left out of these refunds: they are open hand-backs, which `editHandBackPastPaid` adds.
+  // Asked last, of an undo that would otherwise go through. A card payment's total is what Stripe refunded, with the note
+  // or without it (`INV-PAY-126`), so no hand-back leaves it out.
+  const refuseBesideHandBacks = async (noteCents: number, inTheRecords: boolean) => {
+    if (payment.source === PaymentSource.STRIPE) return;
+    // The open follow-ups are left out of these refunds: they are open hand-backs, which `openHandBackRefusal` adds.
     const refundedCents = detailCents + Math.max(0, coveredElsewhereCents + noteCents - noteCashCents);
-    const edit = bank ? await editHandBackPastPaid(db, { paymentId, paidCents: payment.amountCents, refundedCents }) : null;
-    if (edit) refuse(editHandBackPastPaidMessage(name, payment.bookingId, edit, payment.amountCents, input.format));
-  };
-  const refuseRaisedSince = async () => {
-    if (bank && (await handBackRaisedSince(db, paymentId, since))) refuse(handBackRaisedSinceMessage(name, payment.bookingId, Boolean(retiredAt)));
+    const retired = inTheRecords ? null : { at: since, certain: Boolean(retiredAt) };
+    const refusal = await openHandBackRefusal(db, { name, payment, refundedCents, retired, format: input.format });
+    if (refusal) refuse(refusal);
   };
 
   if (link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE) {
     // Its refund is on record as the request's own, so the note adds nothing to the total.
-    await refuseEditPastPaid(0);
-    await refuseRaisedSince();
+    await refuseBesideHandBacks(0, false);
     const refundRequestId = readRefundRequestIdFromPayload(link.metadata);
     if (refundRequestId && (await refundRequestOwnNotes(paymentId, refundRequestId, db)).live) replaced("its refund request has another credit note");
     return;
@@ -392,7 +389,7 @@ export async function refuseReplacedRetiredNote(
   if (twin) cannotCount("another credit note already records the same refund", haveChecked);
   const withThisCents = coveredElsewhereCents + input.amountCents;
   // The records hold a refund for this note beside every other one's.
-  if (withThisCents <= noteCashCents) return refuseEditPastPaid(input.amountCents);
+  if (withThisCents <= noteCashCents) return refuseBesideHandBacks(input.amountCents, true);
 
   // They do not: the refund is noted twice, or was known only from this note.
   const knownFromNote = followUps.length === 0 && coveredElsewhereCents >= noteCashCents
@@ -420,8 +417,7 @@ export async function refuseReplacedRetiredNote(
       ? "this payment's other credit notes already cover the refunds its records show"
       : "with it, this payment's credit notes would come to more than was refunded");
   }
-  await refuseEditPastPaid(input.amountCents);
-  await refuseRaisedSince();
+  await refuseBesideHandBacks(input.amountCents, false);
 }
 
 /** What the retirement, and the void follow-ups that read it as one, wrote on a link: all of it goes with the retirement. */

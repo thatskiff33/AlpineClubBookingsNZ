@@ -13,7 +13,6 @@ import {
   type BookingPaymentState,
 } from "@/lib/booking-payment-state";
 import {
-  EDIT_REFUND_HAND_BACK_KEY_PREFIX,
   editRefundHandBackOccurrenceKey,
   OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT,
   OPEN_NON_CANCELLATION_HAND_BACKS_SELECT,
@@ -399,23 +398,16 @@ export async function assertGroupMirrorHandBackWithinUnpromisedCash(
   }
 }
 
-/** Every edit refund hand-back, as a query fragment: `isEditRefundHandBackTask` asks the same of a row. */
-export const EDIT_REFUND_HAND_BACK_WHERE = {
-  kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
-  occurrenceKey: { startsWith: EDIT_REFUND_HAND_BACK_KEY_PREFIX },
-} as const;
-
 /** What a refund appeal's cap reads: hand-back tasks, member credit and (#4124) the payment's card refunds. */
 export type RefundAppealCapDb = Pick<PrismaClient, "manualRefundTask" | "memberCredit" | "payment">;
 
 /**
  * #3827 (`INV-PAY-118`): the sum of EVERY open hand-back on one payment - any
- * kind, the cancellation's own included. A refund appeal's cap reads this, and
- * so does the undo of a refund note's retirement beside an edit's hand-back
- * (`INV-PAY-189`); an edit or a cancel reads `openNonCancellationHandBackCents`,
- * which leaves the cancellation's task out by design.
+ * kind, the cancellation's own included. Only a refund appeal's cap reads
+ * this; an edit or a cancel reads `openNonCancellationHandBackCents`, which
+ * leaves the cancellation's task out by design.
  */
-export async function openHandBackCents(
+export async function openHandBackCentsForRefundAppeal(
   db: Pick<PrismaClient, "manualRefundTask">,
   paymentId: string,
 ): Promise<number> {
@@ -473,7 +465,7 @@ export async function refundAppealHandedBackParts(
   supersededHeldBack: SupersededCaptureHeldBackReading = { byTransaction: new Map(), totalCents: 0 },
 ): Promise<RefundAppealHandedBack> {
   return {
-    handBackCents: await openHandBackCents(db, payment.id),
+    handBackCents: await openHandBackCentsForRefundAppeal(db, payment.id),
     lateCashCreditCents: await sumInternetBankingMintedCentsForBookings(db, [payment.bookingId]),
     cardRefundOwedCents: await openCardRefundDebtCents(db, payment.id, supersededHeldBack),
   };

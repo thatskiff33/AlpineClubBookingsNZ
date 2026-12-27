@@ -329,7 +329,7 @@ export function isEditRefundHandBackTask(task: {
 }
 
 /** #3827 (D-3813-7), #4215: THE one definition of an approved refund request's hand-back, for a query and (below) a row. */
-export const REFUND_REQUEST_HAND_BACK_WHERE = { kind: "CANCELLED_BOOKING_HAND_BACK" satisfies ManualRefundTaskKind, occurrenceKey: { startsWith: REFUND_REQUEST_HAND_BACK_KEY_PREFIX } } as const;
+const REFUND_REQUEST_HAND_BACK_WHERE = { kind: "CANCELLED_BOOKING_HAND_BACK" satisfies ManualRefundTaskKind, occurrenceKey: { startsWith: REFUND_REQUEST_HAND_BACK_KEY_PREFIX } } as const;
 /** #4215 (`INV-PAY-118`): one marked paid back. Its `amountCents` is what its completion moved `refundedAmountCents` by. */
 export const COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE = { ...REFUND_REQUEST_HAND_BACK_WHERE, status: "COMPLETED" satisfies ManualRefundTaskStatus } as const;
 /** Is this task an approved refund request's hand-back? The fragment above, for a row. */

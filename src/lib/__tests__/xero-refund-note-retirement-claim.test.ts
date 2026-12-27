@@ -50,6 +50,9 @@ type Link = import("@/lib/xero-refund-note-retirement-claim").StoredRefundNoteLi
 type FollowUp = { id: string; status: string; amountCents: number | null };
 /** A follow-up another note's void raised on the payment. */
 type OtherFollowUp = FollowUp & { occurrenceKey: string; reviewContext: unknown };
+/** An open hand-back on the payment: a cancellation's, raised since the retirement, unless it says otherwise. */
+type HandBack = { amountCents: number | null; occurrenceKey?: string; createdAt?: Date };
+const EDIT_KEY = "edit-refund-hand-back:change-1";
 
 const RETIRED_AT = "2026-06-30T00:00:00.000Z";
 const RETIRED = { tenantId: "tenant-other", organisationName: "Another Club", actorId: "officer-1", recounted: true, retiredAt: RETIRED_AT };
@@ -64,23 +67,22 @@ function link(over: Partial<Link> = {}): Link {
 const withMetadata = (extra: Record<string, unknown>) => link({ metadata: { status: "DELETED", total: 120, retiredNotFoundInXero: RETIRED, ...extra } });
 
 /** A transaction client as the claim reads it: the note's follow-ups, the payment's refund detail, and what was recorded since. */
-function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[]; handBackSince?: boolean | string; edit?: { amountCents: number | null; status?: string }; otherHandBacksCents?: number; laterTransfersCents?: number; refundedCents?: number | null; paidCents?: number; handBackCents?: number | null; newerLink?: boolean; newerResolved?: boolean; changeNotes?: Array<{ metadata: unknown }>; changeCreates?: Array<{ queueType: string | null; requestPayload: unknown }>; payment?: { source: string; xeroRefundCreditNoteId: string | null } | null; claimed?: number } = {}) {
+function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[]; handBacks?: HandBack[]; refundedCents?: number | null; paidCents?: number; handBackCents?: number | null; newerLink?: boolean; newerResolved?: boolean; changeNotes?: Array<{ metadata: unknown }>; changeCreates?: Array<{ queueType: string | null; requestPayload: unknown }>; payment?: { source: string; xeroRefundCreditNoteId: string | null } | null; claimed?: number } = {}) {
   const db = {
     manualRefundTask: {
-      findMany: vi.fn(async ({ select }: { select: { reviewContext?: true; occurrenceKey?: true } }) => {
-        // The hand-backs raised since: a string is one's key, `true` a plain cancellation's.
-        if (select.occurrenceKey && !select.reviewContext) {
-          return state.handBackSince ? [{ occurrenceKey: typeof state.handBackSince === "string" ? state.handBackSince : null }] : [];
+      findMany: vi.fn(async ({ select }: { select: { reviewContext?: true; createdAt?: true } }) => {
+        // The open hand-backs are the one read that asks when each was raised.
+        if (select.createdAt) {
+          return (state.handBacks ?? []).map((item, index) => ({
+            id: `hand-back-${index}`, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: item.occurrenceKey ?? null, amountCents: item.amountCents,
+            createdAt: item.createdAt ?? new Date(RETIRED_AT), booking: { status: "PAID" },
+          }));
         }
         return select.reviewContext ? state.otherFollowUps ?? [] : state.followUps ?? [];
       }),
       findUnique: vi.fn(async () => (state.handBackCents === undefined ? null : { amountCents: state.handBackCents })),
-      // An open booking edit's hand-back, and what every open hand-back comes to: a later transfer's are read on their own.
-      findFirst: vi.fn(async () => (state.edit ? { amountCents: state.edit.amountCents, booking: { status: state.edit.status ?? "PAID" } } : null)),
-      aggregate: vi.fn(async ({ where }: { where: { occurrenceKey?: unknown } }) => ({
-        _sum: { amountCents: where.occurrenceKey ? state.laterTransfersCents ?? null : (state.edit?.amountCents ?? 0) + (state.otherHandBacksCents ?? 0) + (state.laterTransfersCents ?? 0) },
-      })),
     },
+    auditLog: { findMany: vi.fn(async (): Promise<Array<{ entityId: string; createdAt: Date }>> => []) },
     paymentTransaction: { aggregate: vi.fn(async () => ({ _sum: { refundedAmountCents: state.refundedCents === undefined ? 12_000 : state.refundedCents } })) },
     xeroObjectLink: { findFirst: vi.fn(async () => (state.newerLink ? { id: "link-newer" } : null)), findMany: vi.fn(async () => state.changeNotes ?? []) },
     xeroSyncOperation: { findFirst: vi.fn(async () => (state.newerResolved ? { id: "op-newer" } : null)), findMany: vi.fn(async () => state.changeCreates ?? []) },
@@ -104,7 +106,7 @@ const REPLACED = (because: string) => ({ status: 409, message: `Credit note CN-0
 const REPLACED_BY_ANOTHER = { status: 409, message: `${REPLACED("another credit note was recorded for this payment").message} If it records a refund of its own, have the payment's records checked first.` };
 
 const ALREADY_COVERED = "this payment's other credit notes already cover the refunds its records show";
-const LEFT_OUT = "so that hand-back may leave out the note's refund";
+const LEFT_OUT = "so it may leave out the note's refund";
 const TOO_MUCH = "with it, this payment's credit notes would come to more than was refunded";
 const CANNOT_COUNT = (because: string) => ({ status: 409, message: `Credit note CN-0120 cannot be counted again: ${because}, so it could record one refund twice. Nothing was changed. If it records a refund of its own, have the payment's records checked first.` });
 
@@ -382,25 +384,24 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
   });
 
   it("MUTATION: refuses while a hand-back worked out after the retirement is open, and says how to go on", async () => {
-    // Nothing on record but the note itself.
-    const bank = { handBackSince: true, payment: { source: "INTERNET_BANKING", xeroRefundCreditNoteId: null } };
-    const db = fakeDb({ ...bank, refundedCents: 0 });
-    const answer = await refused(ask(db));
+    // Nothing on record but the note itself: $120.00 of the $200.00 paid, so $80.00 fits.
+    const bank = { handBacks: [{ amountCents: 8_000 }], payment: { source: "INTERNET_BANKING", xeroRefundCreditNoteId: null } };
+    const answer = await refused(ask(fakeDb({ ...bank, refundedCents: 0 })));
     expect(answer?.status).toBe(409);
-    expect(answer?.message).toMatch(/^Credit note CN-0120 cannot be counted again yet: a hand-back for booking \S+ was raised after it was retired and is still open, so that hand-back may leave out the note's refund\. .*Dismiss that item on the refund list \(if it asks why, as "Raised in error"\), undo the retirement, then put the item back on the queue if any of it is still owed\. Nothing was changed\.$/);
-    expect(db.manualRefundTask.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "OPEN", createdAt: { gte: new Date(RETIRED_AT) } }) }));
-    // A later bank transfer's own hand-back is worked out from the new cash, so it leaves nothing out.
-    await expect(ask(fakeDb({ ...bank, refundedCents: 0, handBackSince: laterCashHandBackOccurrenceKey("pay-1", 32_000, null) }))).resolves.toBeUndefined();
+    expect(answer?.message).toMatch(/^Credit note CN-0120 cannot be counted again yet: a hand-back of \$80\.00 for cancelled booking \S+ was put on the refund list after the note was retired and is still open, so it may leave out the note's refund\. .*Nothing was changed\.$/);
+    // One raised the moment before it was retired is right, and so is a later bank transfer's own, worked out from the new cash.
+    await expect(ask(fakeDb({ ...bank, refundedCents: 0, handBacks: [{ amountCents: 8_000, createdAt: new Date(Date.parse(RETIRED_AT) - 1) }] }))).resolves.toBeUndefined();
+    await expect(ask(fakeDb({ ...bank, refundedCents: 0, handBacks: [{ amountCents: 8_000, occurrenceKey: laterCashHandBackOccurrenceKey("pay-1", 32_000, null) }] }))).resolves.toBeUndefined();
     // The records hold this note's refund: whatever is left to refund was worked out with it counted.
     await expect(ask(fakeDb(bank))).resolves.toBeUndefined();
     // A refund request's own note has no such measure, so it is always asked about.
     const request = link({ role: "REFUND_REQUEST_CREDIT_NOTE" });
     expect((await refused(ask(fakeDb(bank), { link: request })))?.message).toContain(LEFT_OUT);
     // But never on a card payment, whose total is Stripe's with the note or without it.
-    await expect(ask(fakeDb({ handBackSince: true }), { link: request })).resolves.toBeUndefined();
+    await expect(ask(fakeDb({ handBacks: bank.handBacks }), { link: request })).resolves.toBeUndefined();
     // Retired before retirements recorded when: the item may be the older of the two.
     const undated = link({ metadata: { status: "DELETED", total: 120, retiredNotFoundInXero: { ...RETIRED, retiredAt: undefined } } });
-    expect((await refused(ask(fakeDb({ ...bank, refundedCents: 0 }), { link: undated })))?.message).toMatch(/a hand-back for booking \S+ may have been raised after /);
+    expect((await refused(ask(fakeDb({ ...bank, refundedCents: 0 }), { link: undated })))?.message).toMatch(/for cancelled booking \S+ may have been put on the refund list after /);
   });
 
   describe("a bank refund the app knew only from this note, beside a $50 refund with its own note", () => {
@@ -461,7 +462,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
       expect(await refused(ask(withChange(19_999)))).toEqual(CANNOT_COUNT("with it, this payment would show more refunded than was paid"));
     });
     it("MUTATION: nor while a hand-back raised since is open", async () => {
-      expect((await refused(ask(beside({ handBackSince: true }))))?.message).toContain(LEFT_OUT);
+      expect((await refused(ask(beside({ handBacks: [{ amountCents: 1_000 }] }))))?.message).toContain(LEFT_OUT);
     });
   });
 
@@ -470,25 +471,31 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     const bank = { payment: { source: "INTERNET_BANKING", xeroRefundCreditNoteId: null }, paidCents: 40_000 };
     const PAST_PAID = "would give back more than was paid";
     it("MUTATION: refuses one that, with the note, would pass what was paid by a cent, and lets one that fits through", async () => {
-      await expect(ask(fakeDb({ ...bank, refundedCents: 0, edit: { amountCents: 28_000 } }))).resolves.toBeUndefined();
-      const answer = await refused(ask(fakeDb({ ...bank, refundedCents: 0, edit: { amountCents: 28_001 } })));
+      await expect(ask(fakeDb({ ...bank, refundedCents: 0, handBacks: [{ amountCents: 28_000, occurrenceKey: EDIT_KEY }] }))).resolves.toBeUndefined();
+      const answer = await refused(ask(fakeDb({ ...bank, refundedCents: 0, handBacks: [{ amountCents: 28_001, occurrenceKey: EDIT_KEY }] })));
       expect(answer?.status).toBe(409);
       expect(answer?.message).toContain("a refund of $280.01 from a change to booking");
       expect(answer?.message).toContain("come to $120.00 of the $400.00 paid");
       expect(answer?.message).toContain(PAST_PAID);
     });
     it("MUTATION: counts the note once where the records already hold its refund", async () => {
-      await expect(ask(fakeDb({ ...bank, refundedCents: 12_000, edit: { amountCents: 28_000 } }))).resolves.toBeUndefined();
-      expect((await refused(ask(fakeDb({ ...bank, refundedCents: 12_000, edit: { amountCents: 28_001 } }))))?.message).toContain(PAST_PAID);
+      await expect(ask(fakeDb({ ...bank, refundedCents: 12_000, handBacks: [{ amountCents: 28_000, occurrenceKey: EDIT_KEY }] }))).resolves.toBeUndefined();
+      expect((await refused(ask(fakeDb({ ...bank, refundedCents: 12_000, handBacks: [{ amountCents: 28_001, occurrenceKey: EDIT_KEY }] }))))?.message).toContain(PAST_PAID);
     });
     it("MUTATION: counts a refund request's note as nothing more, for its refund is on record as the request's", async () => {
       const request = link({ role: "REFUND_REQUEST_CREDIT_NOTE" });
       h.otherRoleRefunds.mockResolvedValue(12_000);
-      await expect(ask(fakeDb({ ...bank, refundedCents: 12_000, edit: { amountCents: 28_000 } }), { link: request })).resolves.toBeUndefined();
-      expect((await refused(ask(fakeDb({ ...bank, refundedCents: 12_000, edit: { amountCents: 28_001 } }), { link: request })))?.message).toContain(PAST_PAID);
+      await expect(ask(fakeDb({ ...bank, refundedCents: 12_000, handBacks: [{ amountCents: 28_000, occurrenceKey: EDIT_KEY }] }), { link: request })).resolves.toBeUndefined();
+      expect((await refused(ask(fakeDb({ ...bank, refundedCents: 12_000, handBacks: [{ amountCents: 28_001, occurrenceKey: EDIT_KEY }] }), { link: request })))?.message).toContain(PAST_PAID);
+    });
+    it("MUTATION: asks the same of every other open hand-back, raised before the retirement or since", async () => {
+      const older = (amountCents: number) => fakeDb({ ...bank, refundedCents: 0, handBacks: [{ amountCents, createdAt: new Date("2026-06-15T00:00:00.000Z") }] });
+      await expect(ask(older(28_000))).resolves.toBeUndefined();
+      expect((await refused(ask(older(28_001))))?.message).toContain("a hand-back of $280.01 for cancelled booking");
+      expect((await refused(ask(fakeDb({ ...bank, refundedCents: 12_000, handBacks: [{ amountCents: 28_001 }] }))))?.message).toContain(PAST_PAID);
     });
     it("MUTATION: is never asked of a card payment", async () => {
-      await expect(ask(fakeDb({ paidCents: 40_000, edit: { amountCents: 40_000 } }))).resolves.toBeUndefined();
+      await expect(ask(fakeDb({ paidCents: 40_000, handBacks: [{ amountCents: 40_000, occurrenceKey: EDIT_KEY }] }))).resolves.toBeUndefined();
     });
   });
 
