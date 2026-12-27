@@ -83,6 +83,8 @@ const failedOperation: XeroRecordActivityData["operations"][number] = {
   supported: false,
   reason: null,
   awaitsRefundNoteAnswer: false,
+  staleRunning: false,
+  manuallyResolvedAt: null,
 };
 
 describe("XeroRecordActivityPanel", () => {
@@ -174,12 +176,17 @@ describe("XeroRecordActivityPanel", () => {
     expect(screen.queryByText(/never answered|Raise by hand/)).toBeNull();
   });
 
-  it("MUTATION: a failed repeat names the settled share that waited on it (ALP-1179)", () => {
+  it.each([
+    ["failed", { status: "FAILED", staleRunning: false }, 1],
+    ["stuck", { status: "RUNNING", staleRunning: true }, 1],
+    ["resolved", { status: "FAILED", staleRunning: false, manuallyResolvedAt: "2026-07-06T01:00:00.000Z" }, 0],
+    ["going", { status: "RUNNING", staleRunning: false }, 0],
+  ])("MUTATION: a repeat that is %s names the settled share that waited on it, unless it is still going or was resolved (ALP-1179)", (_label, state, shown) => {
     const data = makeActivityData();
-    data.operations = [{ ...failedOperation, localModel: "BookingModification", localId: "mod_1", requestPayload: { supplementaryRetry: { sourceId: "op_0", cents: 9000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: true, waitingShare: { reviewTaskId: "task-30", cents: 3000 } } } }];
+    data.operations = [{ ...failedOperation, ...state, localModel: "BookingModification", localId: "mod_1", requestPayload: { supplementaryRetry: { sourceId: "op_0", cents: 9000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: true, waitingShare: { reviewTaskId: "task-30", cents: 3000 } } } }];
 
     render(<XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />);
 
-    expect(screen.getByText(/settled share of \$30\.00/)).toBeTruthy();
+    expect(screen.queryAllByText(/settled share of \$30\.00/)).toHaveLength(shown);
   });
 });

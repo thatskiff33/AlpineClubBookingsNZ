@@ -50,6 +50,9 @@ export interface XeroRecordActivityOperation {
   reason: string | null
   /** #6010: a refund note a voided note holds back: it waits for an officer, not for a retry. */
   awaitsRefundNoteAnswer: boolean
+  /** ALP-1179: stuck running, by the server's clock, as the operations list says it. */
+  staleRunning: boolean
+  manuallyResolvedAt: string | null
 }
 
 export interface XeroRecordObjectLink {

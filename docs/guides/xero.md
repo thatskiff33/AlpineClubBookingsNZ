@@ -1268,11 +1268,16 @@ If a message tells you to **Retry** an operation, do that instead and do not mar
 it: an operation marked non-replayable can never be sent again.
 
 **What a mark stops, and what it does not.** It stops that one invoice from being
-sent again, by **Retry**, **Retry all** or the queue. It does not stop a new
-request. Where Xero refused the invoice you marked, another amount settled later
-on the same change can still be billed at the change's full total, beside the one
-you raised by hand. So look in Xero again after any later amount on that change
-settles. If the app billed the full total, void or credit the part that is billed
+sent again, by **Retry**, **Retry all** or the queue. If the app asks later for
+the same amount on that change, that one is stopped too and shows as a failed
+operation: raise it by hand if it is missing. A few failed operations stopped
+before the app had settled what to send. Marking one of those stops every later
+invoice for that change in the same way.
+
+It does not stop a request for another amount. Where Xero refused the invoice you
+marked, another amount settled later on the same change can still be billed at
+the change's full total, beside the one you raised by hand. So look in Xero again
+after any later amount on that change settles. If the app billed the full total, void or credit the part that is billed
 twice.
 
 **When the app asks Xero again by itself.** Where Xero never answered, and
@@ -1283,8 +1288,11 @@ right:
 - the invoice stored for that attempt is word for word what was sent, and nothing
   it is made from has changed since;
 - the request still goes under the same key, for the same booking change;
+- the invoice went to Xero before the new amount was settled, and its total leaves
+  room for the new amount within what the change bills;
 - the invoice Xero answers with is authorised or paid, is for the same contact,
-  and has the same total and the payment that was expected.
+  and has the same total and the payment that was expected;
+- the app has linked that invoice to the booking change, and the link still stands.
 
 If any one of them is wrong it bills nothing more and records the new amount for
 an officer. It compares nothing else.
