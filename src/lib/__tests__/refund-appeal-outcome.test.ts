@@ -232,6 +232,27 @@ describe("what the records support on an approved appeal", () => {
         const store = db(approval({ operations: [whole], refunds: [parts[0]], refundedAmountCents: 6_000 }));
         expect(await read(store)).toMatchObject({ refundedAmountCents: 6_000, cardPendingAmountCents: 4_000, unverifiedAmountCents: 0 });
       });
+      it.each([
+        ["stands, the row owes only the rest", "succeeded", 6_000, 4_000],
+        ["failed later, the appeal owes each cent once", "failed", 0, 10_000],
+      ])("a payment with money to spare: where the part made at once %s", async (_case, status, refundedAmountCents, cardPendingAmountCents) => {
+        const whole = operation({ status: "FAILED", attempts: 5, nextRetryAt: null, createdAt: ANSWERED, amountCents: 10_000, allocationPlan: WHOLE });
+        const owed = operation({ ...failed(refundId("now"), null), amountCents: 6_000, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 6_000, madeByOperationId: null }] });
+        const store = db(approval({ operations: status === "failed" ? [whole, owed] : [whole], refunds: [{ ...parts[0], status }], refundedAmountCents }));
+        store.payment.findMany.mockResolvedValueOnce([{ ...(await store.payment.findMany())[0], amountCents: 30_000 }]);
+        expect(await read(store)).toMatchObject({ refundedAmountCents, cardPendingAmountCents, unverifiedAmountCents: 0 });
+      });
+      it("two parts failed later, one still retrying: each is said on its own line", async () => {
+        const stopped = operation({ ...failed(refundId("now"), "op-1"), amountCents: 6_000, status: "FAILED", attempts: 5, nextRetryAt: null, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 6_000, madeByOperationId: "op-1" }] });
+        const retrying = operation({ ...failed(refundId("retry"), "op-1"), amountCents: 4_000, allocationPlan: [{ paymentTransactionId: "txn-new", amountCents: 4_000, madeByOperationId: "op-1" }] });
+        const store = db({ operations: [paid, stopped, retrying], refunds: [], refundedAmountCents: 0 });
+        const outcome = (await readApprovedAppealOutcomes(store as never, [appeal])).get(appeal.id)!;
+        expect(outcome).toMatchObject({ cardRefundState: "retrying", cardRefundOwedCents: 10_000, cardRefundStoppedCents: 6_000 });
+        expect(refundAppealOutstandingLines(outcome, String)).toEqual([
+          "4000 of the card refund is queued for retry.",
+          "6000 of the card refund is still owed, and is not being retried.",
+        ]);
+      });
       it("what the cap cuts off beyond the part made at once has no refund recorded", async () => {
         const whole = operation({ status: "FAILED", attempts: 5, nextRetryAt: null, createdAt: ANSWERED, amountCents: 10_000, allocationPlan: WHOLE });
         const store = db(approval({ operations: [whole], refunds: [parts[0]], refundedAmountCents: 9_000 }));
@@ -455,6 +476,7 @@ describe("an approved appeal with no recovery row", () => {
     expect(await outcomeOf(db({ operations: [], audits: [unqueuedAudit] }))).toEqual({
       cardRefundState: "not_queued",
       cardRefundOwedCents: 2_000,
+      cardRefundStoppedCents: 0,
       cardRefundRefusedCents: 1_000,
       cardRefundUnansweredCents: 1_000,
       handBackOwedCents: 0,

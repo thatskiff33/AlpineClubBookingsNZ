@@ -24,6 +24,8 @@ export interface ApprovedAppealOutcome {
   cardRefundState: AppealCardRefundState
   /** Not yet given back by card. When not queued, what is neither refused nor unanswered failed later and has a row of its own. */
   cardRefundOwedCents: number
+  /** When retrying: of that, on a row whose retries have stopped, beside one still retrying. */
+  cardRefundStoppedCents: number
   /** When not queued: of that, refused by Stripe (certainly not made) and unanswered (it may have been made). */
   cardRefundRefusedCents: number
   cardRefundUnansweredCents: number
@@ -104,8 +106,9 @@ export function refundAppealOutstandingLines(
   const lines: string[] = []
   if (outcome.unverifiedAmountCents) lines.push(`${formatAmount(outcome.unverifiedAmountCents)} ${UNVERIFIED_REFUND} Check Stripe, Xero and the bank records before paying it.`)
   const owed = outcome.cardRefundOwedCents ?? 0
-  if (owed > 0 && outcome.cardRefundState === "retrying") lines.push(`${formatAmount(owed)} of the card refund is queued for retry.`)
-  if (owed > 0 && outcome.cardRefundState === "dead") lines.push(`${formatAmount(owed)} of the card refund is still owed, and is not being retried.`)
+  const stopped = outcome.cardRefundState === "dead" ? owed : (outcome.cardRefundStoppedCents ?? 0)
+  if (owed > 0 && outcome.cardRefundState === "retrying") lines.push(`${formatAmount(owed - stopped)} of the card refund is queued for retry.`)
+  if (stopped > 0) lines.push(`${formatAmount(stopped)} of the card refund is still owed, and is not being retried.`)
   if (owed > 0 && outcome.cardRefundState === "not_queued") {
     const unmade = { refusedCents: outcome.cardRefundRefusedCents ?? 0, unansweredCents: outcome.cardRefundUnansweredCents ?? 0 }
     lines.push(`${cardRefundNotQueuedMessage(unmade, formatAmount)} ${REFUND_ANOTHER_WAY_NOT_SHOWN}: check and record it.`)

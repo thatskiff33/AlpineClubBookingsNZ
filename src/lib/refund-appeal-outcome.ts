@@ -21,8 +21,9 @@
  * - Capped per payment, as "Refunds owed" is (`openCardRefundOwedCents`), and
  *   the cap is SHARED by the payment's appeals: together they never read more
  *   than the payment can still give back. What the cap cuts off an appeal's debt
- *   was not refunded under it, so it counts as having no refund on record,
- *   unless Stripe made that part as it was approved, before the row was written.
+ *   was not refunded under it, so it counts as having no refund on record.
+ *   What Stripe made of an older row before the row was written is not owed
+ *   here (`inlineCardRefunds`), though "Refunds owed" reads that row whole.
  * - By the group organiser's card (#3956, `INV-PAY-123`): the appeal's
  *   `organiser_card_appeal_refund_` debt, which hangs on the joiner's own
  *   payment, read exactly as the request's own row is (#4120).
@@ -87,6 +88,7 @@ import { memberAppealOutcome, type ApprovedAppealOutcome, type MemberAppealOutco
 const NOTHING_OWED: ApprovedAppealOutcome = {
   cardRefundState: "made",
   cardRefundOwedCents: 0,
+  cardRefundStoppedCents: 0,
   cardRefundRefusedCents: 0,
   cardRefundUnansweredCents: 0,
   handBackOwedCents: 0,
@@ -146,9 +148,10 @@ const centsOf = (refunds: readonly RecordedCardRefundRow[]) => refunds.reduce((s
  *   No more than the approval leaves after its row and its bank part.
  * - `within` the row: one of its own slices, still reading as unsent. The row's amount has counted that money already.
  *
- * Until #846 Stripe was asked before the claim. With no row and no parts recorded, refunds made while the appeal waited
- * are its own only where together they are exactly what was approved. STATED LIMIT: another refund of exactly that
- * amount made in that time, with no record of what it was for, cannot be told apart from it.
+ * Until #846 Stripe was asked before the claim, and until early July 2026 a failed approval could be approved again. With
+ * no row and no parts recorded (audits record them since 6 October 2026, #3827), refunds made while the appeal waited are
+ * its own only where together they are exactly what was approved. STATED LIMIT: another refund of exactly that amount made
+ * in that time, with no record of what it was for, cannot be told apart from it.
  */
 function inlineCardRefunds<T extends RecordedCardRefundRow>(
   refunds: readonly T[],
@@ -278,7 +281,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
   ]);
   const auditOf = new Map(audits.map((audit) => [audit.targetId, audit]));
   const cardParts = new Map<string, number>();
-  // What the cap cuts off each appeal's debt, less the part of its open row that Stripe made and the row reads as unsent.
+  // What the cap cuts off each appeal's debt.
   const pastCap = new Map<string, number>();
   const approvedAmounts = new Map(approved.map((request) => [request.id, request.approvedAmountCents]));
 
@@ -305,7 +308,8 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       if (refundId !== null) failedLater.set(refundId, { row, maker: failedLaterRefundMaker(payment, refundId, row.allocationPlan) });
     }
     const taken = new Set([...cardRefundsAttributedByOperation(owing).values()].flatMap((refunds) => refunds.map((refund) => refund.stripeRefundId)));
-    const withinRow = new Map<string, number>();
+    // What Stripe had made of a row before it was written: the row reads it as unsent, but it is owed no longer, or on a row of its own.
+    const madeWithin = new Map<string, number>();
     for (const request of appeals) {
       const own = rowsByRequest.get(request.id) ?? [];
       const recorded = own[0] ?? unqueued.get(request.id) ?? null;
@@ -326,7 +330,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       );
       for (const refund of [...beside, ...within]) taken.add(refund.stripeRefundId);
       cardParts.set(request.id, (recorded?.amountCents ?? 0) + centsOf(beside));
-      if (recorded?.status !== PaymentRecoveryOperationStatus.SUCCEEDED) withinRow.set(request.id, centsOf(within));
+      if (recorded) madeWithin.set(recorded.id, centsOf(within));
       // No row can be named as the maker of a refund only the approval's audit marks.
       const marked = (parseRefundAllocationPlan(unqueued.get(request.id)?.allocationPlan) ?? []).flatMap((slice) => slice.madeRefundId ?? []);
       const made = [...marked, ...[...beside, ...within].map((refund) => refund.stripeRefundId)];
@@ -348,25 +352,29 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
     // A refund Stripe made before a close and recorded after it went back by card too (paid twice).
     const cardAfterClose = succeeded.size ? cardRefundSentAfterPaidAnotherWay(owing, new Set(succeeded.keys())) : new Map<string, number>();
     for (const [rowId, requestId] of succeeded) closedRows.set(rowId, { requestId, cardAfterCloseCents: cardAfterClose.get(rowId) ?? 0 });
+    const unsentCentsOf = (slices: readonly CardRefundSlice[]) => slices.reduce((sum, slice) => sum + unsentSliceCents(slice), 0);
+    const unsentOf = (operations: ReadonlyArray<{ id: string }>) =>
+      operations.reduce((sum, { id }) => sum + unsentCentsOf(slicesById.get(id) ?? []) - (madeWithin.get(id) ?? 0), 0);
     // The per-payment cap, shared by the payment's appeals in list order.
     let capLeftCents = openCardRefundOwedCents(owing);
     for (const request of appeals) {
       const open = rowsOf(request.id).filter((row) => row.status !== PaymentRecoveryOperationStatus.SUCCEEDED);
       const audited = unqueued.get(request.id);
-      const auditedSlices = audited ? (slicesById.get(audited.id) ?? []) : [];
-      const unsentOf = (slices: readonly CardRefundSlice[]) => slices.reduce((sum, slice) => sum + unsentSliceCents(slice), 0);
-      const unsentCents = unsentOf(auditedSlices) + unsentOf(open.flatMap((operation) => slicesById.get(operation.id) ?? []));
+      const auditedCents = audited ? unsentOf([audited]) : 0;
+      const unsentCents = auditedCents + unsentOf(open);
       const owedCents = Math.min(capLeftCents, unsentCents);
       capLeftCents -= owedCents;
-      pastCap.set(request.id, Math.max(0, unsentCents - owedCents - (withinRow.get(request.id) ?? 0)));
+      pastCap.set(request.id, unsentCents - owedCents);
       if (owedCents <= 0 || !handBacks.has(request.id)) continue;
       // What the audit alone records; a refund of it that failed later has a row of its own, which is the rest.
-      const unqueuedCents = Math.min(owedCents, unsentOf(auditedSlices));
-      const refusedCents = Math.min(unqueuedCents, unsentOf(auditedSlices.filter((slice) => slice.stripeKeySuffix)));
+      const unqueuedCents = Math.min(owedCents, auditedCents);
+      const refusedCents = Math.min(unqueuedCents, unsentCentsOf((slicesById.get(audited?.id ?? "") ?? []).filter((slice) => slice.stripeKeySuffix)));
+      const inFlight = open.filter(isPaymentRecoveryOperationInFlight);
       outcomes.set(request.id, {
         ...NOTHING_OWED,
-        cardRefundState: unqueuedCents ? "not_queued" : open.some(isPaymentRecoveryOperationInFlight) ? "retrying" : "dead",
+        cardRefundState: unqueuedCents ? "not_queued" : inFlight.length ? "retrying" : "dead",
         cardRefundOwedCents: owedCents,
+        cardRefundStoppedCents: !unqueuedCents && inFlight.length ? Math.max(0, owedCents - unsentOf(inFlight)) : 0,
         cardRefundRefusedCents: refusedCents,
         cardRefundUnansweredCents: unqueuedCents - refusedCents,
       });

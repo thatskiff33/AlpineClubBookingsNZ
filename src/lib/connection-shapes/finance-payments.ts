@@ -430,6 +430,7 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
     createdAt: Date;
     cardRefundState: string;
     cardRefundOwedCents: number;
+    cardRefundStoppedCents: number;
     cardRefundRefusedCents: number;
     cardRefundUnansweredCents: number;
     handBackOwedCents: number;
@@ -479,6 +480,7 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
     createdAt: true,
     cardRefundState: true,
     cardRefundOwedCents: true,
+    cardRefundStoppedCents: true,
     cardRefundRefusedCents: true,
     cardRefundUnansweredCents: true,
     handBackOwedCents: true,

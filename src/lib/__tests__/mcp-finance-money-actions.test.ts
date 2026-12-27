@@ -781,6 +781,7 @@ describe("list_refund_requests", () => {
   const OUTCOME = {
     cardRefundState: "retrying",
     cardRefundOwedCents: 5_000,
+    cardRefundStoppedCents: 0,
     cardRefundRefusedCents: 0,
     cardRefundUnansweredCents: 0,
     handBackOwedCents: 0,

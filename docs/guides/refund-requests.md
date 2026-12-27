@@ -95,10 +95,11 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    later, the part owed again drops out of **Refunded** until it is paid.
    Appeals share the payment's remaining balance, newest first, even across pages.
    An older card appeal counts the card refunds made as it was approved, where the
-   records show they were its own. For an appeal approved before 21 June 2026 the
-   app can also count another refund of exactly the approved amount, if it was made
-   while the appeal waited and nothing records what it was for. A line gives any amount with **no refund
-   recorded against this appeal**: the card plan fell short, another refund used
+   records show they were its own. Approvals before 6 October 2026 did not record
+   their card and bank parts. For those the app can also count another refund of
+   exactly the approved amount, if it was made while the appeal waited and nothing
+   records what it was for. A line gives any amount with **no refund recorded
+   against this appeal**: the card plan fell short, another refund used
    up the payment's balance, or an older appeal has no task or matching refund.
    It may have been refunded another way, so check Stripe, Xero and the bank
    records with the treasurer before paying it. Nothing in the app clears the
