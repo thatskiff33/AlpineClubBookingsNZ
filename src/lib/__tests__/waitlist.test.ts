@@ -2265,7 +2265,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
 
     mockTxBookingFindMany.mockReset();
     mockTxBookingFindMany.mockResolvedValueOnce(queue).mockResolvedValue([]);
-    const key = { id: "q1", createdAt: queue[0]!.createdAt, offeredLodgeId: "lodge-1" };
+    const key = { id: "q1", createdAt: queue[0]!.createdAt, lodgeId: "lodge-1", offeredLodgeId: "lodge-1" };
     const { offeredBookingId } = await processWaitlistForDates(range, CLUB_FORMAT_TEST, { key, run: [key] });
     expect(offeredBookingId).toBe("q2");
   });

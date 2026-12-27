@@ -808,9 +808,9 @@ describe("email-templates", () => {
       // And the close tells them to do nothing, which is what #2648 already
       // asked of them — the two messages must not disagree.
       expect(html).toContain("You do not need to do anything");
-      expect(html).toContain(
-        "We will email you again as soon as a spot opens up for these nights",
-      );
+      // True whether or not offers are paused at the lodge (ALP-1211).
+      expect(html).toContain("We will email you if we can offer you a place.");
+      expect(html).not.toContain("as soon as a spot opens");
 
       // Same call to action as its sibling.
       expect(html).toContain("View Booking");

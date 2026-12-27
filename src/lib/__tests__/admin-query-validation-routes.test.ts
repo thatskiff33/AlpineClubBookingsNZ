@@ -410,21 +410,26 @@ describe("admin query validation and pagination", () => {
             lodge: { active: true },
             waitlistAlternateLodges: [],
           })),
-        );
+        )
+        // Why the silenced one has no number (ALP-1211).
+        .mockResolvedValueOnce([{ id: "booking-4", noEmails: true, lodge: { active: true } }]);
       mocks.bookingCount.mockResolvedValue(5);
 
       const response = await getWaitlist(request("/api/admin/waitlist?page=2&pageSize=3"));
       const body = await response.json();
 
       expect(
-        body.entries.map((entry: { id: string; waitlistPosition: number | null }) => [
-          entry.id,
-          entry.waitlistPosition,
-        ]),
+        body.entries.map(
+          (entry: { id: string; waitlistPosition: number | null; waitlistPausedReason: string | null }) => [
+            entry.id,
+            entry.waitlistPosition,
+            entry.waitlistPausedReason,
+          ],
+        ),
       ).toEqual([
-        ["booking-3", 3],
-        ["booking-4", null],
-        ["booking-5", null],
+        ["booking-3", 3, null],
+        ["booking-4", null, "silenced"],
+        ["booking-5", null, null],
       ]);
       // The board lists the queue in its own join order.
       expect(mocks.bookingFindMany.mock.calls[0]![0]).toMatchObject({

@@ -58,16 +58,12 @@ const REVIEWED_POSITION_KEYS: string[] = [
   "src/app/(admin)/admin/booking-desk/waitlist/page.tsx :: waitlistPosition: number | null;",
   // The member record card's preview type.
   "src/app/(admin)/admin/membership/members/[id]/_components/member-seasonal-membership-card.tsx :: waitlistPosition: number | null;",
-  // The pay-door cards' prop: its type, its destructure and its render.
-  "src/app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx :: Position: #{waitlistPosition}",
-  "src/app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx :: waitlistPosition,",
-  "src/app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx :: waitlistPosition: number | null;",
   // Return-to-waitlist: the audit metadata, the transaction result, the response.
   "src/app/api/admin/bookings/[id]/return-to-waitlist/route.ts :: waitlistPosition,",
   "src/app/api/admin/bookings/[id]/return-to-waitlist/route.ts :: waitlistPosition,",
   "src/app/api/admin/bookings/[id]/return-to-waitlist/route.ts :: waitlistPosition: result.displayedWaitlistPosition,",
   // The admin waitlist API's response field.
-  "src/app/api/admin/waitlist/route.ts :: waitlistPosition: positions.get(b.id) ?? null,",
+  "src/app/api/admin/waitlist/route.ts :: waitlistPosition: positions.get(b.id)?.position ?? null,",
   // The member record preview's serialiser: its parameter and its output key.
   "src/lib/seasonal-membership-assignments.ts :: function serializeBookingSummary(booking: BookingPreviewRecord, waitlistPosition: number | null) {",
   "src/lib/seasonal-membership-assignments.ts :: waitlistPosition,",

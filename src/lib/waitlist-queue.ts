@@ -161,27 +161,52 @@ export function orderWaitlistOpportunities<T extends WaitlistQueueEntry>(
     );
   }
   return crossLodgeOrder === "MERGED"
-    ? [...own, ...cross].sort(
-        (a, b) =>
-          a.candidate.createdAt.getTime() - b.candidate.createdAt.getTime() ||
-          // An exact tie: own-lodge before cross-lodge, which also puts an
-          // entry's own lodge before its own cross-lodge opportunity.
-          Number(a.cross) - Number(b.cross) ||
-          compareOrdinal(a.candidate.id, b.candidate.id),
+    ? [...own, ...cross].sort((a, b) =>
+        compareMergedOrder(opportunityPlace(a), opportunityPlace(b)),
       )
     : [...own, ...cross];
 }
 
+/** Where one opportunity, waiting or lapsed, stands in the queue. */
+type WaitlistOpportunityPlace = { id: string; createdAt: Date; cross: boolean };
+
+function opportunityPlace(
+  opportunity: WaitlistOpportunity<WaitlistQueueEntry>,
+): WaitlistOpportunityPlace {
+  const { id, createdAt } = opportunity.candidate;
+  return { id, createdAt, cross: opportunity.cross };
+}
+
 /**
- * One offer that lapsed (#5410): the booking, its join time (to order the
- * passes, `compareWaitlistJoinOrder`), and the lodge whose place it was offered
- * (`waitlistOfferedLodgeId` for a cross-lodge offer, else its own).
+ * The `MERGED` order. On an exact tie, own-lodge before cross-lodge, which also
+ * puts an entry's own lodge before its own cross-lodge opportunity. Among
+ * opportunities of one kind it is `compareWaitlistJoinOrder`.
+ */
+function compareMergedOrder(
+  a: WaitlistOpportunityPlace,
+  b: WaitlistOpportunityPlace,
+): number {
+  return (
+    a.createdAt.getTime() - b.createdAt.getTime() ||
+    Number(a.cross) - Number(b.cross) ||
+    compareOrdinal(a.id, b.id)
+  );
+}
+
+/**
+ * One offer that lapsed (#5410): the booking, its join time (its place in the
+ * queue, `compareWaitlistJoinOrder`), its own lodge, and the lodge whose place it
+ * was offered (`waitlistOfferedLodgeId` for a cross-lodge offer, else its own).
  */
 export type WaitlistLapseKey = {
   id: string;
   createdAt: Date;
+  lodgeId: string;
   offeredLodgeId: string;
 };
+
+const isCrossLodgeLapse = (key: WaitlistLapseKey) =>
+  key.offeredLodgeId !== key.lodgeId;
 
 /**
  * What `expireStaleOffers` hands one offer pass: the lapse whose place the pass
@@ -193,9 +218,27 @@ export type WaitlistLapse = {
 };
 
 /**
+ * Whether a pass must read the club's cross-lodge order: a cross-lodge
+ * opportunity is waiting, or the lapse was one. The lapsed entry may have left
+ * the queue and taken the only cross-lodge opportunity with it, and where its
+ * place was still depends on the setting (ALP-1211).
+ */
+export function waitlistOffersNeedCrossLodgeOrder(
+  opportunities: { cross: readonly unknown[] },
+  lapse?: WaitlistLapse,
+): boolean {
+  return (
+    opportunities.cross.length > 0 ||
+    (lapse !== undefined && isCrossLodgeLapse(lapse.key))
+  );
+}
+
+/**
  * The order an offer pass walks: `orderWaitlistOpportunities`, then, for a pass
  * that re-offers a lapsed place, `rotateWaitlistOpportunitiesAfterLapse`. Every
  * caller but `expireStaleOffers` passes no lapse and walks the plain order.
+ * `crossLodgeOrder` may be `null` only when `waitlistOffersNeedCrossLodgeOrder`
+ * is false.
  */
 export function orderWaitlistOffers<T extends WaitlistQueueEntry>(
   opportunities: {
@@ -205,6 +248,14 @@ export function orderWaitlistOffers<T extends WaitlistQueueEntry>(
   crossLodgeOrder: WaitlistCrossLodgeOrder | null,
   lapse?: WaitlistLapse,
 ): WaitlistOpportunity<T>[] {
+  if (
+    crossLodgeOrder === null &&
+    waitlistOffersNeedCrossLodgeOrder(opportunities, lapse)
+  ) {
+    throw new Error(
+      "The waitlist offer pass needs the club's cross-lodge order when a cross-lodge opportunity is waiting or lapsed (#5402, ALP-1211).",
+    );
+  }
   return rotateWaitlistOpportunitiesAfterLapse(
     orderWaitlistOpportunities(opportunities, crossLodgeOrder),
     crossLodgeOrder,
@@ -223,14 +274,18 @@ export function orderWaitlistOffers<T extends WaitlistQueueEntry>(
  *
  * The lapsed opportunity itself is matched by booking and offered lodge, so a
  * cross-lodge lapse moves only the opportunity at the offered lodge in its own
- * pass. Under `OWN_LODGE_FIRST` each part (own-lodge, then cross-lodge) is
- * rotated on its own, but the lapsed opportunities go after BOTH parts: a
+ * pass. Under `OWN_LODGE_FIRST` the part it stood in (own-lodge or cross-lodge)
+ * is rotated and the other is not, but the lapsed opportunities go after BOTH parts: a
  * member who just lapsed is behind everyone who has not had the offer, opt-ins
  * from other lodges included (owner decision, 23 Nov 2026, #5410). Under
- * `MERGED` the list is one part. A key that matches nothing rotates nothing,
- * but the run's other lapses still move to the end; with none, the order is
- * unchanged. Never applied by the position reader: positions (`INV-CAP-041`) do
- * not change when an offer lapses.
+ * `MERGED` the list is one part.
+ *
+ * The start is the lapsed opportunity's own place in the order, found by
+ * comparison, so it is the same when the entry is not in the list at all: its
+ * lodge was deactivated or "No emails" was turned on while the offer stood
+ * (ALP-1211). Starting from the front there would offer the place again to
+ * those who had their turn before it. Never applied by the position reader:
+ * positions (`INV-CAP-041`) do not change when an offer lapses.
  */
 function rotateWaitlistOpportunitiesAfterLapse<T extends WaitlistQueueEntry>(
   ordered: readonly WaitlistOpportunity<T>[],
@@ -247,14 +302,25 @@ function rotateWaitlistOpportunitiesAfterLapse<T extends WaitlistQueueEntry>(
   const isOtherLapse = (opportunity: WaitlistOpportunity<T>) =>
     opportunity.candidate.id !== lapse.key.id &&
     lapse.run.some((key) => key.id === opportunity.candidate.id);
-  const parts =
+  const lapsed: WaitlistOpportunityPlace = {
+    ...lapse.key,
+    cross: isCrossLodgeLapse(lapse.key),
+  };
+  // Within one part every opportunity is of one kind, so the `MERGED` order is
+  // that part's order too.
+  const startAfterLapsed = (part: readonly WaitlistOpportunity<T>[]) => {
+    const start = part.findIndex(
+      (o) => compareMergedOrder(opportunityPlace(o), lapsed) > 0,
+    );
+    return start === -1 ? part : [...part.slice(start), ...part.slice(0, start)];
+  };
+  const walk =
     crossLodgeOrder === "MERGED"
-      ? [ordered]
-      : [ordered.filter((o) => !o.cross), ordered.filter((o) => o.cross)];
-  const walk = parts.flatMap((part) => {
-    const at = part.findIndex(isPivot);
-    return at === -1 ? part : [...part.slice(at + 1), ...part.slice(0, at + 1)];
-  });
+      ? startAfterLapsed(ordered)
+      : [false, true].flatMap((cross) => {
+          const part = ordered.filter((o) => o.cross === cross);
+          return cross === lapsed.cross ? startAfterLapsed(part) : part;
+        });
   // The lapses leave their part for the end of the whole walk (owner decision,
   // 23 Nov 2026): "own lodge first" does not protect a member who just lapsed.
   return [
@@ -420,8 +486,29 @@ export function isWaitlistPositionShown(row: {
 }
 
 /**
+ * Why a waiting entry is not being considered: "No emails" is on, or its own
+ * lodge is deactivated. `silenced` is given when both are true.
+ */
+export type WaitlistPausedReason = "silenced" | "lodge_deactivated";
+
+/** What a screen shows for one entry. */
+export type DisplayedWaitlistPosition = {
+  position: number | null;
+  /**
+   * Set only when the entry is paused. `position` can be `null` without it (an
+   * offered entry, or one that changed between the caller's read and this one):
+   * a screen then shows its ordinary text and no number.
+   */
+  pausedReason: WaitlistPausedReason | null;
+};
+
+/**
  * Show a number only for entries still in the live queue. In particular,
  * never insert a hypothetical position for a lodge that has closed.
+ *
+ * The reason a waiting entry has no number is read from the entry itself, never
+ * inferred from the missing number: the caller's row can be older than the queue
+ * read here (ALP-1211).
  */
 export async function getDisplayedWaitlistPositions(
   db: WaitlistPositionDb,
@@ -429,13 +516,48 @@ export async function getDisplayedWaitlistPositions(
     status: BookingStatus;
     noEmails: boolean;
   })[],
-): Promise<Map<string, number | null>> {
+): Promise<Map<string, DisplayedWaitlistPosition>> {
   const positions = await getWaitlistPositions(
     db,
     rows.filter(isWaitlistPositionShown),
     "display",
   );
-  return new Map(rows.map((row) => [row.id, positions.get(row.id) ?? null]));
+  const reasons = await readWaitlistPausedReasons(
+    db,
+    rows
+      .filter(
+        (row) =>
+          row.status === BookingStatus.WAITLISTED && !positions.has(row.id),
+      )
+      .map((row) => row.id),
+  );
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      {
+        position: positions.get(row.id) ?? null,
+        pausedReason: reasons.get(row.id) ?? null,
+      },
+    ]),
+  );
+}
+
+/** The two halves of `waitlistCandidateWhere` that pause an entry, as reasons. */
+async function readWaitlistPausedReasons(
+  db: Pick<WaitlistPositionDb, "booking">,
+  ids: string[],
+): Promise<Map<string, WaitlistPausedReason>> {
+  const reasons = new Map<string, WaitlistPausedReason>();
+  if (ids.length === 0) return reasons;
+  const entries = await db.booking.findMany({
+    where: { id: { in: ids }, status: BookingStatus.WAITLISTED },
+    select: { id: true, noEmails: true, lodge: { select: { active: true } } },
+  });
+  for (const entry of entries) {
+    if (entry.noEmails) reasons.set(entry.id, "silenced");
+    else if (!entry.lodge.active) reasons.set(entry.id, "lodge_deactivated");
+  }
+  return reasons;
 }
 
 /**
@@ -451,5 +573,5 @@ export async function getReturnedWaitlistPosition(
   const shown = await getDisplayedWaitlistPositions(db, [
     { ...key, status: BookingStatus.WAITLISTED },
   ]);
-  return { quoted, shown: shown.get(key.id) ?? null };
+  return { quoted, shown: shown.get(key.id)?.position ?? null };
 }

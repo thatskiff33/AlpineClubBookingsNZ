@@ -19,6 +19,7 @@ import {
   orderWaitlistOffers,
   splitWaitlistOpportunities,
   waitlistCandidateWhere,
+  waitlistOffersNeedCrossLodgeOrder,
   type WaitlistLapse,
 } from "@/lib/waitlist-queue";
 import { getNonMemberHoldPolicy } from "./cancellation";
@@ -456,12 +457,15 @@ export async function processWaitlistForDates(freedDates: {
 
       // One "opportunity" is a candidate considered at one lodge, walked in
       // `waitlist-queue.ts`'s order (#5402, rotated after a lapse by #5410);
-      // the cross-lodge order is read only when a cross-lodge one exists.
+      // the cross-lodge order is read only when a cross-lodge one is waiting or
+      // lapsed (ALP-1211).
       const split = splitWaitlistOpportunities(candidates, {
         freedLodgeId,
         defaultLodgeId,
       });
-      const crossOrder = split.cross.length === 0 ? null : await getWaitlistCrossLodgeOrder(tx);
+      const crossOrder = waitlistOffersNeedCrossLodgeOrder(split, lapse)
+        ? await getWaitlistCrossLodgeOrder(tx)
+        : null;
       const opportunities = orderWaitlistOffers(split, crossOrder, lapse);
 
       for (const { candidate, offerLodgeId, cross } of opportunities) {
@@ -1324,7 +1328,7 @@ export async function expireStaleOffers(format: ClubFormat): Promise<{
   // A pass that fails (it throws, or its transaction failed: `failed`) is logged
   // and counted, and the rest still run; the reverts are already committed.
   const lapses = staleOffers
-    .map((offer) => ({ offer, key: { id: offer.id, createdAt: offer.createdAt, offeredLodgeId: offer.waitlistOfferedLodgeId ?? offer.lodgeId } }))
+    .map((offer) => ({ offer, key: { id: offer.id, createdAt: offer.createdAt, lodgeId: offer.lodgeId, offeredLodgeId: offer.waitlistOfferedLodgeId ?? offer.lodgeId } }))
     .sort((a, b) => compareWaitlistJoinOrder(a.key, b.key));
   const run = lapses.map(({ key }) => key);
   let failedReofferCount = 0;

@@ -206,23 +206,30 @@ async function shown(ids: string[]): Promise<Record<string, number | null>> {
     select: { id: true, lodgeId: true, checkIn: true, checkOut: true, createdAt: true, status: true, noEmails: true },
   });
   const positions = await queue.getDisplayedWaitlistPositions(prisma, rows);
-  return Object.fromEntries(ids.map((id) => [id, positions.get(id) ?? null]));
+  return Object.fromEntries(ids.map((id) => [id, positions.get(id)?.position ?? null]));
 }
 
 /** The same, through the admin waitlist API handler. Absent = not listed. */
 async function shownByAdminApi(from: string, to: string): Promise<Record<string, number | null>> {
-  const ours: Record<string, number | null> = {};
+  const entries = await adminApiEntries(from, to);
+  return Object.fromEntries(entries.map((entry) => [entry.id, entry.waitlistPosition]));
+}
+
+/** This suite's entries on the admin board, with why each is paused (ALP-1211). */
+async function adminApiEntries(from: string, to: string) {
+  type BoardEntry = { id: string; waitlistPosition: number | null; waitlistPausedReason: string | null };
+  const ours: BoardEntry[] = [];
   for (let page = 1; ; page += 1) {
     const response = await adminWaitlistGet(
       new NextRequest(`http://localhost/api/admin/waitlist?from=${from}&to=${to}&pageSize=100&page=${page}`),
     );
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
-      entries: Array<{ id: string; waitlistPosition: number | null }>;
+      entries: BoardEntry[];
       total: number;
     };
     for (const entry of body.entries) {
-      if (entry.id.startsWith(PREFIX)) ours[entry.id] = entry.waitlistPosition;
+      if (entry.id.startsWith(PREFIX)) ours.push(entry);
     }
     if (body.entries.length === 0 || page * 100 >= body.total) return ours;
   }
@@ -445,6 +452,27 @@ async function deleteCrossLodgeSeason() {
       }
       expect(await shown([first, next])).toEqual({ [first]: 1, [next]: 2 });
       expect(await waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST)).toMatchObject({ offeredBookingId: first });
+    });
+
+    it("says why each paused entry has no number, and nothing for an offered one (ALP-1211)", async () => {
+      const nights = { checkIn: "2031-08-25", checkOut: "2031-08-27" };
+      const [waiting, silenced, closed, offered] = ["whya", "whyb", "whyc", "whyd"].map((tag) => `${PREFIX}${tag}`) as [string, string, string, string];
+      await seed({ id: waiting, ...nights, createdAt: joined(1) });
+      await seed({ id: silenced, ...nights, createdAt: joined(2), noEmails: true });
+      await seed({ id: closed, ...nights, lodgeId: LODGE_B, createdAt: joined(3) });
+      await seed({ id: offered, ...nights, lodgeId: LODGE_B, createdAt: joined(4), status: "WAITLIST_OFFERED", waitlistOfferExpiresAt: day("2026-07-03") });
+      await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
+      try {
+        const entries = await adminApiEntries(nights.checkIn, nights.checkOut);
+        expect(entries.map((entry) => [entry.id, entry.waitlistPosition, entry.waitlistPausedReason])).toEqual([
+          [waiting, 1, null],
+          [silenced, null, "silenced"],
+          [closed, null, "lodge_deactivated"],
+          [offered, null, null],
+        ]);
+      } finally {
+        await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
+      }
     });
 
     it("offers a priced alternate only after it reopens", async () => {
@@ -697,6 +725,35 @@ async function deleteCrossLodgeSeason() {
         expect(offeredBookingId).toBe(x1);
       } finally {
         // Bookings do not reference a season, so the season can go now.
+        await setCapacity(LODGE_A, 0);
+        await deleteCrossLodgeSeason();
+      }
+    });
+
+    it.each([
+      ["its own lodge was deactivated", "gonec", "2031-11-14", "2031-11-16"],
+      ["it was silenced", "gones", "2031-11-24", "2031-11-26"],
+    ] as const)("under MERGED, a cross-lodge offer that lapses after %s goes to the next entry, not back to the front (ALP-1211)", async (why, tag, checkIn, checkOut) => {
+      // F (lodge A), X (lodge B, opted into A) and G (lodge A) joined in that
+      // order. F has had its turn; X's offer of lodge A lapses while X is paused,
+      // so X is not in the list the pass walks.
+      await setCrossLodgeOrder("MERGED");
+      const [f, x, g] = [`${PREFIX}${tag}f`, `${PREFIX}${tag}x`, `${PREFIX}${tag}g`];
+      const silenced = why === "it was silenced";
+      await createCrossLodgeSeason();
+      try {
+        await seed({ id: f, checkIn, checkOut, createdAt: joined(1) });
+        await seed({
+          id: x, lodgeId: LODGE_B, checkIn, checkOut, createdAt: joined(2), alternates: [LODGE_A], noEmails: silenced,
+          status: "WAITLIST_OFFERED", waitlistOfferExpiresAt: day("2026-06-30"), offeredLodgeId: LODGE_A,
+        });
+        await seed({ id: g, checkIn, checkOut, createdAt: joined(3) });
+        if (!silenced) await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
+        await setCapacity(LODGE_A, 2);
+        await waitlist.expireStaleOffers(CLUB_FORMAT_TEST);
+        expect(await statuses([f, x, g])).toEqual({ [f]: "WAITLISTED", [x]: "WAITLISTED", [g]: "WAITLIST_OFFERED" });
+      } finally {
+        await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
         await setCapacity(LODGE_A, 0);
         await deleteCrossLodgeSeason();
       }

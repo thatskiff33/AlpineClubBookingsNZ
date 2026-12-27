@@ -7,6 +7,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import { AlertTriangle } from "lucide-react";
 import { formatCents } from "@/lib/utils";
 import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
+import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -85,6 +86,8 @@ interface WaitlistEntry {
   guestCount: number;
   status: string;
   waitlistPosition: number | null;
+  /** Set only while the entry is paused, read with the position (ALP-1211). */
+  waitlistPausedReason: WaitlistPausedReason | null;
   waitlistOfferedAt: string | null;
   waitlistOfferExpiresAt: string | null;
   requiresAdminReview: boolean;
@@ -171,15 +174,21 @@ function getWaitlistActionContext(clubTime: BoundClubTime, entry: WaitlistEntry)
   // silenced it shows no position and is not counted in the positions of the
   // members behind it; clearing the switch puts it back in its original place
   // (owner decision, 22 Nov 2026, #5402; `INV-LOCKOUT-060`).
-  if (entry.noEmails) {
+  if (entry.waitlistPausedReason === "silenced") {
     return "Silenced — will not be offered while emails are off";
+  }
+
+  if (entry.waitlistPausedReason === "lodge_deactivated") {
+    return "Offers paused while this lodge is deactivated. The entry keeps its original join time.";
   }
 
   if (entry.waitlistPosition) {
     return `Position #${entry.waitlistPosition} waiting for capacity`;
   }
 
-  return "Offers paused while this lodge is deactivated. The entry keeps its original join time.";
+  // No number and no reason: the entry changed between the two reads. Never
+  // say it is paused without being told so.
+  return "Waiting for capacity";
 }
 
 function offerEmailDetail(clubTime: BoundClubTime, delivery: WaitlistOfferEmailDelivery) {

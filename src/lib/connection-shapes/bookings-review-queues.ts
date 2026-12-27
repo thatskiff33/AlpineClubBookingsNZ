@@ -14,7 +14,8 @@
  * officers who reviewed a request, the controls only a website decision uses
  * (the officer's guest and promo entry, the request `version`, a proposal's
  * hash), each promo code's per-member allocation rows (the redemptions report
- * answers usage), and the internals of an email delivery attempt.
+ * answers usage), the internals of an email delivery attempt, and which pause
+ * a waitlist entry is under (the catalogue entry says when there is no place).
  */
 import type {
   AdminReviewStatus,
@@ -44,6 +45,7 @@ import type { ExceptionProposalSnapshot, FrozenPolicyExceptionEvidence } from "@
 import type { BookingReviewReasonCode } from "@/lib/booking-review";
 import { connectionShapeFor, type ConnectionShapeFor } from "@/lib/connection-projection";
 import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
+import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 
 // ── Occupancy ───────────────────────────────────────────────────────────────
 
@@ -363,6 +365,8 @@ export interface AdminWaitlistEntry {
   guests: QueueGuest[];
   status: BookingStatus;
   waitlistPosition: number | null;
+  /** Why no offers are being made to a waiting entry; null when it is not paused. */
+  waitlistPausedReason: WaitlistPausedReason | null;
   waitlistOfferedAt: string | null;
   waitlistOfferExpiresAt: string | null;
   requiresAdminReview: boolean;
