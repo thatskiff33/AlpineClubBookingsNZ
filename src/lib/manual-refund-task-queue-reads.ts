@@ -2,6 +2,8 @@ import "server-only";
 
 import { ManualRefundTaskKind, Prisma } from "@prisma/client";
 
+import { BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY } from "@/lib/bank-refund-void-follow-up-copy";
+import { followUpNotesStillRetired } from "@/lib/bank-refund-void-follow-up-retired";
 import logger from "@/lib/logger";
 import {
   REOPENABLE_DISMISSAL_LIST_MAX,
@@ -10,6 +12,7 @@ import {
 import type { DismissedManualRefundTaskRow } from "@/lib/manual-refund-task-queue-payload";
 import { readPaymentHandBackTasks, type HandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
+import { asRecord } from "@/lib/xero-json";
 
 /**
  * The finance settlement queue's SECONDARY reads, and the rule that neither of
@@ -81,7 +84,7 @@ export function readOrDegrade<T>(
  * closed: with either read missing, a disputed card payment's hand-back offers no
  * Dismiss or Reduce, and the server, which re-reads both under its locks, decides.
  */
-export async function readOpenTaskDisputes(
+async function readOpenTaskDisputes(
   db: Parameters<typeof readDisputesByBookingId>[0] & Parameters<typeof readPaymentHandBackTasks>[0],
   tasks: readonly { bookingId: string }[],
 ): Promise<Map<string, HandBackDisputeContext>> {
@@ -96,6 +99,35 @@ export async function readOpenTaskDisputes(
     const payments = new Set(disputes.flatMap((dispute) => dispute.paymentId ?? []));
     return [bookingId, { disputes, paymentTasks: paymentTasks.rows.filter((task) => task.paymentId !== null && payments.has(task.paymentId)) }];
   }));
+}
+
+/**
+ * #5678: the open tasks with each re-confirmed bank refund worded by its note as it stands now: one retired when the
+ * item was raised and really voided since is a voided note, answerable again and with no Undo
+ * (`followUpNotesStillRetired`). Should that read fail, the item keeps what it recorded, and the server, which asks
+ * under its locks, decides.
+ */
+export async function withRetirementsStillStanding<T extends Parameters<typeof followUpNotesStillRetired>[1][number]>(
+  db: Parameters<typeof followUpNotesStillRetired>[0], tasks: T[],
+): Promise<T[]> {
+  const retired = await readOrDegrade(followUpNotesStillRetired(db, tasks).then((ids) => [...ids]), "retired credit notes on the open tasks");
+  if (retired.unavailable) return tasks;
+  const standing = new Set(retired.rows);
+  return tasks.map((task) => {
+    const context = asRecord(task.reviewContext);
+    const followUp = asRecord(context?.[BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]);
+    return followUp?.retiredNotFoundInXero === true && !standing.has(task.id)
+      ? { ...task, reviewContext: { ...context, [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: { ...followUp, retiredNotFoundInXero: false } } }
+      : task;
+  });
+}
+
+/** What the queue shows of its open tasks as things stand now: #5678's note wording, and the disputes on their bookings (#4516). */
+export async function readOpenTasksAsTheyStand<T extends Parameters<typeof withRetirementsStillStanding>[1][number] & { bookingId: string }>(
+  db: Parameters<typeof readOpenTaskDisputes>[0] & Parameters<typeof withRetirementsStillStanding>[0], tasks: T[],
+): Promise<{ shown: T[]; disputes: Map<string, HandBackDisputeContext> }> {
+  const disputes = await readOpenTaskDisputes(db, tasks);
+  return { shown: await withRetirementsStillStanding(db, tasks), disputes };
 }
 
 /**

@@ -3086,6 +3086,30 @@ as any hand-back's completion does, and writes NO `REFUNDED` event: the money
 moved once. OPEN -> DISMISSED is "the club keeps it", with a reason. The
 previous app version completes it as an ordinary hand-back.
 
+**#5678: Undo retirement completes it with its original note** (`INV-PAY-189`).
+Finance confirms the organisation and a reason after a fresh sign-in; the
+original note must pass the live status, contact, currency, amount and invoice
+checks and have no replacement. A follow-up another note's void raised closes
+with it only when both notes name one hand-back for one amount; one that may be
+the same refund stops the undo if the records cannot hold both. So do open
+hand-backs that, with the note, would give back more than was paid, and one
+raised, or put back on the queue, since the retirement where the records do not
+hold the note's refund (always for a refund request's note; never a booking edit's). A later transfer's
+own never does by itself. Internal answer `retirement-undone` uses the
+same OPEN -> COMPLETED resolver under `lock(1)`, Payment row, then links.
+Refund detail, bank line, total and closure commit together. Several picks
+complete in order, the last restoring their shared note; until then each
+earlier one takes off the note's "picked in full" marker, so if the undo stops
+there its refund is offered to pick again (`partly-picked`). Each completed task's
+key gains `#undone:<taskId>`, permitting a later retirement to raise a new item.
+The remaining retired links are claimed only while marked and DELETED, then
+written live, with the audit row in that transaction; the existing recount
+follows outside it, owed on the link until it finishes (`recountOwed`). Retry can
+finish partial progress, the recount included. A dismissed item must be returned to the queue first.
+Card cash stays refunded; Undo restores note cover, never pays again or creates
+a note. A real void can apply afterwards. Report-only bank follow-up does not
+disable this explicit Undo.
+
 **#4042: so does a group organiser's, except that it cannot be dismissed.** An
 organiser's cancel of a group paid by Internet Banking raises the task OPEN on
 the organiser's booking, inside the first per-child claim that books a
@@ -5961,6 +5985,12 @@ card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   finds all it would raise held by a voided or retired note (#6010,
   `INV-ADDPAY-069`): no Xero call, Retry refused (409), shown as "Waiting for an
   officer". Held in part, it raises the rest and ends as usual
+retired refund-note link, marked DELETED -> live only through explicit Undo
+  retirement (#5678, `INV-PAY-189`), never an ordinary live sync. Requires the
+  original live note, no replacement, and the guarded retirement claim. Once a
+  real void is recorded (stored VOIDED) the link is voided, not retired: no
+  Undo, and the ordinary voided-note answers apply;
+  account-credit notes are excluded. A real Xero void still applies afterwards.
 voided or retired card refund note, unanswered -> answered `fresh-note`,
   `recorded-in-xero` or `none-needed` by one officer, once (#6010,
   `INV-ADDPAY-069`; a retired one never `fresh-note`); unanswered -> `spare` by

@@ -525,6 +525,11 @@ waiting gates take runner slots the jobs they wait for could use, and can
 lengthen the queue. That cost arises only in a run that would once have timed out; a run
 whose jobs start promptly releases the gate as soon as they finish.
 
+A job's limit covers its checkout too. The `Real-PostgreSQL suites (n/4)` shards
+and `Advisory-lock race protocol` read no git history, so they download one
+commit, not all of it (ALP-1228, ALP-1232;
+[`docs/TESTING.md`](docs/TESTING.md) says what holds them to that).
+
 **A waiting gate rides out a brief Actions API outage, and nothing else**
 (#5362). Both waiting gates (`require-test-shards.mjs` and
 `wait-for-run-artifacts.mjs`) read the API through `getActionsApiJson`. An

@@ -43,8 +43,9 @@ export const STEP_UP_OPERATIONS = [
   { file: "src/lib/booking-import/refund-credit.ts", exportName: "giveImportedRefundAsCredit" },
   { file: "src/lib/bank-refund-void-follow-up.ts", exportName: "pickRefundForUnmatchedVoid" },
   { file: "src/lib/card-refund-void-answer.ts", exportName: "answerVoidedCardRefundNote" },
-  // #5233: retiring a refund-note link Xero cannot find cannot be undone.
+  // #5678, decision C: retiring a refund-note link and undoing it both need fresh proof.
   { file: "src/lib/xero-refund-note-not-found.ts", exportName: "retireRefundNoteXeroCannotFind" },
+  { file: "src/lib/xero-refund-note-undo-retirement.ts", exportName: "undoRefundNoteRetirement" },
   { file: "src/lib/member-contact-erasure.ts", exportName: "MEMBER_CONTACT_ERASURE_PATCH" },
   // Not destructive, but a whole person's record in one file (#4915): an admin
   // handler that builds a subject access report asks for the same fresh proof as
@@ -151,6 +152,7 @@ export const STEP_UP_ROUTES = [
   { method: "POST", file: "src/app/api/admin/payments/bank-refund-voids/[id]/pick/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/card-refund-voids/[id]/answer/route.ts" },
   { method: "POST", file: "src/app/api/admin/xero/refund-notes/retire-not-found/route.ts" },
+  { method: "POST", file: "src/app/api/admin/xero/refund-notes/undo-retirement/route.ts" },
   { method: "PATCH", file: "src/app/api/admin/booking-change-requests/[id]/route.ts" },
   { method: "PATCH", file: "src/app/api/admin/booking-exception-requests/[id]/route.ts" },
   { method: "POST", file: "src/app/api/admin/booking-change-requests/[id]/quote/route.ts" },
