@@ -68,13 +68,13 @@ const LIVE_OVERLAP_MARK_WHERE = {
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 
 const LIVE_MARK_SELECT = {
-  id: true, amountCents: true, status: true, overlapXeroCashCredit: { select: { id: true, kind: true, documentDate: true, totalCents: true } },
+  id: true, amountCents: true, status: true, overlapXeroCashCredit: { select: { id: true, kind: true, documentDate: true, totalCents: true, remainingCents: true } },
 } as const satisfies Prisma.AdminCreditAdjustmentRequestSelect;
 
 /** A live mark's row as its readers use it; none for a row that names no document, which a check constraint forbids. */
 const liveMark = ({ id, amountCents, status, overlapXeroCashCredit: document }: Prisma.AdminCreditAdjustmentRequestGetPayload<{ select: typeof LIVE_MARK_SELECT }>): GrantOverlapMark[] =>
   document === null ? [] : [{ requestId: id, amountCents, pending: status === "PENDING", document: {
-    id: document.id, kind: document.kind, documentDate: document.documentDate ? calendarDateOfDateOnlyInstant(document.documentDate) : null, totalCents: document.totalCents,
+    id: document.id, kind: document.kind, documentDate: document.documentDate ? calendarDateOfDateOnlyInstant(document.documentDate) : null, totalCents: document.totalCents, remainingCents: document.remainingCents,
   } }];
 
 type EarlierGrantDb = Prisma.TransactionClient & { clubTimeSettings?: ClubTimeSettingsDelegate };
@@ -86,7 +86,7 @@ export interface GrantOverlapMark {
   /** Waiting for a second officer: it changes nothing yet. */
   pending: boolean;
   /** The document it was recorded against. */
-  document: { id: string; kind: XeroCashCreditKind; documentDate: CalendarDate | null; totalCents: number };
+  document: { id: string; kind: XeroCashCreditKind; documentDate: CalendarDate | null; totalCents: number; remainingCents: number };
 }
 
 /** One ordinary grant that may already be a document's money, and what is left of it to count. */

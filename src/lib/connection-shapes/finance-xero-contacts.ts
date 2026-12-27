@@ -143,7 +143,7 @@ const CASH_CREDIT_QUEUE_FIELDS = {
     convertLimitedBy: true,
     // #5682: marks that an earlier grant's overlap was sorted in Xero, waiting or in force.
     overlapMarks: { requestId: true, grantRequestId: true, memberId: true, amountCents: true, pending: true, grantedOn: true, grantAmountCents: true,
-      document: { kind: true, documentDate: true, totalCents: true } },
+      document: { kind: true, documentDate: true, totalCents: true, remainingCents: true } },
   },
   refreshedAt: true,
 } as const satisfies ConnectionShapeFor<XeroCashCreditQueue>;

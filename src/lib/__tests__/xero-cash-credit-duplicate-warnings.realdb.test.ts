@@ -361,7 +361,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     // Waiting for a second officer: it is shown, and changes nothing.
     expect(await listed()).toEqual([["EARLIER_OWN_MONEY_GRANT", 10_000, 10_000]]);
     expect((await row()).overlapMarks).toEqual([{ requestId, grantRequestId: GRANT, memberId: KIM, amountCents: 10_000, pending: true, grantedOn: "2026-06-20", grantAmountCents: 10_000,
-      document: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000 } }]);
+      document: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000, remainingCents: 20_000 } }]);
     await expect(credit.reviewAdminAdjustmentRequest(KIM, requestId, "APPROVE", REQUESTER)).rejects.toThrow(/different admin/);
 
     const before = { credits: await db.memberCredit.count({ where: { memberId: KIM } }), operations: await db.xeroSyncOperation.count() };

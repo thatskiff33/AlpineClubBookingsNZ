@@ -85,9 +85,9 @@ export function queueOverlapMarks(rows: readonly XeroCashCreditQueueRow[]): List
     [mark.requestId, { ...mark, memberName: names.get(mark.memberId) ?? null }] as const)))).values()];
 }
 
-/** The grant and the document a mark names: "$100.00 granted to Kim Jones on 1 Jul 2026, on the overpayment of $300.00 dated 1 Jun 2026". */
+/** The grant and the document a mark names: "$100.00 granted to Kim Jones on 1 Jul 2026, on the overpayment of $300.00 dated 1 Jun 2026, balance $60.00". */
 const markedGrantText = (mark: ListedMark, amountCents: number, format: ClubFormat) =>
-  `${formatCents(amountCents, format)} granted to ${mark.memberName ?? "another member"} on ${formatStayDateOrNull(mark.grantedOn, format)}, on the ${xeroCashCreditDocumentText(mark.document, format)}`;
+  `${formatCents(amountCents, format)} granted to ${mark.memberName ?? "another member"} on ${formatStayDateOrNull(mark.grantedOn, format)}, on the ${xeroCashCreditDocumentText(mark.document, format)}, balance ${formatCents(mark.document.remainingCents, format)}`;
 
 /** The marks finance recorded, each approved one with Withdraw. */
 export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & { marks: readonly ListedMark[] }) {

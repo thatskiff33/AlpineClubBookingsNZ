@@ -536,8 +536,8 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
 
   // INV-PAY-186: a mark is on the grant, so it shows beside every document the grant counts against.
   it("lists each mark that an overlap was sorted in Xero, naming its own request and the grant's", async () => {
-    const own = { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000 } as const;
-    const other = { kind: "PREPAYMENT", documentDate: null, totalCents: 2_500 } as const;
+    const own = { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000, remainingCents: 6_000 } as const;
+    const other = { kind: "PREPAYMENT", documentDate: null, totalCents: 2_500, remainingCents: 2_500 } as const;
     const marks = [{ requestId: "mark-1", amountCents: 4_000, pending: false, document: { id: "row-op-1", ...own } }, { requestId: "mark-2", amountCents: 1_000, pending: true, document: { id: "elsewhere", ...other } }];
     h.backing.mockResolvedValueOnce(new Map([
       ["row-op-1", { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [earlierGrant(10_000, { marks })], overlapMarks: [

@@ -309,7 +309,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
   describe("marking an overlap as sorted in Xero", () => {
     const GRANT = { requestId: "grant-1", memberId: "member-9", grantedOn: "2026-06-22", amountCents: 10_000, markableCents: 6_000 };
     const MARK = { requestId: "mark-1", grantRequestId: "grant-1", memberId: "member-9", amountCents: 6_000, pending: false, grantedOn: "2026-06-22", grantAmountCents: 10_000,
-      document: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000 } };
+      document: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000, remainingCents: 6_000 } };
     const flagged = (overlapMarks: unknown[] = [], grants: unknown[] = [GRANT]) => ({
       ...QUEUE.rows[0]!,
       overlapMarks,
@@ -372,7 +372,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
       render(<XeroUnallocatedPaymentsPage />);
       const marks = within(await screen.findByRole("region", { name: "Marked as sorted in Xero" }));
       expect(marks.getAllByRole("listitem")).toHaveLength(1);
-      expect(marks.getByRole("listitem")).toHaveTextContent(/60\.00 of .*100\.00 granted to Kim Grant on .*2026, on the overpayment of .*300\.00 dated .*2026/);
+      expect(marks.getByRole("listitem")).toHaveTextContent(/60\.00 of .*100\.00 granted to Kim Grant on .*2026, on the overpayment of .*300\.00 dated .*2026, balance .*60\.00/);
       fireEvent.click(marks.getByRole("button", { name: /^Withdraw the mark for .*60\.00 granted to Kim Grant on .*, on the overpayment of .*300\.00 dated / }));
       const form = within(marks.getByRole("group", { name: "Withdraw this mark" }));
       fireEvent.click(form.getByRole("button", { name: "Withdraw mark" }));
@@ -382,6 +382,14 @@ describe("XeroUnallocatedPaymentsPage", () => {
       fireEvent.click(form.getByRole("button", { name: "Withdraw mark" }));
       expect(await screen.findByText(/Mark for .*60\.00 withdrawn/)).toBeInTheDocument();
       expect(posted()).toEqual([["/api/admin/members/member-9/credits/mark-1/withdraw-mark", { reason: "Wrong grant" }]]);
+    });
+
+    it("tells apart two marks on documents alike but for their balance, in the list and on Withdraw", async () => {
+      serve([{ ...QUEUE.rows[0]!, overlapMarks: [MARK, { ...MARK, requestId: "mark-2", document: { ...MARK.document, remainingCents: 4_500 } }] }]);
+      render(<XeroUnallocatedPaymentsPage />);
+      const marks = within(await screen.findByRole("region", { name: "Marked as sorted in Xero" }));
+      expect(new Set(marks.getAllByRole("listitem").map((item) => item.textContent)).size).toBe(2);
+      expect(new Set(marks.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).size).toBe(2);
     });
 
     it("shows the route's own refusal of a withdrawal, and keeps the form", async () => {
