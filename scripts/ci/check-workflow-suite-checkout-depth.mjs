@@ -297,7 +297,7 @@ export function classifyRunScript(script) {
 /* -------------------------------------------------------------------------- */
 
 /** A git command literal, or a call of a local `git(...)` helper. */
-const GIT_CALL = /(["'`])git\1|\bgit\s*\(/;
+export const GIT_CALL = /(["'`])git\1|\bgit\s*\(/;
 
 /**
  * A repository-root anchor. Tests that `git init` a throwaway repository in a

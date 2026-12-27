@@ -3,8 +3,12 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { parseWorkflowYaml, type WorkflowJob } from "../../../scripts/lib/workflow-yaml.mjs";
+import { GIT_CALL } from "../../../scripts/ci/check-workflow-suite-checkout-depth.mjs";
 import { OWN_JOB_FILES } from "../../../scripts/ci/realdb-files.mjs";
 import { RACE_PROTOCOL_JOB_ID, RACE_PROTOCOL_STEP_NAME, VERIFY_GATE, verifyPolledJobs } from "./helpers/ci-workflow";
+import { reachedTestFiles } from "./helpers/imported-test-files";
+import { stripComments } from "./support/strip-comments";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
  * #5672: the advisory-lock race protocol runs in a job of its own, and that job
@@ -33,6 +37,10 @@ const NAME = "Advisory-lock race protocol";
 const PROTOCOL_FILE = "src/lib/__tests__/concurrency-lock-races.realdb.test.ts";
 const NO_SKIP_STEP_NAME = "Require the race protocol to have really run";
 const REPORT = '"$RUNNER_TEMP/race-protocol-report.json"';
+// The slowest complete run seen, 27 and 28 Dec 2026 (ALP-1228). When normal runs
+// pass it, raise it to what they take and the job's limit with it.
+const SLOWEST_NORMAL_RUN_MINUTES = 21;
+const ROOM_MINUTES = 10;
 
 const steps = () => (job.steps ?? []) as Array<Record<string, unknown>>;
 const step = (name: string) => steps().find((candidate) => candidate.name === name);
@@ -90,8 +98,40 @@ describe("the advisory-lock race protocol's own CI job (#5672)", () => {
       expect(candidate["continue-on-error"], `step "${String(candidate.name)}" is advisory`).toBeUndefined();
     }
     expect(steps().some((candidate) => String(candidate.run ?? "").includes("change-scope"))).toBe(false);
-    expect(Number(job["timeout-minutes"])).toBeGreaterThan(0);
   });
+
+  it("has a time limit with room above its slowest normal run, under the test shards' (ALP-1228)", () => {
+    // A cancelled run fails `verify` with no failed test to read: a slow checkout
+    // did it twice in one night, when normal runs left 4 of the old 25 minutes.
+    // MUTATION (ALP-1228): `timeout-minutes: 25` fails with "expected 25 to be greater than or equal to 31",
+    // `45` with "expected 45 to be less than 45".
+    const limit = Number(job["timeout-minutes"]);
+    expect(limit).toBeGreaterThanOrEqual(SLOWEST_NORMAL_RUN_MINUTES + ROOM_MINUTES);
+    expect(limit).toBeLessThan(Number(jobs["test-shard"]?.["timeout-minutes"]));
+  });
+
+  it("downloads no history, and nothing it runs calls git (ALP-1228)", () => {
+    // Every branch and all history took 11 and 21 minutes to download on a slow
+    // night, and nothing here reads them.
+    // MUTATION (ALP-1228): `fetch-depth: 0` on the checkout fails with
+    // "expected { 'fetch-depth': '0' } to not have property "fetch-depth"".
+    const checkouts = steps().filter((candidate) => String(candidate.uses ?? "").startsWith("actions/checkout@"));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0]?.with ?? {}).not.toHaveProperty("fetch-depth");
+    const gitSteps = steps().filter((candidate) => /\bgit\b/.test(String(candidate.run ?? "")));
+    expect(gitSteps.map((candidate) => candidate.name)).toEqual([]);
+    // On one commit some git reads fail and others answer from the truncated
+    // history without an error, so a suite that calls git may not join the harness.
+    // `ci:workflowcheck` reads only the file a step names, not what it imports.
+    // MUTATION (ALP-1228): `execFileSync("git", …)` in an imported suite fails, naming that suite.
+    const readCode = (file: string) => stripComments(readFileSync(join(REPO_ROOT, file), "utf8"));
+    const suites = [PROTOCOL_FILE, ...reachedTestFiles(PROTOCOL_FILE, readCode)];
+    expect(suites.length, "the import scan is not vacuous").toBeGreaterThan(100);
+    expect(
+      suites.filter((file) => GIT_CALL.test(readCode(file))),
+      "the race job checks out one commit: leave a suite that needs history to a realdb-all shard",
+    ).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
 
   it("is reached only by verify's poll: nothing needs it, and no other job names it", () => {
     for (const file of readdirSync(workflowDir).filter((name) => /\.ya?ml$/.test(name))) {
