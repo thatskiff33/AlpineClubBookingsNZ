@@ -738,6 +738,46 @@ function latch() {
         expect(await prisma.xeroObjectLink.count({ where: { localId: anchor, role: "SUPPLEMENTARY_INVOICE" } })).toBe(1);
       });
 
+      /** What the panels say of the one row the failures list shows an officer: the Retry's own create, not the queued click behind it. */
+      const shownOfRetry = async (anchor: string, original: string) => {
+        const { extraInvoiceFailureOf, holdsUnansweredSend, unansweredSend } = await import("@/lib/xero-supplementary-invoice-attempts");
+        const { explainXeroFailure } = await import("@/lib/xero-failure-explanation");
+        const rows = await prisma.xeroSyncOperation.findMany({ where: { localId: anchor } });
+        const own = rows.find((row) => row.id !== original && row.operationType === "CREATE")!;
+        expect(own).toMatchObject({ status: "FAILED", xeroObjectId: null });
+        return { own, rows, inStamp: holdsUnansweredSend(own.requestPayload), readsAs: unansweredSend(own, rows), ...explainXeroFailure({ code: own.lastErrorCode, message: own.lastErrorMessage, entityType: own.entityType, ...extraInvoiceFailureOf(own) }) };
+      };
+      const STEPS = /Check Xero for this invoice\..*do not raise anything by hand while an operation for it is queued.*Raise by hand in Xero only what is missing for this booking change\./;
+
+      it("MUTATION: a Retry refused on its contact lookup says on its own row that the $90.00 may be in Xero, and its send stamp still says nothing", async () => {
+        const { anchor, row } = await lostNinety();
+        pass(2);
+        atLookup = async () => { throw xeroRefusal("Contact name is required"); };
+        expect(await retry(row)).toMatchObject({ succeeded: 0, failed: 1 });
+
+        const shown = await shownOfRetry(anchor, row);
+        expect(shown.nextStep).toContain("Xero never answered an earlier try of this invoice, so it may already be in Xero.");
+        expect(shown.nextStep).toMatch(STEPS);
+        // For the panels only: the gate, the enqueue and the next Retry read the original's own stamp.
+        expect([shown.inStamp, shown.readsAs]).toEqual([false, "none"]);
+        atLookup = async () => {};
+        expect(await retry(shown.own.id)).toMatchObject({ succeeded: 1 });
+        expect(invoicesCents()).toEqual([9_000]);
+      });
+
+      it("MUTATION: a $30.00 share settles and Xero refuses the changed repeat: the Retry's row never says to resolve, with $30.00 unbilled", async () => {
+        const { bookingId, anchor, row } = await lostNinety();
+        expect(await settleShare(bookingId, anchor, 3_000)).toMatchObject({ outcome: "short-in-flight" });
+        expect(await retry(row)).toMatchObject({ succeeded: 0, failed: 1 });
+
+        const shown = await shownOfRetry(anchor, row);
+        expect(shown.kind).toBe("REQUEST_KEY_REUSED");
+        expect(shown.nextStep).toMatch(STEPS);
+        expect(shown.nextStep).not.toContain("Resolve (fixed in Xero)");
+        expect(invoicesCents()).toEqual([9_000]);
+        expect(await recordedForAnOfficer(bookingId)).toBe(1);
+      });
+
       it("MUTATION: a Retry once Xero may have forgotten the key is refused, with a way out", async () => {
         const { anchor, row } = await lostNinety();
         pass(6);

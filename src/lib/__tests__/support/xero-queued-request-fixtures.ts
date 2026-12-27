@@ -51,7 +51,7 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
     createInvoices: async (_tenant: string, body: { invoices: Array<{ lineItems: Lines }> }, _summarizeErrors?: boolean, _unitdp?: number, idempotencyKey?: string) => {
       const known = idempotencyKey ? answered.get(idempotencyKey) : undefined;
       if (known && Date.now() - known.at < XERO_KEY_MEMORY_MS) {
-        if (known.body !== JSON.stringify(body)) throw xeroRefusal("The fake Xero was sent a different invoice under a key it still knows");
+        if (known.body !== JSON.stringify(body)) throw xeroRefusal("The Idempotency-Key was already used for a different request");
         return known.reply;
       }
       const cents = linesCents(body.invoices[0]!.lineItems);

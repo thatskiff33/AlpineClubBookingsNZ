@@ -5,7 +5,7 @@ interface XeroFailureExplanationProps {
   message: string | null;
   entityType?: string | null;
   /** What the row says of an extra invoice for a booking change (`extraInvoiceFailureOf`). */
-  extraInvoice?: Pick<XeroFailureInput, "extraInvoice" | "invoiceInXero" | "earlierSendUnanswered">;
+  extraInvoice?: Pick<XeroFailureInput, "extraInvoice" | "invoiceInXero" | "earlierSendUnanswered" | "nothingOfItInXero">;
   /** The tone class for the headline; the two Xero panels colour errors differently. */
   headlineClassName?: string;
 }

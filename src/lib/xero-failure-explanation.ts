@@ -1,13 +1,14 @@
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app";
 import { REDACTED_SECRET, redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { xeroConnectionNeverOpened } from "@/lib/xero-json";
 import {
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
   XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE,
 } from "@/lib/xero-operation-error-codes";
-import { RAISE_ONLY_WHAT_IS_MISSING } from "@/lib/xero-supplementary-invoice-refusals";
+import { RAISE_NOTHING_WHILE_ONE_MAY_GO, RAISE_ONLY_WHAT_IS_MISSING } from "@/lib/xero-supplementary-invoice-refusals";
 import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /**
@@ -47,8 +48,10 @@ export interface XeroFailureInput {
   extraInvoice?: boolean;
   /** ALP-1154: that extra invoice is in Xero, with only its payment still to record. */
   invoiceInXero?: boolean;
-  /** ALP-1154: that row holds a send Xero never answered (`holdsUnansweredSend`), whatever this failure says. */
+  /** ALP-1154: Xero never answered a send of that invoice, on this row or the one its Retry repeats, whatever this failure says. */
   earlierSendUnanswered?: boolean;
+  /** ALP-1154: the row shows that nothing of that invoice can be in Xero. Left out where the row cannot say. */
+  nothingOfItInXero?: boolean;
 }
 
 export type XeroFailureKind =
@@ -58,6 +61,7 @@ export type XeroFailureKind =
   | "CREDIT_TOO_LOW"
   | "DUPLICATE_CONTACT"
   | "TIMED_OUT"
+  | "NOT_REACHED"
   | "NO_LINKED_INVOICE"
   | "REQUEST_KEY_REUSED"
   | "LOST_TRACK"
@@ -150,6 +154,9 @@ function statusOf(code: string | null | undefined): number | null {
 
 type Template = Omit<XeroFailureExplanation, "technicalDetail">;
 
+const RETRY_SOON = "Press Retry in background in a few minutes.";
+const RETRY_SOON_OR_CHECK_STATUS = `${RETRY_SOON} If it keeps failing, check Xero's status page.`;
+
 const SELF_RETRY =
   "The app tries again by itself where it can; if this row is still listed after the limit has reset, press Retry in background.";
 
@@ -160,14 +167,19 @@ function known(kind: XeroFailureKind, headline: string, whatItMeans: string, nex
 /**
  * ALP-1125 (`INV-PAY-183`): WHAT AN OFFICER DOES WITH AN EXTRA INVOICE THAT MAY
  * BE IN XERO. One text for every failure that leaves that open (ALP-1154): the
- * job was lost, Xero did not answer, Xero failed on its own side, or an earlier
- * send of the row got no answer. A Retry is refused where it could bill twice,
- * whoever presses it. The row is never said to be finished because one invoice
- * was found: the invoice found may bill less than the change, and the failed row
- * is the only sign of what is still to bill.
+ * job was lost, Xero did not answer, Xero failed on its own side, Xero holds
+ * another request under its key, or an earlier send of it got no answer. A Retry
+ * is refused where it could bill twice, whoever presses it. The row is never said
+ * to be finished because one invoice was found: the invoice found may bill less
+ * than the change, and the failed row is the only sign of what is still to bill.
+ * Nothing is raised by hand while a Retry may still send it.
  */
 const EXTRA_INVOICE_STEPS =
-  `Check Xero for this invoice. Retry is refused where the invoice may be there, because the member could be billed twice. ${RAISE_ONLY_WHAT_IS_MISSING}`;
+  `Check Xero for this invoice. Retry is refused where the invoice may be there, because the member could be billed twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${RAISE_ONLY_WHAT_IS_MISSING}`;
+
+/** ALP-1154: no answer, or Xero's own error, on an extra invoice whose row shows it was never sent: only a lookup before it failed. */
+const ONLY_A_LOOKUP_FAILED =
+  "Nothing is known to be wrong with this invoice. What failed was something the app looks up in Xero for it, such as the member's contact, so this attempt raised no invoice.";
 
 /**
  * ALP-1154: a part-finished extra invoice IS in Xero. Only recording its payment
@@ -177,8 +189,8 @@ const EXTRA_INVOICE_STEPS =
 const ONLY_THE_PAYMENT_IS_LEFT =
   "This invoice is already in Xero. What did not finish is recording its payment there. Check the invoice in Xero: if the payment is on it, use “Resolve (fixed in Xero)”; if not, press Retry in background.";
 
-/** ALP-1154: added to any other failure of a row whose earlier send Xero never answered. */
-const EARLIER_SEND_UNANSWERED = "Before you retry or raise anything: Xero never answered an earlier try of this operation, so its invoice may already be in Xero.";
+/** ALP-1154: added to any other failure where Xero never answered an earlier send of the invoice. A Retry's own row is another operation, so it names the invoice. */
+const EARLIER_SEND_UNANSWERED = "Before you retry or raise anything: Xero never answered an earlier try of this invoice, so it may already be in Xero.";
 
 /** The job was started and never finished. */
 function lostTrack(noun: string, extraInvoice: boolean): Template {
@@ -190,8 +202,11 @@ function lostTrack(noun: string, extraInvoice: boolean): Template {
   );
 }
 
+/** What the row says of an extra invoice, for the failures that leave open whether Xero has it. */
+type ExtraInvoice = { extraInvoice: boolean; nothingOfItInXero: boolean };
+
 /** Xero's own wordings, most specific first. Every entry has a test. */
-function matchKnownWording(text: string, noun: string, extraInvoice: boolean): Template | null {
+function matchKnownWording(text: string, noun: string, { extraInvoice, nothingOfItInXero }: ExtraInvoice): Template | null {
   if (/daily api limit reached/i.test(text)) {
     const seconds = /retry after (\d+) seconds/i.exec(text);
     const wait = roundedWait(seconds ? Number(seconds[1]) : Number.NaN);
@@ -243,7 +258,10 @@ function matchKnownWording(text: string, noun: string, extraInvoice: boolean): T
       "REQUEST_KEY_REUSED",
       "Xero saw the same request key used for a different request.",
       "The app labels each request with a unique key so that a repeat is never done twice. Xero says this key was already used for something different, usually because the record changed between attempts.",
-      "Check in Xero whether the change already went through. If it did, use “Resolve (fixed in Xero)”. If it did not, ask a developer before retrying.",
+      // ALP-1154: what Xero holds under the key may bill less than the change does now, so one found there finishes nothing.
+      extraInvoice
+        ? EXTRA_INVOICE_STEPS
+        : "Check in Xero whether the change already went through. If it did, use “Resolve (fixed in Xero)”. If it did not, ask a developer before retrying.",
     );
   }
   if (/stuck running past the staleness threshold/i.test(text)) {
@@ -282,6 +300,7 @@ function matchKnownWording(text: string, noun: string, extraInvoice: boolean): T
     );
   }
   if (/timed out|etimedout|esockettimedout|socket hang up/i.test(text)) {
+    if (nothingOfItInXero) return known("TIMED_OUT", "Xero did not answer in time.", ONLY_A_LOOKUP_FAILED, RETRY_SOON_OR_CHECK_STATUS);
     return known(
       "TIMED_OUT",
       "Xero did not answer in time.",
@@ -295,7 +314,7 @@ function matchKnownWording(text: string, noun: string, extraInvoice: boolean): T
   return null;
 }
 
-function matchStatus(status: number | null, noun: string, sentence: string | null, extraInvoice = false): Template | null {
+function matchStatus(status: number | null, noun: string, sentence: string | null, { extraInvoice, nothingOfItInXero }: ExtraInvoice): Template | null {
   if (status === 401 || status === 403) {
     return known(
       "NOT_CONNECTED",
@@ -317,10 +336,11 @@ function matchStatus(status: number | null, noun: string, sentence: string | nul
       "RATE_LIMITED",
       "Xero asked the app to slow down.",
       `Nothing is wrong with this ${noun}; too many requests were sent in a short time.`,
-      "Press Retry in background in a few minutes.",
+      RETRY_SOON,
     );
   }
   if (status !== null && status >= 500) {
+    if (nothingOfItInXero) return known("XERO_DOWN", "Xero had a problem on its own side.", ONLY_A_LOOKUP_FAILED, RETRY_SOON_OR_CHECK_STATUS);
     return known(
       "XERO_DOWN",
       "Xero had a problem on its own side.",
@@ -328,7 +348,7 @@ function matchStatus(status: number | null, noun: string, sentence: string | nul
       extraInvoice
         ? "Nothing is known to be wrong with this invoice, but Xero gave an error where its answer should be, so the app cannot be sure whether Xero raised it."
         : `Nothing is known to be wrong with this ${noun}.`,
-      extraInvoice ? EXTRA_INVOICE_STEPS : "Press Retry in background in a few minutes. If it keeps failing, check Xero's status page.",
+      extraInvoice ? EXTRA_INVOICE_STEPS : RETRY_SOON_OR_CHECK_STATUS,
     );
   }
   if (status !== null && status >= 400) {
@@ -370,6 +390,8 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
 
   const invoiceInXero = input.extraInvoice === true && input.invoiceInXero === true;
   const extraInvoice = input.extraInvoice === true && !invoiceInXero;
+  const nothingOfItInXero = extraInvoice && input.nothingOfItInXero === true && input.earlierSendUnanswered !== true;
+  const row: ExtraInvoice = { extraInvoice, nothingOfItInXero };
   /** ALP-1154: whatever failed this time, an earlier send may have raised the invoice, and the steps for that are added once. */
   const done = (template: Template): XeroFailureExplanation => {
     if (invoiceInXero && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK")) return { ...template, nextStep: ONLY_THE_PAYMENT_IS_LEFT, technicalDetail };
@@ -433,17 +455,22 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     const searchText = [analysed, ...sentences].join(" \n ");
     const status = statusOf(code);
 
-    const byWording = matchKnownWording(searchText, noun, extraInvoice);
+    // ALP-1154: before any wording is matched. It says what this try did, and the steps for an earlier send are added to it.
+    if (extraInvoice && xeroConnectionNeverOpened(message)) {
+      return done(known("NOT_REACHED", "The app could not connect to Xero.", "The connection never opened, so this try sent nothing to Xero.", nothingOfItInXero ? `Retry is safe. ${RETRY_SOON}` : RETRY_SOON));
+    }
+
+    const byWording = matchKnownWording(searchText, noun, row);
     if (byWording) return done(byWording);
 
     if (/rate limit|too many requests/i.test(searchText)) {
-      return done(matchStatus(429, noun, null) as Template);
+      return done(matchStatus(429, noun, null, row) as Template);
     }
 
     const first = sentences[0];
     // Clip before redacting so the redaction scan is bounded, then clip again for the final length.
     const sentence = first ? clip(redactSensitiveText(clip(first, 400))) : null;
-    const byStatus = matchStatus(status, noun, sentence, extraInvoice);
+    const byStatus = matchStatus(status, noun, sentence, row);
     if (byStatus) return done(byStatus);
 
     return done(

@@ -4,7 +4,9 @@ import { explainXeroFailure, type XeroFailureKind } from "@/lib/xero-failure-exp
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-stale-operations";
 import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
+import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { unrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
 function xeroBody(message: string): string {
@@ -310,7 +312,7 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
     const extra = explainXeroFailure({ code, message, entityType: "INVOICE", extraInvoice: true });
     expect(extra.kind).toBe("LOST_TRACK");
     expect(extra.nextStep).not.toContain("press Retry");
-    const steps = ["Check Xero for this invoice", "Raise by hand in Xero only what is missing", "Once the full amount is billed, mark every failed operation for this booking change resolved"];
+    const steps = ["Check Xero for this invoice", RAISE_NOTHING_WHILE_ONE_MAY_GO, "Raise by hand in Xero only what is missing", "Once the full amount is billed, mark every failed operation for this booking change resolved"];
     const at = steps.map((step) => extra.nextStep.indexOf(step));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect([...at].sort((left, right) => left - right)).toEqual(at);
@@ -343,6 +345,56 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
     expect(other.nextStep).not.toContain("booking change");
   });
 
+  it.each([
+    ["Xero did not answer in time", "TIMED_OUT", null, "socket hang up"],
+    ["Xero failed on its own side", "XERO_DOWN", "503", "Service Unavailable"],
+  ])("MUTATION: an extra invoice where %s on a lookup alone, with nothing of it sent, is only tried again (ALP-1154)", (_which, kind, code, message) => {
+    const input = { code, message, entityType: "INVOICE", extraInvoice: true, nothingOfItInXero: true };
+    const { kind: found, whatItMeans, nextStep } = explainXeroFailure(input);
+    expect(found).toBe(kind);
+    expect(whatItMeans).toBe("Nothing is known to be wrong with this invoice. What failed was something the app looks up in Xero for it, such as the member's contact, so this attempt raised no invoice.");
+    expect(nextStep).toBe("Press Retry in background in a few minutes. If it keeps failing, check Xero's status page.");
+    // Asked of an extra invoice only.
+    expect(explainXeroFailure({ ...input, extraInvoice: false })).toEqual(explainXeroFailure({ code, message, entityType: "INVOICE" }));
+  });
+
+  it("MUTATION: Xero refusing a changed extra invoice under a key it knows never says Resolve: the invoice it holds may bill less (ALP-1154)", () => {
+    const reused = { code: "400", message: "The Idempotency-Key was already used for a different request", entityType: "INVOICE" };
+    const extra = explainXeroFailure({ ...reused, extraInvoice: true });
+    expect(extra.kind).toBe("REQUEST_KEY_REUSED");
+    expect(extra.nextStep).toBe(EXTRA_STEPS);
+    expect(extra.nextStep).not.toMatch(/Resolve \(fixed in Xero\)|ask a developer/);
+    // On a Retry of a send Xero never answered, the steps are still said once.
+    expect(explainXeroFailure({ ...reused, extraInvoice: true, earlierSendUnanswered: true }).nextStep).toBe(EXTRA_STEPS);
+    expect(explainXeroFailure(reused).nextStep).toBe("Check in Xero whether the change already went through. If it did, use “Resolve (fixed in Xero)”. If it did not, ask a developer before retrying.");
+  });
+
+  /** What xero-node rejects with where no connection opened, as `failXeroSyncOperation` stores it. */
+  const notOpened = (body: string) => xeroSyncErrorFields(JSON.stringify({ response: { statusCode: 0, body, headers: {}, request: { url: { host: "api.xero.com" }, method: "POST" } }, body: {} }));
+
+  it.each([
+    ["the address refused it", "connect ECONNREFUSED 203.0.113.7:443"],
+    ["its name was not found", "getaddrinfo ENOTFOUND api.xero.com"],
+    ["its name could not be looked up for now", "getaddrinfo EAI_AGAIN api.xero.com"],
+  ])("MUTATION: an extra invoice whose connection never opened, as %s, says nothing was sent and Retry is safe (ALP-1154)", (_which, body) => {
+    const stored = notOpened(body);
+    const input = { code: stored.lastErrorCode, message: stored.lastErrorMessage, entityType: "INVOICE", extraInvoice: true };
+    const first = explainXeroFailure({ ...input, nothingOfItInXero: true });
+    expect(first).toMatchObject({
+      kind: "NOT_REACHED",
+      headline: "The app could not connect to Xero.",
+      whatItMeans: "The connection never opened, so this try sent nothing to Xero.",
+      nextStep: "Retry is safe. Press Retry in background in a few minutes.",
+    });
+    // Never said to be safe where an earlier send may be there.
+    const after = explainXeroFailure({ ...input, earlierSendUnanswered: true });
+    expect(after.kind).toBe("NOT_REACHED");
+    expect(after.nextStep).toBe(`Press Retry in background in a few minutes. ${EARLIER} ${EXTRA_STEPS}`);
+    // Every other document, and an extra invoice's payment, keeps what it said.
+    expect(explainXeroFailure({ ...input, extraInvoice: false }).kind).toBe("UNKNOWN");
+    expect(explainXeroFailure({ ...input, invoiceInXero: true }).kind).toBe("UNKNOWN");
+  });
+
   it("every other document keeps its wording where Xero failed on its own side", () => {
     expect(explainXeroFailure({ code: "503", message: "x", entityType: "CREDIT_NOTE", extraInvoice: false })).toMatchObject({
       whatItMeans: "Nothing is known to be wrong with this credit note.",
@@ -351,7 +403,7 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
   });
 
   const CONTACT_REFUSED = JSON.stringify({ response: { statusCode: 400, body: { Elements: [{ ValidationErrors: [{ Message: "Contact name is required" }] }] } } });
-  const EARLIER = "Before you retry or raise anything: Xero never answered an earlier try of this operation, so its invoice may already be in Xero.";
+  const EARLIER = "Before you retry or raise anything: Xero never answered an earlier try of this invoice, so it may already be in Xero.";
 
   it("MUTATION: a failure that says nothing of an earlier send Xero never answered still gives its steps (ALP-1154, item 8)", () => {
     const plain = explainXeroFailure({ code: "400", message: CONTACT_REFUSED, entityType: "INVOICE", extraInvoice: true });

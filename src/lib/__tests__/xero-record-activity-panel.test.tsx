@@ -139,6 +139,7 @@ describe("XeroRecordActivityPanel", () => {
 
   it.each([
     ["holds a send Xero never answered", { createSending: { claimStartedAt: "2026-06-30T23:59:00.000Z", sentAt: "2026-06-30T23:59:00.000Z", firstSentAt: "2026-06-30T23:59:00.000Z", keyFirstUsedAt: null, earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"] } }, 1],
+    ["is a Retry of one that does", { supplementaryRetry: { sourceId: "op_0", cents: 9000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: true } }, 1],
     ["holds none", { invoices: [{}] }, 0],
   ])("MUTATION ALP-1154: an extra invoice Xero refused, whose row %s, says the earlier one may be in Xero", (_label, requestPayload, times) => {
     const data = makeActivityData();
@@ -146,7 +147,21 @@ describe("XeroRecordActivityPanel", () => {
 
     render(<XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />);
 
-    expect(screen.queryAllByText(/Xero never answered an earlier try of this operation.*mark every failed operation for this booking change resolved/)).toHaveLength(times);
+    expect(screen.queryAllByText(/Xero never answered an earlier try of this invoice.*mark every failed operation for this booking change resolved/)).toHaveLength(times);
+  });
+
+  it.each([
+    ["is a Retry of one it never answered", { supplementaryRetry: { sourceId: "op_0", cents: 9000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: true } }, /Raise by hand in Xero only what is missing/, /Retry is safe/],
+    ["sent nothing", { supplementaryRetry: { sourceId: "op_0", cents: 9000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: false } }, /Retry is safe\. Press Retry in background/, /Raise by hand/],
+  ])("MUTATION ALP-1154: an extra invoice whose connection never opened, on a row that %s, says what may be done", (_label, requestPayload, shown, absent) => {
+    const data = makeActivityData();
+    data.operations = [{ ...failedOperation, localModel: "BookingModification", localId: "mod_1", lastErrorCode: null, lastErrorMessage: JSON.stringify({ response: { statusCode: 0, body: "connect ECONNREFUSED 203.0.113.7:443" }, body: {} }), requestPayload }];
+
+    render(<XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />);
+
+    expect(screen.getByText("The app could not connect to Xero.")).toBeTruthy();
+    expect(screen.getByText(shown)).toBeTruthy();
+    expect(screen.queryByText(absent)).toBeNull();
   });
 
   it("MUTATION ALP-1154: an extra invoice that reached Xero, its payment still to record, is said to be there though its row holds the send", () => {

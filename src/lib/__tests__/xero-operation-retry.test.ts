@@ -317,7 +317,7 @@ function makeOperation(overrides: Record<string, unknown> = {}) {
 const RESOLVED_AT = new Date("2026-06-20T00:00:00.000Z");
 
 /** ALP-1125: the RUNNING row an officer's retry of `op_123` claims before its invoice is raised. */
-const claimedRetry = (cents: number, billedChangeIds: string[], sourceId = "op_123") => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z"), retry: { sourceId, cents, billedChangeIds } });
+const claimedRetry = (cents: number, billedChangeIds: string[], sourceId = "op_123") => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z"), retry: { sourceId, cents, billedChangeIds, repeatsUnansweredSend: false } });
 
 describe("#4688: a row whose refund note Xero made but the app could not record is never offered for retry", () => {
   const unrecorded = (overrides: Record<string, unknown> = {}) =>
@@ -1967,7 +1967,7 @@ describe("retryXeroSyncOperation", () => {
       expect(mocks.createOperation.mock.calls[0]![0].data).toMatchObject({
         status: "RUNNING", queueType: null, createdByMemberId: "admin_1", localId: "mod_123",
         correlationKey: buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: "mod_123", priceDiffCents: 3000, changeFeeCents: 0 }),
-        requestPayload: { supplementaryRetry: { sourceId: "op_queued", cents: 3000, billedChangeIds: ["mod_123"] } },
+        requestPayload: { supplementaryRetry: { sourceId: "op_queued", cents: 3000, billedChangeIds: ["mod_123"], repeatsUnansweredSend: false } },
       });
       const order = [mocks.supplementaryReplayMayRecordPayment, mocks.lockKey, mocks.updateManyOperation, mocks.createOperation, mocks.createXeroSupplementaryInvoice].map((mock) => mock.mock.invocationCallOrder[0]!);
       expect(order).toEqual([...order].sort((left, right) => left - right));

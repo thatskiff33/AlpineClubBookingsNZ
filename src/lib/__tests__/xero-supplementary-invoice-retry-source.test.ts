@@ -141,9 +141,9 @@ describe("the request a retry replays", () => {
   });
 
   it("rebuilds only a legacy row: its own change's key and no queued request, or no key at all", async () => {
-    await expect(planSupplementaryInvoiceRetry(attempt("legacy", FIRST, 5_000))).resolves.toEqual({ kind: "rebuild" });
+    await expect(planSupplementaryInvoiceRetry(attempt("legacy", FIRST, 5_000))).resolves.toEqual({ kind: "rebuild", repeatsUnansweredSend: false });
     db.operations = [];
-    await expect(planSupplementaryInvoiceRetry(attempt("unkeyed", FIRST, 5_000, { correlationKey: null }))).resolves.toEqual({ kind: "rebuild" });
+    await expect(planSupplementaryInvoiceRetry(attempt("unkeyed", FIRST, 5_000, { correlationKey: null }))).resolves.toEqual({ kind: "rebuild", repeatsUnansweredSend: false });
   });
 
   it("MUTATION: refuses a key for another amount than its change's when the request is gone, instead of billing the change's $50.00", async () => {
@@ -420,7 +420,12 @@ describe("a send Xero never answered (ALP-1125)", () => {
     db.operations = [];
     queued("queued", FIRST, 5_000);
     vi.setSystemTime(SENT_AT.getTime() + 5 * 60_000 - 1);
-    expect(await replayedCents(attempt("quick", FIRST, 5_000, unanswered(5_000, 1)))).toBe(5_000);
+    const quick = attempt("quick", FIRST, 5_000, unanswered(5_000, 1));
+    expect(await replayedCents(quick)).toBe(5_000);
+    // Said to the officer on the retry's own row, which starts with no send of its own.
+    expect(await planSupplementaryInvoiceRetry(quick)).toMatchObject({ kind: "replay", repeatsUnansweredSend: true });
+    quick.responsePayload = JSON.stringify({ response: { statusCode: 400 } });
+    expect(await planSupplementaryInvoiceRetry(quick)).toMatchObject({ kind: "replay", repeatsUnansweredSend: false });
   });
 
   it("MUTATION: its own retry is refused at any age where the previous version stored no send time on it (ALP-1154)", async () => {
