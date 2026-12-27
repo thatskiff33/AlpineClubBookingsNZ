@@ -1066,12 +1066,14 @@ export async function createAdminAdjustmentRequest(
   const grantMemberId = await namedGrantMemberId(prisma, named);
 
   try {
-    const { request, sentAgain } = await prisma.$transaction(async (tx) => {
+    let sentAgain = false;
+    const request = await prisma.$transaction(async (tx) => {
       await lockAdjustmentLedgers(tx, memberId, grantMemberId);
 
       // The same named deduction sent twice at once: the first now waits, and would refuse its own replay below.
       const sent = named && await findAdminAdjustmentRequestByIdempotencyKey(adminId, idempotencyKey, tx);
-      if (sent) return { request: sent, sentAgain: true };
+      sentAgain = Boolean(sent);
+      if (sent) return sent;
 
       // #5682: before the insert, whose keys would refuse an unknown grant or document without saying why.
       if (mark) await assertOverlapMarkRequestable(tx, { ...mark, memberId, amountCents }, format);
@@ -1101,7 +1103,7 @@ export async function createAdminAdjustmentRequest(
         tx
       );
 
-      return { request: createdRequest, sentAgain: false };
+      return createdRequest;
     });
     if (sentAgain) return replay(request, "Admin credit adjustment request replayed after its first copy was saved");
 
