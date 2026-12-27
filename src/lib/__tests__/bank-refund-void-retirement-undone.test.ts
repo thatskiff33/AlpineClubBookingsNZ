@@ -38,8 +38,8 @@ vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => ({
   }),
   claimRetiredRefundNoteLink: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`claim ${link.id}`); }),
   reopenRetiredNoteForPicks: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`reopen ${link.id} for picks`); }),
-  restoreRetiredRefundNoteLinks: vi.fn(async (_tx: unknown, links: { id: string }[], given: { amountCents: number }) => {
-    if (links.length > 0) h.calls.push(`restore ${links.map((link) => link.id).join(", ")} for ${given.amountCents}`);
+  restoreRetiredRefundNoteLinks: vi.fn(async (_tx: unknown, links: { id: string }[], given: { amountCents: number }, completingTaskId?: string) => {
+    if (links.length > 0) h.calls.push(`restore ${links.map((link) => link.id).join(", ")} for ${given.amountCents} closing ${completingTaskId}`);
   }),
 }));
 vi.mock("@/lib/xero-sync", async (importOriginal) => ({
@@ -146,7 +146,7 @@ describe("closing a refund to re-confirm because its note's retirement was undon
       `replaced? link-own for 12000 closing ${TASK}`,
       "claim link-own",
       `write ${PAYMENT}:REFUND_CREDIT_NOTE`,
-      "restore link-request, link-change for 12000",
+      "restore link-request, link-change for 12000 closing task-1",
       `key ${TASK} -> bank-refund-void:${PAYMENT}:${NOTE_ID}#undone:${TASK}`,
     ]);
   });
