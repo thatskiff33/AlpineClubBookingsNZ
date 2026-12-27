@@ -566,9 +566,8 @@ async function enqueueSupplementaryInvoiceForAnchor(
  * `alreadyCovering` instead: nothing is written, and the caller still knows not
  * to queue a second invoice behind it.
  *
- * NOR ONE THAT MAY HAVE BEEN SENT (ALP-1154, `INV-PAY-183`): a cooldown can give
- * back a row whose earlier send Xero never answered, and a raise would send it
- * again under a new key. It is left as it is, and counted in neither.
+ * NOR ONE THAT MAY HAVE BEEN SENT (ALP-1154, `INV-PAY-183`): a raise would send
+ * it again under a new key. It is left as it is, and counted in neither.
  *
  * The correlation key moves with the amount, because it is built FROM the amount:
  * leaving it stale would let a later enqueue for the new total find no match and

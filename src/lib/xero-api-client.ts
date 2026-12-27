@@ -31,10 +31,7 @@ import "server-only";
 import { XeroClient } from "xero-node";
 import { xeroTestClientOverride } from "./xero-test-client-override";
 import logger from "@/lib/logger";
-import {
-  recordXeroApiUsage,
-  type XeroRateLimitCategory,
-} from "@/lib/xero-api-usage";
+import { recordXeroApiUsage, type XeroRateLimitCategory } from "@/lib/xero-api-usage";
 import {
   getXeroErrorBodyMessage,
   getXeroErrorHeader,

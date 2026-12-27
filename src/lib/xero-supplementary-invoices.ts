@@ -432,11 +432,9 @@ export async function createXeroSupplementaryInvoice(params: {
     const sendCreate = (resolvedContactId: string, eachTry: <T>(attempt: () => Promise<T>) => Promise<T>) =>
       callXeroApi(
         () =>
-          eachTry(() =>
-            withXeroRequestTimeLimit(XERO_CREATE_TIME_LIMIT_MS, () =>
-              xero.accountingApi.createInvoices(tenantId, { invoices: [buildInvoice(resolvedContactId)] }, undefined, undefined, invoiceIdempotencyKey)
-            )
-          ),
+          eachTry(() => withXeroRequestTimeLimit(XERO_CREATE_TIME_LIMIT_MS, () =>
+            xero.accountingApi.createInvoices(tenantId, { invoices: [buildInvoice(resolvedContactId)] }, undefined, undefined, invoiceIdempotencyKey)
+          )),
         {
           operation: "createInvoices",
           resourceType: "INVOICE",

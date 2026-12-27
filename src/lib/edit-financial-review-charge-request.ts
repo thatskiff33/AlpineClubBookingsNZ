@@ -593,11 +593,9 @@ export async function recordUncollectedEditReviewChargeShare({
   derivedTotalCents: number;
   /**
    * What the ask actually holds, where the caller read it. The card leg reads it
-   * off the `ADDITIONAL` ledger row; the accounting leg passes null. Its row
-   * keeps the queued amounts when it is sent (`createXeroSupplementaryInvoice`
-   * adds the Xero body beside them and replaces nothing), but that leg does not
-   * read them. (A second ask keeps its own; a different row, not this one.) Null says "short by an amount this record does not
-   * state" rather than inventing one.
+   * off the `ADDITIONAL` ledger row. The accounting leg passes null: its row keeps
+   * the queued amounts when it is sent, but that leg does not read them. Null says
+   * "short by an amount this record does not state" rather than inventing one.
    */
   requestedTotalCents: number | null;
   /** #3371: the part of `requestedTotalCents` carried in from another edit's
