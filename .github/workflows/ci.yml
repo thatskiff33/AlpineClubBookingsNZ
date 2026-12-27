@@ -1766,14 +1766,16 @@ jobs:
   advisory-lock-races:
     name: Advisory-lock race protocol
     runs-on: ubuntu-26.04
-    # The test step took 11.6 and 13.9 minutes in the first two complete runs
-    # after the shards stopped running the file too (ALP-1137, 25 Dec 2026):
-    # 13.1 and 15.3 as a job, with checkout, install, generate and migrate. So
-    # 25 is no longer about twice the job: it leaves about 10 minutes for growth
-    # of the one file as suites are imported into it. It stays under the test
-    # shards' 45, so the gate's wait is unchanged (CONTRIBUTING.md, "How long
-    # a gate waits").
-    timeout-minutes: 25
+    # Complete runs took 15 to 21 minutes as a job on 27 and 28 Dec 2026, the
+    # test step alone up to 20 (1,204 s); on 25 Dec they had taken 13.1 and 15.3.
+    # Twice in those days a slow full-history checkout (11 min 39 s, then 21 min
+    # 18 s) used up the old limit of 25 and the job was cancelled mid-test, so
+    # `verify` failed (ALP-1228). 35 leaves 14 minutes above the slowest normal
+    # run, for a slow step and for growth of the one file as suites are imported
+    # into it; `race-protocol-ci-job.test.ts` fails when that room drops under
+    # 10. It stays under the test shards' 45, so the gate's wait is unchanged
+    # (CONTRIBUTING.md, "How long a gate waits").
+    timeout-minutes: 35
     permissions:
       contents: read
     services:
@@ -1799,12 +1801,12 @@ jobs:
       # before it connects.
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tacbookings
     steps:
-      # Full history, as `migration-drift` checked out before this step moved:
-      # the proof's own environment is not changed by the move.
+      # The default checkout, one commit: no step here and no suite the protocol
+      # file imports runs git, so history would only be downloaded, not read
+      # (ALP-1228). `race-protocol-ci-job.test.ts` fails when that stops being
+      # true. A suite that does need history belongs in a `realdb-all` shard only.
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
 
       # The pnpm version comes from `packageManager` in package.json (#3673).
       - name: Set up pnpm
