@@ -27,7 +27,7 @@
  * the mark nothing to do. A balance back on the document in Xero is held back
  * again by itself, because a mark never touches the hold-back.
  */
-import type { Prisma } from "@prisma/client";
+import type { AdminCreditAdjustmentRequestStatus, Prisma } from "@prisma/client";
 import { adjustmentIsOverlapMark, OVERLAP_MARK_WHERE } from "@/lib/admin-credit-grant-account";
 import { createAuditLog } from "@/lib/audit";
 import type { ClubFormat } from "@/lib/club-format";
@@ -78,7 +78,7 @@ export interface OverlapMarkXeroFigures {
  * left outside the app is judged only on a reading the queue itself would
  * judge (`readingIsSettled`), as the mark's cap is (`INV-SSOT`).
  */
-export async function overlapMarkXeroFigures(db: Prisma.TransactionClient, xeroCashCreditIds: readonly string[]): Promise<Map<string, OverlapMarkXeroFigures>> {
+async function overlapMarkXeroFigures(db: Prisma.TransactionClient, xeroCashCreditIds: readonly string[]): Promise<Map<string, OverlapMarkXeroFigures>> {
   const ids = [...new Set(xeroCashCreditIds)];
   if (ids.length === 0) return new Map();
   const [documents, backings] = await Promise.all([
@@ -97,6 +97,21 @@ export async function overlapMarkXeroFigures(db: Prisma.TransactionClient, xeroC
       leftOutsideAppCents: settled ? Math.max(0, backing.expectedInXeroCents - document.remainingCents) : null,
     }] as const;
   }));
+}
+
+/** A listed request with the figures the officer deciding it needs: null unless it is a waiting mark. */
+export interface WithOverlapXeroFigures {
+  overlapXeroFigures: OverlapMarkXeroFigures | null;
+}
+
+/** Each waiting mark with what Xero held on its document at the last refresh. */
+export async function withOverlapXeroFigures<T extends { status: AdminCreditAdjustmentRequestStatus; overlapXeroCashCredit: { id: string } | null }>(
+  db: Prisma.TransactionClient,
+  requests: readonly T[],
+): Promise<Array<T & WithOverlapXeroFigures>> {
+  const documentIdOf = (request: T) => request.status === "PENDING" ? request.overlapXeroCashCredit?.id : undefined;
+  const figures = await overlapMarkXeroFigures(db, requests.flatMap((request) => documentIdOf(request) ?? []));
+  return requests.map((request) => ({ ...request, overlapXeroFigures: figures.get(documentIdOf(request) ?? "") ?? null }));
 }
 
 /** Refuse a mark for more than the queue offers to mark for its grant, at this balance. */

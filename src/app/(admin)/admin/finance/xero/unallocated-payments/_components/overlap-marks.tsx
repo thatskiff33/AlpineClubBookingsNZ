@@ -75,18 +75,19 @@ export function MarkSortedInXero({ row, grants, canEdit, format, onDone, onFaile
   );
 }
 
-/** A mark with the name of the member whose grant it is, as its row shows them. */
+/** A mark with the name of the member whose grant it is, or null when no row on the page is theirs. */
 type ListedMark = XeroCashCreditQueueMark & { memberName: string | null };
 
 /** Every mark waiting or in force, once each: a mark counts for its grant on every document the list shows. */
 export function queueOverlapMarks(rows: readonly XeroCashCreditQueueRow[]): ListedMark[] {
+  const names = new Map(rows.flatMap((row) => row.member ? [[row.member.id, row.member.name] as const] : []));
   return [...new Map(rows.flatMap((row) => row.overlapMarks.map((mark) => (
-    [mark.requestId, { ...mark, memberName: row.member?.id === mark.memberId ? row.member.name : null }] as const)))).values()];
+    [mark.requestId, { ...mark, memberName: names.get(mark.memberId) ?? null }] as const)))).values()];
 }
 
 /** The grant a mark names: "$100.00 granted to Kim Jones on 1 Jul 2026". */
 const markedGrantText = (mark: ListedMark, amountCents: number, format: ClubFormat) =>
-  `${formatCents(amountCents, format)} granted${mark.memberName ? ` to ${mark.memberName}` : ""} on ${formatStayDateOrNull(mark.grantedOn, format)}`;
+  `${formatCents(amountCents, format)} granted to ${mark.memberName ?? "another member"} on ${formatStayDateOrNull(mark.grantedOn, format)}`;
 
 /** The marks finance recorded, each approved one with Withdraw. */
 export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & { marks: readonly ListedMark[] }) {

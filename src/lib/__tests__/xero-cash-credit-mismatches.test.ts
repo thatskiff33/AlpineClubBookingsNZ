@@ -13,7 +13,7 @@ const document = (remainingCents: number, overrides: Partial<XeroCashCreditMisma
   kind: "OVERPAYMENT", xeroContactId: "contact-1", remainingCents, syncedAt: REFRESHED, ...overrides,
 });
 const backing = (overrides: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [],
+  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], overlapMarks: [],
   appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...overrides,
 });
 /** The approved grant a duplicate part names, so finance can mark it as sorted in Xero (#5682). */

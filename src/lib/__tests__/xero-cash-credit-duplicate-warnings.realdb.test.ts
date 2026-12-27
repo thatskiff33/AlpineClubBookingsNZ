@@ -775,6 +775,13 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       const waiting = (await credit.getAdminAdjustmentRequests()).find((entry) => entry.id === requestId)!;
       // $100.00 left Xero, and Kim's mark covers $40.00 of it.
       expect(waiting.overlapXeroFigures).toMatchObject({ leftOutsideAppCents: 6_000 });
+      // Kim's was a mistake: it is still listed on the overpayment to withdraw, and then all $100.00 is Pat's to mark.
+      const listed = (await row()).overlapMarks;
+      expect(listed.map((entry) => [entry.memberId, entry.amountCents, entry.pending]).sort()).toEqual([[KIM, 4_000, false], [PAT, 6_000, true]].sort());
+      await withdraw(listed.find((entry) => entry.memberId === KIM)!.requestId);
+      expect((await row()).overlapMarks.map((entry) => entry.memberId)).toEqual([PAT]);
+      const after = (await credit.getAdminAdjustmentRequests()).find((entry) => entry.id === requestId)!;
+      expect(after.overlapXeroFigures).toMatchObject({ leftOutsideAppCents: 10_000 });
     });
 
     it("waits for a deduction of the converted credit asked for under its other holder", async () => {

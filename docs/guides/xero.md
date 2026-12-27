@@ -874,11 +874,13 @@ whose credit in the app no longer matches Xero:
   - Credit on a credit note that was spent in Xero outside the app, and then
     came back, is taken to be a deduction undone, because Xero does not say
     whose cents returned. The advice may return although the deduction stands.
-    The app also records only the net change between two readings of the note,
-    and cannot record outside spending of credit a booking already holds. If a
-    correction is undone and other credit on the note is spent outside the app
-    that way, the deduction still counts by the amount spent, and that much can
-    be converted twice. **Refresh from Xero** on this page does not read credit
+    The app also records only the net change between two readings of the note it
+    acted on (it waits while a correction or a booking's use of the note is in
+    progress). It cannot record outside spending of credit a booking already
+    holds, or of credit gone from the member's balance. If a correction is
+    undone and other credit on the note is spent outside the app that way, the
+    deduction still counts by up to the amount spent, and that much can be
+    converted twice. **Refresh from Xero** on this page does not read credit
     notes, so check the credit note's history in Xero before converting.
 
   Only a deduction of converted credit beyond the part is listed as deducted
@@ -908,12 +910,13 @@ spent the grant itself: deduct the credit, and do not mark it.
    Approvals** or on the member's **Account Credit** card, where it shows as
    "No credit is added: overlap sorted in Xero". It also shows what the document
    held at the last refresh, and how much had left it outside the app and is
-   not covered by an approved mark. Check that against Xero before approving:
-   if less has left than the mark says, or what left was a booking's use the
-   app has still to record, reject it. Approval reads the document
-   from Xero again. It refuses more than can still be marked, and
-   refuses while a deduction of that credit is waiting for approval: decide
-   the deduction first. It also refuses while credit from the document is
+   not covered by an approved mark. Check that against Xero before approving.
+   If less has left than the mark says, first look for a mistaken mark on the
+   same document to withdraw. If there is none, or what left was a booking's
+   use the app has still to record, reject it. Approval reads the document
+   from Xero again. It refuses more than can still be marked, and refuses
+   while a deduction of that credit is waiting for approval: decide the
+   deduction first. It also refuses while credit from the document is
    being returned to it, or just after a booking's use of it changed: the
    page shows no advice then either. Refresh the list and try again.
 
@@ -925,7 +928,9 @@ to convert: only a deduction does. The member's credit stays as it was.
 - **To take a mark back**, click **Withdraw** beside it under **Marked as
   sorted in Xero** on the same page, and give a reason. One finance officer is
   enough, because a withdrawal only brings the advice back. A mark shows there
-  while a document its grant counts against is on the page.
+  while a document its grant counts against is on the page, or the document it
+  was recorded on, even if that document's contact is now linked to
+  another member.
 - **If the grant's credit is deducted later**, the mark has nothing left to do
   and can stay.
 - **If money returns to the document in Xero**, or its balance was never

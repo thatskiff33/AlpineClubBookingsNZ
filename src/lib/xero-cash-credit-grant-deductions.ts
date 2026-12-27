@@ -77,8 +77,9 @@ interface NoteWriteDownRow {
  *
  * LIMIT: it knows only what the mirror wrote, which is the net change since its
  * last row. Outside spending with no row of its own, because it falls between
- * two readings or the credit was already drawn on a booking or gone from the
- * member's balance, makes the row for an undone correction smaller, or none. A
+ * two readings the mirror acted on (it waits while a correction or a booking's
+ * use of the note is in progress) or the credit was already drawn on a booking
+ * or gone from the member's balance, makes the row for an undone correction smaller, or none. A
  * deduction that is gone then still counts by that much.
  */
 function standingCorrections(rows: readonly NoteWriteDownRow[]): GrantOwnDeductions {

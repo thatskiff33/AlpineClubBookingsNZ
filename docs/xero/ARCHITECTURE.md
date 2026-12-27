@@ -6524,8 +6524,9 @@ credit count, and which those are depends on the credit:
   in for a deduction that was undone, and those cents could be converted beside
   the ones the member got back. The mirror writes only the net change since its
   last row, so an undo is missed by as much as was spent outside the app with no
-  row of its own: between the same two readings, or on credit already drawn on a
-  booking or gone from the member's balance. A shared note does not say whose cents went, so nothing is counted;
+  row of its own: between the same two readings the mirror acted on (it waits
+  while a correction or a booking's use of the note is in progress), or on
+  credit already drawn on a booking or gone from the member's balance. A shared note does not say whose cents went, so nothing is counted;
 - with neither: the noteless deductions `freeCreditLots` places on it, up to
   what was deducted since the credit was written.
 

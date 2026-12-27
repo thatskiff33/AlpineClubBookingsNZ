@@ -358,7 +358,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
       expect(outOfStep.getByText(/A mark for .*60\.00 is waiting for a different finance officer/)).toBeInTheDocument();
       expect(outOfStep.queryByRole("button", { name: "Mark as sorted in Xero" })).not.toBeInTheDocument();
       const marks = within(screen.getByRole("region", { name: "Marked as sorted in Xero" }));
-      expect(marks.getByRole("listitem")).toHaveTextContent(/60\.00 of .*100\.00 granted on .*waiting for a different finance officer/);
+      expect(marks.getByRole("listitem")).toHaveTextContent(/60\.00 of .*100\.00 granted to another member on .*waiting for a different finance officer/);
       // True of a part mark and of a waiting one alike.
       expect(marks.getByText(/Once a mark is approved, this page stops asking for the marked amount to be deducted\. A mark still waiting for approval changes nothing yet\./)).toBeInTheDocument();
       expect(marks.queryByRole("button")).not.toBeInTheDocument();
@@ -366,7 +366,8 @@ describe("XeroUnallocatedPaymentsPage", () => {
 
     it("lists a mark once though it counts on every document, names its member, and withdraws it with a reason", async () => {
       const row = { ...QUEUE.rows[0]!, member: { id: "member-9", name: "Kim Grant" }, overlapMarks: [MARK] };
-      serve([row, { ...row, id: "c" }]);
+      // "c" is on another contact now, where the mark was recorded: it is still Kim's.
+      serve([row, { ...row, id: "c", member: { id: "member-2", name: "Pat Moss" } }]);
       render(<XeroUnallocatedPaymentsPage />);
       const marks = within(await screen.findByRole("region", { name: "Marked as sorted in Xero" }));
       expect(marks.getAllByRole("listitem")).toHaveLength(1);

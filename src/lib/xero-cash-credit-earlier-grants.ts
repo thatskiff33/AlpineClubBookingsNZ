@@ -67,6 +67,15 @@ const LIVE_OVERLAP_MARK_WHERE = {
   overlapWithdrawnAt: null,
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 
+const LIVE_MARK_SELECT = { id: true, amountCents: true, status: true, overlapXeroCashCreditId: true } as const satisfies Prisma.AdminCreditAdjustmentRequestSelect;
+
+/** A live mark's row as its readers use it; none for a row that names no document, which a check constraint forbids. */
+const liveMark = (row: Prisma.AdminCreditAdjustmentRequestGetPayload<{ select: typeof LIVE_MARK_SELECT }>): GrantOverlapMark[] =>
+  row.overlapXeroCashCreditId === null ? [] : [{ requestId: row.id, amountCents: row.amountCents, pending: row.status === "PENDING", xeroCashCreditId: row.overlapXeroCashCreditId }];
+
+/** Approval is when a grant became credit; a request approved later than it was made counts from then, and a pending one from when it was asked for. */
+const grantedOnOf = (grant: { reviewedAt: Date | null; createdAt: Date }, zone: Parameters<typeof clubCalendarDateOf>[1]) => clubCalendarDateOf(grant.reviewedAt ?? grant.createdAt, zone);
+
 type EarlierGrantDb = Prisma.TransactionClient & { clubTimeSettings?: ClubTimeSettingsDelegate };
 
 /** Finance's mark that a grant's overlap with a document was sorted in Xero, while it is waiting for approval or in force. */
@@ -99,23 +108,43 @@ export interface EarlierGrant {
   marks: readonly GrantOverlapMark[];
 }
 
+/** A mark recorded against a document, with the grant it names. */
+export interface DocumentOverlapMark {
+  mark: GrantOverlapMark;
+  grant: Pick<EarlierGrant, "requestId" | "memberId" | "amountCents" | "grantedOn">;
+}
+
 /**
- * The cents of approved marks recorded against each document, whoever its contact is linked to now: finance settled
- * them on that document in Xero, and a later re-link does not change that.
+ * The marks recorded against each document, oldest first, whoever its contact is linked to now: finance settled them
+ * on that document in Xero, and a later re-link does not change that. The approved ones count as settled there, so
+ * every one is listed too: a mark made by mistake must be there to withdraw.
  */
-export async function approvedMarkCentsByDocument(db: Pick<Prisma.TransactionClient, "adminCreditAdjustmentRequest">, documentIds: readonly string[]): Promise<Map<string, number>> {
+export async function overlapMarksByDocument(db: EarlierGrantDb, documentIds: readonly string[]): Promise<Map<string, DocumentOverlapMark[]>> {
   const marks = await db.adminCreditAdjustmentRequest.findMany({
-    where: { ...LIVE_OVERLAP_MARK_WHERE, status: "APPROVED", overlapXeroCashCreditId: { in: [...documentIds] } },
-    select: { overlapXeroCashCreditId: true, amountCents: true },
+    where: { ...LIVE_OVERLAP_MARK_WHERE, overlapXeroCashCreditId: { in: [...documentIds] } },
+    select: { ...LIVE_MARK_SELECT, overlapGrantRequest: { select: { id: true, memberId: true, amountCents: true, reviewedAt: true, createdAt: true } } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
-  const byDocument = new Map<string, number>();
-  for (const { overlapXeroCashCreditId: id, amountCents } of marks) if (id) byDocument.set(id, (byDocument.get(id) ?? 0) + amountCents);
+  const byDocument = new Map<string, DocumentOverlapMark[]>();
+  if (marks.length === 0) return byDocument;
+  const zone = await readClubTimeZoneThrough(db);
+  for (const { overlapGrantRequest: grant, ...row } of marks) {
+    if (!grant) continue;
+    for (const mark of liveMark(row)) {
+      const listed = byDocument.get(mark.xeroCashCreditId) ?? [];
+      listed.push({ mark, grant: { requestId: grant.id, memberId: grant.memberId, amountCents: grant.amountCents, grantedOn: grantedOnOf(grant, zone) } });
+      byDocument.set(mark.xeroCashCreditId, listed);
+    }
+  }
   return byDocument;
 }
 
+/** The cents of the marks in force: a waiting one changes nothing yet. */
+export const approvedMarkCents = (marks: readonly GrantOverlapMark[]): number => marks.reduce((sum, mark) => sum + (mark.pending ? 0 : mark.amountCents), 0);
+
 /** The cents of a grant that may still need deducting, once finance's approved marks are taken off. */
 export function unmarkedAdviceCents(grant: Pick<EarlierGrant, "adviceCents" | "marks">): number {
-  return Math.max(0, grant.adviceCents - grant.marks.reduce((sum, mark) => sum + (mark.pending ? 0 : mark.amountCents), 0));
+  return Math.max(0, grant.adviceCents - approvedMarkCents(grant.marks));
 }
 
 /** Per document id, the ordinary grants that may already be its money. */
@@ -133,7 +162,7 @@ export async function earlierOwnMoneyGrantsByDocument(
     select: { ...GRANT_OWN_CREDIT_SELECT, status: true, reviewedAt: true, createdAt: true, ownMoneyGrantConfirmation: true,
       overlapMarks: {
         where: LIVE_OVERLAP_MARK_WHERE,
-        select: { id: true, amountCents: true, status: true, overlapXeroCashCreditId: true },
+        select: LIVE_MARK_SELECT,
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -144,9 +173,7 @@ export async function earlierOwnMoneyGrantsByDocument(
   const zone = await readClubTimeZoneThrough(db);
   const contactByMember = new Map(members.map((member) => [member.id, member.xeroContactId] as const));
   for (const grant of grants) {
-    // Approval is when a grant became credit; a request approved later than it was made counts from then,
-    // and a pending one from when it was asked for.
-    const grantedOn = clubCalendarDateOf(grant.reviewedAt ?? grant.createdAt, zone);
+    const grantedOn = grantedOnOf(grant, zone);
     const confirmedDifferentFrom = new Set(ownMoneyConfirmedDocumentIds(grant.ownMoneyGrantConfirmation));
     const deducted = deductions.get(grant.id);
     for (const document of documents) {
@@ -161,9 +188,7 @@ export async function earlierOwnMoneyGrantsByDocument(
         confirmedDifferent: confirmedDifferentFrom.has(document.id),
         roomCents: grant.amountCents - (deducted?.settledCents ?? 0),
         adviceCents: grant.amountCents - (deducted?.withReservedCents ?? 0),
-        marks: grant.overlapMarks.flatMap((mark) => mark.overlapXeroCashCreditId === null ? [] : [{
-          requestId: mark.id, amountCents: mark.amountCents, pending: mark.status === "PENDING", xeroCashCreditId: mark.overlapXeroCashCreditId,
-        }]),
+        marks: grant.overlapMarks.flatMap(liveMark),
       });
     }
   }

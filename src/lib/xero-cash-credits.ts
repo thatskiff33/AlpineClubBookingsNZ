@@ -510,10 +510,11 @@ function convertibleOf(remainingCents: number, backing: Parameters<typeof conver
   return { convertibleCents: room.cents, convertLimitedBy: room.limitedBy };
 }
 
-/** The marks on the grants that count against a document. */
+/** The marks on the grants that count against a document, and those recorded against it for any other member, once each. */
 function queueMarksOf(backing: XeroCashCreditBacking | undefined): XeroCashCreditQueueMark[] {
-  return (backing?.earlierGrants ?? []).flatMap((grant) => grant.marks.map(({ requestId, amountCents, pending }) => (
-    { requestId, grantRequestId: grant.requestId, memberId: grant.memberId, amountCents, pending, grantedOn: grant.grantedOn, grantAmountCents: grant.amountCents })));
+  const listed = [...(backing?.earlierGrants ?? []).flatMap((grant) => grant.marks.map((mark) => ({ mark, grant }))), ...(backing?.overlapMarks ?? [])];
+  return [...new Map(listed.map(({ mark: { requestId, amountCents, pending }, grant }) => [requestId,
+    { requestId, grantRequestId: grant.requestId, memberId: grant.memberId, amountCents, pending, grantedOn: grant.grantedOn, grantAmountCents: grant.amountCents }] as const)).values()];
 }
 
 /**

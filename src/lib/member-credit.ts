@@ -37,7 +37,7 @@ import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import { assertNoIdenticalPendingReceiptRequest, confirmOwnMoneyGrant, enqueueOwnMoneyOverpayment, ownMoneyGrantDocumentNotice, ownMoneyReceiptStatuses, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
 import { OWN_MONEY_RECEIPT_AUDIT_ACTION, OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
-import { assertOverlapMarkApprovable, assertOverlapMarkRequestable, overlapMarkOf, overlapMarkXeroFigures, recordOverlapMark, type OverlapMarkXeroFigures } from "@/lib/xero-cash-credit-overlap-mark";
+import { assertOverlapMarkApprovable, assertOverlapMarkRequestable, overlapMarkOf, recordOverlapMark, withOverlapXeroFigures, type WithOverlapXeroFigures } from "@/lib/xero-cash-credit-overlap-mark";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
@@ -154,13 +154,11 @@ type AdminAdjustmentRequestListRow = Prisma.AdminCreditAdjustmentRequestGetPaylo
   select: typeof adminAdjustmentRequestListSelect;
 }>;
 
-export type AdminAdjustmentRequestListItem = Omit<AdminAdjustmentRequestListRow, "approvedCredit"> & {
+export type AdminAdjustmentRequestListItem = Omit<AdminAdjustmentRequestListRow, "approvedCredit"> & WithOverlapXeroFigures & {
   /** #5527: today's documents, for a pending receipt request only; a decided one shows its stored confirmation. */
   ownMoneyDocumentNotice: OwnMoneyDocumentNotice | null;
   /** #5527: finance withdrew the approved receipt credit (its audit row names this request). */
   receiptWithdrawn: boolean;
-  /** #5682: what Xero held on a waiting mark's document at the last refresh; null for any other request. */
-  overlapXeroFigures: OverlapMarkXeroFigures | null;
   approvedCredit: (NonNullable<AdminAdjustmentRequestListRow["approvedCredit"]> & { receiptStatus: OwnMoneyReceiptStatus | null }) | null;
 };
 
@@ -853,20 +851,11 @@ export async function getAdminMemberCreditHistory(memberId: string) {
   return history.map((row) => ({ ...row, receiptStatus: receipts.get(row.id) ?? null }));
 }
 
-/** #5682: each waiting mark with what Xero held on its document at the last refresh, for the officer deciding it. */
-async function withOverlapXeroFigures<T extends { status: AdminCreditAdjustmentRequestStatus; overlapXeroCashCredit: { id: string } | null }>(
-  requests: readonly T[],
-): Promise<Array<T & { overlapXeroFigures: OverlapMarkXeroFigures | null }>> {
-  const documentIdOf = (request: T) => request.status === AdminCreditAdjustmentRequestStatus.PENDING ? request.overlapXeroCashCredit?.id : undefined;
-  const figures = await overlapMarkXeroFigures(prisma, requests.flatMap((request) => documentIdOf(request) ?? []));
-  return requests.map((request) => ({ ...request, overlapXeroFigures: figures.get(documentIdOf(request) ?? "") ?? null }));
-}
-
 /**
  * Get pending admin adjustment requests for a member.
  */
 export async function getPendingAdminAdjustmentRequests(memberId: string) {
-  const requests = await prisma.adminCreditAdjustmentRequest.findMany({
+  return withOverlapXeroFigures(prisma, await prisma.adminCreditAdjustmentRequest.findMany({
     where: {
       memberId,
       status: AdminCreditAdjustmentRequestStatus.PENDING,
@@ -880,8 +869,7 @@ export async function getPendingAdminAdjustmentRequests(memberId: string) {
       overlapXeroCashCredit: overlapMarkDetailSelect.overlapXeroCashCredit,
     },
     orderBy: { createdAt: "desc" },
-  });
-  return withOverlapXeroFigures(requests);
+  }));
 }
 
 /**
@@ -913,7 +901,7 @@ export async function getAdminAdjustmentRequests(
     return typeof id === "string" ? [id] : [];
   }));
   // Today's documents only for a request still waiting: a decided one shows what was confirmed then.
-  return Promise.all((await withOverlapXeroFigures(requests)).map(async (request) => ({
+  return Promise.all((await withOverlapXeroFigures(prisma, requests)).map(async (request) => ({
     ...request,
     ownMoneyDocumentNotice: request.ownMoneyReceiptAccount && request.status === AdminCreditAdjustmentRequestStatus.PENDING ? await ownMoneyGrantDocumentNotice(request.memberId) : null,
     receiptWithdrawn: withdrawn.has(request.id),
