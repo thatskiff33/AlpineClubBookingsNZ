@@ -5623,9 +5623,9 @@ deduction).
   paid. A note naming its paid hand-back stands beside an older unnamed note
   unless that may be a copy.
 - **Open bank hand-backs** refuse when refunds and promises pass what was
-  paid, naming the last raised or put back, or when one, not an edit's, was raised
-  since and the records cannot hold the refund (always for a refund request's
-  note). A later transfer's alone never does.
+  paid, naming the last queued (raised, put back), or when one, not an edit's,
+  was queued since and the records cannot hold the refund (always for a refund
+  request's note). A later transfer's alone never does.
 - **Restore through existing writers** (`undoRefundNoteRetirement`), never
   move money or create a note. `resolveManualRefundTask` completes the open
   follow-ups in id order (`retirement-undone`), another note's included when

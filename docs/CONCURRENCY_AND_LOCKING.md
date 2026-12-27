@@ -11090,17 +11090,18 @@ refund beside the others, it also refuses while another note's follow-up may be 
 
 **The payment's open hand-backs** are asked about under the same locks, in one
 rule (`openHandBackRefusal`). It refuses where the refunds with the note, plus
-every open hand-back, come to more than was paid, whenever each was raised: one
-put back on the queue keeps the date it was first raised. It names the item last
-raised or put back (a put-back's audit row gives its time), because an older one
-was right without it. Counted but never named are a refund to re-confirm, which
+every open hand-back, come to more than was paid, whenever each was raised. It
+names the item last raised or put back (a put-back's audit row gives its time),
+because an older one was right without it. Counted but never named are a refund to re-confirm, which
 is the refund itself, and a later bank transfer's own (`isLaterTransfersTask`),
 whose cash is in what was paid; neither stops an undo by itself. A booking
 edit's on a cancelled booking cannot be dismissed, so it is named only where it
 would still be too much alone. A hand-back that fits can still leave the refund
-out. So where the records do not hold it, and always for a refund request's
-note, one raised since the retirement refuses too, unless it is an edit's, which
-is held to what was paid. An organisation's first late transfer counts as a
+out, as where a cancellation gives back only part. So where the records do not
+hold it, and always for a refund request's note, one raised, or put back on the
+queue, since the retirement refuses too, unless it is an edit's, which is held
+to what was paid. A put-back takes nothing off an item the payment still holds,
+so the refusal has the treasurer work out what is owed before one goes back. An organisation's first late transfer counts as a
 cancellation's: its hand-back can be sized from the refunds on record. An edit
 priced after the undo reads the restored total under `lock(1)`, which the undo
 also holds, so it is held to what is left. A card payment is never asked, as

@@ -16,9 +16,10 @@ import { formatCents } from "@/lib/utils";
  * promise the same money a second time. A card payment's total is what Stripe refunded, with the note or without it
  * (`INV-PAY-126`), so its callers never ask. Asked inside the undo's transaction, under its caller's locks.
  *
- * One question covers every kind, whatever its date: with the note counted, would the refunds and every open hand-back
- * come to more than was paid? An item's own date cannot answer it, for one put back on the queue keeps the date it was
- * first raised. A LATER bank transfer's item (`isLaterTransfersTask`) counts too, since its cash is part of what the
+ * The first question covers every kind, whatever its date: with the note counted, would the refunds and every open
+ * hand-back come to more than was paid? The second: was one that fits put on the refund list, raised or put back, since the
+ * note was retired? Where a cancellation gives back only part, one worked out without the note's refund can fit and still
+ * be too much. A LATER bank transfer's item (`isLaterTransfersTask`) counts too, since its cash is part of what the
  * payment holds, but it never stops an undo by itself: it was worked out from the new cash alone.
  */
 
@@ -32,7 +33,7 @@ type QueuedItem = OpenItem & { queuedAt: Date };
 export type UndoHandBackQuestion = {
   /** The note, as the refusal opens with it. */
   name: string;
-  payment: { id: string; bookingId: string; amountCents: number };
+  payment: { id: string; bookingId: string; amountCents: number; manuallyMarkedPaidAt: Date | null };
   /** The payment's refunds with the note counted, those already on record. */
   refundedCents: number;
   /**
@@ -74,8 +75,8 @@ export async function openHandBackRefusal(db: Prisma.TransactionClient, asked: U
   const { retired } = asked;
   if (!retired) return null;
   // One that fits may still have been worked out without the note's refund. An edit's is priced by the edit, so one that
-  // fits is right. A part payment to check has no amount to add up, so the date it was put back counts for it too.
-  const since = lastQueued(items.filter((item) => !isEditRefundHandBackTask(item) && (item.amountCents === null ? item.queuedAt : item.createdAt) >= retired.at));
+  // fits is right. One put back counts from then: it came back at the old amount, unless the payment held less.
+  const since = lastQueued(items.filter((item) => !isEditRefundHandBackTask(item) && item.queuedAt >= retired.at));
   return since ? raisedSinceMessage(asked, since, retired.certain) : null;
 }
 
@@ -103,8 +104,13 @@ function describe({ payment, format }: UndoHandBackQuestion, item: OpenItem): st
   return `a hand-back of ${cents} for cancelled ${booking}`;
 }
 
-/** What to do about the item. Only a cancellation's own goes back on the queue for less than it was dismissed at. */
-function wayOn(item: OpenItem): string {
+/**
+ * What to do about the item. Only a cancellation's own goes back on the queue for less than it was dismissed at, and only
+ * down to what the payment still holds. Where the cancellation gives back part of what was paid that can still be more than
+ * is owed, so the treasurer works the amount out first. A smaller one goes back by a refund request, which the approval
+ * refuses on a payment marked paid by hand (`refund-requests/[id]/route.ts`): the app has no way to pay that one.
+ */
+function wayOn(item: OpenItem, { payment }: UndoHandBackQuestion): string {
   if (cannotBeDismissed(item)) {
     return "The booking has been cancelled since, so that item cannot be dismissed. Do not send it: take it to the treasurer to correct the cancelled booking first. The note stays retired until then.";
   }
@@ -113,14 +119,22 @@ function wayOn(item: OpenItem): string {
     return `${dismiss} The item cannot go back on the queue unless the payment still holds that much, so have the treasurer check whether any of it is still owed.`;
   }
   if (item.amountCents === null) return `${dismiss} Then put the item back on the queue if it still needs checking.`;
-  return `${dismiss} Then put the item back on the queue: it comes back for what the payment still holds, if anything is left.`;
+  const smaller = payment.manuallyMarkedPaidAt
+    ? "have the treasurer settle it, because a refund request cannot be approved on a payment marked paid by hand."
+    : "make a refund request on the booking for the amount owed and approve it.";
+  return `${dismiss} Then have the treasurer work out what is owed now that the note's refund counts. Put back on the queue, the item returns at its old amount, or at what the payment still holds if that is less, so put it back only if that is the amount owed. If less is owed, leave it dismissed and ${smaller}`;
 }
 
 function pastPaidMessage(asked: UndoHandBackQuestion, item: OpenItem, totalCents: number): string {
-  const [cents, others, paid] = [centsOf([item]), totalCents - centsOf([item]), asked.payment.amountCents].map((amount) => formatCents(amount, asked.format));
-  return `${asked.name} cannot be counted again while ${describe(asked, item)} is open on the refund list. With the note, the payment's other refunds, sent or still to send, come to ${others} of the ${paid} paid, so sending that ${cents} too would give back more than was paid. ${wayOn(item)} Nothing was changed.`;
+  const [itemCents, paidCents] = [centsOf([item]), asked.payment.amountCents];
+  const othersCents = totalCents - itemCents;
+  const [cents, others, paid] = [itemCents, othersCents, paidCents].map((amount) => formatCents(amount, asked.format));
+  const tooMuch = othersCents > paidCents
+    ? `already come to ${others}, which is more than the ${paid} paid, before that ${cents} is sent.`
+    : `come to ${others} of the ${paid} paid, so sending that ${cents} too would give back more than was paid.`;
+  return `${asked.name} cannot be counted again while ${describe(asked, item)} is open on the refund list. With the note, the payment's other refunds, sent or still to send, ${tooMuch} ${wayOn(item, asked)} Nothing was changed.`;
 }
 
 function raisedSinceMessage(asked: UndoHandBackQuestion, item: OpenItem, certain: boolean): string {
-  return `${asked.name} cannot be counted again yet: ${describe(asked, item)} ${certain ? "was" : "may have been"} put on the refund list after the note was retired and is still open, so it may leave out the note's refund. Counting the note again and paying both could give the same money back twice. ${wayOn(item)} Nothing was changed.`;
+  return `${asked.name} cannot be counted again yet: ${describe(asked, item)} ${certain ? "was" : "may have been"} put on the refund list after the note was retired and is still open, so it may leave out the note's refund. Counting the note again and paying both could give the same money back twice. ${wayOn(item, asked)} Nothing was changed.`;
 }

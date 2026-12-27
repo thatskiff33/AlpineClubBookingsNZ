@@ -62,7 +62,7 @@ export type StoredRefundNoteLink = Prisma.XeroObjectLinkGetPayload<{ select: typ
 
 type Db = Prisma.TransactionClient;
 
-const REFUNDED_PAYMENT_SELECT = { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, source: true } as const satisfies Prisma.PaymentSelect;
+const REFUNDED_PAYMENT_SELECT = { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, source: true, manuallyMarkedPaidAt: true } as const satisfies Prisma.PaymentSelect;
 type RefundedPayment = Prisma.PaymentGetPayload<{ select: typeof REFUNDED_PAYMENT_SELECT }>;
 
 /** Every row of the note bar account-credit ones (#4347), active or not, as stored now. */

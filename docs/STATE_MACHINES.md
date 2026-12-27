@@ -3093,8 +3093,8 @@ checks and have no replacement. A follow-up another note's void raised closes
 with it only when both notes name one hand-back for one amount; one that may be
 the same refund stops the undo if the records cannot hold both. So do open
 hand-backs that, with the note, would give back more than was paid, and one
-raised since the retirement where the records do not hold the note's refund
-(always for a refund request's note; never a booking edit's). A later transfer's
+raised, or put back on the queue, since the retirement where the records do not
+hold the note's refund (always for a refund request's note; never a booking edit's). A later transfer's
 own never does by itself. Internal answer `retirement-undone` uses the
 same OPEN -> COMPLETED resolver under `lock(1)`, Payment row, then links.
 Refund detail, bank line, total and closure commit together. Several picks

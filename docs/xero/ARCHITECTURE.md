@@ -2025,7 +2025,7 @@ Refuse never-retired, already-undone, missing, voided or replaced notes and
 replacement creates that could still mint; a dismissed follow-up must first
 return to the queue. Refuse while the open hand-backs, with the note, would pass
 what was paid. Where the records do not hold the note's refund beside the others,
-refuse too while a hand-back raised since the retirement is open (always for a
+refuse too while a hand-back raised, or put back on the queue, since the retirement is open (always for a
 refund request's note; never a booking edit's or a later transfer's own), or while
 another note's follow-up may be for the same refund. An unfinished retirement recount does not prevent Undo.
 

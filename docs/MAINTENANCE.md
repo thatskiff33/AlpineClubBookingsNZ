@@ -4034,22 +4034,34 @@ on the refund list to settle first:
   names the one last raised or put back on the queue, as that was worked out with
   the least left. For example, $400 was paid and $120 refunded. A change to the
   booking hands back $200, which is right. The note is then retired, and a
-  cancellation hands back $200 though only $80 is left. Dismiss the
-  cancellation's as **Raised in error**, undo the retirement, then put it back on
-  the queue: it comes back at $80. Leave the change's $200 on the list and pay it.
-- **A hand-back raised after the note was retired**, even one that fits, where
-  the payment's records do not show the note's refund (for a refund request's
-  note, whatever they show). It may have been worked out without the refund.
-  Settle it the same way. A refund from a change to the booking does not stop the
-  undo while it fits.
+  cancellation that gives everything back hands back $200 though only $80 is
+  left. Dismiss the cancellation's as **Raised in error**, undo the retirement,
+  then put it back on the queue: it comes back at $80. Leave the change's $200 on
+  the list and pay it.
+- **A hand-back raised, or put back on the queue, since the note was retired**,
+  even one that fits, where the payment's records do not show the note's refund
+  (for a refund request's note, whatever they show). It may have been worked out
+  without the refund. Dismiss it as **Raised in error** and undo the retirement;
+  the next list says what to do with it then. A refund from a change to the
+  booking does not stop the undo while it fits.
 - **A Refund to re-confirm item raised for another credit note**, where the app
   cannot tell whether it is the same refund. The message says what to do if it
   is: void the retired note in Xero and answer that item with a new credit note,
   or, where the other note is only retired here, undo that retirement instead.
   If it is another refund, have the payment's records checked first.
 
-Three things to know about those hand-backs:
+Four things to know about those hand-backs:
 
+- Before a cancellation's hand-back goes back on the queue, the treasurer works
+  out what is owed now that the refund counts. The item returns at its old
+  amount, or at what the payment still holds if that is less, so put it back only
+  if that is the amount owed. For example, $400 was paid, $120 refunded, and the
+  cancellation gives back half. While the note was retired the app worked out
+  $200. With the refund counted, half of the $280 left is $140, but the item
+  would come back at $200. Leave it dismissed, and make and approve a
+  [refund request](guides/refund-requests.md) for $140 on the booking. Where the
+  payment was marked paid by hand, a refund request cannot be approved: have the
+  treasurer settle the $140.
 - Only a cancellation's hand-back comes back on the queue for less than before. A
   refund from a booking change or a refund request cannot go back unless the
   payment still holds all of it, so have the treasurer check whether any of it is

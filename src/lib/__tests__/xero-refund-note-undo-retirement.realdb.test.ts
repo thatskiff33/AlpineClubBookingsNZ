@@ -1458,11 +1458,17 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
 
     /** Alex appeals the cancellation, and finance approves `cents` through the admin route. */
     async function approveAppeal(cents: number) {
+      const { id } = await db.refundRequest.create({ data: { bookingId: BOOKING_ID, memberId: MEMBER_ID, requestedAmountCents: cents, reason: "We could not travel" } });
+      return approveRequest(id, cents);
+    }
+    const asOfficer = async () => {
+      vi.spyOn(await import("@/lib/email"), "sendEmail").mockResolvedValue(undefined as never);
+      raceSession.current = { user: { id: OFFICER_ID, email: `${OFFICER_ID}@example.invalid`, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], active: true } };
+    };
+    async function approveRequest(id: string, cents: number) {
       const { NextRequest } = await import("next/server");
       const { PUT } = await import("@/app/api/admin/refund-requests/[id]/route");
-      vi.spyOn(await import("@/lib/email"), "sendEmail").mockResolvedValue(undefined as never);
-      const { id } = await db.refundRequest.create({ data: { bookingId: BOOKING_ID, memberId: MEMBER_ID, requestedAmountCents: cents, reason: "We could not travel" } });
-      raceSession.current = { user: { id: OFFICER_ID, email: `${OFFICER_ID}@example.invalid`, role: "ADMIN", active: true } };
+      await asOfficer();
       const response = await PUT(new NextRequest(`http://localhost/api/admin/refund-requests/${id}`, {
         method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "APPROVED", approvedAmountCents: cents, notifyMember: false }),
       }), { params: Promise.resolve({ id }) });
@@ -1515,6 +1521,130 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await stillBooked();
       expect(await queuedBehindUndo({ taskId }, cancel)).toMatchObject({ status: 200, data: { refundAmountCents: PAID - REFUND } });
       expect(await creditedCents()).toBe(PAID - REFUND);
+    });
+
+    /**
+     * A cancellation that gives back half. $400 paid, $120 of it refunded and known only from CN-0123: half of the $280 left
+     * is $140, so $260 goes back in all. Cancelled while the note was retired, the app hands back half of $400, and those
+     * $200 fit beside the $120: only when the item was put on the list says it may be too much.
+     */
+    describe("a cancellation that gives back half (`INV-PAY-189`)", () => {
+      const [PAID_400, HALF_OF_PAID, HALF_OF_LEFT] = [400_00, 200_00, 140_00];
+      /** The two kinds of bank payment a cancellation hands back by hand. */
+      const PAYMENTS = {
+        "paid by the group's organiser": () => db.booking.update({ where: { id: BOOKING_ID }, data: { organiserSettled: true, parentBookingId: OTHER_BOOKING_ID } }),
+        "marked paid by hand": () => db.payment.update({ where: { id: PAYMENT_ID }, data: { manuallyMarkedPaidAt: new Date("2026-06-01T00:00:00.000Z") } }),
+      } as const;
+      type PaymentKind = keyof typeof PAYMENTS;
+      const [BY_ORGANISER, BY_HAND] = Object.keys(PAYMENTS) as [PaymentKind, PaymentKind];
+
+      beforeEach(async () => {
+        await db.cancellationPolicy.updateMany({ where: { lodgeId: LODGE_ID }, data: { refundPercentage: 50 } });
+        await db.booking.update({ where: { id: BOOKING_ID }, data: { totalPriceCents: PAID_400, finalPriceCents: PAID_400 } });
+      });
+      afterEach(async () => {
+        vi.restoreAllMocks();
+        await db.booking.update({ where: { id: BOOKING_ID }, data: { totalPriceCents: PAID, finalPriceCents: PAID, organiserSettled: false, parentBookingId: null } });
+      });
+
+      /** The $400 payment with its note retired, or counted again first; then the booking cancelled. */
+      async function cancelled(kind: PaymentKind, { counted = false } = {}) {
+        const noteId = await knownFromItsNote({ paidCents: PAID_400 });
+        if (counted) await undoLink(noteId);
+        await stillBooked();
+        await PAYMENTS[kind]();
+        expect(await cancel()).toMatchObject({ status: 200 });
+        return noteId;
+      }
+      const own = () => db.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING_ID, occurrenceKey: null }, select: { id: true, status: true, amountCents: true } });
+      const sentByHand = async () => (await db.manualRefundTask.aggregate({ where: { bookingId: BOOKING_ID, status: "COMPLETED" }, _sum: { amountCents: true } }))._sum.amountCents ?? 0;
+      /** An officer makes the refund request on the booking page, and finance approves it. */
+      async function requestAndApprove(cents: number) {
+        const { NextRequest } = await import("next/server");
+        const { POST } = await import("@/app/api/bookings/[id]/refund-request/route");
+        await asOfficer();
+        const made = await POST(new NextRequest(`http://localhost/api/bookings/${BOOKING_ID}/refund-request`, {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "Half of what was left", requestedAmountCents: cents }),
+        }), { params: Promise.resolve({ id: BOOKING_ID }) });
+        expect(made.status).toBe(201);
+        return approveRequest(((await made.json()) as { id: string }).id, cents);
+      }
+      const PUT_BACK_ADVICE = "Then have the treasurer work out what is owed now that the note's refund counts. Put back on the queue, the item returns at its old amount, or at what the payment still holds if that is less, so put it back only if that is the amount owed.";
+
+      it.each([BY_ORGANISER, BY_HAND])("the control, %s: with the note counted all along the cancellation hands back 140 dollars, and 260 dollars goes back in all", async (kind) => {
+        await cancelled(kind, { counted: true });
+        const item = await own();
+        expect(item).toMatchObject({ status: "OPEN", amountCents: HALF_OF_LEFT });
+        await markPaid(item.id);
+        expect(REFUND + (await sentByHand())).toBe(260_00);
+      });
+
+      it.each([BY_ORGANISER, BY_HAND])("MUTATION (gives back half), %s: the 200 dollars stops the undo, and comes back at 200 dollars, so a smaller amount goes the way the message gives", async (kind) => {
+        const noteId = await cancelled(kind);
+        const item = await own();
+        expect(item).toMatchObject({ status: "OPEN", amountCents: HALF_OF_PAID });
+        const { message } = await refusal(undoLink(noteId));
+        expect(message).toContain(`cannot be counted again yet: a hand-back of $200.00 for cancelled booking ${formatBookingReference(BOOKING_ID)} was put on the refund list after the note was retired`);
+        expect(message).toContain(PUT_BACK_ADVICE);
+
+        await clubKeepsIt(item.id, "raised-in-error");
+        await undoLink(noteId);
+        expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
+        // What it says of a put-back: the payment holds $280, so nothing is taken off, and $320 would go back in all.
+        await reopen(item.id);
+        expect(await own()).toMatchObject({ status: "OPEN", amountCents: HALF_OF_PAID });
+        await clubKeepsIt(item.id, "raised-in-error");
+
+        const approved = await requestAndApprove(HALF_OF_LEFT);
+        if (kind === BY_HAND) {
+          // The stated limit: the app has no way to pay a smaller amount here, so the treasurer settles it.
+          expect(message).toContain("If less is owed, leave it dismissed and have the treasurer settle it, because a refund request cannot be approved on a payment marked paid by hand.");
+          expect(approved.status).toBe(409);
+          expect(await sentByHand()).toBe(0);
+          return;
+        }
+        expect(message).toContain("If less is owed, leave it dismissed and make a refund request on the booking for the amount owed and approve it.");
+        expect(approved.status).toBe(200);
+        const request = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING_ID, status: "OPEN" }, select: { id: true, occurrenceKey: true, amountCents: true } });
+        expect(request).toMatchObject({ occurrenceKey: expect.stringMatching(/^refund-request-hand-back:/), amountCents: HALF_OF_LEFT });
+        await markPaid(request.id);
+        expect(await sentByHand()).toBe(HALF_OF_LEFT);
+        expect(REFUND + (await sentByHand())).toBe(260_00);
+        // One note for each refund, each counted once.
+        await xeroMakesTheWaitingNote();
+        expect(inXero(club).map((note) => note.cents).sort()).toEqual([REFUND, HALF_OF_LEFT].sort());
+        expect(await books()).toMatchObject({ detail: HALF_OF_LEFT, liveNotes: expect.arrayContaining([noteId]) });
+        expect(await taskStatus(item.id)).toBe("DISMISSED");
+      });
+
+      it("MUTATION (put back in a second retirement): the 200 dollars stops the undo again, though it was raised before, and the way out ends", async () => {
+        const noteId = await cancelled(BY_HAND);
+        const { id } = await own();
+        await db.manualRefundTask.update({ where: { id }, data: { createdAt: new Date("2026-06-15T00:00:00.000Z") } });
+        await clubKeepsIt(id, "raised-in-error");
+        await undoLink(noteId);
+        await retireAgainstDemo(noteId);
+        await connectClub();
+        await reopen(id);
+        expect(await own()).toMatchObject({ status: "OPEN", amountCents: HALF_OF_PAID });
+
+        const before = await books();
+        expect((await refusal(undoLink(noteId))).message).toContain("a hand-back of $200.00 for cancelled booking");
+        expect(await books()).toEqual(before);
+
+        // Dismissed, undone, then put back while the note counts: nothing is left to undo, and a later retirement does not
+        // ask about it again. The frozen clock gives every step one time, so the put-back is dated before that retirement.
+        await clubKeepsIt(id, "raised-in-error");
+        await undoLink(noteId);
+        await reopen(id);
+        await db.auditLog.updateMany({ where: { entityId: id, action: (await import("@/lib/manual-refund-task-reopen-audit")).MANUAL_REFUND_TASK_REOPEN_ACTION }, data: { createdAt: new Date("2026-06-25T00:00:00.000Z") } });
+        await retireAgainstDemo(noteId);
+        await connectClub();
+        await undoLink(noteId);
+        expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
+        await markPaid(id);
+        expect(await own()).toMatchObject({ status: "COMPLETED", amountCents: HALF_OF_PAID });
+      });
     });
 
     /**
@@ -1811,7 +1941,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
         await db.manualRefundTask.update({ where: { id: LATER_ID }, data: { id: `${P}declined`, occurrenceKey: `${key()}-declined` } });
         await openHandBack(key(), { cents: LEFT });
       } else {
-        expect(message).toContain("Then put the item back on the queue: it comes back for what the payment still holds, if anything is left.");
+        expect(message).toContain("Put back on the queue, the item returns at its old amount, or at what the payment still holds if that is less, so put it back only if that is the amount owed.");
         await reopen(LATER_ID);
       }
       expect(await item()).toEqual({ status: "OPEN", amountCents: LEFT });
