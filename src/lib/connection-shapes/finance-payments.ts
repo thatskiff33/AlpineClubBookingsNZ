@@ -172,11 +172,11 @@ export const CREDIT_APPROVALS_CONNECTION_SHAPE = connectionShapeFor<{ requests: 
     xeroCashCredit: { kind: true },
     ownMoneyReceiptAccount: true,
     ownMoneyDocumentNotice: OWN_MONEY_DOCUMENT_NOTICE_SHAPE,
-    // #5682: with a positive amount, a mark that an overlap was sorted in Xero, which adds no credit.
+    // #5682: with a positive amount, a mark that an overlap was sorted in Xero, which adds no credit; with a negative one, a deduction of that duplicate.
     overlapGrantRequestId: true,
     overlapGrantRequest: { amountCents: true, createdAt: true, reviewedAt: true },
     overlapXeroCashCredit: { kind: true, documentDate: true, totalCents: true },
-    overlapXeroFigures: { remainingCents: true, readAt: true, leftOutsideAppCents: true, xeroShortOfCreditCents: true },
+    overlapXeroFigures: { remainingCents: true, readAt: true, leftOutsideAppCents: true, xeroShortOfCreditCents: true, unnamedDeductionsSinceGrantCents: true },
     overlapWithdrawnAt: true,
     status: true,
     requestedById: true,
@@ -225,11 +225,11 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     grantAccount: string | null;
     xeroCashCredit: { kind: string } | null;
     ownMoneyReceiptAccount: string | null;
-    /** #5682: the grant's request this one names, with the document beside it. With a positive amount it is a mark that their overlap was sorted in Xero. */
+    /** #5682: the grant's request this one names, with the document beside it. With a positive amount it is a mark that their overlap was sorted in Xero; with a negative one, a deduction of that duplicate. */
     overlapGrantRequestId: string | null;
     overlapGrantRequest: { amountCents: number; createdAt: Date; reviewedAt: Date | null } | null;
     overlapXeroCashCredit: { kind: string; documentDate: Date | null; totalCents: number } | null;
-    /** #5682: what Xero held on a mark's document at the last refresh. */
+    /** #5682: what Xero held on that document at the last refresh, while the request waits. */
     overlapXeroFigures: OverlapMarkXeroFigures | null;
     status: string;
     requestedById: string;
@@ -262,7 +262,7 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     overlapGrantRequestId: true,
     overlapGrantRequest: { amountCents: true, createdAt: true, reviewedAt: true },
     overlapXeroCashCredit: { kind: true, documentDate: true, totalCents: true },
-    overlapXeroFigures: { remainingCents: true, readAt: true, leftOutsideAppCents: true, xeroShortOfCreditCents: true },
+    overlapXeroFigures: { remainingCents: true, readAt: true, leftOutsideAppCents: true, xeroShortOfCreditCents: true, unnamedDeductionsSinceGrantCents: true },
     status: true,
     requestedById: true,
     createdAt: true,

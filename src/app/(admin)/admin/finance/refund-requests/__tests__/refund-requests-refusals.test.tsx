@@ -134,14 +134,14 @@ describe("Refunds & Credits: a mark that an overlap was sorted in Xero", () => {
     ...CREDIT_APPROVAL, grantAccount: null, amountCents: 10_000, description: "Refunded in Xero", overlapGrantRequestId: "grant",
     overlapGrantRequest: { amountCents: 10_000, createdAt: "2026-06-19T00:00:00.000Z", reviewedAt: "2026-06-20T00:00:00.000Z" },
     overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01T00:00:00.000Z", totalCents: 30_000 },
-    overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000, xeroShortOfCreditCents: 0 },
+    overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000, xeroShortOfCreditCents: 0, unnamedDeductionsSinceGrantCents: null },
   };
 
   it("names the grant and the overpayment, with no plus sign, and can be approved", async () => {
     serve([], [MARK], () => Response.json({}));
     render(<RefundRequestsPage />);
     expect(await screen.findByText(/^Grant of \$100\.00 on .*beside the Xero overpayment of \$300\.00/)).toBeInTheDocument();
-    expect(screen.getByText(/When Xero was last read, [^$]*2026[^$]*, it held \$50\.00 on this overpayment\. \$250\.00 of the overpayment's \$300\.00 had left Xero outside the app, beyond the credit converted from it, and is not covered by an approved mark\. Approve only if/)).toBeInTheDocument();
+    expect(screen.getByText(/When Xero was last read, [^$]*2026[^$]*, it held \$50\.00 on this overpayment\. \$250\.00 of the overpayment's \$300\.00 had left Xero outside the app, beyond the credit converted from it, and no approved mark or deduction of a duplicate accounts for it\. Approve only if/)).toBeInTheDocument();
     expect(screen.getByText("$100.00")).not.toHaveClass("text-success-11");
     expect(screen.queryByText("+$100.00")).toBeNull();
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
@@ -157,6 +157,28 @@ describe("Refunds & Credits: a mark that an overlap was sorted in Xero", () => {
     serve([], [{ ...MARK, overlapXeroFigures: { ...MARK.overlapXeroFigures, leftOutsideAppCents: 0, xeroShortOfCreditCents: 10_000 } }], () => Response.json({}));
     render(<RefundRequestsPage />);
     expect(await screen.findByText(/\$0\.00 of the overpayment's \$300\.00 had left Xero outside the app, .* Xero also holds \$100\.00 less than the credit converted from this overpayment that is still in the app\. This mark does not settle that: find out why before you approve\. Approve only if/)).toBeInTheDocument();
+  });
+
+  // ALP-1205: the approver of a deduction sees what it takes, what it is for, and what may already have settled it.
+  describe("a deduction that names the duplicate it is for", () => {
+    const DEDUCTION = {
+      ...MARK, amountCents: -10_000, description: "Duplicate of the overpayment",
+      overlapXeroFigures: { remainingCents: 30_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 0, xeroShortOfCreditCents: 0, unnamedDeductionsSinceGrantCents: 4_000 },
+    };
+
+    it("names the grant and the overpayment, and what was deducted or left Xero since, and can be approved", async () => {
+      serve([], [DEDUCTION], () => Response.json({}));
+      render(<RefundRequestsPage />);
+      expect(await screen.findByText(/^Takes \$100\.00 only from credit converted from the Xero overpayment of \$300\.00 dated .*, as the duplicate of the grant of \$100\.00 on .*2026\. When Xero was last read, [^$]*2026[^$]*, it held \$300\.00 on this overpayment\. Since the grant, \$40\.00 was deducted without naming a duplicate\. \$0\.00 of the overpayment's \$300\.00 had left Xero outside the app, .*\. If a deduction or money that left Xero already settled this duplicate, reject this\.$/)).toBeInTheDocument();
+      expect(screen.getByText("-$100.00")).toHaveClass("text-danger-11");
+      expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    });
+
+    it("still names both once it is decided, with nothing left to judge", async () => {
+      serve([], [{ ...DEDUCTION, status: "APPROVED", reviewedAt: "2026-06-25T00:00:00.000Z", overlapXeroFigures: null }], () => Response.json({}));
+      render(<RefundRequestsPage />);
+      expect(await screen.findByText(/^Takes \$100\.00 only from credit converted from .*, as the duplicate of the grant of \$100\.00 on [^.]*\.$/)).toBeInTheDocument();
+    });
   });
 
   it("says when and why one was withdrawn", async () => {

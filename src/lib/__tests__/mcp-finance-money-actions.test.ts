@@ -400,12 +400,12 @@ const NOTICE = {
   documents: [{ id: "cash-credit-row", xeroDocumentId: "xero-op-uuid", kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 5_000, remainingCents: 1_000, convertedCents: 4_000, currencyCode: "NZD" }],
 };
 
-// #5682: the grant and the Xero document a mark names. Filled on every fixture so their fields are checked.
+// #5682: the grant and the Xero document a mark or a deduction of a duplicate names. Filled on every fixture so their fields are checked.
 const OVERLAP = {
   overlapGrantRequestId: "adj-0",
   overlapGrantRequest: { amountCents: 6_000, createdAt: "2026-05-01T00:00:00.000Z", reviewedAt: "2026-05-02T00:00:00.000Z" },
   overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 5_000 },
-  overlapXeroFigures: { remainingCents: 1_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 4_000, xeroShortOfCreditCents: 0 },
+  overlapXeroFigures: { remainingCents: 1_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 4_000, xeroShortOfCreditCents: 0, unnamedDeductionsSinceGrantCents: 500 },
 };
 
 describe("list_credit_adjustment_requests", () => {

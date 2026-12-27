@@ -307,7 +307,8 @@ describe("XeroUnallocatedPaymentsPage", () => {
 
   // #5682 (`INV-PAY-187`): beside the advice to deduct, finance can say the overlap was already sorted in Xero.
   describe("marking an overlap as sorted in Xero", () => {
-    const GRANT = { requestId: "grant-1", memberId: "member-9", grantedOn: "2026-06-22", amountCents: 10_000, markableCents: 6_000 };
+    const GRANT = { requestId: "grant-1", memberId: "member-9", grantedOn: "2026-06-22", amountCents: 10_000, markableCents: 6_000,
+      deductible: { memberId: "member-1", cents: 4_000 }, waitingDeductionCents: 0 };
     const MARK = { requestId: "mark-1", grantRequestId: "grant-1", memberId: "member-9", amountCents: 6_000, pending: false, grantedOn: "2026-06-22", grantAmountCents: 10_000,
       document: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000, remainingCents: 6_000 } };
     const flagged = (overlapMarks: unknown[] = [], grants: unknown[] = [GRANT]) => ({
@@ -360,9 +361,51 @@ describe("XeroUnallocatedPaymentsPage", () => {
       expect(outOfStep.queryByRole("button", { name: "Mark as sorted in Xero" })).not.toBeInTheDocument();
       const marks = within(screen.getByRole("region", { name: "Marked as sorted in Xero" }));
       expect(marks.getByRole("listitem")).toHaveTextContent(/60\.00 of .*100\.00 granted to another member on .*waiting for a different finance officer/);
+      // While the mark waits, a deduction would answer the same money again.
+      expect(outOfStep.queryByRole("button", { name: "Deduct the duplicate" })).not.toBeInTheDocument();
       // True of a part mark and of a waiting one alike.
       expect(marks.getByText(/Once a mark is approved, this page stops asking for the marked amount to be deducted\. A mark still waiting for approval changes nothing yet\./)).toBeInTheDocument();
       expect(marks.queryByRole("button")).not.toBeInTheDocument();
+    });
+
+    // ALP-1205: the deduction is asked for on the holder of the document's credit, who after a re-link is not the grant's member.
+    it("asks for a deduction of the duplicate on the holder of the credit, as a negative amount naming the grant and the document", async () => {
+      serve([flagged()]);
+      render(<XeroUnallocatedPaymentsPage />);
+      const outOfStep = within(await screen.findByRole("region", { name: "Out of step with the app" }));
+      fireEvent.click(outOfStep.getByRole("button", { name: "Deduct the duplicate" }));
+      const form = within(outOfStep.getByRole("group", { name: /Deduct the duplicate of .*100\.00 granted on / }));
+      const amount = form.getByRole("textbox", { name: "Amount (NZD)" });
+      expect(amount).toHaveValue("40.00");
+      expect(form.getByText(/^Takes credit only from this overpayment, never the member's other credit\. Do not use it if this duplicate was already deducted or settled in Xero\./)).toBeInTheDocument();
+      fireEvent.change(amount, { target: { value: "40.01" } });
+      fireEvent.click(form.getByRole("button", { name: "Send for approval" }));
+      expect(await form.findByRole("alert")).toHaveTextContent(/At most .*40\.00 of the credit converted from this overpayment/);
+      expect(posted()).toEqual([]);
+
+      fireEvent.change(amount, { target: { value: "40.00" } });
+      fireEvent.click(form.getByRole("button", { name: "Send for approval" }));
+      expect(await screen.findByText(/Deduction of .*40\.00 sent for approval/)).toBeInTheDocument();
+      expect(posted()).toEqual([["/api/admin/members/member-1/credits", {
+        amountCents: -4_000, description: expect.stringMatching(/^Duplicate of the overpayment of /), idempotencyKey: expect.any(String),
+        duplicateDeduction: { grantRequestId: "grant-1", xeroCashCreditId: "a" },
+      }]]);
+    });
+
+    it("shows a deduction already waiting in place of both controls", async () => {
+      serve([flagged([], [{ ...GRANT, waitingDeductionCents: 4_000 }])]);
+      render(<XeroUnallocatedPaymentsPage />);
+      const outOfStep = within(await screen.findByRole("region", { name: "Out of step with the app" }));
+      expect(outOfStep.getByText(/A deduction of .*40\.00 for this duplicate is waiting for a different finance officer/)).toBeInTheDocument();
+      expect(outOfStep.queryByRole("button")).not.toBeInTheDocument();
+    });
+
+    it("offers only the mark, and says why, when none of the converted credit is unspent", async () => {
+      serve([flagged([], [{ ...GRANT, deductible: null }])]);
+      render(<XeroUnallocatedPaymentsPage />);
+      const outOfStep = within(await screen.findByRole("region", { name: "Out of step with the app" }));
+      expect(outOfStep.getByText("The member holds no unspent credit converted from this overpayment, so there is nothing to deduct here now.")).toBeInTheDocument();
+      expect(outOfStep.getAllByRole("button").map((button) => button.textContent)).toEqual(["Mark as sorted in Xero"]);
     });
 
     it("lists a mark once though it counts on every document, names its member, and withdraws it with a reason", async () => {
@@ -402,11 +445,12 @@ describe("XeroUnallocatedPaymentsPage", () => {
       expect(screen.getByRole("textbox", { name: "Reason" })).toHaveValue("Wrong grant");
     });
 
-    it("disables both controls for a finance view-only officer", async () => {
+    it("disables every control for a finance view-only officer", async () => {
       session.finance = "view";
       serve([flagged([MARK])]);
       render(<XeroUnallocatedPaymentsPage />);
       expect(await screen.findByRole("button", { name: "Mark as sorted in Xero" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Deduct the duplicate" })).toBeDisabled();
       expect(screen.getByRole("button", { name: /^Withdraw the mark/ })).toBeDisabled();
     });
   });

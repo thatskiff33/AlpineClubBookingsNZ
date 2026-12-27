@@ -1295,11 +1295,12 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // balance less the credit already converted from it: the member's credit
   // ledger key alone cannot, because a member merge can leave the document's
   // credit with two members, whose approvals would each fit under one balance.
-  // THREE writers take it through this one helper, each LAST, after
-  // `lockMemberCreditLedger`: the conversion's approval in
+  // FOUR writers take it through this one helper, each LAST, after the member
+  // credit-ledger key or keys: the conversion's approval in
   // `reviewAdminAdjustmentRequest` (after the request's status checks, before
   // the PENDING -> APPROVED claim), the approval there of #5682's mark that an
-  // overlap was sorted in Xero (`INV-PAY-187`; its order is pinned below), and
+  // overlap was sorted in Xero and of ALP-1205's deduction that names the
+  // duplicate it is for (`INV-PAY-187`; the order of both is pinned below), and
   // #5527's stamp of the app's own receipt
   // (`xero-own-money-overpayment.ts`, after the lot owner's key; its order is
   // pinned below). No global or lodge key, and no writer takes them the other
@@ -2443,7 +2444,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     inOrder(credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest(")), [
       "await readConversionBeforeApproval(",
       "prisma.$transaction(",
-      "await lockMemberCreditLedger(memberId, tx);",
+      "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",
       "await assertOverlapMarkApprovable(tx,",
       "tx.adminCreditAdjustmentRequest.updateMany(",
       "await recordOverlapMark(tx,",
@@ -2452,14 +2453,51 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
     const at = (name: string) => text.indexOf(`async function ${name}(`);
     inOrder(text.slice(at("assertOverlapMarkFits"), at("assertOverlapMarkRequestable")), [
-      "tx.adminCreditAdjustmentRequest.findFirst(", "await documentBackingForOfficer(tx,",
+      "await duplicateDeductionWaits(tx,", "await overlapAdvice(tx, document)",
     ]);
-    inOrder(text.slice(at("assertOverlapMarkApprovable"), at("recordOverlapMark")), [
-      "await lockXeroCashCreditDocument(tx, mark.xeroCashCreditId);", "await assertOverlapMarkFits(tx,",
+    expect(text.slice(at("duplicateDeductionWaits"), at("overlapAdvice"))).toContain("tx.adminCreditAdjustmentRequest.findFirst(");
+    expect(text.slice(at("overlapAdvice"), at("assertOverlapMarkFits"))).toContain("await documentBackingForOfficer(tx,");
+    // The document is read under its key, and that call is evaluated before the check it is passed to.
+    inOrder(text.slice(at("lockedOverlapDocument"), at("duplicateDeductionWaits")), [
+      "await lockXeroCashCreditDocument(tx, xeroCashCreditId);", "await xeroCashCreditRow(tx, xeroCashCreditId)",
     ]);
+    expect(text.slice(at("assertOverlapMarkApprovable"), at("recordOverlapMark"))).toContain("await assertOverlapMarkFits(tx, mark, await lockedOverlapDocument(tx,");
     inOrder(text.slice(at("withdrawOverlapMark")), [
       "prisma.$transaction(", "await lockMemberCreditLedger(input.memberId, tx);", "tx.adminCreditAdjustmentRequest.updateMany(", "await recordOverlapMark(tx,",
     ]);
+  });
+
+  // ALP-1205 (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003): a deduction that names
+  // the duplicate it is for takes no global or lodge key either. It reads whose
+  // grant it names before the transaction, takes that member's credit-ledger key
+  // with its own, sorted, then the document's, and under them looks for a
+  // waiting mark and a waiting deduction before it reads the backing.
+  it("keeps a named deduction on grant's member -> both member keys, sorted -> document key -> waiting requests -> backing -> claim -> credit", () => {
+    const inOrder = (body: string, markers: string[]) => {
+      const at = markers.map((marker) => body.indexOf(marker));
+      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
+      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
+    };
+    const read = (rel: string) => stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
+    const credit = read("src/lib/member-credit.ts");
+    inOrder(credit.slice(credit.indexOf("export async function createAdminAdjustmentRequest(")), [
+      "await namedGrantMemberId(prisma,", "prisma.$transaction(", "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",
+      "await assertNamedDeductionRequestable(tx,", "tx.adminCreditAdjustmentRequest.create(",
+    ]);
+    inOrder(credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest(")), [
+      "await namedGrantMemberIdOfRequest(prisma,", "prisma.$transaction(", "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",
+      "await assertNamedDeductionApprovable(tx,", "tx.adminCreditAdjustmentRequest.updateMany(", "await reserveNotedCreditDeduction(",
+    ]);
+    const text = read("src/lib/xero-cash-credit-named-deduction.ts");
+    expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
+    const at = (name: string) => text.indexOf(`async function ${name}(`);
+    expect(text.slice(at("lockAdjustmentLedgers"), at("assertNamedDeductionFits"))).toContain("await lockMemberCreditLedgers(");
+    inOrder(text.slice(at("assertNamedDeductionFits"), at("assertNamedDeductionRequestable")), [
+      "await namedGrantMemberId(tx, deduction)", "OVERLAP_MARK_WHERE, status: \"PENDING\"", "await duplicateDeductionWaits(tx,", "await overlapAdvice(tx, document)",
+    ]);
+    expect(text.slice(at("assertNamedDeductionApprovable"))).toContain("await assertNamedDeductionFits(tx, deduction, await lockedOverlapDocument(tx,");
+    const keys = read("src/lib/member-credit-ledger-lock.ts");
+    expect(keys.slice(keys.indexOf("export async function lockMemberCreditLedgers("))).toContain(".sort(compareOrdinal)");
   });
 
   // #5527 (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003): the receipt stamp takes no
@@ -2491,7 +2529,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     // Approval queues the receipt only after its guarded PENDING -> APPROVED claim, under the member key it took first.
     const credit = stripComments(sources.find(({ rel }) => rel === "src/lib/member-credit.ts")?.text ?? "");
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
-    inOrder(review, ["await lockMemberCreditLedger(memberId, tx);", "await confirmOwnMoneyGrant(tx,", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"]);
+    inOrder(review, ["await lockAdjustmentLedgers(tx, memberId, grantMemberId);", "await confirmOwnMoneyGrant(tx,", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"]);
     const recovery = stripComments(sources.find(({ rel }) => rel === "src/lib/own-money-receipt-recovery.ts")?.text ?? "");
     const [take = "", finish = ""] = recovery.split("await assertNoLiveOwnMoneyReceipts(payload);");
     inOrder(take, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.xeroSyncOperation.updateMany("]);
@@ -3035,7 +3073,7 @@ describe("M5c credit writers keep the member credit key before rows, payments an
       "await lockMemberCreditLedger(input.memberId, tx);", "postMemberCreditWriteDownReversal(tx, journal,"], "deduction cancel");
     const credit = source("src/lib/member-credit.ts");
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
-    inOrder(review, ["await resolveAdjustmentReviewJournal(decision)", "prisma.$transaction(", "await lockMemberCreditLedger(memberId, tx);",
+    inOrder(review, ["await resolveAdjustmentReviewJournal(decision)", "prisma.$transaction(", "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",
       "await postApprovedAdjustment(tx, journal,"], "adjustment review");
     // The own-money withdrawal's grant reversal: context before the transaction, under the member key, after the row it reverses for.
     const recoverySource = source("src/lib/own-money-receipt-recovery.ts");
