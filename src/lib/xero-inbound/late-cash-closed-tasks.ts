@@ -82,7 +82,7 @@ export const isClosedAsNeverArrived = (task: Pick<LateCashTaskRow, "status" | "d
   isDismissed(task) && task.dismissalOutcome === ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR && task.neverArrivedReceiptCents !== null;
 
 /** The approved refund requests on the payment: one pays a dismissed hand-back's money after all. */
-export const approvedAppeals = (tasks: readonly LateCashTaskRow[]) => tasks.filter((task) => isRefundRequestHandBackTask(task) && !isDismissed(task));
+export const approvedAppeals = <T extends Pick<LateCashTaskRow, "kind" | "status" | "occurrenceKey">>(tasks: readonly T[]) => tasks.filter((task) => isRefundRequestHandBackTask(task) && !isDismissed(task));
 
 /**
  * What refund requests took from the cancellation's own tasks that went back for less (ALP-1218): dealt with, whatever

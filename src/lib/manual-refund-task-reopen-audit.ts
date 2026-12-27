@@ -2,7 +2,7 @@ import type { ManualRefundTaskKind, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { handBackRaisedCents } from "@/lib/manual-refund-task-hand-back-journal";
-import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { approvedAppeals } from "@/lib/xero-inbound/late-cash-closed-tasks";
 
 /** A reopen's entry, as every reader of one asks for it. */
 export const MANUAL_REFUND_TASK_REOPEN_ACTION = "booking-payment.manual-refund-task.reopen";
@@ -140,7 +140,7 @@ export async function loweredMetadata(
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: { id: true, kind: true, status: true, occurrenceKey: true, amountCents: true, raisedAmountCents: true, createdAt: true },
     });
-    const requests = tasks.filter((row) => isRefundRequestHandBackTask(row) && row.status !== "DISMISSED" && row.createdAt >= completedAt);
+    const requests = approvedAppeals(tasks).filter((row) => row.createdAt >= completedAt);
     const recorded = requests.length > 0 ? await readRequestTook(tx, tasks.map((row) => row.id)) : [];
     let leftCents = forLess.dismissedCents - forLess.reopenedCents;
     for (const request of requests) {
