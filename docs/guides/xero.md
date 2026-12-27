@@ -954,8 +954,8 @@ $500 and $200.
    converted credit still in the app, find out why first: this deduction may not
    explain that, yet once it is approved the page may stop listing it. If that
    money was paid back to the member, or used by hand in Xero for something they
-   owe, deduct that much as well, with an ordinary deduction on their **Account Credit** card. Approval reads the document from
-   Xero again.
+   owe, deduct that much as well, with an ordinary deduction on their
+   **Account Credit** card. Approval reads the document from Xero again.
 4. The document then lists the amount as **already deducted in the app as a
    duplicate**. First convert anything the page still offers for the document and
    have it approved: once the amount is resolved in Xero, the page offers less.

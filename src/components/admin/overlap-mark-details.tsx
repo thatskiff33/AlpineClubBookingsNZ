@@ -2,7 +2,7 @@
 
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
-import { adjustmentIsNamedDeduction, adjustmentIsOverlapMark, creditGrantedAt, OVERLAP_MARK_WHEN_TEXT } from "@/lib/admin-credit-grant-account";
+import { adjustmentIsNamedDeduction, adjustmentIsOverlapMark, creditGrantedAt, OVERLAP_MARK_WHEN_TEXT, REACHED_MEMBER_AGAIN_TEXT } from "@/lib/admin-credit-grant-account";
 import { formatPayloadInstantDate, formatPayloadInstantDateTimeOrRaw } from "@/lib/payload-instant";
 import { formatCents, formatSignedCents } from "@/lib/utils";
 import { XERO_CASH_CREDIT_KIND_WORD, xeroCashCreditDocumentText } from "@/lib/xero-cash-credit-kind-words";
@@ -43,7 +43,7 @@ export function OverlapMarkDetails({ request }: { request: OverlapMarkDetailFiel
     ? "What has left it outside the app cannot be judged until any credit being returned to it is back and the list is then refreshed from Xero"
     : `${formatCents(figures.leftOutsideAppCents, format)} of the ${word}'s ${formatCents(document.totalCents, format)} had left Xero outside the app, beyond the credit converted from it, and no approved mark or deduction of a duplicate accounts for it`);
   const short = figures?.xeroShortOfCreditCents
-    ? ` Xero also holds ${formatCents(figures.xeroShortOfCreditCents, format)} less than the credit converted from this ${word} that is still in the app. ${isDeduction ? "This deduction may not explain that, yet once it is approved the page may stop listing it" : "This mark does not settle that"}: find out why before you approve.${isDeduction ? " If that money was paid back to the member, deduct that much as well, with an ordinary deduction." : ""}`
+    ? ` Xero also holds ${formatCents(figures.xeroShortOfCreditCents, format)} less than the credit converted from this ${word} that is still in the app. ${isDeduction ? "This deduction may not explain that, yet once it is approved the page may stop listing it" : "This mark does not settle that"}: find out why before you approve.${isDeduction ? ` If that money was ${REACHED_MEMBER_AGAIN_TEXT}, deduct that much as well, with an ordinary deduction.` : ""}`
     : "";
   const grantText = `${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, creditGrantedAt(grant))}`;
   const documentText = `the Xero ${xeroCashCreditDocumentText(document, format)}`;
@@ -52,7 +52,7 @@ export function OverlapMarkDetails({ request }: { request: OverlapMarkDetailFiel
     // The app cannot tell whether an earlier deduction or a refund already dealt with the duplicate: only the approver can.
     return (
       <span className="block text-sm">
-        {`Takes ${formatCents(-request.amountCents, format)} only from credit converted from ${documentText}, as the duplicate of the grant of ${grantText}.${figures ? ` ${held} Since the grant, ${formatCents(figures.unnamedDeductionsSinceGrantCents ?? 0, format)} was deducted without naming a duplicate, counting any since undone in Xero. ${left}.${short} If one of those deductions, or money that left Xero, already settled this duplicate, reject this. Money paid back to the member does not settle it while they still have it twice.` : ""}`}
+        {`Takes ${formatCents(-request.amountCents, format)} only from credit converted from ${documentText}, as the duplicate of the grant of ${grantText}.${figures ? ` ${held} Since the grant, ${formatCents(figures.unnamedDeductionsSinceGrantCents ?? 0, format)} was deducted without naming a duplicate, counting any since undone in Xero. ${left}.${short} If one of those deductions, or money that left Xero, already settled this duplicate, reject this. Money ${REACHED_MEMBER_AGAIN_TEXT} does not settle it while they still have it twice.` : ""}`}
       </span>
     );
   }

@@ -20,8 +20,9 @@ gives a reason instead of that button. If it is still to be deducted,
 choose **Deduct the duplicate**. Convert what the page offers before settling
 the held-back part in Xero. Where finance settled the money in Xero instead and
 the member does not have it twice, choose **Mark as sorted in Xero** and have a
-second officer approve it. If they were paid it back and so have it twice,
-choose **Deduct the duplicate**.
+second officer approve it. If they were paid it back, or it was used by hand in
+Xero for something they owe, they have it twice: choose
+**Deduct the duplicate**.
 
 ## How to check it worked
 
