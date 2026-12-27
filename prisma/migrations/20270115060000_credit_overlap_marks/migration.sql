@@ -5,12 +5,22 @@
 -- and two CHECKs that hold at once (every existing row holds NULL in each new
 -- column). The previous colour never selects or writes these columns.
 --
--- Adding columns needs the whole table, so this waits for every transaction that
--- has read or written these requests while it holds nothing itself. The key to
--- Member is the next migration's: a member merge or hard delete reads these
--- requests before it writes Member, and one migration that held Member while it
--- waited here could deadlock with it.
+-- XeroCashCredit is locked first, while this migration holds nothing: the
+-- withdrawal of an own-money receipt writes it and then inserts a credit, whose
+-- foreign key opens the requests table even for a null approvalRequestId, and a
+-- snapshot refresh can hold it for some time. Either is simply waited for, with
+-- the requests still readable. Taking the requests first deadlocked with the
+-- withdrawal on a scratch PostgreSQL 17. Reads of XeroCashCredit are never
+-- blocked; new writes to it queue behind this, for up to the lock timeout.
+--
+-- Adding columns then needs the whole requests table, so this waits for every
+-- transaction that has read or written a request. None of those goes on to write
+-- XeroCashCredit. The key to Member is the next migration's: a member merge or
+-- hard delete reads these requests before it writes Member, and one migration
+-- that held Member while it waited here could deadlock with it.
 BEGIN;
+
+LOCK TABLE "XeroCashCredit" IN SHARE ROW EXCLUSIVE MODE;
 
 -- AlterTable
 ALTER TABLE "AdminCreditAdjustmentRequest" ADD COLUMN "overlapGrantRequestId" TEXT,
