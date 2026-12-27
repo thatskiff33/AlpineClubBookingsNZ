@@ -662,22 +662,20 @@ Pinned by `xero-admin-grant-credit-note.test.ts`, `member-credit.test.ts`,
 
 ### INV-INT-045
 
-An approved deduction of credit with a Xero credit note corrects that note in
-Xero; the member's free credit on the note then equals Xero's remaining credit
+An approved deduction of credit with a Xero credit note corrects that note;
+the member's free credit on the note then equals Xero's remaining credit
 to the cent. It never raises a second credit note.
 
-- **Reserved, then corrected.** Approval writes the deduction under the member's
-  credit-ledger lock as write-down rows stamped with the note
-  (`reserveNotedCreditDeduction`) and queues one
+- **Reserved, then corrected.** Approval writes the deduction as write-down rows
+  stamped with the note (`reserveNotedCreditDeduction`) and queues one
   `ADMIN_CREDIT_DEDUCTION_CORRECTION`. Noteless credit is taken first. A grant
   note still queued refuses the deduction.
 - **Void or bill back, one line per note.** A note is voided only when it funds
-  one lot, wholly unused and taken whole. Otherwise the app raises an unemailed
-  invoice for only the cents taken back, with the note's contact, account and
-  tax basis, and allocates it to the note. `correctXeroCreditNote`
-  (`xero-credit-note-correction.ts`) is the one helper, for #4517 and #5204 to
-  reuse.
-- **Applied once.** Each write has its own `buildXeroIdempotencyKey` key. A
+  one lot, unused and taken whole. Otherwise an unemailed invoice for only
+  the cents taken back, with the note's contact, account and tax basis, is
+  allocated to it. `correctXeroCreditNote` (`xero-credit-note-correction.ts`) is
+  the one helper.
+- **Applied once.** Each write has its own `buildXeroIdempotencyKey`. A
   retry reads the note and finds the invoice by reference before writing. A
   note changed in Xero, or with mixed lines, fails without a write; several
   notes are all read before the first write.
@@ -689,7 +687,9 @@ to the cent. It never raises a second credit note.
 - **Readers wait.** The outside-spend mirror, the converge and the flag skip a
   note while its correction is RESERVED (`admin-credit-deduction-note-guard.ts`).
   A note voided by a completed correction raises no alert.
-- **Lock.** The member credit-ledger key only (`INV-LOCK-001`, `INV-LOCK-003`).
+- **Lock.** The member credit-ledger key only (`INV-LOCK-001`, `INV-LOCK-003`),
+  the holder read again under it. After a member merge the worker restarts on the
+  new holder's key; cancel refuses.
 
 Pinned by `admin-credit-deduction-plan.test.ts`,
 `admin-credit-deduction-reserve.test.ts`, `xero-credit-note-correction.test.ts`,
