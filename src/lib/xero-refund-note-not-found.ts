@@ -191,7 +191,6 @@ function stillThisRetirement(own: { creditNoteId: string; paymentId: string; rol
  */
 async function markRecounted(creditNoteId: string, retired: RetiredNotFoundInXero) {
   for (const link of await storedRefundNoteLinks(creditNoteId, prisma)) {
-    if (readRetiredNotFoundInXero(link.metadata)?.retiredAt !== retired.retiredAt) continue;
     await prisma.$executeRaw`
       UPDATE "XeroObjectLink"
       SET "metadata" = jsonb_set("metadata", ARRAY[${RETIRED_NOT_FOUND_IN_XERO_KEY}, 'recounted']::text[], 'true'::jsonb)
