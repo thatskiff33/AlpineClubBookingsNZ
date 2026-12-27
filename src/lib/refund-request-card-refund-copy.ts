@@ -203,9 +203,16 @@ export function appealCardRefundOwedOfficerNote(amount: string): string {
   return `Less ${amount} of card refund not yet made for this payment (retrying, or stopped and listed on Stuck states).`
 }
 
-/** The owner's line, beside the form's maximum; `ceilingIsZero` when that refund is everything still refundable. */
+/**
+ * The owner's line, beside the form's maximum; `ceilingIsZero` when that refund is everything still refundable. ALP-1201:
+ * it says "card refund", because the owner's list of appeals can show a bank refund still to be paid beside it.
+ */
 export function appealCardRefundOwedMemberNote(amount: string, ceilingIsZero: boolean): string {
   return ceilingIsZero
-    ? `${amount} is still owed back to you, so there is nothing more to appeal for while that refund is outstanding.`
-    : `${amount} is still owed back to you, so it is not part of this maximum.`
+    ? `${amount} of card refund is still owed back to you, so there is nothing more to appeal for while that refund is outstanding.`
+    : `${amount} of card refund is still owed back to you, so it is not part of this maximum.`
 }
+
+/** ALP-1201: in its place under an appeal whose own line already gives that whole amount (`memberAppealLines`). */
+export const APPEAL_CARD_REFUND_LISTED_MEMBER_NOTE =
+  "There is nothing more to appeal for while the card refund above is outstanding."

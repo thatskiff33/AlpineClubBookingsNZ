@@ -46,8 +46,20 @@ export function BookingLifecycleActions({
 }) {
   const { viewerAuthorizationRole, actingOnBehalf, canManageBooking, refusalAudience } = viewer;
   const { canCancel, isDeleted } = access;
-  const { maxRefundableCents, appealCardRefundOwedCents } = payment;
   const { refundAppealDescription } = messages;
+  // Refund appeals: owner-or-Full-Admin only, matching the backing route
+  // (/api/bookings/[id]/refund-request, owner-or-hasAdminAccess). The #1289
+  // read-only guard also admits Booking Officers and read-only admins to this
+  // page, and they would be refused the list and the form alike.
+  const mayReadAppeals = canManageBooking && !isDeleted && booking.status === "CANCELLED";
+  // ALP-1201: the appeals already made always show; only a new one needs money
+  // left to refund. The route refuses one on a REFUNDED payment whatever the
+  // ceiling says, so there the form's maximum is zero.
+  const paymentTakesAppeals = Boolean(booking.payment) && booking.payment?.status !== "REFUNDED";
+  const maxRefundableCents = paymentTakesAppeals ? payment.maxRefundableCents : 0;
+  const appealCardRefundOwedCents = paymentTakesAppeals ? payment.appealCardRefundOwedCents : 0;
+  const hasAppeals = booking.refundRequests.length > 0;
+  const hasPendingAppeal = booking.refundRequests.some((request) => request.status === "PENDING");
   return (
     <>
       {canCancel && (
@@ -89,53 +101,34 @@ export function BookingLifecycleActions({
         />
       ) : null}
 
-      {/* Refund appeal: owner-or-Full-Admin only, matching its backing route
-          (/api/bookings/[id]/refund-request, owner-or-hasAdminAccess). The
-          #1289 read-only guard now admits Booking Officers / read-only admins to
-          this page, and this control previously carried no viewer gate, so it
-          would have shown them a button that 403s. canManageBooking restores the
-          intended owner + Full-Admin audience. */}
-      {canManageBooking &&
-        !isDeleted &&
-        booking.status === "CANCELLED" &&
-        booking.payment &&
-        booking.payment.status !== "REFUNDED" &&
-        organiserCardAppealPending && (
+      {mayReadAppeals &&
+        paymentTakesAppeals &&
+        organiserCardAppealPending &&
+        // ALP-1201: never "you can appeal once" beside an appeal already waiting.
+        !hasPendingAppeal && (
           // A wait, not "nothing left": the button stays hidden (the member's
           // appeal route refuses meanwhile) and the line says why.
           <p className="text-sm text-muted-foreground">{ORGANISER_CARD_APPEAL_PENDING_MEMBER_NOTE}</p>
         )}
-      {canManageBooking &&
-        !isDeleted &&
-        booking.status === "CANCELLED" &&
-        booking.payment &&
-        booking.payment.status !== "REFUNDED" &&
-        maxRefundableCents > 0 && (
-          <RefundAppealButton
-            bookingId={booking.id}
-            audience={refusalAudience}
-            maxRefundableCents={maxRefundableCents}
-            description={refundAppealDescription}
-            organiserCardRefund={organiserCardAppeal}
-            cardRefundOwedCents={appealCardRefundOwedCents}
-          />
-        )}
-      {canManageBooking &&
-        !isDeleted &&
-        booking.status === "CANCELLED" &&
-        booking.payment &&
-        booking.payment.status !== "REFUNDED" &&
-        maxRefundableCents <= 0 &&
-        appealCardRefundOwedCents > 0 &&
-        // Only where the appeal button would otherwise offer an appeal: never
-        // beside one already pending (the button's own `hasPending`).
-        !booking.refundRequests.some((request) => request.status === "PENDING") && (
-          // #4124: the button is hidden because a card refund not yet made is
-          // everything left to refund - say so rather than hide it silently.
-          <p className="text-sm text-muted-foreground">
-            {appealCardRefundOwedMemberNote(money.cents(appealCardRefundOwedCents), true)}
-          </p>
-        )}
+      {mayReadAppeals && (hasAppeals || maxRefundableCents > 0) && (
+        <RefundAppealButton
+          bookingId={booking.id}
+          audience={refusalAudience}
+          maxRefundableCents={maxRefundableCents}
+          description={refundAppealDescription}
+          organiserCardRefund={organiserCardAppeal}
+          cardRefundOwedCents={appealCardRefundOwedCents}
+        />
+      )}
+      {mayReadAppeals && !hasAppeals && maxRefundableCents <= 0 && appealCardRefundOwedCents > 0 && (
+        // #4124: the button is hidden because a card refund not yet made is
+        // everything left to refund - say so rather than hide it silently.
+        // ALP-1201: with an appeal made, the list above says it instead, so it
+        // can leave out a figure the list already gives.
+        <p className="text-sm text-muted-foreground">
+          {appealCardRefundOwedMemberNote(money.cents(appealCardRefundOwedCents), true)}
+        </p>
+      )}
     </>
   );
 }

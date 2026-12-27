@@ -126,6 +126,9 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    paid another way for less. Where a card refund could not be queued for retry,
    or an amount has no refund recorded, the member is told, as you are, that a
    refund made another way does not show.
+   A cancelled booking's page keeps every appeal made on it, with its decision
+   and your note, even once nothing more can be refunded; only the form for a
+   new appeal goes. The booking's owner and a Full Admin see that list.
    The member is not emailed when these change. A guest viewing the booking is
    told what was declined or closed, but not what was refunded, what is still to
    be paid or what has no refund recorded.
@@ -141,8 +144,8 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    card refund is what lowered it, the review shows "Less $X of card refund not
    yet made for this payment (retrying, or stopped and listed on Stuck states)."
    under **Max refundable**, never more than it actually took off. The member's
-   own appeal form uses the same limit, and tells the member how much is still
-   owed back to them.
+   own appeal form uses the same limit, and tells the member how much card refund
+   is still owed back to them.
 
    **A group joiner's booking the organiser paid for by card is refunded to the
    organiser's card (#3956).** When a group organiser paid for everyone in one

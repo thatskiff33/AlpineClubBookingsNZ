@@ -67,7 +67,7 @@ describe("refund appeal form, a card refund not yet made (#4124)", () => {
     await openForm(2500);
 
     expect(screen.getByText(/maximum \$75\.00/)).toBeTruthy();
-    const note = screen.getByText("$25.00 is still owed back to you, so it is not part of this maximum.");
+    const note = screen.getByText("$25.00 of card refund is still owed back to you, so it is not part of this maximum.");
     // It describes the amount box, beside the maximum.
     const box = screen.getByRole("textbox", { name: /Requested amount/i });
     expect(box.getAttribute("aria-describedby")?.split(" ")).toContain(note.id);
@@ -78,5 +78,51 @@ describe("refund appeal form, a card refund not yet made (#4124)", () => {
 
     expect(screen.queryByText(/still owed back/)).toBeNull();
     expect(screen.getByRole("textbox", { name: /Requested amount/i }).getAttribute("aria-describedby")).not.toContain("card-refund");
+  });
+});
+
+// ALP-1201: the list outlives the form, so the control stays on the page when the maximum reaches zero.
+describe("the maximum reaches zero", () => {
+  const DECLINED = { id: "rr-1", status: "REJECTED", reason: "Snow closed the road", requestedAmountCents: null, approvedAmountCents: null, adminNotes: null, createdAt: "2026-06-20T00:00:00.000Z", reviewedAt: "2026-06-21T00:00:00.000Z" };
+  const control = (maxRefundableCents: number, cardRefundOwedCents = 0) => (
+    <RefundAppealButton audience="member" bookingId="booking-1" maxRefundableCents={maxRefundableCents} cardRefundOwedCents={cardRefundOwedCents} />
+  );
+
+  it("takes an open form and its error off the page, and keeps the list", async () => {
+    fetchMock.mockResolvedValue({ json: async () => [DECLINED] });
+    const { rerender } = render(control(7500));
+    fireEvent.click(await screen.findByRole("button", { name: "Request Refund Appeal" }));
+    fireEvent.change(screen.getByLabelText("Reason for appeal"), { target: { value: "The road was closed." } });
+    fireEvent.change(screen.getByRole("textbox", { name: /Requested amount/i }), { target: { value: "100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit Appeal" }));
+    expect(screen.getByRole("alert").textContent).toContain("$75.00");
+
+    rerender(control(0));
+
+    expect(screen.queryByRole("button", { name: "Submit Appeal" })).toBeNull();
+    expect(screen.queryByLabelText("Reason for appeal")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Snow closed the road")).toBeTruthy();
+  });
+
+  it("CONTROL: says there is nothing more to appeal for only once it is reached", async () => {
+    fetchMock.mockResolvedValue({ json: async () => [DECLINED] });
+    const { rerender } = render(control(7500, 2500));
+    await screen.findByRole("button", { name: "Request Refund Appeal" });
+    expect(screen.queryByText(/nothing more to appeal for/)).toBeNull();
+
+    rerender(control(0, 2500));
+
+    expect(screen.getByText(/nothing more to appeal for/)).toBeTruthy();
+  });
+
+  it("says a list that did not load can be reloaded, and nothing about a new appeal", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    render(control(0, 2500));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "We could not load the refund appeals already made for this booking. Reload the page to see them.",
+    );
+    expect(screen.queryByText(/nothing more to appeal for/)).toBeNull();
   });
 });
