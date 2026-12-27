@@ -122,7 +122,7 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
     const pay = answer?.journal ?? (event.journal.applications.length > 0 ? event.journal : null);
     if (pay) {
       const recorded = dashboard.get(refund.stripeRefundId);
-      if (recorded && !(await dashboardPayAgrees(tx, paymentId, refund.stripeRefundId, recorded.live, pay))) add("DASHBOARD_ANSWER_DISAGREES", refund.stripeRefundId, refund.amountCents);
+      if (recorded && !(await dashboardPayAgrees(tx, paymentId, refund, recorded.live, pay))) add("DASHBOARD_ANSWER_DISAGREES", refund.stripeRefundId, refund.amountCents);
       continue;
     }
     const receipt = refund.stripePaymentIntentId ? await cardReceiptLine(tx, refund.stripePaymentIntentId) : null;

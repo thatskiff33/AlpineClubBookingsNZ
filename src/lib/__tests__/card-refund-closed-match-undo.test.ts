@@ -19,7 +19,7 @@ const NOW = new Date("2026-06-30T00:00:00.000Z");
 type Row = DeadCardRefundPayment["recoveryOperations"][number];
 
 const row = (over: Partial<Row> = {}): Row => ({
-  id: "op-1", bookingId: "b-1", type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", idempotencyKey: "payment_recovery_modification_refund_mod-1", amountCents: 8_000,
+  id: "op-1", bookingId: "b-1", stripeKeyPrefix: null, type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", idempotencyKey: "payment_recovery_modification_refund_mod-1", amountCents: 8_000,
   allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash" }],
   paymentTransactionId: null, paymentIntentId: "pi_1", createdAt: RAISED, succeededAt: CLOSED, lastError: null, ...over,
 });

@@ -144,7 +144,7 @@ export async function sliceOfUndoneDashboardAnswers(tx: Db, stripeKey: string): 
 /**
  * Step 0 (#5535, `INV-PAY-176`): refuse a slice that a live dashboard answer records as paid, by the record itself, so a
  * booking outside the journal, or an answer the journal could not post, is held the same. The answer is written under
- * the Payment row taken here, so it is either seen or waits for this claim. The slice is the one its row marks, or the
+ * the Payment row taken here, so it is either seen or waits for this claim. The slices are those its row marks, or the
  * record's own number when the row has lost the mark. One whose refund Stripe has since failed paid nothing: the run
  * recording that failure releases it after this reads.
  */
@@ -153,8 +153,9 @@ async function refuseSlicePaidInDashboard(tx: Db, input: CardRefundSliceReservat
     select: { stripeRefundId: true, sliceIndex: true, operation: { select: { id: true, type: true, idempotencyKey: true, bookingId: true, stripeKeyPrefix: true, allocationPlan: true } } } });
   for (const { stripeRefundId, sliceIndex, operation } of answers) {
     const slices = operation ? recoveryRowSlices(operation).slices : [];
-    const paid = slices.find(({ slice }) => slice.madeRefundId === stripeRefundId) ?? (sliceIndex === null ? undefined : slices[sliceIndex]);
-    if (paid?.attemptKey !== input.attemptKey) continue;
+    const marked = slices.filter(({ slice }) => slice.madeRefundId === stripeRefundId);
+    const paid = marked.length > 0 || sliceIndex === null ? marked : slices.slice(sliceIndex, sliceIndex + 1);
+    if (!paid.some(({ attemptKey }) => attemptKey === input.attemptKey)) continue;
     const refund = await tx.paymentRefund.findUnique({ where: { stripeRefundId }, select: { status: true } });
     if (refund && !isRecordedRefundStatus(refund.status)) continue;
     throw new MemberMoneyReservationRefused([`key ${input.attemptKey}'s slice is recorded as paid by Stripe dashboard refund ${stripeRefundId}, so a reservation to send it would refund it twice`]);
