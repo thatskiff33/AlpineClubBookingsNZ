@@ -782,12 +782,14 @@ describe("list_refund_requests", () => {
   const OUTCOME = {
     cardRefundState: "retrying",
     cardRefundOwedCents: 5_000,
+    cardRefundStoppedCents: 0,
     cardRefundRefusedCents: 0,
     cardRefundUnansweredCents: 0,
     handBackOwedCents: 0,
     handBackDismissedCents: 0,
     handBackDeclinedCents: 0,
     cardRefundClosedUnpaidCents: 0,
+    unverifiedAmountCents: 0,
   };
 
   it("answers with the appeals, their payment and ceilings, never the requester's email or the Stripe id", async () => {
@@ -802,6 +804,7 @@ describe("list_refund_requests", () => {
       args: { status: "PENDING", page: 2, pageSize: 10 },
     });
     expect(JSON.stringify(connection)).not.toMatch(/aroha@example\.org|pi_secret_ref|noEmails/);
+    expect(findMcpAction("list_refund_requests")!.summary).toContain("`unverifiedAmountCents` has no refund recorded against the appeal");
     expect(browser).toMatchObject({
       data: [
         {
