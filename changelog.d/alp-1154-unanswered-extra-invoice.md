@@ -10,7 +10,7 @@
   any other amount on the same change, it sends nothing. An amount that settles
   meanwhile is recorded for an officer to bill, not billed by the app. The app
   also ends an extra invoice's request itself after 30 seconds without an
-  answer, so a slow one cannot arrive at Xero minutes later.
+  answer. That makes a late arrival at Xero unlikely, not impossible.
 
   Each message and record gives the way out. Look in Xero for the invoice, raise
   by hand only what is missing, and only once the full amount is billed mark every
@@ -21,7 +21,9 @@
   the only sign that part of the charge is still unbilled. Where an earlier try
   is still in the queue, the message says to wait for it before raising anything
   by hand. Where the invoice is in Xero and only its payment was not recorded, the
-  explanation says that instead.
+  explanation says that instead. Where nothing of the invoice was sent, because
+  only a lookup before it failed or the app could not connect to Xero, it says so,
+  and that a Retry is all that is needed.
 
   While this version is being installed, the old version can still send, raise or
   mark an extra invoice without these checks. Avoid pressing **Retry** on one

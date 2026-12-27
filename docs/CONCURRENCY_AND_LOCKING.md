@@ -1470,8 +1470,9 @@ inside. No new key and no new raw site.
   meanwhile may have raised the invoice under it.
   Each try is ended on the wire after 30 seconds without an answer
   (`withXeroRequestTimeLimit`, `XERO_CREATE_TIME_LIMIT_MS`), which counts as
-  unanswered, so none outlives the minute left. A connection that never opened
-  used no key and sent nothing. The
+  unanswered. That ends our side inside the minute left; bytes already on their
+  way could, rarely, still reach Xero after it forgets the key. A connection that
+  never opened used no key and sent nothing. The
   organiser-extra waiver check (#4299 S1) is asked inside it. After every failed
   send, a second such transaction under the same keys (`storeStampAfterFailure`)
   writes `createSending` alone: what it said before, where Xero or our cooldown
