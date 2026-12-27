@@ -7487,7 +7487,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
       (call) => call[0] as { details: string },
     );
     // The instruction turns on the uncertainty rather than hiding it.
-    expect(row.details).toContain("waiting for a card payment in Xero Operations. Then check the Xero invoices for this booking");
+    expect(row.details).toMatch(/waiting for a card payment in Xero Operations\. .*press Mark non-replayable on every failed operation for this booking change .* Then check the Xero invoices for this booking/);
     expect(row.details).not.toContain("Raise one by hand for the difference only");
   });
 });
