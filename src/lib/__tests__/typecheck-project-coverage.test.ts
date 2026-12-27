@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import type { User } from "next-auth";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { configDefaults } from "vitest/config";
 import {
   isProductionFile,
@@ -581,6 +582,7 @@ describe("typecheck project coverage", () => {
   };
 
   it("declares each NextAuth session, user and token interface exactly once", () => {
+    expectTypeOf<User["id"]>().toEqualTypeOf<string>();
     const owners = new Map<string, string[]>([
       ["next-auth:Session", []],
       ["next-auth:User", []],
@@ -590,11 +592,15 @@ describe("typecheck project coverage", () => {
       const file = repoRelative(source.fileName);
       if (!app.files.has(file)) continue;
       for (const statement of source.statements) {
-        if (!ts.isModuleDeclaration(statement) || !ts.isStringLiteral(statement.name)) continue;
+        if (!ts.isModuleDeclaration(statement)) continue;
+        if (!ts.isStringLiteral(statement.name)) continue;
         if (!statement.body || !ts.isModuleBlock(statement.body)) continue;
+        const moduleName = statement.name.text
+          .replace(/^@auth\/core\/types$/, "next-auth")
+          .replace(/^@auth\/core\/jwt$/, "next-auth/jwt");
         for (const member of statement.body.statements) {
           if (!ts.isInterfaceDeclaration(member)) continue;
-          owners.get(`${statement.name.text}:${member.name.text}`)?.push(file);
+          owners.get(`${moduleName}:${member.name.text}`)?.push(file);
         }
       }
     }
