@@ -8,12 +8,14 @@
   The app now repeats only that same request, and only for the first 5 minutes
   after Xero first heard it, while Xero still recognises it. After that, and for
   any other amount on the same change, it sends nothing. An amount that settles
-  meanwhile is recorded for an officer to bill, not billed by the app. The app
+  meanwhile is recorded for an officer to bill, unless repeating that request
+  settles the doubt (ALP-1179). The app
   also ends an extra invoice's request itself after 30 seconds without an
   answer. That makes a late arrival at Xero unlikely, not impossible.
 
-  Each message and record gives the way out. Look in Xero for the invoice, raise
-  by hand only what is missing, and only once the full amount is billed mark every
+  Each message and record gives the way out. Press **Mark non-replayable** on every
+  failed operation for that change, look in Xero for the invoice, raise by hand
+  only what is missing, and only once the full amount is billed mark every
   failed operation for that change resolved under **Xero Operations**. You may see
   this more often than before, because a short time-out now counts too. The
   explanation on an extra invoice that timed out, or that failed on Xero's side,

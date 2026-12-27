@@ -226,7 +226,7 @@ describe("OperationItem failure explanation (#4278)", () => {
   });
 
   it.each([
-    ["is a Retry of one it never answered", { supplementaryRetry: { sourceId: "op_0", cents: 9000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: true } }, /Raise by hand in Xero only what is missing/, /Retry is safe/],
+    ["is a Retry of one it never answered", { supplementaryRetry: { sourceId: "op_0", cents: 9000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: true } }, /raise by hand only what is missing/, /Retry is safe/],
     ["sent nothing", { supplementaryRetry: { sourceId: "op_0", cents: 9000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: false } }, /Retry is safe\. Press Retry in background/, /Raise by hand/],
   ])("MUTATION ALP-1154: an extra invoice whose connection never opened, on a row that %s, says what may be done", (_label, requestPayload, shown, absent) => {
     renderItem(makeOperation({ localModel: "BookingModification", localId: "mod_1", status: "FAILED", lastErrorCode: null, lastErrorMessage: JSON.stringify({ response: { statusCode: 0, body: "connect ECONNREFUSED 203.0.113.7:443" }, body: {} }), requestPayload }));

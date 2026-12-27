@@ -211,7 +211,7 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
 
     it("MUTATION: this key's stops it from 5 minutes on, with the way out", async () => {
       store.operations.push(unanswered(5, { correlationKey: "op_mine" }));
-      await expect(pass()).rejects.toThrow(/op_lost.*Check Xero for that one\. Raise by hand in Xero only what is missing for this booking change\. Once the full amount is billed, mark every failed operation for this booking change resolved\./);
+      await expect(pass()).rejects.toThrow(/op_lost.*press Mark non-replayable on every failed operation for this booking change.* Then check Xero and raise by hand only what is missing for this booking change\. Once the full amount is billed, mark every failed operation for this booking change resolved\./);
     });
 
     it.each([
@@ -219,7 +219,7 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
       ["is claimed again and not yet through its own gate", { status: "RUNNING", startedAt: STARTED, completedAt: null, lastErrorCode: null,
         requestPayload: { ...body, ...stamp({ claimStartedAt: STARTED.toISOString(), sentAt: null, firstSentAt: minutesAgo(1).toISOString(), earlierSendUnanswered: true, key: "op_lost" }) } }, /already on its way \(operation op_lost\)/],
       ["waits for the member's card payment", { status: "WAITING_PAYMENT", startedAt: null, completedAt: null, lastErrorCode: null }, /waiting for the member's card payment \(operation op_lost\)/],
-      ["was closed beside a sibling an officer resolved", { status: "CANCELLED" }, /op_lost.*may already be in Xero.*Raise by hand in Xero only what is missing/],
+      ["was closed beside a sibling an officer resolved", { status: "CANCELLED" }, /op_lost.*may already be in Xero.*raise by hand only what is missing/],
       ["was closed by a waiver", { status: "SKIPPED" }, /op_lost.*may already be in Xero/],
     ])("MUTATION: another key's stops it whatever became of its row: one that %s (item 4)", async (_which, over, said) => {
       store.operations.push(unanswered(1, over));
@@ -237,7 +237,7 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
       const lost = store.operations.find((operation) => operation.id === "op_lost")!;
       Object.assign(lost, { status: "RUNNING", startedAt: STARTED });
       const second = await pass({ claim: { id: "op_lost", startedAt: STARTED }, key: "op_lost" }).catch((error: unknown) => error);
-      expect(xeroSyncErrorFields(second)).toEqual({ lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, lastErrorMessage: expect.stringMatching(/op_mine.*may already be in Xero.*Raise by hand in Xero only what is missing/) });
+      expect(xeroSyncErrorFields(second)).toEqual({ lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, lastErrorMessage: expect.stringMatching(/op_mine.*may already be in Xero.*raise by hand only what is missing/) });
     });
 
     it("MUTATION: the key a send went under is the one on its stamp, whatever the row's key says since (item 3)", async () => {

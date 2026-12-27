@@ -413,7 +413,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
     const slow = attempt("slow", FIRST, 5_000, unanswered(5_000, 1));
     const reason = await refusal(slow);
     expect(reason).toContain("operation slow");
-    expect(reason).toContain("Check Xero for that one. Raise by hand in Xero only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.");
+    expect(reason).toContain("Then check Xero and raise by hand only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.");
     expect(reason).toContain(CARD);
     db.operations = [];
     queued("queued", FIRST, 5_000);

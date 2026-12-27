@@ -810,7 +810,7 @@ function latch() {
         const { bookingId, anchor } = await lostNinety();
         const asked = await queueInvoice({ bookingId, anchor, cents: 9_000 });
         expect(asked).toMatchObject({ outcome: "short-in-flight", queueOperationId: null });
-        expect(asked.message).toMatch(/Check Xero for that one\. Raise by hand in Xero only what is missing for this booking change\. .*mark every failed operation for this booking change resolved\./);
+        expect(asked.message).toMatch(/press Mark non-replayable on every failed operation for this booking change.* Then check Xero and raise by hand only what is missing for this booking change\. .*mark every failed operation for this booking change resolved\./);
         expect(await attemptsOn(anchor)).toHaveLength(1);
       });
 
@@ -830,7 +830,7 @@ function latch() {
         expect(own).toMatchObject({ status: "FAILED", xeroObjectId: null });
         return { own, rows, inStamp: holdsUnansweredSend(own.requestPayload), readsAs: unansweredSend(own, rows), ...explainXeroFailure({ code: own.lastErrorCode, message: own.lastErrorMessage, entityType: own.entityType, ...extraInvoiceFailureOf(own) }) };
       };
-      const STEPS = /Check Xero for this invoice\..*do not raise anything by hand while an operation for it is queued.*Raise by hand in Xero only what is missing for this booking change\./;
+      const STEPS = /Retry is refused where this invoice may already be in Xero.*do not raise anything by hand while an operation for it is queued.*raise by hand only what is missing for this booking change\./;
 
       it("MUTATION: a Retry that fails before it sends says on its own row that the $90.00 may be in Xero, and its send stamp still says nothing", async () => {
         const { anchor, row } = await lostNinety();
@@ -865,7 +865,7 @@ function latch() {
         pass(6);
         const reason = await refusedRetry(row);
         expect(reason).toContain("may already be in Xero");
-        expect(reason).toMatch(/Raise by hand in Xero only what is missing for this booking change\..*resolved\./);
+        expect(reason).toMatch(/raise by hand only what is missing for this booking change\..*resolved\./);
         expect(await attemptsOn(anchor)).toHaveLength(1);
         expect(invoicesCents()).toEqual([9_000]);
       });

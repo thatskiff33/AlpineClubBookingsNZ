@@ -1555,6 +1555,11 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // (`xero-supplementary-invoice-send-gate.ts`, the changes sorted) before
   // every supplementary create. One short transaction each, opened holding
   // nothing, no Xero call inside. No new raw site, no new key.
+  // ALP-1179 (`INV-PAY-183`): a fourth, an officer's mark on a failed extra
+  // invoice (`xero-supplementary-invoice-mark.ts`, for the mark non-replayable
+  // and resolve routes): the changes sorted, then the clicked row, then a last
+  // look for a retry. Opened holding nothing, no Xero call inside. No new raw
+  // site, no new key.
 };
 
 // Every entry here is now a LOCK-ONLY statement (#2289): it selects a constant,

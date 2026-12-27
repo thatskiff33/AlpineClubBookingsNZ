@@ -157,7 +157,7 @@ describe("#3213 — a withheld share on the finance queue", () => {
     ).toBeInTheDocument();
   });
 
-  it("says to check Xero BEFORE billing, which is the order that matters", async () => {
+  it("says to mark, then check Xero, then bill, which is the order that matters", async () => {
     await renderQueue({
       viewerCanViewBookings: true,
       tasks: [WITHHELD_SHARE_TASK],
@@ -166,18 +166,22 @@ describe("#3213 — a withheld share on the finance queue", () => {
 
     const intro = screen.getByTestId("manual-refund-task-withheld-share-intro");
     expect(intro).toHaveTextContent(/could bill the member twice/i);
-    expect(intro).toHaveTextContent(/Check the booking's invoices in Xero first/i);
+    expect(intro).toHaveTextContent(/do not raise anything by hand while an operation for it is queued, running or waiting/);
+    expect(intro).toHaveTextContent(/Then check the booking's invoices in Xero/);
     // ALP-1125: a failed invoice left on the list can be retried on top of one raised by hand, but it is cleared only at the end.
     expect(intro).toHaveTextContent(
       /Only once the full total for the booking change is billed, mark every failed operation for that change resolved in Xero Operations/,
     );
-    expect(intro.textContent!.indexOf("in Xero first")).toBeLessThan(intro.textContent!.indexOf("mark every failed operation"));
+    // ALP-1179: the mark comes first, so no Retry and no later share can send the app's own beside the officer's.
+    const introOrder = ["press Mark non-replayable on every failed operation", "invoices in Xero. If they", "bill the difference by hand", "mark every failed operation"].map((said) => intro.textContent!.replace(/\s+/g, " ").indexOf(said));
+    expect(introOrder.every((at) => at >= 0)).toBe(true);
+    expect([...introOrder].sort((left, right) => left - right)).toEqual(introOrder);
 
     const instruction = screen.getByTestId(
       "manual-refund-task-withheld-share-instruction",
     );
     const text = instruction.textContent ?? "";
-    expect(text).toMatch(/^Open this booking's invoices in Xero/);
+    expect(text).toMatch(/^Before you raise anything by hand, press Mark non-replayable on every failed operation for this booking change.* Then open this booking's invoices in Xero/);
     // The check is stated before the bill, in the running order of the sentence.
     expect(text.indexOf("check whether they already include")).toBeLessThan(
       text.indexOf("raise a supplementary invoice"),

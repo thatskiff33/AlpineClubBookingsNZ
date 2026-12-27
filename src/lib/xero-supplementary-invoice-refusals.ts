@@ -8,23 +8,33 @@
  * whole: the failed row carries `XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE`.
  */
 
+/**
+ * ALP-1179: said wherever an officer is sent to raise an invoice by hand. The
+ * mark comes BEFORE the look in Xero: a Retry, or a share that settles while
+ * they look, could otherwise still send the app's own beside theirs. A PARTIAL
+ * row keeps its Retry, which only records a payment.
+ */
+const markBeforeRaising = (changes: string) =>
+  `Before you raise anything by hand, press Mark non-replayable on every failed operation for ${changes} in Xero Operations, so the app cannot send one beside yours. Leave a PARTIAL one: its invoice is already in Xero.`;
+export const MARK_BEFORE_RAISING = markBeforeRaising("this booking change");
+export const MARK_BEFORE_RAISING_FOR_CHANGES = markBeforeRaising("those booking changes");
+/** ALP-1125: no retry can settle it, so the way out is by hand, for every failed operation of the change. The failure panel says it too. */
+export const RAISE_ONLY_WHAT_IS_MISSING =
+  `${MARK_BEFORE_RAISING} Then check Xero and raise by hand only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.`;
+
 export const ALREADY_ON_ITS_WAY_REASON = (operationId: string) =>
   `Another Xero invoice for this booking change is already on its way (operation ${operationId}), so retrying this one could bill the member twice. Wait for it to finish. If it has been running for a long time, use Mark failed on it first.`;
 export const WAITING_FOR_CARD_PAYMENT_REASON = (operationId: string) =>
   `Another Xero invoice for this booking change is waiting for the member's card payment (operation ${operationId}), so retrying this one could bill the member twice. It can go to Xero only once that payment is made.`;
 export const MADE_BY_HAND_REASON = (operationId: string) =>
-  `An invoice for this booking change was already marked as made by hand in Xero (operation ${operationId}), so retrying this one could bill the member twice. Check it in Xero. If it covers this charge, mark this operation resolved too. If it does not, invoice the rest by hand in Xero and then mark this operation resolved.`;
+  `An invoice for this booking change was already marked as made by hand in Xero (operation ${operationId}), so retrying this one could bill the member twice. Check it in Xero. If it covers this charge, mark this operation resolved too. If it does not, invoice the rest by hand in Xero and then mark this operation resolved. ${MARK_BEFORE_RAISING}`;
 // Never to void a PAID invoice: the retry records the card payment itself, so it could be recorded twice.
 export const ALREADY_IN_XERO_REASON =
-  "An invoice for this booking change is already in Xero, so retrying this operation could bill the member twice. Check it in Xero. If it bills the full amount, mark this operation resolved. If it bills less and a payment is recorded on it, leave it, invoice the rest by hand in Xero and then mark this operation resolved. If it bills less and no payment is recorded on it, you can instead void it in Xero and retry this operation once the app has recorded the void.";
+  `An invoice for this booking change is already in Xero, so retrying this operation could bill the member twice. Check it in Xero. If it bills the full amount, mark this operation resolved. If it bills less and a payment is recorded on it, leave it, invoice the rest by hand in Xero and then mark this operation resolved. If it bills less and no payment is recorded on it, you can instead void it in Xero and retry this operation once the app has recorded the void: mark nothing non-replayable for that. ${MARK_BEFORE_RAISING}`;
 export const SENT_BEFORE_REASON = (operationId: string) =>
-  `This same invoice already reached Xero on an earlier attempt (operation ${operationId}), so it is not sent again. If that invoice has since been voided and the member still owes the money, raise it by hand in Xero and then mark this operation resolved.`;
+  `This same invoice already reached Xero on an earlier attempt (operation ${operationId}), so it is not sent again. If that invoice has since been voided and the member still owes the money, raise it by hand in Xero and then mark this operation resolved. ${MARK_BEFORE_RAISING}`;
 export const WITHDRAWN_REASON =
-  "The request this invoice was first queued with was withdrawn or marked non-replayable, so there is nothing to retry. If the member still owes money for this booking change, raise the invoice by hand in Xero and then mark this operation resolved.";
-/** ALP-1125: no retry can settle it, so the way out is by hand, for every failed operation of the change. The failure panel says it too. */
-export const RAISE_ONLY_WHAT_IS_MISSING =
-  "Raise by hand in Xero only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.";
-const BY_HAND_WAY_OUT = `Check Xero for that one. ${RAISE_ONLY_WHAT_IS_MISSING}`;
+  `The request this invoice was first queued with was withdrawn or marked non-replayable, so there is nothing to retry. If the member still owes money for this booking change, raise the invoice by hand in Xero and then mark this operation resolved. ${MARK_BEFORE_RAISING}`;
 /**
  * ALP-1154: said before an officer is sent to raise a change's invoice by hand
  * while a row for it may still go. A queued one can go out by itself hours
@@ -34,20 +44,20 @@ export const RAISE_NOTHING_WHILE_ONE_MAY_GO =
   "The app may still send an invoice for this booking change by itself, so do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations.";
 const NEVER_ANSWERED = (operationId: string) =>
   `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero`;
-export const MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)} and retrying this one could bill the member twice. ${BY_HAND_WAY_OUT}`;
+export const MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)} and retrying this one could bill the member twice. ${RAISE_ONLY_WHAT_IS_MISSING}`;
 /** ALP-1154: the enqueue's own, where the money asked for was not queued beside such an attempt, nor added to it. */
-export const NOT_QUEUED_MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)}. Nothing more was queued beside it, because that could bill the member twice. ${BY_HAND_WAY_OUT}`;
+export const NOT_QUEUED_MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)}. Nothing more was queued beside it, because that could bill the member twice. ${RAISE_ONLY_WHAT_IS_MISSING}`;
 /** The same, while that attempt waits in the queue and may still go again under the key Xero remembers: an invoice raised by hand now could be billed beside it. */
 export const NOT_QUEUED_MAY_STILL_GO_REASON = (operationId: string) =>
-  `${NEVER_ANSWERED(operationId)}. Nothing more was queued beside it, because that could bill the member twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} Wait for it to finish, then check Xero and raise by hand only what is missing there.`;
+  `${NEVER_ANSWERED(operationId)}. Nothing more was queued beside it, because that could bill the member twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} Wait for it to finish. ${RAISE_ONLY_WHAT_IS_MISSING}`;
 /** Added where one invoice bills several changes: what was found may be only one change's, so it says nothing of the rest. */
 const BILLS_SEVERAL_CHANGES =
-  "This operation bills more than one booking change on one invoice, so the invoice you find may cover only part of it. Compare the two amounts before you raise anything by hand.";
+  "This operation bills more than one booking change on one invoice, so the invoice you find may cover only part of it. Compare the two amounts before you raise anything by hand, and mark the failed operations of every one of those changes the same way.";
 export const withOtherChanges = (reason: string, billedChangeIds: readonly string[]) => (new Set(billedChangeIds).size > 1 ? `${reason} ${BILLS_SEVERAL_CHANGES}` : reason);
 export const LARGER_SENT_REASON = (operationId: string) =>
-  `A larger Xero invoice for this booking change was already sent (operation ${operationId}), so retrying this one could bill the wrong amount. Check that invoice in Xero. If it was voided and the member still owes money for this change, check that no other invoice there bills it, raise one by hand for what they owe, and then mark this operation resolved. If they owe nothing more, mark this operation resolved.`;
+  `A larger Xero invoice for this booking change was already sent (operation ${operationId}), so retrying this one could bill the wrong amount. Check that invoice in Xero. If it was voided and the member still owes money for this change, check that no other invoice there bills it, raise one by hand for what they owe, and then mark this operation resolved. If they owe nothing more, mark this operation resolved. ${MARK_BEFORE_RAISING}`;
 export const CLOSED_WITHOUT_INVOICE_REASON = (operationId: string) =>
-  `A larger request for this booking change (operation ${operationId}) finished without raising an invoice, so retrying this smaller one could leave part of the money unbilled. Check what the member still owes, raise one invoice by hand in Xero for that amount if needed, and then mark this operation resolved.`;
+  `A larger request for this booking change (operation ${operationId}) finished without raising an invoice, so retrying this smaller one could leave part of the money unbilled. Check what the member still owes, raise one invoice by hand in Xero for that amount if needed, and then mark this operation resolved. ${MARK_BEFORE_RAISING}`;
 /** How the other request compares with this one: known to bill more, or only known to be the one still stored. */
 const OTHER_REQUEST = {
   larger: { why: "This attempt bills less than another request for this booking change, so retrying it could leave part of the money unbilled.", which: "bills more" },
@@ -57,9 +67,9 @@ export type OtherRequest = keyof typeof OTHER_REQUEST;
 export const RETRY_THE_OTHER_REASON = (operationId: string, other: OtherRequest) =>
   `${OTHER_REQUEST[other].why} Retry operation ${operationId} instead, which ${OTHER_REQUEST[other].which}. Do not mark this one resolved first: that means the invoice was made by hand, and it would stop the other operation.`;
 export const OTHER_NOT_REPLAYABLE_REASON = (operationId: string, other: OtherRequest) =>
-  `${OTHER_REQUEST[other].why} Operation ${operationId}, which ${OTHER_REQUEST[other].which}, was marked non-replayable, so nothing here can be retried. Check what the member owes, raise the invoice by hand in Xero, and then mark both operations resolved.`;
+  `${OTHER_REQUEST[other].why} Operation ${operationId}, which ${OTHER_REQUEST[other].which}, was marked non-replayable, so nothing here can be retried. Check what the member owes, raise the invoice by hand in Xero, and then mark both operations resolved. ${MARK_BEFORE_RAISING}`;
 export const AMOUNT_LOST_REASON =
-  "This invoice was first queued for a different amount from the booking change it is recorded against, and that amount is no longer stored, so retrying it could bill the wrong amount. Check what the member owes, raise the invoice by hand in Xero, and then mark this operation resolved.";
+  `This invoice was first queued for a different amount from the booking change it is recorded against, and that amount is no longer stored, so retrying it could bill the wrong amount. Check what the member owes, raise the invoice by hand in Xero, and then mark this operation resolved. ${MARK_BEFORE_RAISING}`;
 /** Added wherever an officer is sent to raise an invoice by hand: no card payment receipt follows an invoice the app did not raise. */
 const CARD_ALREADY_TAKEN =
   "If the member has already paid this charge by card and has not been refunded, do not ask them to pay it again. Check Xero for that payment, and Xero Operations for a card payment receipt still on its way. Unless a receipt is on its way, record only the part Xero does not show, each part against the invoice that bills it.";
@@ -70,7 +80,7 @@ export const SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON =
 export const RESOLVE_WHILE_ONE_MAY_GO_REASON = (operationId: string) =>
   `Another Xero invoice for this booking change is queued, running or waiting for a card payment (operation ${operationId}), so this one was not marked resolved. Wait for that to finish, then check Xero before resolving this one.`;
 export const SECOND_ASK_AMOUNTS_LOST_REASON =
-  "This second supplementary invoice cannot be replayed from this screen: the amounts it was queued with were overwritten by an earlier attempt. Check Xero for an invoice against this booking review before raising one by hand.";
+  `This second supplementary invoice cannot be replayed from this screen: the amounts it was queued with were overwritten by an earlier attempt. Check Xero for an invoice against this booking review before raising one by hand. ${MARK_BEFORE_RAISING}`;
 /** ALP-1154: a stop speaks for its own try only. The same operation may have gone to Xero before, on a try Xero never answered. */
 const EARLIER_TRY_MAY_BE_THERE = "If an earlier try of this operation got no answer from Xero, its invoice may be there: check Xero first.";
 /** The send gate's own: the claim it was asked for no longer holds its row. */
