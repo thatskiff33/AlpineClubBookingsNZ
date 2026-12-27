@@ -50,7 +50,7 @@ export interface XeroFailureInput {
   invoiceInXero?: boolean;
   /** ALP-1154: Xero never answered a send of that invoice, on this row or the one its Retry repeats, whatever this failure says. */
   earlierSendUnanswered?: boolean;
-  /** ALP-1154: this row sent nothing of that invoice, and repeats no unanswered send. A later Retry's own row may differ. Left out where the row cannot say. */
+  /** ALP-1154: nothing of that invoice is in Xero by this row: no send of it is unanswered, and it repeats none that is. A later Retry's own row may differ. Left out where the row cannot say. */
   nothingOfItInXero?: boolean;
 }
 
