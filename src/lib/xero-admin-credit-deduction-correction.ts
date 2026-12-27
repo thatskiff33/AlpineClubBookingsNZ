@@ -62,7 +62,7 @@ async function underCorrectionOwner<T>(
   throw new Error("The member who holds this credit kept changing; retry the correction");
 }
 
-/** Provider work is outside transactions; each durable record uses the existing ledger key of the credit's current holder. */
+/** Provider work is outside transactions; the fence, line and completion writes use the existing ledger key of the credit's current holder. */
 export async function completeAdminCreditDeductionCorrection(input: {
   syncOperation: XeroOperationClaim;
   payload: AdminCreditDeductionPayload;
