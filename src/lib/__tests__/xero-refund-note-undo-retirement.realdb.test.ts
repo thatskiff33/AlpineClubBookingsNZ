@@ -12,7 +12,7 @@
  * skip the file; `scripts/ci/kept-change-realdb.sh` runs it on a disposable loopback database.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { LineAmountTypes, type CreditNote, type XeroClient } from "xero-node";
 import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
@@ -278,7 +278,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     fences = await import("@/lib/xero-resolved-in-xero-fences");
     ({ CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture"));
     const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] = await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
-    rivalDb = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(DB_URL) }));
+    rivalDb = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(DB_URL) }));
     await deleteFixtures();
     savedConnection = await db.xeroConnection.findUnique({ where: { id: "default" }, select: { tenantId: true, expiresAt: true } });
     for (const [id, role] of [[MEMBER_ID, "USER"], [OFFICER_ID, "ADMIN"]] as const) {
