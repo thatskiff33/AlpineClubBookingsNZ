@@ -50,7 +50,7 @@ import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
 import { readPendingCardRefundReversalCents } from "@/lib/xero-card-refund-reversal-outbox";
-import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
 
 type Reader = Prisma.TransactionClient;
 
@@ -120,7 +120,7 @@ export async function readCardRefundVoidsToAnswer(): Promise<{ items: CardRefund
         heldCents: note.awaitingOfficerCents,
         noteAmountCents: note.amountCents,
         foundVoidedAt: note.link.updatedAt.toISOString(),
-        retiredNotFoundInXero: retiredNotFoundInXero(note.link),
+        retiredNotFoundInXero: isStandingRetirement(note.link),
         paidByBank: note.paidByBank,
         paidInCash: note.noteWording === "cash",
         answeredBefore: answeredBefore ? { answer: answeredBefore, reason: takenBack?.note ?? null } : null,

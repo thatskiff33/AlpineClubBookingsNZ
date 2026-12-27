@@ -80,9 +80,10 @@ import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { unwindableHandBackCents } from "@/lib/refund-allocation-unwind";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
+import { accountCreditDispositionCents } from "@/lib/stripe-cash-refund-evidence";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { asRecord, readString } from "@/lib/xero-json";
-import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
 import { findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
 import {
   CANCELLED_CREDIT_NOTE_STATUSES,
@@ -202,22 +203,32 @@ export interface ClassifiedVoidedNote {
   classification: BankRefundVoidClassification;
 }
 
+/** A completed refund task on a payment, and whether a `REFUND_CREDIT_NOTE` records its refund or a note of another role does. */
+interface CompletedRefundTask {
+  id: string;
+  amountCents: number | null;
+  notedAs: "refund-note" | "another-role";
+  /** A review keeps no refund amount of its own: only its bank line says what it handed back. */
+  review: boolean;
+  cardRecord: boolean;
+}
+
 /**
- * The completed tasks on the payment whose refunds a REFUND_CREDIT_NOTE
- * records, each marked when it is a card refund's bank record (a "Paid
+ * The completed tasks on the payment, by the role of the note that records
+ * their refund, each marked when it is a card refund's bank record (a "Paid
  * another way" close or a completed card refund shortfall,
  * `isCardRefundBankRecordTask`): those count as covered refunds in the spare
  * check, but are never undone or picked here - the refunded-total floor
  * trusts their cash (#4488, `INV-PAY-141`).
  */
-async function refundNoteHandBackTasks(db: Reader, paymentId: string): Promise<Map<string, { cardRecord: boolean }>> {
+async function completedRefundTasks(db: Reader, paymentId: string): Promise<CompletedRefundTask[]> {
   const tasks =
     (await db.manualRefundTask.findMany({
       // Every completed task on the payment, sorted by kind below: a hand-back's
       // that is no edit's or refund request's (their notes are another role),
       // and a review's whose refund a refund note recorded.
       where: { paymentId, status: "COMPLETED" },
-      select: { id: true, kind: true, status: true, occurrenceKey: true },
+      select: { id: true, kind: true, status: true, occurrenceKey: true, amountCents: true },
     })) ?? [];
   const reviewIds = tasks.filter((task) => task.kind === "EDIT_FINANCIAL_REVIEW").map((task) => task.id);
   // A review's hand-back is recorded by a refund note only on a cancelled
@@ -240,15 +251,32 @@ async function refundNoteHandBackTasks(db: Reader, paymentId: string): Promise<M
       if (id) notedReviewIds.add(id);
     }
   }
-  const out = new Map<string, { cardRecord: boolean }>();
-  for (const task of tasks) {
-    const counts =
-      task.kind === "EDIT_FINANCIAL_REVIEW"
-        ? notedReviewIds.has(task.id)
-        : task.kind === "CANCELLED_BOOKING_HAND_BACK" && !isEditRefundHandBackTask(task) && !isRefundRequestHandBackTask(task);
-    if (counts) out.set(task.id, { cardRecord: isCardRefundBankRecordTask(task) });
-  }
-  return out;
+  return tasks.flatMap((task): CompletedRefundTask[] => {
+    const review = task.kind === "EDIT_FINANCIAL_REVIEW";
+    if (!review && task.kind !== "CANCELLED_BOOKING_HAND_BACK") return [];
+    const refundNote = review ? notedReviewIds.has(task.id) : !isEditRefundHandBackTask(task) && !isRefundRequestHandBackTask(task);
+    return [{ id: task.id, amountCents: task.amountCents, notedAs: refundNote ? "refund-note" : "another-role", review, cardRecord: isCardRefundBankRecordTask(task) }];
+  });
+}
+
+/** The completed tasks whose refunds a `REFUND_CREDIT_NOTE` records (`completedRefundTasks`), by id. */
+async function refundNoteHandBackTasks(db: Reader, paymentId: string): Promise<Map<string, { cardRecord: boolean }>> {
+  return new Map((await completedRefundTasks(db, paymentId)).filter((task) => task.notedAs === "refund-note").map((task) => [task.id, { cardRecord: task.cardRecord }]));
+}
+
+/**
+ * #5678 (`INV-PAY-186`): what of a bank payment's refund detail NO `REFUND_CREDIT_NOTE` answers, positive cents: its
+ * booking edits', refund requests' and reviews' refunds, whose notes have another role, and what went back as account
+ * credit. Left in, they make false room for a refund note that was replaced.
+ */
+export async function bankRefundsOfOtherNotesCents(db: Reader, payment: { id: string; bookingId: string }): Promise<number> {
+  const others = (await completedRefundTasks(db, payment.id)).filter((task) => task.notedAs === "another-role");
+  const reviews = new Set(others.filter((task) => task.review).map((task) => task.id));
+  const reviewLines = reviews.size === 0 ? [] : liveLines(await findPostedSettlementLines(db, payment.bookingId, { kind: "BANK_REFUND" }))
+    .filter((line) => line.anchorKind === "REVIEW_TASK" && reviews.has(line.anchorId));
+  return others.filter((task) => !task.review).reduce((sum, task) => sum + Math.max(0, task.amountCents ?? 0), 0)
+    + reviewLines.reduce((sum, line) => sum + lineCents(line), 0)
+    + (await accountCreditDispositionCents(db, payment.bookingId));
 }
 
 /** #4312: the reasons a voided note has no bank refund for a person to pick - it recorded card money. */
@@ -263,7 +291,7 @@ async function noteRecordsCardRefund(db: Reader, paymentId: string, link: Voided
 }
 
 /** The task a note names as the hand-back it records, or null (a note from before #4162). */
-async function noteHandBackTaskId(db: Reader, paymentId: string, link: VoidedLink): Promise<string | null> {
+export async function noteHandBackTaskId(db: Reader, paymentId: string, link: Pick<VoidedLink, "xeroObjectId" | "metadata">): Promise<string | null> {
   const onLink = readString(asRecord(link.metadata)?.handBackTaskId);
   if (onLink) return onLink;
   const payload = asRecord((await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db))?.requestPayload);
@@ -646,7 +674,7 @@ export async function listBankRefundVoidsForAPerson(db: Reader, now: Date = new 
       amountCents: c.kind === "unmatched" ? c.amountCents : null,
       remainingCents: c.kind === "unmatched" ? c.remainingCents : null,
       foundVoidedAt: note.link.updatedAt.toISOString(),
-      retiredNotFoundInXero: retiredNotFoundInXero(note.link),
+      retiredNotFoundInXero: isStandingRetirement(note.link),
       reason: c.kind === "unmatched" ? c.reason : "deferred",
       pickableLines:
         c.kind === "unmatched" && !isCardMoneyVoidReason(c.reason)

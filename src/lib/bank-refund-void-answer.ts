@@ -18,14 +18,15 @@ import {
 } from "@/lib/bank-refund-void-follow-up-copy";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
-import { bankRefundVoidUndoneOccurrenceKey, isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
+import { bankRefundVoidFollowUpOccurrenceKey, bankRefundVoidUndoneOccurrenceKey, isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { reconcileXeroCreditNote } from "@/lib/xero-inbound/credit-note";
-import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
-import { changedWhileUndoingMessage, claimRetiredRefundNoteLink, followUpsOfRetiredNote, isStandingRetirement, refuseReplacedRetiredNote, reopenRetiredNoteForPicks, restoreRetiredRefundNoteLinks, retirementNotStandingMessage, storedRefundNoteLinks } from "@/lib/xero-refund-note-retirement-claim";
+import { followUpNotesStillRetired } from "@/lib/bank-refund-void-follow-up-retired";
+import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
+import { changedWhileUndoingMessage, claimRetiredRefundNoteLink, followUpsOfRetiredNote, refuseReplacedRetiredNote, reopenRetiredNoteForPicks, recordRetirementUndoneBy, restoreRetiredRefundNoteLinks, retirementNotStandingMessage, storedRefundNoteLinks, type RetirementUndoneBy } from "@/lib/xero-refund-note-retirement-claim";
 import { checkRefundNoteAgainstPayment, refundNoteAsked, type CheckableRefundNote, type HandMadeNoteExpectation, type VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, judgedRefundNoteReading, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
@@ -94,7 +95,7 @@ export type ResolvedBankRefundVoidAnswer =
   | { answer: Extract<BankRefundVoidAnswer, "fresh-note"> }
   | { answer: Extract<BankRefundVoidAnswer, "recorded-in-xero">; note: VerifiedHandMadeRefundNote }
   /** #5678: the note's own retirement was undone. Never a body a request sends: only `undoRefundNoteRetirement` builds it. */
-  | { answer: "retirement-undone"; note: VerifiedHandMadeRefundNote };
+  | { answer: "retirement-undone"; note: VerifiedHandMadeRefundNote; by: RetirementUndoneBy };
 
 /**
  * Xero's filter for the typed number, or the 400 the treasurer reads when the
@@ -321,20 +322,23 @@ export async function refuseAlreadyRecordedHandMadeNote(
  * and the note come back together or not at all. A note several picks share is restored by the last one, naming none of
  * them; an earlier one takes off the "picked in full" marker (`reopenRetiredNoteForPicks`), so an undo cut short leaves
  * its refund to pick again. With it go the note's other retired links that no other payment holds (its booking change's, its refund
- * request's), so none is left retired with no button to reach it. The follow-up's key is freed
- * (`bankRefundVoidUndoneOccurrenceKey`), so the note can be retired again.
+ * request's), so none is left retired with no button to reach it, and the audit row naming who retired it
+ * and who undid that. The follow-up's key is freed (`bankRefundVoidUndoneOccurrenceKey`), so the note can be retired
+ * again; one another note's void raised for the same refund keeps its key, for that note's question is answered.
  */
 async function recordRetirementUndoneInTransaction(
   tx: Prisma.TransactionClient,
-  input: { paymentId: string; taskId: string; amountCents: number; note: VerifiedHandMadeRefundNote },
+  input: { paymentId: string; task: { id: string; occurrenceKey: string | null }; amountCents: number; note: VerifiedHandMadeRefundNote; by: RetirementUndoneBy },
 ): Promise<void> {
-  const { note, paymentId, taskId } = input;
+  const { note, paymentId } = input;
+  const taskId = input.task.id;
   const links = await storedRefundNoteLinks(note.creditNoteId, tx);
   const link = links.find((row) => row.localId === paymentId && isRefundNoteLinkOf(row));
   if (!link || !isStandingRetirement(link)) throw new ManualBookingPaymentError(retirementNotStandingMessage(link ?? null), 409);
   await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents, completingTaskId: taskId });
-  const stillOpen = (await followUpsOfRetiredNote(tx, paymentId, note.creditNoteId)).some((task) => task.id !== taskId);
-  if (stillOpen) {
+  const followUps = await followUpsOfRetiredNote(tx, link, taskId);
+  if (!followUps.some((task) => task.id === taskId)) throw new ManualBookingPaymentError(changedWhileUndoingMessage(note.creditNoteNumber), 409);
+  if (followUps.length > 1) {
     await reopenRetiredNoteForPicks(tx, link);
   } else {
     await claimRetiredRefundNoteLink(tx, link);
@@ -347,7 +351,10 @@ async function recordRetirementUndoneInTransaction(
     });
     const others = links.filter((row) => row.id !== link.id && isStandingRetirement(row) && (row.localModel !== "Payment" || row.localId === paymentId));
     await restoreRetiredRefundNoteLinks(tx, others, note, taskId);
+    await recordRetirementUndoneBy(tx, input.by, note, [link, ...others]);
   }
+  const ownKey = bankRefundVoidFollowUpOccurrenceKey(paymentId, note.creditNoteId);
+  if (input.task.occurrenceKey !== ownKey && !input.task.occurrenceKey?.startsWith(`${ownKey}:`)) return;
   await tx.manualRefundTask.update({ where: { id: taskId }, data: { occurrenceKey: bankRefundVoidUndoneOccurrenceKey(paymentId, note.creditNoteId, taskId) } });
 }
 
@@ -393,7 +400,7 @@ export function refuseRetiredOwnRefundNote(
   input: { paymentId: string; creditNoteNumber: string; door: HandMadeNoteDoor },
 ): void {
   const retiredHere = links.some(
-    (link) => link.localModel === "Payment" && link.localId === input.paymentId && link.role === "REFUND_CREDIT_NOTE" && retiredNotFoundInXero(link),
+    (link) => link.localModel === "Payment" && link.localId === input.paymentId && link.role === "REFUND_CREDIT_NOTE" && isStandingRetirement(link),
   );
   if (retiredHere) throw new ManualBookingPaymentError(handMadeNoteRetiredMessage(input.creditNoteNumber, input.door), 409);
 }
@@ -568,7 +575,7 @@ export async function recordBankRefundVoidAnswerInTransaction(input: {
 }): Promise<void> {
   const followUp = isBankRefundVoidFollowUpTask(input.task);
   if (followUp && !input.answer) {
-    const retired = readBankRefundVoidFollowUpContext(input.task.reviewContext)?.retiredNotFoundInXero ?? false;
+    const retired = (await followUpNotesStillRetired(input.store, [input.task])).has(input.task.id);
     throw new ManualBookingPaymentError(bankRefundVoidAnswerRequiredMessage(retired), 400);
   }
   if (!followUp && input.answer) throw new ManualBookingPaymentError(BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE, 400);
@@ -578,7 +585,7 @@ export async function recordBankRefundVoidAnswerInTransaction(input: {
     if (route?.kind !== "local-allocation" || !route.paymentId || !route.refundCents || route.refundCents <= 0) {
       throw new ManualBookingPaymentError("This refund cannot be put back on the payment's records, so its credit note's retirement was not undone. Nothing was changed.", 409);
     }
-    await recordRetirementUndoneInTransaction(input.store, { paymentId: route.paymentId, taskId: input.task.id, amountCents: route.refundCents, note: answer.note });
+    await recordRetirementUndoneInTransaction(input.store, { paymentId: route.paymentId, task: input.task, amountCents: route.refundCents, note: answer.note, by: answer.by });
     return;
   }
   if (!answer || route?.kind !== "local-allocation" || !route.paymentId || !route.refundCents || route.refundCents <= 0) return;

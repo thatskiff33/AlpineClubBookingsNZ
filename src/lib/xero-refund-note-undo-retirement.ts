@@ -6,6 +6,7 @@ import {
 import { checkRefundNoteAgainstPayment, type VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow-up-copy";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
+import { formatBookingReference } from "@/lib/booking-reference";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import logger from "@/lib/logger";
@@ -17,6 +18,7 @@ import { formatCents } from "@/lib/utils";
 import { bankTransferPaymentsOfNoteAllocations } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { asRecord, readString } from "@/lib/xero-json";
 import { LIVE_XERO_DOCUMENT_STATUSES, notLiveInXero } from "@/lib/xero-hand-made-document";
+import { isStandingRetirement, readRetirementUndone } from "@/lib/xero-missing-refund-note";
 import {
   assertTenant,
   changedOtherPayments,
@@ -30,14 +32,17 @@ import {
   type XeroReadFor,
 } from "@/lib/xero-refund-note-not-found";
 import {
-  followUpsOfRetiredNote,
-  isStandingRetirement,
+  clearRecountOwed,
+  openFollowUpsOf,
+  recordRetirementUndoneBy,
   refuseReplacedRetiredNote,
   restoreRetiredRefundNoteLinks,
   retiredLinkFigureCents,
   retiredNoteName,
   retirementNotStandingMessage,
   storedRefundNoteLinks,
+  undoMarksOwedRecount,
+  type RetirementUndoneBy,
   type StoredRefundNoteLink,
 } from "@/lib/xero-refund-note-retirement-claim";
 import { isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, readRefundNoteRaisingRow, REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
@@ -53,7 +58,7 @@ import { requireConnection, XeroSyncNowError } from "@/lib/xero-sync-now";
  * by its own door (`resolveManualRefundTask`, which puts back the refund detail, the bank line and the total, and
  * restores the link, in one transaction), and any link no follow-up holds is restored under the same locks. Last comes
  * the inbound sync's own recount. It moves no money, makes nothing in Xero, and a second press finishes an undo a
- * crash cut short.
+ * crash cut short: the payments still retired, or the recount alone (`RetirementUndone.recountOwed`).
  */
 
 /** The usage meter's name for the undo's reads of the note and the payment's invoice. */
@@ -103,15 +108,11 @@ async function readTarget(target: UndoRetirementTarget): Promise<{ paymentId: st
   return { paymentId: link.localId, creditNoteId: link.xeroObjectId, linkId: target.linkId };
 }
 
-/** What still stands of the retirement: its marked links, their payments in lock order, and the open follow-ups it raised, in id order. */
+/** What still stands of the retirement: its marked links, their payments in lock order, and the open follow-ups about their refund, in id order. */
 async function readStanding(creditNoteId: string) {
   const retired = (await storedRefundNoteLinks(creditNoteId, prisma)).filter(isStandingRetirement);
   const paymentIds = [...new Set(retired.filter((link) => link.localModel === "Payment").map((link) => link.localId))].sort();
-  const followUps: Array<{ id: string; amountCents: number | null }> = [];
-  for (const paymentId of paymentIds) {
-    followUps.push(...(await followUpsOfRetiredNote(prisma, paymentId, creditNoteId)).filter((task) => task.status === "OPEN"));
-  }
-  return { retired, paymentIds, followUps: followUps.sort((a, b) => (a.id < b.id ? -1 : 1)) };
+  return { retired, paymentIds, followUps: await openFollowUpsOf(prisma, retired) };
 }
 
 /** Every link of the note is asked, so an undo that could not finish on one payment never starts on another. */
@@ -176,9 +177,10 @@ async function readLiveNote(input: { link: StoredRefundNoteLink; retired: readon
 
 /**
  * Restore the links no open follow-up holds, together: `lock(1)`, then their Payment rows, sorted, then the links
- * (`INV-LOCK-002`). False when a follow-up was raised since the caller looked: its own completion restores that link.
+ * (`INV-LOCK-002`). Who undid it, and the retirements it lifts, are recorded with them, so neither commits alone. False
+ * when a follow-up was raised since the caller looked: its own completion restores that link.
  */
-async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, paymentIds: readonly string[]): Promise<boolean> {
+async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, paymentIds: readonly string[], by: RetirementUndoneBy): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     for (const paymentId of paymentIds) await lockPaymentForRefundedTotal(tx, paymentId);
@@ -187,10 +189,9 @@ async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, pay
     // Undone, or voided in Xero, while this waited; or retired on one more payment, whose row is not held.
     if (retired.length === 0) throw new ManualBookingPaymentError(retirementNotStandingMessage(links[0] ?? null), 409);
     if (retired.some((link) => link.localModel === "Payment" && !paymentIds.includes(link.localId))) return false;
-    for (const paymentId of paymentIds) {
-      if ((await followUpsOfRetiredNote(tx, paymentId, note.creditNoteId)).some((task) => task.status === "OPEN")) return false;
-    }
+    if ((await openFollowUpsOf(tx, retired)).length > 0) return false;
     await restoreRetiredRefundNoteLinks(tx, retired, note);
+    await recordRetirementUndoneBy(tx, by, note, retired);
     return true;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
@@ -199,8 +200,8 @@ async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, pay
  * Close each open follow-up and restore every link, looking again after each step: the nightly follow-up, an officer's
  * answer or a second undo may act beside this one. `onChanged` hears of each commit, so a later failure still recounts.
  */
-async function undoStandingRetirement(input: { note: VerifiedHandMadeRefundNote; reason: string; actorId: string; format: ClubFormat; onChanged: (closedTaskId: string | null) => void }): Promise<void> {
-  const { note } = input;
+async function undoStandingRetirement(input: { note: VerifiedHandMadeRefundNote; by: RetirementUndoneBy; format: ClubFormat; onChanged: (closedTaskId: string | null) => void }): Promise<void> {
+  const { note, by } = input;
   let changed = false;
   for (let pass = 0; pass < UNDO_PASSES; pass += 1) {
     const { retired, paymentIds, followUps } = await readStanding(note.creditNoteId);
@@ -210,7 +211,7 @@ async function undoStandingRetirement(input: { note: VerifiedHandMadeRefundNote;
     }
     await refuseIfReplaced(retired, note.amountCents);
     if (followUps.length === 0) {
-      if (await restoreLinksWithoutFollowUp(note, paymentIds)) {
+      if (await restoreLinksWithoutFollowUp(note, paymentIds, by)) {
         changed = true;
         input.onChanged(null);
       }
@@ -219,8 +220,8 @@ async function undoStandingRetirement(input: { note: VerifiedHandMadeRefundNote;
     for (const task of followUps) {
       try {
         await resolveManualRefundTask({
-          taskId: task.id, resolution: "completed", note: input.reason, actingMemberId: input.actorId,
-          confirmedAmountCents: null, direction: null, recordedNightPrices: null, bankRefundVoidAnswer: { answer: "retirement-undone", note },
+          taskId: task.id, resolution: "completed", note: by.reason, actingMemberId: by.actorId,
+          confirmedAmountCents: null, direction: null, recordedNightPrices: null, bankRefundVoidAnswer: { answer: "retirement-undone", note, by },
         }, input.format);
       } catch (error) {
         // Closed by someone else meanwhile: the next look says what they did, or finds what is left to undo.
@@ -246,15 +247,20 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
   try {
     await requireConnection();
     await assertTenant(input.confirmedTenantId);
-    const { paymentId, creditNoteId, linkId } = await readTarget(input.target);
+    const { paymentId: namedPaymentId, creditNoteId, linkId } = await readTarget(input.target);
+    const links = await storedRefundNoteLinks(creditNoteId, prisma);
+    const retired = links.filter(isStandingRetirement);
+    const named = links.find((row) => (linkId ? row.id === linkId : row.localId === namedPaymentId && isRefundNoteLinkOf(row)));
+    // An undo stopped part way: this payment's note is back, and another payment's is still retired. Go on to that one.
+    const link = named && !isStandingRetirement(named) ? (retired.find((row) => REFUND_NOTE_LINK_ROLES.some((role) => isRefundNoteLinkOf(row, role))) ?? named) : named;
+    const paymentId = link?.localId ?? namedPaymentId;
     audit.paymentId = paymentId;
     audit.creditNoteId = creditNoteId;
     audit.bookingId = (await prisma.payment.findUnique({ where: { id: paymentId }, select: { bookingId: true } }))?.bookingId ?? null;
-    const links = await storedRefundNoteLinks(creditNoteId, prisma);
-    const link = links.find((row) => (linkId ? row.id === linkId : row.localId === paymentId && isRefundNoteLinkOf(row)));
     audit.number = link?.xeroObjectNumber ?? null;
-    if (!link || !isStandingRetirement(link)) throw new XeroSyncNowError(retirementNotStandingMessage(link ?? null), 409);
-    const retired = links.filter(isStandingRetirement);
+    // Or every link is back and only the recount is owed, which is all this press then does.
+    const recountOnly = link !== undefined && retired.length === 0 && readRetirementUndone(link.metadata)?.recountOwed === true && !isRefundCreditNoteLinkCancelledInXero(link.metadata);
+    if (!link || (!isStandingRetirement(link) && !recountOnly)) throw new XeroSyncNowError(retirementNotStandingMessage(link ?? null), 409);
     await refuseIfReplaced(retired, (await retiredLinkFigureCents(prisma, link)) ?? 0);
 
     const organisation = await missingRefundNoteOrganisation();
@@ -273,17 +279,20 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
     let changed = false;
     // The recount an answer's note gets, outside any transaction: a void that landed meanwhile is marked at once.
     const recountAndRecord = async () => {
+      const owed = undoMarksOwedRecount(await storedRefundNoteLinks(creditNoteId, prisma));
       audit.recounted = await reconcileHandMadeNoteAfterRecording(note, {
         alertKey: "xero-refund-note-undo-retirement", opening: `The retirement of Xero credit note ${note.creditNoteNumber} was undone`,
       });
+      if (audit.recounted) await clearRecountOwed(prisma, creditNoteId, owed);
       const after = await totals(paymentId);
       audit.after = after;
       audit.otherPayments = changedOtherPayments(othersBefore, await otherTotals([...othersBefore.keys()]));
       return after;
     };
     try {
-      await undoStandingRetirement({
-        note, reason: input.reason, actorId: input.actorId, format: input.format,
+      if (!recountOnly) await undoStandingRetirement({
+        note, format: input.format,
+        by: { actorId: input.actorId, reason: input.reason, bookingId: audit.bookingId, organisationName: organisation.organisationName, tenantId: input.confirmedTenantId },
         onChanged: (closedTaskId) => { changed = true; if (closedTaskId) audit.closedTaskIds.push(closedTaskId); },
       });
     } catch (error) {
@@ -294,7 +303,7 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
     const after = await recountAndRecord();
     // Xero voided the note, or an officer retired it again, before the recount read it: the records say so already.
     const now = (await storedRefundNoteLinks(creditNoteId, prisma)).find((row) => row.id === link.id);
-    return { ...audit, message: undoneMessage(audit, note, after, now ?? null, input.format) };
+    return { ...audit, message: undoneMessage(audit, note, after, now ?? null, input.format, paymentId !== namedPaymentId) };
   } catch (error) {
     throw new UndoRetirementError(error, audit);
   }
@@ -314,13 +323,14 @@ function stoppedPartWay(error: unknown, closedItems: number): unknown {
   return new ManualBookingPaymentError(`Refresh the page: the undo stopped part way. ${done} The step that stopped it changed nothing more: ${error.message}`, error.status);
 }
 
-function undoneMessage(audit: UndoRetirementAudit, note: VerifiedHandMadeRefundNote, after: Totals, now: StoredRefundNoteLink | null, format: ClubFormat): string {
+function undoneMessage(audit: UndoRetirementAudit, note: VerifiedHandMadeRefundNote, after: Totals, now: StoredRefundNoteLink | null, format: ClubFormat, wentOn: boolean): string {
   const items = audit.closedTaskIds.length;
   const cancelled = now !== null && isRefundCreditNoteLinkCancelledInXero(now.metadata);
   return [
     cancelled
       ? `Credit note ${note.creditNoteNumber} was ${isStandingRetirement(now) ? "retired again" : "voided in Xero"} while its retirement was being undone, so it does not count. Its refund will be asked about again, on the refund list or Stuck States.`
       : `Credit note ${note.creditNoteNumber} counts again, for ${formatCents(note.amountCents, format)} refunded.`,
+    ...(wentOn && audit.bookingId ? [`It was already back on the booking you chose, so this finished the undo on booking ${formatBookingReference(audit.bookingId)}.`] : []),
     `The payment shows ${formatCents(after.refundedAmountCents, format)} refunded.`,
     ...(items > 0 ? [items === 1 ? 'The "Refund to re-confirm" item is closed.' : `${items} "Refund to re-confirm" items are closed.`] : []),
     ...(audit.recounted ? [] : ["The app could not finish checking its totals against Xero. Open the booking and use Sync from Xero now."]),

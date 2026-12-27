@@ -20,6 +20,7 @@ import {
   readDismissedManualRefundTasks,
   readOpenTaskDisputes,
   readOrDegrade,
+  withRetirementsStillStanding,
 } from "@/lib/manual-refund-task-queue-reads";
 
 /**
@@ -222,6 +223,7 @@ export async function GET(request: NextRequest) {
   ]);
 
   const disputes = await readOpenTaskDisputes(prisma, tasks);
+  const shown = await withRetirementsStillStanding(prisma, tasks);
 
   return connectionJson(request, {
     // #3033: whether the "open the booking's payment and rate history" link is
@@ -232,7 +234,7 @@ export async function GET(request: NextRequest) {
       Shaped by `manual-refund-task-queue-payload.ts`, which is also where the
       redaction lives: the raw context column never crosses the wire.
     */
-    tasks: toOpenManualRefundTaskPayloads(tasks, guard.session.user.id, disputes),
+    tasks: toOpenManualRefundTaskPayloads(shown, guard.session.user.id, disputes),
     // True only when the notices read itself failed. The surface says so in a
     // line of its own rather than showing an empty card, because "no automatic
     // refunds in the last 30 days" is a claim about money and a failed query is

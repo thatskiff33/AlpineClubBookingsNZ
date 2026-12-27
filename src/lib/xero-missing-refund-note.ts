@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { keepStoredRefundNoteVoid, type REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
+import { keepStoredRefundNoteVoid, readRefundCreditNoteLinkStatus, type REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 
 /** Either refund-note role a Payment's credit-note link can hold (the report's, the sync's and the retirement's). */
@@ -46,11 +46,41 @@ export function readRetiredNotFoundInXero(metadata: unknown): RetiredNotFoundInX
 }
 
 /**
- * #5233 (`INV-PAY-172`): whether an operator retired this link's note because Xero does not hold it, rather than Xero
- * voiding it. Read by the #4162 follow-up's wording, both hand-made-note writers' refusal and the closing recount write.
+ * #5233 (`INV-PAY-172`): whether an operator EVER retired this link's note because Xero does not hold it, a real void
+ * since included. Only the sync, which passes over a note it cannot find, asks this; whoever words a note, or offers
+ * its answers or its Undo, asks `isStandingRetirement`.
  */
 export function retiredNotFoundInXero(link: { metadata: unknown }): boolean {
   return readRetiredNotFoundInXero(link.metadata) !== null;
+}
+
+/**
+ * #5678 (`INV-PAY-186`): THE ONE RULE FOR "RETIRED": marked by an operator, and still DELETED as the retirement left it.
+ * A reading of Xero's that overtook it makes the note VOIDED, and it is a voided note from then on, everywhere.
+ */
+export function isStandingRetirement(link: { metadata: unknown }): boolean {
+  return retiredNotFoundInXero(link) && readRefundCreditNoteLinkStatus(link.metadata) === "DELETED";
+}
+
+/** The metadata key an Undo leaves on each link it brings back (#5678), in the statement that lifts the retirement. */
+export const RETIREMENT_UNDONE_KEY = "retirementUndone";
+
+/** Which retirement of a link was undone, and whether the note's recount after it has finished. */
+export interface RetirementUndone {
+  /** The lifted retirement's own `retiredAt`; null for one recorded before it was dated. */
+  retiredAt: string | null;
+  /** The undo's own mark, so a recount clears only what it recounted. */
+  undoneAt: string;
+  recountOwed: boolean;
+}
+
+/** The trace of the last retirement undone on a link, or null. */
+export function readRetirementUndone(metadata: unknown): RetirementUndone | null {
+  const value = metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>)[RETIREMENT_UNDONE_KEY] : null;
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.undoneAt !== "string") return null;
+  return { undoneAt: record.undoneAt, recountOwed: record.recountOwed === true, retiredAt: typeof record.retiredAt === "string" ? record.retiredAt : null };
 }
 
 /**
