@@ -107,6 +107,7 @@ import {
   DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE,
   DEPENDANT_IDENTITY_UNRESOLVED_CODE,
 } from "@/lib/booking-dependant-identity"
+import { STAY_CHECK_RATE_LIMITED } from "@/lib/stay-check-refusal-copy"
 
 interface Press {
   forMemberId: string
@@ -494,24 +495,25 @@ describe("a dropped connection while the dates are checked", () => {
 })
 
 const FAULT = reply({ error: "Internal server error" }, 500)
-const expectStillOnDates = async () => {
-  await waitFor(() => expect(banner()?.textContent).toBe(DATES_NOT_CHECKED))
+const OVER_LIMIT = reply({ error: "Too many requests. Please try again later." }, 429)
+const expectStillOnDates = async (says = DATES_NOT_CHECKED) => {
+  await waitFor(() => expect(banner()?.textContent).toBe(says))
   expect(await datesStep()).toBeInTheDocument()
   expect(screen.queryByRole("button", { name: "One visitor" })).not.toBeInTheDocument()
 }
 
 describe("a refused check of the dates", () => {
-  it.each<[string, () => Response]>([
+  it.each<[string, () => Response, string?]>([
     ["a server fault", FAULT],
-    ["too many requests", reply({ error: "Too many requests" }, 429)],
+    ["too many requests", OVER_LIMIT, STAY_CHECK_RATE_LIMITED],
     ["a refusal", reply({ error: "This member cannot book the selected lodge." }, 403)],
     ["a proxy's error page", () => new Response("<html>Bad gateway</html>", { status: 502 })],
-  ])("%s says so, and the same dates can be chosen again", async (_name, answer) => {
+  ])("%s says so, and the same dates can be chosen again", async (_name, answer, says) => {
     render(<AdminBookPage />)
     await click("Pick Alex")
     datesAnswer = answer
     await click("Two nights")
-    await expectStillOnDates()
+    await expectStillOnDates(says)
     datesAnswer = null
     await click("Two nights")
     expect(await guestsStep()).toBeInTheDocument()
@@ -542,14 +544,17 @@ describe("a refused check of the dates", () => {
     expect(screen.getByRole("button", { name: "Save as Draft" })).toBeEnabled()
   })
 
-  it("goes when unticking the past stay clears the dates it was about", async () => {
+  it.each<[string, () => Response, string?]>([
+    ["a server fault", FAULT],
+    ["too many requests", OVER_LIMIT, STAY_CHECK_RATE_LIMITED],
+  ])("%s goes when unticking the past stay clears the dates it was about", async (_name, answer, says) => {
     render(<AdminBookPage />)
     await click("Pick Alex")
     const past = await screen.findByRole("checkbox", { name: /Record a past stay/ })
     fireEvent.click(past)
-    datesAnswer = FAULT
+    datesAnswer = answer
     await click("Two past nights")
-    await expectStillOnDates()
+    await expectStillOnDates(says)
     fireEvent.click(past)
     expect(banner()).toBeEmptyDOMElement()
   })

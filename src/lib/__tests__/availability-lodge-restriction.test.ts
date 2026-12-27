@@ -40,7 +40,7 @@ vi.mock("@/lib/session-guards", () => ({
 }));
 vi.mock("@/lib/rate-limit", () => ({
   applyRateLimit: vi.fn().mockResolvedValue(null),
-  rateLimiters: { bookingQuery: {} },
+  rateLimiters: { bookingQuery: {}, stayAvailability: {} },
 }));
 vi.mock("@/lib/capacity", () => ({
   getMonthAvailability: (...args: unknown[]) => mockGetMonthAvailability(...args),
