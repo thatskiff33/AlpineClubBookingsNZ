@@ -1,5 +1,5 @@
 /**
- * Real-PostgreSQL proof of #5678 (owner decision 26 Dec 2026, `INV-PAY-188`): finance undoes the retirement of a refund
+ * Real-PostgreSQL proof of #5678 (owner decision 26 Dec 2026, `INV-PAY-186`): finance undoes the retirement of a refund
  * credit note that is in Xero after all.
  *
  * Alex's $200 booking was refunded $120 by bank transfer, noted in the club's Xero. The app is connected to Xero's demo
@@ -42,6 +42,19 @@ vi.mock("@/lib/xero-revived-refund-note-reader", async (importOriginal) => {
           return note && liveRead.reshape ? liveRead.reshape(note) : note;
         },
       };
+    },
+  };
+});
+/** Runs before each "Refund to re-confirm" the undo closes: a rival, or a failure that stops the undo there. */
+const beforeClosing = vi.hoisted(() => ({ hook: null as null | ((taskId: string) => Promise<unknown>) }));
+vi.mock("@/lib/manual-refund-task-resolution", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/manual-refund-task-resolution");
+  return {
+    ...real,
+    resolveManualRefundTask: async (...args: Parameters<typeof real.resolveManualRefundTask>) => {
+      const [input] = args;
+      if (input.resolution === "completed" && input.bankRefundVoidAnswer?.answer === "retirement-undone") await beforeClosing.hook?.(input.taskId);
+      return real.resolveManualRefundTask(...args);
     },
   };
 });
@@ -295,6 +308,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   afterEach(() => {
     liveRead.reshape = null;
     liveRead.after = null;
+    beforeClosing.hook = null;
     vi.unstubAllEnvs();
     override.resetXeroClientForTests();
   });
@@ -321,7 +335,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
         paymentId: PAYMENT_ID, bookingId: BOOKING_ID, number: NUMBER, amountCents: REFUND, organisationName: CLUB.name, tenantId: CLUB.tenantId,
         before: { refundedAmountCents: 0, coverageCents: 0 }, after: { refundedAmountCents: REFUND, coverageCents: REFUND }, closedTaskIds: [taskId], recounted: true, otherPayments: [],
       });
-      expect(result.message).toBe(`Credit note ${NUMBER} counts again as the credit note for this $120.00 refund. The payment shows $120.00 refunded. The "Refund to re-confirm" item is closed.`);
+      expect(result.message).toBe(`Credit note ${NUMBER} counts again, for $120.00 refunded. The payment shows $120.00 refunded. The "Refund to re-confirm" item is closed.`);
       const link = await linkOf(noteId);
       expect(link).toMatchObject({ active: true, metadata: { status: "AUTHORISED", handBackTaskId: taskId, amountCents: REFUND } });
       expect(link.metadata).not.toHaveProperty("retiredNotFoundInXero");
@@ -470,7 +484,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     it("MUTATION (standing): a note never retired, and one whose retirement was already undone", async () => {
       await undo({ taskId });
       await expectOneRefund(noteId, ["COMPLETED"]);
-      expect(await refusal(undo({ taskId }))).toMatchObject({ status: 409, message: `Credit note ${NUMBER} is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page.` });
+      expect(await refusal(undo({ taskId }))).toMatchObject({ status: 409, message: `Credit note ${NUMBER} is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page. If the payment's refunded total looks wrong, open the booking and use Sync from Xero now.` });
       expect((await refusal(undoLink(noteId))).status).toBe(409);
       await expectOneRefund(noteId, ["COMPLETED"]);
     });
@@ -584,6 +598,69 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect([...result.closedTaskIds].sort()).toEqual([...items].sort());
       await expectOneRefund(noteId, ["COMPLETED", "COMPLETED"]);
       expect((await linkOf(noteId)).metadata).toHaveProperty("handBackTaskId", null);
+      await expectBothRefundsNoted();
+    });
+
+    /** Both refunds are recorded by the shared note, so neither is offered to pick for another note, nor paid out again. */
+    async function expectBothRefundsNoted() {
+      const { readPartlyCoveredHandBackLines, readPickableHandBackLines } = await import("@/lib/bank-refund-void-scan");
+      const { readPaidAnotherWayCash } = await import("@/lib/card-refund-paid-another-way-cash");
+      expect(await readPickableHandBackLines(db, PAYMENT_ID, BOOKING_ID, null)).toEqual([]);
+      expect(await readPartlyCoveredHandBackLines(db, PAYMENT_ID, BOOKING_ID)).toEqual([]);
+      expect(await readPaidAnotherWayCash(db, PAYMENT_ID)).toMatchObject({ notedCents: REFUND, unnotedCents: 0 });
+    }
+
+    /** The undo stops after closing one of the two items, as a crash would leave it. */
+    async function undoneInPart() {
+      const { noteId, pick } = await pickedInTwo();
+      const items = [await pick(`${P}seventy`), await pick(`${P}fifty`)];
+      await connectClub();
+      let closed = 0;
+      beforeClosing.hook = async () => { if ((closed += 1) > 1) throw new Error("stopped part way"); };
+      const stopped = await refusal(undo({ taskId: items[0] }));
+      beforeClosing.hook = null;
+      expect(stopped.message).toBe("stopped part way");
+      const [doneId] = stopped.audit.closedTaskIds as string[];
+      const done = await db.manualRefundTask.findUniqueOrThrow({ where: { id: doneId }, select: { amountCents: true } });
+      return { noteId, doneId, doneCents: done.amountCents!, openId: items.find((id) => id !== doneId)!, audit: stopped.audit };
+    }
+
+    it("an undo stopped between the two items is finished by a second press", async () => {
+      const { noteId, openId, doneCents, audit } = await undoneInPart();
+      expect(audit.after).toMatchObject({ refundedAmountCents: doneCents });
+      expect(await books()).toMatchObject({ refunded: doneCents, detail: doneCents, noted: 0, liveNotes: [] });
+      await undo({ taskId: openId });
+      await expectOneRefund(noteId, ["COMPLETED", "COMPLETED"]);
+      await expectBothRefundsNoted();
+    });
+
+    /** Xero makes the one credit note waiting for the payment, as the outbox run records it. */
+    async function xeroMakesTheWaitingNote() {
+      const waiting = await db.xeroSyncOperation.findFirstOrThrow({ where: { localId: PAYMENT_ID, status: { not: "SUCCEEDED" } }, select: { id: true, requestPayload: true } });
+      const cents = (waiting.requestPayload as { refundAmountCents: number }).refundAmountCents;
+      const number = `CN-${cents}`;
+      const madeId = await clubNote(number, cents, { number });
+      await db.xeroSyncOperation.update({ where: { id: waiting.id }, data: { status: "SUCCEEDED", xeroObjectType: "CREDIT_NOTE", xeroObjectId: madeId, xeroObjectNumber: number, completedAt: new Date() } });
+      await db.xeroObjectLink.create({ data: { ...linkData(madeId, cents, { perDelta: true }), xeroObjectNumber: number, createdAt: new Date() } });
+      return cents;
+    }
+
+    it("MUTATION (stopped part way): the refund already put back can be picked again once the other item is answered with a fresh note", async () => {
+      const { noteId, doneId, doneCents, openId } = await undoneInPart();
+      await completeItem(openId, { answer: "fresh-note" });
+      expect(await xeroMakesTheWaitingNote()).toBe(REFUND - doneCents);
+      // The old note now stands replaced, so no undo can bring it back for the refund it put back.
+      expect((await refusal(undoLink(noteId))).message).toContain("was replaced after it was retired");
+      const link = await linkOf(noteId);
+      expect(await followUp.listBankRefundVoidsToAnswerRows()).toEqual(expect.arrayContaining([expect.objectContaining({ linkId: link.id })]));
+      const line = await db.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, postingKey: `handback:${doneId}` }, select: { id: true } });
+      const { followUpTaskId } = await followUp.pickRefundForUnmatchedVoid({ linkId: link.id, lineId: line.id, actingMemberId: OFFICER_ID });
+      expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: followUpTaskId }, select: { amountCents: true, status: true } })).toEqual({ amountCents: doneCents, status: "OPEN" });
+      await completeItem(followUpTaskId, { answer: "fresh-note" });
+      expect(await xeroMakesTheWaitingNote()).toBe(doneCents);
+      // $120 refunded once in the app, and a note in Xero for each part of it.
+      expect(await books()).toMatchObject({ refunded: REFUND, detail: REFUND, bankLines: -REFUND, noted: REFUND });
+      expect(await queuedCreates()).toBe(0);
     });
 
     it("a note picked only in part puts back the part that was taken out", async () => {

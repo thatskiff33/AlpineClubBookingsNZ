@@ -1,5 +1,5 @@
 /**
- * Unit proof of what an undo asks and claims of a retired refund note (#5678, `INV-PAY-188`): when a note counts as
+ * Unit proof of what an undo asks and claims of a retired refund note (#5678, `INV-PAY-186`): when a note counts as
  * replaced since it was retired (so counting it again would record one refund twice), the one guarded statement that
  * lifts a retirement, and the live reading written back.
  *
@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   recordedCents: vi.fn(), idSets: vi.fn(), requestNotes: vi.fn(), noteLinks: vi.fn(), blocking: vi.fn(), coverage: vi.fn(), coveredElsewhere: vi.fn(), upsert: vi.fn(),
 }));
 
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-refund-note-status", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-refund-note-status")),
   recordedRefundNoteAmountCents: h.recordedCents, refundNoteIdSets: h.idSets, refundRequestOwnNotes: h.requestNotes, readRefundNoteLinks: h.noteLinks,
@@ -88,8 +89,8 @@ describe("which links are a standing retirement", () => {
     expect(claim.retiredNoteName("CN-0120")).toBe("Credit note CN-0120");
     expect(claim.retiredNoteName(null)).toBe("This credit note");
     expect(claim.retirementNotStandingMessage(withMetadata({ status: "VOIDED" }))).toBe("Credit note CN-0120 has since been voided in Xero, so its retirement cannot be undone. Nothing was changed.");
-    expect(claim.retirementNotStandingMessage(link({ metadata: { status: "AUTHORISED" } }))).toBe("Credit note CN-0120 is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page.");
-    expect(claim.retirementNotStandingMessage(null)).toBe("This credit note is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page.");
+    expect(claim.retirementNotStandingMessage(link({ metadata: { status: "AUTHORISED" } }))).toBe("Credit note CN-0120 is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page. If the payment's refunded total looks wrong, open the booking and use Sync from Xero now.");
+    expect(claim.retirementNotStandingMessage(null)).toBe("This credit note is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page. If the payment's refunded total looks wrong, open the booking and use Sync from Xero now.");
   });
 
   it("reads every row of the note bar an account-credit one, in id order", async () => {
@@ -264,7 +265,7 @@ describe("claimRetiredRefundNoteLink: the one statement that lifts a retirement"
     await expect(claim.claimRetiredRefundNoteLink(asTx(db), link())).resolves.toBeUndefined();
     const [template, ...values] = db.$executeRaw.mock.calls[0]! as unknown as [TemplateStringsArray, ...unknown[]];
     const statement = template.join("?").replace(/\s+/g, " ").trim();
-    expect(statement).toBe(`UPDATE "XeroObjectLink" SET "metadata" = "metadata" - ?::text[] WHERE "id" = ? AND "metadata" ->> 'status' = 'DELETED' AND jsonb_typeof("metadata" -> ?::text) = 'object'`);
+    expect(statement).toBe(`UPDATE "XeroObjectLink" SET "metadata" = "metadata" - ?::text[] WHERE "id" = ? AND upper(btrim("metadata" ->> 'status')) = 'DELETED' AND jsonb_typeof("metadata" -> ?::text) = 'object'`);
     expect(values).toEqual([
       ["retiredNotFoundInXero", "status", "providerUpdatedAt", "bankRefundVoid", "cardRefundVoidShareCents", "cardRefundVoidSettledCents", "cardRefundVoidAskedAgain"],
       "link-1", "retiredNotFoundInXero",
@@ -275,6 +276,16 @@ describe("claimRetiredRefundNoteLink: the one statement that lifts a retirement"
     expect(await refused(claim.claimRetiredRefundNoteLink(asTx(fakeDb({ claimed: 0 })), link()))).toEqual({
       status: 409, message: "Credit note CN-0120 changed while its retirement was being undone, so nothing was changed. Refresh the page and try again.",
     });
+  });
+});
+
+describe("reopenRetiredNoteForPicks: a shared note whose undo has more picks to close", () => {
+  it("takes off the void answer's marker and nothing else, so the freed refund can be picked again and the retirement still stands", async () => {
+    const db = fakeDb();
+    await claim.reopenRetiredNoteForPicks(asTx(db), link());
+    const [template, ...values] = db.$executeRaw.mock.calls[0]! as unknown as [TemplateStringsArray, ...unknown[]];
+    expect(template.join("?").replace(/\s+/g, " ").trim()).toBe(`UPDATE "XeroObjectLink" SET "metadata" = "metadata" - ?::text WHERE "id" = ?`);
+    expect(values).toEqual(["bankRefundVoid", "link-1"]);
   });
 });
 
@@ -299,6 +310,16 @@ describe("restoreRetiredRefundNoteLink: the live reading written back", () => {
       localModel: "Payment", localId: "pay-1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", xeroObjectNumber: "CN-0120",
       role: "REFUND_CREDIT_NOTE", active: true, metadata: liveMetadata, mergeMetadata: true,
     }, { store: db });
+  });
+
+  it("MUTATION: asks whether any link was replaced before it writes the first one, and writes a payment's own first", async () => {
+    const change = link({ id: "link-change", localModel: "BookingModification", localId: "mod-1", role: "MODIFICATION_CREDIT_NOTE" });
+    const reading = { ...live, amountCents: 12_000 };
+    // The booking change has a newer note, and it is listed after the payment's own link.
+    await expect(claim.restoreRetiredRefundNoteLinks(asTx(fakeDb({ newerLink: true })), [link(), change], reading)).rejects.toMatchObject({ status: 409 });
+    expect(h.upsert).not.toHaveBeenCalled();
+    await claim.restoreRetiredRefundNoteLinks(asTx(fakeDb()), [change, link()], reading);
+    expect(h.upsert.mock.calls.map(([input]) => (input as { localId: string }).localId)).toEqual(["pay-1", "mod-1"]);
   });
 
   it("writes nothing when the claim is lost", async () => {

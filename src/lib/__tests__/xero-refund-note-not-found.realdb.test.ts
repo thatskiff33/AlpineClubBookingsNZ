@@ -601,6 +601,35 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     expect(await db.payment.findUniqueOrThrow({ where: { id: OTHER_PAYMENT_ID }, select: { xeroRefundCreditNoteId: true } })).toEqual({ xeroRefundCreditNoteId: null });
   });
 
+  // #5678 (`INV-PAY-186`): the closing write that flags a retirement recounted touches only the marker it wrote.
+  it.each([
+    ["undone", null],
+    ["undone and retired again", { tenantId: "tenant-later", organisationName: "Later", actorId: OFFICER_ID, recounted: false, retiredAt: "2026-07-02T00:00:00.000Z" }],
+  ] as const)("MUTATION: a note %s while its retirement was still recounting keeps what that later step wrote", async (_name, later) => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    const row = () => db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: MISSING_ID }, select: { id: true, metadata: true } });
+    afterStatusWrite.once = async () => {
+      const { id, metadata } = await row();
+      const { retiredNotFoundInXero: _undone, ...rest } = metadata as Record<string, object>;
+      await db.xeroObjectLink.update({ where: { id }, data: { metadata: later ? { ...rest, retiredNotFoundInXero: later } : rest } });
+    };
+    await retire("REFUND_CREDIT_NOTE");
+    const { metadata } = await row();
+    if (later) expect(metadata).toMatchObject({ retiredNotFoundInXero: later });
+    else expect(metadata).not.toHaveProperty("retiredNotFoundInXero");
+  });
+
+  it("Finish recount settles a retirement recorded before it was dated", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    await retire("REFUND_CREDIT_NOTE");
+    const link = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: MISSING_ID }, select: { id: true, metadata: true } });
+    const metadata = link.metadata as Record<string, Record<string, unknown>>;
+    const { retiredAt: _retiredAt, ...undated } = metadata.retiredNotFoundInXero!;
+    await db.xeroObjectLink.update({ where: { id: link.id }, data: { metadata: { ...metadata, retiredNotFoundInXero: { ...undated, recounted: false } } as object } });
+    await retire("REFUND_CREDIT_NOTE");
+    expect((await db.xeroObjectLink.findUniqueOrThrow({ where: { id: link.id }, select: { metadata: true } })).metadata).toMatchObject({ retiredNotFoundInXero: { recounted: true } });
+  });
+
   it("Sync from Xero now offers to finish a retirement whose recount is owed", async () => {
     await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
     await retire("REFUND_CREDIT_NOTE");

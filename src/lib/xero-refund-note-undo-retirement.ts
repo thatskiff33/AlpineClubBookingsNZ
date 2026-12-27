@@ -9,6 +9,7 @@ import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
@@ -16,7 +17,7 @@ import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { bankTransferPaymentsOfNoteAllocations } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { asRecord, readString } from "@/lib/xero-json";
-import { LIVE_XERO_DOCUMENT_STATUSES } from "@/lib/xero-hand-made-document";
+import { LIVE_XERO_DOCUMENT_STATUSES, notLiveInXero } from "@/lib/xero-hand-made-document";
 import {
   assertTenant,
   changedOtherPayments,
@@ -31,10 +32,9 @@ import {
 } from "@/lib/xero-refund-note-not-found";
 import {
   followUpsOfRetiredNote,
-  inRestoreOrder,
   isStandingRetirement,
   refuseReplacedRetiredNote,
-  restoreRetiredRefundNoteLink,
+  restoreRetiredRefundNoteLinks,
   retiredLinkFigureCents,
   retiredNoteName,
   retirementNotStandingMessage,
@@ -46,7 +46,7 @@ import { createPinnedXeroReader, XERO_CONNECTION_CHANGED_MESSAGE } from "@/lib/x
 import { requireConnection, XeroSyncNowError } from "@/lib/xero-sync-now";
 
 /**
- * #5678 (`INV-PAY-188`, owner decision 26 Dec 2026): UNDO THE RETIREMENT OF A REFUND CREDIT NOTE THAT IS IN XERO AFTER
+ * #5678 (`INV-PAY-186`, owner decision 26 Dec 2026): UNDO THE RETIREMENT OF A REFUND CREDIT NOTE THAT IS IN XERO AFTER
  * ALL, retired while the app was connected to the wrong organisation, say.
  *
  * The note is read live from the organisation the officer confirmed and must still be this payment's refund. Then the
@@ -104,7 +104,7 @@ async function readTarget(target: UndoRetirementTarget): Promise<{ paymentId: st
   return { paymentId: link.localId, creditNoteId: link.xeroObjectId, linkId: target.linkId };
 }
 
-/** What still stands of the retirement: its marked links, and the open follow-ups it raised, in id order. */
+/** What still stands of the retirement: its marked links, their payments in lock order, and the open follow-ups it raised, in id order. */
 async function readStanding(creditNoteId: string) {
   const retired = (await storedRefundNoteLinks(creditNoteId, prisma)).filter(isStandingRetirement);
   const paymentIds = [...new Set(retired.filter((link) => link.localModel === "Payment").map((link) => link.localId))].sort();
@@ -112,7 +112,7 @@ async function readStanding(creditNoteId: string) {
   for (const paymentId of paymentIds) {
     followUps.push(...(await followUpsOfRetiredNote(prisma, paymentId, creditNoteId)).filter((task) => task.status === "OPEN"));
   }
-  return { retired, followUps: followUps.sort((a, b) => (a.id < b.id ? -1 : 1)) };
+  return { retired, paymentIds, followUps: followUps.sort((a, b) => (a.id < b.id ? -1 : 1)) };
 }
 
 /** Every link of the note is asked, so an undo that could not finish on one payment never starts on another. */
@@ -146,7 +146,7 @@ async function readLiveNote(input: { link: StoredRefundNoteLink; retired: readon
   if (!note) throw new XeroSyncNowError(`${name} is not in ${input.organisationName}, the Xero organisation connected now, so its retirement stands. Nothing was changed.`, 409);
   const status = String(note.status ?? "").trim().toUpperCase();
   if (!LIVE_XERO_DOCUMENT_STATUSES.includes(status)) {
-    throw new XeroSyncNowError(`${name} is ${status.toLowerCase() || "not approved"} in Xero, not approved or paid, so its retirement stands. Nothing was changed.`, 409);
+    throw new XeroSyncNowError(`${notLiveInXero(name, status)}, so its retirement stands. Nothing was changed.`, 409);
   }
   const number = readString(note.creditNoteNumber) ?? link.xeroObjectNumber;
   if (!number) throw new XeroSyncNowError("Xero gives no number for this credit note, so its retirement stands. Nothing was changed.", 409);
@@ -191,8 +191,7 @@ async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, pay
     for (const paymentId of paymentIds) {
       if ((await followUpsOfRetiredNote(tx, paymentId, note.creditNoteId)).some((task) => task.status === "OPEN")) return false;
     }
-    for (const link of retired) await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents });
-    for (const link of inRestoreOrder(retired)) await restoreRetiredRefundNoteLink(tx, link, note);
+    await restoreRetiredRefundNoteLinks(tx, retired, note);
     return true;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
@@ -205,14 +204,13 @@ async function undoStandingRetirement(input: { note: VerifiedHandMadeRefundNote;
   const { note } = input;
   let changed = false;
   for (let pass = 0; pass < UNDO_PASSES; pass += 1) {
-    const { retired, followUps } = await readStanding(note.creditNoteId);
+    const { retired, paymentIds, followUps } = await readStanding(note.creditNoteId);
     if (retired.length === 0) {
       if (changed) return;
       throw new ManualBookingPaymentError(retirementNotStandingMessage((await storedRefundNoteLinks(note.creditNoteId, prisma))[0] ?? null), 409);
     }
     await refuseIfReplaced(retired, note.amountCents);
     if (followUps.length === 0) {
-      const paymentIds = [...new Set(retired.filter((link) => link.localModel === "Payment").map((link) => link.localId))].sort();
       if (await restoreLinksWithoutFollowUp(note, paymentIds)) {
         changed = true;
         input.onChanged(null);
@@ -274,23 +272,28 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
     const reached = [...new Set([...(await paymentIdsTheReadingReaches(creditNoteId, retired)), ...allocated])];
     const othersBefore = await otherTotals(reached.filter((id) => id !== paymentId));
     let changed = false;
+    // The recount an answer's note gets, outside any transaction: a void that landed meanwhile is marked at once.
+    const recountAndRecord = async () => {
+      audit.recounted = await reconcileHandMadeNoteAfterRecording(note, {
+        alertKey: "xero-refund-note-undo-retirement", opening: `The retirement of Xero credit note ${note.creditNoteNumber} was undone`,
+      });
+      const after = await totals(paymentId);
+      audit.after = after;
+      audit.otherPayments = changedOtherPayments(othersBefore, await otherTotals([...othersBefore.keys()]));
+      return after;
+    };
     try {
       await undoStandingRetirement({
         note, reason: input.reason, actorId: input.actorId, format: input.format,
         onChanged: (closedTaskId) => { changed = true; if (closedTaskId) audit.closedTaskIds.push(closedTaskId); },
       });
-    } finally {
-      // The recount an answer's note gets, outside any transaction: a void that landed meanwhile is marked at once.
-      if (changed) {
-        audit.recounted = await reconcileHandMadeNoteAfterRecording(note, {
-          alertKey: "xero-refund-note-undo-retirement", opening: `The retirement of Xero credit note ${note.creditNoteNumber} was undone`,
-        });
-      }
+    } catch (error) {
+      // What did commit is recounted and recorded beside the failure, which is the one the officer hears.
+      if (changed) await recountAndRecord().catch((cause: unknown) => logger.error({ err: cause, creditNoteId }, "Could not record the totals after an undo that stopped part way (#5678)"));
+      throw error;
     }
-    audit.after = await totals(paymentId);
-    const othersAfter = await otherTotals([...othersBefore.keys()]);
-    audit.otherPayments = changedOtherPayments(othersBefore, othersAfter);
-    return { ...audit, message: undoneMessage(audit, note, audit.after, input.format) };
+    const after = await recountAndRecord();
+    return { ...audit, message: undoneMessage(audit, note, after, input.format) };
   } catch (error) {
     throw new UndoRetirementError(error, audit);
   }
@@ -299,7 +302,7 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
 function undoneMessage(audit: UndoRetirementAudit, note: VerifiedHandMadeRefundNote, after: Totals, format: ClubFormat): string {
   const items = audit.closedTaskIds.length;
   return [
-    `Credit note ${note.creditNoteNumber} counts again as the credit note for this ${formatCents(note.amountCents, format)} refund.`,
+    `Credit note ${note.creditNoteNumber} counts again, for ${formatCents(note.amountCents, format)} refunded.`,
     `The payment shows ${formatCents(after.refundedAmountCents, format)} refunded.`,
     ...(items > 0 ? [items === 1 ? 'The "Refund to re-confirm" item is closed.' : `${items} "Refund to re-confirm" items are closed.`] : []),
     ...(audit.recounted ? [] : ["The app could not finish checking its totals against Xero. Open the booking and use Sync from Xero now."]),

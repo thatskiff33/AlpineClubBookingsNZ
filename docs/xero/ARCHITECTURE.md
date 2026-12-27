@@ -2008,7 +2008,7 @@ the retirement. A later sync lists it with Undo retirement, or Finish recount
 if still owed (`INV-PAY-172`). The closing retirement recount is guarded on
 its marker still standing, so it cannot re-retire a link Undo restored.
 
-**Undo a mistaken retirement (#5678, `INV-PAY-188`).** Finance edit, fresh
+**Undo a mistaken retirement (#5678, `INV-PAY-186`).** Finance edit, fresh
 sign-in, the confirmed organisation and a reason gate
 `POST /api/admin/xero/refund-notes/undo-retirement`. The server resolves the
 note from `{ taskId }` or `{ linkId }`; no client-supplied note is trusted.
@@ -2026,7 +2026,8 @@ allocation, `BANK_REFUND` line, total, closure and restored note commit together
 A guarded link claim requires `retiredNotFoundInXero` and stored DELETED;
 `upsertXeroObjectLink` writes the live reading after removing the retirement
 and void-answer markers. Multiple picks are completed in turn; the last
-restores their shared link with no single `handBackTaskId`. Each completed
+restores their shared link with no single `handBackTaskId`, and each earlier one
+reopens the retired note for picking (`reopenRetiredNoteForPicks`). Each completed
 follow-up frees its key as `<key>#undone:<taskId>`, so another retirement can
 ask again. The cash reader still counts these completed items while their
 shared note is live.
@@ -4259,7 +4260,7 @@ What it counts as paid back, each answered by a refund note when all is well:
   re-confirmed** (`undoneCents`: an open or dismissed follow-up), so a void the
   follow-up has handled is not listed for ever. A re-confirmed one stays
   counted, against its fresh note, or the original after **Undo retirement**
-  (`INV-PAY-188`).
+  (`INV-PAY-186`).
 - **Card refunds Stripe made** (`cardRefundsCents`).
 
 Stated limits, all listing a payment rather than missing one: a link written

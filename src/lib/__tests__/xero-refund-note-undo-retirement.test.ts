@@ -1,5 +1,5 @@
 /**
- * Unit proof of #5678's service (`undoRefundNoteRetirement`, `INV-PAY-188`): an officer undoes the retirement of a
+ * Unit proof of #5678's service (`undoRefundNoteRetirement`, `INV-PAY-186`): an officer undoes the retirement of a
  * refund credit note Xero holds after all.
  *
  * The real-database suite (`xero-refund-note-undo-retirement.realdb.test.ts`) proves the writes and the races against
@@ -58,13 +58,21 @@ vi.mock("@/lib/xero-refund-note-not-found", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-refund-note-not-found")),
   assertTenant: h.assertTenant, missingRefundNoteOrganisation: h.organisation, totals: h.totals, otherTotals: h.otherTotals, paymentIdsTheReadingReaches: h.reaches,
 }));
-vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => ({
-  ...((await importOriginal()) as typeof import("@/lib/xero-refund-note-retirement-claim")),
-  storedRefundNoteLinks: async (creditNoteId: string) => h.links.filter((link) => link.xeroObjectId === creditNoteId).map((link) => structuredClone(link)),
-  followUpsOfRetiredNote: async (_db: unknown, paymentId: string, creditNoteId: string) =>
-    h.tasks.filter((task) => task.paymentId === paymentId && task.creditNoteId === creditNoteId).map(({ id, status, amountCents }) => ({ id, status, amountCents })),
-  refuseReplacedRetiredNote: h.refuseReplaced, restoreRetiredRefundNoteLink: h.restore, retiredLinkFigureCents: h.figure,
-}));
+vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/xero-refund-note-retirement-claim");
+  return {
+    ...real,
+    // The set's restore as the real one runs it: every link asked, then each written in the one order.
+    restoreRetiredRefundNoteLinks: async (tx: unknown, links: Link[], note: { amountCents: number }) => {
+      for (const link of links) await h.refuseReplaced(tx, { link, amountCents: note.amountCents });
+      for (const link of real.inRestoreOrder(links as Parameters<typeof real.inRestoreOrder>[0])) await h.restore(tx, link, note);
+    },
+    storedRefundNoteLinks: async (creditNoteId: string) => h.links.filter((link) => link.xeroObjectId === creditNoteId).map((link) => structuredClone(link)),
+    followUpsOfRetiredNote: async (_db: unknown, paymentId: string, creditNoteId: string) =>
+      h.tasks.filter((task) => task.paymentId === paymentId && task.creditNoteId === creditNoteId).map(({ id, status, amountCents }) => ({ id, status, amountCents })),
+    refuseReplacedRetiredNote: h.refuseReplaced, retiredLinkFigureCents: h.figure,
+  };
+});
 vi.mock("@/lib/bank-refund-void-answer", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/bank-refund-void-answer")),
   readPaymentHandMadeNoteExpectation: h.expectation, reconcileHandMadeNoteAfterRecording: h.recount,
@@ -188,7 +196,7 @@ beforeEach(() => {
   });
 });
 
-describe("the $120 refund note retired by mistake (#5678, INV-PAY-188)", () => {
+describe("the $120 refund note retired by mistake (#5678, INV-PAY-186)", () => {
   it("closes the open \"Refund to re-confirm\" by its own door, recounts, and says the $120 is refunded once", async () => {
     h.tasks = [followUp()];
     const result = await undo({ taskId: "task-1" });
@@ -209,7 +217,7 @@ describe("the $120 refund note retired by mistake (#5678, INV-PAY-188)", () => {
       paymentId: "pay-1", bookingId: "booking-1", creditNoteId: "cn-1", number: "CN-0120", amountCents: 12_000, organisationName: "Tokoroa Alpine Club", tenantId: TENANT,
       before: { refundedAmountCents: 0, coverageCents: 0 }, after: { refundedAmountCents: 12_000, coverageCents: 12_000 },
       otherPayments: [], closedTaskIds: ["task-1"], recounted: true,
-      message: 'Credit note CN-0120 counts again as the credit note for this $120.00 refund. The payment shows $120.00 refunded. The "Refund to re-confirm" item is closed.',
+      message: 'Credit note CN-0120 counts again, for $120.00 refunded. The payment shows $120.00 refunded. The "Refund to re-confirm" item is closed.',
     });
   });
 
@@ -238,7 +246,7 @@ describe("the $120 refund note retired by mistake (#5678, INV-PAY-188)", () => {
     expect(h.refuseReplaced.mock.calls.map(([, input]) => input.amountCents)).toEqual([12_000, 12_000, 12_000]);
     expect(h.restore).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "link-1" }), expect.objectContaining({ creditNoteNumber: "CN-0120", status: "AUTHORISED", total: 120 }));
     expect(result).toMatchObject({ closedTaskIds: [], recounted: true });
-    expect(result.message).toBe("Credit note CN-0120 counts again as the credit note for this $120.00 refund. The payment shows $120.00 refunded.");
+    expect(result.message).toBe("Credit note CN-0120 counts again, for $120.00 refunded. The payment shows $120.00 refunded.");
   });
 
   it("restores a note retired on two payments together: both Payment rows in id order, each payment's own link before a booking change's", async () => {
@@ -316,14 +324,14 @@ describe("what an undo refuses, changing nothing", () => {
 
   it("MUTATION: refuses a note that was never retired, one whose retirement was already undone, and one Xero has since voided", async () => {
     h.links = [link({ active: true, metadata: { status: "AUTHORISED", total: 120 } })];
-    expect(await refusal(undo())).toMatchObject({ status: 409, message: "Credit note CN-0120 is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page.", audit: { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: "cn-1", number: "CN-0120" } });
+    expect(await refusal(undo())).toMatchObject({ status: 409, message: "Credit note CN-0120 is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page. If the payment's refunded total looks wrong, open the booking and use Sync from Xero now.", audit: { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: "cn-1", number: "CN-0120" } });
     // A void Xero recorded after the retirement overtook it: the marker is still there, the status is Xero's.
     h.links = [link({ metadata: { ...retiredMetadata(), status: "VOIDED" } })];
     expect(await refusal(undo())).toMatchObject({ status: 409, message: "Credit note CN-0120 has since been voided in Xero, so its retirement cannot be undone. Nothing was changed." });
     // The item's note has no link on its payment at all.
     h.links = [];
     h.tasks = [followUp()];
-    expect(await refusal(undo({ taskId: "task-1" }))).toMatchObject({ status: 409, message: "This credit note is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page." });
+    expect(await refusal(undo({ taskId: "task-1" }))).toMatchObject({ status: 409, message: "This credit note is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page. If the payment's refunded total looks wrong, open the booking and use Sync from Xero now." });
     expect(h.note).not.toHaveBeenCalled();
     h.links = [link()];
     expectNothingChanged();
@@ -446,7 +454,7 @@ describe("another writer acting beside the undo", () => {
   it("MUTATION: a second undo that lost finds nothing retired under the locks and refuses, writing nothing", async () => {
     h.onPaymentLock = () => lift(stored("link-1"));
     const lost = await refusal(undo());
-    expect(lost).toMatchObject({ status: 409, message: "Credit note CN-0120 is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page." });
+    expect(lost).toMatchObject({ status: 409, message: "Credit note CN-0120 is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page. If the payment's refunded total looks wrong, open the booking and use Sync from Xero now." });
     expect(lost.original).toBeInstanceOf(ManualBookingPaymentError);
     expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "ROLLBACK"]);
     expect(h.restore).not.toHaveBeenCalled();
@@ -497,12 +505,26 @@ describe("another writer acting beside the undo", () => {
 
   it("MUTATION: a completion that fails with the item still open is the undo's failure, and what already committed is still recounted", async () => {
     h.tasks = [followUp({ id: "task-1" }), followUp({ id: "task-2" })];
-    h.resolve.mockImplementationOnce(h.resolve.getMockImplementation()!).mockImplementationOnce(async () => {
+    // $70 of the $120 is back when the second item refuses; another payment the note reaches moved too.
+    const cents = (refundedAmountCents: number) => ({ refundedAmountCents, coverageCents: 0 });
+    h.totals.mockResolvedValueOnce(cents(0)).mockResolvedValueOnce(cents(7_000));
+    h.otherTotals.mockResolvedValueOnce(new Map([["pay-2", cents(0)]])).mockResolvedValueOnce(new Map([["pay-2", cents(5_000)]]));
+    const completes = h.resolve.getMockImplementation()!;
+    h.resolve.mockImplementationOnce(completes).mockImplementationOnce(async () => {
       throw new ManualBookingPaymentError("This refund cannot be put back on the payment's records, so its credit note's retirement was not undone. Nothing was changed.", 409);
     });
     const failed = await refusal(undo({ taskId: "task-1" }));
     expect(failed).toMatchObject({ status: 409, message: expect.stringContaining("cannot be put back on the payment's records"), audit: { closedTaskIds: ["task-1"], recounted: true } });
     expect(h.recount).toHaveBeenCalledTimes(1);
+
+    // The records as they stand after the part that committed travel with the failure (F5 of the review).
+    expect(failed.audit).toMatchObject({ before: { refundedAmountCents: 0 }, after: { refundedAmountCents: 7_000, coverageCents: 0 }, otherPayments: [{ paymentId: "pay-2", before: { refundedAmountCents: 0 }, after: { refundedAmountCents: 5_000 } }] });
+
+    // A recount that fails too never hides why the undo stopped.
+    h.tasks = [followUp({ id: "task-1" }), followUp({ id: "task-2" })];
+    h.recount.mockRejectedValueOnce(new Error("Xero is unavailable"));
+    h.resolve.mockImplementationOnce(completes).mockImplementationOnce(async () => { throw new Error("connection reset"); });
+    expect(await refusal(undo({ taskId: "task-1" }))).toMatchObject({ message: "connection reset", audit: { closedTaskIds: ["task-1"], recounted: false, after: null } });
 
     // Any other failure is never read as "someone else closed it".
     h.recount.mockClear();

@@ -96,7 +96,7 @@ describe("Xero sync-now controls", () => {
     expect(await screen.findByText("CN-0042: retired here. Undo checks the connected Xero organisation.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Undo retirement" }));
     expect(await screen.findByRole("heading", { name: "Undo retiring credit note CN-0042?" })).toBeVisible();
-    expect(screen.getByRole("dialog")).toHaveTextContent("This note counts again for the $25.00 refund, once.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("This note counts again for the $25.00 it refunded, once.");
     fireEvent.click(await screen.findByRole("checkbox", { name: /Xero is connected to Test Alpine Club/ }));
     fireEvent.change(screen.getByLabelText("Why are you undoing it? (required)"), { target: { value: "Retired under the wrong organisation" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Undo retirement" }).at(-1)!);

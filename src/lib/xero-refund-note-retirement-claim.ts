@@ -36,7 +36,7 @@ import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage,
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
 /**
- * #5678 (`INV-PAY-188`): WHAT AN UNDO ASKS AND CLAIMS OF A RETIRED REFUND NOTE, INSIDE ITS CALLER'S TRANSACTION. Shared
+ * #5678 (`INV-PAY-186`): WHAT AN UNDO ASKS AND CLAIMS OF A RETIRED REFUND NOTE, INSIDE ITS CALLER'S TRANSACTION. Shared
  * by its two writers, so neither can drift: the completion that closes a "Refund to re-confirm"
  * (`recordBankRefundVoidAnswerInTransaction`) and the restore of the links no follow-up holds
  * (`undoRefundNoteRetirement`). Both hold `lock(1)`, then the Payment row; the link row is taken last, by the claim.
@@ -75,7 +75,12 @@ export function retirementNotStandingMessage(link: { xeroObjectNumber: string | 
   if (link && readRetiredNotFoundInXero(link.metadata)) {
     return `${retiredNoteName(link.xeroObjectNumber)} has since been voided in Xero, so its retirement cannot be undone. Nothing was changed.`;
   }
-  return `${retiredNoteName(link?.xeroObjectNumber ?? null)} is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page.`;
+  return `${retiredNoteName(link?.xeroObjectNumber ?? null)} is not retired here, or its retirement was already undone. Nothing was changed. Refresh the page. If the payment's refunded total looks wrong, open the booking and use Sync from Xero now.`;
+}
+
+/** The refusal of an undo that lost a link to another writer. */
+export function changedWhileUndoingMessage(number: string | null): string {
+  return `${retiredNoteName(number)} changed while its retirement was being undone, so nothing was changed. Refresh the page and try again.`;
 }
 
 /** What each answer already recorded on a retired note's link says replaced it; an answer absent here replaced nothing. */
@@ -195,9 +200,20 @@ export async function claimRetiredRefundNoteLink(tx: Pick<Db, "$executeRaw">, li
   const claimed = await tx.$executeRaw`
     UPDATE "XeroObjectLink"
     SET "metadata" = "metadata" - ${RETIREMENT_KEYS}::text[]
-    WHERE "id" = ${link.id} AND "metadata" ->> 'status' = 'DELETED'
+    WHERE "id" = ${link.id} AND upper(btrim("metadata" ->> 'status')) = 'DELETED'
       AND jsonb_typeof("metadata" -> ${RETIRED_NOT_FOUND_IN_XERO_KEY}::text) = 'object'`;
-  if (claimed !== 1) refuse(`${retiredNoteName(link.xeroObjectNumber)} changed while its retirement was being undone, so nothing was changed. Refresh the page and try again.`);
+  if (claimed !== 1) refuse(changedWhileUndoingMessage(link.xeroObjectNumber));
+}
+
+/**
+ * A pick of a note several refunds share was just undone, and others are still open: take off the note's "picked in
+ * full" (or "answered") marker, which stopped being true when that pick's key was freed. Should the undo go no further
+ * (a crash, a void in Xero, another answer to the refunds left), the freed refund is offered to pick again on Stuck
+ * States, never counted with no note and no way to ask about it. Caller holds `lock(1)` and the Payment row.
+ */
+export async function reopenRetiredNoteForPicks(tx: Pick<Db, "$executeRaw">, link: StoredRefundNoteLink): Promise<void> {
+  await tx.$executeRaw`
+    UPDATE "XeroObjectLink" SET "metadata" = "metadata" - ${BANK_REFUND_VOID_MARKER_KEY}::text WHERE "id" = ${link.id}`;
 }
 
 /** The live reading an undo writes back on a link: what the checks passed (`VerifiedHandMadeRefundNote`). */
@@ -227,6 +243,12 @@ export async function restoreRetiredRefundNoteLink(tx: Db, link: StoredRefundNot
     role: link.role, active: true, metadata, mergeMetadata: true,
   }, { store: tx });
   if (!written.active || isRefundCreditNoteLinkCancelledInXero(written.metadata) || judgedRefundNoteReading(metadata, written).stale) {
-    refuse(`${retiredNoteName(link.xeroObjectNumber)} changed while its retirement was being undone, so nothing was changed. Refresh the page and try again.`);
+    refuse(changedWhileUndoingMessage(link.xeroObjectNumber));
   }
+}
+
+/** Restore the retired links no follow-up is named on, together: every one is asked whether it was replaced before any is written. */
+export async function restoreRetiredRefundNoteLinks(tx: Db, links: readonly StoredRefundNoteLink[], note: LiveRefundNoteReading & { amountCents: number }): Promise<void> {
+  for (const link of links) await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents });
+  for (const link of inRestoreOrder(links)) await restoreRetiredRefundNoteLink(tx, link, note);
 }

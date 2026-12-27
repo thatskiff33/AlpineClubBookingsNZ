@@ -3049,13 +3049,15 @@ as any hand-back's completion does, and writes NO `REFUNDED` event: the money
 moved once. OPEN -> DISMISSED is "the club keeps it", with a reason. The
 previous app version completes it as an ordinary hand-back.
 
-**#5678: Undo retirement completes it with its original note** (`INV-PAY-188`).
+**#5678: Undo retirement completes it with its original note** (`INV-PAY-186`).
 Finance confirms the organisation and a reason after a fresh sign-in; the
 original note must pass the live status, contact, currency, amount and invoice
 checks and have no replacement. Internal answer `retirement-undone` uses the
 same OPEN -> COMPLETED resolver under `lock(1)`, Payment row, then links.
 Refund detail, bank line, total and closure commit together. Several picks
-complete in order, the last restoring their shared note. Each completed task's
+complete in order, the last restoring their shared note; until then each
+earlier one takes off the note's "picked in full" marker, so if the undo stops
+there its refund is offered to pick again (`partly-picked`). Each completed task's
 key gains `#undone:<taskId>`, permitting a later retirement to raise a new item.
 The remaining retired links are claimed only while marked and DELETED, then
 written live; the existing recount follows outside the transaction. Retry can
@@ -5931,7 +5933,7 @@ card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   `INV-ADDPAY-069`): no Xero call, Retry refused (409), shown as "Waiting for an
   officer". Held in part, it raises the rest and ends as usual
 retired refund-note link, marked DELETED -> live only through explicit Undo
-  retirement (#5678, `INV-PAY-188`), never an ordinary live sync. Requires the
+  retirement (#5678, `INV-PAY-186`), never an ordinary live sync. Requires the
   original live note, no replacement, and the guarded retirement claim;
   account-credit notes are excluded. A real Xero void still applies afterwards.
 voided or retired card refund note, unanswered -> answered `fresh-note`,

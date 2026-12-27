@@ -81,7 +81,10 @@ export function UndoRetiredRefundNoteDialog({ target, number, amountCents, onClo
       </DialogHeader>
       <AdminViewOnlySectionBanner canEdit={canEdit}>Finance edit access is required to undo a retirement.</AdminViewOnlySectionBanner>
       <ul className="list-disc space-y-1 pl-5 text-sm">
-        <li>This note counts again for {amountCents === null ? "the refund" : `the ${formatCents(amountCents, format)} refund`}, once.</li>
+        {/* An item is about one refund, a link about the whole note: several refunds can share one. */}
+        <li>{"taskId" in target && amountCents !== null
+          ? `The ${formatCents(amountCents, format)} refund counts again with this note, once.`
+          : `This note counts again for ${amountCents === null ? "what it refunded" : `the ${formatCents(amountCents, format)} it refunded`}, once.`}</li>
         <li>The payment&apos;s refunded total is recounted.</li>
         <li>Any open &quot;Refund to re-confirm&quot; item for it is closed for you.</li>
         <li>No money is sent and no new credit note is made.</li>

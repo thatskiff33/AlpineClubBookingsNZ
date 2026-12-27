@@ -1,5 +1,5 @@
 /**
- * #5678 (`INV-PAY-188`): the "retirement-undone" close of a bank refund to re-confirm, inside its completion's
+ * #5678 (`INV-PAY-186`): the "retirement-undone" close of a bank refund to re-confirm, inside its completion's
  * transaction (`recordBankRefundVoidAnswerInTransaction`). The $120.00 refund's note CN-0456 was retired by mistake;
  * Undo retirement closes the follow-up, and this is what that close writes and refuses.
  *
@@ -37,7 +37,10 @@ vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => ({
     h.replaced?.(input);
   }),
   claimRetiredRefundNoteLink: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`claim ${link.id}`); }),
-  restoreRetiredRefundNoteLink: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`restore ${link.id}`); }),
+  reopenRetiredNoteForPicks: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`reopen ${link.id} for picks`); }),
+  restoreRetiredRefundNoteLinks: vi.fn(async (_tx: unknown, links: { id: string }[], given: { amountCents: number }) => {
+    if (links.length > 0) h.calls.push(`restore ${links.map((link) => link.id).join(", ")} for ${given.amountCents}`);
+  }),
 }));
 vi.mock("@/lib/xero-sync", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-sync")),
@@ -91,7 +94,7 @@ beforeEach(() => {
   h.links = [link()]; h.followUps = [{ id: TASK }]; h.replaced = null; h.written = null;
 });
 
-describe("closing a refund to re-confirm because its note's retirement was undone (#5678, INV-PAY-188)", () => {
+describe("closing a refund to re-confirm because its note's retirement was undone (#5678, INV-PAY-186)", () => {
   it("re-checks under the locks, claims the retired link, writes CN-0456 live as this follow-up's $120.00 note, and frees the follow-up's key", async () => {
     const { tx } = fakeTx();
     await undo(tx);
@@ -113,20 +116,22 @@ describe("closing a refund to re-confirm because its note's retirement was undon
     expect(h.upserts[0].metadata).toMatchObject({ amountCents: 12_000, handBackTaskId: null });
   });
 
-  it("MUTATION: leaves the note retired while another follow-up of it is still open, and still frees this one's key", async () => {
-    // Dropping `!stillOpen` fails this test: the first pick's close would take back a note whose other refund is still out.
+  it("MUTATION: leaves the note retired while another follow-up of it is still open, frees this one's key and lets its refund be picked again", async () => {
+    // Dropping `stillOpen` fails this test: the first pick's close would take back a note whose other refund is still out.
+    // Dropping the reopening fails it too: an undo that stopped here would leave this refund counted with no note, and no way to ask about it.
     h.followUps = [{ id: TASK }, { id: "task-2" }];
     const { tx } = fakeTx();
     await undo(tx, { task: task(`bank-refund-void:${PAYMENT}:${NOTE_ID}:line-1`) });
     expect(h.calls).toEqual([
       `replaced? link-own for 12000 closing ${TASK}`,
+      "reopen link-own for picks",
       // Built on the note's key even for a pick, so it no longer matches the picks' prefix.
       `key ${TASK} -> bank-refund-void:${PAYMENT}:${NOTE_ID}#undone:${TASK}`,
     ]);
     expect(h.upserts).toEqual([]);
   });
 
-  it("restores with it the note's other retired links no other payment holds, each re-checked first, booking change before refund request", async () => {
+  it("restores with it the note's other retired links no other payment holds, once its own is written", async () => {
     h.links = [
       link(),
       link({ id: "link-request", role: "REFUND_REQUEST_CREDIT_NOTE" }),
@@ -137,18 +142,13 @@ describe("closing a refund to re-confirm because its note's retirement was undon
     ];
     const { tx } = fakeTx();
     await undo(tx);
-    const order = h.calls.filter((call) => call.startsWith("restore ") || call.startsWith("replaced? "));
-    expect(order.slice(0, 1)).toEqual([`replaced? link-own for 12000 closing ${TASK}`]);
-    expect(order.filter((call) => call.startsWith("restore "))).toHaveLength(2);
-    expect(order).toContain("restore link-request");
-    expect(order).toContain("restore link-change");
-    for (const id of ["link-request", "link-change"]) {
-      expect(order.indexOf(`replaced? ${id} for 12000`)).toBeGreaterThan(-1);
-      expect(order.indexOf(`replaced? ${id} for 12000`)).toBeLessThan(order.indexOf(`restore ${id}`));
-    }
-    expect(h.calls.join("\n")).not.toMatch(/link-other-payment|link-voided-since/);
-    // The follow-up's key is the last write.
-    expect(h.calls.at(-1)).toBe(`key ${TASK} -> bank-refund-void:${PAYMENT}:${NOTE_ID}#undone:${TASK}`);
+    expect(h.calls).toEqual([
+      `replaced? link-own for 12000 closing ${TASK}`,
+      "claim link-own",
+      `write ${PAYMENT}:REFUND_CREDIT_NOTE`,
+      "restore link-request, link-change for 12000",
+      `key ${TASK} -> bank-refund-void:${PAYMENT}:${NOTE_ID}#undone:${TASK}`,
+    ]);
   });
 });
 
@@ -203,7 +203,7 @@ describe("what the close refuses, writing nothing (#5678)", () => {
   it("refuses when a newer reading of the note was stored while the undo ran", async () => {
     const { tx, update } = fakeTx();
     h.written = { active: true, metadata: { status: "AUTHORISED", total: 90, providerUpdatedAt: "2026-07-05T00:00:00.000Z" } };
-    expect(await refusal(undo(tx))).toEqual({ message: "Credit note CN-0456 changed in Xero while its retirement was being undone, so nothing was changed. Refresh and try again.", status: 409 });
+    expect(await refusal(undo(tx))).toEqual({ message: "Credit note CN-0456 changed while its retirement was being undone, so nothing was changed. Refresh the page and try again.", status: 409 });
     expect(update).not.toHaveBeenCalled();
   });
 

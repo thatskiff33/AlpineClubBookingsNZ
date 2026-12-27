@@ -27,7 +27,7 @@ import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { reconcileXeroCreditNote } from "@/lib/xero-inbound/credit-note";
 import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
-import { claimRetiredRefundNoteLink, followUpsOfRetiredNote, inRestoreOrder, isStandingRetirement, refuseReplacedRetiredNote, restoreRetiredRefundNoteLink, retirementNotStandingMessage, storedRefundNoteLinks } from "@/lib/xero-refund-note-retirement-claim";
+import { changedWhileUndoingMessage, claimRetiredRefundNoteLink, followUpsOfRetiredNote, isStandingRetirement, refuseReplacedRetiredNote, reopenRetiredNoteForPicks, restoreRetiredRefundNoteLinks, retirementNotStandingMessage, storedRefundNoteLinks } from "@/lib/xero-refund-note-retirement-claim";
 import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, judgedRefundNoteReading, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { xeroInstant } from "@/lib/xero-provider-dates";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
@@ -416,11 +416,12 @@ export async function refuseAlreadyRecordedHandMadeNote(
 }
 
 /**
- * #5678 (`INV-PAY-188`): a follow-up closed because its note's retirement was undone, inside the completion's
+ * #5678 (`INV-PAY-186`): a follow-up closed because its note's retirement was undone, inside the completion's
  * transaction, after its allocation put the refund back. Under those locks the retirement must still stand and the note
  * must not have been replaced; then the link is claimed and written live as this follow-up's tracked note, so the money
  * and the note come back together or not at all. A note several picks share is restored by the last one, naming none of
- * them. With it go the note's other retired links that no other payment holds (its booking change's, its refund
+ * them; an earlier one takes off the "picked in full" marker (`reopenRetiredNoteForPicks`), so an undo cut short leaves
+ * its refund to pick again. With it go the note's other retired links that no other payment holds (its booking change's, its refund
  * request's), so none is left retired with no button to reach it. The follow-up's key is freed
  * (`bankRefundVoidUndoneOccurrenceKey`), so the note can be retired again.
  */
@@ -434,20 +435,19 @@ async function recordRetirementUndoneInTransaction(
   if (!link || !isStandingRetirement(link)) throw new ManualBookingPaymentError(retirementNotStandingMessage(link ?? null), 409);
   await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents, completingTaskId: taskId });
   const stillOpen = (await followUpsOfRetiredNote(tx, paymentId, note.creditNoteId)).some((task) => task.id !== taskId);
-  if (!stillOpen) {
+  if (stillOpen) {
+    await reopenRetiredNoteForPicks(tx, link);
+  } else {
     await claimRetiredRefundNoteLink(tx, link);
     await writeHandMadeRefundNoteLink(tx, {
       paymentId, note, records: { handBackTaskId: input.amountCents === note.amountCents ? taskId : null },
       refusals: {
         voided: `Credit note ${note.creditNoteNumber} was voided in Xero while its retirement was being undone, so nothing was changed.`,
-        changed: `Credit note ${note.creditNoteNumber} changed in Xero while its retirement was being undone, so nothing was changed. Refresh and try again.`,
+        changed: changedWhileUndoingMessage(note.creditNoteNumber),
       },
     });
     const others = links.filter((row) => row.id !== link.id && isStandingRetirement(row) && (row.localModel !== "Payment" || row.localId === paymentId));
-    for (const other of inRestoreOrder(others)) {
-      await refuseReplacedRetiredNote(tx, { link: other, amountCents: note.amountCents });
-      await restoreRetiredRefundNoteLink(tx, other, note);
-    }
+    await restoreRetiredRefundNoteLinks(tx, others, note);
   }
   await tx.manualRefundTask.update({ where: { id: taskId }, data: { occurrenceKey: bankRefundVoidUndoneOccurrenceKey(paymentId, note.creditNoteId, taskId) } });
 }
@@ -518,6 +518,10 @@ export function refuseRetiredOwnRefundNote(
  * newer reading, that committed after the caller's check - none of these keys
  * were written, so the caller's refusal is thrown and its whole transaction
  * rolls back, whether the kept row is active or not.
+ *
+ * #5678: an undone retirement writes the app's own note here too, and keeps
+ * `recordedByHand`: `handMadeNoteIdsOf` reads it as "this follow-up's note was
+ * linked, not raised for it", which is what an undo leaves.
  */
 export async function writeHandMadeRefundNoteLink(
   tx: Prisma.TransactionClient,

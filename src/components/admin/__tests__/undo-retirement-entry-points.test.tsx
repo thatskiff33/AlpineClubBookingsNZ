@@ -20,7 +20,7 @@ import { ManualRefundTaskQueue } from "@/components/admin/manual-refund-task-que
 import { waitForManualRefundQueueLoaded } from "@/lib/__tests__/support/manual-refund-task-queue-loaded";
 
 /**
- * #5678 (`INV-PAY-188`): where a finance officer finds Undo retirement for a bank refund's note. The Stuck States
+ * #5678 (`INV-PAY-186`): where a finance officer finds Undo retirement for a bank refund's note. The Stuck States
  * list names the note by its link and Money to settle by its open item, and the server works the note out from
  * either. A note Xero voided is never offered it, and a view-only officer sees the button disabled.
  *
@@ -51,10 +51,10 @@ function stubReads(task: ReturnType<typeof followUp> | null) {
   return fetch;
 }
 
-async function confirmAndUndo() {
+async function confirmAndUndo(whatCounts: string) {
   const dialog = await screen.findByRole("dialog");
   expect(dialog).toHaveTextContent("Undo retiring credit note CN-0456?");
-  expect(dialog).toHaveTextContent("This note counts again for the $120.00 refund, once.");
+  expect(dialog).toHaveTextContent(whatCounts);
   fireEvent.click(await screen.findByRole("checkbox", { name: /Xero is connected to Example Club/ }));
   fireEvent.change(screen.getByLabelText("Why are you undoing it? (required)"), { target: { value: "Retired under the wrong organisation" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Undo retirement" }));
@@ -76,7 +76,7 @@ describe("Undo retirement on the Stuck States list of bank refund notes (#5678)"
     h.write.mockResolvedValue(json({ message: "Credit note CN-0456 counts again for the $120.00 refund." }));
     render(<BankRefundVoidsToAnswerPanel rows={[panelRow(true)]} writesEnabled />);
     fireEvent.click(screen.getByRole("button", { name: UNDO }));
-    await confirmAndUndo();
+    await confirmAndUndo("This note counts again for the $120.00 it refunded, once.");
     await waitFor(() => expect(screen.getByText("Credit note CN-0456 counts again for the $120.00 refund.")).toHaveAttribute("role", "status"));
     expect(h.write).toHaveBeenCalledWith("/api/admin/xero/refund-notes/undo-retirement", expect.objectContaining({ method: "POST" }));
     expect(sentBody()).toEqual({ linkId: "link-1", tenantId: ORGANISATION.tenantId, reason: "Retired under the wrong organisation" });
@@ -109,7 +109,7 @@ describe("Undo retirement on a Money to settle refund to re-confirm (#5678)", ()
     await waitForManualRefundQueueLoaded();
     const listReads = fetch.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Undo retirement" }));
-    await confirmAndUndo();
+    await confirmAndUndo("The $120.00 refund counts again with this note, once.");
     await waitFor(() => expect(screen.getByText("Credit note CN-0456 counts again. Its open item is closed.")).toHaveAttribute("role", "status"));
     expect(sentBody()).toEqual({ taskId: "task-follow-up", tenantId: ORGANISATION.tenantId, reason: "Retired under the wrong organisation" });
     // The organisation read, then the list again: the closed item leaves it.

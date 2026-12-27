@@ -10734,7 +10734,7 @@ links; the marker keeps the later one's actor.
 Finance's **Undo retirement** restores the original note and closes any open
 re-confirmation items, without another payout or Xero create
 (`undoRefundNoteRetirement`, `src/lib/xero-refund-note-undo-retirement.ts`,
-`INV-PAY-188`). Its live note and invoice reads are pinned to the confirmed
+`INV-PAY-186`). Its live note and invoice reads are pinned to the confirmed
 organisation, outside every transaction (`INV-INT-003`). It shares the
 hand-made-note verifier and post-commit recount, not copies (`INV-SSOT-001`).
 
@@ -10748,7 +10748,9 @@ lodge key or member key. Order (`INV-LOCK-002`):
    `retirement-undone` answer re-reads the retirement and replacement cover
    under those locks. Refund allocation, bank line, total, completion and
    link restoration commit together. With several picks the last restores
-   the shared note; earlier completions keep it retired.
+   the shared note; earlier completions keep it retired and take the
+   `bankRefundVoid` marker off its link (`reopenRetiredNoteForPicks`), so an
+   undo stopped between them leaves each freed refund on Stuck States to pick.
 2. Each completed follow-up frees its unique occurrence key with
    `#undone:<taskId>`. A retire, undo, retire sequence can claim a new follow-up;
    readers still count the completed refund while its note is live.

@@ -82,7 +82,7 @@ describe("the voided card refund notes panel (#6010)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo the retirement of card refund note CN-0461 on booking B-123" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Undo retiring credit note CN-0461?");
-    expect(dialog).toHaveTextContent("This note counts again for the $120.00 refund, once.");
+    expect(dialog).toHaveTextContent("This note counts again for the $120.00 it refunded, once.");
     unmount();
 
     mocks.canEdit = false;

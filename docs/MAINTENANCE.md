@@ -4032,6 +4032,9 @@ refusals with another credit note.
 
 An unfinished retirement recount does not prevent Undo. If Undo stops part
 way, refresh and retry to finish the marked links and open items left behind.
+A note that recorded several refunds may then show some items closed and one
+open. If that last item is answered another way instead, the refunds already
+put back are listed on **Stuck States** to pick again.
 If the records were restored but the closing Xero check failed, use **Sync
 from Xero now** as the result instructs. A real void received meanwhile still
 applies. Audit action `xero.refund_note.retirement_undone` records who, when,

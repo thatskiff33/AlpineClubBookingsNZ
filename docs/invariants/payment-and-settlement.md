@@ -5155,7 +5155,7 @@ call in a transaction).
   `retiredNotFoundInXero`. Every #4162 sentence about such a note says it was
   retired because Xero does not hold it, never voided
   (`bankRefundVoidNoteEnded`). No new lock key.
-- **Only an explicit Undo lifts it** (`INV-PAY-188`, owner decision #5678):
+- **Only an explicit Undo lifts it** (`INV-PAY-186`, owner decision #5678):
   a later live reading leaves a marked link retired. Sync offers Undo retirement,
   or Finish recount when owed; the closing recount cannot restore a cleared marker.
 - Each attempt reaching the retirement writes an important `xero` audit row: ids, role, counted cents,
@@ -5498,7 +5498,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `card-refund-failed-later.test.ts`, `card-refund-failed-later-held.test.ts` and
   `card-refund-earlier-key.realdb.test.ts`.
 
-## INV-PAY-188
+## INV-PAY-186
 
 **Related:** **`INV-PAY-172`** (retirement), **`INV-ADDPAY-042`** (follow-up).
 
@@ -5516,7 +5516,9 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   move money or create a Xero note. Complete open follow-ups in id order through
   `resolveManualRefundTask`, using internal answer `retirement-undone`:
   refund detail, bank line, total, closure and link restoration commit together.
-  Several picks share one note, restored by the last, naming no single task.
+  Several picks share one note, restored by the last, naming no single task;
+  each earlier one reopens the retired note for picking
+  (`reopenRetiredNoteForPicks`), so an undo cut short strands no refund.
 - **Claim under `lock(1)`, Payment rows in sorted order, then links**
   (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`). Re-read replacements and
   standing retirements under lock. A guarded claim requires the retirement

@@ -44,6 +44,11 @@ export const HAND_MADE_DOCUMENT_READ = { maxRetries: 1, maxWaitSec: 5, armTransi
 /** The statuses a Xero document that records or reverses a refund may carry: approved or paid (review, money 3). */
 export const LIVE_XERO_DOCUMENT_STATUSES: readonly string[] = ["AUTHORISED", "PAID"];
 
+/** How a refusal says a document's status (trimmed, upper case) is not one of `LIVE_XERO_DOCUMENT_STATUSES`. */
+export function notLiveInXero(name: string, status: string): string {
+  return `${name} is ${status.toLowerCase() || "not approved"} in Xero, not approved or paid`;
+}
+
 /**
  * Xero's filter for the typed number, or the 400 the officer reads when the
  * number cannot be searched for exactly. Nothing has been asked of Xero yet.
@@ -80,7 +85,7 @@ export function theLiveHandMadeDocument<T>(
   const { document, status: xeroStatus } = matches[0]!;
   const status = String(xeroStatus ?? "").trim().toUpperCase();
   if (!LIVE_XERO_DOCUMENT_STATUSES.includes(status)) {
-    throw new ManualBookingPaymentError(`${named(asked)} is ${status.toLowerCase() || "not approved"} in Xero, not approved or paid, so it does not ${purpose}.`, 409);
+    throw new ManualBookingPaymentError(`${notLiveInXero(named(asked), status)}, so it does not ${purpose}.`, 409);
   }
   return { document, status };
 }
