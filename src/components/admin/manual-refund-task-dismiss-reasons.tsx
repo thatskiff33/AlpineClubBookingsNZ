@@ -27,6 +27,7 @@ import { formatCents } from "@/lib/utils";
 const CONFIRM_LABEL: Readonly<Record<Exclude<HandBackDismissReason, "club-keeps">, string>> = {
   "paid-another-way": "Record as paid back",
   "raised-in-error": "Cancel the refund",
+  "never-arrived": "Cancel the refund",
   "not-now": "Leave it open",
 };
 

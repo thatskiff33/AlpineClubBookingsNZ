@@ -582,7 +582,8 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
           // #4120: nor is a refund appeal's the cancel's: raised after it, never netted by it, so
           // open or dismissed it moves nothing; paid back, it is `REFUND_APPEAL_PAID`.
           .filter((task) => task.kind === "CANCELLED_BOOKING_HAND_BACK" && task.status === status && !isGroupOrganiserHandBackTask(task) && !isRefundRequestHandBackTask(task) && counted(task))
-          .reduce((sum, task) => sum + (task.amountCents ?? 0), 0)
+          // ALP-1136: less a receipt set to 0 because its money never arrived, which leaves nothing to explain.
+          .reduce((sum, task) => sum + Math.max(0, (task.amountCents ?? 0) - (task.neverArrivedReceiptCents ?? 0)), 0)
       : 0;
   // #5355: a hand-back dismissed as raised in error (a duplicate, or a refund recorded elsewhere) may be money another
   // task or line already accounts for, so the residual is tried with it counted and then, where that differs, without.

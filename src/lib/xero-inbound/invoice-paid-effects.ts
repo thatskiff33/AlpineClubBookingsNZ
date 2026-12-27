@@ -78,7 +78,7 @@ import { bankTransferPaymentsOfInvoiceWhere, inInvoiceSettleOrder } from "@/lib/
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { groupSettlementMismatchMessage } from "@/lib/xero-inbound/group-settlement-mismatch-message";
-import { classifyXeroInvoiceCashEvidence, NO_APP_CASH_ALLOCATIONS, quantifyXeroInvoiceCashCents, type XeroInvoiceCashQuantification } from "@/lib/xero-inbound/invoice-cash-evidence";
+import { classifyXeroInvoiceCashEvidence, listedCashIds, NO_APP_CASH_ALLOCATIONS, quantifyXeroInvoiceCashCents, type XeroInvoiceCashQuantification } from "@/lib/xero-inbound/invoice-cash-evidence";
 import { loadInvoiceAppCashAllocations } from "@/lib/xero-inbound/invoice-app-cash-allocations";
 
 export { classifyXeroInvoiceCashEvidence, quantifyXeroInvoiceCashCents };
@@ -297,7 +297,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   // (already-cancelled and late-capacity-failure). The clamp is per payment —
   // cash is not apportioned across multiple matched payments, a shape no app
   // flow produces (group settlements ride their own settlement path).
-  const invoiceCash = quantifyXeroInvoiceCashCents(invoice, appAllocated);
+  const invoiceCash = { ...quantifyXeroInvoiceCashCents(invoice, appAllocated), listedIds: listedCashIds(invoice, appAllocated) };
   // #3979: the invoice's total and the credit notes Xero lists as applied to it.
   const invoiceFacts = paidInvoiceFacts(invoice);
   const receiptDate = paidInvoiceReceiptDate(invoice);
@@ -749,7 +749,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             arm: "alreadyCancelled",
             payment: settlementPayment,
             journal,
-            invoiceId,
+            delivery: { invoiceId, cash: invoiceCash, newReceiptIds: receiptRowIds ?? [] },
             // The conditions the member arm mints under: cash really arrived, and the payment never settled.
             // A review that noted this delivery's cash speaks for a settled payment too.
             owed: invoiceHasCashPayment && (paymentNeverSettled || partPaymentReviewNoted),
@@ -1127,7 +1127,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               arm: "noBedsLeft",
               payment: fresh,
               journal,
-              invoiceId,
+              delivery: { invoiceId, cash: invoiceCash, newReceiptIds: receiptRowIds ?? [] },
               // The settle above found the booking live, so this delivery's cash is the cash to return.
               owed: true,
               cents: mintableCents,

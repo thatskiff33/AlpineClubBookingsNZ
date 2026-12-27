@@ -213,7 +213,9 @@ invoice as paid. It is for the difference only, never
 for money your cancellation policy kept. Check the invoice in Xero and the bank
 statement first, because Xero can send an old invoice again: if the extra was
 already sent back, dismiss the task as **Already paid another way**, and if it
-was already added as account credit by hand, as **Raised in error**. Otherwise
+was already added as account credit by hand, as **Raised in error**. If the bank
+statement shows it never came, because it was typed in Xero by mistake, dismiss
+the task as **The money never arrived**. Otherwise
 return the money and click **Mark paid back**. When the app cannot tell how much
 was paid before the cancellation it raises no task. If the invoice then shows
 more than the app's receipts hold, it emails every admin who can edit Finance
@@ -241,7 +243,8 @@ member is told the club will arrange their refund.
    actually gone — that click is what records the refund in the payment ledger
    and on the booking's history.
 3. **Dismissing one asks why** (#5355; owner decisions, 14 and 15 Nov 2026,
-   on #4516). **Dismiss** opens a choice of four reasons, and every reason
+   on #4516). **Dismiss** opens a choice of four reasons (five for a
+   late bank transfer), and every reason
    needs a note. None of them calls Stripe.
    - **Already paid another way**: the member already has the money, by bank
      transfer or in cash. Say which. It is recorded exactly as **Mark paid
@@ -262,12 +265,32 @@ member is told the club will arrange their refund.
      a booking change's refund once the booking is cancelled, because the
      cancellation already counted it. The member's booking page says the club
      checked the refund and closed it, never that it is being refunded.
+   - **The money never arrived** (ALP-1136): only for a bank transfer that
+     arrived after a cancellation. Xero showed a payment that was a mistake. The
+     refund owed is cancelled, and any payment recorded with it is set to nothing
+     in this booking's records, so Net Collected drops it. The app then checks
+     the invoice in Xero again. If it has not finished, it says so and tries
+     again by itself; if the task is too old for it to try, it asks you to use
+     **Sync from Xero now** on the booking. Fix the mistake in Xero as well. If the money did
+     arrive and you gave it back as account credit, choose **Raised in error**
+     instead. Refused once any of that transfer is marked paid back, or when the
+     app can't tell which payment the refund was for.
    - **Not now**: nothing is recorded in the money records and the task stays
      open, still counted as owed. The card shows "Set aside <date> by <name>:
      <note>" so the next person can see it was looked at.
-   A task dismissed as declined or raised in error can be reopened like any
-   other dismissal: the refund is owed again exactly as before. Marking it paid
-   or dismissing it clears any "Set aside" line.
+   A task dismissed as declined, raised in error or never arrived can be reopened
+   like any other dismissal: the refund is owed again exactly as before, and a
+   payment set to nothing gets its amount back. One closed as never arrived can't
+   be reopened once a newer task may be for the same transfer. Work from the newer
+   task, and ask the treasurer if the bank statement shows more money than it is for. Marking it paid
+   or dismissing it clears any "Set aside" line. Rarely, while the app is being
+   updated, **Mark paid back** (or, on an imported booking, giving account
+   credit) is refused on a late bank transfer's task because
+   an older refund on the booking, once closed as never arrived, was put back and
+   then marked paid, closed as raised in error or kept by the club: the two may be
+   for the same transfer. Refunds raised on that payment afterwards can be refused
+   too, even one that is owed. Check the bank statement and follow the message; it
+   may send you to the treasurer (ALP-1136).
    This applies to every hand-back the club pays by bank transfer or in cash:
    a cash cancellation's, a booking change's, an approved appeal's, and the
    bank-transfer part of a card refund shortfall. A card refund
@@ -1292,7 +1315,7 @@ Payments is a read-only ledger (aside from Generate Invoice). Its controls:
 | Reset | Restore filters, sort, and page | rolling three-month Updated range through today | Disabled while the ledger is already at its defaults |
 | Generate Invoice | Create a Xero invoice for a succeeded payment | — | Needs finance **edit**; only for succeeded, non-Internet-Banking payments with no invoice. Never offered for a manually recorded cash payment — no invoice is expected for one |
 | Record / Reverse manual payment | Record a cash or off-Xero bank-transfer settlement on a booking, or undo one | — | On the booking page, not here. Needs finance **edit**. Never contacts Xero |
-| Mark paid back / Dismiss | Close a hand-back task for a cancelled cash booking, for a price cut on a booking paid by internet banking or cash (or by a card payment Stripe has no record of), or for a group's organiser repaid by bank transfer | — | Needs finance **edit**. "Mark paid back" writes the refund into the ledger (a group organiser's refund is already there, so it records only that the money went); "Dismiss" needs a note; a group organiser's repayment cannot be dismissed; a hand-back paid by bank transfer or in cash asks why (#5355): already paid another way, the member declined (the club keeps it, or an approved appeal's refund is cancelled), raised in error, or not now, except a card refund shortfall's part to check and a disputed card payment's once its dispute is lost |
+| Mark paid back / Dismiss | Close a hand-back task for a cancelled cash booking, for a price cut on a booking paid by internet banking or cash (or by a card payment Stripe has no record of), or for a group's organiser repaid by bank transfer | — | Needs finance **edit**. "Mark paid back" writes the refund into the ledger (a group organiser's refund is already there, so it records only that the money went); "Dismiss" needs a note; a group organiser's repayment cannot be dismissed; a hand-back paid by bank transfer or in cash asks why (#5355): already paid another way, the member declined (the club keeps it, or an approved appeal's refund is cancelled), raised in error, the money never arrived (late bank transfers only), or not now, except a card refund shortfall's part to check and a disputed card payment's once its dispute is lost |
 | Refund to card / Close without refunding | Decide a card payment that went through after its booking was cancelled and was held for a treasurer's approval | — | Needs finance **edit**. "Refund to card" refunds the card through Stripe now; "Close without refunding" refunds nothing and needs a note. Only appears on a payment held for approval, which stays held if the club later switches back to automatic refunds |
 | Refunded automatically — nothing to pay back | Read-only record of a payment Stripe returned by itself, because the booking had already been cancelled — the booking's own payment or one for a change to it | last 30 days | No controls at all: the money has already gone back. Every such refund of the last 30 days is listed, grouped into bookings that were deleted (worth a look) and bookings still on file (normally nothing to do); the audit log holds anything older. A capture you had already paid back by hand is not refunded again and is not listed here — you are emailed instead |
 

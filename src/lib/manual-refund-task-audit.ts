@@ -18,6 +18,9 @@ import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-sett
 import { memberDeclinedWords, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import type { SettlementDirectionValue } from "@/lib/stored-night-price-repair";
 
+/** A dismissal's entry, as every reader of one asks for it. */
+export const MANUAL_REFUND_TASK_DISMISS_ACTION = "booking-payment.manual-refund-task.dismiss";
+
 /**
  * What CLOSING a manual refund task records, and the one place that entry is
  * composed.
@@ -85,7 +88,7 @@ export async function recordManualRefundTaskClosureAudit({
       action:
         resolution === "completed"
           ? "booking-payment.manual-refund-task.complete"
-          : "booking-payment.manual-refund-task.dismiss",
+          : MANUAL_REFUND_TASK_DISMISS_ACTION,
       memberId: actingMemberId,
       actorMemberId: actingMemberId,
       subjectMemberId: bookingOwner(task.booking).memberId,
@@ -122,6 +125,8 @@ export async function recordManualRefundTaskClosureAudit({
             ? memberDeclinedWords(isRefundRequestHandBackTask(task)).auditSummary
           : dismissReason === "raised-in-error"
             ? "Bank or cash refund cancelled as raised in error"
+          : dismissReason === "never-arrived"
+            ? "Late bank transfer refund cancelled: the money never arrived"
           : isPartPaymentReviewTask(task)
             ? "Part payment settled in Xero closed as dealt with, no money moved here"
             : manualRefundTaskKindAllowsSettlement(task.kind, false)
@@ -174,3 +179,10 @@ export async function recordManualRefundTaskClosureAudit({
     store,
   );
 }
+
+/** ALP-1136: a reopen's entry records the cents it put back on a receipt set to 0 because its money never arrived. */
+export const receiptPutBackMetadata = (task: { neverArrivedReceiptCents: number | null }): Record<string, number> =>
+  task.neverArrivedReceiptCents == null ? {} : { receiptPutBackCents: task.neverArrivedReceiptCents };
+
+/** Whether a reopen's entry says so. Only this release's reopen writes it: an older server's leaves the receipt at 0. */
+export const putsReceiptBack = (metadata: unknown): boolean => (metadata as { receiptPutBackCents?: unknown } | null)?.receiptPutBackCents !== undefined;

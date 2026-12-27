@@ -2,6 +2,9 @@ import type { ManualRefundTaskKind, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 
+/** A reopen's entry, as every reader of one asks for it. */
+export const MANUAL_REFUND_TASK_REOPEN_ACTION = "booking-payment.manual-refund-task.reopen";
+
 /**
  * What putting a DISMISSED money task back on the queue records, and the one
  * place that entry is composed (`INV-SSOT`). Two doors reopen a task: an
@@ -43,7 +46,7 @@ export async function recordManualRefundTaskReopenAudit({
 }): Promise<void> {
   await createAuditLog(
     {
-      action: "booking-payment.manual-refund-task.reopen",
+      action: MANUAL_REFUND_TASK_REOPEN_ACTION,
       ...(actingMemberId
         ? { memberId: actingMemberId, actorMemberId: actingMemberId }
         : {}),

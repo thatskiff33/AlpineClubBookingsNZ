@@ -226,7 +226,7 @@ describe("receiptCountsInvoiceCorrections (#3979 review A)", () => {
     },
   );
 
-  it.each(["xero_part_payment_recognised_at_cancel", "manual_mark_paid", "something_new"])(
+  it.each(["xero_part_payment_recognised_at_cancel", "manual_mark_paid", "xero_invoice_cash_never_arrived:xero_invoice_later_cash", "something_new"])(
     "MUTATION: never against a cash-sized receipt (%s) - the stored-figure reasons are an allowlist (#3979 final review)",
     (reason) => {
       expect(receiptCountsInvoiceCorrections([receipt("PARTIALLY_REFUNDED", reason)])).toBe(false);

@@ -1,8 +1,9 @@
 /**
- * ALP-1131 (`INV-PAY-184`): the admin alert for bank transfer money on a
- * cancelled booking's Xero invoice that the app cannot place: it can't tell
- * how much was paid before the cancel, so it raised no task and credited
- * nothing. Nothing on the payments board shows it, so this email is the prompt.
+ * ALP-1131, ALP-1136 (`INV-PAY-184`, `INV-PAY-188`): the admin alert for bank transfer money on
+ * a cancelled booking's Xero invoice that the app cannot place. Either it can't
+ * tell how much was paid before the cancel, or the money rests on a refund task
+ * closed as raised in error. It raised no task for that money and credited none
+ * of it. Nothing on the payments board shows it, so this email is the prompt.
  *
  * Part of the finance/money-event family (`src/lib/email/admin-alerts-finance.ts`
  * and its settlement sub-module `admin-alerts-settlement.ts`).
@@ -31,7 +32,7 @@ export function adminLateCashAfterCancelTemplate(data: LateCashAfterCancelAmount
 ): string {
   return layout(`
     ${heading("Money on a Cancelled Booking's Invoice")}
-    ${alertBox("This booking's invoice holds bank transfer money the app can't place. Nothing was refunded or credited, so a person needs to check it.", "warning")}
+    ${alertBox("This booking's invoice holds bank transfer money the app can't place. The app has not refunded or credited that money, so a person needs to check it.", "warning")}
     ${paragraph(escapeHtml(lateCashAfterCancelNote(data, (cents) => formatCents(cents, format))))}
     ${infoTable([
       { label: "Member", value: escapeHtml(data.memberName) },

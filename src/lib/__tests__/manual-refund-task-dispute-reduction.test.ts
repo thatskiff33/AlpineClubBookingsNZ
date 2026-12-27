@@ -168,14 +168,14 @@ describe("reducing a disputed card payment's hand-back by a dispute lost for par
   // finished, then the reduction runs once more. MUTATION: dropping `assertNoUnfinishedReopen` from the door makes its
   // first run claim and withdraw, with no reopen finished, and fails this case.
   it("#5355: finishes an older server's unfinished reopen before its own claim, then reduces once", async () => {
-    const unfinished = { ...TASK, dismissalOutcome: "RAISED_IN_ERROR", note: null, completedAt: null, completedByMemberId: null };
+    const unfinished = { ...TASK, dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: null, note: null, completedAt: null, completedByMemberId: null };
     // The door's first re-read and the finish's re-read find it unfinished; the door's second run finds it finished.
     mocks.taskFindUniqueOrThrow.mockResolvedValueOnce(unfinished).mockResolvedValueOnce(unfinished);
 
     expect(await reduce()).toEqual({ taskId: "task-1", wasCents: 10_000, reducedByCents: 3_000, stillOwedCents: 7_000 });
 
     expect(mocks.taskUpdateMany.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
-      { where: { id: "task-1", status: "OPEN", dismissalOutcome: "RAISED_IN_ERROR" }, data: { dismissalOutcome: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null } },
+      { where: { id: "task-1", status: "OPEN", dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: null }, data: { dismissalOutcome: null, neverArrivedReceiptCents: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null } },
       { where: { id: "task-1", status: "OPEN", amountCents: 10_000 }, data: { amountCents: 7_000 } },
     ]);
     expect(mocks.restore).toHaveBeenCalledExactlyOnceWith(expect.anything(), { stub: "journal" }, expect.objectContaining({ taskId: "task-1", amountCents: 10_000, origin: "OFFICER", actorMemberId: "officer-1" }));

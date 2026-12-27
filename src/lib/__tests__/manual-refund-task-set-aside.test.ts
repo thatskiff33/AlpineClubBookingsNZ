@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   taskFindMany: vi.fn(async (): Promise<unknown[]> => []),
   disputeFindMany: vi.fn(async (): Promise<unknown[]> => []),
   audit: vi.fn(async () => undefined),
-  resolve: vi.fn(async () => ({ amountAmended: false, settlementRoute: null, stripeRefundId: null })),
+  resolve: vi.fn(async () => ({ amountAmended: false, settlementRoute: null, stripeRefundId: null, invoiceReread: null as NeverArrivedReread | null })),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -29,7 +29,7 @@ vi.mock("@/lib/manual-refund-task-resolution", () => ({ resolveManualRefundTask:
 
 import { SET_ASIDE_RACED_MESSAGE, setAsideManualRefundTask } from "@/lib/manual-refund-task-set-aside";
 import { dismissHandBackWithReason } from "@/lib/manual-refund-task-dismiss-reason";
-import { HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_PAID_WAY_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_MESSAGE, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_NEVER_ARRIVED_NOT_READ, HAND_BACK_NEVER_ARRIVED_RETRYING, type NeverArrivedReread, HAND_BACK_PAID_WAY_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const TASK = {
@@ -98,7 +98,7 @@ describe("not now (setAsideManualRefundTask)", () => {
 });
 
 describe("dismissHandBackWithReason sends each answer to its door", () => {
-  const answer = (reason: "paid-another-way" | "club-keeps" | "raised-in-error" | "not-now", extra: { note?: string | null; handedBackInCash?: boolean | null } = {}) =>
+  const answer = (reason: "paid-another-way" | "club-keeps" | "raised-in-error" | "never-arrived" | "not-now", extra: { note?: string | null; handedBackInCash?: boolean | null } = {}) =>
     dismissHandBackWithReason({ taskId: "task-1", reason, note: extra.note === undefined ? "a note" : extra.note, handedBackInCash: extra.handedBackInCash ?? null, actingMemberId: "officer-1" }, CLUB_FORMAT_TEST);
 
   it("paid another way is the Mark paid completion, with the way it went back", async () => {
@@ -111,6 +111,15 @@ describe("dismissHandBackWithReason sends each answer to its door", () => {
   it.each(["club-keeps", "raised-in-error"] as const)("%s is a dismissal carrying its reason", async (reason) => {
     await answer(reason);
     expect(mocks.resolve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ resolution: "dismissed", note: "a note", dismissReason: reason }), CLUB_FORMAT_TEST);
+  });
+
+  it.each([["read", null], [null, null], ["not-read", HAND_BACK_NEVER_ARRIVED_NOT_READ], ["retrying", HAND_BACK_NEVER_ARRIVED_RETRYING]] as const)("MUTATION: the money never arrived, its invoice %s: the officer is told what is left to do (ALP-1136)", async (invoiceReread, says) => {
+    mocks.resolve.mockResolvedValueOnce({ amountAmended: false, settlementRoute: null, stripeRefundId: null, invoiceReread });
+    const closed = HAND_BACK_DISMISS_REASON_MESSAGE["never-arrived"];
+    await expect(answer("never-arrived")).resolves.toMatchObject({ message: says ? `${closed} ${says}` : closed });
+    // The two are different instructions: one asks the officer to act, the other says the app will.
+    expect(HAND_BACK_NEVER_ARRIVED_RETRYING).not.toMatch(/Sync from Xero now/);
+    expect(HAND_BACK_NEVER_ARRIVED_NOT_READ).toMatch(/Sync from Xero now/);
   });
 
   it("not now never reaches the closure door", async () => {

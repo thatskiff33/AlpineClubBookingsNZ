@@ -20,11 +20,14 @@
  * cash in cents. A DISMISSED review is put back on the queue; an OPEN one stays
  * open. The email the caller sends is best-effort; this note is the record.
  *
- * ONCE PER CASH TOTAL. The note is written while it is empty, and again when a
- * later event reads the invoice's cash in full at more than the note says
- * (ALP-1117: a second transfer): the review then carries the new total, and goes
- * back on the queue if it was closed. A replayed or re-polled event brings no
- * more than the note already says, so it adds nothing.
+ * ONCE PER PAYMENT. The note is written while it is empty, and again when a
+ * later event reads the invoice's cash in full and it holds money the note does
+ * not cover: more than the note says (ALP-1117: a second transfer), or a payment
+ * the review has never listed, whatever the total (ALP-1136: one taken off in
+ * Xero and another put on). A review noted before those payments were recorded
+ * lists none, so there any other total counts. The review then carries the new
+ * total and goes back on the queue if it was closed. A replayed or re-polled
+ * event, or a payment only taken off, brings nothing new, so it adds nothing.
  *
  * NEVER LOST TO A DISMISSAL (ALP-1117). The arm holds `pg_advisory_xact_lock(1)`,
  * and an officer's dismissal of a review and their reopen of one both take it
@@ -42,6 +45,7 @@ import { ManualRefundTaskStatus, type Prisma } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
 import { recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
+import type { InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
 export type PartPaymentReviewRouting =
   | { routed: false }
@@ -50,7 +54,7 @@ export type PartPaymentReviewRouting =
       taskId: string;
       /** A DISMISSED review was put back on the queue by this event. */
       reopened: boolean;
-      /** This event wrote the note, or raised its cash; false on a replay. */
+      /** This event wrote the note, or brought cash it did not cover; false on a replay. */
       noted: boolean;
     };
 
@@ -61,9 +65,18 @@ type LateCashEvent = {
   paymentId: string;
   /** The invoice this PAID event is for, for the audit entry. */
   eventInvoiceId: string;
-  /** The invoice's cash at this read, as the arm quantified it, and whether Xero gave all of it. */
-  cash: { knownCents: number; complete: boolean };
+  /** The invoice's cash at this read, as the arm quantified it, whether Xero gave all of it, and the payments it lists. */
+  cash: Pick<InvoiceCash, "knownCents" | "complete" | "listedIds">;
 };
+
+/** Whether a full reading holds cash the review's note does not cover. */
+function bringsNewCash(review: { partPaymentReviewXeroPaidCents: number | null; lateCashXeroPaymentIds: string[] }, cash: LateCashEvent["cash"]): boolean {
+  const notedCents = review.partPaymentReviewXeroPaidCents ?? 0;
+  if (!cash.complete) return false;
+  if (cash.knownCents > notedCents) return true;
+  if (review.lateCashXeroPaymentIds.length === 0) return cash.knownCents !== notedCents;
+  return cash.listedIds?.some((id) => !review.lateCashXeroPaymentIds.includes(id)) ?? false;
+}
 
 export async function routeLateCashToPartPaymentReview(tx: Prisma.TransactionClient, input: LateCashEvent): Promise<PartPaymentReviewRouting> {
   for (let attempt = 1; attempt <= NOTE_ATTEMPTS; attempt += 1) {
@@ -90,19 +103,21 @@ async function noteLateCashOnReview(tx: Prisma.TransactionClient, input: LateCas
       note: true,
       partPaymentReviewXeroPaidAt: true,
       partPaymentReviewXeroPaidCents: true,
+      lateCashXeroPaymentIds: true,
       booking: { select: { memberId: true } },
     },
   });
   if (!review) return { routed: false };
   const alreadyNoted = review.partPaymentReviewXeroPaidAt !== null;
-  const moreCash = input.cash.complete && cashCents > (review.partPaymentReviewXeroPaidCents ?? 0);
-  if (alreadyNoted && !moreCash) {
+  if (alreadyNoted && !bringsNewCash(review, input.cash)) {
     return { routed: true, taskId: review.id, reopened: false, noted: false };
   }
 
   const note = {
     partPaymentReviewXeroPaidAt: new Date(),
     partPaymentReviewXeroPaidCents: cashCents,
+    // Every payment ever noted, so one that comes and goes is noted once. Only a full reading's list is all of them.
+    lateCashXeroPaymentIds: [...new Set([...review.lateCashXeroPaymentIds, ...((input.cash.complete && input.cash.listedIds) || [])])],
   };
   const reopen = review.status === ManualRefundTaskStatus.DISMISSED;
   // The dismissing officer's own note is left as they wrote it; the reopen's

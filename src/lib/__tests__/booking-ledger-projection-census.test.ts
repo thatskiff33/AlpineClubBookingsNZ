@@ -2392,6 +2392,14 @@ describe("#4120: a paid refund appeal on a cancelled booking is REFUND_APPEAL_PA
     expect(identity(beside(cashCancelled("OPEN"), "CLUB_KEEPS"), "PRICE").status).toBe("DISAGREE");
   });
 
+  it("MUTATION: a late transfer that never arrived (ALP-1136) explains nothing, its receipt being 0, beside one the member was credited by hand", () => {
+    const creditedByHand = cashCancelled("DISMISSED");
+    const byHand = { ...creditedByHand.tasks[0]!, dismissalOutcome: "RAISED_IN_ERROR" as const };
+    const neverArrived = { ...byHand, id: "task-never-arrived", amountCents: 5_000, neverArrivedReceiptCents: 5_000 };
+    expect(identity({ ...creditedByHand, tasks: [byHand, neverArrived] }, "PRICE"))
+      .toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "D2_DISMISSED_HAND_BACK", cents: 9_500 }] });
+  });
+
   it("an appeal not yet paid back moves nothing: the ledger and the census agree", () => {
     expect(identity(bankAppeal("OPEN", 0), "PRICE").status).toBe("AGREE");
     expect(identity(cardAppeal(0, false), "PRICE").status).toBe("AGREE");
