@@ -3,6 +3,7 @@ import type { Overpayment, Prepayment } from "xero-node";
 import type { XeroCashCreditKind } from "@prisma/client";
 import { earlierGrant, earlierGrants } from "./support/earlier-grants";
 import { matchesWhere } from "./support/prisma-where";
+import type { EarlierGrant } from "@/lib/xero-cash-credit-earlier-grants";
 
 // #5204: the cash-credit refresh and queue with the provider and the database
 // stubbed. The real-database write and race cases are
@@ -14,7 +15,7 @@ const h = vi.hoisted(() => ({
   client: vi.fn(),
   // #5204: what the app's credit says each document backs; proved in `xero-cash-credit-backing.test.ts`.
   backing: vi.fn(async (_db: unknown, ids: readonly string[]) =>
-    new Map(ids.map((id) => [id, { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [] }]))),
+    new Map(ids.map((id) => [id, { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [] as EarlierGrant[] }]))),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroCashCredit: { findMany: h.findMany } } }));
