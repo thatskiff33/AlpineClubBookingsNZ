@@ -508,7 +508,7 @@ gets a runner.
 
 | Gate | Runner queue | Longest job limit | Total wait | Gate job's limit |
 | --- | --- | --- | --- | --- |
-| `verify` | 60 | 45 (`Test shard`; `Real-PostgreSQL suites (n/4)` is 25; `Advisory-lock race protocol` is 25) | 110 | 130 |
+| `verify` | 60 | 45 (`Test shard`; `Real-PostgreSQL suites (n/4)` is 25; `Advisory-lock race protocol` is 35) | 110 | 130 |
 | `Playwright E2E`, shards 2-4 | 25 | 45 (`E2E shard`) | 75 | 165 |
 
 The numbers are set in the workflows. `scripts/ci/require-test-shards.test.mjs`

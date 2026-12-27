@@ -3,6 +3,7 @@ import { checkCapacity, getLodgeCapacity } from "@/lib/capacity";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSessionUser } from "@/lib/session-guards";
+import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { refuseRestrictedLodgeAvailability } from "@/lib/lodge-availability-access";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { formatDateOnly } from "@/lib/date-only";
@@ -11,6 +12,9 @@ import { STAY_AVAILABILITY_CONNECTION_SHAPE } from "@/lib/connection-shapes-book
 import { connectionJson } from "@/lib/mcp-connection-request";
 
 export async function GET(request: NextRequest) {
+  const rateLimited = await applyRateLimit(rateLimiters.stayAvailability, request);
+  if (rateLimited) return rateLimited;
+
   const session = await auth();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });

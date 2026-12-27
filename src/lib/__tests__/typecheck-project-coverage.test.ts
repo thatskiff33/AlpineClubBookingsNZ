@@ -208,6 +208,11 @@ const DECLARED_JAVASCRIPT_MODULES = [
     load: () => import("../../../scripts/ci/check-allow-builds.mjs"),
   },
   {
+    module: "scripts/ci/check-workflow-suite-checkout-depth.mjs",
+    declaration: "scripts/ci/check-workflow-suite-checkout-depth.d.mts",
+    load: () => import("../../../scripts/ci/check-workflow-suite-checkout-depth.mjs"),
+  },
+  {
     module: "scripts/ci/resolve-main-push-base.mjs",
     declaration: "scripts/ci/resolve-main-push-base.d.mts",
     load: () => import("../../../scripts/ci/resolve-main-push-base.mjs"),
