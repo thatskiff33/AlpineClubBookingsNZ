@@ -10715,9 +10715,10 @@ decided. `judgeRefundNoteWrite` applies DELETED over any stored status. A retry
 repeats the same writes and recount; nothing new is claimed. A retry whose
 recount is owed may confirm another tenant after a reconnect; it takes the
 same live read there first and the same locks. Once the recount
-finishes, the closing write marks only links still carrying the retirement
-and stored DELETED, through a guarded `markRecounted` (#5678). A concurrent
-Undo that removed the marker wins: this closing write cannot re-retire it.
+finishes, the closing write marks only links still carrying this retirement
+and still owing its recount, through a guarded `markRecounted` (#5678). A
+concurrent Undo that removed the marker wins: this closing write cannot
+re-retire it.
 
 A later write of a marked modification link (`keepRetiredModificationNote`,
 called from the funnel's normaliser) reads the row, and only for a marked one
@@ -10775,7 +10776,15 @@ void take the Payment row then links: the later waits there. A real void
 received after Undo can deactivate the note again; one received first overtakes
 the guarded claim. A live inbound write takes its link row and applies the
 ordinary reading rules. Retirement's closing `markRecounted` cannot recreate
-a marker Undo removed.
+a marker Undo removed. Stated limit: a retirement still running its recount
+when an Undo commits can turn the note's allocation links off again; the
+note keeps counting, and Sync from Xero now puts them back.
+
+**What replaced the note.** `refuseReplacedRetiredNote` compares a booking
+change's note only with newer notes and unfinished creates of the same review
+scope (`linkReviewTaskId`, `queuedReviewTaskId`). On a card payment it also
+measures cover against `resolveRefundNoteEligibleCash`, because the refund
+detail includes account credit.
 
 After any committed change, `reconcileHandMadeNoteAfterRecording` re-reads
 outside locks and runs the existing inbound recount, including previously

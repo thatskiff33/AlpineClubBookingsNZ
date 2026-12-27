@@ -5526,9 +5526,9 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   links through the link funnel. Free completed follow-up keys with
   `#undone:<taskId>`, so retire, undo, retire can ask again.
 - **Recount after commit** through `reconcileHandMadeNoteAfterRecording`,
-  including previously allocated payments; a late void still applies.
-  Partial progress can be finished by retrying. Card refunds regain note
-  cover without changing cash; account-credit notes are excluded.
+  including previously allocated payments; a late void still applies and is
+  reported. A retry finishes partial progress. Card refunds regain note cover
+  without changing cash; account-credit notes are excluded.
 - Audit attempts as `xero.refund_note.retirement_undone`, with actor, time,
   reason, organisation, before/after figures and closed items.
 - Pinned by `xero-refund-note-undo-retirement.test.ts`,
