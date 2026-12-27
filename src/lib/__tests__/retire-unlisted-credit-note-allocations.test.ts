@@ -63,6 +63,7 @@ vi.mock("@/lib/xero-inbound/uncounted-note-excess", () => ({ recordUncountedNote
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({ timeZone: "Pacific/Auckland" })) }));
 
 import {
+  decideBankTransferRefundedTotal,
   directRecountPaymentIds,
   retireUnlistedCreditNoteAllocations,
   writeCurrentCreditNoteAllocation,
@@ -499,6 +500,26 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     await writeCurrentCreditNoteAllocation(link, target);
     expect(mocks.decideLinked).toHaveBeenCalledWith(expect.anything(), [{ ...payment, xeroInvoiceId: null }]);
     expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 15_000, updatedAt: expect.any(Date) } });
+  });
+
+  describe("a payment the note's own refund link names (#5678, INV-PAY-189)", () => {
+    const tx = { payment: { findUnique: paymentFindUnique, updateMany: paymentUpdate } } as unknown as Parameters<typeof decideBankTransferRefundedTotal>[0];
+    const named = { id: "pay-1", invoiceId: null, creditNoteId: NOTE };
+
+    it("MUTATION: is decided though no invoice names it, and no invoice is asked about", async () => {
+      paymentFindUnique.mockResolvedValue({ ...payment, xeroInvoiceId: null });
+      mocks.paymentsOfInvoices.mockResolvedValue(new Map());
+      await decideBankTransferRefundedTotal(tx, named, true);
+      expect(mocks.paymentsOfInvoices).not.toHaveBeenCalled();
+      expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 15_000, updatedAt: expect.any(Date) } });
+    });
+
+    it("is left alone when it was paid by card: a note never moves a card payment's total", async () => {
+      paymentFindUnique.mockResolvedValue({ ...payment, source: "STRIPE" });
+      await decideBankTransferRefundedTotal(tx, named, true);
+      expect(mocks.decideLinked).not.toHaveBeenCalled();
+      expect(paymentUpdate).not.toHaveBeenCalled();
+    });
   });
 
   it("with no payment named, locks no Payment row and decides nothing", async () => {

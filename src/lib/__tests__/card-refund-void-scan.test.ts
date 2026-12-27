@@ -158,6 +158,14 @@ describe("the voided card refund notes an officer is asked about (#6010)", () =>
     expect(transaction).not.toHaveBeenCalled();
   });
 
+  it("MUTATION (#5678): lists a retired note as retired, and as voided once Xero voids it", async () => {
+    payment({ refundRows: [[5_000]], coveredCents: 0 });
+    voidedNote("gone", 5_000, { metadata: { status: "DELETED", retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer-1", recounted: true } } });
+    expect(await listCardRefundVoidsToAnswer()).toMatchObject([{ linkId: "gone", retiredNotFoundInXero: true }]);
+    links[0]!.metadata = { ...links[0]!.metadata, status: "VOIDED" };
+    expect(await listCardRefundVoidsToAnswer()).toMatchObject([{ linkId: "gone", retiredNotFoundInXero: false }]);
+  });
+
   it("lists a note with no number or readable amount, and never one answered none needed", async () => {
     payment({ refundRows: [[8_000]], coveredCents: 0 });
     voidedNote("unreadable", 0, { xeroObjectNumber: null });

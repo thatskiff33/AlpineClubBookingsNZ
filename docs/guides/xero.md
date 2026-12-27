@@ -1351,11 +1351,31 @@ opens a dialog naming the connected organisation; tick that it is the club's
 and the note is not in it, then confirm (you may be asked to sign in again).
 The app re-checks the connection and reads the note once more, then records
 the link as deleted and recounts the refunded total and refund-note cover as
-for a voided note. Retiring is final. An invoice Xero cannot find is named and
+for a voided note. Only **Undo retirement** can restore it; a later sync alone
+cannot. An invoice Xero cannot find is named and
 passed over rather than failing the sync, and a retirement whose recount did
 not finish is listed again with **Finish recount**.
 Opening the dialog and retiring have their own limit of six requests a minute
 ([runbook](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336), #5233).
+
+If a retired note turns up in the right organisation, choose **Undo retirement**
+beside it in the booking's sync result, on its **Refund to re-confirm** item
+under **Money to settle**, or on its retired-note row on **Stuck States**.
+Check the organisation in the confirmation, give a reason and sign in again
+if asked. A Finance editor can do this alone; view-only officers see the button
+disabled. The app reads the original note live and checks its status, contact,
+currency, amount and invoices. Missing or replaced notes, a changed connection
+and unfinished replacement jobs are refused. So is an undo while the open
+hand-backs would, with the note, give back more than was paid, while one raised,
+or put back on the queue, since the retirement may leave out its refund, or while a
+**Refund to re-confirm** item for another note may be the same refund: the message names
+the item and what to do with it. Put an item dismissed as **the club
+keeps it** back on the queue first. Undo closes open re-confirmation items,
+restores the links and recounts every payment reached: no second payout or
+credit note. If interrupted, refresh and retry from any booking the note is on;
+if none offers Undo, or only the closing Xero check failed, use **Sync from Xero
+now** on the booking. See the
+[recovery procedure](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336).
 
 **Sync everything from Xero now**, on **Admin → Finance → Xero Sync**, runs the
 same bounded inbound cycle and credit-note sweep as the scheduler. Existing

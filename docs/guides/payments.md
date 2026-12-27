@@ -827,6 +827,18 @@ This only happens once your administrator has switched it on (see
 [`UPGRADING.md`](../UPGRADING.md)); until then the app only reports what it
 would do, and the Stuck States list is read-only.
 
+If **Refund to re-confirm** arose because a note was retired by mistake and
+the connected Xero organisation now holds it, use **Undo retirement** on that
+item. Check the organisation, give a reason and confirm; sign in again if
+asked. Finance edit is required and view-only officers see it disabled. Undo
+checks the original note, restores the refund records and closes the item
+itself. Do not pay the member again or raise another note. A replaced note or
+an unfinished replacement is refused, and so is an undo while another refund on
+the list could give the same money back twice: the message names it. Put an item dismissed as **the club
+keeps it** back on the queue first. The same action is on the retired-note
+rows on Stuck States and in the booking's **Sync from Xero now** result
+([recovery procedure](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336)).
+
 ### Settle a part payment an officer cancelled as unpaid
 
 When an officer cancels an internet banking booking while Xero shows a payment

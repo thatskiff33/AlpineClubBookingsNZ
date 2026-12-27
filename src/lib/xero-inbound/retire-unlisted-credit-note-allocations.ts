@@ -43,6 +43,8 @@ import { readCardPaymentsCountingNoteAllocations } from "./shared-note-owner";
 
 /** #4449: the bank-transfer payment an allocation write decides, its invoice, and the note the alert names. */
 export type DecidedPayment = { id: string; invoiceId: string; creditNoteId: string | null };
+/** #5678: the bank-transfer payment a note's own refund link names, whatever its invoice, shared or not recorded. */
+export type PaymentOfNoteLink = Omit<DecidedPayment, "invoiceId"> & { invoiceId: null };
 
 /** The snapshot time an allocation link records, beside the amount it applied. */
 export function creditNoteAllocationSnapshotStamp(
@@ -171,6 +173,9 @@ export type UnprovenPaymentIds = string[];
  * recount after it. It decides with the payment's one invoice
  * (`decisionInvoiceIdsOf`), the one the settle decides it with.
  *
+ * #5678 (`INV-PAY-189`): a payment the note's own refund link names (`PaymentOfNoteLink`) needs no invoice to say whose
+ * the note is, so nothing is re-checked for it: the recount counts that link the same way.
+ *
  * Written through a claim on the row as re-read, when the total or status
  * moves, and also whenever this transaction wrote the link: `updatedAt` then
  * moves too, so a lock-free recount that read the links before this write
@@ -193,7 +198,7 @@ export type UnprovenPaymentIds = string[];
  */
 export async function decideBankTransferRefundedTotal(
   tx: Prisma.TransactionClient,
-  target: DecidedPayment,
+  target: DecidedPayment | PaymentOfNoteLink,
   linkWritten: boolean,
 ): Promise<BankTransferRefundedDecision> {
   const decidedNothing: BankTransferRefundedDecision = { floorAlert: null, leftUnproven: false };
@@ -202,7 +207,7 @@ export async function decideBankTransferRefundedTotal(
     select: { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, status: true, source: true, xeroInvoiceId: true, updatedAt: true, booking: { select: { organiserSettled: true } } },
   });
   if (!payment || payment.source !== PaymentSource.INTERNET_BANKING) return decidedNothing;
-  if ((await bankTransferPaymentIdsOfInvoices([target.invoiceId], tx)).get(target.invoiceId) !== payment.id) return decidedNothing;
+  if (target.invoiceId !== null && (await bankTransferPaymentIdsOfInvoices([target.invoiceId], tx)).get(target.invoiceId) !== payment.id) return decidedNothing;
   const linked = await decideLinkedRefundedTotalCents(tx, [payment]);
   const decided = await decideXeroRefundedColumns(tx, {
     payment,

@@ -36,7 +36,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const guard = await requireAdmin({ permission: { area: "finance", level: "edit" } });
   if (!guard.ok) return guard.response;
-  // Retiring cannot be undone, so it asks for a fresh sign-in (#5233, `INV-AUTH-010`).
+  // Retiring and undoing a retirement both ask for a fresh sign-in (#5678, `INV-AUTH-010`).
   const recent = await requireRecentAuth();
   if (!recent.ok) return recent.response;
   const limit = await checkRateLimit(RETIRE_RATE_LIMIT, guard.session.user.id);

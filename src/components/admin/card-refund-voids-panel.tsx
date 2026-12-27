@@ -13,6 +13,7 @@ import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { UndoRetiredRefundNoteDialog } from "@/components/admin/undo-retired-refund-note-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -81,6 +82,7 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
   const router = useRouter();
   const reasonId = useId();
   const errorId = useId();
+  const [undoing, setUndoing] = useState<CardRefundVoidPanelRow | null>(null);
   const [target, setTarget] = useState<CardRefundVoidPanelRow | null>(null);
   const [answer, setAnswer] = useState<CardRefundVoidAnswer | null>(null);
   const [creditNoteNumber, setCreditNoteNumber] = useState("");
@@ -209,6 +211,9 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
                   <div className="break-words text-xs text-muted-foreground">{cardRefundVoidAskedAgainMessage(row.answeredBefore)}</div>
                 ) : null}
               </div>
+              {row.retiredNotFoundInXero === true && <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm"
+                  aria-label={`Undo the retirement of card refund note ${row.creditNoteNumber ?? "with no number"} on booking ${row.bookingReference}`}
+                  onClick={() => setUndoing(row)}>Undo retirement</ViewOnlyActionButton>}
               <ViewOnlyActionButton
                 canEdit={canEdit}
                 describeReason={false}
@@ -223,6 +228,10 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
           ))}
         </ul>
 
+        {undoing && <UndoRetiredRefundNoteDialog key={undoing.linkId} target={{ linkId: undoing.linkId }} number={undoing.creditNoteNumber} amountCents={undoing.noteAmountCents}
+          onClose={() => setUndoing(null)} onUndone={(message) => {
+            setUndoing(null); setListNotice(message); toast.success(message); router.refresh();
+          }} />}
         <Dialog open={target !== null} onOpenChange={(next) => !busy && !next && setTarget(null)}>
           <DialogContent onCloseAutoFocus={restoreFocus}>
             <DialogHeader>

@@ -20,10 +20,11 @@ export async function creditNoteReadingLinks(input: {
   /** Read beside the note's links; the retirement answers none. */
   readAccountCreditPaymentIds: () => Promise<readonly string[]>;
   withoutAccountCredit?: boolean;
+  includeRetirements?: boolean;
 }): Promise<XeroObjectLinkInput[]> {
   const { creditNoteId } = input;
   const [existing, recovered, pointing, accountCreditPaymentIdsRead] = await Promise.all([
-    findActiveXeroObjectLinks("CREDIT_NOTE", creditNoteId),
+    findActiveXeroObjectLinks("CREDIT_NOTE", creditNoteId, input.includeRetirements),
     recoverBookingScopedLinksFromOutboundOperations("CREDIT_NOTE", creditNoteId),
     prisma.payment.findMany({ where: { xeroRefundCreditNoteId: creditNoteId }, select: { id: true } }),
     input.readAccountCreditPaymentIds(),
