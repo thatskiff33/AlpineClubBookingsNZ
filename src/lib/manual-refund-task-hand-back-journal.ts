@@ -225,7 +225,7 @@ export function journalHandBackDismissal(task: PaymentHandBackTask, context: Han
  *   #5740) except an edit's refund (owner decision, 14 Nov 2026, Q3): `clubKeepsExclusion`.
  * - "Raised in error": not on an edit's refund once its booking is cancelled, which the cancellation counted as going
  *   back (`INV-PAY-117`; the door's own after-cancel refusal says so).
- * - "The money never arrived": only on a late bank transfer's hand-back (`INV-PAY-186`), whose receipt it sets to 0.
+ * - "The money never arrived": only on a late bank transfer's hand-back (`INV-PAY-188`), whose receipt it sets to 0.
  */
 export function handBackDismissReasons(task: PaymentHandBackTask, context: HandBackDisputeContext, bookingCancelled: boolean): HandBackDismissReason[] {
   return dismissReasonsOf(task, journalHandBackDismissal(task, context), bookingCancelled);

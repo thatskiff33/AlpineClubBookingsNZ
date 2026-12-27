@@ -10358,7 +10358,7 @@ against the matrix. No advisory key is added, and no order changes
   (`owed-marker-alerts.ts`, shared with the floor alert), from the settle, a
   replay or the inbound cron.
 - **The same settle, beside a task an officer closed** (ALP-1136,
-  `INV-PAY-186`). No key, order or row lock is added. The payment's tasks, read
+  `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
   under the locks above, now give their Xero payment ids and what a close as
   "The money never arrived" took out; the notices already on record are read the
   same way. The settle saves the invoice's ids and its receipt's id on the task
@@ -10461,7 +10461,7 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   only after a won claim the journal (`recordHandBackDismissal`): the close-out
   (`postHandBackCloseOut`) or the exact withdrawal (`withdrawRefundObligation`),
   each re-taking the Payment row it holds. "The money never arrived"
-  (ALP-1136, `INV-PAY-186`) is this dismissal under the same locks and order: it
+  (ALP-1136, `INV-PAY-188`) is this dismissal under the same locks and order: it
   reads its receipt before the claim, so a refusal leaves the task open, and
   after the withdrawal sets that receipt to 0 and recounts the payment and the
   journal, under the Payment row it holds. A lost claim posts and audits

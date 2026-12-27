@@ -32,7 +32,7 @@ import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIf
  * bank transfer. This records account credit instead, at the same amount, in one transaction:
  *
  * 1. `lock(1)`, the booking row, the task re-read, the shared rule (`refund-credit-rule.ts`) and Mark paid back's
- *    refusal where an older server paid what may be the same transfer (`INV-PAY-186`); then the member's
+ *    refusal where an older server paid what may be the same transfer (`INV-PAY-188`); then the member's
  *    credit ledger and the Payment row (`INV-LOCK-002`: global, booking row, member credit, Payment row), as a
  *    cancellation hand-back's completion takes them;
  * 2. the task claimed OPEN -> COMPLETED with a status- and amount-guarded update, so it can never also be marked
@@ -113,7 +113,7 @@ async function giveImportedRefundAsCreditOnce(input: ImportedRefundCreditInput, 
     if (refusal) throw new ManualBookingPaymentError(refusal, 409);
     const amountCents = task.amountCents!;
     if (amountCents !== input.expectedAmountCents) throw new ManualBookingPaymentError(IMPORTED_REFUND_CREDIT_STALE, 409);
-    await refuseIfOlderServerSettledSameMoney(tx, task); // ALP-1136 (`INV-PAY-186`): as Mark paid back asks, before the claim
+    await refuseIfOlderServerSettledSameMoney(tx, task); // ALP-1136 (`INV-PAY-188`): as Mark paid back asks, before the claim
     const paymentId = task.paymentId!;
     const memberId = requireMemberCreditRecipient(bookingOwner(task.booking).memberId);
 

@@ -195,8 +195,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       throw new ManualBookingPaymentError(editRefundHandBackDismissAfterCancelMessage(task.booking), 409); // #3949: names the organiser on a group child
     }
     const groupRefusal = groupOrganiserHandBackRefusal(task, resolution, confirmedAmountCents, format); if (groupRefusal) throw new ManualBookingPaymentError(groupRefusal, 409); if (journalDismissal.refusal) throw new ManualBookingPaymentError(journalDismissal.refusal, 409); // #4042; #4516
-    const neverArrived = resolution === "dismissed" && input.dismissReason === "never-arrived" ? await findNeverArrivedReceipt(tx, task) : null; // ALP-1136 (`INV-PAY-186`): under the Payment row the dismissal took, before the claim, so a refusal leaves the task open
-    if (resolution === "completed") await refuseIfOlderServerSettledSameMoney(tx, task); // ALP-1136 (`INV-PAY-186`): an older server put another task back and settled it, for what may be the same transfer
+    const neverArrived = resolution === "dismissed" && input.dismissReason === "never-arrived" ? await findNeverArrivedReceipt(tx, task) : null; // ALP-1136 (`INV-PAY-188`): under the Payment row the dismissal took, before the claim, so a refusal leaves the task open
+    if (resolution === "completed") await refuseIfOlderServerSettledSameMoney(tx, task); // ALP-1136 (`INV-PAY-188`): an older server put another task back and settled it, for what may be the same transfer
     const laterRemoval = resolution === "completed" && input.refuseIfGuestRemovedSinceRaised === true ? await editReviewLaterRemovalRefusal(tx, task, resolution) : null; if (laterRemoval) throw new ManualBookingPaymentError(laterRemoval, 409); // #4343: the clean-up's opt-in, under lock(1), which a consent removal also holds; an officer is warned instead (owner, 24 Oct)
     const isEditReview = task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW;
 

@@ -45,7 +45,7 @@ const holdsCashBeyondTheAppsOwn = (document: ReturnType<typeof listedCashDocumen
   document.appCents === 0 || (document.appliedCents !== null && document.appliedCents > document.appCents);
 
 /**
- * ALP-1136 (`INV-PAY-186`): the Xero ids of everything the invoice lists as its
+ * ALP-1136 (`INV-PAY-188`): the Xero ids of everything the invoice lists as its
  * cash: each payment not reversed, and each overpayment or prepayment that is
  * not wholly the app's own credit. They say whether two reports list the same
  * money, which their totals cannot. Null when the list cannot say so: an item

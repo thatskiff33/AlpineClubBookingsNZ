@@ -1139,7 +1139,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `XeroConnection` | Single row (id `default`): the connected tenant, the access token's expiry and the only refresh lease. No secret. |
 | `XeroSyncOperation` | The ledger. `direction` INBOUND/OUTBOUND, `entityType`, `operationType`, optional `localModel`/`localId`, `idempotencyKey`, `correlationKey`, `replayable`, error fields, redacted request/response payloads, resulting Xero object identity, manual-resolution override fields, and `queueType` (the indexed outbox discriminator, set at enqueue from `requestPayload.queueType` and never updated; the outbox claims from it, #1271, #5228). **Status machine:** `PENDING → RUNNING → SUCCEEDED | FAILED`, plus `WAITING_PAYMENT → PENDING` for supplementary invoices held until their Stripe payment settles. Claims are optimistic `updateMany` transitions, so concurrent workers cannot double-run a row. |
 | `XeroObjectLink` | Local record ⇄ Xero object links with a `role` (e.g. `PRIMARY_INVOICE`, `REFUND_CREDIT_NOTE`, `CONTACT`, `ENTRANCE_FEE_INVOICE`) and `active` flag; unique on (local, xero, role). Canonical single-active scopes are enforced on upsert. |
-| `XeroInboundEvent` | Stored webhook/admin events, and the reading of an invoice a close as "The money never arrived" owes (`late-cash-reread.ts`, `INV-PAY-186`). **Status machine:** `RECEIVED → PROCESSING → PROCESSED | FAILED` (FAILED retried after a backoff; PROCESSING past the webhook lease is taken over automatically, `INV-INT-039`). Unique `correlationKey` makes webhook delivery idempotent. |
+| `XeroInboundEvent` | Stored webhook/admin events, and the reading of an invoice a close as "The money never arrived" owes (`late-cash-reread.ts`, `INV-PAY-188`). **Status machine:** `RECEIVED → PROCESSING → PROCESSED | FAILED` (FAILED retried after a backoff; PROCESSING past the webhook lease is taken over automatically, `INV-INT-039`). Unique `correlationKey` makes webhook delivery idempotent. |
 | `ProcessedWebhookEvent` | Provider-scoped processing dedupe (`source`+`eventId` unique); the inbound worker claims a row before reconciling and releases it on failure. |
 | `WebhookValidationReceipt` | One row per provider recording the last valid intent-to-receive (ITR) validation ping (#2081): `validatedAt` + a non-reversible SHA-256 `keyFingerprint` of the webhook key that signed it (never the key). Drives the wizard's freshness-scoped, key-bound webhook Verify and the persistent amber "webhooks not configured" badge. |
 | `XeroSyncCursor` | Incremental checkpoints per (`resourceType`, `scope`) for contact/membership/invoice reconciliation. |
@@ -2499,7 +2499,7 @@ receipt cannot be told from later money, so the task covers it too. An invoice
 that Xero reports again may raise a task for money somebody already returned by
 hand, so the task says to check first.
 Each task keeps the Xero ids of the payments a full reading listed when it was
-raised, and the receipt written with it (ALP-1136, `INV-PAY-186`). One closed as
+raised, and the receipt written with it (ALP-1136, `INV-PAY-188`). One closed as
 "The money never arrived" sets that receipt to 0, and the invoice is then read from
 Xero once more, because a real payment may have landed while the task was open
 (`late-cash-reread.ts`). The close's own transaction stores that reading as a
@@ -2852,7 +2852,7 @@ wrong amount in Xero has been corrected and its task dismissed as raised in
 error, real money up to that amount raises no task, and the finance editors get
 one alert to check it. Dismissed as "The money never arrived" instead, the
 mistake leaves the records and the real money raises a task of its own
-(ALP-1136, `INV-PAY-186`).
+(ALP-1136, `INV-PAY-188`).
 
 **Limits.** Four corrections are never put on the rows: one first counted after
 the cancel; one counted when cash is settled for a member's booking that is

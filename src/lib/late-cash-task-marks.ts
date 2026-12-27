@@ -35,7 +35,7 @@ export type LateCashKeyAfter = { neverArrived: string } | { paymentsChanged: str
 /**
  * One per payment and cash total: the same total reported again, by a repeated
  * delivery or after an officer closed the task, finds this key and raises nothing.
- * Once a task was closed because its money never arrived (`INV-PAY-186`), the
+ * Once a task was closed because its money never arrived (`INV-PAY-188`), the
  * same total can be real money: the key then also names a task (`nextLaterCashOccurrenceKey`).
  */
 export function laterCashHandBackOccurrenceKey(paymentId: string, invoiceCashCents: number, after: LateCashKeyAfter | null): string {

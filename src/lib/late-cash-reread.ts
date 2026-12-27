@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
 
 /**
- * ALP-1136 (`INV-PAY-186`): THE INVOICE IS READ FROM XERO AGAIN once a late
+ * ALP-1136 (`INV-PAY-188`): THE INVOICE IS READ FROM XERO AGAIN once a late
  * transfer's task is closed as never arrived. A real transfer may have reached the
  * app while the task was open and been counted as its money, and Xero sends no
  * later change for it: this reading raises its task.

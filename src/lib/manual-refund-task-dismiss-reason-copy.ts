@@ -10,7 +10,7 @@
  *   debt are reversed together, as if it had not been agreed (`memberDeclinedWords`).
  * - `raised-in-error`: a duplicate, or a refund recorded elsewhere. Its refund debt is withdrawn exactly. A refund
  *   the member was never owed is refused here (Q2): the cancellation's figure is corrected instead.
- * - `never-arrived` (`INV-PAY-186`, a late bank transfer's hand-back only): Xero showed a payment that was a mistake.
+ * - `never-arrived` (`INV-PAY-188`, a late bank transfer's hand-back only): Xero showed a payment that was a mistake.
  *   Its refund debt is withdrawn exactly and its receipt is set to 0 (`late-cash-never-arrived.ts`).
  * - `not-now`: nothing is recorded in the money records and the task stays open; the reason and note are audited
  *   and shown on the queue.
@@ -60,7 +60,7 @@ export const HAND_BACK_DISMISS_REASON_REQUIRED =
 export const HAND_BACK_DISMISS_REASON_NOT_THIS_TASK =
   "This item is not a bank or cash refund, so it is closed without a reason. Reload the page and try again.";
 
-/** ALP-1136 (`INV-PAY-186`): why a refund can't be closed as money that never arrived, one message for each reason. */
+/** ALP-1136 (`INV-PAY-188`): why a refund can't be closed as money that never arrived, one message for each reason. */
 export const HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH =
   "This refund is not for a late bank transfer, so it can't be closed as money that never arrived. Reload the page and choose another reason.";
 export const HAND_BACK_NEVER_ARRIVED_PAID_BACK =

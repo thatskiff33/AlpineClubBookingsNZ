@@ -91,7 +91,7 @@ import { CLEARED_FOUR_WAY_STATE, CLEARED_SET_ASIDE, hasUnfinishedReopen, Unfinis
  * It takes and pays no money, writes no allocation, sends no email, calls no
  * provider in its transaction, and does not re-price the booking. What it does undo is the
  * dismissal's own record: a withdrawn debt is restored and a "club keeps" close-out reversed (#5355,
- * `restoreReopenedHandBackDebt`), and a receipt set to 0 holds its cents again (ALP-1136, `INV-PAY-186`). A cancellation's own hand-back whose payment
+ * `restoreReopenedHandBackDebt`), and a receipt set to 0 holds its cents again (ALP-1136, `INV-PAY-188`). A cancellation's own hand-back whose payment
  * has less cash still free than it was dismissed at goes back for that smaller amount (ALP-907, `reopenForLess`); no
  * other reopen changes an amount. The closure's own `note` is left exactly as
  * the dismissing officer wrote it - it is their record of why, and overwriting
@@ -390,7 +390,7 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
 }
 
 /**
- * ALP-1136 (`INV-PAY-186`): an older server put back a task closed as never arrived although a newer one may hold the
+ * ALP-1136 (`INV-PAY-188`): an older server put back a task closed as never arrived although a newer one may hold the
  * same money, so the member would be owed it twice. Closed again as it was, under the same locks and claim: the debt
  * that reopen restored is withdrawn and the receipt stays at 0. The door that found it then answers that it is closed.
  * No officer is named as closing it, because none did: no server, an older one included, puts such a task back again
@@ -486,7 +486,7 @@ async function reopenInTransaction(
       throw new ReopenCountedByCancellationError((voidFollowUp ? bankRefundVoidFollowUpReopenAfterCancelMessage : editRefundHandBackReopenAfterCancelMessage)(task.booking)); // #3949
     }
   }
-  // ALP-1136 (`INV-PAY-186`): the money did arrive after all, so its receipt holds it again before the cash is read.
+  // ALP-1136 (`INV-PAY-188`): the money did arrive after all, so its receipt holds it again before the cash is read.
   if (task.neverArrivedReceiptCents != null) {
     await refuseIfNewerLateCashTask(tx, task);
     await putNeverArrivedReceiptBack(tx, journal, task);

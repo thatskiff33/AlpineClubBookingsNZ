@@ -1,6 +1,6 @@
 /**
  * What a server on the release before left on a late bank transfer, read by this
- * one (ALP-1136, `INV-PAY-186`). The whole case, in cents and on PostgreSQL, is
+ * one (ALP-1136, `INV-PAY-188`). The whole case, in cents and on PostgreSQL, is
  * "OLDER SERVER" in `late-cash-never-arrived.realdb.test.ts`.
  */
 import { describe, expect, it } from "vitest";

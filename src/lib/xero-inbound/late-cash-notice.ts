@@ -1,6 +1,6 @@
 /**
  * THE OFFICERS' NOTICE THAT A CANCELLED BOOKING'S INVOICE HOLDS MONEY THE APP
- * CANNOT PLACE (ALP-1131, ALP-1136, `INV-PAY-184`, `INV-PAY-186`).
+ * CANNOT PLACE (ALP-1131, ALP-1136, `INV-PAY-184`, `INV-PAY-188`).
  *
  * `later-cash-hand-back.ts` owes a later bank transfer back only where it can
  * prove what the invoice held before. Where it cannot, and the cash is more than

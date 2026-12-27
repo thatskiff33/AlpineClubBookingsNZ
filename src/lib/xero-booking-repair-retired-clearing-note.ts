@@ -10,7 +10,7 @@ type RepairPayment = NonNullable<BookingClassificationContext["booking"]["paymen
  * once cash retired it. The one home of this finding; the caller decides that
  * cash did.
  *
- * ALP-1136 (`INV-PAY-186`): that cash can turn out to be a mistake in Xero. Its
+ * ALP-1136 (`INV-PAY-188`): that cash can turn out to be a mistake in Xero. Its
  * receipt then holds nothing, but the note it retired is not raised again here,
  * so an officer is told to.
  */

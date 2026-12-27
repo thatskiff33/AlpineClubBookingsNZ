@@ -35,7 +35,7 @@ describe("handBackDismissReasons (#5355)", () => {
     expect(handBackDismissReasons(task(facts), NO_HAND_BACK_DISPUTES, cancelled)).toEqual(expected);
   });
 
-  // ALP-1136 (`INV-PAY-186`): only a late bank transfer's money can turn out never to have arrived.
+  // ALP-1136 (`INV-PAY-188`): only a late bank transfer's money can turn out never to have arrived.
   it.each([
     ["a later transfer's hand-back", { occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 30_000, null) }],
     ["an organisation's late cash", { reason: `Booking b was cancelled. Return the money ${ORGANISATION_LATE_CASH_MARK}.` }],

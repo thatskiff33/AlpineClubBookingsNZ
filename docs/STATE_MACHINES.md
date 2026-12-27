@@ -2445,7 +2445,7 @@ already dealt with = what was credited or handed back as late, or, when an earli
 ```
 
 **A late transfer's task closed as "The money never arrived"** (ALP-1136,
-`INV-PAY-186`):
+`INV-PAY-188`):
 
 ```text
 hand-back task OPEN -> DISMISSED, outcome RAISED_IN_ERROR, neverArrivedReceiptCents = its receipt's cents (0 if it wrote none)
@@ -3132,7 +3132,7 @@ hand-back debt, other than a card shortfall's part to check and a disputed card
 payment's hand-back (`handBackDismissReasons`: a cash cancellation's, a card
 shortfall's bank part, an edit's, an approved appeal's, an organisation's late
 cash), is dismissed only with one of four reasons and a note; a late bank
-transfer's has a fifth, "The money never arrived" (ALP-1136, `INV-PAY-186`).
+transfer's has a fifth, "The money never arrived" (ALP-1136, `INV-PAY-188`).
 "Already paid another way" is OPEN -> COMPLETED exactly as Mark paid back. "The
 member declined, so the club keeps it" (only where there is an amount, and never on an
 edit's, owner decision Q3) and "raised in error" (not on an

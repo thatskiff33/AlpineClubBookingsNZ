@@ -1525,7 +1525,7 @@ describe("runBookingXeroRepair", () => {
         ),
       ).toBe(false);
 
-      // ALP-1136 (`INV-PAY-186`): that cash closed as never arrived. Its receipt holds
+      // ALP-1136 (`INV-PAY-188`): that cash closed as never arrived. Its receipt holds
       // nothing, so the invoice is a person's to look at; other money on it is as above.
       const neverArrived = internetBankingTransaction({ id: "txn_never_arrived", amountCents: 0, reason: "xero_invoice_cash_never_arrived:" });
       const repairedWith = async (transactions: ReturnType<typeof internetBankingTransaction>[]) => {

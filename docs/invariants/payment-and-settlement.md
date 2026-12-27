@@ -1361,7 +1361,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   credits automatically, and is owed once** (ALP-1117,
   `oweLaterCashAfterCancel`). When the invoice's cash reads in full, what it
   holds beyond the other bookings' credits and what this cancellation already
-  credited or handed back ([INV-PAY-184] when neither, [INV-PAY-186] once
+  credited or handed back ([INV-PAY-184] when neither, [INV-PAY-188] once
   closed) raises one hand-back task,
   keyed on the payment and that cash total, and a further PRIMARY receipt. Never sized from the payment's own amount
   (`later-cash-after-cancel.realdb.test.ts`).
@@ -1373,7 +1373,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-184
 
 **Related: `INV-PAY-025`** (what a later transfer raises), **`INV-PAY-107`**,
-**`INV-PAY-108`**, **`INV-PAY-125`**, **`INV-PAY-186`**.
+**`INV-PAY-108`**, **`INV-PAY-125`**, **`INV-PAY-188`**.
 
 - **Money that reaches a cancelled booking's invoice after a cancel that settled
   an earlier transfer is owed back once** (ALP-1131). With no late credit or
@@ -1404,7 +1404,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   `later-cash-hand-back.test.ts`, `late-cash-notice.test.ts` and
   `xero-cash-credit-allocation.realdb.test.ts`.
 
-## INV-PAY-186
+## INV-PAY-188
 
 **Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**.
 
@@ -5296,7 +5296,7 @@ backed credit), **`INV-PAY-168`** (what finance sees).
     The member reads that they declined (Q1).
   - **Raised in error** (never "never owed", Q2): `RAISED_IN_ERROR`, the R05
     withdrawn exactly; the member reads it checked and closed.
-  - **Never arrived** (late transfers only): `INV-PAY-186`.
+  - **Never arrived** (late transfers only): `INV-PAY-188`.
   - **Not now**: only `setAside*`; it stays OPEN and owed.
 - **Order**: `lock(1)`, booking row, Payment row, claim, then post; a lost
   claim writes nothing. "Not now" takes no lock.

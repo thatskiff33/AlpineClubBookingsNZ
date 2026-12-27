@@ -1,6 +1,6 @@
 /**
  * WHAT A LATE BANK TRANSFER'S CLOSED TASK SAYS ABOUT THE CASH ON THE INVOICE NOW
- * (ALP-1136, `INV-PAY-186`). Pure, over rows the settle has read under its locks.
+ * (ALP-1136, `INV-PAY-188`). Pure, over rows the settle has read under its locks.
  *
  * An invoice's total cannot say whether it is the same money: a payment typed by
  * mistake and taken off again, then a real one of the same size, read alike. So a

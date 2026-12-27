@@ -1,6 +1,6 @@
 /**
  * The reading of a late bank transfer's invoice after its task is closed as never
- * arrived (ALP-1136, `INV-PAY-186`): stored with the close, then run. What the
+ * arrived (ALP-1136, `INV-PAY-188`): stored with the close, then run. What the
  * reading raises, and that a stored one survives a restart, is proved on
  * PostgreSQL in `late-cash-never-arrived.realdb.test.ts`.
  */

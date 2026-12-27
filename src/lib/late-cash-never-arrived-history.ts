@@ -1,6 +1,6 @@
 /**
  * WHEN A LATE BANK TRANSFER'S TASK STOOD CLOSED AS "THE MONEY NEVER ARRIVED", and which newer task may hold its money
- * (ALP-1136, `INV-PAY-186`, `INV-SSOT`). One rule for every reader: the settle (`late-cash-older-server.ts`), a put-back,
+ * (ALP-1136, `INV-PAY-188`, `INV-SSOT`). One rule for every reader: the settle (`late-cash-older-server.ts`), a put-back,
  * and Mark paid (both `late-cash-never-arrived.ts`).
  *
  * While a deploy or a rollback overlaps, a server on the release before can put such a task back, close it again another

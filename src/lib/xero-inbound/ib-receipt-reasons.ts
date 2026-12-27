@@ -30,7 +30,7 @@ export const IB_RECEIPT_KEPT_REASON = "xero_invoice_paid_reconciliation";
 export const IB_LATER_CASH_REASON = "xero_invoice_later_cash";
 
 /**
- * ALP-1136 (`INV-PAY-186`): what the `reason` of a late transfer's receipt starts
+ * ALP-1136 (`INV-PAY-188`): what the `reason` of a late transfer's receipt starts
  * with once officers said its money never arrived
  * (`late-cash-never-arrived.ts`). The receipt then holds 0 cents. The reason it
  * had follows the colon, so putting the task back can restore it.

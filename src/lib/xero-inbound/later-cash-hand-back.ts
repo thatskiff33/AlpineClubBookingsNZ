@@ -1,6 +1,6 @@
 /**
  * A LATER bank transfer on the invoice of a cancelled booking (ALP-1117,
- * ALP-1131, ALP-1136, `INV-PAY-025`, `INV-PAY-184`, `INV-PAY-186`).
+ * ALP-1131, ALP-1136, `INV-PAY-025`, `INV-PAY-184`, `INV-PAY-188`).
  *
  * An earlier payment was dealt with: credited or owed back because it came
  * after the cancel, or settled by the cancel under its policy because it came
@@ -104,7 +104,7 @@ const sumCents = (cents: readonly number[]) => cents.reduce((sum, value) => sum 
  *
  * A cancellation's own hand-back counts whatever its status: an officer who
  * dismissed it answered for that money, unless they said it never arrived: that
- * one stays on record at nothing (`INV-PAY-186`). No other task on the payment does: a card
+ * one stays on record at nothing (`INV-PAY-188`). No other task on the payment does: a card
  * payment captured late, say, is not this invoice's cash. An approved refund request pays a
  * dismissed hand-back's money after all, so of those two only the larger counts.
  * An officer's reopen may have lowered a task, with the rest already returned,

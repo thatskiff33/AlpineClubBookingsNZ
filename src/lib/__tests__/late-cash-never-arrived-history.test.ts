@@ -1,6 +1,6 @@
 /**
  * When a late bank transfer's task stood closed as "The money never arrived", from its audit entries, and which newer
- * task may hold its money (ALP-1136, `INV-PAY-186`). The cases in cents and on PostgreSQL are the "OLDER SERVER" ones in
+ * task may hold its money (ALP-1136, `INV-PAY-188`). The cases in cents and on PostgreSQL are the "OLDER SERVER" ones in
  * `late-cash-never-arrived.realdb.test.ts`.
  */
 import { describe, expect, it, vi } from "vitest";

@@ -1,6 +1,6 @@
 /**
  * WHAT A SERVER ON THE RELEASE BEFORE LEFT ON A LATE BANK TRANSFER (ALP-1136,
- * `INV-PAY-186`). Pure, over rows the settle has read under its locks. While a
+ * `INV-PAY-188`). Pure, over rows the settle has read under its locks. While a
  * deploy or a rollback overlaps, that server knows nothing of money that never
  * arrived, so what it writes has to be read for what it is.
  *
