@@ -276,8 +276,7 @@ const RUNNER_HEADS = new Set(["npm", "pnpm", "yarn", "npx"]);
 /** The two lines that put a real-PostgreSQL shard's list in the array `files`. */
 const LIST_REALDB_SHARD = 'files_text=$(node scripts/ci/realdb-files.mjs --shard "$REALDB_SHARD")';
 const FILL_FILES = 'mapfile -t files <<< "$files_text"';
-const WRITES_FILES =
-  /\bfiles(?:_text)?(?:\[[^\]]*\])?\+?=|\b(?:mapfile|readarray|read)\b.*\sfiles(?:_text)?\b/;
+const SHARD_RUN = /^pnpm exec vitest run(?: --reporter=\w+)*(?: --outputFile\.json="\$RUNNER_TEMP\/[\w.-]+")? "\$\{files\[@\]\}"$/;
 
 /**
  * True when a `vitest run` takes its files from the array `files` alone, and the
@@ -288,21 +287,17 @@ const WRITES_FILES =
  * An EMPTY array really is the whole suite. `realdb-files.mjs` refuses an empty
  * share, and `realdb-ci-coverage-census.test.ts` pins the step's own stop.
  */
-function runsRealdbShard(script, command) {
-  const [, ...args] = command.split(" ");
-  const positional = args.filter((arg) => !arg.startsWith("-"));
-  if (positional.join(" ") !== "run ${files[@]}") return false;
-
-  const lines = script.split("\n").map((line) => line.trim());
-  const listedAt = lines.indexOf(LIST_REALDB_SHARD);
-  const filledAt = lines.indexOf(FILL_FILES);
-  const runAt = lines.findIndex((line) => line.includes('"${files[@]}"'));
-  return (
-    listedAt >= 0 &&
-    listedAt < filledAt &&
-    filledAt < runAt &&
-    lines.filter((line) => WRITES_FILES.test(line)).length === 2
-  );
+function runsRealdbShard(script) {
+  const lines = script.trim().split("\n").map((line) => line.trim());
+  if (lines.shift() !== "set -euo pipefail" || lines.shift() !== LIST_REALDB_SHARD) return false;
+  if (lines[0] === 'if [ -z "$files_text" ]; then') {
+    lines.shift();
+    if (!/^echo "[^"`\\()]+" >&2$/.test(lines.shift())) return false;
+    if (lines.shift() !== "exit 1" || lines.shift() !== "fi") return false;
+  }
+  if (lines.shift() !== FILL_FILES) return false;
+  if (/^echo "Running \$\{#files\[@\]\} [\w .()-]+\$REALDB_SHARD\)"$/.test(lines[0])) lines.shift();
+  return lines.length === 1 && SHARD_RUN.test(lines[0]);
 }
 
 /**
@@ -323,7 +318,7 @@ export function classifyRunScript(script) {
       if (!RUNNER_HEADS.has(text) && baseName(text) !== "vitest") continue;
       const invocation = classifyInvocation(texts, index);
       if (invocation) {
-        const realdbShard = invocation.kind === "full-suite" && runsRealdbShard(script, invocation.command);
+        const realdbShard = invocation.kind === "full-suite" && runsRealdbShard(script);
         invocations.push(realdbShard ? { ...invocation, kind: "realdb-shard" } : invocation);
         break;
       }
