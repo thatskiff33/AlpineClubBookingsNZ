@@ -415,9 +415,10 @@ serving and no schema change has been applied.
 
 ### 2.1a Step 13/20 stopped on a lock timeout
 
-**What you are looking at.** One of two messages. Which one you get depends on
-whether the migration file opens its own transaction with `BEGIN;`, not on what
-went wrong. Both were recorded from `prisma migrate deploy` (Prisma 7.10,
+**What you are looking at.** One of two messages, if a migration had started. (If
+the error names no migration, go to the table of two variants below.) Which one
+you get depends on whether the migration file opens its own transaction with
+`BEGIN;`, not on what went wrong. Both were recorded from `prisma migrate deploy` (Prisma 7.10,
 PostgreSQL 16) with another session holding the lock.
 
 Message A, from a migration with no `BEGIN;` of its own. It names the lock
@@ -463,7 +464,8 @@ docker compose logs --since 30m postgres | grep -E "ERROR|DETAIL|HINT|STATEMENT"
 
 Widen `30m` if the deploy stopped longer ago. Find the last `current transaction
 is aborted` line whose `STATEMENT` is `UPDATE "_prisma_migrations"`, then read the
-`ERROR` just before it **with the same process number in square brackets**:
+`ERROR` just before it **with the same process number in square brackets**. For
+example, with the container name and the first `STATEMENT` left out:
 
 ```
 2026-12-28 02:55:27.681 NZDT [7689] ERROR:  canceling statement due to lock timeout
@@ -527,15 +529,16 @@ a lock timeout. A migration with no `BEGIN;` prints message A with `40P01` and
 detected`.
 
 **What state the club is in.** The old colour is still serving and no traffic has
-moved. `_prisma_migrations` records the attempt with a NULL `finished_at`. What
-the migration left behind depends on the message:
+moved. `_prisma_migrations` records the attempt with a NULL `finished_at`. Any
+migration listed before the failed one in the same output was applied and stays
+applied. What the failed one left behind depends on the message:
 
 - **Message B: nothing was applied.** The whole file is one transaction, and it
   rolled back.
-- **Message A: nothing was applied if the statement that timed out was the first
-  in the file.** With no `BEGIN;`, each statement commits on its own, so any
-  statement before the cancelled one **is already in the database**. Step 2 checks
-  this. Do not rely on `applied_steps_count`: it reads 0 either way.
+- **Message A: usually nothing, but check.** Prisma sends most files with no
+  `BEGIN;` one statement at a time, and each statement commits on its own. If a
+  later one was cancelled, the ones before it **are already in the database**.
+  Step 2 checks this. Do not rely on `applied_steps_count`: it reads 0 either way.
 
 **Do not simply run the deploy again.** The failed row makes every later
 `prisma migrate deploy` refuse with **`P3009`** ("found failed migrations in the
@@ -564,18 +567,23 @@ retry meets a second refusal under a different name.
    same reason is telling you about a bug, not about bad luck.
 
 2. **For message A only, check that nothing was applied.** For message B, go to
-   step 3. Print the statement that was cancelled:
+   step 3. Print what PostgreSQL was running when it stopped:
 
    ```bash
    docker compose logs --since 30m postgres \
-     | grep -E -A 30 "canceling statement due to lock timeout|deadlock detected"
+     | grep -E -A 100 "canceling statement due to lock timeout|deadlock detected"
    ```
 
-   The `STATEMENT` under the error is the one that stopped. Find it in
-   `prisma/migrations/<migration_name>/migration.sql`. If no other statement comes
-   before it (comments do not count), nothing was applied: go to step 3. If one
-   does, skip step 3 and use
-   [the part-applied recovery](#when-part-of-the-migration-was-applied) instead.
+   Other sessions can time out too, so use the last match whose `STATEMENT` is text
+   from `prisma/migrations/<migration_name>/migration.sql`. If nothing matches,
+   widen `30m`; no match does not mean nothing was applied. Then see **where in the
+   file that `STATEMENT` starts**, comments included:
+
+   - **At the top of the file, or at its first statement:** nothing was applied. Go
+     to step 3.
+   - **Further down:** every statement above that point is already in the database.
+     Skip step 3 and use
+     [the part-applied recovery](#when-part-of-the-migration-was-applied) instead.
 
 3. **Clear the failed row.** `--rolled-back` is the true statement for message B,
    and for message A once step 2 has shown that nothing was applied. The command
@@ -598,12 +606,16 @@ retry meets a second refusal under a different name.
 
 #### When part of the migration was applied
 
-Only for message A, when step 2 found statements before the cancelled one. Do not
-use `--rolled-back`: the next deploy would run the file from the top and stop on
-its first statement, with `P3018` and an error such as `column … already exists`
-(`42701`). Finish the migration by hand, then record it:
+Only for message A, when step 2 found statements above the cancelled one. Do not
+use `--rolled-back`: the next deploy would run the file from the top again and
+repeat work already done. It normally stops with `P3018` and an error such as
+`column "…" of relation "…" already exists` (`42701`). Finish the migration by
+hand, then record it:
 
-1. Wait until the transaction you found in step 1 has finished.
+1. Wait until the transaction you found in step 1 has finished. Then confirm that
+   the statements above the cancelled one really are in the database, for example
+   with `docker compose exec -T postgres psql -U tac -d tacbookings -c '\d "<table>"'`
+   for each table they change. If any is missing, stop and get help.
 2. Save the cancelled statement **and every statement after it** from
    `migration.sql`, unchanged, as `/tmp/finish.sql`. Put `BEGIN;` on the first line
    and `COMMIT;` on the last, so that a second timeout applies none of it.

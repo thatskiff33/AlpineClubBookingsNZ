@@ -1,5 +1,5 @@
-- **The upgrade runbook now recognises every form a migration lock timeout can
-  take (ALP-1215).** When a production deploy stopped because a migration could
+- **The upgrade runbook now covers both messages a migration lock timeout can
+  print (ALP-1215).** When a production deploy stopped because a migration could
   not get its lock, the runbook told the operator to look for the codes `P3018`
   and `55P03`. Some migrations print neither: they say only `current transaction
   is aborted`.

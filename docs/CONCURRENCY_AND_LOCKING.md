@@ -12490,12 +12490,18 @@ The next `migrate deploy` then refuses with **`P3009`** until the operator runs
 `prisma migrate resolve --rolled-back <name>`, after which a retry in a quieter
 window applies cleanly. This was measured end to end for both kinds of file.
 
-Whether anything was applied depends on the file. Prisma sends it one statement at
-a time. With its own `BEGIN;`, the first error rolls back the whole file. Without
-one, each statement commits on its own, so a timeout on a later statement leaves
-the earlier ones in the database, still with `applied_steps_count = 0`. Then
-`--rolled-back` is wrong: the next deploy stops on `already exists`. This was
-measured with `20261227010000_add_calendar_event_work_party_link`, a writer holding
+Whether anything was applied depends on the file. With its own `BEGIN;`, the first
+error rolls back the whole file. Without one, it depends on how Prisma sends it.
+Prisma splits most files and sends one statement at a time, each committing on its
+own, so a timeout on a later statement leaves the earlier ones in the database,
+still with `applied_steps_count = 0`. A file it does not split goes as one query,
+which PostgreSQL applies whole or not at all; a `DO` block had that effect in every
+file tried. The `STATEMENT` in the PostgreSQL log shows which happened: it is either
+one statement or the whole file.
+
+Where earlier statements stayed, `--rolled-back` is wrong: the next deploy runs the
+file from the top and normally stops on `already exists`. This was measured with
+`20261227010000_add_calendar_event_work_party_link` and a writer holding
 `WorkPartyEvent`. The file has to be finished by hand and recorded with
 `--applied`.
 
