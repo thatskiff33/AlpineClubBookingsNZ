@@ -497,10 +497,14 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
   });
 
   it("409: a retired note is never replaced by a new one", async () => {
-    links[0]!.metadata = { ...links[0]!.metadata, [RETIRED_NOT_FOUND_IN_XERO_KEY]: { tenantId: "tenant-1", actorId: "officer-2" } };
+    links[0]!.metadata = { ...links[0]!.metadata, status: "DELETED", [RETIRED_NOT_FOUND_IN_XERO_KEY]: { tenantId: "tenant-1", actorId: "officer-2" } };
     asItStands();
     await refused(answer("n50", FRESH), 409, RETIRED_NOTE_NO_NEW_NOTE);
     expect(mocks.enqueue).not.toHaveBeenCalled();
+    // #5678: voided in Xero since, it is a voided note, which Undo refuses: a new one is its way out.
+    links[0]!.metadata = { ...links[0]!.metadata, status: "VOIDED" };
+    asItStands();
+    await expect(answer("n50", FRESH)).resolves.toMatchObject({ answer: "fresh-note" });
   });
 
   describe("a card refund on the payment failed and is still owed", () => {

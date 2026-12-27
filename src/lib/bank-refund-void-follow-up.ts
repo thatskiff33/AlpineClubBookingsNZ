@@ -39,7 +39,7 @@ import { unwindLocalRefundAllocation } from "@/lib/refund-allocation-unwind";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
-import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
 import { isXeroBankRefundVoidWritesEnabled } from "@/lib/xero-feature-flags";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
@@ -213,7 +213,7 @@ function followUpReason(bookingId: string, creditNoteNumber: string | null, reti
 /** The opening of an audit summary about the note, which names it by number and never by its Xero id. */
 export function voidedNoteSentence(link: { xeroObjectNumber: string | null; metadata: unknown }, bookingId: string): string {
   const name = link.xeroObjectNumber ? `The refund credit note ${link.xeroObjectNumber}` : "A refund credit note with no number";
-  return `${name} on booking ${formatBookingReference(bookingId)} ${bankRefundVoidNoteEnded(retiredNotFoundInXero(link))}`;
+  return `${name} on booking ${formatBookingReference(bookingId)} ${bankRefundVoidNoteEnded(isStandingRetirement(link))}`;
 }
 
 /** A refusal of a person's action, with the status the route answers. Thrown inside the transaction, so nothing commits. */
@@ -258,14 +258,14 @@ async function undoUnderLocks(
         raisedAmountCents: undo.amountCents,
         kind: "CANCELLED_BOOKING_HAND_BACK",
         occurrenceKey,
-        reason: followUpReason(bookingId, note.link.xeroObjectNumber ?? null, retiredNotFoundInXero(note.link)),
+        reason: followUpReason(bookingId, note.link.xeroObjectNumber ?? null, isStandingRetirement(note.link)),
         reviewContext: bankRefundVoidFollowUpReviewContext({
           voidedCreditNoteId: note.link.xeroObjectId,
           voidedCreditNoteNumber: note.link.xeroObjectNumber ?? null,
           voidedAt: note.link.updatedAt.toISOString(),
           originalTaskId: undo.taskId,
           reversedLineId: undo.line.id,
-          retiredNotFoundInXero: retiredNotFoundInXero(note.link),
+          retiredNotFoundInXero: isStandingRetirement(note.link),
         }),
       },
     ],

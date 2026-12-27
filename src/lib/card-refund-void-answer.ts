@@ -36,8 +36,8 @@ import {
   refuseAlreadyRecordedHandMadeNote,
   verifyHandMadeRefundNote,
   writeHandMadeRefundNoteLink,
-  type VerifiedHandMadeRefundNote,
 } from "@/lib/bank-refund-void-answer";
+import type { VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import { BankRefundVoidAnswerRefusal, voidedNoteSentence, writeBankRefundVoidMarker } from "@/lib/bank-refund-void-follow-up";
 import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -55,7 +55,7 @@ import { resolveRefundNoteCreditedInvoice } from "@/lib/refund-note-credited-inv
 import { readPendingCardRefundReversalCents, readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
 import { enqueueXeroRefundCreditNoteOperation } from "@/lib/xero-operation-outbox";
 import { asRecord } from "@/lib/xero-json";
-import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
 import { REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 
 type Reader = Prisma.TransactionClient;
@@ -108,7 +108,7 @@ async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardR
     if (!voids || !link) throw new BankRefundVoidAnswerRefusal(NOT_FOUND_MESSAGE, 404);
     throw new BankRefundVoidAnswerRefusal(readBankRefundVoidMarker(link.metadata) ? ALREADY_ANSWERED_MESSAGE : NOTHING_TO_ANSWER_MESSAGE, 409);
   }
-  if (!cardRefundVoidAnswersFor(retiredNotFoundInXero(note.link)).includes(input.answer)) throw new BankRefundVoidAnswerRefusal(RETIRED_NOTE_NO_NEW_NOTE, 409);
+  if (!cardRefundVoidAnswersFor(isStandingRetirement(note.link)).includes(input.answer)) throw new BankRefundVoidAnswerRefusal(RETIRED_NOTE_NO_NEW_NOTE, 409);
   if (note.awaitingOfficerCents <= 0) throw new BankRefundVoidAnswerRefusal(NOTHING_TO_ANSWER_MESSAGE, 409);
   if (note.awaitingOfficerCents !== input.expectedHeldCents) throw new BankRefundVoidAnswerRefusal(AMOUNT_MOVED_MESSAGE, 409);
   if (note.paidAnotherWayTaskId === null && (await readUnstatedReversalRowIds(db, paymentId)).length > 0) throw new BankRefundVoidAnswerRefusal(REVERSAL_NOT_STATED_MESSAGE, 409);

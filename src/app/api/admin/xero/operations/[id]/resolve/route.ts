@@ -6,13 +6,11 @@ import { prisma } from "@/lib/prisma";
 import { XERO_OPERATION_MARKED_CONNECTION_SHAPE } from "@/lib/connection-shapes/finance-xero-sync";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
-import {
-  TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
-  transactionContendedResponse,
-} from "@/lib/transaction-contended-response";
+import { TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE, transactionContendedResponse } from "@/lib/transaction-contended-response";
 import logger from "@/lib/logger";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
-import { handMadeNoteNumberRefusal, reconcileHandMadeNoteAfterRecording, type VerifiedHandMadeRefundNote } from "@/lib/bank-refund-void-answer";
+import { handMadeNoteNumberRefusal, reconcileHandMadeNoteAfterRecording } from "@/lib/bank-refund-void-answer";
+import type { VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import {
   answerExistingResolveMark,
   refundNoteResolveShape,

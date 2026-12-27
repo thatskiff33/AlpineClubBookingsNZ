@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   db: { payments: new Map<string, PaymentRow>(), links: [] as LinkRow[], coverage: new Map<string, number>(), unreadable: new Set<string>() },
   /** Every `writeCreditNoteLinks` call's links, as passed. */
   writes: [] as LinkWrite[][],
+  /** Every guarded closing update (`markRecounted`, #5678), one for each link: the retirement it may flag, and the link where it did. */
+  closings: [] as { retiredAt: string | null; flagged: string | null }[],
   /** Run once after the first link write: a concurrent writer acting between the two link passes. */
   afterFirstWrite: null as null | (() => void),
   connection: vi.fn(), organisation: vi.fn(), requireConnection: vi.fn(), readNote: vi.fn(), readerDeps: [] as unknown[],
@@ -45,6 +47,16 @@ function matches(row: PaymentRow, where: Where): boolean {
 }
 
 vi.mock("@/lib/prisma", () => ({ prisma: {
+  // `markRecounted`'s guarded statement (#5678): the row is flagged only while its marker still owes its recount, and is
+  // the retirement being finished. Values in the statement's own order; a fake row's id is its key.
+  $executeRaw: async (_sql: TemplateStringsArray, markerKey: string, linkId: string, _k1: string, _k2: string, retiredAt: string | null) => {
+    const row = h.db.links.find((link) => linkKey(link) === linkId);
+    const marker = row?.metadata[markerKey] as { recounted?: boolean; retiredAt?: string | null } | undefined;
+    const flags = marker !== undefined && marker.recounted === false && (marker.retiredAt ?? null) === retiredAt;
+    if (row && flags) row.metadata = { ...row.metadata, [markerKey]: { ...marker, recounted: true } };
+    h.closings.push({ retiredAt, flagged: row && flags ? `${row.localId}:${row.role}` : null });
+    return flags ? 1 : 0;
+  },
   payment: {
     findFirst: async ({ where }: { where: Where }) => [...h.db.payments.values()].find((row) => matches(row, where)) ?? null,
     findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
@@ -61,7 +73,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
     },
     // `storedNoteLinks`: every row of the note bar the account-credit role.
     findMany: async ({ where }: { where: { xeroObjectId: string; role: { not: string } } }) =>
-      h.db.links.filter((link) => link.xeroObjectId === where.xeroObjectId && link.role !== where.role.not).map((link) => structuredClone(link)),
+      h.db.links.filter((link) => link.xeroObjectId === where.xeroObjectId && link.role !== where.role.not).map((link) => ({ id: linkKey(link), ...structuredClone(link) })),
   },
 } }));
 vi.mock("@/lib/xero-connection", async (importOriginal) => ({
@@ -91,9 +103,12 @@ vi.mock("@/lib/xero-inbound/object-links", async (importOriginal) => ({
 }));
 vi.mock("@/lib/xero-inbound/modification-note-status-write", () => ({
   // The funnel, faked as an upsert: metadata merged where asked, a cancelled reading turning the row off.
-  writeCreditNoteLinks: async (_creditNoteId: string, links: LinkWrite[]) => {
+  // The retirement's guard (#5678) runs for real, before each link, on the fake database.
+  writeCreditNoteLinks: async (_creditNoteId: string, links: LinkWrite[], _alerts: unknown, _unproven: unknown, guard?: { check(tx: unknown, link: LinkWrite): Promise<void> }) => {
+    const { prisma } = await import("@/lib/prisma");
     h.writes.push(structuredClone(links));
     for (const link of links) {
+      await guard?.check(prisma, link);
       const stored = h.db.links.find((row) => linkKey(row) === linkKey(link));
       const metadata = link.mergeMetadata && stored ? { ...stored.metadata, ...link.metadata } : { ...link.metadata };
       const active = link.active ?? (metadata.status === "DELETED" || metadata.status === "VOIDED" ? false : stored?.active ?? true);
@@ -128,6 +143,8 @@ const PAYMENT = "payment-1";
 const OFFICER = "officer-1";
 const ORGANISATION = "Test Alpine Club";
 const TENANT = "tenant-a";
+/** The frozen test clock: when a first retirement says it was made (#5678). */
+const RETIRED_AT = "2026-07-01T00:00:00.000Z";
 /** The note as last read live, before Xero lost it: $200.00 counted on the payment. */
 const LIVE_METADATA = { status: "AUTHORISED", total: 200, appliedAmount: 200, remainingCredit: 0, providerUpdatedAt: "2026-06-20T00:00:00.000Z" };
 /** The live reader's answer for a note Xero holds. */
@@ -176,6 +193,7 @@ async function refusal(overrides: Partial<typeof input> = {}) {
 
 function expectNothingWritten() {
   expect(h.writes).toEqual([]);
+  expect(h.closings).toEqual([]);
   expect(h.recount).not.toHaveBeenCalled();
   expect(stored(PAYMENT)?.metadata).toEqual(LIVE_METADATA);
   expect(stored(PAYMENT)?.active).toBe(true);
@@ -183,7 +201,7 @@ function expectNothingWritten() {
 
 beforeEach(() => {
   h.db.payments.clear(); h.db.links.length = 0; h.db.coverage.clear(); h.db.unreadable.clear();
-  h.writes.length = 0; h.readerDeps.length = 0; h.afterFirstWrite = null;
+  h.writes.length = 0; h.closings.length = 0; h.readerDeps.length = 0; h.afterFirstWrite = null;
   vi.clearAllMocks();
   h.requireConnection.mockResolvedValue(undefined);
   h.connection.mockResolvedValue({ tenantId: TENANT });
@@ -232,12 +250,12 @@ describe("retireRefundNoteXeroCannotFind: a definite not found (#5233)", () => {
     expect(h.readerDeps).toEqual([{ expectedTenantId: TENANT, workflow: "xeroRefundNoteRetireNotFound" }]);
 
     // First pass: the payment's own link, inactive, DELETED with its stored figures kept, and the officer's record on it.
-    const [first, closing] = h.writes;
+    const [first] = h.writes;
     expect(first).toHaveLength(1);
     expect(first[0]).toMatchObject({ localModel: "Payment", localId: PAYMENT, xeroObjectId: NOTE, role: "REFUND_CREDIT_NOTE", active: false, mergeMetadata: true });
     expect(first[0].metadata).toEqual({
       status: "DELETED", total: 200, appliedAmount: 200, remainingCredit: 0, providerUpdatedAt: null,
-      retiredNotFoundInXero: { tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false },
+      retiredNotFoundInXero: { tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false, retiredAt: RETIRED_AT },
     });
     // The recount is a void's: DELETED, no allocations listed, the payments the note's refund links and pointer name.
     expect(h.recount).toHaveBeenCalledTimes(1);
@@ -248,12 +266,12 @@ describe("retireRefundNoteXeroCannotFind: a definite not found (#5233)", () => {
     });
     // The snapshots read before any write, so the removal judges against the note as it stood.
     expect(recount.priorSnapshots).toEqual([LIVE_METADATA]);
-    // Closing write: the row flagged recounted, so no sync offers to finish it.
-    expect(closing).toHaveLength(1);
-    expect(marker(closing[0])).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: true });
-    expect(h.writes).toHaveLength(2);
+    // Closing update: a guarded statement for the link, naming this retirement, flagging it recounted so no sync offers to
+    // finish it. It is not a link write, so a retirement undone meanwhile is not written back (#5678).
+    expect(h.writes).toHaveLength(1);
+    expect(h.closings).toEqual([{ retiredAt: RETIRED_AT, flagged: `${PAYMENT}:REFUND_CREDIT_NOTE` }]);
     expect(stored(PAYMENT)).toMatchObject({ active: false, metadata: { status: "DELETED", total: 200 } });
-    expect(marker(stored(PAYMENT))?.recounted).toBe(true);
+    expect(marker(stored(PAYMENT))).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: true, retiredAt: RETIRED_AT });
   });
 
   it("records a REFUND_REQUEST_CREDIT_NOTE link under its own role, with no pointer recount for a payment that does not point at it", async () => {
@@ -288,12 +306,12 @@ describe("retireRefundNoteXeroCannotFind: a definite not found (#5233)", () => {
     // Each keeps its own stored figures; the pointer's row, never stored, takes the operator's link's.
     expect(first[1].metadata).toMatchObject({ status: "DELETED", total: 40 });
     expect(first[2].metadata).toMatchObject({ status: "DELETED", total: 200 });
-    for (const row of first) expect(marker(row)).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false });
+    for (const row of first) expect(marker(row)).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false, retiredAt: RETIRED_AT });
     expect(stored("payment-credit", "ACCOUNT_CREDIT_NOTE")).toMatchObject({ active: true, metadata: LIVE_METADATA });
     expect(h.recount.mock.calls[0][0]).toMatchObject({ isModificationNote: true, linkedPaymentIds: [PAYMENT, "payment-pointer"] });
-    // The closing write flags every row the retirement marked, and only those.
-    expect(h.writes[1].map((row) => `${row.localId}:${row.role}`)).toEqual([`${PAYMENT}:REFUND_CREDIT_NOTE`, "payment-other:MODIFICATION_CREDIT_NOTE", "payment-pointer:REFUND_CREDIT_NOTE"]);
-    expect(h.writes[1].every((row) => marker(row)?.recounted === true)).toBe(true);
+    // The closing updates flag every row the retirement marked, one statement each, and only those.
+    expect(h.closings).toEqual([`${PAYMENT}:REFUND_CREDIT_NOTE`, "payment-other:MODIFICATION_CREDIT_NOTE", "payment-pointer:REFUND_CREDIT_NOTE"].map((flagged) => ({ retiredAt: RETIRED_AT, flagged })));
+    expect(h.writes).toHaveLength(1);
   });
 
   it("gives a payment whose pointer is set to the note between the two link passes its own marked link, and recounts it", async () => {
@@ -302,10 +320,10 @@ describe("retireRefundNoteXeroCannotFind: a definite not found (#5233)", () => {
 
     await retireRefundNoteXeroCannotFind(input);
 
-    expect(h.writes).toHaveLength(3);
+    expect(h.writes).toHaveLength(2);
     expect(h.writes[1]).toEqual([expect.objectContaining({ localModel: "Payment", localId: "payment-late", role: "REFUND_CREDIT_NOTE", xeroObjectNumber: NUMBER, mergeMetadata: true })]);
     expect(h.writes[1][0].metadata).toMatchObject({ status: "DELETED", total: 200 });
-    expect(marker(h.writes[1][0])).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false });
+    expect(marker(h.writes[1][0])).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false, retiredAt: RETIRED_AT });
     expect(h.recount.mock.calls[0][0].linkedPaymentIds).toEqual([PAYMENT, "payment-late"]);
     expect(marker(stored("payment-late"))?.recounted).toBe(true);
   });
@@ -405,10 +423,45 @@ describe("retireRefundNoteXeroCannotFind: refusals change nothing (#5233)", () =
     const { sync, audit } = await refusal();
     expect(sync).toEqual({ message: "The link is retired, but its refunded total could not be recounted. Retry Retire to finish.", status: 409 });
     expect(audit).toMatchObject({ before: { refundedAmountCents: 30_000, coverageCents: 30_000 }, after: null });
-    // The DELETED reading committed; no closing write, so the marker still says the recount is owed.
+    // The DELETED reading committed; no closing update, so the marker still says the recount is owed.
     expect(h.writes).toHaveLength(1);
+    expect(h.closings).toEqual([]);
     expect(stored(PAYMENT)?.active).toBe(false);
-    expect(marker(stored(PAYMENT))).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false });
+    expect(marker(stored(PAYMENT))).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false, retiredAt: RETIRED_AT });
+  });
+});
+
+describe("a retirement another officer reached first (#5678, INV-PAY-189)", () => {
+  /** The rest of the retirement still to write: a payment that points at the note only after the first link is written. */
+  const lateLinkAfter = (meanwhile: () => void) => {
+    payment({ id: "payment-late", bookingId: "booking-5", refundedAmountCents: 2_500 }, 2_500);
+    h.afterFirstWrite = () => {
+      h.db.payments.get("payment-late")!.xeroRefundCreditNoteId = NOTE;
+      meanwhile();
+    };
+  };
+  const own = () => h.db.links.find((row) => row.localId === PAYMENT)!;
+
+  it("MUTATION: another officer's newer retirement of the same note finishes the work; this one stops before its late link", async () => {
+    lateLinkAfter(() => { own().metadata = { ...own().metadata, retiredNotFoundInXero: { tenantId: TENANT, organisationName: ORGANISATION, actorId: "officer-2", recounted: false, retiredAt: "2026-07-01T00:00:05.000Z" } }; });
+    expect((await refusal()).sync).toEqual({ status: 409, message: expect.stringContaining("has been retired by another officer as well") });
+    expect(stored("payment-late")).toBeUndefined();
+    expect(h.closings).toEqual([]);
+  });
+
+  it("MUTATION: a retirement undone meanwhile is not written again on a late link", async () => {
+    lateLinkAfter(() => { Object.assign(own(), { active: true, metadata: { ...LIVE_METADATA, retirementUndone: { retiredAt: RETIRED_AT, undoneAt: "2026-07-01T00:00:05.000Z", recountOwed: true } } }); });
+    expect((await refusal()).sync).toEqual({ status: 409, message: expect.stringContaining("is not retired here, or its retirement was already undone") });
+    expect(stored("payment-late")).toBeUndefined();
+    expect(marker(own())).toBeNull();
+  });
+
+  it("MUTATION: Finish recount stops at a link an undo stopped part way already brought back", async () => {
+    Object.assign(own(), { active: false, metadata: { ...LIVE_METADATA, status: "DELETED", retiredNotFoundInXero: { tenantId: TENANT, organisationName: ORGANISATION, actorId: "officer-0", recounted: false, retiredAt: RETIRED_AT } } });
+    payment({ id: "payment-other", bookingId: "booking-2", refundedAmountCents: 4_000 }, 4_000);
+    link({ localId: "payment-other", metadata: { ...LIVE_METADATA, retirementUndone: { retiredAt: RETIRED_AT, undoneAt: "2026-07-01T00:00:05.000Z", recountOwed: true } } });
+    expect((await refusal()).sync).toEqual({ status: 409, message: expect.stringContaining("An officer has started to undo this retirement") });
+    expect(stored("payment-other")).toMatchObject({ active: true, metadata: { status: "AUTHORISED" } });
   });
 });
 
@@ -422,8 +475,8 @@ describe("retireRefundNoteXeroCannotFind: retry and Finish recount (#5233)", () 
     owed(TENANT, false);
     const result = await retireRefundNoteXeroCannotFind({ ...input, actorId: "officer-2" });
     expect(result.firstRetiredTenantId).toBeNull();
-    expect(marker(h.writes[0][0])).toEqual({ tenantId: TENANT, organisationName: "Earlier Club", actorId: "officer-0", recounted: false });
-    expect(marker(stored(PAYMENT))).toEqual({ tenantId: TENANT, organisationName: "Earlier Club", actorId: "officer-0", recounted: true });
+    expect(marker(h.writes[0][0])).toEqual({ tenantId: TENANT, organisationName: "Earlier Club", actorId: "officer-0", recounted: false, retiredAt: null });
+    expect(marker(stored(PAYMENT))).toEqual({ tenantId: TENANT, organisationName: "Earlier Club", actorId: "officer-0", recounted: true, retiredAt: null });
     expect(h.recount).toHaveBeenCalledTimes(1);
   });
 
@@ -432,7 +485,7 @@ describe("retireRefundNoteXeroCannotFind: retry and Finish recount (#5233)", () 
     const result = await retireRefundNoteXeroCannotFind(input);
     expect(result).toMatchObject({ tenantId: TENANT, firstRetiredTenantId: "tenant-old", organisationName: ORGANISATION, after: { refundedAmountCents: 10_000, coverageCents: 10_000 } });
     expect(h.readerDeps).toEqual([{ expectedTenantId: TENANT, workflow: "xeroRefundNoteRetireNotFound" }]);
-    expect(marker(stored(PAYMENT))).toEqual({ tenantId: "tenant-old", organisationName: "Earlier Club", actorId: "officer-0", recounted: true });
+    expect(marker(stored(PAYMENT))).toEqual({ tenantId: "tenant-old", organisationName: "Earlier Club", actorId: "officer-0", recounted: true, retiredAt: null });
   });
 
   it("Finish recount after a reconnect is refused, changing nothing, when the new organisation holds the note", async () => {
@@ -440,7 +493,7 @@ describe("retireRefundNoteXeroCannotFind: retry and Finish recount (#5233)", () 
     const before = structuredClone(h.db.links[0]);
     h.readNote.mockResolvedValue(HELD_IN_XERO);
     const { sync, audit } = await refusal();
-    expect(sync).toEqual({ message: "Xero has this note; use Sync from Xero now.", status: 409 });
+    expect(sync).toEqual({ message: "Xero has this note, which was retired here. Use Undo retirement to count it again.", status: 409 });
     expect(audit.firstRetiredTenantId).toBe("tenant-old");
     expect(h.writes).toEqual([]);
     expect(h.recount).not.toHaveBeenCalled();
@@ -524,6 +577,6 @@ describe("a retired modification note stays retired (keepRetiredModificationNote
   });
 
   it("reads a marker with no organisation name as naming none", () => {
-    expect(readRetiredNotFoundInXero({ retiredNotFoundInXero: { tenantId: TENANT, actorId: OFFICER } })).toEqual({ tenantId: TENANT, organisationName: null, actorId: OFFICER, recounted: false });
+    expect(readRetiredNotFoundInXero({ retiredNotFoundInXero: { tenantId: TENANT, actorId: OFFICER } })).toEqual({ tenantId: TENANT, organisationName: null, actorId: OFFICER, recounted: false, retiredAt: null });
   });
 });

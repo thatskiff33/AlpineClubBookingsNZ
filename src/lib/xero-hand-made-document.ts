@@ -41,8 +41,13 @@ export function xeroReadFailureMessage(error: unknown, document: HandMadeDocumen
 /** The short-retry Xero reads behind an officer's answer: a person waits on them (review, security 4). */
 export const HAND_MADE_DOCUMENT_READ = { maxRetries: 1, maxWaitSec: 5, armTransientBreaker: false } as const;
 
-/** The statuses a hand-made document may carry: approved or paid (review, money 3). */
-const HAND_MADE_DOCUMENT_LIVE_STATUSES: readonly string[] = ["AUTHORISED", "PAID"];
+/** The statuses a Xero document that records or reverses a refund may carry: approved or paid (review, money 3). */
+export const LIVE_XERO_DOCUMENT_STATUSES: readonly string[] = ["AUTHORISED", "PAID"];
+
+/** How a refusal says a document's status (trimmed, upper case) is not one of `LIVE_XERO_DOCUMENT_STATUSES`. */
+export function notLiveInXero(name: string, status: string): string {
+  return `${name} is ${status.toLowerCase() || "not approved"} in Xero, not approved or paid`;
+}
 
 /**
  * Xero's filter for the typed number, or the 400 the officer reads when the
@@ -79,8 +84,8 @@ export function theLiveHandMadeDocument<T>(
   if (matches.length > 1) throw new ManualBookingPaymentError(`Xero has more than one ${kind} numbered ${number}, so the app cannot tell which you mean.`, 409);
   const { document, status: xeroStatus } = matches[0]!;
   const status = String(xeroStatus ?? "").trim().toUpperCase();
-  if (!HAND_MADE_DOCUMENT_LIVE_STATUSES.includes(status)) {
-    throw new ManualBookingPaymentError(`${named(asked)} is ${status.toLowerCase() || "not approved"} in Xero, not approved or paid, so it does not ${purpose}.`, 409);
+  if (!LIVE_XERO_DOCUMENT_STATUSES.includes(status)) {
+    throw new ManualBookingPaymentError(`${notLiveInXero(named(asked), status)}, so it does not ${purpose}.`, 409);
   }
   return { document, status };
 }
