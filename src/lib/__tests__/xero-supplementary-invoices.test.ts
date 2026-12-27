@@ -1306,7 +1306,7 @@ describe("a second ask survives a Xero rejection replayably (#3193)", () => {
  */
 describe("an officer's claimed retry, and what its row says of the send (ALP-1125)", () => {
   const claim = xeroClaim("op_retry");
-  const retry = { sourceId: "op_q", cents: 3000, billedChangeIds: ["mod_123"] };
+  const retry = { sourceId: "op_q", cents: 3000, billedChangeIds: ["mod_123"], repeatsUnansweredSend: false };
   const params = {
     format: CLUB_FORMAT_TEST, bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false,
     retryClaim: { ...claim, retry },
