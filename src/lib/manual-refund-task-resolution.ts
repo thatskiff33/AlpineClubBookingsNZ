@@ -468,7 +468,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       // #3880: its Xero note on a cancelled booking commits, or rolls back, with it.
       await queueCancelledBookingHandBackNoteInTransaction({ task, route: settlementRoute, actingMemberId, store: tx });
       // #4162: a re-confirmed bank refund's answer (refused when missing or misplaced): its fresh note, or the hand-made note it tracks.
-      await recordBankRefundVoidAnswerInTransaction({ task, route: settlementRoute, answer: input.resolution === "completed" ? (input.bankRefundVoidAnswer ?? null) : null, actingMemberId, store: tx });
+      await recordBankRefundVoidAnswerInTransaction({ task, route: settlementRoute, answer: input.resolution === "completed" ? (input.bankRefundVoidAnswer ?? null) : null, actingMemberId, format, store: tx });
     }
 
     if (resolution === "completed") await releaseOrganiserExtraRefundNotes(tx, task.id);

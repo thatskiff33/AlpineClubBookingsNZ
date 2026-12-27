@@ -377,7 +377,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       const link = await prisma.xeroObjectLink.findUniqueOrThrow({ where: { id: linkId }, select: { metadata: true } });
       await prisma.xeroObjectLink.update({
         where: { id: linkId },
-        data: { metadata: { ...(link.metadata as Record<string, unknown>), retiredNotFoundInXero: { tenantId: "tenant", organisationName: "Test Club", actorId: OFFICER_ID, recounted: true } } },
+        data: { metadata: { ...(link.metadata as Record<string, unknown>), status: "DELETED", retiredNotFoundInXero: { tenantId: "tenant", organisationName: "Test Club", actorId: OFFICER_ID, recounted: true } } },
       });
 
       const item = await followUp.followUpVoidedBankRefundNote(linkId);

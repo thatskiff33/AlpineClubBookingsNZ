@@ -499,7 +499,7 @@ describe("Resolve by hand records the officer's note on a refund credit-note cre
       expect(response.status).toBe(409);
       const error = (await response.json()).error as string;
       expect(error).toBe(
-        "Credit note CN-0123 was retired here because Xero did not hold it when it was checked, but Xero holds it now, so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero for this refund: a second note would record the one refund twice. Leave this job unresolved and ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note Xero cannot find.",
+        "Credit note CN-0123 was retired here because Xero did not hold it when it was checked, but Xero holds it now, so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero for this refund: a second note would record the one refund twice. Leave this job unresolved and use Undo retirement instead, on the note's open item or on the booking's Sync from Xero now list. The app checks the note against Xero first and closes any open re-confirmation item for you.",
       );
       expect(error).not.toMatch(/voided|another refund|resolve with its number|cn-hand/);
       expect(state.rows.get("op_note")).toMatchObject(unresolved);

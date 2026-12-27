@@ -83,7 +83,7 @@ vi.mock("@/lib/manual-refund-task-queue-reads", () => ({
   NOT_RETIRED_REVIEW_WHERE: {},
   readOrDegrade: async (query: Promise<unknown[]>) => ({ rows: await query, unavailable: false }),
   readDismissedManualRefundTasks: async () => [{ id: "dismissed-row" }],
-  readOpenTaskDisputes: async () => new Map(),
+  readOpenTasksAsTheyStand: async (_db: unknown, tasks: unknown[]) => ({ shown: tasks, disputes: new Map() }),
 }));
 vi.mock("@/lib/manual-refund-task-queue-payload", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/manual-refund-task-queue-payload")),

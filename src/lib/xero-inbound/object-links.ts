@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { RETIRED_NOT_FOUND_IN_XERO_KEY } from "@/lib/xero-missing-refund-note";
 import { type XeroObjectLinkInput } from "@/lib/xero-sync";
 import { isRefundCreditNoteLinkCancelledInXero } from "@/lib/xero-refund-note-status";
 import { type ResolvedXeroObjectLink } from "./types";
@@ -143,7 +144,8 @@ function getRecoveredBookingScopedRole(
 
 export async function findActiveXeroObjectLinks(
   xeroObjectType: string | string[],
-  xeroObjectId: string
+  xeroObjectId: string,
+  includeRetirements = false,
 ): Promise<ResolvedXeroObjectLink[]> {
   return prisma.xeroObjectLink.findMany({
     where: {
@@ -153,7 +155,11 @@ export async function findActiveXeroObjectLinks(
             in: xeroObjectType,
           }
         : xeroObjectType,
-      active: true,
+      ...(includeRetirements ? { OR: [
+        { active: true },
+        { metadata: { path: [RETIRED_NOT_FOUND_IN_XERO_KEY, "recounted"], equals: true } },
+        { metadata: { path: [RETIRED_NOT_FOUND_IN_XERO_KEY, "recounted"], equals: false } },
+      ] } : { active: true }),
     },
     select: {
       localModel: true,

@@ -89,8 +89,8 @@ describe("the voided-note lists' introductions (#5233)", () => {
       expect(text).not.toMatch(/voided/i);
       expect(text).not.toMatch(/raise (one|its credit note) (by hand|again)|raise one by hand/);
     }
-    expect(words[0]).toContain("Do not raise another credit note for it: ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note Xero cannot find.");
-    expect(words[1]).toContain("That refund stays recorded. Do not raise another credit note for it: ask a maintainer (#5678)");
+    expect(words[0]).toContain("Do not raise another credit note for it. If Xero holds the original note after all, use Undo retirement, on the note's open item or on the booking's Sync from Xero now list.");
+    expect(words[1]).toContain("That refund stays recorded. Do not raise another credit note for it. If Xero holds the original note after all, use Undo retirement");
     expect(words[2]).toContain("If the retired note recorded the rest of it, record the answer.");
     expect(words[2]).toContain("Pick the refund for the retired refund note on booking B-3");
     expect(words[0]).toContain("Answer the retired refund note on booking B-1");

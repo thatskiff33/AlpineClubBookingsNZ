@@ -5190,8 +5190,9 @@ call in a transaction).
   `retiredNotFoundInXero`. Every #4162 sentence about such a note says it was
   retired because Xero does not hold it, never voided
   (`bankRefundVoidNoteEnded`). No new lock key.
-- **It is final**: a later live reading leaves a marked link retired; the app
-  has no undo. A sync passes over the note, or offers Finish recount.
+- **Only an explicit Undo lifts it** (`INV-PAY-189`, owner decision #5678):
+  a later live reading leaves a marked link retired. Sync offers Undo retirement,
+  or Finish recount when owed; the closing recount cannot restore a cleared marker.
 - Each attempt reaching the retirement writes an important `xero` audit row: ids, role, counted cents,
   both tenants on a Finish recount after a reconnect, and the totals and cover
   before and after of the operator's payment and each other payment whose
@@ -5605,3 +5606,42 @@ deduction).
 - Pinned by `xero-cash-credit-duplicate-warnings.realdb.test.ts`,
   `xero-cash-credit-mismatches.test.ts`, `xero-cash-credit-backing.test.ts`,
   `member-credit.test.ts` and `admin-member-credit-routes.test.ts`.
+
+## INV-PAY-189
+
+**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**.
+
+- **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
+  2026, option C), without a second officer: Finance edit, fresh sign-in, a
+  reason, the organisation confirmed.
+- **Read Xero first, outside transactions**, pinned to that organisation: a
+  live AUTHORISED or PAID sales credit note matching the recorded contact,
+  currency, amount and invoices.
+- **Refuse** a retirement not standing (`isStandingRetirement`), replacement
+  cover, notes naming one hand-back that exceed what it paid, a create that
+  could still mint, a dismissed follow-up, or another note's follow-up that may
+  be the same refund when the records cannot hold both, or passing what was
+  paid. A note naming its paid hand-back stands beside an older unnamed note
+  unless that may be a copy.
+- **Open bank hand-backs** refuse when refunds and promises pass what was
+  paid, naming the last queued (raised, put back), or when one, not an edit's,
+  was queued since and the records cannot hold the refund (always for a refund
+  request's note). A later transfer's alone never does.
+- **Restore through existing writers** (`undoRefundNoteRetirement`), never
+  move money or create a note. `resolveManualRefundTask` completes the open
+  follow-ups in id order (`retirement-undone`), another note's included when
+  both name one hand-back for one amount, each whole. The last pick restores a shared note
+  (`reopenRetiredNoteForPicks`). An own key becomes `#undone:<taskId>`.
+- **Claim under `lock(1)`, sorted Payment rows, then links** (`INV-LOCK-001`
+  to `INV-LOCK-003`), checks repeated. A lost claim writes nothing. A bank
+  payment's total is decided there (`decideBankTransferRefundedTotal`).
+  Finish recount never re-retires it.
+- **Audit in the lifting transaction** (`xero.refund_note.retirement_undone`):
+  actor, reason, organisation, note, retirements, one row a booking.
+- **Recount after commit** (`reconcileHandMadeNoteAfterRecording`); a late
+  void still applies. `retirementUndone.recountOwed` lets a retry finish.
+  Card cash never changes; account-credit
+  notes are excluded.
+- Pinned by `xero-refund-note-undo-retirement.test.ts`,
+  `xero-refund-note-undo-retirement.realdb.test.ts` and
+  `xero-refund-note-undo-retirement-route.test.ts`.

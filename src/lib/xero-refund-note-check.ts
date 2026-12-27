@@ -1,0 +1,106 @@
+import type { ClubFormat } from "@/lib/club-format";
+import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { formatCents } from "@/lib/utils";
+import { refuseHandMadeDocumentInAnotherCurrency, wrongHandMadeAmountMessage } from "@/lib/xero-hand-made-document";
+import { xeroInstant } from "@/lib/xero-provider-dates";
+
+/** A hand-made note as Xero reported it, checked. Carried into the completion's transaction. */
+export interface VerifiedHandMadeRefundNote {
+  creditNoteId: string;
+  creditNoteNumber: string;
+  amountCents: number;
+  status: string;
+  total: number;
+  /** #4288: Xero's `UpdatedDateUTC` for the reading checked, as an ISO instant, or null when Xero sent none. */
+  updatedDateUTC: string | null;
+}
+
+/** What the "already in Xero" check needs of the follow-up's payment: the invoice it credits, or the owner's contact. */
+export interface HandMadeNoteExpectation {
+  expectedAmountCents: number;
+  /**
+   * `"exact"` (the default) requires the note's total to be the expected amount.
+   * `"at-most"` accepts a smaller live note, never a larger one (#5269: a
+   * historical card refund's hand-made note may cover only the gap still open).
+   */
+  amountRule?: "exact" | "at-most";
+  /** The payment's Xero invoice: the note must belong to its contact and be allocated to no other invoice. */
+  xeroInvoiceId: string | null;
+  /** The booking owner's Xero contact, used when the payment has no invoice. */
+  ownerXeroContactId: string | null;
+}
+
+/** How this check's refusals name the note. */
+export const refundNoteAsked = (number: string) => ({ number, kind: "credit note", purpose: "record this refund" }) as const;
+
+/** The parts of a Xero credit note the check below reads. */
+export interface CheckableRefundNote {
+  creditNoteID?: string;
+  type?: unknown;
+  total?: number;
+  currencyCode?: unknown;
+  updatedDateUTC?: unknown;
+  contact?: { contactID?: string };
+  allocations?: Array<{ invoice?: { invoiceID?: string } }>;
+}
+
+/**
+ * THE check that one live Xero note records this payment's refund (`INV-SSOT`), shared by a hand-made note's number
+ * (`verifyHandMadeRefundNote`) and the undo of a retirement (#5678, `undoRefundNoteRetirement`): a sales credit note,
+ * for the expected contact, allocated to no invoice but the payment's (and `allowedInvoiceIds`), in the refund's
+ * currency, for the amount. The caller read the note live and checked its status.
+ */
+export async function checkRefundNoteAgainstPayment(input: {
+  number: string;
+  note: CheckableRefundNote;
+  status: string;
+  expectedContactId: string | null;
+  paymentInvoice: { currencyCode?: unknown } | null;
+  expectation: HandMadeNoteExpectation;
+  /** Other invoices the app itself recorded this note's allocations to. */
+  allowedInvoiceIds?: ReadonlySet<string>;
+  format: ClubFormat;
+}): Promise<VerifiedHandMadeRefundNote> {
+  const { number, note, expectation } = input;
+  const asked = refundNoteAsked(number);
+  if (String(note.type ?? "") !== "ACCRECCREDIT") {
+    throw new ManualBookingPaymentError(`Credit note ${number} is not a sales credit note in Xero, so it does not record a refund to a member.`, 409);
+  }
+  if (!input.expectedContactId) {
+    // Final review, security low 2: say why nothing could be compared.
+    throw new ManualBookingPaymentError(
+      expectation.xeroInvoiceId
+        ? `Credit note ${number} cannot be checked: this booking's Xero invoice has no contact to check it against.`
+        : `Credit note ${number} cannot be checked: this payment has no Xero invoice and the booking's owner has no Xero contact, so there is no Xero contact to check it against.`,
+      409,
+    );
+  }
+  if (note.contact?.contactID !== input.expectedContactId) {
+    throw new ManualBookingPaymentError(`Credit note ${number} is for a different contact in Xero than this booking's invoice, so it does not record this refund.`, 409);
+  }
+  const allocatedElsewhere = (note.allocations ?? []).some((allocation) => {
+    const invoiceId = allocation.invoice?.invoiceID;
+    return Boolean(invoiceId) && invoiceId !== expectation.xeroInvoiceId && !input.allowedInvoiceIds?.has(invoiceId!);
+  });
+  if (allocatedElsewhere) {
+    throw new ManualBookingPaymentError(`Credit note ${number} is allocated to another invoice in Xero, so it does not record this refund.`, 409);
+  }
+  await refuseHandMadeDocumentInAnotherCurrency(asked, note, input.paymentInvoice);
+  const amountCents = providerAmountToCents(note.total);
+  const amountRule = expectation.amountRule ?? "exact";
+  const amountFits =
+    amountCents !== null &&
+    (amountRule === "at-most" ? amountCents > 0 && amountCents <= expectation.expectedAmountCents : amountCents === expectation.expectedAmountCents);
+  if (!amountFits) {
+    const expected =
+      amountRule === "at-most"
+        ? `at most ${formatCents(expectation.expectedAmountCents, input.format)}`
+        : formatCents(expectation.expectedAmountCents, input.format);
+    throw new ManualBookingPaymentError(wrongHandMadeAmountMessage(asked, amountCents, expected, input.format), 409);
+  }
+  return {
+    creditNoteId: note.creditNoteID!, creditNoteNumber: number, amountCents, status: input.status, total: note.total!,
+    updatedDateUTC: xeroInstant(note.updatedDateUTC)?.toISOString() ?? null,
+  };
+}

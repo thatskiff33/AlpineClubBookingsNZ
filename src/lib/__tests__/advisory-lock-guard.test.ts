@@ -103,6 +103,10 @@ const TWO_TIER_LOCK_INVARIANTS = ["INV-LOCK-001", "INV-LOCK-002", "INV-LOCK-003"
  */
 const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   {
+    site: "restoreLinksWithoutFollowUp#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#5678: excludes the nightly bank refund follow-up, officers' answers and a second undo. Re-read retired links and tasks after sorted Payment rows, then claim the links before restoring cover, and decide each bank payment's refunded total before the commit, so a cancel or an appeal waiting on this key reads it.",
+  },
+  {
     site: "anonymiseFormerMember#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
     reason: "Retention tests open booking money before erasing identity, excluding capture/cancel/refund; global then member lifecycle and credit, then the Xero Member row fence. Preserves all money and booking references.",
   },
@@ -2591,7 +2595,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     for (const rel of ["src/lib/xero-inbound/credit-note.ts", "src/lib/xero-refund-note-not-found.ts"]) {
       const caller = stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
       // #3911: the status writes' unproven payments are handed to the same recount.
-      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "statusFloorAlerts, statusUnprovenPaymentIds,"]);
+      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "  statusFloorAlerts, statusUnprovenPaymentIds,"]);
       expect(caller, `${rel} must not hold or remove allocations itself`).not.toMatch(/withHeldFloorAlerts|retireUnlistedCreditNoteAllocations\(/);
     }
     // The held alerts are sent in a finally, so a failed sync still sends them.
