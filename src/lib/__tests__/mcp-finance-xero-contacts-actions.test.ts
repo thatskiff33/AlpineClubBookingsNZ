@@ -402,10 +402,14 @@ describe("cash credits", () => {
           kind: "EARLIER_OWN_MONEY_GRANT",
           cents: 1_000,
           message: "Since this overpayment's date the member was granted, or asked for, ordinary credit that may be the same money.",
-          parts: [{ cents: 1_000, message: "Held back from conversion by a request still waiting for approval; the member does not have this money yet." }],
+          parts: [{ cents: 1_000, message: "Held back from conversion by a request still waiting for approval; the member does not have this money yet.",
+            grants: [{ requestId: "adj-0", memberId: "member-7", grantedOn: "2026-06-10", amountCents: 6_000, markableCents: 1_000 }] }],
         }],
         convertibleCents: 3_500,
         convertLimitedBy: "ALREADY_CREDIT",
+        // #5682: a mark that an overlap was sorted in Xero, in force.
+        overlapMarks: [{ requestId: "adj-5", grantRequestId: "adj-0", memberId: "member-7", amountCents: 1_000, pending: false, grantedOn: "2026-06-10", grantAmountCents: 6_000,
+          document: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 12_000, remainingCents: 4_000 } }],
       },
     ],
   };

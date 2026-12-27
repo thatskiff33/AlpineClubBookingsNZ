@@ -440,6 +440,7 @@ import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-inv
 import { NAMES_NO_QUEUE_TYPE } from "@/lib/xero-stuck-queued-request";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { storedInvoiceRequestLines } from "@/lib/xero-json";
+import { sameStoredRequest } from "@/lib/xero-outbox-pending-request";
 import { earlierAttemptSentOtherLineTax } from "@/lib/xero-line-tax-mismatches";
 import { TEST_XERO_CLAIMED_AT, xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
@@ -6454,8 +6455,9 @@ describe("restatePendingSupplementaryInvoiceAmount (#3170)", () => {
         // nothing here, so the write cannot contradict an ask already going out.
         status: { in: ["PENDING", "WAITING_PAYMENT"] },
         // #3403 review (C1): and still on the request it was read on, so a
-        // superseded change's invoice moved since is never written back.
-        requestPayload: { path: ["paymentIntentId"], equals: "pi_additional_1" },
+        // superseded change's invoice moved since is never written back. ALP-1154:
+        // the whole of it, so neither is one that was sent and given back since.
+        requestPayload: sameStoredRequest(waitingOperation().requestPayload),
       },
       data: {
         requestPayload: expect.objectContaining({
@@ -6476,18 +6478,21 @@ describe("restatePendingSupplementaryInvoiceAmount (#3170)", () => {
     });
   });
 
-  it("keeps the request an earlier attempt stored: the marker that it may be in Xero (`INV-INT-041`), whose lines bill the old amount and so never count as an earlier attempt under the new key (#5473)", async () => {
+  it("MUTATION: leaves alone one an earlier attempt stored its request on: it may be in Xero, so its amount and key must not change (ALP-1154, `INV-PAY-183`)", async () => {
     const earlier = waitingOperation();
+    mocks.findManyOperations.mockResolvedValue([{ ...earlier, requestPayload: { ...earlier.requestPayload, invoices: [{ lineItems: [{ description: "old amount", quantity: 1, unitAmount: 200 }] }] } }]);
+
+    await expect(
+      restatePendingSupplementaryInvoiceAmount({ bookingModificationId: "mod_1", priceDiffCents: 23000, changeFeeCents: 0 })
+    ).resolves.toEqual({ restated: 0, alreadyCovering: 0 });
+    expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+  });
+
+  it("stored lines that bill another amount never count as an earlier attempt under the new key (#5473)", () => {
     const oldLines = [{ description: "old amount", quantity: 1, unitAmount: 200 }];
-    mocks.findManyOperations.mockResolvedValue([{ ...earlier, requestPayload: { ...earlier.requestPayload, invoices: [{ lineItems: oldLines }] } }]);
-
-    await restatePendingSupplementaryInvoiceAmount({ bookingModificationId: "mod_1", priceDiffCents: 23000, changeFeeCents: 0 });
-
-    const written = mocks.updateManyOperation.mock.calls.at(-1)?.[0]?.data?.requestPayload as Record<string, unknown>;
-    expect(written).toMatchObject({ priceDiffCents: 23000, paymentIntentId: "pi_additional_1", invoices: [{ lineItems: oldLines }] });
-    const { storedLines } = storedInvoiceRequestLines(written);
+    const { storedLines } = storedInvoiceRequestLines({ ...waitingOperation().requestPayload, invoices: [{ lineItems: oldLines }] });
     expect(storedLines).toEqual(oldLines);
-    // The restated send bills 230.00 with the journal's tax; the kept lines bill 200.00 and sent none.
+    // The new send bills 230.00 with the journal's tax; the kept lines bill 200.00 and sent none.
     const restated = [{ description: "new amount", quantity: 1, unitAmount: 230, taxAmount: 30 }];
     expect(earlierAttemptSentOtherLineTax([{ lines: storedLines!, outcome: "UNKNOWN" }], restated)).toBe(false);
     expect(earlierAttemptSentOtherLineTax([{ lines: [{ ...oldLines[0]!, unitAmount: 230 }], outcome: "UNKNOWN" }], restated)).toBe(true);
@@ -7482,7 +7487,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
       (call) => call[0] as { details: string },
     );
     // The instruction turns on the uncertainty rather than hiding it.
-    expect(row.details).toContain("Check the Xero invoices for this booking");
+    expect(row.details).toContain("waiting for a card payment in Xero Operations. Then check the Xero invoices for this booking");
     expect(row.details).not.toContain("Raise one by hand for the difference only");
   });
 });
@@ -7748,6 +7753,24 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
       await expect(ask("mod_1", 12000)).resolves.toMatchObject({ queueOperationId: null, outcome: "short-in-flight", message: expect.stringContaining("op_slow") });
     }
     expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sent a minute ago under the key it still has, so the queue may send it again: nobody is told to raise anything by hand yet", 1, "key-op_back", "may still send"],
+    ["sent five minutes ago, so the queue will not send it again: an officer checks Xero and raises what is missing", 5, "key-op_back", "by hand"],
+    ["sent a minute ago under another key, so the queue will not send it again either", 1, "key-then", "by hand"],
+  ])("MUTATION: beside a row back in the queue after a send Xero never answered, %s (ALP-1154, item 7)", async (_which, minutes, key, says) => {
+    const { NOT_QUEUED_MAY_BE_IN_XERO_REASON, NOT_QUEUED_MAY_STILL_GO_REASON } = await import("@/lib/xero-supplementary-invoice-refusals");
+    const at = new Date(Date.now() - minutes * 60_000).toISOString();
+    const stamp = { claimStartedAt: at, sentAt: at, firstSentAt: at, keyFirstUsedAt: null, earlierSendUnanswered: false, key, cents: 9000, billedChangeIds: ["mod_1"] };
+    stageAttempts(attemptRow("op_back", { requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", priceDiffCents: 9000, changeFeeCents: 0, invoices: [{}], createSending: stamp } }));
+    const answer = await ask("mod_1", 12000);
+    expect(answer).toMatchObject({ queueOperationId: "op_back", outcome: "short-in-flight" });
+    expect(answer.message).toBe((says === "by hand" ? NOT_QUEUED_MAY_BE_IN_XERO_REASON : NOT_QUEUED_MAY_STILL_GO_REASON)("op_back"));
+    expect(NOT_QUEUED_MAY_STILL_GO_REASON("op_back")).toMatch(/may still send an invoice for this booking change by itself, so do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations\. Wait for it to finish, then check Xero/);
+    expect(NOT_QUEUED_MAY_BE_IN_XERO_REASON("op_back")).not.toContain("may still send");
+    expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    expect(mocks.updateManyOperation).not.toHaveBeenCalled();
   });
 
   it("MUTATION: a slow failure that never reached Xero, or one whose own key got its invoice later, does not hold the money back", async () => {

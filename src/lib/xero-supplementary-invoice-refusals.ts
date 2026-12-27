@@ -21,9 +21,25 @@ export const SENT_BEFORE_REASON = (operationId: string) =>
   `This same invoice already reached Xero on an earlier attempt (operation ${operationId}), so it is not sent again. If that invoice has since been voided and the member still owes the money, raise it by hand in Xero and then mark this operation resolved.`;
 export const WITHDRAWN_REASON =
   "The request this invoice was first queued with was withdrawn or marked non-replayable, so there is nothing to retry. If the member still owes money for this booking change, raise the invoice by hand in Xero and then mark this operation resolved.";
-/** ALP-1125: no retry can settle it, so the way out is by hand, for every failed operation of the change. */
-export const MAY_BE_IN_XERO_REASON = (operationId: string) =>
-  `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero and retrying this one could bill the member twice. Check Xero for that one. Raise by hand only what is missing there. Once the full amount is billed, mark every failed operation for this booking change resolved.`;
+/** ALP-1125: no retry can settle it, so the way out is by hand, for every failed operation of the change. The failure panel says it too. */
+export const RAISE_ONLY_WHAT_IS_MISSING =
+  "Raise by hand in Xero only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.";
+const BY_HAND_WAY_OUT = `Check Xero for that one. ${RAISE_ONLY_WHAT_IS_MISSING}`;
+/**
+ * ALP-1154: said before an officer is sent to raise a change's invoice by hand
+ * while a row for it may still go. A queued one can go out by itself hours
+ * later, beside the one raised meanwhile.
+ */
+export const RAISE_NOTHING_WHILE_ONE_MAY_GO =
+  "The app may still send an invoice for this booking change by itself, so do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations.";
+const NEVER_ANSWERED = (operationId: string) =>
+  `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero`;
+export const MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)} and retrying this one could bill the member twice. ${BY_HAND_WAY_OUT}`;
+/** ALP-1154: the enqueue's own, where the money asked for was not queued beside such an attempt, nor added to it. */
+export const NOT_QUEUED_MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)}. Nothing more was queued beside it, because that could bill the member twice. ${BY_HAND_WAY_OUT}`;
+/** The same, while that attempt waits in the queue and may still go again under the key Xero remembers: an invoice raised by hand now could be billed beside it. */
+export const NOT_QUEUED_MAY_STILL_GO_REASON = (operationId: string) =>
+  `${NEVER_ANSWERED(operationId)}. Nothing more was queued beside it, because that could bill the member twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} Wait for it to finish, then check Xero and raise by hand only what is missing there.`;
 /** Added where one invoice bills several changes: what was found may be only one change's, so it says nothing of the rest. */
 const BILLS_SEVERAL_CHANGES =
   "This operation bills more than one booking change on one invoice, so the invoice you find may cover only part of it. Compare the two amounts before you raise anything by hand.";
@@ -52,14 +68,16 @@ export const SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON =
   "This invoice is already queued or being sent again, so marking this attempt would not stop it. Wait for that to finish, then check Xero.";
 export const SECOND_ASK_AMOUNTS_LOST_REASON =
   "This second supplementary invoice cannot be replayed from this screen: the amounts it was queued with were overwritten by an earlier attempt. Check Xero for an invoice against this booking review before raising one by hand.";
+/** ALP-1154: a stop speaks for its own try only. The same operation may have gone to Xero before, on a try Xero never answered. */
+const EARLIER_TRY_MAY_BE_THERE = "If an earlier try of this operation got no answer from Xero, its invoice may be there: check Xero first.";
 /** The send gate's own: the claim it was asked for no longer holds its row. */
 export const CLAIM_ENDED_REASON =
-  "This attempt was ended, or marked failed, before it reached Xero, so it sent nothing. Retry the operation if it is still on the failures list.";
+  `This attempt was ended, or marked failed, before it reached Xero, so this try sent nothing. ${EARLIER_TRY_MAY_BE_THERE} Then retry the operation if it is still on the failures list.`;
 /** The gate's own: its short transaction failed before its commit, most often waiting for a change's key. */
 export const GATE_NOT_PASSED_REASON =
-  "The app could not finish its last check for another invoice for this booking change, so nothing was sent. The database was busy, or something else was working on the same booking change. Wait a few minutes, then retry the operation if it is still on the failures list.";
+  `The app could not finish its last check for another invoice for this booking change, so this try sent nothing. The database was busy, or something else was working on the same booking change. ${EARLIER_TRY_MAY_BE_THERE} Then wait a few minutes and retry the operation if it is still on the failures list.`;
 /** A retry's claim, decided again under the changes' keys. */
 export const CHANGED_MEANWHILE_REASON =
-  "What this invoice bills changed while the retry was starting, so nothing was sent. Refresh the list and retry it again if it is still there.";
+  "What this invoice bills changed while the retry was starting, so this retry sent nothing. Refresh the list and retry it again if it is still there.";
 export const STARTED_MEANWHILE_REASON =
-  "This invoice was already queued or being sent again when the retry started, so nothing was sent. Wait for that to finish, then check Xero.";
+  "This invoice was already queued or being sent again when the retry started, so this retry sent nothing. Wait for that to finish, then check Xero.";

@@ -158,7 +158,7 @@ async function queueReissuedAskInvoice({
     return;
   }
   try {
-    await recordReissuedAskInvoiceNotQueued({ outcome, bookingId, bookingModificationId, paymentIntentId, invoiceCents });
+    await recordReissuedAskInvoiceNotQueued({ kind: "price-reduction-left", outcome, bookingId, bookingModificationId, paymentIntentId, invoiceCents });
   } catch (err) {
     logger.error(
       { err, bookingId, bookingModificationId, paymentIntentId, invoiceCents, outcome },
@@ -233,7 +233,10 @@ async function queueFoldedAsksFrom({
   }
 }
 
-/** Move one folded increase's deferred invoice onto the folding intent. */
+/**
+ * Move one folded increase's deferred invoice onto the folding intent. ALP-1154:
+ * where another invoice for that increase stands in the way, an officer is told.
+ */
 async function queueFoldedIncreaseInvoice({
   bookingId,
   entry,
@@ -273,7 +276,7 @@ async function queueFoldedIncreaseInvoice({
     });
     if (!modification) return;
     const { completeDeferredXeroSupplementaryInvoice } = await import("@/lib/xero-booking-edit-settlement");
-    await completeDeferredXeroSupplementaryInvoice({
+    const outcome = await completeDeferredXeroSupplementaryInvoice({
       bookingId,
       bookingModificationId: entry.modificationId,
       paymentIntentId,
@@ -282,6 +285,19 @@ async function queueFoldedIncreaseInvoice({
       hasIssuedXeroInvoice: entry.hadIssuedXeroInvoice,
       originalPaymentStatus: modification.booking.payment?.status ?? null,
     });
+    await recordReissuedAskInvoiceNotQueued({
+      kind: "booking-change-added",
+      outcome,
+      bookingId,
+      bookingModificationId: entry.modificationId,
+      paymentIntentId,
+      invoiceCents: modification.priceDiffCents + modification.changeFeeCents,
+    }).catch((err) =>
+      logger.error(
+        { err, bookingId, bookingModificationId: entry.modificationId, paymentIntentId, outcome },
+        "A folded increase's Xero invoice was not queued beside another one for the same change, and that was not recorded for an officer (ALP-1154)",
+      ),
+    );
   } catch (err) {
     logger.error(
       { err, bookingId, bookingModificationId: entry.modificationId, paymentIntentId },

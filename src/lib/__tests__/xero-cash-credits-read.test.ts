@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Overpayment, Prepayment } from "xero-node";
 import type { XeroCashCreditKind } from "@prisma/client";
+import { earlierGrant, earlierGrants } from "./support/earlier-grants";
 import { matchesWhere } from "./support/prisma-where";
+import { requireCalendarDate } from "@/lib/club-time";
+import type { DocumentOverlapMark, EarlierGrant, GrantOverlapMark } from "@/lib/xero-cash-credit-earlier-grants";
 
 // #5204: the cash-credit refresh and queue with the provider and the database
 // stubbed. The real-database write and race cases are
@@ -13,7 +16,7 @@ const h = vi.hoisted(() => ({
   client: vi.fn(),
   // #5204: what the app's credit says each document backs; proved in `xero-cash-credit-backing.test.ts`.
   backing: vi.fn(async (_db: unknown, ids: readonly string[]) =>
-    new Map(ids.map((id) => [id, { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, earlierPendingOwnMoneyGrantCents: 0 }]))),
+    new Map(ids.map((id) => [id, { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, overlapMarks: [] as DocumentOverlapMark[], earlierGrants: [] as EarlierGrant[] }]))),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroCashCredit: { findMany: h.findMany } } }));
@@ -494,8 +497,8 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
 
   it("keeps a used-up document listed while app credit still names it, with the mismatch and nothing left to convert", async () => {
     h.backing.mockResolvedValueOnce(new Map([
-      ["row-op-1", { freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, earlierPendingOwnMoneyGrantCents: 0 }],
-      ["row-op-2", { freeCentsByMember: new Map([["m1", 2_000]]), unallocatedHeldCents: 0, deductedCents: 1_000, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, earlierPendingOwnMoneyGrantCents: 0 }],
+      ["row-op-1", { freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, overlapMarks: [], earlierGrants: [] }],
+      ["row-op-2", { freeCentsByMember: new Map([["m1", 2_000]]), unallocatedHeldCents: 0, deductedCents: 1_000, lastSliceChangeAt: null, returningCents: 0, overlapMarks: [], earlierGrants: [] }],
     ]));
     const used = { ...row("op-1", "contact-1", null), remainingCents: 0 };
     const deducted = { ...row("op-2", "contact-1", null), remainingCents: 5_000 };
@@ -519,7 +522,7 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
   it("flags an open document an earlier own-money grant may already have credited, and offers none of it to convert", async () => {
     // #5204 (named acceptance item, 22 Nov 2026): $300 granted as "Member's own money", and the same $300 still open in Xero.
     h.backing.mockResolvedValueOnce(new Map([
-      ["row-op-1", { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 30_000, earlierPendingOwnMoneyGrantCents: 0 }],
+      ["row-op-1", { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, overlapMarks: [], earlierGrants: earlierGrants(30_000) }],
     ]));
     const open = { ...row("op-1", "contact-1", null), remainingCents: 30_000 };
     const stub = queueDb([open], { lastSuccessfulSyncAt: READ_AT }, [{ id: "m1", firstName: "Aroha", lastName: "Ngata", email: "a@example.test", xeroContactId: "contact-1" }]);
@@ -529,6 +532,26 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
     expect(h.backing).toHaveBeenLastCalledWith(stub, ["row-op-1"]);
     expect(queue.rows.map((r) => [r.mismatches.map((m) => [m.kind, m.cents]), r.convertibleCents, r.convertLimitedBy])).toEqual([
       [[["EARLIER_OWN_MONEY_GRANT", 30_000]], 0, "EARLIER_OWN_MONEY_GRANT"],
+    ]);
+  });
+
+  // INV-PAY-187: a mark is on the grant, so it shows beside every document the grant counts against.
+  it("lists each mark that an overlap was sorted in Xero, naming its own request and the grant's", async () => {
+    const own = { kind: "OVERPAYMENT", documentDate: requireCalendarDate("2026-06-01"), totalCents: 30_000, remainingCents: 6_000 } as const;
+    const other = { kind: "PREPAYMENT", documentDate: null, totalCents: 2_500, remainingCents: 2_500 } as const;
+    const marks: GrantOverlapMark[] = [{ requestId: "mark-1", amountCents: 4_000, pending: false, document: { id: "row-op-1", ...own } }, { requestId: "mark-2", amountCents: 1_000, pending: true, document: { id: "elsewhere", ...other } }];
+    h.backing.mockResolvedValueOnce(new Map([
+      ["row-op-1", { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [earlierGrant(10_000, { marks })], overlapMarks: [
+        { mark: marks[0]!, grant: earlierGrant(10_000) },
+        // Recorded here for a member the contact was linked to then: it still counts here, so it is listed to withdraw.
+        { mark: { requestId: "mark-3", amountCents: 2_000, pending: false, document: { id: "row-op-1", ...own } }, grant: earlierGrant(5_000, { requestId: "grant-2", memberId: "m2" }) },
+      ] }],
+    ]));
+    const stub = queueDb([{ ...row("op-1", "contact-1", null), remainingCents: 30_000 }], { lastSuccessfulSyncAt: READ_AT }, []);
+    const names = { grantRequestId: "grant", memberId: "m1", grantedOn: "2026-06-20", grantAmountCents: 10_000 };
+    expect((await listXeroCashCreditQueue(stub as never)).rows[0]!.overlapMarks).toEqual([
+      { ...names, requestId: "mark-1", amountCents: 4_000, pending: false, document: own }, { ...names, requestId: "mark-2", amountCents: 1_000, pending: true, document: other },
+      { ...names, requestId: "mark-3", grantRequestId: "grant-2", memberId: "m2", amountCents: 2_000, pending: false, grantAmountCents: 5_000, document: own },
     ]);
   });
 

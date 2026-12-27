@@ -244,6 +244,26 @@ describe("MemberCreditCard grant account (#4431)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(onReviewAdjustment).toHaveBeenCalledWith("req-convert", "APPROVE");
   });
+
+  // INV-PAY-187 (#5682): a mark adds no credit, so it carries no plus sign, and names the grant and the document.
+  it("shows a mark that an overlap was sorted in Xero as no credit, naming what it is for", () => {
+    const onReviewAdjustment = vi.fn();
+    render(<MemberCreditCard {...props({
+      showAdjustmentForm: false,
+      onReviewAdjustment,
+      pendingAdjustmentRequests: [pending({
+        id: "req-mark", amountCents: 10_000, ownMoneyReceiptAccount: null, overlapGrantRequestId: "grant",
+        overlapGrantRequest: { amountCents: 10_000, createdAt: "2026-06-19T00:00:00.000Z", reviewedAt: "2026-06-20T00:00:00.000Z" },
+        overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01T00:00:00.000Z", totalCents: 30_000 },
+        overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000, xeroShortOfCreditCents: 0 },
+      })],
+    })} />);
+    expect(screen.getByRole("cell", { name: "$100.00" })).not.toHaveClass("text-success-11");
+    expect(screen.getByText(/^Grant of \$100\.00 on .*beside the Xero overpayment of \$300\.00 dated/)).toHaveTextContent(/it held \$50\.00 on this overpayment\. \$250\.00 of the overpayment's \$300\.00 had left Xero outside the app/);
+    expect(screen.queryByText(GRANT_ACCOUNT_MISSING_MESSAGE)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(onReviewAdjustment).toHaveBeenCalledWith("req-mark", "APPROVE");
+  });
 });
 
 it("shows a reserved deduction and lets an officer cancel it", () => {

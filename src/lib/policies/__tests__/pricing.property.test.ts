@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   calculateBookingPrice,
   calculatePromoDiscount,
@@ -263,8 +263,8 @@ function materialiseGuest(spec: GuestSpec, stay: StaySpec): GuestInput {
 }
 
 describe("calculateBookingPrice properties", () => {
-  it("keeps totals additive, integer, and non-negative", () => {
-    fc.assert(
+  it("keeps totals additive, integer, and non-negative", async () => {
+    await fc.assert(
       fc.property(stayArb, guestsArb, ratesArb(), (stay, guests, rates) => {
         const breakdown = calculateBookingPrice(
           stay.checkIn,
@@ -295,14 +295,14 @@ describe("calculateBookingPrice properties", () => {
     );
   }, PRICE_TEST_TIMEOUT_MS);
 
-  it("keeps perNightCents and nightDates the same length for partial stays and explicit night sets too (#3167)", () => {
+  it("keeps perNightCents and nightDates the same length for partial stays and explicit night sets too (#3167)", async () => {
     // Coverage counters. The whole point of this test is that the generator
     // above did not previously reach these branches, so a version of it that
     // silently stopped reaching them would pass vacuously — which is the exact
     // failure mode #3167 was filed about. Assert the shapes were produced.
     const seen = { FULL: 0, PARTIAL: 0, EXPLICIT_NIGHTS: 0, deduped: 0, empty: 0 };
 
-    fc.assert(
+    await fc.assert(
       fc.property(stayArb, guestSpecsArb, ratesArb(), (stay, specs, rates) => {
         const guests = specs.map((spec) => materialiseGuest(spec, stay));
         const breakdown = calculateBookingPrice(
@@ -373,8 +373,8 @@ describe("calculateBookingPrice properties", () => {
     expect(seen.empty).toBeGreaterThan(0);
   }, PRICE_TEST_TIMEOUT_MS);
 
-  it("is deterministic: repricing the same input yields the same breakdown", () => {
-    fc.assert(
+  it("is deterministic: repricing the same input yields the same breakdown", async () => {
+    await fc.assert(
       fc.property(stayArb, guestsArb, ratesArb(), (stay, guests, rates) => {
         const seasons = [seasonFromRates(rates)];
         const first = calculateBookingPrice(stay.checkIn, stay.checkOut, guests, seasons);
@@ -385,8 +385,8 @@ describe("calculateBookingPrice properties", () => {
     );
   }, PRICE_TEST_TIMEOUT_MS);
 
-  it("prices each guest independently when no group discount applies", () => {
-    fc.assert(
+  it("prices each guest independently when no group discount applies", async () => {
+    await fc.assert(
       fc.property(stayArb, guestsArb, ratesArb(), (stay, guests, rates) => {
         const seasons = [seasonFromRates(rates)];
         const together = calculateBookingPrice(
@@ -409,7 +409,7 @@ describe("calculateBookingPrice properties", () => {
     );
   }, PRICE_TEST_TIMEOUT_MS);
 
-  it("never increases the total when the group discount applies and member rates are cheaper", () => {
+  it("never increases the total when the group discount applies and member rates are cheaper", async () => {
     const groupDiscountArb: fc.Arbitrary<GroupDiscountConfig> = fc.record({
       minGroupSize: fc.integer({ min: 1, max: 8 }),
       summerOnly: fc.boolean(),
@@ -417,7 +417,7 @@ describe("calculateBookingPrice properties", () => {
       // The discount substitutes the (cheaper) member type for non-members.
       rateMembershipTypeId: fc.constant(MEMBER_TYPE),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(
         stayArb,
         guestsArb,
@@ -448,8 +448,8 @@ describe("calculateBookingPrice properties", () => {
     );
   }, PRICE_TEST_TIMEOUT_MS);
 
-  it("locked night prices freeze a guest's total across season-rate changes (#1036)", () => {
-    fc.assert(
+  it("locked night prices freeze a guest's total across season-rate changes (#1036)", async () => {
+    await fc.assert(
       fc.property(
         stayArb,
         guestsArb,
@@ -489,8 +489,8 @@ describe("calculateBookingPrice properties", () => {
     );
   }, PRICE_TEST_TIMEOUT_MS);
 
-  it("getStayNights returns exactly the chronological night set", () => {
-    fc.assert(
+  it("getStayNights returns exactly the chronological night set", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 360 }),
         fc.integer({ min: -3, max: 14 }),
@@ -548,8 +548,8 @@ describe("calculatePromoDiscount properties", () => {
     nil: null,
   });
 
-  it("PERCENTAGE: discount is bounded, mirrored in the adjustment, and fully allocated to member guests", () => {
-    fc.assert(
+  it("PERCENTAGE: discount is bounded, mirrored in the adjustment, and fully allocated to member guests", async () => {
+    await fc.assert(
       fc.property(
         allMemberPromoGuestsArb,
         fc.integer({ min: 1, max: 100 }),
@@ -584,8 +584,8 @@ describe("calculatePromoDiscount properties", () => {
     );
   });
 
-  it("PERCENTAGE: per-member allocations sum to the capped total even when percentOff > 100 forces the cap to bind (#1206)", () => {
-    fc.assert(
+  it("PERCENTAGE: per-member allocations sum to the capped total even when percentOff > 100 forces the cap to bind (#1206)", async () => {
+    await fc.assert(
       fc.property(
         allMemberPromoGuestsArb,
         // Deliberately allow percentOff > 100 so the total-price cap binds and
@@ -682,8 +682,8 @@ describe("calculatePromoDiscount properties", () => {
     expect(allocated).toBe(result.discountCents);
   });
 
-  it("FIXED_AMOUNT: each guest is discounted at most their own stay total", () => {
-    fc.assert(
+  it("FIXED_AMOUNT: each guest is discounted at most their own stay total", async () => {
+    await fc.assert(
       fc.property(
         allMemberPromoGuestsArb,
         fc.integer({ min: 1, max: 30_000 }),
@@ -717,8 +717,8 @@ describe("calculatePromoDiscount properties", () => {
     );
   });
 
-  it("FREE_NIGHTS: never uses more nights than the per-guest and lifetime budgets allow", () => {
-    fc.assert(
+  it("FREE_NIGHTS: never uses more nights than the per-guest and lifetime budgets allow", async () => {
+    await fc.assert(
       fc.property(
         promoGuestsArb,
         fc.integer({ min: 1, max: 5 }),
@@ -751,8 +751,8 @@ describe("calculatePromoDiscount properties", () => {
     );
   });
 
-  it("FIXED_NIGHTLY_PRICE: CAP_ONLY never raises the price and discount mirrors the adjustment", () => {
-    fc.assert(
+  it("FIXED_NIGHTLY_PRICE: CAP_ONLY never raises the price and discount mirrors the adjustment", async () => {
+    await fc.assert(
       fc.property(
         promoGuestsArb,
         fc.integer({ min: 1, max: 12_000 }),
@@ -784,8 +784,8 @@ describe("calculatePromoDiscount properties", () => {
     );
   });
 
-  it("respects maxGuestsPerBooking and member-only eligibility in guest selection", () => {
-    fc.assert(
+  it("respects maxGuestsPerBooking and member-only eligibility in guest selection", async () => {
+    await fc.assert(
       fc.property(
         promoGuestsArb,
         guestCapArb,

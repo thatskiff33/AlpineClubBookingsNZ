@@ -867,6 +867,10 @@ that invoice is already being sent — and an invoice in that state cannot be
 changed. It has not necessarily *gone*: a job that has been picked up can come
 back and go out later at the full amount.
 
+The same happens where Xero never answered when that invoice was sent. It may
+already be in Xero, so the app queues nothing beside it, however long ago that
+was (ALP-1154).
+
 So the club does not invoice the extra automatically, and that is deliberate
 rather than an oversight. If it did, and the first invoice then went out at the
 full figure after all, the member would be billed twice for the same change.

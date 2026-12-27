@@ -65,6 +65,8 @@ const mocks = vi.hoisted(() => {
     setTokenSet: vi.fn(),
     refreshWithRefreshToken: vi.fn(),
     accountingApi: {
+      // ALP-1154: the client asks this hook before every request.
+      setDefaultAuthentication: vi.fn(),
       createContacts: vi.fn(),
       getContacts: vi.fn(),
       // #3036: read back and, on a copy, contain a contact's stored address.

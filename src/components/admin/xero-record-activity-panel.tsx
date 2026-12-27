@@ -23,7 +23,7 @@ import {
 import { cn } from "@/lib/utils";
 import { AWAITS_REFUND_NOTE_ANSWER_LABEL } from "@/lib/bank-refund-void-follow-up-copy";
 import { buildXeroRecordActivityUrl } from "@/lib/xero-record-links";
-import { isSupplementaryInvoiceCreate } from "@/lib/xero-supplementary-invoice-statuses";
+import { extraInvoiceFailureOf } from "@/lib/xero-supplementary-invoice-attempts";
 import type {
   XeroRecordActivityData,
   XeroRecordActivityOperation,
@@ -159,7 +159,7 @@ function OperationItem({
       </div>
 
       {operation.lastErrorMessage && operation.status !== "SUCCEEDED" && (
-        <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} entityType={operation.entityType} extraInvoice={isSupplementaryInvoiceCreate(operation)} headlineClassName="text-danger-11" />
+        <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} entityType={operation.entityType} extraInvoice={extraInvoiceFailureOf(operation)} headlineClassName="text-danger-11" />
       )}
 
       {!compact && (

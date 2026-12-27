@@ -1,3 +1,4 @@
+import type { OverlapMarkDetailFields } from "@/components/admin/overlap-mark-details";
 import type { OwnMoneyReceiptAccount, OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 export type { OwnMoneyReceiptAccountCodes } from "@/lib/admin-credit-grant-account";
 import type {
@@ -391,7 +392,7 @@ export interface CreditHistoryItem {
   appliedToBooking: { id: string; checkIn: string; checkOut: string } | null;
 }
 
-export interface PendingCreditAdjustmentItem {
+export interface PendingCreditAdjustmentItem extends OverlapMarkDetailFields {
   id: string;
   amountCents: number;
   description: string;
