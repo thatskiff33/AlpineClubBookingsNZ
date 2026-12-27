@@ -137,6 +137,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     await db.bookingEvent.deleteMany({ where: { bookingId: { in: BOOKING_IDS } } });
     await db.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
     await db.paymentRefund.deleteMany({ where: { paymentId: { in: PAYMENT_IDS } } });
+    await db.paymentRecoveryOperation.deleteMany({ where: { bookingId: { in: BOOKING_IDS } } });
     await db.paymentTransaction.deleteMany({ where: { paymentId: { in: PAYMENT_IDS } } });
     await db.payment.deleteMany({ where: { id: { in: PAYMENT_IDS } } });
   }
@@ -789,11 +790,20 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await db.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: 60_00, type: "CANCELLATION_REFUND", description: P, sourceBookingId: BOOKING_ID } });
       await db.$transaction((tx) => applyLocalRefundAllocation({ paymentId: PAYMENT_ID, amountCents: 60_00, store: tx }));
     };
+    /** A superseded card payment that captured anyway and was refunded in full: its money never reached Xero, so it gets no note. */
+    const cardRefundXeroNeverHad = async (cents = 60_00) => {
+      const intent = `${P}superseded-intent`;
+      await db.paymentTransaction.create({ data: { id: `${P}superseded-txn`, paymentId: PAYMENT_ID, kind: "ADDITIONAL", source: "STRIPE", amountCents: cents, refundedAmountCents: cents, status: "REFUNDED", stripePaymentIntentId: intent } });
+      await db.paymentRefund.create({ data: { paymentId: PAYMENT_ID, paymentTransactionId: `${P}superseded-txn`, stripeRefundId: `${P}superseded-refund`, stripePaymentIntentId: intent, amountCents: cents, currency: "nzd", status: "succeeded", stripeCreatedAt: new Date("2026-06-01T00:00:00.000Z") } });
+      await db.paymentRecoveryOperation.create({ data: { type: "REFUND_SUPERSEDED_PAYMENT", status: "SUCCEEDED", bookingId: BOOKING_ID, paymentId: PAYMENT_ID, paymentIntentId: intent, amountCents: cents, idempotencyKey: `${P}superseded` } });
+      await db.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: { increment: cents }, status: "PARTIALLY_REFUNDED" } });
+    };
     const REFUNDS_NO_REFUND_NOTE_ANSWERS = [
       ["an edit's refund", (cents = 60_00) => handBack(`${P}beside`, cents, { occurrenceKey: `edit-refund-hand-back:${MODIFICATION_ID}` })],
       ["an appeal's refund", (cents = 60_00) => handBack(`${P}beside`, cents, { occurrenceKey: `refund-request-hand-back:${P}request` })],
       ["a review's refund", (cents = 60_00) => handBack(`${P}beside`, cents, { kind: "EDIT_FINANCIAL_REVIEW", occurrenceKey: `${P}review` })],
       ["account credit", accountCredit],
+      ["a card refund Xero never had", cardRefundXeroNeverHad],
     ] as const;
 
     it.each(REFUNDS_NO_REFUND_NOTE_ANSWERS)("MUTATION (cash by role): %s makes no room for a note that was replaced by hand", async (_name, refund) => {
@@ -1002,6 +1012,15 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       const { bankRefundsOfOtherNotesCents } = await import("@/lib/bank-refund-void-scan");
       expect(await bankRefundsOfOtherNotesCents(db, { id: PAYMENT_ID, bookingId: BOOKING_ID, refundedAmountCents: 100_00 }, 100_00)).toBe(0);
     });
+    it("MUTATION (card refund Xero never had): it is left out once, never again as account credit the records do not hold", async () => {
+      await paid();
+      await cardRefundXeroNeverHad(40_00);
+      await db.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: 40_00, type: "CANCELLATION_REFUND", description: P, sourceBookingId: BOOKING_ID } });
+      await handBack(`${P}hand-back`, 60_00);
+      expect(await books()).toMatchObject({ detail: 100_00 });
+      const { bankRefundsOfOtherNotesCents } = await import("@/lib/bank-refund-void-scan");
+      expect(await bankRefundsOfOtherNotesCents(db, { id: PAYMENT_ID, bookingId: BOOKING_ID, refundedAmountCents: 100_00 }, 100_00)).toBe(40_00);
+    });
 
     /** CN-0123 retired while CN-0124 covers the refund, so the nightly job marks it spare. */
     async function markedSpare() {
@@ -1096,6 +1115,23 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await db.xeroObjectLink.create({ data: { ...linkData(separateId, 50_00, { perDelta: true, handBackTaskId: `${P}separate` }), xeroObjectNumber: "CN-0200", createdAt: new Date() } });
       await undoLink(noteId);
       expect(await books()).toMatchObject({ refunded: 170_00, detail: 50_00, noted: 170_00 });
+    });
+    it.each([["names the refund it answers", true], ["names none", false]] as const)("MUTATION (two known from their notes, separate refund since): the note comes back only where the newer note %s", async (_name, named) => {
+      // $30 more is known only from CN-0150, so the notes that stand already pass the refunds on record.
+      const noteId = await knownFromItsNote();
+      const olderId = await clubNote("older", 30_00, { number: "CN-0150" });
+      await db.xeroObjectLink.create({ data: { ...linkData(olderId, 30_00, { perDelta: true }), xeroObjectNumber: "CN-0150" } });
+      await handBack(`${P}separate`, 40_00);
+      const separateId = await clubNote("separate", 40_00, { number: "CN-0200" });
+      await db.xeroObjectLink.create({ data: { ...linkData(separateId, 40_00, { perDelta: true, ...(named ? { handBackTaskId: `${P}separate` } : {}) }), xeroObjectNumber: "CN-0200", createdAt: new Date() } });
+      if (named) {
+        await undoLink(noteId);
+        expect(await books()).toMatchObject({ refunded: 190_00, detail: 40_00, noted: 190_00 });
+      } else {
+        const { message } = await refusal(undoLink(noteId));
+        expect(message).toContain("another credit note was recorded for this payment");
+        expect(message).toContain("If it records a refund of its own, have the payment's records checked first.");
+      }
     });
     it("MUTATION (known from its note, more than was paid): it stays retired where the total would pass what the member paid", async () => {
       const noteId = await knownFromItsNote();

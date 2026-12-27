@@ -11007,8 +11007,8 @@ change's note only with newer notes and unfinished creates of the same review
 scope (`linkReviewTaskId`, `queuedReviewTaskId`). On a payment it measures cover
 against the refunds a refund note answers (`refundNoteCashCents`): a card
 payment's `resolveRefundNoteEligibleCash`, and a bank payment's refund detail
-less account credit and the refunds whose notes have another role
-(`bankRefundsOfOtherNotesCents`). It refuses first where another live or
+less account credit, card refunds of money Xero never had and the refunds
+whose notes have another role (`bankRefundsOfOtherNotesCents`). It refuses first where another live or
 hand-resolved note names the same hand-back and the notes come to more than it
 paid (`noteOfSameHandBack`). Stated limit: a duplicate older than the
 retirement that names no hand-back is refused only above the payment's whole
@@ -11019,7 +11019,9 @@ follow-up may be for the same refund. A refund request's note is always asked
 about the hand-back; a card payment is never asked, as Stripe's refunds decide
 its total. A refund known only from its note (`knownOnlyFromThisNote`) comes
 back beside others of different amounts, noted before or since, up to what was
-paid. A
+paid. Where the other notes already pass the refunds on record, one noted since
+must name the hand-back it answers, or the undo is refused and the records
+checked. A
 follow-up proved to be for the same refund (both notes name one hand-back, for
 one amount) is closed with the note's own.
 

@@ -1371,8 +1371,9 @@ re-confirm** item for another note may be the same refund: the message names
 the item and what to do with it. Put an item dismissed as **the club
 keeps it** back on the queue first. Undo closes open re-confirmation items,
 restores the links and recounts every payment reached: no second payout or
-credit note. If interrupted, refresh and retry; if the page then offers no Undo,
-or only the closing Xero check failed, use **Sync from Xero now** on the booking. See the
+credit note. If interrupted, refresh and retry from any booking the note is on;
+if none offers Undo, or only the closing Xero check failed, use **Sync from Xero
+now** on the booking. See the
 [recovery procedure](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336).
 
 **Sync everything from Xero now**, on **Admin → Finance → Xero Sync**, runs the

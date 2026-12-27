@@ -13,7 +13,9 @@ import {
   type BankRefundVoidMarkerOutcome,
 } from "@/lib/bank-refund-void-marker";
 import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow-up-copy";
-import { bankRefundsOfOtherNotesCents, noteHandBackTaskId, recordedBankRefundsCents } from "@/lib/bank-refund-void-scan";
+import { bankRefundsOfOtherNotesCents, lineCents, noteHandBackTaskId, recordedBankRefundsCents } from "@/lib/bank-refund-void-scan";
+import { liveLines } from "@/lib/booking-ledger-modification-posting";
+import { findPostedSettlementLines } from "@/lib/booking-ledger-read";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -239,14 +241,19 @@ async function bookingChangeNoteReplacement(db: Db, link: StoredRefundNoteLink, 
   return creates.some((row) => row.queueType !== XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE && queuedReviewTaskId(row) === scope) ? "waiting" : null;
 }
 
-/** Whether a live note, or one an officer resolved by hand, was recorded on the payment since the retirement. */
-async function newerPaymentNote(db: Db, paymentId: string, since: Date): Promise<boolean> {
+/**
+ * Whether a live note, or one an officer resolved by hand, was recorded on the payment since the retirement. Given
+ * `ownRefundsOf`, a note that names the hand-back it answers is passed over: it is for that refund, not this one.
+ */
+async function newerPaymentNote(db: Db, paymentId: string, since: Date, ownRefundsOf?: ResolvedRefundCreditNoteCoverage): Promise<boolean> {
   const live = (await refundNoteIdSets(paymentId, db)).live;
-  const newerLink = await db.xeroObjectLink.findFirst({
-    where: { id: { in: (await readRefundNoteLinks(paymentId, db)).filter((other) => live.has(other.xeroObjectId)).map((other) => other.id) }, createdAt: { gte: since } }, select: { id: true },
-  });
-  if (newerLink) return true;
-  return (await db.xeroSyncOperation.findFirst({ where: { ...paymentRefundNoteCreateRowsWhere(paymentId), manuallyResolvedAt: { gte: since } }, select: { id: true } })) !== null;
+  const ids: string[] = [];
+  for (const other of await readRefundNoteLinks(paymentId, db)) {
+    if (live.has(other.xeroObjectId) && (!ownRefundsOf || (await noteHandBackTaskId(db, paymentId, other)) === null)) ids.push(other.id);
+  }
+  if (await db.xeroObjectLink.findFirst({ where: { id: { in: ids }, createdAt: { gte: since } }, select: { id: true } })) return true;
+  const unnamed = ownRefundsOf && { id: { in: ownRefundsOf.countedRows.filter((row) => row.handBackTaskId === null).map((row) => row.operationId) } };
+  return (await db.xeroSyncOperation.findFirst({ where: { ...paymentRefundNoteCreateRowsWhere(paymentId), manuallyResolvedAt: { gte: since }, ...unnamed }, select: { id: true } })) !== null;
 }
 
 /** Of a payment's refund detail, the refunds a `REFUND_CREDIT_NOTE` answers: never account credit, nor a refund whose note has another role. */
@@ -255,14 +262,21 @@ async function refundNoteCashCents(db: Db, payment: RefundedPayment, detailCents
   return Math.max(0, detailCents - (await bankRefundsOfOtherNotesCents(db, payment, detailCents)));
 }
 
+/** What a hand-back paid: its live bank line where it has one, since netting can leave a review's below the amount confirmed. */
+async function handBackPaidCents(db: Db, bookingId: string, taskId: string): Promise<number | null> {
+  const line = liveLines(await findPostedSettlementLines(db, bookingId, { kind: "BANK_REFUND" })).find((one) => one.anchorKind === "REVIEW_TASK" && one.anchorId === taskId);
+  if (line) return lineCents(line);
+  return (await db.manualRefundTask.findUnique({ where: { id: taskId }, select: { amountCents: true } }))?.amountCents ?? null;
+}
+
 /**
  * The note that already records this one's refund, if any: a live one, or one an officer resolved by hand, naming the
  * same hand-back, where the two come to more than that hand-back paid. Notes sharing one hand-back between them fit it.
  */
-async function noteOfSameHandBack(db: Db, link: StoredRefundNoteLink, amountCents: number, resolved: ResolvedRefundCreditNoteCoverage): Promise<{ number: string | null } | null> {
+async function noteOfSameHandBack(db: Db, link: StoredRefundNoteLink, bookingId: string, amountCents: number, resolved: ResolvedRefundCreditNoteCoverage): Promise<{ number: string | null } | null> {
   const paymentId = link.localId;
   const taskId = await noteHandBackTaskId(db, paymentId, link);
-  const paidCents = taskId === null ? null : (await db.manualRefundTask.findUnique({ where: { id: taskId }, select: { amountCents: true } }))?.amountCents ?? null;
+  const paidCents = taskId === null ? null : await handBackPaidCents(db, bookingId, taskId);
   if (paidCents === null) return null;
   const same = resolved.countedRows.filter((row) => row.handBackTaskId === taskId).map((row) => ({ number: row.xeroObjectNumber, cents: row.amountCents ?? 0 }));
   const live = (await refundNoteIdSets(paymentId, db)).live;
@@ -270,20 +284,20 @@ async function noteOfSameHandBack(db: Db, link: StoredRefundNoteLink, amountCent
     if (!live.has(other.xeroObjectId) || (await noteHandBackTaskId(db, paymentId, other)) !== taskId) continue;
     same.push({ number: other.xeroObjectNumber, cents: (await recordedRefundNoteAmountCents(paymentId, other, db)) ?? 0 });
   }
-  return same.length > 0 && same.reduce((sum, other) => sum + other.cents, amountCents) > paidCents ? same[0] : null;
+  return same.length > 0 && same.reduce((sum, other) => sum + other.cents, amountCents) > paidCents ? (same[0] ?? null) : null;
 }
 
 /**
  * Whether a bank payment's note records a refund the app knew only from that note, beside refunds of its own: it names
- * no hand-back, and no refund, live note, item or total on the payment is for its amount, so nothing there can be the
- * same refund. A refund made up of several others is not looked for.
+ * no hand-back, and no refund, live note, item or total on the payment is for its amount (a live note whose amount cannot
+ * be read might be), so nothing there can be the same refund. A refund made up of several others is not looked for.
  */
 async function knownOnlyFromThisNote(db: Db, payment: RefundedPayment, link: StoredRefundNoteLink, amountCents: number, totalsCents: readonly number[]): Promise<boolean> {
   if (payment.source === PaymentSource.STRIPE || totalsCents.includes(amountCents) || (await noteHandBackTaskId(db, payment.id, link)) !== null) return false;
   if ((await recordedBankRefundsCents(db, payment)).includes(amountCents)) return false;
   const live = (await refundNoteIdSets(payment.id, db)).live;
   for (const other of await readRefundNoteLinks(payment.id, db)) {
-    if (live.has(other.xeroObjectId) && (await recordedRefundNoteAmountCents(payment.id, other, db)) === amountCents) return false;
+    if (live.has(other.xeroObjectId) && ((await recordedRefundNoteAmountCents(payment.id, other, db)) ?? amountCents) === amountCents) return false;
   }
   return true;
 }
@@ -350,11 +364,11 @@ export async function refuseReplacedRetiredNote(
   const resolved = await readResolvedRefundCreditNoteCoverage(paymentId, db);
   if (resolved.unreadableOperationIds.length > 0) refuse("Refund-note coverage could not be read. Resolve the Xero operation before undoing. Nothing was changed.");
   const cannotCount = (because: string, next: string) => refuse(`${name} cannot be counted again: ${because}. Nothing was changed. ${next}`);
-  const twin = await noteOfSameHandBack(db, link, input.amountCents, resolved);
-  if (twin) {
-    const other = twin.number ?? "the other one";
-    cannotCount(`${twin.number ? `credit note ${twin.number}` : "another credit note"} already records the same refund`, `Void whichever of the two is the duplicate in Xero. If that is ${other}, then undo the retirement of ${link.xeroObjectNumber ?? "this credit note"} again.`);
-  }
+  const haveChecked = "If it records a refund of its own, have the payment's records checked first.";
+  const twin = await noteOfSameHandBack(db, link, payment.bookingId, input.amountCents, resolved);
+  if (twin?.number) cannotCount(`credit note ${twin.number} already records the same refund`, `Void whichever of the two is the duplicate in Xero. If that is ${twin.number}, then undo the retirement of ${link.xeroObjectNumber ?? "this credit note"} again.`);
+  // One recorded by hand with no number cannot be named or voided from here.
+  if (twin) cannotCount("another credit note already records the same refund", haveChecked);
   const detail = await db.paymentTransaction.aggregate({ where: { paymentId }, _sum: { refundedAmountCents: true } });
   const detailCents = Math.max(0, detail._sum.refundedAmountCents ?? 0);
   // What the open follow-ups about this refund took back out of the records goes back with the undo.
@@ -374,12 +388,13 @@ export async function refuseReplacedRetiredNote(
       // Another note's item with no amount could be for this one's.
       ...others.unproven.map((task) => task.amountCents ?? input.amountCents),
     ]));
-  // Known only from this note, beside notes that each answer a refund on record: none of them, nor their items, is about it.
+  // Known only from this note, beside notes that each answer a refund on record: none of them, nor their items, is about
+  // it. Where the others come to more than that, only a newer note that names the refund it answers is passed over.
   if (!knownFromNote || coveredElsewhereCents > noteCashCents) {
     if (maybeSame) refuse(await maybeSameRefundMessage(db, link, maybeSame));
-    if (await newerPaymentNote(db, paymentId, since)) replaced("another credit note was recorded for this payment");
+    if (await newerPaymentNote(db, paymentId, since, knownFromNote ? resolved : undefined)) replaced("another credit note was recorded for this payment", ` ${haveChecked}`);
   }
-  const twice = (because: string) => cannotCount(`${because}, so it could record one refund twice`, "If it records a refund of its own, have the payment's records checked first.");
+  const twice = (because: string) => cannotCount(`${because}, so it could record one refund twice`, haveChecked);
   if (knownFromNote) {
     // The refunds on record, this one, and those another note's open item is still asking about.
     const askedCents = others.unproven.reduce((sum, task) => sum + (task.status === "OPEN" ? Math.max(0, task.amountCents ?? 0) : 0), 0);

@@ -266,8 +266,8 @@ async function refundNoteHandBackTasks(db: Reader, paymentId: string): Promise<M
 
 /**
  * #5678 (`INV-PAY-188`): what of a bank payment's refund detail NO `REFUND_CREDIT_NOTE` answers, positive cents: its
- * booking edits', refund requests' and reviews' refunds, whose notes have another role, and what went back as account
- * credit. Left in, they make false room for a refund note that was replaced. Account credit no refund record holds (some
+ * booking edits', refund requests' and reviews' refunds, whose notes have another role, card refunds of money Xero never
+ * had (`resolveRefundNoteEligibleCash`), and what went back as account credit. Left in, they make false room for a refund note that was replaced. Account credit no refund record holds (some
  * paths write only the credit) was never in the detail, so no more is left out than bank lines and card refunds leave unexplained.
  */
 export async function bankRefundsOfOtherNotesCents(db: Reader, payment: { id: string; bookingId: string; refundedAmountCents: number }, detailCents: number): Promise<number> {
@@ -275,8 +275,10 @@ export async function bankRefundsOfOtherNotesCents(db: Reader, payment: { id: st
   const others = (await completedRefundTasks(db, payment.id)).filter((task) => task.notedAs === "another-role");
   const reviews = new Set(others.filter((task) => task.review).map((task) => task.id));
   const reviewLines = bankLines.filter((line) => line.anchorKind === "REVIEW_TASK" && reviews.has(line.anchorId));
-  const notBankedCents = Math.max(0, detailCents - bankLines.reduce((sum, line) => sum + lineCents(line), 0) - (await cardRefundCashCents(db, payment)));
-  return others.filter((task) => !task.review).reduce((sum, task) => sum + Math.max(0, task.amountCents ?? 0), 0)
+  const card = await resolveRefundNoteEligibleCash(payment, db);
+  const unnotedCardCents = card.lateCaptureExcludedCents + card.neverReceivedExcludedCents;
+  const notBankedCents = Math.max(0, detailCents - bankLines.reduce((sum, line) => sum + lineCents(line), 0) - (await cardRefundCashCents(db, payment)) - unnotedCardCents);
+  return unnotedCardCents + others.filter((task) => !task.review).reduce((sum, task) => sum + Math.max(0, task.amountCents ?? 0), 0)
     + reviewLines.reduce((sum, line) => sum + lineCents(line), 0)
     + Math.min(notBankedCents, await accountCreditDispositionCents(db, payment.bookingId));
 }
@@ -353,7 +355,7 @@ async function readPaymentHandBacks(db: Reader, paymentId: string, bookingId: st
 }
 
 /** A line's refund, positive cents (a hand-back line is a credit to the member). */
-function lineCents(line: PostedSettlementLine): number {
+export function lineCents(line: PostedSettlementLine): number {
   return -line.sign * line.unitCents * line.quantity;
 }
 

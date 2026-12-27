@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   recordedCents: vi.fn(), idSets: vi.fn(), requestNotes: vi.fn(), noteLinks: vi.fn(), blocking: vi.fn(), coverage: vi.fn(), coveredElsewhere: vi.fn(), eligible: vi.fn(), upsert: vi.fn(),
-  otherRoleRefunds: vi.fn(), recordedRefunds: vi.fn(), handBackOf: vi.fn(), audit: vi.fn(),
+  otherRoleRefunds: vi.fn(), recordedRefunds: vi.fn(), handBackOf: vi.fn(), bankLines: vi.fn(), audit: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -31,6 +31,7 @@ vi.mock("@/lib/xero-sync", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-sync")), upsertXeroObjectLink: h.upsert,
 }));
 
+vi.mock("@/lib/booking-ledger-read", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/booking-ledger-read")), findPostedSettlementLines: h.bankLines }));
 vi.mock("@/lib/bank-refund-void-scan", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/bank-refund-void-scan")), bankRefundsOfOtherNotesCents: h.otherRoleRefunds, recordedBankRefundsCents: h.recordedRefunds, noteHandBackTaskId: h.handBackOf,
 }));
@@ -88,6 +89,8 @@ const ask = (db: ReturnType<typeof fakeDb>, input: { link?: Link; amountCents?: 
 const refused = (run: Promise<unknown>) => run.then(() => null, (error: { message: string; status: number }) => ({ message: error.message, status: error.status }));
 const REPLACED = (because: string) => ({ status: 409, message: `Credit note CN-0120 was replaced after it was retired: ${because}. Counting it again would record one refund twice, so nothing was changed.` });
 
+const REPLACED_BY_ANOTHER = { status: 409, message: `${REPLACED("another credit note was recorded for this payment").message} If it records a refund of its own, have the payment's records checked first.` };
+
 const ALREADY_COVERED = "this payment's other credit notes already cover the refunds its records show";
 const TOO_MUCH = "with it, this payment's credit notes would come to more than was refunded";
 const CANNOT_COUNT = (because: string) => ({ status: 409, message: `Credit note CN-0120 cannot be counted again: ${because}, so it could record one refund twice. Nothing was changed. If it records a refund of its own, have the payment's records checked first.` });
@@ -104,6 +107,7 @@ beforeEach(() => {
   h.otherRoleRefunds.mockResolvedValue(0);
   h.recordedRefunds.mockResolvedValue([]);
   h.handBackOf.mockResolvedValue(null);
+  h.bankLines.mockResolvedValue([]);
   h.recordedCents.mockResolvedValue(12_000);
 });
 
@@ -277,8 +281,8 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     expect(quiet.xeroObjectLink.findFirst).toHaveBeenCalledWith({ where: { id: { in: ["link-new"] }, createdAt: { gte: new Date(RETIRED_AT) } }, select: { id: true } });
     expect(quiet.xeroSyncOperation.findFirst).toHaveBeenCalledWith({ where: { ...paymentRefundNoteCreateRowsWhere("pay-1"), manuallyResolvedAt: { gte: new Date(RETIRED_AT) } }, select: { id: true } });
 
-    expect(await refused(ask(fakeDb({ refundedCents: null, newerLink: true })))).toEqual(REPLACED("another credit note was recorded for this payment"));
-    expect(await refused(ask(fakeDb({ refundedCents: null, newerResolved: true })))).toEqual(REPLACED("another credit note was recorded for this payment"));
+    expect(await refused(ask(fakeDb({ refundedCents: null, newerLink: true })))).toEqual(REPLACED_BY_ANOTHER);
+    expect(await refused(ask(fakeDb({ refundedCents: null, newerResolved: true })))).toEqual(REPLACED_BY_ANOTHER);
   });
 
   it("measures 'since' from the link's creation for a note retired before retirements recorded when", async () => {
@@ -389,6 +393,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     it.each<[string, () => ReturnType<typeof fakeDb>, string]>([
       ["it names a hand-back", () => { h.handBackOf.mockResolvedValue("task-refund"); return beside(); }, ALREADY_COVERED],
       ["a refund on record is for its amount", () => { const db = beside(); h.recordedRefunds.mockResolvedValue([5_000, 12_000]); return db; }, ALREADY_COVERED],
+      ["another live note's amount cannot be read", () => { h.idSets.mockResolvedValue({ live: new Set(["cn-live"]), cancelled: new Set() }); h.noteLinks.mockResolvedValue([{ id: "link-live", xeroObjectId: "cn-live" }]); h.recordedCents.mockResolvedValue(null); return beside(); }, ALREADY_COVERED],
       ["another live note is for its amount", () => { h.idSets.mockResolvedValue({ live: new Set(["cn-live"]), cancelled: new Set() }); h.noteLinks.mockResolvedValue([{ id: "link-live", xeroObjectId: "cn-live" }]); return beside(); }, ALREADY_COVERED],
       ["a note recorded by hand is for its amount", () => { h.coverage.mockResolvedValue({ unreadableOperationIds: [], countedRows: [{ amountCents: 12_000 }] }); return beside(); }, ALREADY_COVERED],
       ["the payment's refunds come to its amount", () => { const db = beside({ refundedCents: 12_000 }); h.coveredElsewhere.mockResolvedValue(12_000); return db; }, ALREADY_COVERED],
@@ -399,11 +404,28 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     ])("MUTATION: not when %s", async (_name, state, because) => {
       expect(await refused(ask(state()))).toEqual(CANNOT_COUNT(because));
     });
-    it("MUTATION: comes back beside that refund's note recorded since, but not where the notes already pass the refunds on record", async () => {
+    it("MUTATION: comes back beside that refund's note recorded since; where the notes already pass the refunds on record, only if that note names its refund", async () => {
+      h.idSets.mockResolvedValue({ live: new Set(["cn-newer"]), cancelled: new Set() });
+      h.noteLinks.mockResolvedValue([{ id: "link-newer", xeroObjectId: "cn-newer" }]);
+      h.recordedCents.mockResolvedValue(5_000);
       await expect(ask(beside({ newerLink: true }))).resolves.toBeUndefined();
-      const above = beside({ newerLink: true });
-      h.coveredElsewhere.mockResolvedValue(5_001);
-      expect(await refused(ask(above))).toEqual(REPLACED("another credit note was recorded for this payment"));
+      const above = () => { const db = beside({ newerLink: true }); h.coveredElsewhere.mockResolvedValue(5_001); return db; };
+      expect(await refused(ask(above()))).toEqual(REPLACED_BY_ANOTHER);
+      h.handBackOf.mockImplementation(async (_db: unknown, _id: unknown, note: { xeroObjectId: string }) => (note.xeroObjectId === "cn-newer" ? "task-separate" : null));
+      const answersItsRefund = above();
+      answersItsRefund.xeroObjectLink.findFirst.mockResolvedValue(null);
+      await expect(ask(answersItsRefund)).resolves.toBeUndefined();
+      expect(answersItsRefund.xeroObjectLink.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: [] } }) }));
+      // The same of one an officer resolved by hand since.
+      h.noteLinks.mockResolvedValue([]);
+      const byHand = (handBackTaskId: string | null) => { const db = above(); db.xeroObjectLink.findFirst.mockResolvedValue(null); h.coverage.mockResolvedValue({ unreadableOperationIds: [], countedRows: [{ operationId: "op-newer", handBackTaskId, amountCents: 5_000 }] }); return db; };
+      const resolvedSince = byHand(null);
+      resolvedSince.xeroSyncOperation.findFirst.mockResolvedValue({ id: "op-newer" });
+      expect(await refused(ask(resolvedSince))).toEqual(REPLACED_BY_ANOTHER);
+      expect(resolvedSince.xeroSyncOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ["op-newer"] } }) }));
+      const answersItsOwn = byHand("task-separate");
+      await expect(ask(answersItsOwn)).resolves.toBeUndefined();
+      expect(answersItsOwn.xeroSyncOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: [] } }) }));
     });
     it("MUTATION: comes back beside another note's open item for a different amount, counted towards what was paid", async () => {
       const item = (amountCents: number | null) => ({ otherFollowUps: [{ id: "task-other", status: "OPEN", amountCents, occurrenceKey: "bank-refund-void:pay-1:cn-2", reviewContext: null }] });
@@ -422,7 +444,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
   });
 
   describe("another note naming the same hand-back", () => {
-    const ALREADY = (first: string, last: string) => ({ status: 409, message: `Credit note CN-0120 cannot be counted again: ${first} already records the same refund. Nothing was changed. Void whichever of the two is the duplicate in Xero. If that is ${last}, then undo the retirement of CN-0120 again.` });
+    const ALREADY = (number: string) => ({ status: 409, message: `Credit note CN-0120 cannot be counted again: credit note ${number} already records the same refund. Nothing was changed. Void whichever of the two is the duplicate in Xero. If that is ${number}, then undo the retirement of CN-0120 again.` });
     /** The records have room for both, so only the hand-back both name can tell. */
     const named = (handBackCents: number | null) => {
       h.handBackOf.mockResolvedValue("task-refund");
@@ -432,13 +454,22 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     it("MUTATION: refuses beside a live one, or one an officer resolved by hand, that already records it", async () => {
       h.idSets.mockResolvedValue({ live: new Set(["cn-2"]), cancelled: new Set<string>() });
       h.noteLinks.mockResolvedValue([{ id: "link-2", xeroObjectId: "cn-2", xeroObjectNumber: "CN-0121" }]);
-      expect(await refused(ask(named(12_000)))).toEqual(ALREADY("credit note CN-0121", "CN-0121"));
+      expect(await refused(ask(named(12_000)))).toEqual(ALREADY("CN-0121"));
       h.idSets.mockResolvedValue({ live: new Set<string>(), cancelled: new Set(["cn-2"]) });
       const byHand = (...taskIds: string[]) => h.coverage.mockResolvedValue({ unreadableOperationIds: [], countedRows: taskIds.map((handBackTaskId) => ({ handBackTaskId, amountCents: 12_000, xeroObjectNumber: null })) });
       byHand("task-another");
       await expect(ask(named(12_000))).resolves.toBeUndefined();
       byHand("task-refund", "task-another");
-      expect(await refused(ask(named(12_000)))).toEqual(ALREADY("another credit note", "the other one"));
+      expect(await refused(ask(named(12_000)))).toEqual({ status: 409, message: "Credit note CN-0120 cannot be counted again: another credit note already records the same refund. Nothing was changed. If it records a refund of its own, have the payment's records checked first." });
+    });
+    it("MUTATION: measures a review's notes against the bank refund it made, where netting left that below the amount confirmed", async () => {
+      h.idSets.mockResolvedValue({ live: new Set(["cn-2"]), cancelled: new Set<string>() });
+      h.noteLinks.mockResolvedValue([{ id: "link-2", xeroObjectId: "cn-2", xeroObjectNumber: "CN-0121" }]);
+      const line = (anchorKind: string, anchorId: string) => ({ id: `line-${anchorId}`, reversesLineId: null, kind: "BANK_REFUND", anchorKind, anchorId, quantity: 1, unitCents: 12_000, sign: -1 });
+      h.bankLines.mockResolvedValue([line("REVIEW_TASK", "task-another"), line("REFUND_TASK", "task-refund")]);
+      await expect(ask(named(24_000))).resolves.toBeUndefined();
+      h.bankLines.mockResolvedValue([line("REVIEW_TASK", "task-refund")]);
+      expect(await refused(ask(named(24_000)))).toEqual(ALREADY("CN-0121"));
     });
     it("MUTATION: comes back where the notes share the hand-back between them, name different ones, or it has no amount", async () => {
       h.idSets.mockResolvedValue({ live: new Set(["cn-2"]), cancelled: new Set<string>() });
@@ -458,7 +489,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
       return fakeDb({ refundedCents: 12_000, payment: { source: "INTERNET_BANKING", xeroRefundCreditNoteId: null }, ...state });
     };
     it("MUTATION: the other refund makes no room for a note that was replaced", async () => {
-      expect(await refused(ask(paid({ newerLink: true }), { amountCents: 6_000 }))).toEqual(REPLACED("another credit note was recorded for this payment"));
+      expect(await refused(ask(paid({ newerLink: true }), { amountCents: 6_000 }))).toEqual(REPLACED_BY_ANOTHER);
     });
     it("a later refund with its own note leaves room for this one", async () => {
       await expect(ask(paid({ newerLink: true, refundedCents: 18_000 }), { amountCents: 6_000 })).resolves.toBeUndefined();
@@ -475,9 +506,9 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
 
     it("MUTATION: refuses when a note recorded since the retirement already covers the cash", async () => {
       const db = replacedByEqualNote({ newerLink: true });
-      expect(await refused(ask(db))).toEqual(REPLACED("another credit note was recorded for this payment"));
+      expect(await refused(ask(db))).toEqual(REPLACED_BY_ANOTHER);
       expect(h.eligible).toHaveBeenCalledWith(expect.objectContaining({ source: "STRIPE" }), db);
-      expect(await refused(ask(replacedByEqualNote({ newerResolved: true })))).toEqual(REPLACED("another credit note was recorded for this payment"));
+      expect(await refused(ask(replacedByEqualNote({ newerResolved: true })))).toEqual(REPLACED_BY_ANOTHER);
     });
 
     it("lets it back when nothing was recorded since: its cover stood above the cash before it was retired", async () => {

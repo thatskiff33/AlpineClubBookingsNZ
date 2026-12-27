@@ -4054,8 +4054,10 @@ itself tells you to.
 An unfinished retirement recount does not prevent Undo. If Undo stops part
 way, refresh and retry from any payment the note is on: it finishes the marked
 links and open items left behind. If the refreshed page no longer offers Undo,
-the records are back and only the recount is owed: open the booking and use
-**Sync from Xero now**, which does that recount.
+this payment's records are back. Where the note is also on another booking's
+payment, look there and undo it if it is still offered. Otherwise only the
+recount is owed: open the booking and use **Sync from Xero now**, which does
+that recount.
 A note that recorded several refunds may then show some items closed and one
 open. If that last item is answered another way instead, the refunds already
 put back are listed on **Stuck States** to pick again.
