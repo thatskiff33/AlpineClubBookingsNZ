@@ -85,6 +85,12 @@ export function approvedAppealRefundedCents(approvedAmountCents: number, outcome
   return Math.max(0, approvedAmountCents - Math.max(0, stillOwedCents))
 }
 
+/**
+ * Said where only the approval's audit records a card refund (`not_queued`): nothing marks it paid another way, so it
+ * reads as not made for ever. The officers' line and the member's both say it.
+ */
+const REFUND_ANOTHER_WAY_NOT_SHOWN = "A refund made another way does not show here"
+
 /** An approved appeal's outstanding parts, as the screen lists them under "Refunded" (`readApprovedAppealOutcomes`). */
 export function refundAppealOutstandingLines(
   outcome: Partial<ApprovedAppealOutcome>,
@@ -99,7 +105,7 @@ export function refundAppealOutstandingLines(
       `${cardRefundNotQueuedMessage(
         { refusedCents: outcome.cardRefundRefusedCents ?? 0, unansweredCents: outcome.cardRefundUnansweredCents ?? 0 },
         formatAmount,
-      )} A refund made another way does not show here: check and record it.`,
+      )} ${REFUND_ANOTHER_WAY_NOT_SHOWN}: check and record it.`,
     )
   }
   if ((outcome.handBackOwedCents ?? 0) > 0) lines.push(`${formatAmount(outcome.handBackOwedCents ?? 0)} is still to be refunded by bank transfer.`)
@@ -117,11 +123,14 @@ export function refundAppealOutstandingLines(
  * ALP-1192 (`INV-PAY-118`): what has become of an approved appeal, as its member's screens and an AI app connection
  * carry it. Projected from the officers' own reading, never worked out again; each approved cent is in one field.
  * It leaves out what only an officer acts on: whether a card refund is being retried, was refused or got no answer.
+ * Until ALP-1200, `refundedAmountCents` can still count a card refund that failed later or was never planned.
  */
 export interface MemberAppealOutcome {
   refundedAmountCents: number
-  /** By card, not confirmed as made: retrying, stopped, refused, or unanswered by Stripe. */
+  /** By card, not confirmed as made: retrying, or stopped. */
   cardPendingAmountCents: number
+  /** The same, on an old appeal whose retry row was never written (`not_queued`): paid another way, it stays here. */
+  cardUntrackedAmountCents: number
   /** By bank transfer or in cash, not yet paid. The open refund task does not say which. */
   bankOrCashOwedAmountCents: number
   /**
@@ -135,9 +144,12 @@ export interface MemberAppealOutcome {
 
 export function memberAppealOutcome(approvedAmountCents: number | null, outcome: Partial<ApprovedAppealOutcome>): MemberAppealOutcome {
   const declinedAmountCents = outcome.handBackDeclinedCents ?? 0
+  const cardOwedCents = outcome.cardRefundOwedCents ?? 0
+  const untracked = outcome.cardRefundState === "not_queued"
   return {
     refundedAmountCents: approvedAppealRefundedCents(approvedAmountCents ?? 0, outcome),
-    cardPendingAmountCents: outcome.cardRefundOwedCents ?? 0,
+    cardPendingAmountCents: untracked ? 0 : cardOwedCents,
+    cardUntrackedAmountCents: untracked ? cardOwedCents : 0,
     bankOrCashOwedAmountCents: outcome.handBackOwedCents ?? 0,
     closedUnpaidAmountCents: (outcome.handBackDismissedCents ?? 0) - declinedAmountCents + (outcome.cardRefundClosedUnpaidCents ?? 0),
     declinedAmountCents,
@@ -145,18 +157,21 @@ export function memberAppealOutcome(approvedAmountCents: number | null, outcome:
 }
 
 /**
- * The lines under an approved appeal's "Refunded", wherever the member reads it. Never "you": a linked guest, a group
- * organiser or an officer may be the reader. `stillToPay` is apart because it is the owner's money still being handed
- * back, which the booking page keeps from a linked guest (#3991).
+ * The lines under an approved appeal, wherever the member reads it. Each stands without a "Refunded" figure above it: the
+ * Cancellation Outcome card shows none. Never "you": a linked guest, a group organiser or an officer may be the reader.
+ * `stillToPay` is apart because it is the owner's money still being handed back, which the booking page keeps from a
+ * linked guest (#3991).
  */
 export function memberAppealLines(
   outcome: Partial<MemberAppealOutcome>,
   formatAmount: (cents: number) => string,
 ): { stillToPay: string[]; notRefunded: string[] } {
   const line = (cents: number | undefined, words: string) => (cents ? [`${formatAmount(cents)} ${words}`] : [])
+  const cardNotConfirmed = "of the card refund has not been confirmed as made yet."
   return {
     stillToPay: [
-      ...line(outcome.cardPendingAmountCents, "of the card refund has not been confirmed as made yet."),
+      ...line(outcome.cardPendingAmountCents, cardNotConfirmed),
+      ...line(outcome.cardUntrackedAmountCents, `${cardNotConfirmed} ${REFUND_ANOTHER_WAY_NOT_SHOWN}.`),
       ...line(outcome.bankOrCashOwedAmountCents, "is still to be refunded by bank transfer or in cash."),
     ],
     notRefunded: [

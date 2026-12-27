@@ -367,7 +367,7 @@ describe("what has become of an approved appeal, as the member's own screens rea
     const outcome = (await readMemberAppealOutcomes(store as never, "p-1", [appeal])).get("rq-1")!;
     return { outcome, ...memberAppealLines(outcome, amount) };
   }
-  const NOTHING_LEFT = { cardPendingAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0 };
+  const NOTHING_LEFT = { cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0 };
 
   it.each([
     ["owed", [task({ status: "OPEN" })], { refundedAmountCents: 0, bankOrCashOwedAmountCents: 8_000 }, ["$80 is still to be refunded by bank transfer or in cash."], []],
@@ -391,6 +391,24 @@ describe("what has become of an approved appeal, as the member's own screens rea
         notRefunded: [],
       });
     }
+  });
+
+  // The audit row alone records it, so a refund paid another way never clears it: the member is told so, as the officers
+  // are. MUTATION: the caveat on every unconfirmed card refund fails the case above; on none, this one.
+  const untracked = () => db({
+    operations: [],
+    refunds: [],
+    refundedAmountCents: 0,
+    audits: [{ entityId: "rq-1", metadata: { cardRefundQueued: false, cardRefundUnqueued: { attemptedAt: "2026-06-20T00:00:00.000Z", plan: [{ paymentTransactionId: "txn-old", amountCents: 1_000 }] } } }],
+  });
+  it("an old card refund whose retry row was never written: a refund made another way does not show", async () => {
+    const card = { ...APPEAL, approvedAmountCents: 2_500 };
+    expect(await read(untracked(), card)).toEqual({
+      outcome: { ...NOTHING_LEFT, refundedAmountCents: 1_500, cardUntrackedAmountCents: 1_000 },
+      stillToPay: ["$10 of the card refund has not been confirmed as made yet. A refund made another way does not show here."],
+      notRefunded: [],
+    });
+    expect(refundAppealOutstandingLines((await outcomeOf(untracked()))!, amount).join(" ")).toContain("A refund made another way does not show here: check and record it.");
   });
 
   it("card plus bank: each part says what happened to it", async () => {
@@ -421,6 +439,7 @@ describe("what has become of an approved appeal, as the member's own screens rea
   it("agrees with the officers' Refunded in every state, and names nobody", async () => {
     const stores = [
       db(),
+      untracked(),
       db({ operations: [], refunds: [], tasks: [task({ status: "OPEN" })] }),
       db({ operations: [], refunds: [], tasks: [task({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" }), task({ status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", amountCents: 700 })] }),
     ];

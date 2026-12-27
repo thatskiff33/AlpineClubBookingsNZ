@@ -18,9 +18,13 @@ import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
  * #3991: for a viewer `canSeeOwnerCredit` excludes (a linked guest) the
  * projection hides the two account-credit lines (`showCancellationCreditLines`)
  * and the hand-back note, and gives a neutral badge; what was paid, refunded
- * and retained stays, which still lets the credit be worked out. ALP-1192: so
- * is what the latest appeal has refunded and still owes, by the same gate; what
- * of it was closed unpaid or declined is said to everyone.
+ * and retained stays, which still lets the credit be worked out. ALP-1192: what
+ * the latest appeal still owes is hidden from a linked guest by the same gate;
+ * what of it was closed unpaid or declined is shown to everyone.
+ *
+ * ALP-1192: the appeal says no "Refunded" figure, to anyone. The shared reading
+ * still counts a card refund that failed later or was never planned, so the
+ * figure could contradict what the page says is owed. ALP-1200 mends that.
  *
  * ALP-1001: the restored-credit line does not wait on a captured payment. A
  * booking paid wholly by account credit took no payment, and its cancellation
@@ -60,10 +64,8 @@ export function BookingCancellationOutcome({
     showCancellationCreditLines,
     latestRefundAppeal,
   } = payment;
-  const { latestAppealOutcome } = history;
-  const appealLines = memberAppealLines(latestAppealOutcome ?? {}, money.cents);
-  // #3991: money still being handed back is the owner's, so a linked guest reads neither it nor the "Refunded" figure
-  // it explains.
+  const appealLines = memberAppealLines(history.latestAppealOutcome ?? {}, money.cents);
+  // #3991: money still being handed back is the owner's, so it is hidden from a linked guest.
   const appealOutcomeLines = [...(showCancellationCreditLines ? appealLines.stillToPay : []), ...appealLines.notRefunded];
   return (
     <>
@@ -190,11 +192,6 @@ export function BookingCancellationOutcome({
                   {latestRefundAppeal.approvedAmountCents ? (
                     <span className="ml-2 text-muted-foreground">
                       Approved {money.cents(latestRefundAppeal.approvedAmountCents)}
-                    </span>
-                  ) : null}
-                  {latestRefundAppeal.approvedAmountCents && latestAppealOutcome && showCancellationCreditLines ? (
-                    <span className="ml-2 text-muted-foreground">
-                      Refunded {money.cents(latestAppealOutcome.refundedAmountCents)}
                     </span>
                   ) : null}
                   {latestRefundAppeal.approvedAmountCents

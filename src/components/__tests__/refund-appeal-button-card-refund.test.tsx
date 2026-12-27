@@ -44,6 +44,7 @@ describe("what has become of an approved appeal", () => {
     ["paid", { refundedAmountCents: 20_000 }, ["Refunded: $200.00"]],
     ["raised in error", { approvedAmountCents: 8_000, refundedAmountCents: 0, closedUnpaidAmountCents: 8_000 }, ["Refunded: $0.00", "$80.00 is not being paid under this appeal: the club checked this refund and closed it."]],
     ["declined in part", { refundedAmountCents: 12_000, declinedAmountCents: 8_000 }, ["Refunded: $120.00", "$80.00 was not refunded because the person it was owed to declined it."]],
+    ["an old card refund no row tracks", { approvedAmountCents: 12_000, refundedAmountCents: 0, cardUntrackedAmountCents: 12_000 }, ["Refunded: $0.00", "$120.00 of the card refund has not been confirmed as made yet. A refund made another way does not show here."]],
     ["card and bank both owed", { refundedAmountCents: 0, cardPendingAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, ["Refunded: $0.00", "$120.00 of the card refund has not been confirmed as made yet.", "$80.00 is still to be refunded by bank transfer or in cash."]],
   ])("%s", async (_state, row, lines) => {
     expect(await linesFor(row)).toEqual(lines);

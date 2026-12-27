@@ -147,8 +147,9 @@ describe("the cancellation outcome's retained line (#3811)", () => {
     expect(project(booking, LINKED_GUEST).retainedAfterCancellationCents).toBe(3_000);
   });
 
-  // ALP-1192 (`INV-PAY-118`): the approved amount stays as approved, and what became of it is said after it, in the
-  // appeal list's words.
+  // ALP-1192 (`INV-PAY-118`): the approved amount stays as approved, and what is owed, closed or declined of it is said
+  // after it, in the appeal list's words. The card says no "Refunded" figure: a card refund that failed later is still
+  // counted in it (ALP-1200). MUTATION: putting the figure back fails every case here that has some refunded.
   describe("what has become of the latest appeal", () => {
     const booking = { ...cancelledMarkedPaid([]), refundRequests: [{ id: "rr-1", status: "APPROVED", requestedAmountCents: null, approvedAmountCents: 20_000 }] };
     const linesFor = (outcome: Partial<MemberAppealOutcome> | null, viewer: typeof OFFICER = OWNER) => {
@@ -158,7 +159,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           money={money}
           payment={project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, viewer)}
           history={{
-            latestAppealOutcome: outcome && { refundedAmountCents: 0, cardPendingAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...outcome },
+            latestAppealOutcome: outcome && { refundedAmountCents: 0, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...outcome },
           }}
         />,
       );
@@ -169,18 +170,20 @@ describe("the cancellation outcome's retained line (#3811)", () => {
     const DECLINED = "$80.00 was not refunded because the person it was owed to declined it.";
 
     it.each([
-      ["paid", { refundedAmountCents: 20_000 }, ["Refunded $200.00"]],
-      ["part owed", { refundedAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, ["Refunded $120.00", OWED]],
-      ["part raised in error", { refundedAmountCents: 12_000, closedUnpaidAmountCents: 8_000 }, ["Refunded $120.00", CLOSED]],
-      ["part declined", { refundedAmountCents: 12_000, declinedAmountCents: 8_000 }, ["Refunded $120.00", DECLINED]],
+      ["read as refunded", { refundedAmountCents: 20_000 }, []],
+      ["part owed", { refundedAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, [OWED]],
+      ["part raised in error", { refundedAmountCents: 12_000, closedUnpaidAmountCents: 8_000 }, [CLOSED]],
+      ["part declined", { refundedAmountCents: 12_000, declinedAmountCents: 8_000 }, [DECLINED]],
     ])("%s, to the booker and officers", (_state, outcome, lines) => {
       expect(linesFor(outcome)).toEqual(["Approved $200.00", ...lines]);
       expect(linesFor(outcome, OFFICER)).toEqual(["Approved $200.00", ...lines]);
     });
 
-    // #3991: money still being handed back is the owner's, as the hand-back note above. What will not be paid is not.
-    it("a linked guest is not told what is still owed, nor a Refunded figure that would leave it unexplained", () => {
+    // #3991: money still being handed back is the owner's, as the hand-back note above. What was closed or declined is not.
+    // MUTATION: moving either of those lines behind the owner-only check fails here.
+    it("a linked guest is not told what is still owed, but is told what was closed or declined", () => {
       expect(linesFor({ refundedAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, LINKED_GUEST)).toEqual(["Approved $200.00"]);
+      expect(linesFor({ refundedAmountCents: 12_000, closedUnpaidAmountCents: 8_000 }, LINKED_GUEST)).toEqual(["Approved $200.00", CLOSED]);
       expect(linesFor({ refundedAmountCents: 12_000, declinedAmountCents: 8_000 }, LINKED_GUEST)).toEqual(["Approved $200.00", DECLINED]);
     });
 
