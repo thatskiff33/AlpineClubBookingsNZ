@@ -2996,13 +2996,15 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
   });
 });
 
+/** Each marker is in `body`, and they come in this order. */
+const inOrder = (body: string, markers: readonly string[], label: string) => {
+  const at = markers.map((marker) => body.indexOf(marker));
+  markers.forEach((marker, i) => expect(at[i], `${label}: ${marker} is missing`).toBeGreaterThanOrEqual(0));
+  for (let i = 1; i < at.length; i += 1) expect(at[i], `${label}: ${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]!);
+};
+
 describe("M5c credit writers keep the member credit key before rows, payments and journal posts (#4517)", () => {
   const source = (file: string) => stripComments(readFileSync(path.join(process.cwd(), file), "utf8"));
-  const inOrder = (body: string, markers: readonly string[], label: string) => {
-    const at = markers.map((marker) => body.indexOf(marker));
-    markers.forEach((marker, i) => expect(at[i], `${label}: ${marker} is missing`).toBeGreaterThanOrEqual(0));
-    for (let i = 1; i < at.length; i += 1) expect(at[i], `${label}: ${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]!);
-  };
 
   it("tries both merge members' credit keys first in each participant attempt, after the lodge keys, and transfers credit after the receivables", () => {
     const merge = source("src/lib/member-merge.ts");
@@ -3053,10 +3055,8 @@ describe("the credit-deduction correction worker locks the credit's current hold
     expect(worker.match(/\$transaction\(/g)).toHaveLength(1);
     expect(worker.match(/\blockMemberCreditLedger\(/g)).toHaveLength(1);
     const helper = worker.slice(worker.indexOf("async function underCorrectionOwner<T>("), worker.indexOf("export async function completeAdminCreditDeductionCorrection("));
-    const at = ["prisma.$transaction(", "await lockMemberCreditLedger(owner.memberId, tx);", "await tx.adminCreditDeductionCorrection.findUnique(",
-      "if (current.memberId !== owner.memberId) return", "await work(tx)"].map((marker) => helper.indexOf(marker));
-    expect(at).not.toContain(-1);
-    expect(at).toEqual([...at].sort((a, b) => a - b));
+    inOrder(helper, ["prisma.$transaction(", "await lockMemberCreditLedger(owner.memberId, tx);", "await tx.adminCreditDeductionCorrection.findUnique(",
+      "if (current.memberId !== owner.memberId) return", "await work(tx)"], "deduction correction worker");
   });
 });
 
