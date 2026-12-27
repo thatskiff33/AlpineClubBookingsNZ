@@ -42,6 +42,13 @@ describe("member booking page waitlist position (#5402)", () => {
     expect(html).not.toContain("#3");
   });
 
+  it("explains open alternatives without a number or a full pause", () => {
+    const html = render(null, 2, "alternates_only");
+    expect(html).toContain("You can still get offers at other open lodges you chose");
+    expect(html).not.toContain("Position:");
+    expect(html).not.toContain("Offers are paused");
+  });
+
   it.each(["silenced", "lodge_deactivated"] as const)(
     "shows no number, and says offers are paused, when the entry is %s",
     (pausedReason) => {

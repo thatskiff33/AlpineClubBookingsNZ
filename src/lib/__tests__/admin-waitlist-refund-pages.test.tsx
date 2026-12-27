@@ -158,6 +158,7 @@ describe("Admin waitlist page", () => {
 
   it.each([
     ["lodge_deactivated", false, /Offers paused while this lodge is deactivated/],
+    ["alternates_only", false, /Offers continue at other open lodges the member chose/],
     ["silenced", true, /Silenced . will not be offered while emails are off/],
     // The entry changed between the board's two reads: no number, no pause, and
     // never a guess at one, whatever the switch on the first read said.

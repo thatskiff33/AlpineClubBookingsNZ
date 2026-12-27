@@ -33,8 +33,7 @@ export const WAITLIST_QUEUE_ORDER_BY: Prisma.BookingOrderByWithRelationInput[] =
 /**
  * The offer pass's candidate filter: a `WAITLISTED` entry whose nights overlap
  * the range (half-open: a stay checking out on the range's first night does not
- * overlap it), at an active lodge. Deactivation pauses the whole entry,
- * including its opt-ins, without changing its join time.
+ * overlap it), with at least one open destination, own or alternate.
  *
  * #2258: an entry with the "No emails" switch on is NOT a candidate. Making an
  * offer stamps `waitlistOfferExpiresAt` and starts the offer clock; the offer
@@ -53,12 +52,17 @@ export function waitlistCandidateWhere(range: {
 }) {
   return {
     status: BookingStatus.WAITLISTED,
-    lodge: { active: true },
+    AND: {
+      OR: [atOpenLodge, { waitlistAlternateLodges: { some: atOpenLodge } }],
+    },
     noEmails: false,
     checkIn: { lt: range.checkOut },
     checkOut: { gt: range.checkIn },
   } satisfies Prisma.BookingWhereInput;
 }
+
+const atOpenLodge = { lodge: { active: true } } as const;
+export const openWaitlistAlternates = { where: atOpenLodge, select: { lodgeId: true } } as const;
 
 type CrossLodgeOrderDb = Pick<Prisma.TransactionClient, "bookingDefaults">;
 
@@ -83,6 +87,7 @@ export async function getWaitlistCrossLodgeOrder(
 /** What the ordering reads from a queue entry. */
 export type WaitlistQueueEntry = {
   id: string;
+  lodge: { active: boolean };
   lodgeId: string;
   createdAt: Date;
   waitlistAlternateLodges: ReadonlyArray<{ lodgeId: string }>;
@@ -104,7 +109,7 @@ export function compareWaitlistJoinOrder(
 }
 
 /**
- * Every candidate gets an own-lodge opportunity (pre-ADR-004 behaviour);
+ * Only an open home lodge gives a candidate an own-lodge opportunity;
  * a candidate from another lodge that named the freed lodge as an alternate
  * also gets a cross-lodge opportunity there.
  *
@@ -115,11 +120,13 @@ export function splitWaitlistOpportunities<T extends WaitlistQueueEntry>(
   candidates: readonly T[],
   lodges: { freedLodgeId: string; defaultLodgeId: string },
 ): { own: WaitlistOpportunity<T>[]; cross: WaitlistOpportunity<T>[] } {
-  const own = candidates.map((candidate) => ({
-    candidate,
-    offerLodgeId: candidate.lodgeId ?? lodges.defaultLodgeId,
-    cross: false,
-  }));
+  const own = candidates
+    .filter((candidate) => candidate.lodge.active)
+    .map((candidate) => ({
+      candidate,
+      offerLodgeId: candidate.lodgeId ?? lodges.defaultLodgeId,
+      cross: false,
+    }));
   const cross = candidates
     .filter(
       (candidate) =>
@@ -282,7 +289,7 @@ export function orderWaitlistOffers<T extends WaitlistQueueEntry>(
  *
  * The start is the lapsed opportunity's own place in the order, found by
  * comparison, so it is the same when the entry is not in the list at all: its
- * lodge was deactivated or "No emails" was turned on while the offer stood
+ * last open destination closed or "No emails" was turned on while the offer stood
  * (ALP-1211). Starting from the front there would offer the place again to
  * those who had their turn before it. Never applied by the position reader:
  * positions (`INV-CAP-041`) do not change when an offer lapses.
@@ -379,18 +386,16 @@ export async function getWaitlistPositions(
   // joined no later than the latest of them, at their lodges or naming one of
   // their lodges as an alternate. Each key then keeps only what overlaps it.
   const lodgeIds = Array.from(new Set(keys.map((key) => key.lodgeId)));
+  const candidates = waitlistCandidateWhere({
+    checkIn: new Date(Math.min(...keys.map((key) => key.checkIn.getTime()))),
+    checkOut: new Date(Math.max(...keys.map((key) => key.checkOut.getTime()))),
+  });
   const queue = await db.booking.findMany({
     where: {
-      ...waitlistCandidateWhere({
-        checkIn: new Date(Math.min(...keys.map((key) => key.checkIn.getTime()))),
-        checkOut: new Date(
-          Math.max(...keys.map((key) => key.checkOut.getTime())),
-        ),
-      }),
-      // A quote also reads the keys' own lodges when they are deactivated.
-      ...(mode === "quote"
-        ? { lodge: { OR: [{ active: true }, { id: { in: lodgeIds } }] } }
-        : {}),
+      ...candidates,
+      AND: mode === "quote"
+        ? { OR: [...candidates.AND.OR, { lodgeId: { in: lodgeIds } }] }
+        : candidates.AND,
       createdAt: {
         lte: new Date(Math.max(...keys.map((key) => key.createdAt.getTime()))),
       },
@@ -406,7 +411,7 @@ export async function getWaitlistPositions(
       checkOut: true,
       createdAt: true,
       lodge: { select: { active: true } },
-      waitlistAlternateLodges: { select: { lodgeId: true } },
+      waitlistAlternateLodges: { select: { lodgeId: true, lodge: { select: { active: true } } } },
     },
     orderBy: WAITLIST_QUEUE_ORDER_BY,
   });
@@ -416,21 +421,30 @@ export async function getWaitlistPositions(
     // The key's own alternates never matter: its lodge is the freed lodge.
     const target: WaitlistQueueEntry = {
       id: key.id,
+      lodge: { active: true },
       lodgeId: key.lodgeId,
       createdAt: key.createdAt,
       waitlistAlternateLodges: [],
     };
     // In the read's own order, the target in its row's place when the read
     // returned it, otherwise inserted by the same order in memory.
-    const entries: WaitlistQueueEntry[] = queue
-      .filter(
-        (entry) =>
-          entry.id === key.id ||
-          (bookingsOverlap(entry, key) &&
-            // Another deactivated lodge's entries are paused at this one.
-            (entry.lodge.active || entry.lodgeId === key.lodgeId)),
-      )
-      .map((entry) => (entry.id === key.id ? target : entry));
+    const entries: WaitlistQueueEntry[] = [];
+    for (const entry of queue) {
+      if (entry.id === key.id) {
+        if (mode === "quote" || entry.lodge.active) entries.push(target);
+      } else if (bookingsOverlap(entry, key)) {
+        if (mode === "quote" && entry.lodgeId === key.lodgeId) {
+          entries.push({ ...entry, lodge: { active: true } });
+        } else if (
+          entry.lodge.active ||
+          entry.waitlistAlternateLodges.some(
+            (alternate) => alternate.lodgeId === key.lodgeId && alternate.lodge.active,
+          )
+        ) {
+          entries.push(entry);
+        }
+      }
+    }
     if (!entries.includes(target)) {
       if (mode === "display") continue;
       const at = entries.findIndex(
@@ -486,16 +500,16 @@ export function isWaitlistPositionShown(row: {
 }
 
 /**
- * Why a waiting entry is not being considered: "No emails" is on, or its own
+ * Why a waiting entry has no own-lodge number: "No emails" is on, or its own
  * lodge is deactivated. `silenced` is given when both are true.
  */
-export type WaitlistPausedReason = "silenced" | "lodge_deactivated";
+export type WaitlistPausedReason = "silenced" | "lodge_deactivated" | "alternates_only";
 
 /** What a screen shows for one entry. */
 export type DisplayedWaitlistPosition = {
   position: number | null;
   /**
-   * Set only when the entry is paused. `position` can be `null` without it (an
+   * Set only for a known reason. `position` can be `null` without it (an
    * offered entry, or one that changed between the caller's read and this one):
    * a screen then shows its ordinary text and no number.
    */
@@ -542,7 +556,6 @@ export async function getDisplayedWaitlistPositions(
   );
 }
 
-/** The two halves of `waitlistCandidateWhere` that pause an entry, as reasons. */
 async function readWaitlistPausedReasons(
   db: Pick<WaitlistPositionDb, "booking">,
   ids: string[],
@@ -551,11 +564,18 @@ async function readWaitlistPausedReasons(
   if (ids.length === 0) return reasons;
   const entries = await db.booking.findMany({
     where: { id: { in: ids }, status: BookingStatus.WAITLISTED },
-    select: { id: true, noEmails: true, lodge: { select: { active: true } } },
+    select: {
+      id: true,
+      noEmails: true,
+      lodge: { select: { active: true } },
+      waitlistAlternateLodges: openWaitlistAlternates,
+    },
   });
   for (const entry of entries) {
     if (entry.noEmails) reasons.set(entry.id, "silenced");
-    else if (!entry.lodge.active) reasons.set(entry.id, "lodge_deactivated");
+    else if (!entry.lodge.active) {
+      reasons.set(entry.id, entry.waitlistAlternateLodges.length ? "alternates_only" : "lodge_deactivated");
+    }
   }
   return reasons;
 }

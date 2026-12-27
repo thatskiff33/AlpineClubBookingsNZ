@@ -16,6 +16,7 @@ import {
   getWaitlistCrossLodgeOrder,
   getWaitlistPositionOf,
   getWaitlistPositions,
+  openWaitlistAlternates,
   orderWaitlistOffers,
   splitWaitlistOpportunities,
   waitlistCandidateWhere,
@@ -405,9 +406,7 @@ export async function processWaitlistForDates(freedDates: {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       const defaultLodgeId = await getDefaultLodgeId(tx);
       const freedLodgeId = freedDates.lodgeId ?? defaultLodgeId;
-      // Own-lodge checks span every candidate's lodge and the cross-lodge
-      // pass offers at the freed lodge, so hold both and every active lodge's
-      // capacity lock, sorted, before any booking row (ALP-1197).
+      // Include closed candidate homes before any booking row (ALP-1197).
       //
       // Accepted trade-off (#1565, owner-decided 2026-07-08): this
       // serializes the whole waitlist path club-wide, partly negating the
@@ -418,7 +417,7 @@ export async function processWaitlistForDates(freedDates: {
       // lodges} only if real-world contention is ever observed, and only
       // with careful re-validation under lock to stay double-offer-safe.
       const lodgesToLock = await tx.lodge.findMany({
-        where: { active: true },
+        where: { OR: [{ active: true }, { bookings: { some: waitlistCandidateWhere(freedDates) } }] },
         select: { id: true },
         orderBy: { id: "asc" },
       });
@@ -440,7 +439,8 @@ export async function processWaitlistForDates(freedDates: {
           member: { select: { id: true, email: true, firstName: true, lastName: true } },
           // #3369: the owner may be an Organisation; bookingOwner() reads both.
           organisation: { select: { name: true, email: true } },
-          waitlistAlternateLodges: { where: { lodge: { active: true } }, select: { lodgeId: true } },
+          lodge: { select: { active: true } },
+          waitlistAlternateLodges: openWaitlistAlternates,
           // Full promo shape for the offer-time reprice (upstream #1035);
           // the cross-lodge quote only needs its existence.
           promoRedemptions: {

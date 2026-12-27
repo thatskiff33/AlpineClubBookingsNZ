@@ -177,10 +177,14 @@ Two behaviours were pinned down during implementation:
   this is purely who is offered first. Accepted as join-order fairness
   across the club, consistent with the `MERGED` philosophy, in preference
   to exhausting the freed lodge's own queue before any other offer.
+- **Closure applies to the destination** (owner decision 28 Dec 2026,
+  #6128). A closed lodge gets no new offers. Its entries retain join order
+  and can receive and accept offers at open alternatives they named. Without
+  one they pause. “No emails” pauses all offers.
 - **The processor serialises club-wide per event (owner decision
   2026-07-08, #1565).** `processWaitlistForDates` acquires every active
-  lodge's capacity lock (sorted, deadlock-free) on each waitlist event:
-  own-lodge checks span every candidate's lodge and the cross-lodge pass
+  lodge's capacity lock plus the freed, default and candidate home keys,
+  including closed homes, in sorted order on each event. The cross-lodge pass
   offers at the freed lodge, so the full lock set keeps candidate
   statuses stable across the pass and blocks cross-call double-offers.
   The cost is throughput only — waitlist events queue behind each other

@@ -28,7 +28,7 @@ type BookingPaymentCardsProps = {
   /**
    * #5402: the booking's place in its lodge's queue, read on this request by
    * the page (`loadBookingDetailWaitlistPosition`). `position` is null when none
-   * is shown; only `pausedReason` means offers are paused (ALP-1211).
+   * is shown; `pausedReason` distinguishes alternate offers from a full pause.
    */
   waitlistPlace: DisplayedWaitlistPosition;
   club: BoundClubTime;
@@ -172,7 +172,11 @@ export function BookingPaymentCards({
               </p>
             )}
             <p className="text-sm text-cat1-11">
-              {waitlistPlace.pausedReason !== null ? WAITLIST_PAUSED_COPY : nonOwnerAdminViewer ? (
+              {waitlistPlace.pausedReason === "alternates_only" ? (
+                nonOwnerAdminViewer
+                  ? "This lodge is closed. The member can still get offers at other open lodges they chose. Their original join time still counts."
+                  : "This lodge is closed. You can still get offers at other open lodges you chose. Your original join time still counts."
+              ) : waitlistPlace.pausedReason !== null ? WAITLIST_PAUSED_COPY : nonOwnerAdminViewer ? (
                 <>
                   We&apos;ll email the member when a spot opens up. They&apos;ll
                   have {WAITLIST_OFFER_HOURS} hours to confirm the booking.

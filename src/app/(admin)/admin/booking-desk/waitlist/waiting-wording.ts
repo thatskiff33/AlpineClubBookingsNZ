@@ -18,6 +18,10 @@ export function formatWaitingContext(entry: {
     return "Silenced — will not be offered while emails are off";
   }
 
+  if (entry.waitlistPausedReason === "alternates_only") {
+    return "This lodge is deactivated. Offers continue at other open lodges the member chose. The entry keeps its original join time.";
+  }
+
   if (entry.waitlistPausedReason === "lodge_deactivated") {
     return "Offers paused while this lodge is deactivated. The entry keeps its original join time.";
   }

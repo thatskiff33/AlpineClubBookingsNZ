@@ -206,6 +206,15 @@ describe("processWaitlistForDates cross-lodge pass", () => {
     expect(where.noEmails).toBe(false);
   });
 
+  it("skips a closed home lodge even when it has room and offers the open alternate", async () => {
+    const entry = candidate({ id: "hut", lodgeId: "lodge-a", createdAt: "2026-07-01T10:00:00Z", alternates: ["lodge-b"] });
+    entry.lodge.active = false;
+    currentTx = makeTx([entry]);
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
+    await processWaitlistForDates({ checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" }, CLUB_FORMAT_TEST);
+    expect(currentTx.booking.update.mock.calls[0][0].data.waitlistOfferedLodgeId).toBe("lodge-b");
+  });
+
   it("MERGED lets an older cross-lodge opt-in take the freed spot, recording lodge and price", async () => {
     const crossCandidate = candidate({
       id: "entry-a",

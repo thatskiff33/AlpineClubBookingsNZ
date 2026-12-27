@@ -53,7 +53,7 @@ function row(input: Partial<Row> & { id: string; minute: number }): Row {
 type Range = { lt?: Date; gt?: Date; lte?: Date };
 type Where = {
   id?: { in: string[] };
-  lodge?: { active: boolean } | { OR: [{ active: true }, { id: { in: string[] } }] };
+  AND?: { OR: Array<{ lodgeId?: { in: string[] } }> };
   status?: string;
   noEmails?: boolean;
   checkIn?: Range;
@@ -65,7 +65,7 @@ type Where = {
   >;
 };
 
-const KNOWN_WHERE_KEYS = new Set(["id", "status", "lodge", "noEmails", "checkIn", "checkOut", "createdAt", "OR"]);
+const KNOWN_WHERE_KEYS = new Set(["id", "status", "AND", "noEmails", "checkIn", "checkOut", "createdAt", "OR"]);
 
 function inRange(value: Date, range: Range | undefined): boolean {
   if (!range) return true;
@@ -78,6 +78,7 @@ function inRange(value: Date, range: Range | undefined): boolean {
 
 /** An in-memory `booking` table that refuses any filter it does not model. */
 function fakeDb(rows: Row[], crossLodgeOrder: WaitlistCrossLodgeOrder | null) {
+  const active = (id: string) => rows.find((entry) => entry.lodgeId === id)?.lodgeActive ?? true;
   const bookingFindMany = vi.fn(async (args: { where: Where; orderBy?: unknown }) => {
     for (const key of Object.keys(args.where)) {
       if (!KNOWN_WHERE_KEYS.has(key)) throw new Error(`unmodelled where key ${key}`);
@@ -90,10 +91,8 @@ function fakeDb(rows: Row[], crossLodgeOrder: WaitlistCrossLodgeOrder | null) {
         (r) =>
           (!where.id || where.id.in.includes(r.id)) &&
           (where.status === undefined || r.status === where.status) &&
-          (!where.lodge ||
-            ("active" in where.lodge
-              ? r.lodgeActive === where.lodge.active
-              : r.lodgeActive || where.lodge.OR[1].id.in.includes(r.lodgeId))) &&
+          (!where.AND || r.lodgeActive || r.alternates.some(active) ||
+            where.AND.OR.some((clause) => clause.lodgeId?.in.includes(r.lodgeId))) &&
           (where.noEmails === undefined || r.noEmails === where.noEmails) &&
           inRange(r.checkIn, where.checkIn) &&
           inRange(r.checkOut, where.checkOut) &&
@@ -120,7 +119,7 @@ function fakeDb(rows: Row[], crossLodgeOrder: WaitlistCrossLodgeOrder | null) {
         createdAt: r.createdAt,
         noEmails: r.noEmails,
         lodge: { active: r.lodgeActive },
-        waitlistAlternateLodges: r.alternates.map((lodgeId) => ({ lodgeId })),
+        waitlistAlternateLodges: r.alternates.filter((id) => !where.id || active(id)).map((lodgeId) => ({ lodgeId, lodge: { active: active(lodgeId) } })),
       }));
   });
   const bookingDefaultsFindUnique = vi.fn(async () =>
@@ -210,7 +209,7 @@ function randomTable(seed: number, size: number, distinctJoins: boolean): Row[] 
 }
 
 function asEntry(r: Row): WaitlistQueueEntry & Row {
-  return { ...r, waitlistAlternateLodges: r.alternates.map((lodgeId) => ({ lodgeId })) };
+  return { ...r, lodge: { active: r.lodgeActive }, waitlistAlternateLodges: r.alternates.map((lodgeId) => ({ lodgeId })) };
 }
 
 describe("the queue order shared by the offer pass and the position reader", () => {
@@ -218,7 +217,7 @@ describe("the queue order shared by the offer pass and the position reader", () 
     expect(WAITLIST_QUEUE_ORDER_BY).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
     expect(waitlistCandidateWhere({ checkIn: day(10), checkOut: day(12) })).toEqual({
       status: "WAITLISTED",
-      lodge: { active: true },
+      AND: { OR: [{ lodge: { active: true } }, { waitlistAlternateLodges: { some: { lodge: { active: true } } } }] },
       noEmails: false,
       checkIn: { lt: day(12) },
       checkOut: { gt: day(10) },
@@ -315,10 +314,11 @@ describe("getWaitlistPositions and the display rule", () => {
     expect(await positionsOf(three())).toEqual({ c1: 1, c2: 2, c3: 3 });
   });
 
-  it("leaves a paused entry out of both its own and its alternate lodge's positions", async () => {
+  it("hides a closed home position but counts the opt-in at the open lodge under MERGED", async () => {
     const paused = row({ id: "first", minute: 1, lodgeActive: false, alternates: ["lodge-b"] });
     const next = row({ id: "next", minute: 2, lodgeId: "lodge-b" });
-    expect(await positionsOf([paused, next], "MERGED")).toEqual({ first: null, next: 1 });
+    expect(await positionsOf([paused, next], "MERGED")).toEqual({ first: null, next: 2 });
+    expect(await positionsOf([paused, next], "OWN_LODGE_FIRST")).toEqual({ first: null, next: 1 });
     paused.lodgeActive = true;
     expect(await positionsOf([paused, next], "MERGED")).toEqual({ first: 1, next: 2 });
   });
@@ -330,11 +330,13 @@ describe("getWaitlistPositions and the display rule", () => {
     expect(await positionsOf(closed)).toEqual({ c1: null, c2: null, c3: null });
   });
 
-  it("does not count a deactivated lodge's opt-in when one read quotes both lodges (ALP-1211)", async () => {
+  it("counts a closed lodge's opt-in only at an open destination in a mixed quote", async () => {
     const paused = row({ id: "first", minute: 1, lodgeActive: false, alternates: ["lodge-b"] });
     const next = row({ id: "next", minute: 2, lodgeId: "lodge-b" });
     const { db } = fakeDb([paused, next], "MERGED");
-    expect(Object.fromEntries(await getWaitlistPositions(db, [paused, next]))).toEqual({ first: 1, next: 1 });
+    expect(Object.fromEntries(await getWaitlistPositions(db, [paused, next]))).toEqual({ first: 1, next: 2 });
+    const bothClosed = [paused, { ...next, lodgeActive: false }];
+    expect(Object.fromEntries(await getWaitlistPositions(fakeDb(bothClosed, "MERGED").db, bothClosed))).toEqual({ first: 1, next: 1 });
   });
 
   it.each([
@@ -442,13 +444,15 @@ describe("getWaitlistPositions and the display rule", () => {
           row({ id: "c1", minute: 1 }),
           row({ id: "c2", minute: 2, noEmails: true }),
           row({ id: "c3", minute: 3, lodgeId: "lodge-b", lodgeActive: false }),
-          row({ id: "c4", minute: 4, lodgeId: "lodge-b", lodgeActive: false, noEmails: true }),
+          row({ id: "c4", minute: 4, lodgeId: "lodge-b", lodgeActive: false, noEmails: true, alternates: ["lodge-a"] }),
+          row({ id: "c5", minute: 5, lodgeId: "lodge-b", lodgeActive: false, alternates: ["lodge-a"] }),
         ]),
       ).toEqual({
         c1: { position: 1, pausedReason: null },
         c2: { position: null, pausedReason: "silenced" },
         c3: { position: null, pausedReason: "lodge_deactivated" },
         c4: { position: null, pausedReason: "silenced" },
+        c5: { position: null, pausedReason: "alternates_only" },
       });
     });
 
@@ -673,16 +677,16 @@ describe("the walk after a lapsed offer (#5410, INV-CAP-042)", () => {
     );
 
     it.each([
-      ["its own lodge was deactivated", { lodgeActive: false }],
+      ["it no longer names that lodge", { alternates: [] as string[] }],
       ["it was silenced", { noEmails: true }],
-    ])("under MERGED does not go back to those ahead of a cross-lodge lapse when %s", (_why, change) => {
+    ] as const)("under MERGED does not go back to those ahead of a cross-lodge lapse when %s", (_why, change) => {
       // F (lodge A), X (lodge B, opted into A) and G (lodge A) joined in that
       // order. F's offer lapsed, then X's; X is no longer a candidate, and with
       // it went the only cross-lodge opportunity.
       const f = row({ id: "f", minute: 1 });
       const x = row({ id: "x", minute: 2, lodgeId: "lodge-b", alternates: ["lodge-a"], ...change });
       const g = row({ id: "g", minute: 3 });
-      const candidates = [f, x, g].filter((r) => r.lodgeActive && !r.noEmails);
+      const candidates = [f, x, g].filter((r) => !r.noEmails && (r.lodgeId === "lodge-a" || r.alternates.includes("lodge-a")));
       expect(candidates).toEqual([f, g]);
       expect(walk(candidates, "MERGED", lapseOf(keyOf(x, "lodge-a")))).toEqual(["g", "f"]);
     });

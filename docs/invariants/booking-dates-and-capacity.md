@@ -1695,8 +1695,8 @@ capacity or double-booking violation.
 
 - **Waitlist positions are derived on read from offer order, never stored**
   (#5402, owner decision 22 Nov 2026). `src/lib/waitlist-queue.ts`
-  owns the queue: the candidate filter (`WAITLISTED`, active lodge, "No
-  emails" off, half-open overlap), the join order `(createdAt, id)`, and the
+  owns the queue: the candidate filter (`WAITLISTED`, at least one open
+  destination, "No emails" off, half-open overlap), join order `(createdAt, id)` and
   own-lodge versus cross-lodge ordering `processWaitlistForDates` walks. Every
   screen, API field, email and audit row that shows a position reads it
   through `getWaitlistPositions` (one booking: `getWaitlistPositionOf`) or
@@ -1705,9 +1705,10 @@ capacity or double-booking violation.
   before the entry's own if a bed freed at its lodge on all its nights. Under
   `MERGED` that includes older entries from other lodges that named this
   lodge; under `OWN_LODGE_FIRST` it does not. Offered, silenced
-  (`INV-LOCKOUT-060`) and inactive-lodge entries show none. Pause text shown
-  with a waitlist position uses only `pausedReason`. Deactivation pauses an entry
-  everywhere, keeping its join time; an inactive lodge gets no new offers, even as an alternate. Emails and audit rows there quote its
+  (`INV-LOCKOUT-060`) and inactive-lodge entries show none. `pausedReason`
+  distinguishes a full pause from open alternatives. Closing a lodge stops
+  offers there only. Its entries keep their join time and count at open
+  alternatives as above. Emails and audit rows at a closed lodge quote the
   place if that lodge alone reopened. It is an upper bound: a smaller party
   behind can be offered first. A lapsed offer changes no number: `INV-CAP-042`
   reorders only the pass re-offering that place.
@@ -1718,8 +1719,7 @@ capacity or double-booking violation.
   unexcluded change commits at the same moment (a "No emails" flip, another lodge's opt-in under `MERGED`, two
   same-lodge creates); screens correct on the next read, nothing branches on
   it (`docs/CONCURRENCY_AND_LOCKING.md`).
-- Guards: `waitlist-queue.test.ts` (the order against the old inline code, the
-  reader against the offer pass's walk), `waitlist-position-census.test.ts`,
+- Guards: `waitlist-queue.test.ts`, `waitlist-position-census.test.ts`,
   `waitlist-queue-position.realdb.test.ts`.
 
 ### INV-CAP-042
@@ -1732,7 +1732,8 @@ capacity or double-booking violation.
   lodge inactive, and wrapped to the front, then any opportunity of
   another booking that lapsed in the run, then the lapsed opportunity, so two
   members who lapse together cannot pass places between them. A queue of
-  one is re-offered.
+  one is re-offered only at an open destination. A closed home does not
+  prevent rotation or re-offer at an open alternate.
 - **Only the opportunity at the offered lodge moves.** Under `OWN_LODGE_FIRST`,
   only the part that held the lapsed offer rotates. The other keeps its order.
   Lapses follow both parts (owner decision, 23 Nov 2026).

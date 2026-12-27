@@ -40,7 +40,8 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
    be offered a bed your group would not fit.
 
    If the club deactivates your lodge, you stay on the waitlist without a
-   number. New offers pause, even at other lodges you chose. When the club
+   number. You can still get and accept offers at other open lodges you chose.
+   If you chose none or they are all closed, offers pause. When the club
    reactivates your lodge, your original joining time still counts.
 
 ![The My Bookings list showing a booking with a Waitlist Offered badge alongside a Payment Pending booking](../images/public/member-bookings.png)

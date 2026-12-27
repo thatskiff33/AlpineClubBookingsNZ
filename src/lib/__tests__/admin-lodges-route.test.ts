@@ -408,7 +408,7 @@ describe("PATCH /api/admin/lodges/[id]", () => {
     });
     // ALP-1211: an AI app reads this sentence, not the page's dialog.
     expect(body.error).toContain("stops new bookings and new waitlist offers");
-    expect(body.error).toContain("offers at other lodges");
+    expect(body.error).toContain("can still get offers at other open lodges they chose");
     // Nothing was mutated — the deactivation did not proceed.
     expect(mocks.lodgeUpdate).not.toHaveBeenCalled();
   });

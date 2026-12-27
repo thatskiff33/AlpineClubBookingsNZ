@@ -117,14 +117,14 @@ same **lodge edit** permission as the properties above.
 1. Click **Deactivate**. If the lodge still has future bookings, waitlist entries,
    hut-leader assignments, or bound kiosk accounts, a pre-flight lists them and
    asks you to confirm. Deactivating leaves those in place but stops new bookings
-   and new waitlist offers.
+   and new waitlist offers at this lodge.
    At least one lodge must stay active.
 
 No one gets a new waitlist offer at a deactivated lodge, even if they chose it
-as an alternative. People on its waitlist stay on the list but get no new
-offers at any lodge. They see no queue number and do not count towards anyone
-else's position. When you select **Activate**, the queue uses their original
-join times again.
+as an alternative. People on its waitlist keep their join time but see no
+queue number. They can still get and accept offers at other open lodges they
+chose. If none are open, offers pause. **No emails** stops offers everywhere.
+When you select **Activate**, the queue uses the original join times again.
 
 Activating does not itself send offers, even if a bed came free while the lodge
 was closed. The next one usually goes out when a booking for those nights is
