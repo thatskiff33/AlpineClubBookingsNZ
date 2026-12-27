@@ -11078,18 +11078,27 @@ hand-resolved note names the same hand-back and the notes come to more than it
 paid (`noteOfSameHandBack`). Stated limit: a duplicate older than the
 retirement that names no hand-back is refused only above the payment's whole
 refund detail, since the records stood that way before. Where the records do not hold the note's
-refund beside the others, it also refuses, under the same locks, while a
-hand-back raised since the retirement is open (`handBackRaisedSince`), and while another note's
-follow-up may be for the same refund. A later bank transfer's own hand-back is left
-out (`isLaterTransfersTask`): it is worked out from the new cash. An organisation's
-first late transfer is not, since its hand-back can be sized from the refunds on
-record. A refund request's note is always asked
-about the hand-back. An open booking edit's is asked about whenever it was raised and whatever
-the records hold, but by amount (`editHandBackPastPaid`): it refuses only where the
-refunds with the note, plus every open hand-back but a later transfer's, come to
-more than was paid. An edit priced after the undo reads the restored total under
-the same Payment row, so it is held to what is left. A card payment is never asked either, as Stripe's refunds decide
-its total. A refund known only from its note (`knownOnlyFromThisNote`) comes
+refund beside the others, it also refuses while another note's follow-up may be for the same refund.
+
+**The payment's open hand-backs** are asked about under the same locks, in one
+rule (`openHandBackRefusal`). It refuses where the refunds with the note, plus
+every open hand-back, come to more than was paid, whenever each was raised: one
+put back on the queue keeps the date it was first raised. It names the item last
+raised or put back (a put-back's audit row gives its time), because an older one
+was right without it. Counted but never named are a refund to re-confirm, which
+is the refund itself, and a later bank transfer's own (`isLaterTransfersTask`),
+whose cash is in what was paid; neither stops an undo by itself. A booking
+edit's on a cancelled booking cannot be dismissed, so it is named only where it
+would still be too much alone. A hand-back that fits can still leave the refund
+out. So where the records do not hold it, and always for a refund request's
+note, one raised since the retirement refuses too, unless it is an edit's, which
+is held to what was paid. An organisation's first late transfer counts as a
+cancellation's: its hand-back can be sized from the refunds on record. An edit
+priced after the undo reads the restored total under `lock(1)`, which the undo
+also holds, so it is held to what is left. A card payment is never asked, as
+Stripe's refunds decide its total.
+
+A refund known only from its note (`knownOnlyFromThisNote`) comes
 back beside others of different amounts, noted before or since, up to what was
 paid. Where the other notes already pass the refunds on record, one noted since
 must name the hand-back it answers, or the undo is refused and the records

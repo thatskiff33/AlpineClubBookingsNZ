@@ -4029,28 +4029,36 @@ by replacement cover or another note still waiting to be made: settle that
 operation and check the records before trying again. Three refusals name an item
 on the refund list to settle first:
 
-- **A hand-back raised after the note was retired**, where the payment's records
-  do not show the note's refund. For a refund request's note it is always
-  refused, whatever the records show. The hand-back may have been worked out
-  without the refund, so paying it as well could refund the member twice.
-  Dismiss it as **Raised in error**, undo the retirement, then put it back on
-  the queue if the member is still owed it. A later bank transfer's own
-  hand-back does not stop the undo: it is worked out from that transfer alone,
-  so leave it on the list and pay it as usual.
-- **A refund from a change to the booking**, whenever it was raised, where that
-  refund, the note and every other refund sent or still to send (a later bank
-  transfer's own aside) come to more than was paid. For example, $400 was paid and $360 refunded; a night cut while
-  the note was retired hands back $200, though only $40 is left. Dismiss it as
-  **Raised in error**, then undo the retirement, and have the treasurer check
-  whether any of it is still owed. Once the booking is cancelled the list does
-  not let you dismiss it: do not send it, and have the treasurer correct the
-  cancelled booking first. One that still fits what was paid does not stop the
-  undo.
+- **A hand-back that would give back more than was paid**, counting the note and
+  every other refund sent or still to send, whenever it was raised. The message
+  names the one last raised or put back on the queue, as that was worked out with
+  the least left. For example, $400 was paid and $120 refunded. A change to the
+  booking hands back $200, which is right. The note is then retired, and a
+  cancellation hands back $200 though only $80 is left. Dismiss the
+  cancellation's as **Raised in error**, undo the retirement, then put it back on
+  the queue: it comes back at $80. Leave the change's $200 on the list and pay it.
+- **A hand-back raised after the note was retired**, even one that fits, where
+  the payment's records do not show the note's refund (for a refund request's
+  note, whatever they show). It may have been worked out without the refund.
+  Settle it the same way. A refund from a change to the booking does not stop the
+  undo while it fits.
 - **A Refund to re-confirm item raised for another credit note**, where the app
   cannot tell whether it is the same refund. The message says what to do if it
   is: void the retired note in Xero and answer that item with a new credit note,
   or, where the other note is only retired here, undo that retirement instead.
   If it is another refund, have the payment's records checked first.
+
+Three things to know about those hand-backs:
+
+- Only a cancellation's hand-back comes back on the queue for less than before. A
+  refund from a booking change or a refund request cannot go back unless the
+  payment still holds all of it, so have the treasurer check whether any of it is
+  still owed.
+- A refund from a booking change cannot be dismissed once the booking is
+  cancelled. If the message names one, do not send it, and have the treasurer
+  correct the cancelled booking first.
+- A later bank transfer's own hand-back never stops the undo by itself. Leave it
+  on the list and pay it as usual.
 
 A note that **cannot be counted again** would bring the payment's credit notes
 above the refunds on record, or its refunds above what was paid. If it does

@@ -3091,11 +3091,11 @@ Finance confirms the organisation and a reason after a fresh sign-in; the
 original note must pass the live status, contact, currency, amount and invoice
 checks and have no replacement. A follow-up another note's void raised closes
 with it only when both notes name one hand-back for one amount; one that may be
-the same refund stops the undo if the records cannot hold both. So does an open
-hand-back raised since the retirement, if they do not hold the note's refund
-(always for a refund request's note; never a later transfer's own). An open
-booking edit's stops it only when, with the note and what else is promised, more
-than was paid would go back. Internal answer `retirement-undone` uses the
+the same refund stops the undo if the records cannot hold both. So do open
+hand-backs that, with the note, would give back more than was paid, and one
+raised since the retirement where the records do not hold the note's refund
+(always for a refund request's note; never a booking edit's). A later transfer's
+own never does by itself. Internal answer `retirement-undone` uses the
 same OPEN -> COMPLETED resolver under `lock(1)`, Payment row, then links.
 Refund detail, bank line, total and closure commit together. Several picks
 complete in order, the last restoring their shared note; until then each

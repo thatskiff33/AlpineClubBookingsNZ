@@ -1365,9 +1365,9 @@ Check the organisation in the confirmation, give a reason and sign in again
 if asked. A Finance editor can do this alone; view-only officers see the button
 disabled. The app reads the original note live and checks its status, contact,
 currency, amount and invoices. Missing or replaced notes, a changed connection
-and unfinished replacement jobs are refused. So is an undo while a hand-back
-raised after the retirement may leave out its refund, while a refund from a
-change to the booking would, with the note, come to more than was paid, or while a
+and unfinished replacement jobs are refused. So is an undo while the open
+hand-backs would, with the note, give back more than was paid, while one raised
+after the retirement may leave out its refund, or while a
 **Refund to re-confirm** item for another note may be the same refund: the message names
 the item and what to do with it. Put an item dismissed as **the club
 keeps it** back on the queue first. Undo closes open re-confirmation items,

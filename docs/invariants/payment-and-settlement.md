@@ -5622,18 +5622,19 @@ deduction).
   be the same refund when the records cannot hold both, or passing what was
   paid. A note naming its paid hand-back stands beside an older unnamed note
   unless that may be a copy.
-- **Open bank hand-backs** refuse too: an edit's when refunds and promises
-  would pass what was paid; one raised since when the records cannot hold the
-  refund (always for a refund request's note); a later transfer's never.
+- **Open bank hand-backs** refuse when refunds and promises pass what was
+  paid, naming the last raised or put back, or when one, not an edit's, was raised
+  since and the records cannot hold the refund (always for a refund request's
+  note). A later transfer's alone never does.
 - **Restore through existing writers** (`undoRefundNoteRetirement`), never
   move money or create a note. `resolveManualRefundTask` completes the open
   follow-ups in id order (`retirement-undone`), another note's included when
-  both name one hand-back for one amount, each committing whole. The last pick restores a shared note
+  both name one hand-back for one amount, each whole. The last pick restores a shared note
   (`reopenRetiredNoteForPicks`). An own key becomes `#undone:<taskId>`.
 - **Claim under `lock(1)`, sorted Payment rows, then links** (`INV-LOCK-001`
   to `INV-LOCK-003`), checks repeated. A lost claim writes nothing. A bank
-  payment's total is decided there (`decideBankTransferRefundedTotal`), so a
-  waiting cancel cannot pay it twice. Finish recount never re-retires it.
+  payment's total is decided there (`decideBankTransferRefundedTotal`).
+  Finish recount never re-retires it.
 - **Audit in the lifting transaction** (`xero.refund_note.retirement_undone`):
   actor, reason, organisation, note, retirements, one row a booking.
 - **Recount after commit** (`reconcileHandMadeNoteAfterRecording`); a late
