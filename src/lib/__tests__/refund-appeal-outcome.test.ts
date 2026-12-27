@@ -220,6 +220,19 @@ describe("what the records support on an approved appeal", () => {
         const closed = { amountCents: 10_000, refundedAmountCents: 10_000, refunds: [refund("hand", 9_900)], operations: [row({ lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER })] };
         expect(await outcome(closed)).toEqual(NO_RECORD);
       });
+      it("the same repair on two rows of $50.00, then one $50.00 refund: it pays the newer", async () => {
+        const second = { ...appeal, id: "rq-2", approvedAmountCents: 5_000 };
+        const repaired = { ...fifty, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER };
+        const older = row({ ...repaired, id: "op-2", idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey("rq-2"), createdAt: AT });
+        const newer = row(repaired);
+        const refundRequests = [{ id: "rq-1", approvedAmountCents: 5_000 }, { id: "rq-2", approvedAmountCents: 5_000, createdAt: new Date("2026-06-18T00:00:00.000Z") }];
+        for (const [operations, requests] of [[[older, newer], refundRequests], [[newer, older], [...refundRequests].reverse()]] as const) {
+          const store = db({ amountCents: 20_000, refundedAmountCents: 5_000, refunds: [refund("one", 5_000, { createdAt: LATER, stripeCreatedAt: LATER })], operations: [...operations], refundRequests: [...requests] });
+          const both = await readMemberAppealOutcomes(store as never, "p-1", [{ ...appeal, approvedAmountCents: 5_000 }, second]);
+          expect(both.get("rq-1")).toMatchObject({ refundedAmountCents: 5_000, unverifiedAmountCents: 0 });
+          expect(both.get("rq-2")).toMatchObject({ refundedAmountCents: 0, unverifiedAmountCents: 5_000 });
+        }
+      });
       it("the same repair on a row whose first part was made: that part stands", async () => {
         const plan = [slice(6_000, { madeRefundId: idOf("first") }), slice(4_000, { paymentTransactionId: "txn-new" })];
         const closed = { refundedAmountCents: 6_000, refunds: [refund("first", 6_000)], operations: [row({ allocationPlan: plan, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER })] };
@@ -322,6 +335,13 @@ describe("what the records support on an approved appeal", () => {
           const closed = row({ allocationPlan: null, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER });
           const refunds = [refund("now", 6_000, { createdAt: MADE_AT, stripeCreatedAt: MADE_AT })];
           expect(await outcome({ ...inline, operations: [closed], refunds, refundedAmountCents: 6_000 })).toEqual({ refunded: 6_000, owed: 0, closedUnpaid: 0, noRecord: 4_000 });
+          const byHand = refund("hand", 4_000, { createdAt: LATER, stripeCreatedAt: LATER });
+          expect(await outcome({ ...inline, operations: [closed], refunds: [...refunds, byHand], refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+        });
+        it("the same with exactly half made: that half does not stand behind the other", async () => {
+          const closed = row({ allocationPlan: null, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER });
+          const refunds = [refund("now", 5_000, { createdAt: MADE_AT, stripeCreatedAt: MADE_AT })];
+          expect(await outcome({ ...inline, operations: [closed], refunds, refundedAmountCents: 5_000 })).toEqual({ refunded: 5_000, owed: 0, closedUnpaid: 0, noRecord: 5_000 });
         });
         it("and failed later, raised on a row of its own: a developer's repair of the rest reads $40.00 with no record", async () => {
           const refunds = [refund("now", 6_000, { status: "failed", createdAt: MADE_AT, stripeCreatedAt: MADE_AT })];
@@ -380,6 +400,24 @@ describe("what the records support on an approved appeal", () => {
         expect(await outcome({ ...inline, refunds: [sent, refund("now", 6_001, { createdAt: MADE_AT, stripeCreatedAt: MADE_AT })] })).toEqual({ refunded: 4_000, owed: 0, closedUnpaid: 0, noRecord: 6_000 });
         const since = refund("since", 6_000, { paymentTransactionId: "txn-new", createdAt: LATER, stripeCreatedAt: LATER });
         expect(await outcome({ operations: [row(short)], refunds: [sent, since], refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+      });
+      it("one older than the row does not pay what its plan leaves out", async () => {
+        const before = refund("before", 6_000, { createdAt: AT, stripeCreatedAt: AT });
+        expect(await outcome({ operations: [row(short)], refunds: [sent, before], refundedAmountCents: 10_000 })).toEqual({ refunded: 4_000, owed: 0, closedUnpaid: 0, noRecord: 6_000 });
+      });
+      it("$30.00 planned, its refund not recorded, and $60.00 made at the approval: only the last $10.00 has no record", async () => {
+        const inline = {
+          refundRequests: [{ id: appeal.id, approvedAmountCents: 10_000, reviewedAt: new Date("2026-06-20T00:00:00.000Z") }],
+          audits: [{ targetId: appeal.id, metadata: null, createdAt: AT }],
+        };
+        const refunds = [refund("now", 6_000, { createdAt: MADE_AT, stripeCreatedAt: MADE_AT })];
+        expect(await outcome({ ...inline, operations: [row({ allocationPlan: [slice(3_000)] })], refunds, refundedAmountCents: 9_000 })).toEqual({ refunded: 9_000, owed: 0, closedUnpaid: 0, noRecord: 1_000 });
+      });
+      it("with no plan stored, closed by a developer's repair: a refund of exactly it since, on any charge, pays it", async () => {
+        const closed = row({ allocationPlan: null, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER });
+        const since = refund("since", 10_000, { createdAt: LATER, stripeCreatedAt: LATER });
+        expect(await outcome({ operations: [closed], refunds: [since], refundedAmountCents: 10_000 })).toEqual(REFUNDED);
+        expect(await outcome({ operations: [closed], refunds: [{ ...since, amountCents: 9_999 }], refundedAmountCents: 9_999 })).toEqual(NO_RECORD);
       });
       it("with no plan stored, every cent the payment gave back is another refund's: none of it was sent", async () => {
         const used = refund("used", 30_000, { createdAt: AT, stripeCreatedAt: AT });

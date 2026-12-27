@@ -14,7 +14,8 @@
  * - on a row whose stored plan is smaller than its amount, the difference (a plan made late, once other refunds had used
  *   up the payment);
  * - on a row with no plan at all, only what the payment's own refunded total proves was never sent. STATED LIMIT: where
- *   that total holds money no refund record explains, the row keeps its amount.
+ *   that total holds money no refund record explains, or an unrelated refund was made in the row's own time, the row
+ *   keeps that much of its amount.
  *
  * A standing refund of exactly the missing amount that nothing else has used, made since the debt was raised, pays it, as
  * the owed figure's own attribution reads one (`attributeRecordedRefunds`). STATED LIMIT, that attribution's too: an
@@ -45,6 +46,7 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
+import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
 /** One row to read, with what is already known to account for part of it. */
 export interface CardRefundRowToBack {
@@ -106,10 +108,12 @@ export function backingOfCardRefundRows(
       if (isClosed && (plan || sentNothing)) {
         const madeBefore = [...within];
         for (const slice of slicesOf.get(row.id) ?? []) {
-          const unsentCents = unsentSliceCents(slice);
-          const isItsOwn = (refund: RecordedCardRefundRow) => refund.paymentTransactionId === slice.paymentTransactionId && refund.amountCents === unsentCents;
+          // A row with no plan has one slice, of no charge: what is left of the row, whichever charge gave it back.
+          const unsentCents = plan ? unsentSliceCents(slice) : restCents;
+          const isItsOwn = (refund: RecordedCardRefundRow) =>
+            sameCardDebt(refund, { paymentTransactionId: slice.paymentTransactionId || refund.paymentTransactionId, amountCents: unsentCents });
           // One whose debt moved to a row of its own (#5535) is read there.
-          if (unsentCents <= 0 || slice.owedAgain || takeFrom(madeBefore, isItsOwn)) continue;
+          if (unsentCents <= 0 || slice.owedAgain || (plan && takeFrom(madeBefore, isItsOwn))) continue;
           const isMissing = sentNothing || (slice.madeRefundId
             ? failed.some((refund) => refund.stripeRefundId === slice.madeRefundId)
             : takeFrom(failedUnmarked, (refund) => sliceTakes(slice, refund, refund.amountCents) && operationWindowTakes({ ...row, createdAt: askedAt }, refund)) !== null);

@@ -108,7 +108,8 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    records what it was for. A line gives any amount with **no refund recorded
    against this appeal**: the card plan fell short, another refund used
    up the payment's balance (so a **Paid another way** close may cover less than
-   was approved), or an older appeal has no task or matching refund.
+   was approved), the refund behind a closed debt later failed, or an older
+   appeal has no task or matching refund.
    It may have been refunded another way, so check Stripe, Xero and the bank
    records with the treasurer before paying it. No button in the app clears the
    line, and closing the card refund as **Paid another way** leaves it there. It
