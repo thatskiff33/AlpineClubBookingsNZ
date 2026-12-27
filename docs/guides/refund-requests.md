@@ -128,7 +128,9 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    refund made another way does not show.
    A cancelled booking's page keeps every appeal made on it, with its decision
    and your note, even once nothing more can be refunded; only the form for a
-   new appeal goes. The booking's owner and a Full Admin see that list.
+   new appeal goes. The booking's owner and a Full Admin see that list. The
+   decision and your note also show in the booking's **Transaction History**, to
+   everyone who can open the booking.
    The member is not emailed when these change. A guest viewing the booking is
    told what was declined or closed, but not what was refunded, what is still to
    be paid or what has no refund recorded.

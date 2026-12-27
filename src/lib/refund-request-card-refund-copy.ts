@@ -216,3 +216,8 @@ export function appealCardRefundOwedMemberNote(amount: string, ceilingIsZero: bo
 /** ALP-1201: in its place under an appeal whose own line already gives that whole amount (`memberAppealLines`). */
 export const APPEAL_CARD_REFUND_LISTED_MEMBER_NOTE =
   "There is nothing more to appeal for while the card refund above is outstanding."
+
+/** ALP-1201: in its place under appeals whose lines give only part of that amount: a total, never one more refund. */
+export function appealCardRefundOwedInAllMemberNote(amount: string): string {
+  return `In all, ${amount} of card refund is still owed back to you, including what is shown above, so there is nothing more to appeal for while it is outstanding.`
+}

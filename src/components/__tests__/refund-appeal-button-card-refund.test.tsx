@@ -103,6 +103,11 @@ describe("the maximum reaches zero", () => {
     expect(screen.queryByLabelText("Reason for appeal")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("Snow closed the road")).toBeTruthy();
+
+    // Back above zero, the member opens the form afresh: no error quotes the old maximum.
+    rerender(control(5000));
+    expect(screen.getByRole("button", { name: "Request Refund Appeal" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("CONTROL: says there is nothing more to appeal for only once it is reached", async () => {

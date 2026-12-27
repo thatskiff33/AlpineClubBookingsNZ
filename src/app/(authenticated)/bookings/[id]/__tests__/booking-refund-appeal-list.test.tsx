@@ -190,6 +190,21 @@ describe("the notes read together with the list", () => {
     expect(screen.getAllByText(/\$25\.00/)).toHaveLength(1);
   });
 
+  it.each([
+    ["two appeals both waiting on their card refund", [1_000, 9_000]],
+    ["one appeal beside another card refund on the payment", [6_000]],
+  ])("gives the whole card refund as a total that counts what the list shows: %s", async (_case, amounts) => {
+    const appeals = amounts.map((cents) =>
+      appeal(`on-card-${cents}`, "APPROVED", { approvedAmountCents: cents, refundedAmountCents: 0, cardPendingAmountCents: cents }),
+    );
+    draw({ appeals, cardRefundOwedCents: 10_000 });
+
+    expect(
+      await screen.findByText("In all, $100.00 of card refund is still owed back to you, including what is shown above, so there is nothing more to appeal for while it is outstanding."),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/nothing more to appeal for/)).toHaveLength(1);
+  });
+
   it("names a card refund no appeal in the list carries, and says it is a card refund", async () => {
     draw({ appeals: [NEWER], cardRefundOwedCents: 2_500 });
 
