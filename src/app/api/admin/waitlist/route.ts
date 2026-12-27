@@ -111,7 +111,7 @@ export async function GET(request: NextRequest) {
   const offerEmailDeliveries = await getWaitlistOfferEmailDeliveries(bookings);
   // #5402: each row's true place in its lodge's queue, read now from the whole
   // queue (not this page or the date filter), in one batch. Null for an offered
-  // or silenced entry.
+  // or silenced entry, or one at a deactivated lodge.
   const positions = await getDisplayedWaitlistPositions(prisma, bookings);
 
   const entries = bookings.map((b): AdminWaitlistEntry => ({

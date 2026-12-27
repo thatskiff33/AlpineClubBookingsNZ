@@ -184,6 +184,7 @@ describe("POST /api/admin/bookings/[id]/return-to-waitlist (#2649)", () => {
         checkIn: CHECK_IN,
         checkOut: CHECK_OUT,
         createdAt: new Date(`${joined}T00:00:00.000Z`),
+        lodge: { active: true },
         waitlistAlternateLodges: [],
       })),
     );

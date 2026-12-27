@@ -167,6 +167,8 @@ function waitlistBooking(id: string) {
     waitlistOfferExpiresAt: null,
     finalPriceCents: 12000,
     createdAt: new Date("2026-05-01T00:00:00.000Z"),
+    lodge: { active: true },
+    waitlistAlternateLodges: [],
   };
 }
 
@@ -405,6 +407,7 @@ describe("admin query validation and pagination", () => {
             checkIn: new Date("2026-07-01T00:00:00.000Z"),
             checkOut: new Date("2026-07-03T00:00:00.000Z"),
             createdAt: new Date(`2026-05-0${index + 1}T00:00:00.000Z`),
+            lodge: { active: true },
             waitlistAlternateLodges: [],
           })),
         );

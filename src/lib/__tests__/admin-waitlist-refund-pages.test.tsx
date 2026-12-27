@@ -173,7 +173,7 @@ describe("Admin waitlist page", () => {
       }),
     });
     render(<AdminWaitlistPage />);
-    expect(await screen.findByText(/Offers paused/)).toBeInTheDocument();
+    expect(await screen.findByText(/Offers paused while this lodge is deactivated/)).toBeInTheDocument();
   });
 
   it("surfaces failed waitlist offer email recovery state", async () => {

@@ -49,7 +49,8 @@ which by definition that booking is not. See
    also move down: an entry whose offer lapsed, a silenced entry whose **No
    emails** is turned off, or a booking returned to the waitlist takes its
    original place again, and where the queues are ordered by join time alone,
-   an older opt-in from another lodge counts ahead. It counts
+   an older opt-in from another lodge counts ahead, including when that lodge
+   reopens. It counts
    only entries at the same lodge whose nights overlap, so two entries can both
    be #1 at different lodges or on stays that do not overlap. Where your club
    lets members opt into another lodge and orders the queues by join time
@@ -60,7 +61,8 @@ which by definition that booking is not. See
 
    A [deactivated lodge](lodges.md#deactivate-a-lodge) gets no new offers.
    Its waitlist entries stay visible without numbers and receive no offers
-   elsewhere. When the lodge reopens, their original join times count again.
+   elsewhere. The **Source** column says "Offers paused while this lodge is
+   deactivated." When the lodge reopens, their original join times count again.
 
 4. **When an offer lapses.** The entry goes back to its original place and
    number, and in the same run the place is offered to the next party behind it

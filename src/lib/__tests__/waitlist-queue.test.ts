@@ -51,7 +51,7 @@ function row(input: Partial<Row> & { id: string; minute: number }): Row {
 
 type Range = { lt?: Date; gt?: Date; lte?: Date };
 type Where = {
-  lodge?: { active: boolean };
+  lodge?: { active: boolean } | { OR: [{ active: true }, { id: { in: string[] } }] };
   status?: string;
   noEmails?: boolean;
   checkIn?: Range;
@@ -86,7 +86,10 @@ function fakeDb(rows: Row[], crossLodgeOrder: WaitlistCrossLodgeOrder | null) {
       .filter(
         (r) =>
           (where.status === undefined || r.status === where.status) &&
-          (!where.lodge || r.lodgeActive === where.lodge.active) &&
+          (!where.lodge ||
+            ("active" in where.lodge
+              ? r.lodgeActive === where.lodge.active
+              : r.lodgeActive || where.lodge.OR[1].id.in.includes(r.lodgeId))) &&
           (where.noEmails === undefined || r.noEmails === where.noEmails) &&
           inRange(r.checkIn, where.checkIn) &&
           inRange(r.checkOut, where.checkOut) &&
@@ -111,6 +114,7 @@ function fakeDb(rows: Row[], crossLodgeOrder: WaitlistCrossLodgeOrder | null) {
         checkIn: r.checkIn,
         checkOut: r.checkOut,
         createdAt: r.createdAt,
+        lodge: { active: r.lodgeActive },
         waitlistAlternateLodges: r.alternates.map((lodgeId) => ({ lodgeId })),
       }));
   });
@@ -312,6 +316,20 @@ describe("getWaitlistPositions and the display rule", () => {
     expect(await positionsOf([paused, next], "MERGED")).toEqual({ first: null, next: 1 });
     paused.lodgeActive = true;
     expect(await positionsOf([paused, next], "MERGED")).toEqual({ first: 1, next: 2 });
+  });
+
+  it("quotes the place an entry keeps at a deactivated lodge, not #1 for everyone (ALP-1211)", async () => {
+    const closed = three().map((entry) => ({ ...entry, lodgeActive: false }));
+    const { db } = fakeDb(closed, "OWN_LODGE_FIRST");
+    expect(Object.fromEntries(await getWaitlistPositions(db, closed))).toEqual({ c1: 1, c2: 2, c3: 3 });
+    expect(await positionsOf(closed)).toEqual({ c1: null, c2: null, c3: null });
+  });
+
+  it("does not count a deactivated lodge's opt-in when one read quotes both lodges (ALP-1211)", async () => {
+    const paused = row({ id: "first", minute: 1, lodgeActive: false, alternates: ["lodge-b"] });
+    const next = row({ id: "next", minute: 2, lodgeId: "lodge-b" });
+    const { db } = fakeDb([paused, next], "MERGED");
+    expect(Object.fromEntries(await getWaitlistPositions(db, [paused, next]))).toEqual({ first: 1, next: 1 });
   });
 
   it.each([

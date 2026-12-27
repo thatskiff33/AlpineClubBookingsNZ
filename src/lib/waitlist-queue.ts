@@ -289,8 +289,11 @@ type WaitlistPositionDb = Pick<
  *
  * In quote mode each key is placed by the key itself, whatever its status or "No
  * emails" switch: an email path may ask for a booking the offer pass would not
- * consider (one just offered, or silenced). `getDisplayedWaitlistPositions` is
- * the rule for what a screen shows.
+ * consider (one just offered, or silenced). At a deactivated lodge there is no
+ * live queue, so a quote gives the place the entry keeps among its own lodge's
+ * entries for when the lodge reopens (ALP-1211). In display mode a key missing
+ * from the live queue gets no number; `getDisplayedWaitlistPositions` is the
+ * rule for what a screen shows.
  *
  * The number is an upper bound, not a promise: party size and the cross-lodge
  * gates can let a later entry be offered first.
@@ -318,6 +321,10 @@ export async function getWaitlistPositions(
           Math.max(...keys.map((key) => key.checkOut.getTime())),
         ),
       }),
+      // A quote also reads the keys' own lodges when they are deactivated.
+      ...(mode === "quote"
+        ? { lodge: { OR: [{ active: true }, { id: { in: lodgeIds } }] } }
+        : {}),
       createdAt: {
         lte: new Date(Math.max(...keys.map((key) => key.createdAt.getTime()))),
       },
@@ -332,6 +339,7 @@ export async function getWaitlistPositions(
       checkIn: true,
       checkOut: true,
       createdAt: true,
+      lodge: { select: { active: true } },
       waitlistAlternateLodges: { select: { lodgeId: true } },
     },
     orderBy: WAITLIST_QUEUE_ORDER_BY,
@@ -349,7 +357,13 @@ export async function getWaitlistPositions(
     // In the read's own order, the target in its row's place when the read
     // returned it, otherwise inserted by the same order in memory.
     const entries: WaitlistQueueEntry[] = queue
-      .filter((entry) => entry.id === key.id || bookingsOverlap(entry, key))
+      .filter(
+        (entry) =>
+          entry.id === key.id ||
+          (bookingsOverlap(entry, key) &&
+            // Another deactivated lodge's entries are paused at this one.
+            (entry.lodge.active || entry.lodgeId === key.lodgeId)),
+      )
       .map((entry) => (entry.id === key.id ? target : entry));
     if (!entries.includes(target)) {
       if (mode === "display") continue;
@@ -392,10 +406,11 @@ export async function getWaitlistPositionOf(
 }
 
 /**
- * Whether a screen shows a booking a waitlist position: only a `WAITLISTED`
- * entry the offer pass would consider. An offered entry shows its offer
+ * Whether a booking's own state lets a screen show it a waitlist position: only
+ * a `WAITLISTED` entry with emails on. An offered entry shows its offer
  * instead, and a silenced one ("No emails" on) shows no number (owner decision,
- * 22 Nov 2026, #5402).
+ * 22 Nov 2026, #5402). The lodge must be active too, which
+ * `getDisplayedWaitlistPositions` reads from the live queue.
  */
 export function isWaitlistPositionShown(row: {
   status: BookingStatus;

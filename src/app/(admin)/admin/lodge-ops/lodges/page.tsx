@@ -35,6 +35,7 @@ import { AddLodgeCapacityField } from "./_components/add-lodge-capacity-field";
 import { LodgePropertiesCard } from "./_components/lodge-properties-card";
 import { OtherLodgesPanel } from "./_components/other-lodges-panel";
 import { adminHref } from "@/lib/admin-hubs";
+import { LODGE_DEACTIVATION_EFFECT } from "@/lib/lodge-deactivation-effect";
 
 /**
  * The three lodge DETAIL fields, which `GET /api/admin/lodges` omits for a
@@ -290,7 +291,7 @@ export default function AdminLodgesPage() {
             d.kioskBindings ? `${d.kioskBindings} bound kiosk account(s)` : null,
           ].filter(Boolean);
           const proceed = window.confirm(
-            `${lodge.name} still has ${parts.join(", ")}. Deactivating leaves these in place but stops new bookings and new waitlist offers here. Entries on this lodge's waitlist also stop receiving offers at other lodges. When you reactivate the lodge, they rejoin in their original order. Deactivate anyway?`,
+            `${lodge.name} still has ${parts.join(", ")}. ${LODGE_DEACTIVATION_EFFECT} Deactivate anyway?`,
           );
           if (proceed) {
             await setActive(lodge, active, true);

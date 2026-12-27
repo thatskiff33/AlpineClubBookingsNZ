@@ -485,6 +485,29 @@ async function deleteCrossLodgeSeason() {
       await expectEverywhere(three, [1, 2, 3]);
     });
 
+    it("an offer that expires after its lodge closed quotes the place it keeps, not #1 (ALP-1211)", async () => {
+      const nights = { checkIn: "2031-09-08", checkOut: "2031-09-10" };
+      const ids = [`${PREFIX}closed1`, `${PREFIX}closed2`];
+      await seed({ id: ids[0]!, ...nights, lodgeId: LODGE_B, createdAt: joined(1) });
+      await seed({
+        id: ids[1]!, ...nights, lodgeId: LODGE_B, createdAt: joined(2),
+        status: "WAITLIST_OFFERED", waitlistOfferExpiresAt: day("2026-06-30"),
+      });
+      await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
+      try {
+        await waitlist.expireStaleOffers(CLUB_FORMAT_TEST);
+        expect(await status(ids[1]!)).toBe("WAITLISTED");
+        expect(vi.mocked(email.sendWaitlistOfferExpiredEmail)).toHaveBeenCalledWith(
+          expect.objectContaining({ bookingId: ids[1] }),
+          expect.any(String), expect.any(String), day(nights.checkIn), day(nights.checkOut), 2, LODGE_B,
+        );
+        expect(await shown(ids)).toEqual({ [ids[0]!]: null, [ids[1]!]: null });
+      } finally {
+        await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
+      }
+      expect(await shown(ids)).toEqual({ [ids[0]!]: 1, [ids[1]!]: 2 });
+    });
+
     it("an expired offer with a bed free goes to the next entry, and the lapsed one keeps its place (#5410)", async () => {
       // Before #5410 this case pinned the defect: the revert keeps `createdAt`
       // and an offered booking holds no capacity (`INV-CAP-011`), so the pass

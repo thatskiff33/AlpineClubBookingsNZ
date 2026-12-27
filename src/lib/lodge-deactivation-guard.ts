@@ -1,4 +1,5 @@
 import { ACTIVE_BOOKING_STATUSES } from "@/lib/booking-status";
+import { LODGE_DEACTIVATION_EFFECT } from "@/lib/lodge-deactivation-effect";
 import { BookingStatus, type PrismaClient } from "@prisma/client";
 
 /**
@@ -140,7 +141,7 @@ export async function findLodgeDeactivationRefusal(
     status: 409,
     body: {
       error:
-        "This lodge still has active dependencies. Deactivating stops new bookings but leaves these in place. Confirm to proceed.",
+        `This lodge still has active dependencies. ${LODGE_DEACTIVATION_EFFECT} Confirm to proceed.`,
       code: "LODGE_HAS_DEPENDENCIES",
       dependencies: {
         futureBookings,

@@ -443,6 +443,7 @@ describe("processWaitlistForDates", () => {
       member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
       memberId: "m1",
       lodgeId: "lodge-1",
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };
@@ -1153,6 +1154,7 @@ describe("processWaitlistForDates", () => {
       member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
       memberId: "m1",
       lodgeId: "lodge-1",
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };
@@ -1198,6 +1200,7 @@ describe("processWaitlistForDates", () => {
       member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
       memberId: "m1",
       lodgeId: "lodge-1",
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };
@@ -1251,6 +1254,7 @@ describe("processWaitlistForDates", () => {
       member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
       memberId: "m1",
       lodgeId: "lodge-1",
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };
@@ -1752,6 +1756,7 @@ describe("expireStaleOffers", () => {
       lodgeId,
       ...nights,
       createdAt: new Date(createdAt),
+      lodge: { active: true },
       waitlistAlternateLodges: [],
     });
     mockTxBookingFindMany
@@ -1855,6 +1860,9 @@ describe("expireStaleOffers", () => {
       .mockResolvedValue([
         {
           id: "next-candidate",
+          lodgeId: "lodge-1",
+          lodge: { active: true },
+          waitlistAlternateLodges: [],
           checkIn: new Date("2026-08-01"),
           checkOut: new Date("2026-08-03"),
           createdAt: new Date("2026-05-02"),
@@ -1922,6 +1930,7 @@ describe("expireStaleOffers", () => {
         finalPriceCents: 20000,
         guests: [{ id: `g-${id}`, ageTier: "ADULT", isMember: true, memberId: `m-${id}`, nights: [] }],
         member: { id: `m-${id}`, email: `${id}@test.com`, firstName: id, lastName: "Next" },
+        lodge: { active: true },
         waitlistAlternateLodges: [],
         promoRedemptions: [],
       };
@@ -1966,7 +1975,7 @@ describe("expireStaleOffers", () => {
 });
 
 describe("the lodges an offer pass locks (ALP-1197)", () => {
-  it("locks every active lodge, every lodge with an entry it may offer, and the freed lodge, in order, before it reads an entry", async () => {
+  it("locks every active lodge and the freed lodge, in order, before it reads an entry at those lodges only", async () => {
     const { processWaitlistForDates } = await import("@/lib/waitlist");
     const { acquireLodgeCapacityLock } = await import("@/lib/capacity");
     const range = { checkIn: new Date("2026-07-10"), checkOut: new Date("2026-07-12") };
@@ -2012,6 +2021,7 @@ describe("the offer's and the lapse's owed notices (#5433)", () => {
         member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
         memberId: "m1",
         lodgeId: "lodge-1",
+        lodge: { active: true },
         waitlistAlternateLodges: [],
         promoRedemptions: [],
       },
@@ -2182,6 +2192,7 @@ describe("the lapse notices go after the re-offer passes (#5433 review F)", () =
           memberId: "m-told",
           member: { id: "m-told", email: "told@test.com", firstName: "Told", lastName: "Doe" },
           guests: [{ id: "g1" }],
+          lodge: { active: true },
           waitlistAlternateLodges: [],
           promoRedemptions: [],
         },
@@ -2210,6 +2221,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
       finalPriceCents: 20000,
       guests: [{ id: `g-${id}`, ageTier: "ADULT", isMember: true, memberId: `m-${id}`, nights: [] }],
       member: { id: `m-${id}`, email: `${id}@test.com`, firstName: id, lastName: "Queue" },
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };

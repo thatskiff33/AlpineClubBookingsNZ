@@ -102,6 +102,7 @@ function candidate(input: {
       firstName: "Test",
       lastName: input.id,
     },
+    lodge: { active: true },
     waitlistAlternateLodges: (input.alternates ?? []).map((lodgeId) => ({ lodgeId })),
     promoRedemption: input.promo ? { id: `promo-${input.id}` } : null,
   };
