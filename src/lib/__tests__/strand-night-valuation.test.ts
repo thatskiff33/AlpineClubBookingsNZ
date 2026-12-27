@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { requireCalendarDate, type CalendarDate } from "@/lib/club-time";
 import type { HeldNightPrice } from "@/lib/stored-sold-price-evidence";
 import { valueStrandNights } from "@/lib/strand-night-valuation";
@@ -286,8 +286,8 @@ describe("valueStrandNights — properties", () => {
     return typeof value === "number" && Number.isInteger(value) && value >= 0;
   }
 
-  it("always values every night held, in integer cents, summing to the stored total (or $0 for a negative one)", () => {
-    fc.assert(
+  it("always values every night held, in integer cents, summing to the stored total (or $0 for a negative one)", async () => {
+    await fc.assert(
       fc.property(anyStrandArb, ({ nights, total }) => {
         const result = valueStrandNights(nights, total);
         const sum = result.nights.reduce((acc, n) => acc + n.valueCents, 0);
@@ -305,8 +305,8 @@ describe("valueStrandNights — properties", () => {
     );
   });
 
-  it("never moves a usable row unless the rows cannot reconcile (R1 and R2 keep every usable row)", () => {
-    fc.assert(
+  it("never moves a usable row unless the rows cannot reconcile (R1 and R2 keep every usable row)", async () => {
+    await fc.assert(
       fc.property(anyStrandArb, ({ nights, total }) => {
         const result = valueStrandNights(nights, total);
         if (result.rule !== "R1_STORED_ROWS" && result.rule !== "R2_FILL_UNVALUED") return;
@@ -323,8 +323,8 @@ describe("valueStrandNights — properties", () => {
     );
   });
 
-  it("splits within one cent, with the larger shares on the earliest split nights", () => {
-    fc.assert(
+  it("splits within one cent, with the larger shares on the earliest split nights", async () => {
+    await fc.assert(
       fc.property(anyStrandArb, ({ nights, total }) => {
         const result = valueStrandNights(nights, total);
         const split = result.nights
@@ -340,8 +340,8 @@ describe("valueStrandNights — properties", () => {
     );
   });
 
-  it("picks the rule D1 states, read from the rows alone and never from their provenance", () => {
-    fc.assert(
+  it("picks the rule D1 states, read from the rows alone and never from their provenance", async () => {
+    await fc.assert(
       fc.property(anyStrandArb, ({ nights, total }) => {
         const usable = nights.filter((n) => isUsable(n.priceCents));
         const rowSum = usable.reduce((sum, n) => sum + (n.priceCents as number), 0);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { BookingStatus } from "@prisma/client";
 import {
   ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT,
@@ -50,8 +50,8 @@ const daysArb = fc.integer({ min: -10, max: 120 });
 const paidArb = fc.integer({ min: 0, max: 1_000_000 });
 
 describe("getRefundTier properties", () => {
-  it("selects the strictest applicable rule (largest daysBeforeStay <= days) or the zero tier", () => {
-    fc.assert(
+  it("selects the strictest applicable rule (largest daysBeforeStay <= days) or the zero tier", async () => {
+    await fc.assert(
       fc.property(rulesArb, daysArb, (rules, days) => {
         const tier = getRefundTier(days, rules);
         const applicable = rules.filter((r) => days >= r.daysBeforeStay);
@@ -79,8 +79,8 @@ describe("getRefundTier properties", () => {
 });
 
 describe("calculateRefundAmount properties", () => {
-  it("refund + retained always equals the paid amount, both non-negative", () => {
-    fc.assert(
+  it("refund + retained always equals the paid amount, both non-negative", async () => {
+    await fc.assert(
       fc.property(
         paidArb,
         daysArb,
@@ -105,8 +105,8 @@ describe("calculateRefundAmount properties", () => {
     );
   });
 
-  it("a higher fixed fee never increases the refund", () => {
-    fc.assert(
+  it("a higher fixed fee never increases the refund", async () => {
+    await fc.assert(
       fc.property(
         paidArb,
         daysArb,
@@ -130,8 +130,8 @@ describe("calculateRefundAmount properties", () => {
     );
   });
 
-  it("calculateDualRefundAmounts agrees with calculateRefundAmount per method", () => {
-    fc.assert(
+  it("calculateDualRefundAmounts agrees with calculateRefundAmount per method", async () => {
+    await fc.assert(
       fc.property(paidArb, daysArb, rulesArb, (paid, days, rules) => {
         const dual = calculateDualRefundAmounts(paid, days, rules);
         const card = calculateRefundAmount(paid, days, rules, "card");
@@ -147,8 +147,8 @@ describe("calculateRefundAmount properties", () => {
 });
 
 describe("calculateChangeFee properties", () => {
-  it("is zero when moving to a same-or-stricter tier and never exceeds the booking price", () => {
-    fc.assert(
+  it("is zero when moving to a same-or-stricter tier and never exceeds the booking price", async () => {
+    await fc.assert(
       fc.property(daysArb, daysArb, paidArb, rulesArb, (from, to, price, rules) => {
         const result = calculateChangeFee({
           daysUntilOriginalCheckIn: from,
@@ -173,8 +173,8 @@ describe("calculateChangeFee properties", () => {
     );
   });
 
-  it("charges nothing when the check-in distance is unchanged", () => {
-    fc.assert(
+  it("charges nothing when the check-in distance is unchanged", async () => {
+    await fc.assert(
       fc.property(daysArb, paidArb, rulesArb, (days, price, rules) => {
         const result = calculateChangeFee({
           daysUntilOriginalCheckIn: days,
@@ -189,8 +189,8 @@ describe("calculateChangeFee properties", () => {
 });
 
 describe("calculateBookingCreditApplication properties", () => {
-  it("conserves value: applied credit + effective price equals the booking price", () => {
-    fc.assert(
+  it("conserves value: applied credit + effective price equals the booking price", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: -1_000, max: 100_000 }),
         fc.integer({ min: 0, max: 100_000 }),
@@ -238,8 +238,8 @@ describe("calculateBookingCreditApplication properties", () => {
 });
 
 describe("calculateAppliedCreditRestore properties", () => {
-  it("restores between 0 and the full applied credit for any policy (#1164)", () => {
-    fc.assert(
+  it("restores between 0 and the full applied credit for any policy (#1164)", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 200_000 }),
         fc.integer({ min: 0, max: 500_000 }),
@@ -261,8 +261,8 @@ describe("calculateAppliedCreditRestore properties", () => {
 });
 
 describe("calculateCancellationPreview properties", () => {
-  it("never promises more than was paid and tiers restored credit within [0, applied]", () => {
-    fc.assert(
+  it("never promises more than was paid and tiers restored credit within [0, applied]", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           amountCents: fc.integer({ min: 0, max: 500_000 }),
@@ -314,8 +314,8 @@ describe("calculateCancellationPreview properties", () => {
 });
 
 describe("member credit policy properties", () => {
-  it("restoring applied credits returns exactly what was applied", () => {
-    fc.assert(
+  it("restoring applied credits returns exactly what was applied", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.integer({ min: 1, max: 100_000 }), {
           minLength: 0,
@@ -339,8 +339,8 @@ describe("member credit policy properties", () => {
     );
   });
 
-  it("credit application validation rejects exactly the overdraw cases", () => {
-    fc.assert(
+  it("credit application validation rejects exactly the overdraw cases", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: -1_000, max: 100_000 }),
         fc.integer({ min: 0, max: 100_000 }),
@@ -357,8 +357,8 @@ describe("member credit policy properties", () => {
     );
   });
 
-  it("negative adjustments are rejected exactly when they would overdraw the balance", () => {
-    fc.assert(
+  it("negative adjustments are rejected exactly when they would overdraw the balance", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: -100_000, max: 100_000 }),
         fc.integer({ min: 0, max: 100_000 }),
@@ -375,7 +375,7 @@ describe("member credit policy properties", () => {
     );
   });
 
-  it("idempotent adjustment replay matches only on identical requests", () => {
+  it("idempotent adjustment replay matches only on identical requests", async () => {
     const requestArb = fc.record({
       memberId: fc.constantFrom("m1", "m2"),
       amountCents: fc.integer({ min: -500, max: 500 }),
@@ -386,7 +386,7 @@ describe("member credit policy properties", () => {
       // #5527: the account a member's own money arrived in is part of the request.
       ownMoneyReceiptAccount: fc.constantFrom("MEMBER_RECEIPTS_BANK" as const, "STRIPE_BANK" as const, null),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(requestArb, requestArb, (request, expected) => {
         const identical =
           request.memberId === expected.memberId &&

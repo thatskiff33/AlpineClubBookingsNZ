@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDays } from "date-fns";
 import { BookingStatus, PaymentStatus } from "@prisma/client";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { withTimeZone } from "@/lib/__tests__/helpers/timezone";
 import {
   buildBookingTrendSeries,
@@ -91,8 +91,8 @@ describe("admin reports helpers", () => {
     ]);
   });
 
-  it("preserves every integer cent across the full stay (property)", () => {
-    fc.assert(
+  it("preserves every integer cent across the full stay (property)", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 10_000_000 }),
         fc.integer({ min: 1, max: 60 }),
