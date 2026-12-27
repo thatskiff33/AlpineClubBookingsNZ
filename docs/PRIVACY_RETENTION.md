@@ -117,8 +117,10 @@ What the file contains, and what it leaves out:
   adviser before relying on it.
 - Money is in integer cents, labelled with the currency.
 - Each refund request keeps the amount originally approved. `declinedAmountCents`
-  shows how much of the bank or cash refund the member declined, or zero if
-  none. A task the club marked **Raised in error** is not a member's refusal.
+  shows how much of the bank or cash refund was declined by the person it was
+  owed to, who may be the group organiser. It is zero if no decline is
+  recorded: a refund dismissed before the app recorded declines also reads
+  zero. A task the club marked **Raised in error** is not counted as declined.
   The approved amount is not proof of payment.
 
 ## Hidden details in uploaded images

@@ -330,7 +330,10 @@ describe("the bank-transfer part", () => {
         { occurrenceKey: "refund-request-hand-back:rq-2", amountCents: 9_000 },
       ],
     });
-    expect(await outcomeOf(store)).toMatchObject({ cardRefundState: "made", handBackOwedCents: 3_000, handBackDismissedCents: 700 });
+    expect(await outcomeOf(store)).toMatchObject({
+      cardRefundState: "made", handBackOwedCents: 3_000, handBackDismissedCents: 700,
+      handBackDeclinedCents: 0, // No recorded reason: dismissed before the app recorded declines.
+    });
     expect(store.manualRefundTask.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { occurrenceKey: { in: ["refund-request-hand-back:rq-1"] }, status: { in: ["OPEN", "DISMISSED"] } } }),
     );

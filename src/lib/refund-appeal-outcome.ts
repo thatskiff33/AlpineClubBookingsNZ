@@ -1,7 +1,7 @@
 /**
  * #4117 (`INV-PAY-128`): WHAT AN APPROVED REFUND APPEAL HAS STILL TO GIVE BACK,
  * for the refund-requests screen, so its "Refunded" figure is what went back
- * rather than what was approved.
+ * rather than what was approved. A personal data export reads the declined part.
  *
  * - By card, through the request's recovery row: its unmade part, read as
  *   "Refunds owed" reads it (`openCardRefundOwedByOperation`). The row is
@@ -150,8 +150,8 @@ function isApproved(request: { status: string }) {
 }
 
 /**
- * The bank or cash part of each approved appeal, by request id: still owed, dismissed, and the part of that the member
- * declined. The officers' list reads it inside `readApprovedAppealOutcomes`; a personal data export reads it alone.
+ * The bank or cash part of each approved appeal, by request id: still owed, dismissed, and the part of that declined by
+ * the person it was owed to. The officers' list reads it inside `readApprovedAppealOutcomes`; a personal data export reads it alone.
  */
 export async function readAppealHandBacks(
   db: Pick<PrismaClient, "manualRefundTask">,
