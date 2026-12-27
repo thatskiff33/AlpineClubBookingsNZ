@@ -83,7 +83,8 @@ import {
   sendExceptionRequest,
   type ExceptionRequestSubmitResult,
 } from "@/components/booking/send-exception-request";
-import { ApiRefusalError } from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { STAY_CHECK_RATE_LIMITED } from "@/lib/stay-check-refusal-copy";
 import {
   formatCapacityShortMessage,
   getCapacityShortNights,
@@ -1557,9 +1558,8 @@ export function useBookingWizard() {
     const lodgeParam = `&lodgeId=${encodeURIComponent(requestedLodgeId)}`;
 
     try {
-      // One sequence and one abort signal own both dependent reads. A second
-      // date pick at the same lodge invalidates the first just as decisively as
-      // a lodge switch.
+      // One sequence and one abort signal own both dependent reads, so a second
+      // date pick invalidates the first just as decisively as a lodge switch.
       const res = await fetch(
         `/api/availability/check?checkIn=${ciStr}&checkOut=${coStr}${lodgeParam}`,
         { signal: controller.signal },
@@ -1576,11 +1576,11 @@ export function useBookingWizard() {
           setResolvedLodgeCapacity(data.lodgeCapacity);
         }
       } else {
-        // Refused or failed: BOTH halves of the subtraction become unknown. The
-        // night details already did; the capacity used to keep whatever was
-        // last resolved, for whichever lodge that was (#2930 fix round).
+        // Refused or failed: BOTH halves of the subtraction become unknown (#2930).
         setAvailabilityNightDetails([]);
         setResolvedLodgeCapacity(null);
+        // ALP-1213: stay on the dates, as Guests with no warning reads as "beds are free".
+        if (res.status === 429) throw new ApiRefusalError(STAY_CHECK_RATE_LIMITED);
       }
 
       const policyRes = await fetch(
@@ -1627,7 +1627,7 @@ export function useBookingWizard() {
     } catch (requestError) {
       if (requestError instanceof DOMException && requestError.name === "AbortError") return false;
       if (!lostSelectionOwnership()) {
-        setError("Failed to check availability. Please try again.");
+        setError(refusalMessageOr(requestError, "Failed to check availability. Please try again."));
       }
       return false;
     } finally {
