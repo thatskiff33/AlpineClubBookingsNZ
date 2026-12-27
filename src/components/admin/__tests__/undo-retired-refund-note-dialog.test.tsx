@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithClubFormat } from "@/lib/__tests__/support/club-time-render";
 import { UndoRetiredRefundNoteDialog } from "@/components/admin/undo-retired-refund-note-dialog";
 
@@ -33,8 +33,12 @@ describe("undo retirement confirmation", () => {
     expect(submit()).toBeDisabled();
     expect(screen.getByRole("dialog")).toHaveTextContent("$120.00");
     expect(screen.getByRole("dialog")).toHaveTextContent("No money is sent and no new credit note is made.");
+    // A reason alone is not enough once the organisation is read: the officer still has to confirm it.
+    const organisation = await screen.findByRole("checkbox");
+    fireEvent.change(screen.getByLabelText("Why are you undoing it? (required)"), { target: { value: "Wrong organisation when retired" } });
+    expect(submit()).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Why are you undoing it? (required)"), { target: { value: "   " } });
-    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(organisation);
     expect(submit()).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Why are you undoing it? (required)"), { target: { value: "Wrong organisation when retired" } });
     fireEvent.click(submit());
@@ -68,6 +72,14 @@ describe("undo retirement confirmation", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); expect(onClose).not.toHaveBeenCalled();
     expect(h.write).toHaveBeenCalledOnce(); complete(json({ message: "Restored." }));
     await waitFor(() => expect(onUndone).toHaveBeenCalledWith("Restored."));
+  });
+  it("sends one undo when a second click lands before the button is drawn disabled", async () => {
+    h.write.mockResolvedValue(json({ message: "Restored." }));
+    const { onUndone } = mount(); await confirm();
+    const button = submit();
+    await act(async () => { button.click(); button.click(); });
+    await waitFor(() => expect(onUndone).toHaveBeenCalledOnce());
+    expect(h.write).toHaveBeenCalledOnce();
   });
   it.each(["network", "server", "invalid reply"])("does not claim nothing changed after %s uncertainty", async (failure) => {
     if (failure === "network") h.write.mockRejectedValue(new TypeError("Failed to fetch"));

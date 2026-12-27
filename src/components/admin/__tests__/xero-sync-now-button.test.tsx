@@ -107,6 +107,15 @@ describe("Xero sync-now controls", () => {
     expect(screen.queryByRole("list", { name: "Retired refund notes" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Finish recount" })).not.toBeInTheDocument();
   });
+  it("disables Undo when finance edit access is lost after the list was read (#5678)", async () => {
+    h.fetch.mockResolvedValueOnce(json({ message: "Already in step.", retiredRefundNotes: [{ ...missingNote, linkId: "retired-link", retiredAt: null }] }));
+    const { rerender } = render(<XeroSyncNowButton target={{ scope: "booking", id: "booking" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sync from Xero now" }));
+    expect(await screen.findByRole("button", { name: "Undo retirement" })).toBeEnabled();
+    h.edit = false;
+    rerender(<XeroSyncNowButton target={{ scope: "booking", id: "booking" }} />);
+    expect(screen.getByRole("button", { name: "Undo retirement" })).toBeDisabled();
+  });
   it("lists no retired note outside a booking sync", async () => {
     h.fetch.mockResolvedValueOnce(json({ message: "Already in step.", retiredRefundNotes: [{ ...missingNote, linkId: "retired-link", retiredAt: null }] }));
     render(<XeroSyncNowButton target={{ scope: "member", id: "member" }} />);
