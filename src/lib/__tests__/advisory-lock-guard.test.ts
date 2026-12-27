@@ -3032,7 +3032,8 @@ describe("M5c credit writers keep the member credit key before rows, payments an
       "await postMemberCreditOutsideSpend(tx, journal,", "await postMemberCreditOutsideSpendUndo(tx, journal,"], "credit-note mirror");
     const cancel = source("src/lib/admin-credit-deduction-cancel.ts");
     inOrder(cancel, ["assertXeroCreditNoteCorrectionUntouched(", "await resolveBookingMoneyPostingContext()", "prisma.$transaction(",
-      "await lockMemberCreditLedger(input.memberId, tx);", "postMemberCreditWriteDownReversal(tx, journal,"], "deduction cancel");
+      "await lockMemberCreditLedger(input.memberId, tx);", "if (held?.memberId !== input.memberId) throw", "tx.xeroSyncOperation.updateMany(",
+      "tx.adminCreditDeductionCorrection.updateMany(", "postMemberCreditWriteDownReversal(tx, journal,"], "deduction cancel");
     const credit = source("src/lib/member-credit.ts");
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
     inOrder(review, ["await resolveAdjustmentReviewJournal(decision)", "prisma.$transaction(", "await lockMemberCreditLedger(memberId, tx);",
@@ -3042,6 +3043,20 @@ describe("M5c credit writers keep the member credit key before rows, payments an
     const recovery = recoverySource.slice(recoverySource.indexOf("await assertNoLiveOwnMoneyReceipts(payload);"));
     inOrder(recovery, ["await resolveBookingMoneyPostingContext()", "prisma.$transaction(", "await lockMemberCreditLedger(owner.memberId, tx);",
       "await writeNotelessCreditDeduction(tx,", "await postMemberCreditGrantReversal(tx, journal,", "await createAuditLog("], "own-money withdrawal");
+  });
+});
+
+describe("the credit-deduction correction worker locks the credit's current holder (ALP-1206)", () => {
+  it("opens every transaction through the one helper that takes the key and reads the holder again", () => {
+    const worker = readFileSync(path.join(process.cwd(), "src/lib/xero-admin-credit-deduction-correction.ts"), "utf8");
+    // A transaction opened beside the helper would lock whoever held the credit before the Xero calls.
+    expect(worker.match(/\$transaction\(/g)).toHaveLength(1);
+    expect(worker.match(/\blockMemberCreditLedger\(/g)).toHaveLength(1);
+    const helper = worker.slice(worker.indexOf("async function underCorrectionOwner<T>("), worker.indexOf("export async function completeAdminCreditDeductionCorrection("));
+    const at = ["prisma.$transaction(", "await lockMemberCreditLedger(owner.memberId, tx);", "await tx.adminCreditDeductionCorrection.findUnique(",
+      "if (current.memberId !== owner.memberId) return", "await work(tx)"].map((marker) => helper.indexOf(marker));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
   });
 });
 

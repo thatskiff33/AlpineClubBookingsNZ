@@ -136,6 +136,7 @@ describe("the deduction correction worker (#5241)", () => {
   it("does not record a line once the correction left RESERVED", async () => {
     mocks.db.adminCreditDeductionCorrection.findUnique
       .mockResolvedValueOnce(correction())
+      .mockResolvedValueOnce({ memberId: "member" })
       .mockResolvedValueOnce({ status: "CANCELLED" });
     await expect(run()).rejects.toThrow(/no longer reserved/);
     expect(mocks.db.adminCreditDeductionCorrectionLine.update).not.toHaveBeenCalled();
@@ -215,7 +216,81 @@ describe("the deduction correction worker (#5241)", () => {
   });
 });
 
+describe("a member merge while the worker runs (ALP-1206)", () => {
+  /** The provider helper's one write: fence, then Xero. */
+  const write = async (input: { beforeMutation: () => Promise<void> }) => {
+    await input.beforeMutation();
+    return { xeroInvoiceId: "invoice", xeroAllocationId: "allocation" };
+  };
+  /** Who holds the correction in the database now; a merge changes it. */
+  let holder: string;
+  /** What each transaction did, in order: the key it took, then its writes. */
+  let transactions: string[][];
+  const did = (what: string) => { transactions.at(-1)!.push(what); };
+  beforeEach(() => {
+    holder = "member";
+    transactions = [];
+    mocks.db.$transaction.mockImplementation(async (fn) => { transactions.push([]); return fn(mocks.db); });
+    mocks.lock.mockImplementation(async (memberId: string) => did(`lock ${memberId}`));
+    mocks.db.adminCreditDeductionCorrection.findUnique.mockImplementation(async ({ include }) => (include ? correction() : { memberId: holder, status: "RESERVED" }));
+    mocks.db.adminCreditDeductionCorrection.updateMany.mockImplementation(async ({ data }) => { did(data.status ?? "fence"); return { count: 1 }; });
+    mocks.db.adminCreditDeductionCorrectionLine.update.mockImplementation(async () => did("line"));
+    mocks.db.adminCreditDeductionCorrectionLine.findMany.mockResolvedValue([]);
+    mocks.db.xeroSyncOperation.findFirst.mockResolvedValue({ id: "operation" });
+    mocks.correct.mockImplementation(write);
+  });
+  const noticeTargets = () => mocks.audit.mock.calls.map(([entry]) => entry.targetId);
+
+  it("uses the member's own key, once per transaction, when no merge happens", async () => {
+    await run();
+    expect(transactions).toEqual([["lock member", "fence"], ["lock member", "line"], ["lock member", "COMPLETED"]]);
+    expect(noticeTargets()).toEqual(["member"]);
+  });
+
+  it.each([
+    ["the fence", () => mocks.correct.mockImplementation(async (input) => { holder = "survivor"; return write(input); }),
+      [["lock member"], ["lock survivor", "fence"], ["lock survivor", "line"], ["lock survivor", "COMPLETED"]]],
+    ["the line's result", () => mocks.correct.mockImplementation(async (input) => { const result = await write(input); holder = "survivor"; return result; }),
+      [["lock member", "fence"], ["lock member"], ["lock survivor", "line"], ["lock survivor", "COMPLETED"]]],
+    ["completion", () => mocks.db.adminCreditDeductionCorrectionLine.update.mockImplementation(async () => { did("line"); holder = "survivor"; }),
+      [["lock member", "fence"], ["lock member", "line"], ["lock member"], ["lock survivor", "COMPLETED"]]],
+  ])("writes nothing under the old key and starts a new transaction on the survivor's when a merge lands before %s", async (_step, arrange, expected) => {
+    arrange();
+    await run();
+    expect(transactions).toEqual(expected);
+    expect(noticeTargets()).toEqual(["survivor"]);
+    expect(mocks.complete).toHaveBeenCalledTimes(1);
+    expect(mocks.fail).not.toHaveBeenCalled();
+  });
+
+  it("gives up after three moves, writes nothing and fails the operation so it can be retried", async () => {
+    let moves = 0;
+    mocks.db.adminCreditDeductionCorrection.findUnique.mockImplementation(async ({ include }) => (include ? correction() : { memberId: `survivor-${++moves}` }));
+    await expect(run()).rejects.toThrow(/kept changing; retry the correction/);
+    expect(transactions).toEqual([["lock member"], ["lock survivor-1"], ["lock survivor-2"]]);
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.fail).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails the operation when the correction is gone once its key is held", async () => {
+    mocks.db.adminCreditDeductionCorrection.findUnique.mockImplementation(async ({ include }) => (include ? correction() : null));
+    await expect(run()).rejects.toThrow(/not found/);
+    expect(transactions).toEqual([["lock member"]]);
+    expect(mocks.fail).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("cancelling a deduction correction (#5241)", () => {
+  it("refuses before any claim when a merge moved the correction while Xero was read (ALP-1206)", async () => {
+    mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValueOnce(correction()).mockResolvedValueOnce({ memberId: "survivor" });
+    await expect(cancel()).rejects.toMatchObject({ name: "MemberCreditValidationError", message: expect.stringMatching(/merged into another member.*Open the other member/) });
+    expect(mocks.lock.mock.calls.map(([memberId]) => memberId)).toEqual(["member"]);
+    expect(mocks.db.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    expect(mocks.db.adminCreditDeductionCorrection.updateMany).not.toHaveBeenCalled();
+    expect(mocks.db.memberCredit.create).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
   it("restores the noteless part and each note's reserve after an untouched Xero read", async () => {
     mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue({ ...correction(), request: { ...correction().request, amountCents: -500 } });
     await cancel();

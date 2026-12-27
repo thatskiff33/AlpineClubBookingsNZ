@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { correctXeroCreditNote } from "@/lib/xero-credit-note-correction";
@@ -33,7 +34,35 @@ async function releaseFenceAfterRefusal(correctionId: string, error: unknown, wr
 /** Thrown by the preflight's fence in place of a write: every check Xero's state allows has passed. */
 class PreflightPassed extends Error {}
 
-/** Provider work is outside transactions; each durable record uses the member's existing ledger key. */
+const OWNER_LOCK_ATTEMPTS = 3;
+
+/**
+ * Runs `work` in one transaction, under the credit-ledger key of the member who holds the correction now.
+ * A member merge can move the correction between Xero calls. Merge holds both members' keys until it commits,
+ * so a holder that still matches when read again under their own key cannot change before this transaction ends.
+ * A holder that did change ends the transaction with nothing written, and a new one starts on the new holder's
+ * key: the second key is never taken while the first is held (`INV-LOCK-002`). `owner` keeps the new holder
+ * for the caller's later transactions.
+ */
+async function underCorrectionOwner<T>(
+  owner: { correctionId: string; memberId: string },
+  work: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; attempt < OWNER_LOCK_ATTEMPTS; attempt += 1) {
+    const outcome = await prisma.$transaction(async (tx): Promise<{ movedTo: string } | { movedTo: null; result: T }> => {
+      await lockMemberCreditLedger(owner.memberId, tx);
+      const current = await tx.adminCreditDeductionCorrection.findUnique({ where: { id: owner.correctionId }, select: { memberId: true } });
+      if (!current) throw new Error("Credit deduction correction not found");
+      if (current.memberId !== owner.memberId) return { movedTo: current.memberId };
+      return { movedTo: null, result: await work(tx) };
+    });
+    if (outcome.movedTo === null) return outcome.result;
+    owner.memberId = outcome.movedTo;
+  }
+  throw new Error("The member who holds this credit kept changing; retry the correction");
+}
+
+/** Provider work is outside transactions; each durable record uses the existing ledger key of the credit's current holder. */
 export async function completeAdminCreditDeductionCorrection(input: {
   syncOperation: XeroOperationClaim;
   payload: AdminCreditDeductionPayload;
@@ -50,6 +79,7 @@ export async function completeAdminCreditDeductionCorrection(input: {
     const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperation.id } });
     if (!operation?.idempotencyKey) throw new Error("Credit correction has no durable idempotency key");
     if (operation.status !== "RUNNING" || operation.startedAt?.getTime() !== syncOperation.startedAt?.getTime()) return;
+    const owner = { correctionId: correction.id, memberId: correction.memberId };
     const format = await clubFormatValues();
     const keyBase = operation.idempotencyKey;
     const pending = correction.lines.filter((line) => !line.completedAt);
@@ -70,8 +100,7 @@ export async function completeAdminCreditDeductionCorrection(input: {
       const result = await correctXeroCreditNote({
         ...lineInput(line),
         beforeMutation: async () => {
-          await prisma.$transaction(async (tx) => {
-            await lockMemberCreditLedger(correction.memberId, tx);
+          await underCorrectionOwner(owner, async (tx) => {
             const held = await tx.xeroSyncOperation.findFirst({ where: { id: syncOperation.id, ...ownRunningClaim(syncOperation) }, select: { id: true } });
             if (!held) throw new Error("Credit correction worker lost its claim; retry the correction");
             const marked = await tx.adminCreditDeductionCorrection.updateMany({
@@ -83,15 +112,13 @@ export async function completeAdminCreditDeductionCorrection(input: {
           wroteThisRun = true;
         },
       });
-      await prisma.$transaction(async (tx) => {
-        await lockMemberCreditLedger(correction.memberId, tx);
+      await underCorrectionOwner(owner, async (tx) => {
         const current = await tx.adminCreditDeductionCorrection.findUnique({ where: { id: correction.id }, select: { status: true } });
         if (current?.status !== "RESERVED") throw new Error("Credit correction is no longer reserved");
         await tx.adminCreditDeductionCorrectionLine.update({ where: { id: line.id }, data: { ...result, completedAt: new Date() } });
       });
     }
-    completed = await prisma.$transaction(async (tx) => {
-      await lockMemberCreditLedger(correction.memberId, tx);
+    completed = await underCorrectionOwner(owner, async (tx) => {
       const claimed = await tx.adminCreditDeductionCorrection.updateMany({
         where: { id: correction.id, status: "RESERVED", lines: { every: { completedAt: { not: null } } } },
         data: { status: "COMPLETED", completedAt: new Date() },
@@ -108,7 +135,7 @@ export async function completeAdminCreditDeductionCorrection(input: {
         await createAuditLog({
           action: "member.credit.deduction.xero_correction.complete", category: "payment",
           entityType: "AdminCreditAdjustmentRequest", entityId: correction.requestId,
-          targetId: correction.memberId, memberId: correction.request.reviewedById ?? undefined,
+          targetId: owner.memberId, memberId: correction.request.reviewedById ?? undefined,
           details: "Approved credit deduction completed in Xero.",
           memberDisclosure: { visibility: "member-facing", text: creditDeductedDisclosureText(correction.request, format) },
         }, tx);
