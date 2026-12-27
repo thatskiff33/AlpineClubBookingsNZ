@@ -143,10 +143,10 @@ Two behaviours were pinned down during implementation:
   there even when the entry has since been silenced or its own lodge deactivated
   (ALP-1211).
 - **A stated exception to `OWN_LODGE_FIRST`: a lapsed offer goes behind the
-  opt-ins** (#5410, owner decision 23 Nov 2026). Each part still rotates on its
-  own, but the lapsed opportunity, and any opportunity of another booking whose
-  offer lapsed in the same run, goes after the cross-lodge part as well as the
-  own-lodge one. So if a lodge's
+  opt-ins** (#5410, owner decision 23 Nov 2026). Only the part of the queue
+  that held the lapsed offer rotates. The other part keeps its order. The
+  lapsed opportunity and any opportunity of another booking whose offer lapsed
+  in the same run go after both parts. So if a lodge's
   own member lets an offer lapse and an opt-in from another lodge that fits is
   waiting, the opt-in is offered the place before that member is offered it
   again. The reason: the member has just had their turn, and "own lodge first"

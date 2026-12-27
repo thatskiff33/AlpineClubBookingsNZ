@@ -1705,8 +1705,8 @@ capacity or double-booking violation.
   before the entry's own if a bed freed at its lodge on all its nights. Under
   `MERGED` that includes older entries from other lodges that named this
   lodge; under `OWN_LODGE_FIRST` it does not. Offered, silenced
-  (`INV-LOCKOUT-060`) and inactive-lodge entries show none; screens word a
-  pause only from its `pausedReason`. Deactivation pauses an entry
+  (`INV-LOCKOUT-060`) and inactive-lodge entries show none. Pause text shown
+  with a waitlist position uses only `pausedReason`. Deactivation pauses an entry
   everywhere, keeping its join time; an inactive lodge gets no new offers, even as an alternate. Emails and audit rows there quote its
   place if that lodge alone reopened. It is an upper bound: a smaller party
   behind can be offered first. A lapsed offer changes no number: `INV-CAP-042`
@@ -1733,9 +1733,9 @@ capacity or double-booking violation.
   another booking that lapsed in the run, then the lapsed opportunity, so two
   members who lapse together cannot pass places between them. A queue of
   one is re-offered.
-- **Only the opportunity at the offered lodge moves.** Under `OWN_LODGE_FIRST`
-  each part rotates separately, but the lapses go after both: a member who just
-  lapsed is behind every opt-in too (owner decision, 23 Nov 2026).
+- **Only the opportunity at the offered lodge moves.** Under `OWN_LODGE_FIRST`,
+  only the part that held the lapsed offer rotates. The other keeps its order.
+  Lapses follow both parts (owner decision, 23 Nov 2026).
 - **Nothing is stored.** Every other caller of `processWaitlistForDates` walks
   the plain order. The lapsed booking keeps its join time and number.
 - **Limits.** Offers hold no capacity (`INV-CAP-011`), so: a later, unrelated
