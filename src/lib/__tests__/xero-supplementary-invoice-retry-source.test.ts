@@ -428,6 +428,58 @@ describe("a send Xero never answered (ALP-1125)", () => {
     expect(await planSupplementaryInvoiceRetry(quick)).toMatchObject({ kind: "replay", repeats: null });
   });
 
+  /** One more send of the $50.00 under its key, `seconds` after the first, holding `invoices`. */
+  const sentAfter = (id: string, seconds: number, invoices: unknown) => {
+    const at = new Date(SENT_AT.getTime() + seconds * 1_000);
+    const over = unanswered(5_000, 1, { startedAt: at });
+    const payloadOf = over.requestPayload as unknown as Record<string, unknown>;
+    payloadOf.invoices = invoices;
+    payloadOf.priceLines = { sentBy: id };
+    Object.assign(payloadOf.createSending as object, { claimStartedAt: at.toISOString(), sentAt: at.toISOString(), firstSentAt: at.toISOString() });
+    const sent = attempt(id, FIRST, 5_000, over);
+    Object.assign(payloadOf.createSending as object, { key: sent.correlationKey });
+    return sent;
+  };
+
+  it("MUTATION: repeats the earliest body sent under the key, whichever row is clicked (ALP-1179)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 2 * 60_000 });
+    const asked = queued("queued", FIRST, 5_000);
+    const later = sentAfter("later", 30, [{ type: "ACCREC", date: "2026-06-22" }]);
+    const first = sentAfter("first", 10, [{ type: "ACCREC", date: "2026-06-21" }]);
+    for (const clicked of [asked, later, first]) {
+      expect(await planSupplementaryInvoiceRetry(clicked)).toMatchObject({
+        kind: "replay",
+        repeats: { operationId: "first", invoices: [{ type: "ACCREC", date: "2026-06-21" }], priceLines: { sentBy: "first" }, firstUsedAt: new Date(SENT_AT.getTime() + 10_000).toISOString() },
+      });
+    }
+  });
+
+  it.each([
+    ["is missing", undefined],
+    ["holds no invoice", []],
+    ["holds two", [{ type: "ACCREC" }, { type: "ACCREC" }]],
+    ["had something hidden as it was stored", [{ type: "ACCREC", reference: "Booking [REDACTED]" }]],
+  ])("MUTATION: refuses to repeat a send whose stored body %s (ALP-1179)", async (_which, invoices) => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 60_000 });
+    queued("queued", FIRST, 5_000);
+    expect(await refusal(sentAfter("sent", 0, invoices))).toContain("operation sent");
+  });
+
+  it("MUTATION: a mark on any row with the key stops every one of them, and no other change's (ALP-1179)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 60_000 });
+    const asked = queued("queued", FIRST, 5_000);
+    const marked = sentAfter("marked", 0, [{ type: "ACCREC" }]);
+    const third = attempt("third", FIRST, 5_000);
+    const other = queued("other", SECOND, 4_000);
+    expect(await replayedCents(asked)).toBe(5_000);
+    marked.replayable = false;
+    // Xero may hold what the marked row sent, so that is what the officer is told.
+    for (const clicked of [asked, third, marked]) expect(await refusal(clicked)).toContain("operation marked");
+    marked.responsePayload = JSON.stringify({ response: { statusCode: 400 } });
+    for (const clicked of [asked, third, marked]) expect(await refusal(clicked)).toContain("marked non-replayable, so there is nothing to retry");
+    expect(await replayedCents(other)).toBe(4_000);
+  });
+
   it("MUTATION: its own retry is refused at any age where the previous version stored no send time on it (ALP-1154)", async () => {
     vi.useFakeTimers({ now: SENT_AT.getTime() + 60_000 });
     queued("queued", FIRST, 5_000);
