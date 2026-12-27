@@ -580,6 +580,29 @@ describe("typecheck project coverage", () => {
     return fullAppGraph;
   };
 
+  it("declares each NextAuth session, user and token interface exactly once", () => {
+    const owners = new Map<string, string[]>([
+      ["next-auth:Session", []],
+      ["next-auth:User", []],
+      ["next-auth/jwt:JWT", []],
+    ]);
+    for (const source of wholeAppGraph().getSourceFiles()) {
+      const file = repoRelative(source.fileName);
+      if (!app.files.has(file)) continue;
+      for (const statement of source.statements) {
+        if (!ts.isModuleDeclaration(statement) || !ts.isStringLiteral(statement.name)) continue;
+        if (!statement.body || !ts.isModuleBlock(statement.body)) continue;
+        for (const member of statement.body.statements) {
+          if (!ts.isInterfaceDeclaration(member)) continue;
+          owners.get(`${statement.name.text}:${member.name.text}`)?.push(file);
+        }
+      }
+    }
+    for (const [name, files] of owners) {
+      expect.soft(files, `${name}: ${files.join(", ")}`).toHaveLength(1);
+    }
+  }, AST_CENSUS_TIMEOUT_MS);
+
   it("keeps ratchet-excluded test paths out of the production source graph", () => {
     const importedTestPaths = appModuleGraph()
       .getSourceFiles()
