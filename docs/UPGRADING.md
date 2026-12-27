@@ -1534,7 +1534,8 @@ their promotions.
 **How it runs.** One transaction. It locks the promo-code rows in id order
 before the recount, so a member redeeming a code at that moment waits a moment
 rather than being miscounted. Each lock waits at most the deploy migration lock
-timeout. On `55P03` or `40P01` nothing applies: follow
+timeout. On a lock timeout or a deadlock nothing applies. Prisma then prints
+`current transaction is aborted`, not `55P03` or `40P01`: follow
 [the lock-timeout recovery steps](PRODUCTION_UPGRADE_RUNBOOK.md#21a-step-1320-stopped-on-a-lock-timeout)
 and retry.
 
@@ -1572,7 +1573,8 @@ these parents, so no maintenance window or role provisioning is required.
 Deploy at a quiet time: one atomic transaction locks `Payment`,
 `PaymentTransaction`, `PaymentRefund` and `PaymentRecoveryOperation` through
 validation. Each lock waits at most one second; scan time depends on table size.
-On `55P03` or `40P01`, nothing applies: follow
+On a lock timeout or a deadlock nothing applies. Prisma then prints
+`current transaction is aborted`, not `55P03` or `40P01`: follow
 [the lock-timeout recovery steps](PRODUCTION_UPGRADE_RUNBOOK.md#21a-step-1320-stopped-on-a-lock-timeout)
 before retrying. The [safety ledger](BLUE_GREEN_MIGRATION_SAFETY.tsv) records the
 reverse procedure; reverting app code does not require reverting these keys.
@@ -1597,9 +1599,9 @@ colour keeps working. The keys' swap locks `Booking`, `Lodge`,
 `GroupBookingSettlement` and the empty `MemberMoneyObligation` for its one short
 transaction (about 120 ms on 200,000 ledger lines), so deploy at a quiet time
 ([ledger row](BLUE_GREEN_MIGRATION_SAFETY.tsv)). Each lock waits at most one
-second: if a busy table makes the deploy stop with `55P03` (lock timeout) or
-`40P01` (deadlock detected), nothing was applied and the old colour is still
-serving; follow [the runbook's §2.1a](PRODUCTION_UPGRADE_RUNBOOK.md#21a-step-1320-stopped-on-a-lock-timeout)
+second. If a busy table makes the deploy stop on a lock timeout or a deadlock,
+Prisma prints `current transaction is aborted`, not `55P03` or `40P01`. Nothing was
+applied and the old colour is still serving; follow [the runbook's §2.1a](PRODUCTION_UPGRADE_RUNBOOK.md#21a-step-1320-stopped-on-a-lock-timeout)
 and deploy again at a quieter moment. No provisioning step is needed for either
 role set-up.
 

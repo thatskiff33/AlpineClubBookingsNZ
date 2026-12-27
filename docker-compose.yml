@@ -611,9 +611,10 @@ services:
       # Prisma's own schema-engine binary threads the option rather than
       # dropping it with the connector arguments it understands — its DDL against
       # a locked table is cancelled too (the `prisma db execute` test). A blocked
-      # `migrate deploy` fails with Prisma P3018 / SQLSTATE 55P03,
-      # applied_steps_count = 0; that one was measured by hand, and the suite
-      # header says so rather than implying the suite ran it.
+      # `migrate deploy` fails with Prisma P3018 / SQLSTATE 55P03, or, when the
+      # migration has its own BEGIN, with "current transaction is aborted" and
+      # neither code; applied_steps_count = 0 both ways. That one was measured by
+      # hand, and the suite header says so rather than implying the suite ran it.
       #
       # WHY 5000 ms — both bounds, so the next person can re-measure rather than
       # inherit a number (src/lib/__tests__/migration-lock-timeout.realdb.test.ts
