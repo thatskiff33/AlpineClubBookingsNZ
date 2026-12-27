@@ -123,6 +123,10 @@ const NOT_A_USE_ORDER: Record<string, string> = {
     "would need a second cancel, impossible while CANCELLED is terminal; were there two, the marked " +
     "row is the latest cancel's, so it is read first, then the newest. It names the restore the " +
     "hand-back returns to, and the planner's lots still come from the loader.",
+  "src/lib/xero-cash-credit-grant-deductions.ts > grantOwnDeductions":
+    "#5682: replays the write-down rows a credit note already has, in the order they were written, to count which of " +
+    "the officers' deductions still stand for the finance queue. The rows are spent already: no lot is used, " +
+    "allocated or minted from them, and its one read of free lots goes through loadFreeCreditLots.",
 };
 
 /**
