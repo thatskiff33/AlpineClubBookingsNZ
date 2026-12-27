@@ -3786,6 +3786,13 @@ and is marked on the board from the flag. It shows no position and is not
 counted in anyone else's while silenced; it keeps its `createdAt`, so clearing
 the switch puts it back in its original place (`INV-LOCKOUT-060`).
 
+An entry at a deactivated lodge is excluded the same way (ALP-1211,
+`INV-CAP-041`), and no entry is offered a deactivated lodge as an alternate.
+Neither changes an offer already live. A same-lodge confirm does not read
+`Lodge.active`, so that offer can still be accepted until it expires. A
+cross-lodge confirm refuses a deactivated offered lodge and reverts the entry
+to `WAITLISTED`.
+
 A waitlist position is never stored on a transition (#5402, `INV-CAP-041`). It
 is read from the live queue whenever it is shown, so every transition out of
 `WAITLISTED` (cancel, offer, force-confirm, the past-date cron) moves the entries

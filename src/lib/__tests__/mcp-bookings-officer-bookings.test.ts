@@ -190,6 +190,8 @@ vi.mock("@/lib/waitlist-return-contract", async (importOriginal) => ({
 vi.mock("@/lib/waitlist-queue", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/waitlist-queue")),
   getWaitlistPositionOf: h.waitlistPosition,
+  getDisplayedWaitlistPositions: async (_db: unknown, rows: readonly { id: string }[]) =>
+    new Map(await Promise.all(rows.map(async ({ id }) => [id, await h.waitlistPosition()] as const))),
 }));
 vi.mock("@/lib/waitlist", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/waitlist")),

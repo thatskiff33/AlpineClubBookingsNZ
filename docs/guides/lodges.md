@@ -123,7 +123,11 @@ No one gets a new waitlist offer at a deactivated lodge, even if they chose it
 as an alternative. People on its waitlist stay on the list but get no new
 offers at any lodge. They see no queue number and do not count towards anyone
 else's position. When you select **Activate**, the queue uses their original
-join times again. Deactivating does not withdraw offers already sent.
+join times again.
+
+Deactivating does not withdraw an offer already sent. Someone waitlisted at
+this lodge can still accept it until it expires. Someone offered this lodge as
+an alternative goes back on their own lodge's waitlist when they try to accept.
 
 ### Edit your own lodge's details
 
