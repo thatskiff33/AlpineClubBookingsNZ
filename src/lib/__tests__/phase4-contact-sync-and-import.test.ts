@@ -2,6 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const mocks = vi.hoisted(() => {
   const accountingApi = {
+    // ALP-1154: the client asks this hook before every request.
+    setDefaultAuthentication: vi.fn(),
     // #3036: containment reads the contact before this app overwrites it.
     getContact: vi.fn(),
     getContactGroup: vi.fn(),

@@ -5,6 +5,8 @@ import {
   calculateAppliedCreditAmount,
   calculateRestoredCreditAmount,
   formatAdjustmentAmount,
+  OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE,
+  resolveAdjustmentSource,
   validateAdjustmentAmount,
   validateCreditApplicationAgainstBalance,
   validateNegativeAdjustmentAgainstBalance,
@@ -80,6 +82,8 @@ describe("member credit policy rules", () => {
       grantAccount: "GOODWILL" as const,
       xeroCashCreditId: null,
       ownMoneyReceiptAccount: null,
+      overlapGrantRequestId: null,
+      overlapXeroCashCreditId: null,
     };
 
     expect(() =>
@@ -115,6 +119,25 @@ describe("member credit policy rules", () => {
         ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK",
       })
     ).toThrow(ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT);
+
+    // #5682: nor can it mark a different grant, or a different Xero document, as sorted in Xero.
+    for (const other of [{ overlapGrantRequestId: "other-grant" }, { overlapXeroCashCreditId: "other-overpayment" }]) {
+      expect(() =>
+        assertMatchingIdempotentAdjustmentRequest(original, { ...original, ...other })
+      ).toThrow(ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT);
+    }
+  });
+
+  it("stores the grant and the Xero document a mark names, and refuses a mark that is not a positive amount (#5682)", () => {
+    const names = { grantRequestId: "grant-1", xeroCashCreditId: "overpayment-row" };
+    expect(resolveAdjustmentSource(2500, { sortedInXero: names })).toEqual({
+      grantAccount: null,
+      xeroCashCreditId: null,
+      ownMoneyReceiptAccount: null,
+      overlapGrantRequestId: "grant-1",
+      overlapXeroCashCreditId: "overpayment-row",
+    });
+    expect(() => resolveAdjustmentSource(-2500, { sortedInXero: names })).toThrow(OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE);
   });
 
   it("formats signed adjustment amounts consistently", () => {

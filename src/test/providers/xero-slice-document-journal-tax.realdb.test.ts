@@ -17,10 +17,10 @@
  *     no app path re-raises these documents under a fresh key;
  * (e) a credit note whose tax Xero works out itself records one mismatch,
  *     named as an edit credit note, and pauses every kind;
- * (b) while paused, each kind is sent without line tax and freezes PAUSED;
  * (g) a supplementary invoice sent with the journal's GST whose reply timed
- *     out, resent while paused, is recorded from the earlier attempt's lines,
- *     which Xero holds;
+ *     out, resent while paused and inside the 5 minutes its key may go again
+ *     (`INV-PAY-183`), is recorded from the earlier attempt's lines, which Xero holds;
+ * (b) while paused, each kind is sent without line tax and freezes PAUSED;
  * (f) an attempt Xero provably refused (a 400 validation reply, a day 429)
  *     hides nothing: the resend whose GST Xero changes is compared and pauses;
  * (c) a document first sent while paused, whose reply timed out, is resent
@@ -305,6 +305,18 @@ async function cleanup(): Promise<void> {
     expect(await readManifest(prisma, "MODIFICATION_CREDIT_NOTE", noteId)).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", coverage: [] });
   });
 
+  it("(g) resent while paused, that invoice is recorded from the earlier attempt's lines, which Xero holds", async () => {
+    // ALP-1154: only while Xero still remembers the key, so this comes before (b): every booking and edit moves this suite's clock on.
+    vi.setSystemTime(new Date(Date.now() + 60_000));
+    expect(await sendSupplementary(E)).toBe(supplementaryE);
+    expect(untaxed(await sentLines(supplementaryKey(E)))).toBe(true);
+    // Xero answered with the first attempt's document: the journal's GST, not what it would work out for an untaxed line.
+    expect(sum(lineTax((await readBackDocument("INVOICE", supplementaryE)).lineItems))).toBe(521);
+    expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", supplementaryE)).toMatchObject({ outcome: "COVERED", lineTotalCents: UP });
+    expect(await frozenTaxAllocation("SUPPLEMENTARY_BOOKING_INVOICE", supplementaryE)).toBe("EARLIER_ATTEMPT");
+    expect(await openMismatches()).toHaveLength(1);
+  });
+
   const C = `${PREFIX}c`;
 
   it("(b) while paused, each kind goes without line tax, Xero works it out, and its manifest freezes PAUSED", async () => {
@@ -323,17 +335,6 @@ async function cleanup(): Promise<void> {
     expect(await frozenTaxAllocation("SUPPLEMENTARY_BOOKING_INVOICE", supplementaryId)).toBe("PAUSED");
     expect(await frozenTaxAllocation("MODIFICATION_CREDIT_NOTE", noteId)).toBe("PAUSED");
     // The pause is the one row (e) recorded: nothing sent without tax can trip it.
-    expect(await openMismatches()).toHaveLength(1);
-  });
-
-  it("(g) resent while paused, that invoice is recorded from the earlier attempt's lines, which Xero holds", async () => {
-    vi.setSystemTime(new Date(Date.now() + 60_000));
-    expect(await sendSupplementary(E)).toBe(supplementaryE);
-    expect(untaxed(await sentLines(supplementaryKey(E)))).toBe(true);
-    // Xero answered with the first attempt's document: the journal's GST, not what it would work out for an untaxed line.
-    expect(sum(lineTax((await readBackDocument("INVOICE", supplementaryE)).lineItems))).toBe(521);
-    expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", supplementaryE)).toMatchObject({ outcome: "COVERED", lineTotalCents: UP });
-    expect(await frozenTaxAllocation("SUPPLEMENTARY_BOOKING_INVOICE", supplementaryE)).toBe("EARLIER_ATTEMPT");
     expect(await openMismatches()).toHaveLength(1);
   });
 

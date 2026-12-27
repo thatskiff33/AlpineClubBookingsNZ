@@ -21,7 +21,7 @@
  * Retrying the failed operation is the only fix the app offers. No credit
  * note is ever raised in place of the overpayment (owner decision, 17 Nov 2026).
  */
-import type { Prisma, XeroCashCreditKind } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { XERO_ACTIVE_OPERATION_STATUSES, XERO_RERUNNABLE_OPERATION_STATUSES } from "./xero-active-operation-statuses";
 import { isXeroCashCreditRefusalCode } from "./xero-cash-credit-refusal";
 import {
@@ -29,6 +29,7 @@ import {
   XERO_OUTBOX_BOOKING_INVOICE_TYPE,
 } from "./xero-operation-outbox-payload";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { XERO_CASH_CREDIT_KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { isResolvedInXero } from "./xero-operation-resolution";
 
@@ -94,9 +95,6 @@ export interface CashCreditOperationRecord {
   lastErrorMessage: string | null;
   manuallyResolvedAt: Date | string | null;
 }
-
-/** How a sentence for finance names a document's kind; every #5204 message reads it here. */
-export const XERO_CASH_CREDIT_KIND_WORD: Record<XeroCashCreditKind, string> = { OVERPAYMENT: "overpayment", PREPAYMENT: "prepayment" };
 
 const isFailed = (operation: CashCreditOperationRecord) => operation.status === "FAILED" || operation.status === "PARTIAL";
 const isActive = (operation: CashCreditOperationRecord) =>

@@ -1885,36 +1885,35 @@ release).
 **Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-139`** (one recorder).
 
 - **One change, one invoice on its way** (ALP-1125). The enqueue, a Retry and
-  every send read the same attempts and links of each change billed
-  (`readSupplementaryInvoiceAttempts`), under those changes' keys. A retry's row
-  and another change's combined invoice count.
+  every send read each billed change's attempts and links
+  (`readSupplementaryInvoiceAttempts`), under their keys. Retry rows and
+  combined invoices count.
 - **A share or re-issued ask settling meanwhile** goes to an officer unless a
   live row covers it.
 - **A Retry** bills what the queued row sharing its anchor and key holds
-  (`planSupplementaryInvoiceRetry`). It re-plans and writes its RUNNING row
-  under the keys, before any Xero lookup.
+  (`planSupplementaryInvoiceRetry`). It re-plans and writes RUNNING under the keys,
+  before any lookup.
 - **The send gate** stops any send where the claim ended, a linked invoice
   stands, or another attempt is sending or may be in Xero, else stamps
-  `createSending`; refusal by Xero or our cooldown restores it. An unsent row
-  back on PENDING keeps neither stamp nor body.
-- **May be in Xero:** an unanswered send, reset as stale or whose run lasted 14
-  minutes. Xero
+  `createSending`; a send that raised nothing restores it. An unsent PENDING
+  row keeps no send or body.
+- **May be in Xero:** an unanswered send, in any status. Xero
   [forgets keys](https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/)
-  after 6. An officer checks Xero; the app invoices that change no more, even
-  once resolved.
-- **A Retry is refused** also where one was marked made by hand, its key reached
-  Xero, the request was withdrawn, a larger one stands, another's send went
-  unanswered, or amounts are lost.
+  6 minutes from first use, so its own may go again for 5, each try
+  checked and ended at 30 seconds. Nothing else is queued, raised, revived
+  or sent for that change, even once resolved: an officer checks Xero, bills
+  what is missing, resolves.
+- **A Retry is refused** where one was marked made by hand, its key reached
+  Xero, the request was withdrawn, a larger one stands, or amounts are lost.
 - **Rebuilt from the change** only where no queued row survives and its key
   matches.
-- **Limits** (ALP-1154). A reply lost under 14 minutes: a larger share still
-  queues beside it, a queued row is still raised, a retry after 6 minutes
-  sends. A mark after a Retry claims is missed. A gap invoice naming no
-  changes is seen on its anchor only, an unmarked hand-made one never.
-  Old-version sends pass no gate.
+- **Limits** (ALP-1179). No later share bills inside those 5 minutes. Both bill
+  where a mark or resolve misses a Retry or, rarely, an ended try's last bytes
+  reach Xero after the 6. A gap invoice naming no changes is seen on its anchor
+  only, an unmarked hand-made one never. Old-version writes pass no guard.
 - Pinned by `xero-supplementary-invoice-races.realdb.test.ts`,
   `xero-supplementary-invoice-retry.realdb.test.ts`,
-  `xero-supplementary-invoice-retry-source.test.ts` and
+  `xero-supplementary-invoice-retry-source.test.ts`,
   `xero-supplementary-invoice-send-gate.test.ts`.
 
 ## INV-PAY-140
@@ -5184,8 +5183,8 @@ call in a transaction).
   backed lot, queuing nothing.
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
   pending own-money grant (including receipt and legacy account-less grants) to the
-  contact's member on or after the document's date counts in full. No
-  override (other money: by hand in Xero). A legacy own-money request is no
+  contact's member on or after the document's date counts net of deductions of
+  its own credit ([INV-PAY-187]). A legacy own-money request is no
   longer approved. The app's own receipts are [INV-PAY-174]'s: never
   converted, and nothing on the contact converts while one is unrecorded.
 - **A deduction may take backed credit** (owner decision 3): last, as a
@@ -5532,3 +5531,39 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `card-refund-debts-covered.test.ts`,
   `card-refund-debts-covered.realdb.test.ts` and
   `card-refund-resend-preflight.test.ts`.
+
+## INV-PAY-187
+
+**Related:** **`INV-PAY-173`** (converting), **`INV-INT-045`** (an officer's
+deduction).
+
+- **Advice to deduct a duplicated grant ends when the duplicate is deducted, or
+  when two officers say it was sorted in Xero** (#5682; owner, 26 Dec 2026).
+- **An earlier grant counts net of deductions of its own credit that still
+  stand** (`xero-cash-credit-grant-deductions.ts`), in hold-back and advice.
+  Spent, voided or shared-note cents still count. A queued correction ends the
+  advice but frees no room; one undone does neither.
+- **A mark** names an approved grant, a document and an amount, through
+  `INV-PAY-173`'s two-person approval. Its cap (`duplicateAdvice`) is the
+  grant's cents that may have left Xero outside the app, together at least the
+  advice, at a fresh reading (`readingIsSettled`). It is refused while a
+  deduction for the member, or a holder of the document's converted credit,
+  waits.
+- **A mark moves no money**: no credit, journal entry, Xero operation or member
+  notice; an audit row each step. It ends advice for that grant on every
+  document, never frees room.
+- **One finance officer withdraws a mark**, with a reason; that only brings
+  advice back. A deduction naming
+  a grant is never stored or approved.
+- **Limits.** A deduction for another reason frees the same room. The advice
+  can stay after a deduction off another document's converted credit or the
+  member's other credit, for a grant larger than the document, or when a
+  noteless grant's mixed deduction was cancelled and redone; other credit can
+  move a noteless grant's deductions. Returned outside spending counts against a
+  note's deductions; an undo offset by unmirrored outside spending is
+  missed. Held cents settled before the rest is
+  converted lose that room, unmarkable: convert first. An unstamped booking use
+  reads the advice high.
+- Pinned by `xero-cash-credit-duplicate-warnings.realdb.test.ts`,
+  `xero-cash-credit-mismatches.test.ts`, `xero-cash-credit-backing.test.ts`,
+  `member-credit.test.ts` and `admin-member-credit-routes.test.ts`.

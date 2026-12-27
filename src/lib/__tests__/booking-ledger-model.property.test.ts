@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Prisma } from "@prisma/client";
 
 import { bookingLedgerBalance } from "@/lib/booking-ledger-balance";
@@ -600,8 +600,8 @@ const commandsArb = fc.commands<Model, Real>(
 );
 
 describe("booking ledger model-based properties", () => {
-  it("holds the ledger identities after every step of a random booking, edit, payment, refund and credit history", () => {
-    fc.assert(
+  it("holds the ledger identities after every step of a random booking, edit, payment, refund and credit history", async () => {
+    await fc.assert(
       fc.property(fc.boolean(), commandsArb, (manuallySettled, commands) => {
         const setup = () => {
           const model = new Model(manuallySettled);

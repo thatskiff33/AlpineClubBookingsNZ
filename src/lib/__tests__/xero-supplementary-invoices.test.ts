@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   // #4299 S1: the anchor-locked check just before the Xero call.
   lockAnchors: vi.fn(),
   xeroSyncOperationFindFirst: vi.fn(),
+  /** The claimed row as the send gate reads it; an empty payload unless a test says. */
+  gateOwnRow: vi.fn(),
   xeroSyncOperationUpdateMany: vi.fn(),
   // #4494: the gap invoice's send-time check (resets to undefined: no overlap).
   unpaidGapPayloadIfOverlapping: vi.fn(),
@@ -79,7 +81,7 @@ vi.mock("@/lib/prisma", () => ({
       xeroObjectLink: { findMany: async () => [] },
       xeroSyncOperation: {
         findMany: async () => [],
-        findFirst: async (args: { where: { queueType?: string } }) => (args.where.queueType ? mocks.xeroSyncOperationFindFirst(args) : { requestPayload: {} }),
+        findFirst: async (args: { where: { queueType?: string } }) => (args.where.queueType ? mocks.xeroSyncOperationFindFirst(args) : ((await mocks.gateOwnRow()) ?? { requestPayload: {} })),
         updateMany: async (args: unknown) => (await mocks.xeroSyncOperationUpdateMany(args)) ?? { count: 1 },
       },
     }),
@@ -188,6 +190,7 @@ import type { XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { LineAmountTypes } from "xero-node";
 import { changeCardAsksWhere } from "@/lib/xero-supplementary-invoice-notices";
 import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
+import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 
 describe("createXeroSupplementaryInvoice idempotency-key discriminator (#1234, L2)", () => {
   beforeEach(() => {
@@ -1303,13 +1306,15 @@ describe("a second ask survives a Xero rejection replayably (#3193)", () => {
  */
 describe("an officer's claimed retry, and what its row says of the send (ALP-1125)", () => {
   const claim = xeroClaim("op_retry");
-  const retry = { sourceId: "op_q", cents: 3000, billedChangeIds: ["mod_123"] };
+  const retry = { sourceId: "op_q", cents: 3000, billedChangeIds: ["mod_123"], repeatsUnansweredSend: false };
   const params = {
     format: CLUB_FORMAT_TEST, bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false,
     retryClaim: { ...claim, retry },
   };
   const createInvoices = vi.fn();
-  const refusedByXero = Object.assign(new Error("Account code 200 has been archived"), { response: { statusCode: 400, body: {} } });
+  /** A new one each time: the sender marks the error it is given. */
+  const refusal = (over: Record<string, unknown> = {}) => Object.assign(new Error("Account code 200 has been archived"), { response: { statusCode: 400, body: {} } }, over);
+  const refusedByXero = refusal();
   /** Every payload the row was given outside the gate, first to last. */
   const stored = () => mocks.xeroSyncOperationUpdate.mock.calls.map(([args]) => args.data.requestPayload);
 
@@ -1334,12 +1339,23 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     expect(mocks.xeroSyncOperationFindUnique).not.toHaveBeenCalled();
     expect(stored()).toEqual([expect.objectContaining({
       supplementaryRetry: retry,
-      createSending: { claimStartedAt: claim.startedAt!.toISOString(), sentAt: null, firstSentAt: null, earlierSendUnanswered: false, key: expect.any(String), cents: 3000, billedChangeIds: ["mod_123"] },
+      createSending: { claimStartedAt: claim.startedAt!.toISOString(), sentAt: null, firstSentAt: null, keyFirstUsedAt: null, earlierSendUnanswered: false, key: expect.any(String), cents: 3000, billedChangeIds: ["mod_123"] },
     })]);
     const [[passed]] = mocks.xeroSyncOperationUpdateMany.mock.calls;
     expect(passed.data.requestPayload.createSending.sentAt).toEqual(expect.any(String));
     expect(mocks.xeroSyncOperationUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(createInvoices.mock.invocationCallOrder[0]!);
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), expect.objectContaining({ xeroObjectId: "inv_supp" }));
+  });
+
+  it("MUTATION: every create it sends has the time limit its key's clock allows for (ALP-1154)", async () => {
+    const { installXeroRequestTimeLimit } = await import("@/lib/xero-request-time-limit");
+    const request: { signal?: AbortSignal } = {};
+    createInvoices.mockImplementation(async () => {
+      installXeroRequestTimeLimit({ setDefaultAuthentication: (hook) => { void hook.applyToRequest(request as never); } });
+      return { body: { invoices: [{ invoiceID: "inv_supp", invoiceNumber: "INV-0042" }] } };
+    });
+    await expect(createXeroSupplementaryInvoice(params)).resolves.toBe("inv_supp");
+    expect(request.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("MUTATION: asks again before a second send, and a repaired contact's payload keeps what the row bills", async () => {
@@ -1364,8 +1380,8 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     createInvoices.mockRejectedValue(error);
     await expect(createXeroSupplementaryInvoice(params)).rejects.toThrow();
     const stamps = mocks.xeroSyncOperationUpdateMany.mock.calls.map(([args]) => args.data.requestPayload.createSending);
-    expect(stamps.length, "a second write puts the earlier stamp back").toBe(unsentAgain ? 2 : 1);
-    expect(stamps.at(-1).sentAt).toEqual(unsentAgain ? null : expect.any(String));
+    expect(stamps, "the gate's write, then what became of the send").toHaveLength(2);
+    expect(stamps.at(-1)).toMatchObject(unsentAgain ? { sentAt: null, firstSentAt: null, earlierSendUnanswered: false } : { sentAt: expect.any(String), firstSentAt: expect.any(String), earlierSendUnanswered: true });
     expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), error);
   });
 
@@ -1382,11 +1398,29 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
       return run({ contactId: "contact_2" });
     });
     // The first try got no answer; the one after it said the contact is archived.
-    createInvoices.mockRejectedValueOnce(Object.assign(new Error("Contact archived"), { response: { statusCode: 400, body: {} }, earlierTryUnanswered: true })).mockRejectedValueOnce(refusedByXero);
-    await expect(createXeroSupplementaryInvoice(params)).rejects.toBe(refusedByXero);
+    createInvoices.mockRejectedValueOnce(Object.assign(new Error("Contact archived"), { response: { statusCode: 400, body: {} }, earlierTryUnanswered: true })).mockRejectedValueOnce(refusal());
+    await expect(createXeroSupplementaryInvoice(params)).rejects.toMatchObject({ response: { statusCode: 400 } });
     const unanswered = { sentAt: expect.any(String), firstSentAt: expect.any(String), earlierSendUnanswered: true };
     expect(stored().at(-1)).toMatchObject({ createSending: unanswered, invoices: [{ contact: { contactID: "contact_2" } }] });
     expect(mocks.xeroSyncOperationUpdateMany.mock.calls.at(-1)![0].data.requestPayload.createSending).toMatchObject(unanswered);
+  });
+
+  it.each([
+    ["after a try Xero never answered, is not read as its answer", { earlierTryUnanswered: true }, false],
+    ["after a send Xero refused, is a refusal", {}, true],
+  ])("MUTATION: a contact repair Xero refuses %s, even where the stamp could not be stored (ALP-1154)", async (_which, over, refused) => {
+    const { responseProvesXeroRefusedCreate } = await import("@/lib/xero-json");
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(async ({ run }) => {
+      await run({ contactId: "contact_1" }).catch(() => undefined);
+      throw refusal();
+    });
+    createInvoices.mockRejectedValueOnce(refusal(over));
+    // The gate gets its keys; the write after the failed send runs out of time waiting for them.
+    mocks.lockAnchors.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("lock timeout"));
+    const thrown = await createXeroSupplementaryInvoice(params).catch((error: unknown) => error);
+    expect(mocks.xeroSyncOperationUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), thrown);
+    expect(responseProvesXeroRefusedCreate(thrown)).toBe(refused);
   });
 
   it.each([
@@ -1398,14 +1432,48 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
   });
 
-  it("MUTATION: a queued row sent again keeps when it first went out unanswered", async () => {
-    const firstSentAt = "2026-06-30T00:00:00.000Z";
+  /** The key this row's invoice goes to Xero under now. */
+  const KEY_NOW = buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: "mod_123", priceDiffCents: 3000, changeFeeCents: 0 });
+  /** A queued row put back after a send at `firstSentAt`, under `key`, that Xero never answered. */
+  const sentBefore = (firstSentAt: string, key = KEY_NOW) => {
     mocks.xeroSyncOperationFindUnique.mockResolvedValue({ requestPayload: {
       queueType: "SUPPLEMENTARY_INVOICE", bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false,
-      createSending: { claimStartedAt: firstSentAt, sentAt: firstSentAt, firstSentAt, earlierSendUnanswered: false, key: "k", cents: 3000, billedChangeIds: ["mod_123"] },
+      createSending: { claimStartedAt: firstSentAt, sentAt: firstSentAt, firstSentAt, keyFirstUsedAt: null, earlierSendUnanswered: false, key, cents: 3000, billedChangeIds: ["mod_123"] },
     } });
-    await createXeroSupplementaryInvoice({ ...params, retryClaim: undefined, syncOperation: xeroClaim("op_q") });
+    return createXeroSupplementaryInvoice({ ...params, retryClaim: undefined, syncOperation: xeroClaim("op_q") });
+  };
+
+  it("MUTATION: a queued row sent again keeps when it first went out unanswered", async () => {
+    const firstSentAt = new Date(Date.now() - 2 * 60_000).toISOString();
+    await sentBefore(firstSentAt);
     expect(stored()[0].createSending).toMatchObject({ claimStartedAt: claim.startedAt!.toISOString(), sentAt: null, firstSentAt, earlierSendUnanswered: true });
+  });
+
+  it("MUTATION: one sent five minutes ago or more is stopped before anything is stored over it (ALP-1154)", async () => {
+    const { SupplementaryInvoiceSendStoppedError } = await import("@/lib/xero-supplementary-invoice-send-gate");
+    await expect(sentBefore(new Date(Date.now() - 5 * 60_000).toISOString())).rejects.toThrow(SupplementaryInvoiceSendStoppedError);
+    expect(stored()).toEqual([]);
+    expect(mocks.callXeroApi).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: one sent a minute ago under ANOTHER key is stopped before any Xero call: its amount was restated since, and Xero would raise both (ALP-1154, item 3)", async () => {
+    const { SupplementaryInvoiceSendStoppedError } = await import("@/lib/xero-supplementary-invoice-send-gate");
+    const keyThen = buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: "mod_123", priceDiffCents: 2000, changeFeeCents: 0 });
+    expect(keyThen).not.toBe(KEY_NOW);
+    await expect(sentBefore(new Date(Date.now() - 60_000).toISOString(), keyThen)).rejects.toThrow(SupplementaryInvoiceSendStoppedError);
+    expect(stored()).toEqual([]);
+    expect(mocks.getAuthenticatedXeroClient).not.toHaveBeenCalled();
+    expect(mocks.callXeroApi).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: the key the create goes under is the one its gate is asked about (ALP-1154, item 3)", async () => {
+    // The gate lets a send of a minute ago go again under the SAME key only, so it was asked about this one.
+    const firstSentAt = new Date(Date.now() - 60_000).toISOString();
+    mocks.gateOwnRow.mockResolvedValue({ id: "op_retry", requestPayload: { queueType: "SUPPLEMENTARY_INVOICE",
+      createSending: { claimStartedAt: firstSentAt, sentAt: firstSentAt, firstSentAt, keyFirstUsedAt: null, earlierSendUnanswered: false, key: KEY_NOW, cents: 3000, billedChangeIds: ["mod_123"] } } });
+    await expect(createXeroSupplementaryInvoice(params)).resolves.toBe("inv_supp");
+    expect(createInvoices.mock.calls[0]!.at(-1)).toBe(KEY_NOW);
+    expect(stored()[0].createSending.key).toBe(KEY_NOW);
   });
 });
 

@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ row: null as null | { queueType: string | null; requestPayload: unknown }, updateMany: vi.fn() }));
+const db = vi.hoisted(() => ({ row: null as null | Record<string, unknown>, updateMany: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: { findUnique: async () => db.row, updateMany: db.updateMany } } }));
 
 import { returnOutboxRowToPending, UNCLAIMED } from "@/lib/xero-outbox-pending-request";
@@ -14,8 +14,8 @@ const stamp = (firstSentAt: string | null) => ({
 });
 
 /** What the row holds once it is given back; `stored` where the request was not written. */
-async function givenBack(row: { queueType: string | null; requestPayload: unknown }, request: Parameters<typeof returnOutboxRowToPending>[0]["request"]) {
-  db.row = row;
+async function givenBack(row: { queueType: string | null; status?: string; requestPayload: unknown; startedAt?: Date; responsePayload?: unknown }, request: Parameters<typeof returnOutboxRowToPending>[0]["request"]) {
+  db.row = { id: "op_1", status: "FAILED", correlationKey: "k", startedAt: new Date(CLAIMED_AT), ...row };
   db.updateMany.mockReset().mockResolvedValue({ count: 1 });
   const answer = await returnOutboxRowToPending({ operationId: "op_1", where: { status: "FAILED" }, data: UNCLAIMED, request });
   const { data } = db.updateMany.mock.calls[0]![0] as { data: Record<string, unknown> };
@@ -41,8 +41,35 @@ describe("returnOutboxRowToPending on a supplementary invoice (ALP-1125)", () =>
     expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: { ...stored, ...stamp(CLAIMED_AT) } }, request)).toEqual({ ...QUEUED, ...BODY, ...stamp(CLAIMED_AT) });
   });
 
+  it.each([["its own cooldown or Xero refused it", "RUNNING"], ["Xero refused it and the row failed", "FAILED"]])("MUTATION: never sent, but Xero has heard its key (%s): the body goes, and when it first heard the key stays for the next send (ALP-1154)", async (_which, status) => {
+    const heard = { createSending: { ...stamp(null).createSending, keyFirstUsedAt: CLAIMED_AT } };
+    const answer = await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", status, requestPayload: { ...QUEUED, ...BODY, ...heard }, responsePayload: { response: { statusCode: 429 } } }, { keep: true });
+    expect(answer).toEqual({ ...QUEUED, ...heard });
+  });
+
   it("MUTATION: a body with no stamp is the previous version's send, and stays", async () => {
     expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: { ...QUEUED, ...BODY } }, { keep: true })).toEqual({ ...QUEUED, ...BODY });
+  });
+
+  it("MUTATION: a body beside another claim's stamp is the previous version's send too, and both stay (ALP-1154)", async () => {
+    const stored = { ...QUEUED, ...BODY, ...stamp(null) };
+    expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: stored, startedAt: new Date("2026-06-30T01:00:00.000Z") }, { keep: true })).toEqual(stored);
+  });
+
+  it.each([["no stamp", {}], ["another claim's stamp", stamp(null)]])("MUTATION: a body with %s stays on a row our cooldown gives back from its own run (ALP-1154)", async (_which, sending) => {
+    const stored = { ...QUEUED, ...BODY, ...sending };
+    expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", status: "RUNNING", requestPayload: stored, startedAt: new Date("2026-06-30T01:00:00.000Z") }, { keep: true })).toEqual(stored);
+  });
+
+  it("MUTATION: a body with no stamp that Xero itself refused raised nothing, so it goes and the row can be sent (ALP-1154)", async () => {
+    expect(await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: { ...QUEUED, ...BODY }, responsePayload: { response: { statusCode: 400 } } }, { keep: true })).toEqual(QUEUED);
+  });
+
+  it.each([["its own claim", CLAIMED_AT, false], ["a later claim, whose contact lookup was refused", "2026-06-30T00:02:00.000Z", true]])("MUTATION: a refusal that ended %s: the send stays on the row: %s, %s (ALP-1154)", async (_which, startedAt, kept) => {
+    const sent = { createSending: { ...stamp(CLAIMED_AT).createSending, sentAt: CLAIMED_AT, earlierSendUnanswered: false } };
+    const stored = { ...QUEUED, ...BODY, ...sent };
+    const answer = await givenBack({ queueType: "SUPPLEMENTARY_INVOICE", requestPayload: stored, startedAt: new Date(startedAt), responsePayload: { response: { statusCode: 400 } } }, { keep: true });
+    expect(answer).toEqual(kept ? stored : QUEUED);
   });
 
   it("MUTATION: another queue type keeps what its handler recorded", async () => {

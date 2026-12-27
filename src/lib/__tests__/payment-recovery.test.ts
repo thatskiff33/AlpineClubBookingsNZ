@@ -382,6 +382,8 @@ vi.mock("@/lib/xero-booking-edit-settlement", () => ({
   },
 }));
 
+const mockRecordInvoiceNotQueued = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+vi.mock("@/lib/reissued-ask-invoice-shortfall", () => ({ recordReissuedAskInvoiceNotQueued: mockRecordInvoiceNotQueued }));
 vi.mock("@/lib/edit-financial-review-charge-request", () => ({
   recordShortEditReviewChargeInvoice: (...args: unknown[]) =>
     mockRecordShortEditReviewChargeInvoice(...args),
@@ -5994,6 +5996,23 @@ describe("payment recovery worker", () => {
             hasIssuedXeroInvoice: true,
           }),
         );
+      });
+
+      it("MUTATION: hands the enqueue's answer to the officer's record, and completes even where that cannot be written (ALP-1154)", async () => {
+        primeQueue(additionalIntentOperation());
+        mockPaymentFindUnique.mockResolvedValue(paymentWithIssuedInvoice());
+        mockBookingModificationFindUnique.mockResolvedValue({ priceDiffCents: 2_000, changeFeeCents: 1_000 });
+        mockCompleteDeferredSupplementaryInvoice.mockResolvedValueOnce("short-in-flight");
+        mockRecordInvoiceNotQueued.mockClear();
+        mockRecordInvoiceNotQueued.mockRejectedValueOnce(new Error("database is down"));
+
+        const result = await processPaymentRecoveryOperations({ limit: 1 });
+
+        expect(result.succeeded).toBe(1);
+        expect(mockRecordInvoiceNotQueued.mock.calls).toEqual([
+          [{ kind: "booking-change-added", outcome: "short-in-flight", bookingId: "booking-1", bookingModificationId: "mod-9", paymentIntentId: "pi_recovered", invoiceCents: 3_000 }],
+        ]);
+        expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ bookingModificationId: "mod-9" }), expect.stringContaining("Failed to record"));
       });
 
       /**

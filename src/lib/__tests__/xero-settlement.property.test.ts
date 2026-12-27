@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { classifyXeroBookingEditSettlement } from "@/lib/xero-booking-edit-settlement";
 import { buildInvoiceLineItems } from "@/lib/xero-booking-invoices";
 import { lineTotalCents } from "@/lib/__tests__/helpers";
@@ -48,8 +48,8 @@ const classifyInputArb = fc.record({
 });
 
 describe("classifyXeroBookingEditSettlement properties", () => {
-  it("routes every delta to exactly one action whose amounts match the delta's sign", () => {
-    fc.assert(
+  it("routes every delta to exactly one action whose amounts match the delta's sign", async () => {
+    await fc.assert(
       fc.property(classifyInputArb, (input) => {
         const decision = classifyXeroBookingEditSettlement(input);
         const changeFee = input.changeFeeCents ?? 0;
@@ -129,8 +129,8 @@ describe("classifyXeroBookingEditSettlement properties", () => {
     );
   });
 
-  it("never queues a primary-invoice update over locally captured or refunded money", () => {
-    fc.assert(
+  it("never queues a primary-invoice update over locally captured or refunded money", async () => {
+    await fc.assert(
       fc.property(classifyInputArb, (input) => {
         const decision = classifyXeroBookingEditSettlement(input);
         const narrationChanged =
@@ -167,8 +167,8 @@ describe("buildInvoiceLineItems properties", () => {
     isMember: fc.boolean(),
   });
 
-  it("uniformly-priced night sets reconcile exactly to the cent ledger", () => {
-    fc.assert(
+  it("uniformly-priced night sets reconcile exactly to the cent ledger", async () => {
+    await fc.assert(
       fc.property(
         fc.array(uniformGuestArb, { minLength: 1, maxLength: 5 }),
         (rawGuests) => {
@@ -239,8 +239,8 @@ describe("buildInvoiceLineItems properties", () => {
   // priceCents with no night rows, split evenly across the nights). This fails
   // on the pre-#1163 round(total/n)*n maths whenever the prices are mixed or
   // the total is indivisible.
-  it("arbitrary per-night price vectors reconcile exactly (both paths, #1163)", () => {
-    fc.assert(
+  it("arbitrary per-night price vectors reconcile exactly (both paths, #1163)", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.integer({ min: 0, max: 20_000 }), {
           minLength: 1,

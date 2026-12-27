@@ -32,7 +32,7 @@ import type { Prisma } from "@prisma/client";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { CASH_CREDIT_DEDUCTION_WHERE, CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
-import { earlierOwnMoneyGrantCentsByDocument } from "@/lib/xero-cash-credit-earlier-grants";
+import { approvedMarkCents, earlierOwnMoneyGrantsByDocument, overlapMarksByDocument, unmarkedAdviceCents, type DocumentOverlapMark, type EarlierGrant } from "@/lib/xero-cash-credit-earlier-grants";
 import { PENDING_RECEIPT_LOT_WHERE } from "@/lib/own-money-receipt";
 import { possibleReceiptDuplicateIds } from "@/lib/own-money-receipt-findings";
 
@@ -43,16 +43,16 @@ export interface XeroCashCreditBacking {
   unallocatedHeldCents: number;
   /** Cents officers deducted from the document's credit; Xero was not told. */
   deductedCents: number;
+  /** What Xero would hold if only the app had used the document: its total, less the app's allocations in Xero and finance's approved marks on it. */
+  expectedInXeroCents: number;
   /** When a slice on the document last changed, or null with none. */
   lastSliceChangeAt: Date | null;
   /** Cents on their way back to the document after a cancel, not yet recorded as returned. */
   returningCents: number;
-  /** Ordinary "member's own money" grants that may already be this document's money. */
-  earlierOwnMoneyGrantCents: number;
-  /** Of those, the cents of requests still pending: held back, but not yet the member's credit. */
-  earlierPendingOwnMoneyGrantCents: number;
-  /** #5527: of those, grants whose approver confirmed on the record they were different money from this document. */
-  earlierConfirmedDifferentGrantCents?: number;
+  /** Ordinary "member's own money" grants that may already be this document's money, oldest request first. */
+  earlierGrants: readonly EarlierGrant[];
+  /** #5682: finance's marks recorded against this document, whoever its contact is linked to now. */
+  overlapMarks: readonly DocumentOverlapMark[];
   /** #5527: the app created this overpayment for a credit of a member's own money. */
   appReceipt: boolean;
   /** #5527: a member on this document's contact has a credit whose Xero receipt is not recorded yet. */
@@ -66,6 +66,11 @@ export function backedCentsXeroHolds(backing: XeroCashCreditBacking): number {
   let free = 0;
   for (const cents of backing.freeCentsByMember.values()) free += cents;
   return free + backing.unallocatedHeldCents;
+}
+
+/** How much less Xero holds on a document than the converted credit it should still back: the queue's "Xero holds less". */
+export function xeroShortOfCreditCents(remainingCents: number, backing: XeroCashCreditBacking): number {
+  return Math.max(0, backedCentsXeroHolds(backing) - Math.max(0, remainingCents));
 }
 
 /**
@@ -97,10 +102,10 @@ export interface ConversionRoom {
 /**
  * THE ROOM TO CONVERT (`INV-PAY-173`): Xero's balance on the document, less
  * the credit already converted from it that Xero still holds, less earlier
- * ordinary grants that may be the same money; none at all while credit is on
- * its way back to it, when neither side can be read as settled. The
- * conversion's cap, the finance queue's Convert control and its flags all
- * read it (`INV-SSOT`).
+ * ordinary grants that may be the same money (net of what was deducted from
+ * their own credit, #5682); none at all while credit is on its way back to
+ * it, when neither side can be read as settled. The conversion's cap, the
+ * finance queue's Convert control and its flags all read it (`INV-SSOT`).
  */
 export function conversionRoom(remainingCents: number, backing: XeroCashCreditBacking | undefined): ConversionRoom {
   const balance = Math.max(0, remainingCents);
@@ -110,9 +115,85 @@ export function conversionRoom(remainingCents: number, backing: XeroCashCreditBa
   if (backing.returningCents > 0) return { cents: 0, limitedBy: "RETURNING", unconvertedCents };
   if (backing.receiptPendingOnContact) return { cents: 0, limitedBy: "RECEIPT_PENDING", unconvertedCents };
   if (backing.possibleReceiptDuplicate) return { cents: 0, limitedBy: "POSSIBLE_RECEIPT_DUPLICATE", unconvertedCents };
-  const cents = Math.max(0, unconvertedCents - backing.earlierOwnMoneyGrantCents);
+  const cents = Math.max(0, unconvertedCents - backing.earlierGrants.reduce((sum, grant) => sum + grant.roomCents, 0));
   if (cents < unconvertedCents) return { cents, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents };
   return { cents, limitedBy: cents < balance ? "ALREADY_CREDIT" : null, unconvertedCents };
+}
+
+/**
+ * WHETHER A READING OF XERO'S BALANCE CAN BE JUDGED against the app's side. Not
+ * while credit is on its way back to the document, and not when a booking's
+ * use of the document last changed at or after the reading was taken: either
+ * side may then be short only because one of them moved. The finance queue's
+ * balance flags and the cap of a mark (`INV-PAY-187`) both ask (`INV-SSOT`).
+ */
+export function readingIsSettled(room: ConversionRoom, backing: XeroCashCreditBacking, readAt: Date): boolean {
+  const fresh = backing.lastSliceChangeAt === null || readAt > backing.lastSliceChangeAt;
+  return fresh && room.limitedBy !== "RETURNING";
+}
+
+/**
+ * What left a document in Xero outside the app and no approved mark covers, beyond the credit converted from it:
+ * converted credit Xero no longer holds is {@link xeroShortOfCreditCents}, a problem of its own that no mark settles.
+ * A mark's cap and the figure its second officer is shown both read it (`INV-SSOT`).
+ */
+export function settledOutsideAppCents(room: ConversionRoom, backing: XeroCashCreditBacking): number {
+  return Math.max(0, backing.expectedInXeroCents - backedCentsXeroHolds(backing) - room.unconvertedCents);
+}
+
+/** A grant whose cents beyond the hold-back may be held twice, and the most of it finance can mark as sorted in Xero. */
+export interface DuplicateGrant {
+  grant: EarlierGrant;
+  cents: number;
+}
+
+/** What a document's earlier grants may have credited a second time ({@link duplicateAdvice}). */
+export interface DuplicateAdvice {
+  /** From approved grants: the cents an officer may need to deduct. */
+  approvedCents: number;
+  /** From requests still pending, which can only be rejected. */
+  pendingCents: number;
+  /** The approved grants those cents may come from, each with the most a mark may name. Those can add up to more than `approvedCents`. */
+  approvedGrants: readonly DuplicateGrant[];
+}
+
+/**
+ * THE CENTS A GRANT MAY HAVE CREDITED TWICE (`INV-PAY-173`, #5682): past what
+ * the room holds back, a grant may be the same money as the converted credit
+ * Xero still backs, up to that credit. A grant whose approver confirmed on the
+ * record it was different money (#5527) is left out: the stored confirmation
+ * is read, never re-derived. So are the cents finance marked as sorted in
+ * Xero (`INV-PAY-187`); the mark's own approval reads this figure too.
+ * Nothing is judged for the app's own receipt, or while credit is on its way
+ * back.
+ *
+ * A pending request counted here (one from before #5527) cannot be approved
+ * and can only be rejected, which removes its cents. So pending requests are
+ * counted first: what is left on approved grants is then never more than the
+ * duplicate after those rejections, and deducting it never takes money the
+ * member paid.
+ *
+ * A mark (`INV-PAY-187`) may name more than the advice to deduct, which stops
+ * at the converted credit: of $150 overpaid, $100 granted and $50 converted,
+ * finance settles $100 in Xero and all of it was the grant's. So it may cover
+ * every cent past the hold-back that left Xero's balance outside the app.
+ */
+export function duplicateAdvice(room: ConversionRoom, backing: XeroCashCreditBacking): DuplicateAdvice {
+  if (room.limitedBy === "RETURNING" || room.limitedBy === "APP_RECEIPT") return { approvedCents: 0, pendingCents: 0, approvedGrants: [] };
+  const open = backing.earlierGrants.flatMap((grant) => {
+    const cents = grant.confirmedDifferent ? 0 : unmarkedAdviceCents(grant);
+    return cents > 0 ? [{ grant, cents }] : [];
+  });
+  const sum = (grants: readonly DuplicateGrant[]) => grants.reduce((total, { cents }) => total + cents, 0);
+  const backedCents = backedCentsXeroHolds(backing);
+  const beyondHoldBackCents = Math.max(0, sum(open) - room.unconvertedCents);
+  const cents = Math.min(backedCents, beyondHoldBackCents);
+  const pendingCents = Math.min(cents, sum(open.filter(({ grant }) => grant.pending)));
+  const approvedCents = cents - pendingCents;
+  const markableCents = Math.max(approvedCents, Math.min(beyondHoldBackCents - pendingCents, settledOutsideAppCents(room, backing)));
+  const approvedGrants = approvedCents === 0 ? [] : open.filter(({ grant }) => !grant.pending)
+    .map((duplicate) => ({ ...duplicate, cents: Math.min(duplicate.cents, markableCents) }));
+  return { approvedCents, pendingCents, approvedGrants };
 }
 
 /** The document's slices kept changing while the backing was read; the caller tries again later. */
@@ -127,10 +208,11 @@ const emptyBacking = (): XeroCashCreditBacking => ({
   freeCentsByMember: new Map(),
   unallocatedHeldCents: 0,
   deductedCents: 0,
+  expectedInXeroCents: 0,
   lastSliceChangeAt: null,
   returningCents: 0,
-  earlierOwnMoneyGrantCents: 0,
-  earlierPendingOwnMoneyGrantCents: 0,
+  earlierGrants: [],
+  overlapMarks: [],
   appReceipt: false,
   receiptPendingOnContact: false,
   possibleReceiptDuplicate: false,
@@ -193,30 +275,29 @@ export async function loadXeroCashCreditBacking(
   }
   if (!read) throw new XeroCashCreditBackingChangedError("Credit from this Xero overpayment or prepayment kept changing while it was read. Try again shortly.");
   const { slices, lots } = read;
-  const [deductions, documents] = await Promise.all([
+  const [deductions, marks, documents] = await Promise.all([
     db.memberCredit.groupBy({
       by: ["xeroCashCreditId"],
       where: { ...CASH_CREDIT_DEDUCTION_WHERE, xeroCashCreditId: { in: ids } },
       _sum: { amountCents: true },
     }),
-    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true, appReceiptMemberCreditId: true } }),
+    overlapMarksByDocument(db, ids),
+    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true, totalCents: true, appReceiptMemberCreditId: true } }),
   ]);
   const pendingContacts = await contactsWithPendingReceipts(db, documents.map((document) => document.xeroContactId));
   const duplicates = await possibleReceiptDuplicateIds(db, ids);
   for (const document of documents) {
     const backing = byDocument.get(document.id);
     if (!backing) continue;
+    backing.overlapMarks = marks.get(document.id) ?? [];
+    backing.expectedInXeroCents = document.totalCents - approvedMarkCents(backing.overlapMarks.map(({ mark }) => mark));
     backing.appReceipt = Boolean(document.appReceiptMemberCreditId);
     backing.receiptPendingOnContact = pendingContacts.has(document.xeroContactId);
     backing.possibleReceiptDuplicate = duplicates.has(document.id);
   }
-  const earlierGrants = await earlierOwnMoneyGrantCentsByDocument(db, documents);
-  for (const [id, { cents, pendingCents, confirmedDifferentCents }] of earlierGrants) {
+  for (const [id, earlierGrants] of await earlierOwnMoneyGrantsByDocument(db, documents)) {
     const backing = byDocument.get(id);
-    if (!backing) continue;
-    backing.earlierOwnMoneyGrantCents = cents;
-    backing.earlierPendingOwnMoneyGrantCents = pendingCents;
-    backing.earlierConfirmedDifferentGrantCents = confirmedDifferentCents;
+    if (backing) backing.earlierGrants = earlierGrants;
   }
   for (const [memberId, { lots: free }] of lots) {
     for (const lot of free) {
@@ -230,6 +311,7 @@ export async function loadXeroCashCreditBacking(
     if (!backing) continue;
     const allocatedTooLate = options.allocatedSince !== undefined && slice.updatedAt >= options.allocatedSince;
     if (slice.xeroAllocationId === null || allocatedTooLate) backing.unallocatedHeldCents += slice.heldCents;
+    else backing.expectedInXeroCents -= slice.heldCents;
     backing.returningCents += slice.returningCents;
     if (!backing.lastSliceChangeAt || slice.updatedAt > backing.lastSliceChangeAt) backing.lastSliceChangeAt = slice.updatedAt;
   }

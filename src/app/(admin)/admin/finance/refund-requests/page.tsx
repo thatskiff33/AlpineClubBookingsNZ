@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react"
 import { useSession } from "next-auth/react"
 import { useSearchParams } from "next/navigation"
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync"
+import { AdjustmentRequestAmount, OverlapMarkDetails, OverlapMarkWithdrawnNote, type OverlapMarkDetailFields } from "@/components/admin/overlap-mark-details"
 import {
   adjustmentApprovalBlock,
   adjustmentSourceLabel,
@@ -142,7 +143,7 @@ interface AdminActor {
   lastName: string
 }
 
-interface CreditApprovalRequestData {
+interface CreditApprovalRequestData extends OverlapMarkDetailFields {
   ownMoneyDocumentNotice?: OwnMoneyDocumentNotice | null
   id: string
   memberId: string
@@ -829,16 +830,7 @@ export default function RefundRequestsPage() {
                       <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-4">
                         <div>
                           <span className="text-muted-foreground">Amount:</span>{" "}
-                          <span
-                            className={
-                              request.amountCents > 0
-                                ? "font-medium text-success-11"
-                                : "font-medium text-danger-11"
-                            }
-                          >
-                            {request.amountCents > 0 ? "+" : ""}
-                            {formatCents(request.amountCents, format)}
-                          </span>
+                          <AdjustmentRequestAmount request={request} />
                         </div>
                         <div>
                           <span className="text-muted-foreground">Requested by:</span>{" "}
@@ -870,6 +862,7 @@ export default function RefundRequestsPage() {
                             {adjustmentSourceLabel(request)}
                           </p>
                         )}
+                        <OverlapMarkDetails request={request} />
                         {request.status === "PENDING" && approvalBlock && approvalBlock !== adjustmentSourceLabel(request) ? (
                           <p className="text-sm mt-2 text-warning-11">{approvalBlock}</p>
                         ) : null}
@@ -915,6 +908,7 @@ export default function RefundRequestsPage() {
                           {request.receiptWithdrawn ? (
                             <p className="text-warning-11">{OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION}</p>
                           ) : null}
+                          <OverlapMarkWithdrawnNote request={request} />
                           <OwnMoneyGrantConfirmationRecord stored={request.ownMoneyGrantConfirmation} />
                           {request.approvedCredit?.receiptStatus ? (
                             <p className={request.approvedCredit.receiptStatus === "NEEDS_FINANCE" ? "text-danger-11" : request.approvedCredit.receiptStatus === "WAITING" ? "text-warning-11" : undefined}>
