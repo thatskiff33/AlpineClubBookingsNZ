@@ -1052,7 +1052,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await expectStillAsking(["DISMISSED"]);
     });
 
-    it.each([["an open item", true], ["no item", false]] as const)("MUTATION (claim): two undos at once, with %s: one restores, the other is refused, and the refund counts once", async (_name, followedUp) => {
+    it.each([["an open item", true], ["no item", false]] as const)("two undos at once, with %s: one restores, the other is refused, and the refund counts once", async (_name, followedUp) => {
       if (followedUp) await retiredFollowedUpAndReconnected(noteId);
       else { await retireAgainstDemo(noteId); await connectClub(); }
       const settled = await Promise.allSettled([undoLink(noteId), undoLink(noteId)]);
@@ -1077,7 +1077,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect((await linkOf(noteId)).active).toBe(false);
     });
 
-    it("MUTATION (Payment row): a void still open on the Payment row holds the undo until it commits, then wins", async () => {
+    it("with an open item, a void still open on the Payment row holds the item's completion until it commits, then wins", async () => {
       await retiredFollowedUpAndReconnected(noteId);
       const { lockPaymentForRefundedTotal } = await import("@/lib/payment-transactions");
       const { upsertXeroObjectLink } = await import("@/lib/xero-sync");
@@ -1103,6 +1103,63 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await voiding;
       expect((await undone).message).toContain("has since been voided in Xero");
       await expectStillAsking();
+    });
+
+    /** A rival that holds its locks with its writes unseen until the undo waits behind it, then commits. */
+    async function undoBehind(noteId: string, rival: (tx: Prisma.TransactionClient) => Promise<unknown>) {
+      let commit = () => {};
+      const held = new Promise<void>((resolve) => { commit = resolve; });
+      let locked = () => {};
+      const ready = new Promise<void>((resolve) => { locked = resolve; });
+      const holding = rivalDb.$transaction(async (tx) => { await rival(tx); locked(); await held; }, { timeout: 60_000 });
+      await Promise.race([ready, holding]);
+      const undone = refusal(undoLink(noteId));
+      undone.catch(() => undefined);
+      try {
+        await vi.waitFor(async () => {
+          const [{ waiting }] = await db.$queryRaw<[{ waiting: bigint }]>`SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+          expect(Number(waiting)).toBeGreaterThan(0);
+        }, { timeout: 15_000, interval: 50 });
+      } finally {
+        commit();
+        await holding;
+      }
+      return undone;
+    }
+
+    it.each([
+      ["lock(1)", (tx: Prisma.TransactionClient) => tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`],
+      ["the Payment row", async (tx: Prisma.TransactionClient) => (await import("@/lib/payment-transactions")).lockPaymentForRefundedTotal(tx, PAYMENT_ID)],
+    ] as const)("MUTATION (restore's %s, and the replacement check under it): a note recorded by a writer holding only that lock replaces this one", async (_name, lock) => {
+      await retireAgainstDemo(noteId);
+      await connectClub();
+      const replacement = `${P}replacement`;
+      const refused = await undoBehind(noteId, async (tx) => {
+        await lock(tx);
+        await tx.xeroObjectLink.create({ data: { ...linkData(replacement, REFUND, { perDelta: true }), xeroObjectNumber: "CN-0124", createdAt: new Date() } });
+      });
+      expect(refused.message).toContain("was replaced after it was retired");
+      expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [replacement] });
+      expect(await linkOf(noteId)).toMatchObject({ active: false, metadata: { status: "DELETED" } });
+    });
+
+    it("MUTATION (claim): a refund request's note voided by a writer holding only its link row stays voided", async () => {
+      await db.xeroSyncOperation.deleteMany({ where: { localId: PAYMENT_ID } });
+      await db.payment.update({ where: { id: PAYMENT_ID }, data: { xeroRefundCreditNoteId: null } });
+      const role = "REFUND_REQUEST_CREDIT_NOTE";
+      await db.xeroObjectLink.update({ where: { id: (await linkOf(noteId)).id }, data: { role, metadata: { ...linkData(noteId, REFUND, { refundRequestId: `${P}request` }).metadata } } });
+      await retireAgainstDemo(noteId, role);
+      await connectClub();
+      const { upsertXeroObjectLink } = await import("@/lib/xero-sync");
+      const { xeroCreditNoteSnapshotMetadata } = await import("@/lib/xero-refund-note-status");
+      const refused = await undoBehind(noteId, (tx) => upsertXeroObjectLink({
+        localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: NUMBER, role, active: false,
+        metadata: { ...xeroCreditNoteSnapshotMetadata({ status: "VOIDED", total: 120, updatedDateUTC: null }) }, mergeMetadata: true,
+      }, { store: tx }));
+      expect(refused.message).toBe(`Credit note ${NUMBER} changed while its retirement was being undone, so nothing was changed. Refresh the page and try again.`);
+      expect(await linkOf(noteId)).toMatchObject({ active: false, metadata: { status: "VOIDED", retiredNotFoundInXero: { actorId: OFFICER_ID } } });
+      // The next press names the void.
+      expect((await refusal(undoLink(noteId))).message).toContain("has since been voided in Xero");
     });
 
     it("MUTATION (void before the recount): Xero voids the note after the check, and the officer is told it does not count", async () => {
