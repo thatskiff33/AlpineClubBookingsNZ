@@ -581,7 +581,19 @@ retry meets a second refusal under a different name.
    file that `STATEMENT` starts**, comments included:
 
    - **At the top of the file, or at its first statement:** nothing was applied. Go
-     to step 3.
+     to step 3. The exception is `CREATE INDEX CONCURRENTLY`, which can leave an
+     index PostgreSQL will not use. If it does, a retry either stops on `already
+     exists` or, with `IF NOT EXISTS`, passes and keeps the broken index. Check it
+     with the index name from the file:
+
+     ```bash
+     docker compose exec -T postgres psql -U tac -d tacbookings -c "
+       SELECT indexrelid::regclass, indisvalid FROM pg_index
+       WHERE indexrelid = to_regclass('\"<index_name>\"');"
+     ```
+
+     No row means there is nothing to remove. If `indisvalid` is `f`, run
+     `DROP INDEX CONCURRENTLY "<index_name>";` in `psql`, then go to step 3.
    - **Further down:** every statement above that point is already in the database.
      Skip step 3 and use
      [the part-applied recovery](#when-part-of-the-migration-was-applied) instead.
@@ -620,6 +632,12 @@ hand, then record it:
 2. Save the cancelled statement **and every statement after it** from
    `migration.sql`, unchanged, as `/tmp/finish.sql`. Put `BEGIN;` on the first line
    and `COMMIT;` on the last, so that a second timeout applies none of it.
+
+   `CREATE INDEX CONCURRENTLY` is refused inside `BEGIN;`. If one of these
+   statements is that, first do the invalid-index check above for it. Then run the
+   statements in order, one file at a time, as in step 3 below: each `CREATE INDEX
+   CONCURRENTLY` alone in a file with no `BEGIN;`, and the statements between them
+   with it.
 3. Run it through the `migrate` service, which keeps the lock timeout and the role
    that migrations run as:
 

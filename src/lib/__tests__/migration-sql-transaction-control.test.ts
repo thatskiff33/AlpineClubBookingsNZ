@@ -46,7 +46,9 @@ function transactionControlBeyondOuterEnvelope(sql: string): string[] {
 /**
  * The newest migration on `main` when the rule below arrived (ALP-1227). It and
  * everything before it is exempt: 317 of them break the rule, and a merged
- * migration is never edited. Do not move this forward to let a new file through.
+ * migration is never edited. Do not move this forward to let a new file through:
+ * docs/BLUE_GREEN_MIGRATION_POLICY.md ("One transaction per migration") says when
+ * it may move.
  */
 const ENVELOPE_RULE_CUT_OFF =
   "20270115080000_manual_refund_task_late_cash_payments";
@@ -211,7 +213,7 @@ describe("a new migration with several statements carries its own transaction (A
     );
     expect(
       offenders,
-      `These migrations hold more than one statement and no transaction of their own. Prisma commits such statements one at a time, so a lock timeout on a later one leaves the earlier ones in the database:\n\n${offenders.join(
+      `These migrations hold more than one statement and no transaction of their own. Prisma commits the statements of most such files one at a time, so a lock timeout on a later one can leave the earlier ones in the database:\n\n${offenders.join(
         "\n",
       )}\n\nMake \`BEGIN;\` the first statement of migration.sql and \`COMMIT;\` the last. Only if PostgreSQL does not allow that, and the file cannot be split, put this line above the first statement, with a reason of at least ${ENVELOPE_EXCEPTION_MIN_REASON} characters on the same line:\n\n-- ${ENVELOPE_EXCEPTION_MARKER} <why PostgreSQL refuses it>\n\nSee docs/BLUE_GREEN_MIGRATION_POLICY.md, "One transaction per migration".`,
     ).toEqual([]);

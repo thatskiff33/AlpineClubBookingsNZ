@@ -291,6 +291,8 @@ The measurement behind the 5 s default, both of its bounds, and the recovery an 
 
 **Why.** Without them, Prisma sends most files one statement at a time and each commits on its own. A lock timeout on a later statement leaves the earlier ones in the database, and the migration has to be finished by hand. With them, a failure applies nothing, and the usual recovery works. Both recoveries are in [`PRODUCTION_UPGRADE_RUNBOOK.md` §2.1a](PRODUCTION_UPGRADE_RUNBOOK.md#21a-step-1320-stopped-on-a-lock-timeout).
 
+Some older rows of the safety ledger say that Prisma runs each migration in one transaction, or that `CREATE INDEX CONCURRENTLY` cannot be used in a migration. Neither is true of Prisma 7.10.1. Do not copy that reasoning into a new row.
+
 **What it costs.** Two things, both accepted:
 
 - **The deploy output no longer names the error.** Prisma prints only `current transaction is aborted`, and the operator has to read the real error in the PostgreSQL log. §2.1a says how.
@@ -298,7 +300,7 @@ The measurement behind the 5 s default, both of its bounds, and the recovery an 
 
 **When PostgreSQL does not allow it, split the file first.** That is nearly always enough:
 
-- `CREATE INDEX CONCURRENTLY` cannot run in a transaction. Give each one its own migration, which then has one statement and needs no `BEGIN;`. If it fails it can still leave an invalid index, which has to be dropped before a retry.
+- `CREATE INDEX CONCURRENTLY` cannot run in a transaction. Give each one its own migration, which then has one statement and needs no `BEGIN;`. If it fails it can still leave an invalid index, which has to be dropped before a retry; §2.1a has the check.
 - A new enum value cannot be used in the transaction that adds it. Add it in one migration and use it in the next. Adding it inside `BEGIN;` is fine.
 
 **If it cannot be split**, say so in the comments above the file's first statement, on one line, with a reason of at least 40 characters:
@@ -307,9 +309,9 @@ The measurement behind the 5 s default, both of its bounds, and the recovery an 
 -- NO OUTER TRANSACTION: <why PostgreSQL refuses it>
 ```
 
-`src/lib/__tests__/migration-sql-transaction-control.test.ts` fails a new migration that breaks this rule. Migrations up to its cut-off, the newest on `main` when the rule arrived, are exempt because a merged file is never edited. A fork that has already applied later migrations of its own moves the cut-off to the newest of those. No one else moves it.
+`src/lib/__tests__/migration-sql-transaction-control.test.ts` fails a new migration that breaks this rule. Migrations up to its cut-off, the newest on `main` when the rule arrived, are exempt because a merged file is never edited. A fork that has already applied later migrations of its own moves the cut-off to the newest of those. On `main` it moves for one reason only: a migration without `BEGIN;` merged at about the same time as this rule, before its checks could include it. A migration still on a branch adds `BEGIN;` instead.
 
-A data-rewriting migration that opens with `BEGIN;` also sets `executionMode: "isolated_database"` in its [fixture](#writing-a-fixture).
+A data-rewriting migration that opens with `BEGIN;` also sets `executionMode` in its [fixture](#writing-a-fixture).
 
 ## Which role a migration runs as (#4453)
 
@@ -415,6 +417,7 @@ Add `prisma/migration-verification/<migration_name>.ts`, named exactly after the
 - `intent` — plain English: what the migration must do, and to whom.
 - `cases` — each a pre-state (`seed` SQL) and the `expectations` that must hold afterwards, as named queries and the exact rows they must return. **The runner replays every earlier migration first**, so a case seeds rows on the real schema rather than inventing tables — and the strongest case seeds nothing at all, because the pre-state is then literally what a real install holds. Select timestamps through `to_char(...)`: a raw naive timestamp is resolved against the *client's* zone and would pass in UTC CI while failing on a Pacific/Auckland machine.
 - `mutants` — deliberate breakages of the migration (an inverted `WHERE`, a dropped predicate, a row-scoped rewrite where the real one is value-scoped), each with the real-world harm it would cause. The runner applies each mutant and **requires at least one case to fail**; a mutant that goes undetected fails the build. It also runs one mutant nobody declares: not applying the migration at all. Without this, a post-state assertion that would pass either way — coverage that does not exist — sits green forever.
+- `executionMode` — `"isolated_database"` when the migration has its own `BEGIN;` and `COMMIT;`, so that it runs exactly as committed. Leave it out otherwise.
 - `idempotentReRun` — true when running the whole migration twice must change nothing (a pure value-scoped repair). The runner then proves it.
 
 `prisma/migration-verification/20260802110000_clear_waldvogel_lodge_address.ts` and `20260802140000_clear_starter_footer_affiliations.ts` are the reference implementations.
@@ -438,7 +441,7 @@ Three things are enforced today, and there is no longer a pending owner action h
 
 Note that branch protection still has `enforce_admins` off, so an admin merge can bypass every check above.
 
-**Limitation.** The migration under test is applied inside a transaction so each case can be rolled back, which means a migration that adds an enum value *and uses it* cannot be verified this way (PostgreSQL refuses `ALTER TYPE ... ADD VALUE` followed by use in one transaction block). Split such a change into two migrations, which the expand/contract sequence above wants anyway.
+**Limitation.** A migration without its own `BEGIN;` is tested inside a transaction so each case can be rolled back, and one with it runs as its own transaction. Either way, a migration that adds an enum value *and uses it* cannot be verified this way (PostgreSQL refuses `ALTER TYPE ... ADD VALUE` followed by use in one transaction block). Split such a change into two migrations, as [One transaction per migration](#one-transaction-per-migration) asks.
 
 ### The grandfather list
 

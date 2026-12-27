@@ -11,7 +11,7 @@
  * newline inside a dollar-quoted HTML payload is part of the value, and turning
  * it into a space would store bytes production never stores.
  *
- * So this one preserves the source verbatim and is used only to execute. The two
+ * So this one preserves the source verbatim, which makes it safe to execute. The two
  * cannot drift apart unnoticed: `data-migration-verification-gate.test.ts` runs
  * both over every committed migration and fails if they disagree about how many
  * statements a file holds or what each one starts with.
