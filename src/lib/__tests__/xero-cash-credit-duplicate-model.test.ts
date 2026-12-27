@@ -51,6 +51,10 @@ class Overpayment {
   /** Really credited twice: the truth no screen shows. */
   excess: number;
   goodwill = 0;
+  /** The part of the grants that was also converted, as the credit history shows it. */
+  readonly duplicateCents: number;
+  /** Every deduction of it, ordinary or by name, less what was put back. */
+  takenCents = 0;
   /** Ordinary deductions of the duplicate that took other credit, not given back. */
   ordinaryElsewhere = 0;
   deductedHere = 0;
@@ -66,7 +70,8 @@ class Overpayment {
   constructor(converted: number, unconverted: number, readonly grants: readonly number[]) {
     this.total = converted + unconverted;
     this.free = converted;
-    this.excess = grants.reduce((sum, cents) => sum + cents, 0) - unconverted;
+    this.duplicateCents = grants.reduce((sum, cents) => sum + cents, 0) - unconverted;
+    this.excess = this.duplicateCents;
     this.named = grants.map(() => 0);
   }
 
@@ -116,6 +121,7 @@ class Overpayment {
     this.named[grant]! += cents;
     this.free -= cents;
     this.excess -= cents;
+    this.takenCents += cents;
   }
 
   /** Give back what an ordinary deduction took off other credit. */
@@ -123,6 +129,7 @@ class Overpayment {
     this.ordinaryElsewhere -= cents;
     this.goodwill += cents;
     this.excess += cents;
+    this.takenCents -= cents;
   }
 
   record() {
@@ -164,6 +171,7 @@ function step(paid: Overpayment, random: () => number): string | null {
       if (cents <= 0) return null;
       paid.goodwill -= cents;
       paid.ordinaryElsewhere += cents;
+      paid.takenCents += cents;
       paid.excess -= cents;
       return `ordinary ${cents} off other credit`;
     }
@@ -172,6 +180,7 @@ function step(paid: Overpayment, random: () => number): string | null {
       if (cents <= 0) return null;
       paid.free -= cents;
       paid.deductedHere += cents;
+      paid.takenCents += cents;
       paid.excess -= cents;
       return `ordinary ${cents} off converted credit`;
     }
@@ -211,8 +220,12 @@ function step(paid: Overpayment, random: () => number): string | null {
   }
 }
 
-/** Officers do only what the page and its messages say until it asks for nothing. */
+/**
+ * Officers do only what the page and its messages say until it asks for nothing. They deduct by name all it asks, then
+ * put back what the deductions took beyond the duplicate: a sum from the credit history, whatever the member has spent.
+ */
 function follow(paid: Overpayment, log: string[]) {
+  const markedAs = (reason: MarkReason) => paid.marks.reduce((sum, mark) => sum + (mark.reason === reason ? mark.cents : 0), 0);
   for (let round = 0; round < 40; round += 1) {
     if (paid.unrecorded > 0) paid.record();
     if (paid.openInXero > 0) paid.resolve(paid.openInXero, true);
@@ -220,33 +233,33 @@ function follow(paid: Overpayment, log: string[]) {
     if (advice.approvedCents === 0) return true;
     // Spent since: none of it is left to take, which the page says too. An ordinary deduction does the rest.
     if (paid.free === 0) return true;
-    if (paid.excess > 0) {
-      const duplicate = duplicates.find(({ deductible }) => deductible > 0);
-      if (duplicate) {
-        const cents = Math.min(duplicate.deductible, paid.excess);
-        paid.deductByName(duplicate.grant, cents);
-        log.push(`follow: named ${cents}`);
-        continue;
+    const markable = duplicates.find((duplicate) => duplicate.markable > 0);
+    const settledUnmarked = paid.settled - markedAs("settled");
+    // An ordinary deduction that took the whole duplicate off is a reason to mark too, until a deduction names it.
+    const ordinaryUnmarked = paid.excess === 0 && !advice.markLimited ? paid.ordinaryElsewhere - markedAs("ordinary") : 0;
+    if (markable && settledUnmarked + ordinaryUnmarked > 0) {
+      const reason: MarkReason = settledUnmarked > 0 ? "settled" : "ordinary";
+      const cents = Math.min(markable.markable, settledUnmarked > 0 ? settledUnmarked : ordinaryUnmarked);
+      paid.marks.push({ grant: markable.grant, cents, reason });
+      log.push(`follow: mark ${cents} (${reason})`);
+      continue;
+    }
+    const duplicate = duplicates.find(({ deductible }) => deductible > 0);
+    if (duplicate) {
+      paid.deductByName(duplicate.grant, duplicate.deductible);
+      log.push(`follow: named ${duplicate.deductible}`);
+      const beyond = paid.takenCents - paid.duplicateCents;
+      if (beyond > 0) {
+        paid.putBack(beyond);
+        log.push(`follow: put back ${beyond}`);
       }
-      // "If the mark was a mistake, withdraw it. If an ordinary deduction took it off, withdraw it and put that back."
-      const mark = paid.marks.find(({ reason }) => reason === "mistake") ?? paid.marks.find(({ reason }) => reason === "ordinary");
-      if (advice.deductionLimit !== "MARK_STILL_IN_XERO" || !mark) return false;
-      paid.marks = paid.marks.filter((other) => other !== mark);
-      log.push(`follow: withdraw ${mark.cents} (${mark.reason})`);
       continue;
     }
-    const unmarked = paid.settled + paid.ordinaryElsewhere - paid.marked;
-    const duplicate = duplicates.find(({ markable }) => markable > 0);
-    if (duplicate && unmarked > 0) {
-      const cents = Math.min(duplicate.markable, unmarked);
-      paid.marks.push({ grant: duplicate.grant, cents, reason: paid.settled > 0 ? "settled" : "ordinary" });
-      log.push(`follow: mark ${cents}`);
-      continue;
-    }
-    const cents = Math.min(paid.ordinaryElsewhere, advice.approvedCents);
-    if (cents <= 0) return false;
-    paid.putBack(cents);
-    log.push(`follow: put back ${cents}`);
+    // "If the mark was a mistake, withdraw it. If it was made because of an ordinary deduction, withdraw it, then..."
+    const mark = paid.marks.find(({ reason }) => reason === "mistake") ?? paid.marks.find(({ reason }) => reason === "ordinary");
+    if (advice.deductionLimit !== "MARK_STILL_IN_XERO" || !mark) return false;
+    paid.marks = paid.marks.filter((other) => other !== mark);
+    log.push(`follow: withdraw ${mark.cents} (${mark.reason})`);
   }
   return false;
 }

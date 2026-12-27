@@ -126,9 +126,7 @@ export function xeroCashCreditMismatches(
     mismatches.push({
       kind: "APP_HOLDS_LESS",
       cents: appHoldsLessCents,
-      message: backing.appReceipt
-        ? `Credit the app recorded on this ${word} was deducted in the app, but Xero still holds the money on the ${word}. Finance needs to refund or use it in Xero; it cannot be converted to credit again.`
-        : `Credit from this ${word} was deducted in the app, but Xero still holds the money on the ${word}. Finance needs to refund or use it in Xero, or convert it to credit again.`,
+      message: `${backing.appReceipt ? "Credit the app recorded on" : "Credit from"} this ${word} was deducted in the app, but Xero still holds the money on the ${word}. First check the member's credit history. If they already have this money, because the deduction took off a duplicate or its credit was put back since, finance resolves it in Xero without paying it to them or using it for something they owe. Otherwise finance needs to refund or use it in Xero${backing.appReceipt ? "; it cannot be converted to credit again." : ", or convert it to credit again."}`,
     });
   }
   const xeroShortCents = settled ? xeroShortOfCreditCents(document.remainingCents, backing) : 0;

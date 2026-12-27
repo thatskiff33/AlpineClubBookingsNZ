@@ -9022,8 +9022,8 @@ then document (`INV-LOCK-002`), and no key is new.
   is refused for the other until one is rejected.
 - **No entry nobody can clear.** Each refusal beside a mark or another named
   deduction tells the officer the way out: settle it in Xero, wait for a
-  booking's use to be recorded, or withdraw the mark, put back what an ordinary
-  deduction took and deduct the whole by name.
+  booking's use to be recorded, or withdraw the mark, deduct by name what the
+  page asks, and put back what the deductions took beyond the duplicate.
   `xero-cash-credit-duplicate-model.test.ts` follows that way out from random
   sequences on one overpayment. Putting credit back beside a second overpayment
   or an app receipt is in `xero-cash-credit-duplicate-warnings.realdb.test.ts`.

@@ -778,8 +778,11 @@ merged member's credit came from.
 **Out of step with the app.** Above the table the page lists each document
 whose credit in the app no longer matches Xero:
 
-- credit from it was **deducted in the app** while Xero still holds the money:
-  refund it or use it in Xero, or convert it again;
+- credit from it was **deducted in the app** while Xero still holds the money.
+  Check the member's credit history first. If they already have the money,
+  because the deduction took off a duplicate or its credit was put back since,
+  resolve it in Xero without paying it to them. Otherwise refund it or use it in
+  Xero, or convert it again;
 - Xero holds **less than the app's credit** from it (refunded, voided or applied
   by hand in Xero, or nothing left at all): check it in Xero before the member
   spends that credit;
@@ -1002,36 +1005,40 @@ the reason in place of the button:
 - **Deducted by name first**: a mark can cover only money that has left Xero
   beyond that deduction, such as a held-back part finance settles later.
 
-To finish, deal with the whole duplicate by name:
+To finish, answer the rest by name, then put back what was taken twice:
 
 1. If you marked it because of the ordinary deduction, withdraw that mark.
-2. Put back what the ordinary deduction took. Add it as **Goodwill** credit on
-   the member's **Account Credit** card. In the reason, name the deduction it
-   puts back. If the deduction took credit from another overpayment or
-   prepayment, wait until step 4: the app holds that room back until step 3 is
-   approved.
-3. Click **Deduct the duplicate** for the whole duplicate, and have it
-   approved.
-4. If step 2 said to wait, convert again on the other document what the page
-   offers, up to the amount the ordinary deduction took. Add the rest, if any,
-   as Goodwill credit, as in step 2. The page may offer less than was taken, or
-   nothing: a grant can still hold that room back, and the app's own receipts
-   never convert.
+2. Click **Deduct the duplicate** for what the page asks, and have it approved.
+3. Work out what to put back. Add up every deduction for this duplicate: the
+   ordinary one and each one by name. Take off the duplicate itself, which is the
+   part of the grant that was also converted. What is left was taken twice. If
+   nothing is left, put nothing back.
+4. Put that amount back:
+   - Add it as **Goodwill** credit on the member's **Account Credit** card. In
+     the reason, name the deduction it puts back.
+   - If the ordinary deduction took credit from another overpayment or
+     prepayment, first convert again there what the page offers, up to the
+     amount to put back. If the page says to convert once something finishes,
+     wait for that. Add only the rest as Goodwill credit. There is a rest when a
+     grant still holds that room back, or when the other one is the app's own
+     receipt, which never converts.
 5. Finance resolves the amount deducted by name in Xero, as for any deduction by
-   name. If you added Goodwill credit in step 4, finance also resolves that much
-   on the other document, without paying it to the member.
+   name. If you added Goodwill credit for another overpayment or prepayment,
+   finance also resolves that much on that one, without paying it to the member.
 
 Use Goodwill even where the deduction took the member's own money. A new
 **Member's own money** grant would count as one more possible duplicate. The
 treasurer can move the amount to another account in Xero.
 
 For example, a member overpaid $400 and holds $100 of goodwill. $300 of the
-overpayment was converted, and $300 of it was also granted. An ordinary $100
-deduction took the goodwill. Put the $100 of goodwill back, then deduct $200 by
-name. The member ends with $500: the $400 they paid and the $100 goodwill.
+overpayment was converted, and $300 of it was also granted, so $200 is the
+duplicate. An ordinary $100 deduction took the goodwill. The page asks for $200,
+so deduct $200 by name. The deductions come to $300, so put $100 back. The member
+ends with $500: the $400 they paid and the $100 goodwill.
 
-If the member has spent some of the converted credit since, the page asks only
-for what is left. Put back only that much, and deduct the same amount.
+The sum is the same if the member has spent some of the converted credit. Say
+they had spent $150 of it, so the page asked for only $150. The deductions then
+come to $250, and $50 is put back.
 
 #### Marking an overlap as sorted in Xero
 
