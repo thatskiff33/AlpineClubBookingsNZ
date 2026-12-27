@@ -43,6 +43,8 @@ export interface XeroCashCreditBacking {
   unallocatedHeldCents: number;
   /** Cents officers deducted from the document's credit; Xero was not told. */
   deductedCents: number;
+  /** What Xero would hold if only the app had used the document: its total, less the app's allocations in Xero and finance's approved marks on it. */
+  expectedInXeroCents: number;
   /** When a slice on the document last changed, or null with none. */
   lastSliceChangeAt: Date | null;
   /** Cents on their way back to the document after a cancel, not yet recorded as returned. */
@@ -123,7 +125,7 @@ export function readingIsSettled(room: ConversionRoom, backing: XeroCashCreditBa
   return fresh && room.limitedBy !== "RETURNING";
 }
 
-/** A grant whose cents beyond the hold-back may be held twice, and the most of them that can be. */
+/** A grant whose cents beyond the hold-back may be held twice, and the most of it finance can mark as sorted in Xero. */
 export interface DuplicateGrant {
   grant: EarlierGrant;
   cents: number;
@@ -135,7 +137,7 @@ export interface DuplicateAdvice {
   approvedCents: number;
   /** From requests still pending, which can only be rejected. */
   pendingCents: number;
-  /** The approved grants those cents may come from. Their cents can add up to more than `approvedCents`. */
+  /** The approved grants those cents may come from, each with the most a mark may name. Those can add up to more than `approvedCents`. */
   approvedGrants: readonly DuplicateGrant[];
 }
 
@@ -154,6 +156,11 @@ export interface DuplicateAdvice {
  * counted first: what is left on approved grants is then never more than the
  * duplicate after those rejections, and deducting it never takes money the
  * member paid.
+ *
+ * A mark (`INV-PAY-186`) may name more than the advice to deduct, which stops
+ * at the converted credit: of $150 overpaid, $100 granted and $50 converted,
+ * finance settles $100 in Xero and all of it was the grant's. So it may cover
+ * every cent past the hold-back that left Xero's balance outside the app.
  */
 export function duplicateAdvice(room: ConversionRoom, backing: XeroCashCreditBacking): DuplicateAdvice {
   if (room.limitedBy === "RETURNING" || room.limitedBy === "APP_RECEIPT") return { approvedCents: 0, pendingCents: 0, approvedGrants: [] };
@@ -162,11 +169,15 @@ export function duplicateAdvice(room: ConversionRoom, backing: XeroCashCreditBac
     return cents > 0 ? [{ grant, cents }] : [];
   });
   const sum = (grants: readonly DuplicateGrant[]) => grants.reduce((total, { cents }) => total + cents, 0);
-  const cents = Math.min(backedCentsXeroHolds(backing), Math.max(0, sum(open) - room.unconvertedCents));
+  const backedCents = backedCentsXeroHolds(backing);
+  const beyondHoldBackCents = Math.max(0, sum(open) - room.unconvertedCents);
+  const cents = Math.min(backedCents, beyondHoldBackCents);
   const pendingCents = Math.min(cents, sum(open.filter(({ grant }) => grant.pending)));
   const approvedCents = cents - pendingCents;
+  const settledOutsideAppCents = backing.expectedInXeroCents - backedCents - room.unconvertedCents;
+  const markableCents = Math.max(approvedCents, Math.min(beyondHoldBackCents - pendingCents, settledOutsideAppCents));
   const approvedGrants = approvedCents === 0 ? [] : open.filter(({ grant }) => !grant.pending)
-    .map((duplicate) => ({ ...duplicate, cents: Math.min(duplicate.cents, approvedCents) }));
+    .map((duplicate) => ({ ...duplicate, cents: Math.min(duplicate.cents, markableCents) }));
   return { approvedCents, pendingCents, approvedGrants };
 }
 
@@ -182,6 +193,7 @@ const emptyBacking = (): XeroCashCreditBacking => ({
   freeCentsByMember: new Map(),
   unallocatedHeldCents: 0,
   deductedCents: 0,
+  expectedInXeroCents: 0,
   lastSliceChangeAt: null,
   returningCents: 0,
   earlierGrants: [],
@@ -253,20 +265,25 @@ export async function loadXeroCashCreditBacking(
       where: { ...CASH_CREDIT_DEDUCTION_WHERE, xeroCashCreditId: { in: ids } },
       _sum: { amountCents: true },
     }),
-    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true, appReceiptMemberCreditId: true } }),
+    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true, totalCents: true, appReceiptMemberCreditId: true } }),
   ]);
   const pendingContacts = await contactsWithPendingReceipts(db, documents.map((document) => document.xeroContactId));
   const duplicates = await possibleReceiptDuplicateIds(db, ids);
   for (const document of documents) {
     const backing = byDocument.get(document.id);
     if (!backing) continue;
+    backing.expectedInXeroCents = document.totalCents;
     backing.appReceipt = Boolean(document.appReceiptMemberCreditId);
     backing.receiptPendingOnContact = pendingContacts.has(document.xeroContactId);
     backing.possibleReceiptDuplicate = duplicates.has(document.id);
   }
   for (const [id, earlierGrants] of await earlierOwnMoneyGrantsByDocument(db, documents)) {
     const backing = byDocument.get(id);
-    if (backing) backing.earlierGrants = earlierGrants;
+    if (!backing) continue;
+    backing.earlierGrants = earlierGrants;
+    for (const mark of earlierGrants.flatMap((grant) => grant.marks)) {
+      if (!mark.pending && mark.xeroCashCreditId === id) backing.expectedInXeroCents -= mark.amountCents;
+    }
   }
   for (const [memberId, { lots: free }] of lots) {
     for (const lot of free) {
@@ -280,6 +297,7 @@ export async function loadXeroCashCreditBacking(
     if (!backing) continue;
     const allocatedTooLate = options.allocatedSince !== undefined && slice.updatedAt >= options.allocatedSince;
     if (slice.xeroAllocationId === null || allocatedTooLate) backing.unallocatedHeldCents += slice.heldCents;
+    else backing.expectedInXeroCents -= slice.heldCents;
     backing.returningCents += slice.returningCents;
     if (!backing.lastSliceChangeAt || slice.updatedAt > backing.lastSliceChangeAt) backing.lastSliceChangeAt = slice.updatedAt;
   }

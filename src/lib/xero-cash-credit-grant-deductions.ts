@@ -7,7 +7,9 @@
  * those cents, and no others:
  * - a credit with its own Xero receipt (#5527): deductions stamped with that receipt;
  * - a credit on a Xero note: the correction lines on it, when it is the only
- *   credit the note funds (a shared note does not say whose cents went);
+ *   credit the note funds (a shared note does not say whose cents went), and
+ *   only while the note still reads as written down by as much: a completed
+ *   correction undone in Xero gives the member its cents back (#4270);
  * - a credit with neither: the noteless deductions the free-credit loader
  *   places on it (`freeCreditLots`, never placed again here, `INV-SSOT`), up
  *   to what was deducted since the credit was written.
@@ -24,6 +26,7 @@ import { NOTELESS_DEDUCTION_WHERE } from "@/lib/admin-credit-noteless-deductions
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { fundingLotWhere } from "@/lib/xero-applied-credit-slice-lookup";
 import { CASH_CREDIT_DEDUCTION_WHERE } from "@/lib/xero-cash-credit-deductions";
+import { writtenDownCentsByMemberAndNote } from "@/lib/xero-credit-note-write-down";
 
 /** What a grant's request selects for this count: its amount and the credit its approval wrote. */
 export const GRANT_OWN_CREDIT_SELECT = {
@@ -90,17 +93,22 @@ export async function grantOwnDeductions(
 
   if (notedGrants.length > 0) {
     const noteIds = [...new Set(notedGrants.map(([, noteId]) => noteId))];
-    const [funded, lines] = await Promise.all([
+    const [funded, lines, writtenDown] = await Promise.all([
       db.memberCredit.findMany({ where: fundingLotWhere({ in: noteIds }), select: { xeroCreditNoteId: true } }),
       db.adminCreditDeductionCorrectionLine.findMany({
         where: { xeroCreditNoteId: { in: noteIds } },
         select: { xeroCreditNoteId: true, amountCents: true, correction: { select: { status: true } } },
       }),
+      writtenDownCentsByMemberAndNote(db, [...new Set(notedGrants.map(([grant]) => grant.memberId))], noteIds),
     ]);
     for (const [grant, noteId] of notedGrants) {
       if (funded.filter((lot) => lot.xeroCreditNoteId === noteId).length !== 1) continue;
       const own = lines.filter((line) => line.xeroCreditNoteId === noteId).map((line) => ({ cents: line.amountCents, correction: line.correction.status }));
-      record(grant, sumCents(own.filter(settled)), sumCents(own.filter(notCancelled)));
+      // What is still written down on the note caps what the corrections say, a queued correction's cents first.
+      const settledCents = sumCents(own.filter(settled));
+      const withReservedCents = sumCents(own.filter(notCancelled));
+      const writtenDownCents = writtenDown.get(grant.memberId)?.get(noteId) ?? 0;
+      record(grant, Math.min(settledCents, writtenDownCents - (withReservedCents - settledCents)), Math.min(withReservedCents, writtenDownCents));
     }
   }
 

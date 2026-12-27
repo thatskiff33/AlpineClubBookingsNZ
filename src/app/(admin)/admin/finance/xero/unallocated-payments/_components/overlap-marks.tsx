@@ -43,7 +43,7 @@ export function MarkSortedInXero({ row, grants, canEdit, format, onDone, onFaile
         const waitingCents = row.overlapMarks.reduce((sum, mark) => sum + (mark.pending && mark.grantRequestId === grant.requestId ? mark.amountCents : 0), 0);
         return (
           <li key={grant.requestId} className="space-y-1">
-            <p>Already sorted in Xero? {grantText}, up to {formatCents(grant.duplicateCents, format)} of it.</p>
+            <p>Already sorted in Xero? {grantText}, up to {formatCents(grant.markableCents, format)} of it.</p>
             {waitingCents > 0 ? (
               <p>A mark for {formatCents(waitingCents, format)} is waiting for a different finance officer in Manual Credit Approvals.</p>
             ) : (
@@ -52,8 +52,8 @@ export function MarkSortedInXero({ row, grants, canEdit, format, onDone, onFaile
                 groupLabel={`Mark the overlap with ${grantText} as sorted in Xero`}
                 memberId={grant.memberId}
                 source={{ sortedInXero: { grantRequestId: grant.requestId, xeroCashCreditId: row.id } }}
-                maxCents={grant.duplicateCents}
-                overMaxMessage={`At most ${formatCents(grant.duplicateCents, format)} of this grant may be credited twice.`}
+                maxCents={grant.markableCents}
+                overMaxMessage={`At most ${formatCents(grant.markableCents, format)} of this grant can be marked.`}
                 initialReason={`Sorted in Xero on the ${documentText}`}
                 refusalFallback="Could not send the mark for approval."
                 sentWhat="the mark was sent for approval"

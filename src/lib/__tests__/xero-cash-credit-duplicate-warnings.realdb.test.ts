@@ -56,6 +56,7 @@ let conversions: typeof import("@/lib/xero-cash-credit-conversion");
 let marks: typeof import("@/lib/xero-cash-credit-overlap-mark");
 let cancel: typeof import("@/lib/admin-credit-deduction-cancel");
 let claim: typeof import("@/lib/xero-operation-claim");
+let mirror: typeof import("@/lib/xero-credit-note-mirror");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 (RUN ? describe : describe.skip)("the finance queue's deduct advice - real PostgreSQL (#5682)", { timeout: 60_000 }, () => {
@@ -209,6 +210,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     marks = await import("@/lib/xero-cash-credit-overlap-mark");
     cancel = await import("@/lib/admin-credit-deduction-cancel");
     claim = await import("@/lib/xero-operation-claim");
+    mirror = await import("@/lib/xero-credit-note-mirror");
     await clean();
     await db.member.deleteMany({ where: { id: { in: PEOPLE } } });
     for (const id of PEOPLE) {
@@ -280,6 +282,24 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await balance()).toBe(40_000);
     expect(await listed()).toEqual([["EARLIER_OWN_MONEY_GRANT", 10_000, 10_000]]);
     expect(await row()).toMatchObject({ convertibleCents: 0 });
+  });
+
+  it("a completed deduction undone in Xero counts for nothing again: Kim has those cents back, so none are freed to convert", async () => {
+    await seedOverpayment(30_000);
+    await legacyGrant(10_000);
+    await convert(20_000);
+    const { correctionId } = await deduct(4_000);
+    await correctInXero(correctionId!);
+    expect(await row()).toMatchObject({ convertibleCents: 4_000 });
+
+    // Finance takes the correction's invoice off the note in Xero, and the app reads the note again.
+    const { xeroCreditNoteId } = await db.memberCredit.findUniqueOrThrow({ where: { approvalRequestId: GRANT } });
+    await expect(mirror.mirrorCreditNoteOutsideSpend({
+      creditNoteId: xeroCreditNoteId!, status: "AUTHORISED", totalCents: 10_000, remainingCents: 10_000, allocations: [], payments: [], updatedAt: new Date("2026-06-25T00:00:00.000Z"),
+    })).resolves.toMatchObject({ acted: true, cents: 4_000 });
+    expect(await balance()).toBe(30_000);
+    expect(await row()).toMatchObject({ convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" });
+    await expect(convert(4_000)).rejects.toThrow(/None of this overpayment can be converted/);
   });
 
   it("case 2: the hold-back resolved in Xero turns into deduct advice, though Kim holds the right money", async () => {
@@ -370,6 +390,34 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await resolveInXero(xeroDocumentId, 6_000);
     await expect(askMark(6_001)).rejects.toThrow(/at most \$60\.00/);
     await mark(6_000);
+    expect(await listed()).toEqual([]);
+  });
+
+  it("one mark covers a grant larger than the converted credit, when finance settled all of it in Xero", async () => {
+    const xeroDocumentId = await seedOverpayment(15_000);
+    await legacyGrant(10_000);
+    await convert(5_000);
+    await resolveInXero(xeroDocumentId, 10_000);
+    // The advice to deduct stops at the $50 converted; the mark may name the whole $100 settled.
+    expect(await listed()).toEqual([["EARLIER_OWN_MONEY_GRANT", 5_000, 5_000]]);
+    expect((await row()).mismatches[0]!.parts![0]!.grants).toEqual([expect.objectContaining({ requestId: GRANT, markableCents: 10_000 })]);
+    await expect(askMark(10_001)).rejects.toThrow(/at most \$100\.00/);
+    await mark(10_000);
+    expect(await listed()).toEqual([]);
+    expect(await balance()).toBe(15_000);
+  });
+
+  it("a mark cannot hide the part of a grant that really is credited twice", async () => {
+    const xeroDocumentId = await seedOverpayment(10_000);
+    await convert(5_000);
+    await legacyGrant(10_000);
+    await resolveInXero(xeroDocumentId, 5_000);
+    await expect(askMark(5_001)).rejects.toThrow(/at most \$50\.00/);
+    await mark(5_000);
+    expect(await balance()).toBe(15_000);
+    expect(await listed()).toEqual([["EARLIER_OWN_MONEY_GRANT", 5_000, 5_000]]);
+    // Those $50 were settled once: a second mark could only repeat the first, so the advice is what is left.
+    await deduct(5_000);
     expect(await listed()).toEqual([]);
   });
 
@@ -559,7 +607,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     it("a contact re-linked to a member with an older grant: the mark is on that member's grant, and clears the advice", async () => {
       await relinkedToPat();
       expect((await row()).mismatches.find((flag) => flag.kind === "EARLIER_OWN_MONEY_GRANT")!.parts![0]!.grants).toEqual([
-        { requestId: GRANT, memberId: PAT, grantedOn: "2026-06-20", amountCents: 10_000, duplicateCents: 10_000 },
+        { requestId: GRANT, memberId: PAT, grantedOn: "2026-06-20", amountCents: 10_000, markableCents: 10_000 },
       ]);
       // The mark is asked for under the grant's own member, not under whoever holds the converted credit.
       await expect(askMark(10_000)).rejects.toThrow(/nothing to mark/);

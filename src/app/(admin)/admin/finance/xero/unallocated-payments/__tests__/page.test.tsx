@@ -307,7 +307,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
 
   // #5682 (`INV-PAY-186`): beside the advice to deduct, finance can say the overlap was already sorted in Xero.
   describe("marking an overlap as sorted in Xero", () => {
-    const GRANT = { requestId: "grant-1", memberId: "member-9", grantedOn: "2026-06-22", amountCents: 10_000, duplicateCents: 6_000 };
+    const GRANT = { requestId: "grant-1", memberId: "member-9", grantedOn: "2026-06-22", amountCents: 10_000, markableCents: 6_000 };
     const MARK = { requestId: "mark-1", grantRequestId: "grant-1", memberId: "member-9", amountCents: 6_000, pending: false, grantedOn: "2026-06-22", grantAmountCents: 10_000 };
     const flagged = (overlapMarks: unknown[] = [], grants: unknown[] = [GRANT]) => ({
       ...QUEUE.rows[0]!,

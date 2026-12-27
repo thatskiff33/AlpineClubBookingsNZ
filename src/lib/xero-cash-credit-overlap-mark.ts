@@ -14,8 +14,8 @@
  * to deduct for those cents of that grant, on every document, and frees no
  * room to convert.
  *
- * THE CAP. No more than the advice names for that grant and document now,
- * only on a reading the queue itself would judge (`readingIsSettled`), and
+ * THE CAP. No more than the queue offers to mark for that grant and document
+ * now (`duplicateAdvice`), only on a reading the queue itself would judge (`readingIsSettled`), and
  * never while a deduction that may remove the same duplicate waits for
  * approval. A request is checked against the last refresh; approval against
  * the document read fresh from Xero before its transaction
@@ -62,7 +62,7 @@ interface OverlapMark extends OverlapMarkNames {
   amountCents: number;
 }
 
-/** Refuse a mark for more than the queue's own advice names for its grant, at this balance. */
+/** Refuse a mark for more than the queue offers to mark for its grant, at this balance. */
 async function assertOverlapMarkFits(
   tx: Prisma.TransactionClient,
   mark: OverlapMark,
@@ -104,7 +104,7 @@ async function assertOverlapMarkFits(
   }
   if (mark.amountCents > duplicate.cents) {
     throw new MemberCreditValidationError(
-      `This mark can be for at most ${formatCents(duplicate.cents, format)}: that is what this grant may have credited twice beside this ${document.word}.`,
+      `This mark can be for at most ${formatCents(duplicate.cents, format)}: that is as much of this grant as may have been sorted in Xero on this ${document.word}.`,
     );
   }
 }

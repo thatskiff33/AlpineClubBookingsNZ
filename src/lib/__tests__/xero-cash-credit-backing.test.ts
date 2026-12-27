@@ -196,13 +196,26 @@ describe("a grant counts net of what was deducted from its own credit (#5682)", 
   const left = async (credits: Row[], options: StubOptions) =>
     (await loadXeroCashCreditBacking(stub(credits, [], { members, ...options }), ["P"])).get("P")!.earlierGrants.map((g) => [g.roomCents, g.adviceCents]);
   const line = (cents: number, status: string, xeroCreditNoteId = "note-1"): Row => ({ xeroCreditNoteId, amountCents: cents, correction: { status } });
+  /** A row that writes the grant's note down, or (positive) gives it back. */
+  const onNote = (cents: number): Row => ({ ...lot(`note-row-${cents}`, "m1", cents, null), xeroCreditNoteId: "note-1", outsideSpendConvergedAt: READ_AT });
 
   it("on a note only it funds: completed corrections count for both, queued ones only for the advice, cancelled for neither", async () => {
     const noted = credit({ xeroCreditNoteId: "note-1" });
     const correctionLines = [line(3_000, "COMPLETED"), line(2_000, "RESERVED"), line(1_000, "CANCELLED"), line(4_000, "COMPLETED", "note-2")];
-    expect(await left([noted], { grants: [grantOf(noted)], correctionLines })).toEqual([[7_000, 5_000]]);
+    // A cancelled correction's write-down was given back with it.
+    const rows = [noted, onNote(-3_000), onNote(-2_000), onNote(-1_000), onNote(1_000)];
+    expect(await left(rows, { grants: [grantOf(noted)], correctionLines })).toEqual([[7_000, 5_000]]);
     // Never more than the grant.
-    expect(await left([noted], { grants: [grantOf(noted)], correctionLines: [line(12_000, "COMPLETED")] })).toEqual([[0, 0]]);
+    expect(await left([noted, onNote(-12_000)], { grants: [grantOf(noted)], correctionLines: [line(12_000, "COMPLETED")] })).toEqual([[0, 0]]);
+  });
+
+  it("on a note whose completed correction was undone in Xero: only what is still written down, a queued one's cents first", async () => {
+    const noted = credit({ xeroCreditNoteId: "note-1" });
+    const completed = [line(4_000, "COMPLETED")];
+    expect(await left([noted, onNote(-4_000), onNote(4_000)], { grants: [grantOf(noted)], correctionLines: completed })).toEqual([[10_000, 10_000]]);
+    expect(await left([noted, onNote(-4_000), onNote(1_500)], { grants: [grantOf(noted)], correctionLines: completed })).toEqual([[7_500, 7_500]]);
+    const withQueued = [...completed, line(2_000, "RESERVED")];
+    expect(await left([noted, onNote(-4_000), onNote(-2_000), onNote(4_000)], { grants: [grantOf(noted)], correctionLines: withQueued })).toEqual([[10_000, 8_000]]);
   });
 
   it("on a note that funds another credit too, in full: the lines do not say whose cents went", async () => {
@@ -248,7 +261,7 @@ describe("a grant counts net of what was deducted from its own credit (#5682)", 
 
 describe("readingIsSettled: when a reading of Xero's balance can be judged (#5682, INV-SSOT)", () => {
   const backing = (over: Partial<XeroCashCreditBacking>): XeroCashCreditBacking => ({
-    freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
+    freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
   });
   const settled = (b: XeroCashCreditBacking, readAt = READ_AT) => readingIsSettled(conversionRoom(30_000, b), b, readAt);
 
@@ -263,7 +276,7 @@ describe("readingIsSettled: when a reading of Xero's balance can be judged (#568
 
 describe("duplicateAdvice: the one figure for cents a grant may have credited twice (#5682, INV-SSOT)", () => {
   const converted = (grants: XeroCashCreditBacking["earlierGrants"], over: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-    freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: grants, appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
+    freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: grants, appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
   });
   const advice = (remainingCents: number, b: XeroCashCreditBacking) => duplicateAdvice(conversionRoom(remainingCents, b), b);
 
@@ -277,6 +290,18 @@ describe("duplicateAdvice: the one figure for cents a grant may have credited tw
     expect(advice(30_000, converted([earlierGrant(90_000)]))).toMatchObject({ approvedCents: 30_000 });
   });
 
+  it("lets a mark name every cent of a grant that left Xero outside the app, though the advice to deduct stops at the converted credit", () => {
+    const grant = earlierGrant(10_000);
+    const over = (expectedInXeroCents: number) => ({ freeCentsByMember: new Map([["m1", 5_000]]), expectedInXeroCents });
+    // $150 overpaid, $100 granted, $50 converted, and finance settled the $100: all of it can be marked.
+    expect(advice(5_000, converted([grant], over(15_000)))).toEqual({ approvedCents: 5_000, pendingCents: 0, approvedGrants: [{ grant, cents: 10_000 }] });
+    // $100 overpaid and $50 settled: the other $50 of the grant really is credited twice, and cannot be marked with it.
+    expect(advice(5_000, converted([grant], over(10_000)))).toEqual({ approvedCents: 5_000, pendingCents: 0, approvedGrants: [{ grant, cents: 5_000 }] });
+    // A request that can only be rejected is counted first here too.
+    const request = earlierGrant(2_000, { requestId: "request", pending: true });
+    expect(advice(5_000, converted([grant, request], over(17_000)))).toMatchObject({ approvedCents: 3_000, pendingCents: 2_000, approvedGrants: [{ grant, cents: 10_000 }] });
+  });
+
   it("judges nothing while credit is returning, for the app's own receipt, or for a grant confirmed to be different money", () => {
     const none = { approvedCents: 0, pendingCents: 0, approvedGrants: [] };
     expect(advice(30_000, converted([earlierGrant(10_000)], { returningCents: 1 }))).toEqual(none);
@@ -287,7 +312,7 @@ describe("duplicateAdvice: the one figure for cents a grant may have credited tw
 
 describe("conversionRoom: the one room-to-convert rule (#5204 review, INV-SSOT)", () => {
   const backing = (over: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-    freeCentsByMember: new Map(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
+    freeCentsByMember: new Map(), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
   });
 
   it("is the whole balance with nothing converted, and none while any credit is returning", () => {
