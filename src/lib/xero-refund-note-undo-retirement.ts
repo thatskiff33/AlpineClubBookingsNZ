@@ -49,7 +49,7 @@ import { createPinnedXeroReader, XERO_CONNECTION_CHANGED_MESSAGE } from "@/lib/x
 import { requireConnection, XeroSyncNowError } from "@/lib/xero-sync-now";
 
 /**
- * #5678 (`INV-PAY-188`, owner decision 26 Dec 2026): UNDO THE RETIREMENT OF A REFUND CREDIT NOTE THAT IS IN XERO AFTER
+ * #5678 (`INV-PAY-189`, owner decision 26 Dec 2026): UNDO THE RETIREMENT OF A REFUND CREDIT NOTE THAT IS IN XERO AFTER
  * ALL, retired while the app was connected to the wrong organisation, say.
  *
  * The note is read live from the organisation the officer confirmed and must still be this payment's refund. Then the

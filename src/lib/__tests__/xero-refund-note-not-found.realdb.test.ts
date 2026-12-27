@@ -624,7 +624,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     expect(await db.payment.findUniqueOrThrow({ where: { id: OTHER_PAYMENT_ID }, select: { xeroRefundCreditNoteId: true } })).toEqual({ xeroRefundCreditNoteId: null });
   });
 
-  // #5678 (`INV-PAY-188`): the closing write that flags a retirement recounted touches only the marker it wrote.
+  // #5678 (`INV-PAY-189`): the closing write that flags a retirement recounted touches only the marker it wrote.
   it.each([
     ["a note undone (no marker is left to write on)", null],
     ["MUTATION: a note undone and retired again", { tenantId: "tenant-later", organisationName: "Later", actorId: OFFICER_ID, recounted: false, retiredAt: "2026-07-02T00:00:00.000Z" }],

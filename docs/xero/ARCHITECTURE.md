@@ -2014,7 +2014,7 @@ the retirement. A later sync lists it with Undo retirement, or Finish recount
 if still owed (`INV-PAY-172`). The closing retirement recount is guarded on
 its marker still standing, so it cannot re-retire a link Undo restored.
 
-**Undo a mistaken retirement (#5678, `INV-PAY-188`).** Finance edit, fresh
+**Undo a mistaken retirement (#5678, `INV-PAY-189`).** Finance edit, fresh
 sign-in, the confirmed organisation and a reason gate
 `POST /api/admin/xero/refund-notes/undo-retirement`. The server resolves the
 note from `{ taskId }` or `{ linkId }`; no client-supplied note is trusted.
@@ -4272,7 +4272,7 @@ What it counts as paid back, each answered by a refund note when all is well:
   re-confirmed** (`undoneCents`: an open or dismissed follow-up), so a void the
   follow-up has handled is not listed for ever. A re-confirmed one stays
   counted, against its fresh note, or the original after **Undo retirement**
-  (`INV-PAY-188`).
+  (`INV-PAY-189`).
 - **Card refunds Stripe made** (`cardRefundsCents`).
 
 Stated limits, all listing a payment rather than missing one: a link written

@@ -3049,7 +3049,7 @@ as any hand-back's completion does, and writes NO `REFUNDED` event: the money
 moved once. OPEN -> DISMISSED is "the club keeps it", with a reason. The
 previous app version completes it as an ordinary hand-back.
 
-**#5678: Undo retirement completes it with its original note** (`INV-PAY-188`).
+**#5678: Undo retirement completes it with its original note** (`INV-PAY-189`).
 Finance confirms the organisation and a reason after a fresh sign-in; the
 original note must pass the live status, contact, currency, amount and invoice
 checks and have no replacement. A follow-up another note's void raised closes
@@ -5940,7 +5940,7 @@ card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   `INV-ADDPAY-069`): no Xero call, Retry refused (409), shown as "Waiting for an
   officer". Held in part, it raises the rest and ends as usual
 retired refund-note link, marked DELETED -> live only through explicit Undo
-  retirement (#5678, `INV-PAY-188`), never an ordinary live sync. Requires the
+  retirement (#5678, `INV-PAY-189`), never an ordinary live sync. Requires the
   original live note, no replacement, and the guarded retirement claim. Once a
   real void is recorded (stored VOIDED) the link is voided, not retired: no
   Undo, and the ordinary voided-note answers apply;

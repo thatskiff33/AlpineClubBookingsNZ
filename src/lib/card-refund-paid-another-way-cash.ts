@@ -178,7 +178,7 @@ function isOwnRecordBankHandBack(task: { kind: string | null; occurrenceKey: str
  * names the follow-up and no create row raised it. #6010 (`INV-ADDPAY-069`): on
  * a card payment, "I've already made one" about any bank record's voided note
  * leaves the same, its link naming the record as a note's create row does
- * (`paidAnotherWayTaskId`). #5678 (`INV-PAY-188`): several follow-ups an undo
+ * (`paidAnotherWayTaskId`). #5678 (`INV-PAY-189`): several follow-ups an undo
  * closed may share the one note put back, which can name none of them, so
  * their freed keys name it instead (`undoneFollowUpCreditNoteId`).
  */

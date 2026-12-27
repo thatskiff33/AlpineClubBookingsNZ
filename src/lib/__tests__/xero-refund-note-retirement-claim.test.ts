@@ -1,5 +1,5 @@
 /**
- * Unit proof of what an undo asks and claims of a retired refund note (#5678, `INV-PAY-188`): when a note counts as
+ * Unit proof of what an undo asks and claims of a retired refund note (#5678, `INV-PAY-189`): when a note counts as
  * replaced since it was retired (so counting it again would record one refund twice), the one guarded statement that
  * lifts a retirement, and the live reading written back.
  *

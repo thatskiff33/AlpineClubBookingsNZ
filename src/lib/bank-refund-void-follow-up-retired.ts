@@ -6,7 +6,7 @@ import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
 import { isRefundNoteLinkOf } from "@/lib/xero-refund-note-status";
 
 /**
- * #5678 (`INV-PAY-188`): which "Refund to re-confirm" items are about a note STILL retired here, by task id. An item
+ * #5678 (`INV-PAY-189`): which "Refund to re-confirm" items are about a note STILL retired here, by task id. An item
  * keeps what was true when it was raised; a real void Xero recorded since makes the note a voided one, whose refund may
  * be answered with a new credit note again. Its link says so now, so nobody is offered an Undo that must refuse.
  */

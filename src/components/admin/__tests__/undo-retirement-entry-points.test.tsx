@@ -20,7 +20,7 @@ import { ManualRefundTaskQueue } from "@/components/admin/manual-refund-task-que
 import { waitForManualRefundQueueLoaded } from "@/lib/__tests__/support/manual-refund-task-queue-loaded";
 
 /**
- * #5678 (`INV-PAY-188`): where a finance officer finds Undo retirement for a bank refund's note. The Stuck States
+ * #5678 (`INV-PAY-189`): where a finance officer finds Undo retirement for a bank refund's note. The Stuck States
  * list names the note by its link and Money to settle by its open item, and the server works the note out from
  * either. A note Xero voided is never offered it, and a view-only officer sees the button disabled.
  *

@@ -10951,7 +10951,7 @@ finishes the recount.
 Finance's **Undo retirement** restores the original note and closes any open
 re-confirmation items, without another payout or Xero create
 (`undoRefundNoteRetirement`, `src/lib/xero-refund-note-undo-retirement.ts`,
-`INV-PAY-188`). Its live note and invoice reads are pinned to the confirmed
+`INV-PAY-189`). Its live note and invoice reads are pinned to the confirmed
 organisation, outside every transaction (`INV-INT-003`). It shares the
 hand-made-note verifier and post-commit recount, not copies (`INV-SSOT-001`).
 

@@ -123,7 +123,7 @@ describe("the inbound reconcile's credit stamp and outside-spend mirror act only
     expect(mocks.allocationRepair).toHaveBeenCalledWith(NOTE, [], expect.objectContaining({ status: "AUTHORISED", providerUpdatedAt: EARLY }));
   });
 
-  // #5678 (`INV-PAY-188`): a void reaches a retired note's rows, so an undo then refuses; a live reading leaves the retirement for an officer to undo.
+  // #5678 (`INV-PAY-189`): a void reaches a retired note's rows, so an undo then refuses; a live reading leaves the retirement for an officer to undo.
   it.each([["AUTHORISED", false], ["PAID", false], ["VOIDED", true], ["DELETED", true]])("MUTATION: a %s reading includes the note's retired links: %s", async (status, included) => {
     storedAccountRow = { status: "AUTHORISED", total: 100, providerUpdatedAt: EARLY };
     mocks.getCreditNote.mockResolvedValue({ body: { creditNotes: [{ ...OLDER_AUTHORISED, status }] } });

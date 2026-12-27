@@ -37,7 +37,7 @@ describe("dismissed tasks the finance queue offers to reopen", () => {
   });
 });
 
-describe("a re-confirmed refund is worded by its note as it stands now (#5678, INV-PAY-188)", () => {
+describe("a re-confirmed refund is worded by its note as it stands now (#5678, INV-PAY-189)", () => {
   const item = (id: string, creditNoteId: string, over: Record<string, unknown> = {}) => ({
     id, kind: "CANCELLED_BOOKING_HAND_BACK" as const, occurrenceKey: `bank-refund-void:pay-1:${creditNoteId}`,
     reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: creditNoteId, voidedCreditNoteNumber: "CN-0123", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "task-0", reversedLineId: "line-1", retiredNotFoundInXero: true }) as unknown,

@@ -420,7 +420,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-185` | A card debt refunded twice is owed once, or held |
 | `INV-PAY-186` | A card refund the payment's other refunds already cover is held |
 | `INV-PAY-187` | A grant's duplicate clears by deduction, or an approved sorted-in-Xero mark |
-| `INV-PAY-188` | Finance undoes a mistaken refund-note retirement without another payout or note |
+| `INV-PAY-189` | Finance undoes a mistaken refund-note retirement without another payout or note |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |

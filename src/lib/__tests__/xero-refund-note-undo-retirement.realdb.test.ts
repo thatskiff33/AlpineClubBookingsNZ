@@ -1,5 +1,5 @@
 /**
- * Real-PostgreSQL proof of #5678 (owner decision 26 Dec 2026, `INV-PAY-188`): finance undoes the retirement of a refund
+ * Real-PostgreSQL proof of #5678 (owner decision 26 Dec 2026, `INV-PAY-189`): finance undoes the retirement of a refund
  * credit note that is in Xero after all.
  *
  * Alex's $200 booking was refunded $120 by bank transfer, noted in the club's Xero. The app is connected to Xero's demo

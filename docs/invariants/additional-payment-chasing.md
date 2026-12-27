@@ -1442,7 +1442,7 @@ _Legacy: settles tasks raised before #4317._
   Completion needs a fresh note keyed and sized on it, or a hand-made note
   checked live and tracked, never one another record tracks or an unfinished
   or hand-resolved create names (#4321, `INV-INT-028`). Undo retirement instead
-  completes it with its original note and frees the key (`INV-PAY-188`).
+  completes it with its original note and frees the key (`INV-PAY-189`).
 - **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`: no follow-up,
   pick or answer writes. Explicit Undo retirement remains available.
 - Pinned by `bank-refund-void-follow-up` (unit and realdb),

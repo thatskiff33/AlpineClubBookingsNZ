@@ -265,7 +265,7 @@ async function refundNoteHandBackTasks(db: Reader, paymentId: string): Promise<M
 }
 
 /**
- * #5678 (`INV-PAY-188`): what of a bank payment's refund detail NO `REFUND_CREDIT_NOTE` answers, positive cents: its
+ * #5678 (`INV-PAY-189`): what of a bank payment's refund detail NO `REFUND_CREDIT_NOTE` answers, positive cents: its
  * booking edits', refund requests' and reviews' refunds, whose notes have another role, card refunds of money Xero never
  * had (`resolveRefundNoteEligibleCash`), and what went back as account credit. Left in, they make false room for a refund note that was replaced. Account credit no refund record holds (some
  * paths write only the credit) was never in the detail, so no more is left out than bank lines and card refunds leave unexplained.

@@ -1,5 +1,5 @@
 /**
- * #5678 (`INV-PAY-188`): the "retirement-undone" close of a bank refund to re-confirm, inside its completion's
+ * #5678 (`INV-PAY-189`): the "retirement-undone" close of a bank refund to re-confirm, inside its completion's
  * transaction (`recordBankRefundVoidAnswerInTransaction`). The $120.00 refund's note CN-0456 was retired by mistake;
  * Undo retirement closes the follow-up, and this is what that close writes and refuses.
  *
@@ -97,7 +97,7 @@ beforeEach(() => {
   h.links = [link()]; h.followUps = [{ id: TASK }]; h.replaced = null; h.written = null;
 });
 
-describe("closing a refund to re-confirm because its note's retirement was undone (#5678, INV-PAY-188)", () => {
+describe("closing a refund to re-confirm because its note's retirement was undone (#5678, INV-PAY-189)", () => {
   it("re-checks under the locks, claims the retired link, writes CN-0456 live as this follow-up's $120.00 note, and frees the follow-up's key", async () => {
     const { tx } = fakeTx();
     await undo(tx);
