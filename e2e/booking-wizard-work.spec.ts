@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "./helpers/accessibility";
 import { storageStatePath } from "./helpers/auth";
-import { completeMemberDetailsGateIfShown, selectCalendarDay } from "./helpers/booking";
+import {
+  completeMemberDetailsGateIfShown,
+  datesStepHeading,
+  selectCalendarDay,
+} from "./helpers/booking";
 import { personas } from "./helpers/personas";
 import { stayWindow } from "./helpers/stay-dates";
 
@@ -37,7 +41,7 @@ test("the booking form keeps dates and guests across the profile detour and a re
 }) => {
   await page.goto("/book");
   await completeMemberDetailsGateIfShown(page);
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await selectCalendarDay(page, stay.checkIn);
   await selectCalendarDay(page, stay.checkOut);
 
@@ -56,10 +60,10 @@ test("the booking form keeps dates and guests across the profile detour and a re
   await expectWorkRestored(page);
 
   await page.getByRole("button", { name: "Start again" }).click();
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await expect(page.getByText(KEPT_NOTICE)).not.toBeVisible();
   // Gone for good: a further refresh brings nothing back.
   await page.reload();
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await expect(page.getByText(KEPT_NOTICE)).not.toBeVisible();
 });
