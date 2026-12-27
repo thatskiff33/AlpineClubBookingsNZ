@@ -138,7 +138,7 @@ describe("what the records support on an approved appeal", () => {
     });
     it("a part the card had made, not the bank, is owed again once it fails", async () => {
       const row = { ...own, allocationPlan: [{ ...slice, amountCents: 6_000, madeRefundId: late.stripeRefundId }, { paymentTransactionId: "txn-new", amountCents: 4_000, stripeKeySuffix: "refused1" }] };
-      const again = { ...held, amountCents: 6_000, allocationPlan: [{ ...slice, amountCents: 6_000, madeByOperationId: own.id }] };
+      const again = operation({ ...held, amountCents: 6_000, allocationPlan: [{ ...slice, amountCents: 6_000, madeByOperationId: own.id }] });
       const store = db({ refundedAmountCents: 4_000, operations: [row, again], tasks: [closeOf(own.id, 4_000, 4_000)], refunds: [{ ...late, amountCents: 6_000, status: "failed" }] });
       expect(await read(store)).toMatchObject({ refundedAmountCents: 4_000, cardPendingAmountCents: 6_000, unverifiedAmountCents: 0 });
     });
