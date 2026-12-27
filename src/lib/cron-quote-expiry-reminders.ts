@@ -207,7 +207,7 @@ export async function sendQuoteExpiryReminders(): Promise<{
  * under the GLOBAL booking advisory lock (`pg_advisory_xact_lock(1)`) — the
  * same lock requester acceptance takes, and that officer approval takes FIRST
  * under the two-tier protocol (#1881; booking-request.ts, before its per-lodge
- * lock) — then the held booking's lodge key, re-verifies under both, and
+ * lock). It then takes the held booking's lodge key, re-verifies under both, and
  * status-guards the CANCELLED flip. So a race with a late accept (request and
  * quote → ACCEPTED, hold kept AWAITING_REVIEW for officer review, #3415), an
  * approval's conversion (held row → PENDING) or a requester cancel is a no-op
@@ -367,8 +367,8 @@ const SWEEPABLE_HELD_STATUSES = [
  *
  * Idempotent and concurrency-safe: each release runs under the GLOBAL booking
  * advisory lock (`pg_advisory_xact_lock(1)`) — the same lock officer approval's
- * conversion takes FIRST under the two-tier protocol (#1881) — then the held
- * booking's lodge key, re-verifies the request is
+ * conversion takes FIRST under the two-tier protocol (#1881). It then takes the
+ * held booking's lodge key, re-verifies the request is
  * still in a modify/query state with no SENT quote and a live AWAITING_REVIEW
  * hold, and status-guards the CANCELLED flip, so a race with a re-quote or an
  * accept is a no-op rather than cancelling a live booking.
