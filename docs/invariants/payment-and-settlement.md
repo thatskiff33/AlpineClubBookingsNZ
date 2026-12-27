@@ -3036,7 +3036,7 @@ _Legacy: settles tasks raised before #4317._
   in one `lock(1)` transaction; on internet banking, its shortfall
   raises a `ManualRefundTask`
   (`raiseRefundRequestHandBack`), netted under that lock. A short card plan
-  is logged drift, never a task. An unraisable task refuses the approval.
+  is logged drift, never a task. An unraisable task refuses approval.
   - **One task per request**: occurrence key
     `refund-request-hand-back:<RefundRequest id>`, unique,
     `ON CONFLICT DO NOTHING`.
@@ -3063,7 +3063,8 @@ _Legacy: settles tasks raised before #4317._
     cancels exclude the cancellation's task, whose reopen, and a cancelled
     edit's (ALP-1062), it caps (less `#4872`'s hold-back).
   - **Dismissal asks why** (`INV-PAY-175`); declining withdraws the
-    concession (#5740), which member screens show.
+    concession (#5740). Member screens read officers' outcome
+    (`readMemberAppealOutcomes`).
   - **A cash-settled payment is refused**: a dismissed cancellation
     hand-back reads refundable, so an appeal could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**
