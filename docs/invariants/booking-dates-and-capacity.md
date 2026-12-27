@@ -1707,10 +1707,12 @@ capacity or double-booking violation.
   under `OWN_LODGE_FIRST` it does not. Offered, silenced (`INV-LOCKOUT-060`)
   and inactive-lodge entries show no number. Deactivation pauses the entry
   everywhere without changing its join time. An inactive lodge cannot receive
-  a new offer even as an alternate. An email or audit row quotes the place the
-  entry keeps among its own lodge's entries. The number is an upper bound: a smaller party
-  behind can be offered first. A lapsed offer changes no number: the reordering
-  in `INV-CAP-042` is applied only by the pass that re-offers that place.
+  a new offer even as an alternate. At an inactive lodge, an email or audit
+  row quotes the place the entry would have if the lodge reopened now, not
+  counting entries at other inactive lodges. The number is an upper bound: a
+  smaller party behind can be offered first. A lapsed offer changes no number:
+  the reordering in `INV-CAP-042` is applied only by the pass that re-offers
+  that place.
 - **`Booking.waitlistPosition` is retired.** No path writes a non-null value
   and none reads it; exits keep writing `null` until the column is dropped.
 - **Reads take no lock.** A writer passes its own `tx` after its locks; a

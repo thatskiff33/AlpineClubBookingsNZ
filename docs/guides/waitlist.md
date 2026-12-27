@@ -50,9 +50,8 @@ which by definition that booking is not. See
    emails** is turned off, or a booking returned to the waitlist takes its
    original place again, and where the queues are ordered by join time alone,
    an older opt-in from another lodge counts ahead, including when that lodge
-   reopens. It counts
-   only entries at the same lodge whose nights overlap, so two entries can both
-   be #1 at different lodges or on stays that do not overlap. Where your club
+   reopens. It counts only entries at the same lodge whose nights overlap, so
+   two entries can both be #1 at different lodges or on stays that do not overlap. Where your club
    lets members opt into another lodge and orders the queues by join time
    alone, an older opt-in from another lodge counts ahead too. The number is
    not a promise of who is offered next: a bed goes to the first entry whose

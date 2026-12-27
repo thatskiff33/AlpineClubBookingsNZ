@@ -290,10 +290,10 @@ type WaitlistPositionDb = Pick<
  * In quote mode each key is placed by the key itself, whatever its status or "No
  * emails" switch: an email path may ask for a booking the offer pass would not
  * consider (one just offered, or silenced). At a deactivated lodge there is no
- * live queue, so a quote gives the place the entry keeps among its own lodge's
- * entries for when the lodge reopens (ALP-1211). In display mode a key missing
- * from the live queue gets no number; `getDisplayedWaitlistPositions` is the
- * rule for what a screen shows.
+ * live queue, so a quote gives the place the entry would have if the lodge
+ * reopened now; other deactivated lodges stay out of it (ALP-1211). In display
+ * mode a key missing from the live queue gets no number;
+ * `getDisplayedWaitlistPositions` is the rule for what a screen shows.
  *
  * The number is an upper bound, not a promise: party size and the cross-lodge
  * gates can let a later entry be offered first.
