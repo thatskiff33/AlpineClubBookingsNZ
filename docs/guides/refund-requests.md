@@ -92,7 +92,9 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
 
    **What counts as refunded.** The appeal list, Cancellation Outcome card and
    connected AI apps use the same figure as this screen. If a card refund fails
-   later, the part owed again drops out of **Refunded** until it is paid.
+   later, the part owed again drops out of **Refunded** until it is paid. A part
+   already closed as **Paid another way** stays in, for the amount that close
+   says was paid, even if a late card refund for the same money then fails.
    Appeals share the payment's remaining balance, newest first, even across pages.
    An older card appeal counts the card refunds made as it was approved, where the
    records show they were its own. Approvals before 6 October 2026 did not record
@@ -100,7 +102,8 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    exactly the approved amount, if it was made while the appeal waited and nothing
    records what it was for. A line gives any amount with **no refund recorded
    against this appeal**: the card plan fell short, another refund used
-   up the payment's balance, or an older appeal has no task or matching refund.
+   up the payment's balance (so a **Paid another way** close may cover less than
+   was approved), or an older appeal has no task or matching refund.
    It may have been refunded another way, so check Stripe, Xero and the bank
    records with the treasurer before paying it. Nothing in the app clears the
    line, and it stays after the amount is paid, so note the payment in your
@@ -115,7 +118,8 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    or an amount has no refund recorded, the member is told, as you are, that a
    refund made another way does not show.
    The member is not emailed when these change. A guest viewing the booking is
-   told what was declined or closed, but not what is still to be paid.
+   told what was declined or closed, but not what was refunded, what is still to
+   be paid or what has no refund recorded.
 
    **Money already returned another way is not offered again.** The most you
    can approve also leaves out any refund task still open on the booking's

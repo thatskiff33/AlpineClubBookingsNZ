@@ -33,9 +33,13 @@
  *   person it was owed to (#5740) is named on its own.
  * - Closed as paid another way (`card-refund-paid-another-way.ts`): the row is
  *   SUCCEEDED, so it owes nothing, but a part close's unpaid rest never went
- *   back - read from the close's task, as a dismissed hand-back is (#4120),
- *   less any card refund Stripe made for it that was recorded after the close
- *   (`cardRefundSentAfterPaidAnotherWay`, the paid-twice reading).
+ *   back - read from the close's task, as a dismissed hand-back is (#4120).
+ *   From then on an appeal's card part has gone back only as far as its closes
+ *   paid and Stripe's standing refunds made (ALP-1200), and no more than the
+ *   rest is owed, closed unpaid or without a record. So a refund recorded after
+ *   the close is not unpaid too (paid twice), one that then fails is not owed
+ *   where the bank paid it (`INV-PAY-142` raises it held), and a close for what
+ *   the cap left does not read as its whole row.
  * - Owed again (#5535, `INV-PAY-176`): a dashboard refund's match undone after
  *   the row closed raised that debt on a row of its own, read exactly as the
  *   appeal's own row is. So is what a part close left still owed
@@ -64,15 +68,15 @@ import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-
 import {
   cardRefundPaidAnotherWayClosesWhere,
   closeKeysOf,
-  paidAnotherWayUnpaidCents,
   refundRequestHandBackOccurrenceKey,
 } from "@/lib/manual-refund-task-settlement-rules";
 import {
-  cardRefundSentAfterPaidAnotherWay,
+  cardRefundMadeForOperation,
   cardRefundsAttributedByOperation,
   cardRefundSlicesByOperation,
   failedLaterRefundMaker,
   isCountedCardRefund,
+  openCardRefundOwedByOperation,
   openCardRefundOwedCents,
   operationWindowTakes,
   parseRefundAllocationPlan,
@@ -81,6 +85,7 @@ import {
   type CardRefundSlice,
   type RecordedCardRefundRow,
 } from "@/lib/open-card-refund-owed";
+import { paidAnotherWayCloseCents } from "@/lib/paid-another-way-close-cents";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
 import { buildOrganiserChildAppealRefundKey, buildRefundRequestRefundRecoveryIdempotencyKey, cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
 import { memberAppealOutcome, type ApprovedAppealOutcome, type MemberAppealOutcome } from "@/lib/refund-request-card-refund-copy";
@@ -281,13 +286,11 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
   ]);
   const auditOf = new Map(audits.map((audit) => [audit.targetId, audit]));
   const cardParts = new Map<string, number>();
-  // What the cap cuts off each appeal's debt.
-  const pastCap = new Map<string, number>();
+  // The part of each appeal's card debt no record shows made, owed or closed.
+  const cardUnrecorded = new Map<string, number>();
   const approvedAmounts = new Map(approved.map((request) => [request.id, request.approvedAmountCents]));
 
-  // #4120: an appeal's card refund closed as paid another way is SUCCEEDED; its close's task says how much.
-  const closedRows = new Map<string, { requestId: string; cardAfterCloseCents: number }>();
-  for (const payment of payments) {
+  const reads = payments.map((payment) => {
     const appeals = payment.booking.refundRequests;
     // Each appeal's card refund: its recovery row, or the operation its audit records.
     const unqueued = new Map<string, CardRefundOperationRow>();
@@ -310,6 +313,8 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
     const taken = new Set([...cardRefundsAttributedByOperation(owing).values()].flatMap((refunds) => refunds.map((refund) => refund.stripeRefundId)));
     // What Stripe had made of a row before it was written: the row reads it as unsent, but it is owed no longer, or on a row of its own.
     const madeWithin = new Map<string, number>();
+    // What still stands of the refunds no row's attribution reads.
+    const madeUnattributed = new Map<string, number>();
     for (const request of appeals) {
       const own = rowsByRequest.get(request.id) ?? [];
       const recorded = own[0] ?? unqueued.get(request.id) ?? null;
@@ -331,6 +336,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       for (const refund of [...beside, ...within]) taken.add(refund.stripeRefundId);
       cardParts.set(request.id, (recorded?.amountCents ?? 0) + centsOf(beside));
       if (recorded) madeWithin.set(recorded.id, centsOf(within));
+      madeUnattributed.set(request.id, centsOf([...beside, ...within].filter(isCountedCardRefund)));
       // No row can be named as the maker of a refund only the approval's audit marks.
       const marked = (parseRefundAllocationPlan(unqueued.get(request.id)?.allocationPlan) ?? []).flatMap((slice) => slice.madeRefundId ?? []);
       const made = [...marked, ...[...beside, ...within].map((refund) => refund.stripeRefundId)];
@@ -342,36 +348,59 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       rowsByRequest.set(request.id, [...family]);
     }
     const rowsOf = (requestId: string) => rowsByRequest.get(requestId) ?? [];
-    const succeeded = new Map<string, string>();
-    for (const request of appeals) {
-      if (!handBacks.has(request.id)) continue;
-      const rows = rowsOf(request.id);
-      recoveryKeys.set(request.id, rows.map((row) => row.idempotencyKey));
-      for (const row of rows) if (row.status === PaymentRecoveryOperationStatus.SUCCEEDED) succeeded.set(row.id, request.id);
-    }
-    // A refund Stripe made before a close and recorded after it went back by card too (paid twice).
-    const cardAfterClose = succeeded.size ? cardRefundSentAfterPaidAnotherWay(owing, new Set(succeeded.keys())) : new Map<string, number>();
-    for (const [rowId, requestId] of succeeded) closedRows.set(rowId, { requestId, cardAfterCloseCents: cardAfterClose.get(rowId) ?? 0 });
-    const unsentCentsOf = (slices: readonly CardRefundSlice[]) => slices.reduce((sum, slice) => sum + unsentSliceCents(slice), 0);
+    for (const request of appeals) if (handBacks.has(request.id)) recoveryKeys.set(request.id, rowsOf(request.id).map((row) => row.idempotencyKey));
+    return { appeals, owing, unqueued, slicesById, madeWithin, madeUnattributed, rowsOf };
+  });
+
+  // #4120: an appeal's card refund closed as paid another way is SUCCEEDED; its close's task says how much was paid.
+  const succeededIds = reads.flatMap(({ appeals, rowsOf }) =>
+    appeals.flatMap(({ id }) => rowsOf(id).filter((row) => row.status === PaymentRecoveryOperationStatus.SUCCEEDED).map((row) => row.id)),
+  );
+  const closes = succeededIds.length
+    ? await db.manualRefundTask.findMany({
+        where: cardRefundPaidAnotherWayClosesWhere(succeededIds),
+        select: { occurrenceKey: true, amountCents: true, raisedAmountCents: true },
+      })
+    : [];
+  const closesOf = (row: { id: string; amountCents: number }) => {
+    const keys = closeKeysOf(row.id);
+    return closes.filter(({ occurrenceKey }) => occurrenceKey !== null && keys.includes(occurrenceKey)).map((close) => paidAnotherWayCloseCents(close, row.amountCents));
+  };
+  for (const { appeals, owing, unqueued, slicesById, madeWithin, madeUnattributed, rowsOf } of reads) {
+    const owedByRow = openCardRefundOwedByOperation(owing);
     const unsentOf = (operations: ReadonlyArray<{ id: string }>) =>
-      operations.reduce((sum, { id }) => sum + unsentCentsOf(slicesById.get(id) ?? []) - (madeWithin.get(id) ?? 0), 0);
-    // The per-payment cap, shared by the payment's appeals in list order.
+      operations.reduce((sum, { id }) => sum + (owedByRow.get(id) ?? 0) - (madeWithin.get(id) ?? 0), 0);
+    // The per-payment cap, shared by the payment's appeals, newest first.
     let capLeftCents = openCardRefundOwedCents(owing);
     for (const request of appeals) {
-      const open = rowsOf(request.id).filter((row) => row.status !== PaymentRecoveryOperationStatus.SUCCEEDED);
+      const rows = rowsOf(request.id);
+      const open = rows.filter((row) => row.status !== PaymentRecoveryOperationStatus.SUCCEEDED);
       const audited = unqueued.get(request.id);
       const auditedCents = audited ? unsentOf([audited]) : 0;
       const unsentCents = auditedCents + unsentOf(open);
-      const owedCents = Math.min(capLeftCents, unsentCents);
+      // Once a row was closed as paid another way, the open rows alone no longer say what went back: the close may have
+      // paid less than its row (the cap), and a refund that fails after it is raised again though the bank paid it.
+      const closed = rows.flatMap(closesOf);
+      const paidBackCents = () =>
+        closed.reduce((sum, close) => sum + close.paidBackCents, madeUnattributed.get(request.id) ?? 0) +
+        [...rows, ...(audited ? [audited] : [])].reduce((sum, { id }) => sum + cardRefundMadeForOperation(owing, id).madeCents, 0);
+      const notBackCents = closed.length ? Math.max(0, (cardParts.get(request.id) ?? 0) - paidBackCents()) : unsentCents;
+      // #4120: a part close is final - what it did not pay back went nowhere, as a dismissed hand-back.
+      const closedUnpaidCents = Math.min(notBackCents, closed.reduce((sum, close) => sum + close.unpaidCents, 0));
+      const owedCents = Math.min(capLeftCents, unsentCents, notBackCents - closedUnpaidCents);
       capLeftCents -= owedCents;
-      pastCap.set(request.id, unsentCents - owedCents);
-      if (owedCents <= 0 || !handBacks.has(request.id)) continue;
+      cardUnrecorded.set(request.id, notBackCents - closedUnpaidCents - owedCents);
+      if (!handBacks.has(request.id)) continue;
+      const outcome = { ...NOTHING_OWED, cardRefundClosedUnpaidCents: closedUnpaidCents };
+      outcomes.set(request.id, outcome);
+      if (owedCents <= 0) continue;
       // What the audit alone records; a refund of it that failed later has a row of its own, which is the rest.
       const unqueuedCents = Math.min(owedCents, auditedCents);
-      const refusedCents = Math.min(unqueuedCents, unsentCentsOf((slicesById.get(audited?.id ?? "") ?? []).filter((slice) => slice.stripeKeySuffix)));
+      const refusedSlices = (slicesById.get(audited?.id ?? "") ?? []).filter((slice) => slice.stripeKeySuffix);
+      const refusedCents = Math.min(unqueuedCents, refusedSlices.reduce((sum, slice) => sum + unsentSliceCents(slice), 0));
       const inFlight = open.filter((row) => isPaymentRecoveryOperationInFlight(row) && unsentOf([row]) > 0);
       outcomes.set(request.id, {
-        ...NOTHING_OWED,
+        ...outcome,
         cardRefundState: unqueuedCents ? "not_queued" : inFlight.length ? "retrying" : "dead",
         cardRefundOwedCents: owedCents,
         cardRefundStoppedCents: !unqueuedCents && inFlight.length ? Math.max(0, owedCents - unsentOf(inFlight)) : 0,
@@ -381,26 +410,9 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
     }
   }
 
-  // #4120: a part close is final - what it did not pay back went nowhere, as a dismissed hand-back.
-  const closes = closedRows.size
-    ? await db.manualRefundTask.findMany({
-        where: cardRefundPaidAnotherWayClosesWhere(closedRows.keys()),
-        select: { occurrenceKey: true, amountCents: true, raisedAmountCents: true },
-      })
-    : [];
-  for (const [rowId, { requestId, cardAfterCloseCents }] of closedRows) {
-    const keys = closeKeysOf(rowId);
-    const closedUnpaidCents = closes
-      .filter((close) => close.occurrenceKey !== null && keys.includes(close.occurrenceKey))
-      .reduce((sum, close) => sum + paidAnotherWayUnpaidCents(close), 0);
-    const unpaidCents = Math.max(0, closedUnpaidCents - cardAfterCloseCents);
-    const outcome = outcomes.get(requestId) ?? NOTHING_OWED;
-    if (unpaidCents > 0) outcomes.set(requestId, { ...outcome, cardRefundClosedUnpaidCents: outcome.cardRefundClosedUnpaidCents + unpaidCents });
-  }
-
   for (const [requestId, { completedCents, ...handBack }] of handBacks) {
     const bank = handBack.handBackOwedCents + handBack.handBackDismissedCents + completedCents;
-    const unverifiedAmountCents = Math.max(0, (approvedAmounts.get(requestId) ?? 0) - (cardParts.get(requestId) ?? 0) - bank) + (pastCap.get(requestId) ?? 0);
+    const unverifiedAmountCents = Math.max(0, (approvedAmounts.get(requestId) ?? 0) - (cardParts.get(requestId) ?? 0) - bank) + (cardUnrecorded.get(requestId) ?? 0);
     outcomes.set(requestId, { ...(outcomes.get(requestId) ?? NOTHING_OWED), ...handBack, unverifiedAmountCents });
   }
   return { outcomes, recoveryKeys };

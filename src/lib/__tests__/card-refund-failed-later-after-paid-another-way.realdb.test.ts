@@ -122,6 +122,7 @@ const B: Charge = { id: TXN_B, intent: INTENT_B, charge: CHARGE_B, cents: CHARGE
       await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
       await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
+      await prisma.refundRequest.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
@@ -455,6 +456,34 @@ const B: Charge = { id: TXN_B, intent: INTENT_B, charge: CHARGE_B, cents: CHARGE
         const record = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING_ID, occurrenceKey: { startsWith: "card-refund-paid-another-way:" } } });
         expect(record).toMatchObject({ amountCents: 12_000, raisedAmountCents: CHARGE_A_CENTS });
         expect(asked).toEqual([]);
+      });
+
+      // ALP-1200 (`INV-PAY-118`): the bank paid it, so the held row is not owed to the appeal again. The booking's other
+      // charge leaves the payment room for it, so the per-payment cap does not hide the row.
+      it.each([
+        ["full", CHARGE_A_CENTS, 0],
+        ["part", 12_000, 8_000],
+      ] as const)("an approved appeal's %s close still reads as what it paid", async (_close, paidCents, keptCents) => {
+        const [{ readMemberRefundAppeals }, { buildRefundRequestRefundRecoveryIdempotencyKey }] = await Promise.all([
+          import("@/lib/refund-appeal-outcome"),
+          import("@/lib/payment-recovery-keys"),
+        ]);
+        await seedPayment([A, B]);
+        const request = await prisma.refundRequest.create({
+          data: { bookingId: BOOKING_ID, memberId: MEMBER_ID, reason: "Appeal", status: "APPROVED", approvedAmountCents: CHARGE_A_CENTS },
+        });
+        await seedRefundRow({ slices: [{ charge: A, cents: CHARGE_A_CENTS }], idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(request.id) });
+        await close(OP_ID, paidCents, CHARGE_A_CENTS);
+        const expected = { refundedAmountCents: paidCents, closedUnpaidAmountCents: keptCents, cardPendingAmountCents: 0, unverifiedAmountCents: 0 };
+        const read = async () => (await readMemberRefundAppeals(prisma, BOOKING_ID))[0];
+        expect(await read()).toMatchObject(expected);
+
+        const late = await stripeRefund(["re", "race_4210_appeal", paidCents].join("_"), A, CHARGE_A_CENTS, "pending");
+        await syncCharge(A, [late]);
+        await deliverRefusal(late);
+        expect(await raisedRows()).toEqual([heldRow(late.id, CHARGE_A_CENTS)]);
+        expect(await owedNow()).toBeGreaterThan(0);
+        expect(await read()).toMatchObject(expected);
       });
 
       it("part close across two charges ($150 of $300): held, and Refunds owed reads the $150 the payment still holds", async () => {

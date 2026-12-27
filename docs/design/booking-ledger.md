@@ -651,14 +651,16 @@ different amount than the ledger shows. The class checks a booking's total
 against its appeals' outcomes, not which ledger lines are the appeal's. An
 appeal's card refund closed as paid another way counts only what was paid
 back: a part close's unpaid rest is read from the close's task as not refunded
-(`cardRefundClosedUnpaidCents`). A later failure follows the debt back to the
-appeal. A short plan excludes what its refund row never planned
-(`INV-PAY-118`): if $70 of $100 went back, only $70 explains PRICE. An approval
-before ALP-921 also counts the refunds Stripe made as it was approved that its
-card refund row does not hold (`inlineCardRefunds`). Where no record links a
-refund to an old approval, or the payment's shared cap cuts an appeal's debt,
-that part explains nothing. A refund is in flight while the recovery runner
-will still make it: pending, processing, or failed with a retry scheduled and attempts left
+(`cardRefundClosedUnpaidCents`). Such a close counts what it paid even where a
+late card refund for the same money then fails (`INV-PAY-142`). A later failure
+follows any other debt back to the appeal. A short plan excludes what its
+refund row never planned (`INV-PAY-118`): if $70 of $100 went back, only $70
+explains PRICE. An approval before ALP-921 also counts the refunds Stripe made
+as it was approved that its card refund row does not hold
+(`inlineCardRefunds`). Where no record links a refund to an old approval, or
+the payment's shared cap cuts an appeal's debt, that part explains nothing. A
+refund is in flight while the recovery runner will still make it: pending,
+processing, or failed with a retry scheduled and attempts left
 (`isPaymentRecoveryOperationInFlight`, #3854 K1); an exhausted one is not, and
 the money it owes back is a disagreement.
 `V5_PLANNED_REFUND_SHORT` is a card cancel's refund plan short of the refund

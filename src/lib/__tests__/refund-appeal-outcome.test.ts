@@ -16,7 +16,7 @@ function operation(overrides: Record<string, unknown> = {}) {
     type: "REFUND_BOOKING_MODIFICATION",
     status: "PENDING",
     attempts: 0,
-    nextRetryAt: AT,
+    nextRetryAt: AT as Date | null,
     idempotencyKey: "refund_request_refund_rq-1",
     amountCents: 2_500,
     allocationPlan: [
@@ -33,6 +33,7 @@ function operation(overrides: Record<string, unknown> = {}) {
 function db({
   refundRequests = [{ id: "rq-1", approvedAmountCents: 10_000 }] as Array<{ id: string; approvedAmountCents: number | null; createdAt?: Date; reviewedAt?: Date | null }>,
   operations = [operation()],
+  amountCents = 10_000,
   refundedAmountCents = 1_500,
   audits = [] as Array<{ targetId: string; metadata: unknown; createdAt?: Date }>,
   tasks = [] as Array<{ occurrenceKey: string; status?: string; dismissalOutcome?: string | null; amountCents: number | null; raisedAmountCents?: number | null }>,
@@ -48,7 +49,7 @@ function db({
           id: "p-1",
           booking: { refundRequests: refundRequests.map((request) => ({ createdAt: new Date("2026-06-19T00:00:00.000Z"), reviewedAt: null, ...request })) },
           status: "PARTIALLY_REFUNDED",
-          amountCents: 10_000,
+          amountCents,
           refundedAmountCents,
           dashboardRefundAnswers: [],
           recoveryOperations: operations,
@@ -101,7 +102,8 @@ describe("what the records support on an approved appeal", () => {
   });
   it("a partial payment another way on the retry leaves only the unpaid rest out", async () => {
     const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(repaid.id, { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 7_000, raisedAmountCents: 10_000 }];
-    expect(await read(db({ operations: [paid, repaid], tasks }))).toMatchObject({ refundedAmountCents: 7_000, closedUnpaidAmountCents: 3_000 });
+    // The first refund failed, so nothing of it stands beside what the close paid.
+    expect(await read(db({ operations: [paid, repaid], tasks, refunds: [], refundedAmountCents: 0 }))).toMatchObject({ refundedAmountCents: 7_000, closedUnpaidAmountCents: 3_000 });
   });
   it("a part close on a failed refund carries the rest, even if its next refund fails again", async () => {
     const record = { id: "close", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(repaid.id, { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 3_000, raisedAmountCents: 3_000 };
@@ -109,6 +111,53 @@ describe("what the records support on an approved appeal", () => {
     const outstanding = operation({ ...failed("last", rest.id), amountCents: 7_000, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 7_000, madeByOperationId: rest.id }] });
     const store = db({ operations: [outstanding, rest, repaid, paid], tasks: [record], refunds: [], refundedAmountCents: 3_000 });
     expect(await read(store)).toMatchObject({ refundedAmountCents: 3_000, cardPendingAmountCents: 7_000, closedUnpaidAmountCents: 0 });
+  });
+  // The records say what a "Paid another way" close paid, so what they show paid decides, not the debts alone.
+  describe("closed as paid another way, then read against what was paid", () => {
+    const closeOf = (id: string, amountCents: number, raisedAmountCents = 10_000) =>
+      ({ id: `close-${id}`, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(id, { xeroRefundNote: "now" }), status: "COMPLETED", amountCents, raisedAmountCents });
+    const slice = { paymentTransactionId: "txn-old", amountCents: 10_000 };
+    const own = operation({ status: "SUCCEEDED", succeededAt: new Date("2026-06-21T00:00:00.000Z"), amountCents: 10_000, allocationPlan: [slice] });
+    // `INV-PAY-142`: Stripe had made the refund before the close, and it then failed. Its row is raised held.
+    const late = { ...slice, stripeRefundId: ["re", "late"].join("_"), createdAt: new Date("2026-06-22T00:00:00.000Z"), stripeCreatedAt: new Date("2026-06-20T00:00:06.000Z") };
+    const held = { ...failed(late.stripeRefundId, own.id), status: "FAILED", attempts: 5, nextRetryAt: null };
+    const failedLate = [{ ...late, status: "failed" }];
+
+    it.each([10_000, 30_000])("paid in full by bank: the held row of a refund that then failed is not owed again (payment of %i)", async (amountCents) => {
+      const store = db({ amountCents, refundedAmountCents: 10_000, operations: [own, held], tasks: [closeOf(own.id, 10_000)], refunds: failedLate });
+      expect(await read(store)).toMatchObject({ refundedAmountCents: 10_000, cardPendingAmountCents: 0, unverifiedAmountCents: 0 });
+    });
+    it("paid in part and the rest kept: the rest is closed once, and not owed on the held row too", async () => {
+      const store = db({ amountCents: 30_000, refundedAmountCents: 6_000, operations: [own, held], tasks: [closeOf(own.id, 6_000)], refunds: failedLate });
+      expect(await read(store)).toMatchObject({ refundedAmountCents: 6_000, closedUnpaidAmountCents: 4_000, cardPendingAmountCents: 0, unverifiedAmountCents: 0 });
+    });
+    it("paid in part and the rest still owed: only the rest is owed, not the held row beside it", async () => {
+      const rest = operation({ id: "rest", idempotencyKey: buildCardRefundStillOwedRecoveryKey(`close-${own.id}`), amountCents: 4_000, allocationPlan: [{ ...slice, amountCents: 4_000 }] });
+      const store = db({ amountCents: 30_000, refundedAmountCents: 6_000, operations: [own, rest, held], tasks: [closeOf(own.id, 6_000, 6_000)], refunds: failedLate });
+      expect(await read(store)).toMatchObject({ refundedAmountCents: 6_000, cardPendingAmountCents: 4_000, closedUnpaidAmountCents: 0, unverifiedAmountCents: 0 });
+    });
+    it("a part the card had made, not the bank, is owed again once it fails", async () => {
+      const row = { ...own, allocationPlan: [{ ...slice, amountCents: 6_000, madeRefundId: late.stripeRefundId }, { paymentTransactionId: "txn-new", amountCents: 4_000, stripeKeySuffix: "refused1" }] };
+      const again = { ...held, amountCents: 6_000, allocationPlan: [{ ...slice, amountCents: 6_000, madeByOperationId: own.id }] };
+      const store = db({ refundedAmountCents: 4_000, operations: [row, again], tasks: [closeOf(own.id, 4_000, 4_000)], refunds: [{ ...late, amountCents: 6_000, status: "failed" }] });
+      expect(await read(store)).toMatchObject({ refundedAmountCents: 4_000, cardPendingAmountCents: 6_000, unverifiedAmountCents: 0 });
+    });
+    it("a close for what the cap left pays less than its row, so the rest has no refund recorded", async () => {
+      const dead = { ...own, status: "FAILED", succeededAt: null, attempts: 5, nextRetryAt: null };
+      expect(await read(db({ refundedAmountCents: 4_000, operations: [dead], refunds: [] }))).toMatchObject({ refundedAmountCents: 0, cardPendingAmountCents: 6_000, unverifiedAmountCents: 4_000 });
+      const closed = db({ refundedAmountCents: 10_000, operations: [own], tasks: [closeOf(own.id, 6_000, 6_000)], refunds: [] });
+      expect(await read(closed)).toMatchObject({ refundedAmountCents: 6_000, cardPendingAmountCents: 0, closedUnpaidAmountCents: 0, unverifiedAmountCents: 4_000 });
+    });
+    it("what a closed appeal no longer owes is left to the payment's next appeal", async () => {
+      const older = operation({ id: "op-2", idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey("rq-2"), amountCents: 10_000, allocationPlan: [{ ...slice, paymentTransactionId: "txn-two" }] });
+      const store = db({
+        amountCents: 20_000, refundedAmountCents: 10_000, operations: [own, held, older], tasks: [closeOf(own.id, 10_000)], refunds: failedLate,
+        refundRequests: [appeal, { ...appeal, id: "rq-2", createdAt: new Date("2026-06-18T00:00:00.000Z") }],
+      });
+      const both = await readMemberAppealOutcomes(store as never, "p-1", [appeal, { ...appeal, id: "rq-2" }]);
+      expect(both.get("rq-1")).toMatchObject({ refundedAmountCents: 10_000, cardPendingAmountCents: 0 });
+      expect(both.get("rq-2")).toMatchObject({ refundedAmountCents: 0, cardPendingAmountCents: 10_000, unverifiedAmountCents: 0 });
+    });
   });
   it.each([0, 7_000])("the approval planned %i cents and never arranged the rest", async (cardRefundPlannedCents) => {
     const audits = [{ targetId: appeal.id, metadata: { cardRefundPlannedCents, bankTransferCents: 0 } }];
@@ -220,6 +269,14 @@ describe("what the records support on an approved appeal", () => {
         const store = db(approval({ operations: [own, owed], refunds, refundedAmountCents: 4_000 }));
         expect(await read(store)).toMatchObject({ refundedAmountCents: 4_000, cardPendingAmountCents: 6_000, unverifiedAmountCents: 0 });
         expect(await read(db(approval({ operations: [own, { ...owed, status: "SUCCEEDED", succeededAt: AT }], refunds })))).toMatchObject({ ...REFUNDED, cardPendingAmountCents: 0 });
+      });
+      it("its row closed as paid another way: the part made at once counts while it stands, and is owed once it fails", async () => {
+        const own = rest([{ paymentTransactionId: "txn-new", amountCents: 4_000 }]);
+        const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(own.id, { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 4_000, raisedAmountCents: 4_000 }];
+        expect(await read(db(approval({ operations: [own], refunds: [parts[0]], tasks })))).toMatchObject(REFUNDED);
+        const owed = operation({ ...failed(refundId("now"), null), amountCents: 6_000, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 6_000, madeByOperationId: null }] });
+        const store = db(approval({ operations: [own, owed], refunds: [{ ...parts[0], status: "failed" }], tasks, refundedAmountCents: 4_000 }));
+        expect(await read(store)).toMatchObject({ refundedAmountCents: 4_000, cardPendingAmountCents: 6_000, unverifiedAmountCents: 0 });
       });
       it("the part made at once, failed later with another row as its maker, is not this appeal's", async () => {
         const owed = operation({ ...failed(refundId("now"), null), amountCents: 6_000, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 6_000, madeByOperationId: "other-row" }] });
@@ -581,7 +638,9 @@ describe("#5535: a dashboard refund's match undone after the appeal's card refun
     const paid = owedAgain("ans1", { status: "SUCCEEDED", succeededAt: new Date("2026-06-22T00:00:00.000Z") });
     const close = (id: string, amountCents: number, raisedAmountCents: number) =>
       ({ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(id, { xeroRefundNote: "now" }), status: "COMPLETED", amountCents, raisedAmountCents });
-    const outcome = await outcomeOf(db({ operations: [closedRow, paid], answers, tasks: [close("op-1", 1_300, 1_500), close("op-ans1", 600, 1_000)] }));
+    // The first close owed the $15 slice, so no card refund had made it.
+    const first = { ...closedRow, allocationPlan: [{ paymentTransactionId: "txn-new", amountCents: 1_500, stripeKeySuffix: "refused1" }, closedRow.allocationPlan[1]] };
+    const outcome = await outcomeOf(db({ operations: [first, paid], answers, tasks: [close("op-1", 1_300, 1_500), close("op-ans1", 600, 1_000)], refunds: [], refundedAmountCents: 1_900 }));
     expect(outcome).toMatchObject({ cardRefundOwedCents: 0, cardRefundClosedUnpaidCents: 600 });
   });
 
