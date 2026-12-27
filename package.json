@@ -218,7 +218,7 @@
     "eslint": "^10.17.0",
     "eslint-config-next": "16.5.3",
     "eslint-plugin-jsx-a11y": "^6.10.2",
-    "fast-check": "^4.11.0",
+    "fast-check": "^5.0.1",
     "knip": "^6.57.0",
     "pg": "^8.23.1",
     "sharp": "catalog:",
