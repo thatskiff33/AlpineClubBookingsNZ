@@ -34,7 +34,7 @@ import { readBookingHandBackJournal, readBookingJournalCharges, readUnbalancedRe
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
-import { readApprovedAppealOutcomes } from "@/lib/refund-appeal-outcome";
+import { readApprovedAppealEvidence } from "@/lib/refund-appeal-outcome";
 import { approvedAppealRefundedCents } from "@/lib/refund-request-card-refund-copy";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
 import { buildGroupSettlementRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
@@ -379,7 +379,7 @@ type CensusReadStore = Pick<
 
 /**
  * #4120: what each of a page's approved refund appeals has refunded so far,
- * read as the refund-requests screen reads it (`readApprovedAppealOutcomes`,
+ * read as the refund-requests screen reads it (`readApprovedAppealEvidence`,
  * `approvedAppealRefundedCents`), inside the same snapshot. Most pages hold
  * none, and then nothing more is read.
  */
@@ -396,10 +396,10 @@ async function approvedAppeals(
   );
   const appeals = new Map<string, BookingLedgerCensusRow["appeals"]>();
   if (requests.length === 0) return appeals;
-  const outcomes = await readApprovedAppealOutcomes(tx, requests);
+  const { outcomes, recoveryKeys } = await readApprovedAppealEvidence(tx, requests);
   for (const request of requests) {
     const refundedCents = approvedAppealRefundedCents(request.approvedAmountCents ?? 0, outcomes.get(request.id) ?? {});
-    appeals.set(request.bookingId, [...(appeals.get(request.bookingId) ?? []), { id: request.id, refundedCents }]);
+    appeals.set(request.bookingId, [...(appeals.get(request.bookingId) ?? []), { id: request.id, refundedCents, recoveryKeys: recoveryKeys.get(request.id) }]);
   }
   return appeals;
 }

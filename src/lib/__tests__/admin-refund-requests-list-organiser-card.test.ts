@@ -93,6 +93,8 @@ describe("GET /api/admin/refund-requests, an approved appeal's card refund still
     mocks.paymentFindMany.mockResolvedValue([
       {
         id: "p-rq-1",
+        source: "STRIPE",
+        booking: { refundRequests: [{ id: "rq-1", approvedAmountCents: 4_000, reviewedAt: new Date("2026-06-20T00:00:00.000Z") }] },
         status: "PARTIALLY_REFUNDED",
         amountCents: 10_000,
         refundedAmountCents: 1_500,
@@ -125,9 +127,10 @@ describe("GET /api/admin/refund-requests, an approved appeal's card refund still
 
     const response = await GET(new NextRequest("http://localhost/api/admin/refund-requests?status=APPROVED"));
     const { data } = (await response.json()) as { data: Array<{ id: string; cardRefundOwedCents: number; cardRefundState: string }> };
+    // ALP-1200: approved for $40 with a $25 card plan, so $15 has no refund on record.
     const byId = Object.fromEntries(data.map((row) => [row.id, row]));
 
-    expect(byId["rq-1"]).toMatchObject({ cardRefundOwedCents: 1_000, cardRefundState: "retrying" });
+    expect(byId["rq-1"]).toMatchObject({ cardRefundOwedCents: 1_000, cardRefundState: "retrying", unverifiedAmountCents: 1_500 });
     expect(byId["rq-other"]).toMatchObject({ cardRefundOwedCents: 0, cardRefundState: "made" });
     // One read of the approved appeals' payments, none for a pending one.
     expect(mocks.paymentFindMany).toHaveBeenCalledTimes(1);

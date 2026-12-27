@@ -26,6 +26,7 @@ import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusal
 import {
   DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
   DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  NOTHING_LEFT_OWED_MARKER,
   NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL,
   ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
 } from "@/lib/card-refund-repair-copy";
@@ -52,7 +53,7 @@ import type { RefundAllocationSlice } from "@/lib/payment-transactions";
  *   makes no Xero change and posts nothing to the booking journal: the refunds
  *   that covered it were recorded when they arrived. The row goes to SUCCEEDED,
  *   the status every reader takes as "nothing more to send", with `lastError`
- *   saying why (`NOTHING_LEFT_OWED_MARKER`; nothing parses it), and each slice
+ *   saying why (`NOTHING_LEFT_OWED_MARKER`), and each slice
  *   one refund of its cents fills is marked with it (#5535,
  *   `markedWithCoveringRefunds`), so no other debt can use a refund that carries
  *   the mark, and its later failure is owed again as this debt's. A slice that
@@ -85,11 +86,8 @@ import type { RefundAllocationSlice } from "@/lib/payment-transactions";
  * provider call runs under the locks.
  */
 
-/** What `lastError` says on a row closed with nothing left owed, for a person reading it. Nothing parses it. */
-export const NOTHING_LEFT_OWED_MARKER = "Closed by the treasurer: nothing left owed, a later Stripe refund covers it (#4368)";
-
 /** The one refusal class of every settlement of a dead row (`card-refund-dead-row.ts`). */
-export { DeadCardRefundActionError };
+export { DeadCardRefundActionError, NOTHING_LEFT_OWED_MARKER };
 
 /** What these two say when the row is not one they may settle (`lockDeadCardRefundRow`). */
 const REFUSALS: DeadCardRefundRowRefusals = {

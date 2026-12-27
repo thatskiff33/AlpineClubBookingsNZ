@@ -368,7 +368,7 @@ describe("list_my_refund_reviews", () => {
 
   it.each([
     ["still owed by bank or cash", { status: "OPEN" }, { bankOrCashOwedAmountCents: 2000 }],
-    ["paid", { status: "COMPLETED" }, { refundedAmountCents: 5000 }],
+    ["paid", { status: "COMPLETED" }, { refundedAmountCents: 2000 }],
     ["raised in error", { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }, { closedUnpaidAmountCents: 2000 }],
     ["declined", { status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" }, { declinedAmountCents: 2000 }],
   ])("answers with each review and its outcome, %s, never the officer's or member's ids", async (_state, task, expected) => {
@@ -381,14 +381,13 @@ describe("list_my_refund_reviews", () => {
       args: { id: "booking-1" },
     });
     // ALP-1192 (`INV-PAY-118`): every field is said, each zero included, beside the approved amount, which is not rewritten.
-    const outcome = { refundedAmountCents: 3000, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...expected };
+    const outcome = { refundedAmountCents: 0, unverifiedAmountCents: 3000, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...expected };
     expect(connection).toMatchObject({ refundReviews: [{ id: "rr-1", status: "APPROVED", approvedAmountCents: 5000, ...outcome }] });
     expect(browser).toEqual([{ ...JSON.parse(JSON.stringify(REVIEW)), ...outcome }]);
     // The summary tells the assistant what each figure means.
     const summary = findMcpAction("list_my_refund_reviews")?.summary ?? "";
     for (const field of Object.keys(outcome)) expect(summary).toContain(`\`${field}\``);
-    // Until ALP-1200, a refund that failed later, was never fully arranged, or has no record is still counted as refunded.
-    expect(summary).toContain("`refundedAmountCents` is what the club's records do not show as outstanding, so it is not proof the money arrived: a card refund that failed later or was never fully arranged, or an older bank refund, can still be counted in it");
+    expect(summary).toContain("`refundedAmountCents` is the amount recorded as refunded; `unverifiedAmountCents` has no refund recorded against the appeal, and a refund made another way does not show here");
     expect(objectKeysAndLeaves(connection).keys.includes("reviewedBy")).toBe(false);
     expect(objectKeysAndLeaves(connection).keys.includes("memberId")).toBe(false);
   });
