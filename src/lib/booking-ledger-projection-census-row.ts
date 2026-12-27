@@ -173,8 +173,11 @@ export type BookingLedgerCensusRow = {
    * refunded so far as the refund-requests screen reads it
    * (`readApprovedAppealOutcomes`, `approvedAppealRefundedCents`) - by card or
    * by its own completed hand-back. A declined or pending request is not here.
+   * `recoveryKeys` (ALP-1200): every card refund row that is the appeal's, a
+   * refund that failed later or a debt carried on included, so none in flight is
+   * read as the cancellation's.
    */
-  appeals: ReadonlyArray<{ id: string; refundedCents: number }>;
+  appeals: ReadonlyArray<{ id: string; refundedCents: number; recoveryKeys?: readonly string[] }>;
   /**
    * #3854: for a child its group organiser settled, the group's settlement —
    * what its `GROUP_SETTLEMENT` lines were posted from — and whether the

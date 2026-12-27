@@ -12490,13 +12490,30 @@ on `Booking` and a pending `ALTER TABLE "Booking"`:
 | | Without the option | With `lock_timeout=5000` |
 | --- | --- | --- |
 | `prisma db execute` running the same DDL | waited out the blocker (10.5 s) and succeeded | cancelled at exactly 5 000 ms |
-| `prisma migrate deploy` | — | exit 1, Prisma `P3018`, SQLSTATE **`55P03`** |
+| `prisma migrate deploy`, no `BEGIN;` in the file | — | exit 1, Prisma `P3018`, SQLSTATE **`55P03`** |
+| `prisma migrate deploy`, file with its own `BEGIN;` | — | exit 1, `current transaction is aborted`, **neither code** |
 | `_prisma_migrations` row | — | present, `finished_at` NULL, `applied_steps_count = 0` |
 
-Nothing is half-applied. The next `migrate deploy` then refuses with **`P3009`**
-until the operator runs `prisma migrate resolve --rolled-back <name>`, after
-which a retry in a quieter window applies cleanly — measured end to end. The
-operator's copy of that is
+The next `migrate deploy` then refuses with **`P3009`** until the operator runs
+`prisma migrate resolve --rolled-back <name>`, after which a retry in a quieter
+window applies cleanly. This was measured end to end for both kinds of file.
+
+Whether anything was applied depends on the file. With its own `BEGIN;`, the first
+error rolls back the whole file. Without one, it depends on how Prisma sends it.
+Prisma splits most files and sends one statement at a time, each committing on its
+own, so a timeout on a later statement leaves the earlier ones in the database,
+still with `applied_steps_count = 0`. A file it does not split goes as one query,
+which PostgreSQL applies whole or not at all; a `DO` block had that effect in every
+file tried. The `STATEMENT` in the PostgreSQL log shows which happened: it is either
+one statement or the whole file.
+
+Where earlier statements stayed, `--rolled-back` is wrong: the next deploy runs the
+file from the top and normally stops on `already exists`. This was measured with
+`20261227010000_add_calendar_event_work_party_link` and a writer holding
+`WorkPartyEvent`. The file has to be finished by hand and recorded with
+`--applied`.
+
+The operator's copy of all of this is
 [`PRODUCTION_UPGRADE_RUNBOOK.md` 2.1a](PRODUCTION_UPGRADE_RUNBOOK.md#21a-step-1320-stopped-on-a-lock-timeout).
 
 ### What proves it stays true

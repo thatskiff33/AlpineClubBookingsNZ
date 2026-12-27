@@ -4299,8 +4299,11 @@ MIGRATE_STEP_REACHED=1
 # Restated on the step it governs, because this is the line an operator reads
 # back when a migration stops: it says the bound was in force and what it was,
 # so "canceling statement due to lock timeout" a few lines later is a guard
-# firing rather than a mystery. Recovery: PRODUCTION_UPGRADE_RUNBOOK 2.1a.
-info "Lock timeout in force for this migrate: ${MIGRATION_LOCK_TIMEOUT_MS_EFFECTIVE}ms (a migration that cannot get its lock in that time stops the deploy, having applied nothing)."
+# firing rather than a mystery. The second line covers a migration with its own
+# BEGIN, where Prisma prints only "current transaction is aborted" for any first
+# error. Recovery: PRODUCTION_UPGRADE_RUNBOOK 2.1a.
+info "Lock timeout in force for this migrate: ${MIGRATION_LOCK_TIMEOUT_MS_EFFECTIVE}ms (a migration that cannot get its lock in that time stops the deploy)."
+info "If it stops with 'canceling statement due to lock timeout' or 'current transaction is aborted', follow docs/PRODUCTION_UPGRADE_RUNBOOK.md 2.1a before deploying again."
 docker compose --profile "$MIGRATE_SERVICE" run --rm "$MIGRATE_SERVICE"
 verify_prisma_migration_status
 info "Prisma migration status reports the database is up to date."

@@ -6,6 +6,7 @@ import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import {
   getEligibleLodgeIdsForMember,
   isMemberEligibleToBookLodge,
+  LODGE_BOOKING_REFUSED_MESSAGE,
 } from "@/lib/lodge-access";
 import { lodgeNullTolerantScope } from "@/lib/lodges";
 import { bookingRoomsQuerySchema } from "@/lib/booking-stay-check-query";
@@ -57,7 +58,7 @@ export async function GET(request: NextRequest) {
   if (lodgeId) {
     if (!(await isMemberEligibleToBookLodge(prisma, session.user.id, lodgeId))) {
       return NextResponse.json(
-        { error: "This member cannot book the selected lodge." },
+        { error: LODGE_BOOKING_REFUSED_MESSAGE },
         { status: 403 }
       );
     }
