@@ -2,7 +2,7 @@
  * #4609: the per-account password throttle's pure policy. Explicit instants
  * from the frozen test base; no clock is read.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "@/lib/__tests__/helpers/clock";
@@ -109,8 +109,8 @@ describe("login throttle policy (#4609)", () => {
     });
   });
 
-  it("the wait never shrinks as the count grows and never passes the ceiling", () => {
-    fc.assert(
+  it("the wait never shrinks as the count grows and never passes the ceiling", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 500 }), (count) => {
         const here = loginThrottleDelayMs(count, FREE);
         const next = loginThrottleDelayMs(count + 1, FREE);
