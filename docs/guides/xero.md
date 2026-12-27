@@ -107,7 +107,8 @@ does not record a refund (#4315).
    same for every stuck operation at once.
    An extra invoice for a booking change is different: once its stuck run may
    have reached Xero, **Retry** on it is always refused. Check Xero, raise by hand
-   only what is missing, and once the change's full amount is billed, mark every
+   only what is missing (and nothing while another operation for that change is
+   queued, running or waiting), and once the change's full amount is billed, mark every
    failed operation for that change resolved.
    A stuck inbound `WEBHOOK_RECONCILE` operation needs none of this: **Replay** its
    event and that attempt takes the operation over. An event whose worker
@@ -694,14 +695,17 @@ the overpayment, so the app cannot tell a grant for this payment from one for
 other money. It treats as possibly the same money every "Member's own money"
 grant (or a grant from before grants named an account) to the member linked
 to the document's contact, approved or still waiting for approval, made on or
-after the document's date. Such a grant counts in full, even if it was since
-spent, deducted or voided. That much of the document is held back from
-conversion, and the page lists it under **Out of step with the app**.
+after the document's date. Such a grant counts for what was not since deducted
+from its own credit, even if it was since spent or voided. That much of the
+document is held back from conversion, and the page lists it under **Out of
+step with the app**. Deducting the duplicate from the grant's credit releases
+exactly that much to convert (#5682).
 
 - If the grant was for this payment, the member already has the credit: do
   not convert the document, and resolve it in Xero. Once it is resolved, the
-  entry reads as a part beyond the hold-back with advice to deduct: do not
-  deduct for it (below, and #5682).
+  entry may ask for a deduction: unless the member was paid it back, do not
+  deduct for it, mark it as sorted in Xero
+  ([below](#marking-an-overlap-as-sorted-in-xero)).
 - If it is a request still waiting for approval, the member does not have
   that money yet, and a request from before #5527 can no longer be approved:
   reject it. If it was for this payment, convert what the page then offers;
@@ -768,8 +772,7 @@ The duplicate check can also hold back a genuine second overpayment. There is
 no override: apply that payment by hand in Xero. Neither check sees a grant to a different member, such as a family
 member, who is not linked to the document's contact. After merging members,
 check the surviving member's credit against any overpayment or prepayment the
-merged member's credit came from; the advice not to deduct after resolving a
-held-back part in Xero (#5682) is unchanged.
+merged member's credit came from.
 
 **Out of step with the app.** Above the table the page lists each document
 whose credit in the app no longer matches Xero:
@@ -786,18 +789,21 @@ whose credit in the app no longer matches Xero:
   - the part **held back from conversion**: if an approved grant was for this
     document, the member already has that money, so do not convert it and
     resolve it in Xero. Once it is resolved there, Xero holds less, so the
-    same cents read as a part beyond the hold-back: do not deduct for them.
-    For other money, apply that part by hand in Xero. A
-    request **still waiting for approval** is not their money yet and can no
-    longer be approved: reject it; if it was for this document, convert what
-    the page then offers; if it was for other money, ask for it again choosing
-    where it arrived;
+    same cents may read as a part beyond the hold-back: unless the member was
+    paid them back, do not deduct for them,
+    [mark them as sorted in Xero](#marking-an-overlap-as-sorted-in-xero).
+    For other money, apply that part by hand in Xero. A request **still
+    waiting for approval** is not their money yet and can no longer be
+    approved: reject it; if it was for this document, convert what the page
+    then offers; if it was for other money, ask for it again choosing where it
+    arrived;
   - any part of the grant **beyond the hold-back**, up to the credit converted
     from the document that is still in the app: if an approved grant was for
     this document, the same money may be credited twice, so deduct that amount
-    once, unless finance already deducted it or already resolved the held-back
-    part in Xero; a waiting request from before #5527 cannot be approved, so
-    reject it; for other money, nothing needs changing there.
+    once. If finance already resolved the held-back part in Xero, and the
+    member was not paid it back, do not deduct: mark it as sorted. A waiting
+    request from before #5527 cannot be approved, so reject it; for other
+    money, nothing needs changing there.
   Approved grants and waiting requests are listed as separate parts, each with
   its own amount. Waiting requests are counted first as the part beyond the
   hold-back, since they can only be rejected, so the deduct advice never covers
@@ -806,28 +812,143 @@ whose credit in the app no longer matches Xero:
 
   **What a deduction takes, and when the part clears.** A deduction takes the
   member's other credit first (credit with no note, then credit-note credit,
-  corrected in Xero) and converted credit last. So while the member still
-  holds credit from the grant, deducting the duplicate takes that grant's
-  credit: the duplicate is gone, but the entry stays listed, because the grant
-  still counts in full however it was since spent or deducted. Check the
-  member's credit history before deducting, and do not deduct again. The part
-  beyond the hold-back clears only when the deduction reaches credit converted
-  from this document: that amount then moves into the held-back part, with no
-  **deducted in the app** entry for it. Converted credit is taken oldest
-  first, so a deduction can come off credit converted from another document;
-  that document is then listed as deducted in the app, and this entry stays.
-  Do not convert that other document again on the strength of it: the
-  deduction was for this entry's duplicate, and converting again would credit
-  the money twice.
+  corrected in Xero) and converted credit last. The part beyond the hold-back
+  clears by itself once the deduction comes off either:
+
+  - **the grant's own credit.** The duplicate is gone, and the grant then
+    counts for that much less. For example, $300 was overpaid and converted,
+    and $100 of the same money was also granted. Deduct $100 and the member
+    holds $300, with nothing listed;
+  - **credit converted from this document.** That amount moves into the
+    held-back part, with no **deducted in the app** entry for it.
+
+  A deduction whose Xero correction is still queued ends the advice at once,
+  but releases nothing to convert until the correction completes. If it is
+  cancelled, or the completed correction is undone in Xero and the member gets
+  the credit back, the advice returns.
+
+  **Convert first, then settle.** Convert what the page offers, and have it
+  approved, before finance settles the held-back part in Xero. For example,
+  $400 was overpaid, $100 of it was granted and $200 converted. The page offers
+  $100 and holds back $100. If the held $100 is settled in Xero first, the
+  $100 left to convert is held back in its place. It then offers
+  nothing, and a mark is not offered either, because nothing asks for a
+  deduction. The member is owed that last $100: finance can only apply it by
+  hand in Xero.
+
+  Cases to watch:
+
+  - The app cannot tell a deduction that removes the duplicate from one made
+    for another reason, such as a fee. If a fee comes off the grant's credit,
+    the advice falls and the room to convert rises by that much too. Check the
+    member's credit history before converting what is released.
+  - A credit note that pays for more than one credit does not say whose cents
+    were deducted, so a deduction on it does not lower the grant. The entry
+    stays listed: check the credit history and do not deduct again.
+  - Converted credit is taken oldest first, so when the grant is spent a
+    deduction can come off credit converted from another document. That
+    document may then be listed as deducted in the app, and this entry stays.
+    Do not deduct again, and do not convert the other document again on the
+    strength of it: either would leave the member with the wrong credit.
+  - A deduction can also come off the member's other credit, such as an older
+    goodwill credit with its own credit note, because that is taken first. The
+    member's balance is then right, but the grant and the converted credit are
+    both still whole, so this entry stays. Do not deduct again.
+  - A grant with no Xero receipt or credit note of its own can stay listed when
+    one deduction took both credit-note credit and the grant's credit, was
+    cancelled, and was then made again. The credit the cancellation gave back
+    counts as newer credit, so the second deduction can look as if it came off
+    that. Check the credit history and do not deduct again.
+  - A grant for more than the document can stay listed after the right
+    deduction. For example, $50 was overpaid and converted, and one $100 grant
+    covered it and $50 of other money. Once $50 is deducted the member holds
+    the right $100, but the $50 left on the grant still looks like the
+    overpayment. Check the credit history and do not deduct again.
+  - A grant made before grants named an account has no Xero receipt or credit
+    note of its own. The app works out which of the member's deductions came
+    off it from the order of the member's credit now, oldest first. That can
+    change when older credit is spent, returned or merged in from another
+    member. So without a new deduction, the advice for such a grant can fall
+    or return, and the amount that can be converted can rise or fall with it.
+    Check the credit history before deducting or converting on the strength of
+    it.
+  - Credit on a credit note that was spent in Xero outside the app, and then
+    came back, is taken to be a deduction undone, because Xero does not say
+    whose cents returned. The advice may return although the deduction stands.
+    The app also records only the net change between two readings of the note it
+    acted on (it waits while a correction or a booking's use of the note is in
+    progress). It cannot record outside spending of credit a booking already
+    holds, or of credit gone from the member's balance. If a correction is
+    undone and other credit on the note is spent outside the app that way, the
+    deduction still counts by up to the amount spent, and that much can be
+    converted twice. **Refresh from Xero** on this page does not read credit
+    notes, so check the credit note's history in Xero before converting.
+
   Only a deduction of converted credit beyond the part is listed as deducted
-  in the app, and exactly that much can be converted again. #5682 is to give
-  these cases a lasting fix.
+  in the app, and exactly that much can be converted again.
+
+#### Marking an overlap as sorted in Xero
+
+When finance has already settled the held-back money by hand in Xero, nothing
+in the app shows it. Xero holds less, so the page may ask for a deduction
+although the member holds the right credit. For example, $300 was overpaid,
+$100 of it was granted as ordinary credit and the other $200 converted.
+Finance then settles the last $100 in Xero. The page asks for $100 to be
+deducted, but the member rightly holds $300. Mark it instead (#5682).
+
+Mark it only if the member does not hold the money twice. If the $100 was
+also paid back to the member, that is a real duplicate, even if the member has
+spent the grant itself: deduct the credit, and do not mark it.
+
+1. Under the advice, find the grant and click **Mark as sorted in Xero**. The
+   amount starts at the most you can mark. That is the part of the grant beyond
+   what is held back now, as far as money has left the document in Xero outside
+   the app. Even where nothing has left Xero, the grants listed can together be
+   marked for as much as the page asks to deduct, so the amount shown is not proof that anything was settled.
+   Check the document in Xero and mark only what finance settled. Give a reason and click **Send
+   for approval**.
+2. A different finance officer approves or rejects it under **Manual Credit
+   Approvals** or on the member's **Account Credit** card, where it shows as
+   "No credit is added: overlap sorted in Xero". It also shows what the document
+   held at the last refresh, and how much had left it outside the app, beyond
+   the credit converted from it, and is not covered by an approved mark. Check
+   that against Xero before approving. If Xero holds less than the credit
+   converted from the document that is still in the app, it says so: a mark does
+   not settle that, so find out why first.
+   If less has left than the mark says, first look for a mistaken mark on the
+   same document to withdraw. If there is none, or what left was a booking's
+   use the app has still to record, reject it. Approval reads the document
+   from Xero again. It refuses more than can still be marked, and refuses
+   while a deduction of that credit is waiting for approval: decide the
+   deduction first. It also refuses while credit from the document is
+   being returned to it, or just after a booking's use of it changed: the
+   page shows no advice then either. Refresh the list and try again.
+
+An approved mark adds and deducts no credit, sends nothing to Xero and tells
+the member nothing. It ends the advice to deduct for that much of that grant,
+on every document, and is kept in the audit log. It does not release anything
+to convert: only a deduction does. The member's credit stays as it was.
+
+- **To take a mark back**, click **Withdraw** beside it under **Marked as
+  sorted in Xero** on the same page, and give a reason. One finance officer is
+  enough, because a withdrawal only brings the advice back. Each mark names
+  the document it was recorded on, with that document's balance, so check that
+  it is the right one. A mark shows there while a document its grant counts
+  against is on the page, or the document it was recorded on, even if that
+  document's contact is now linked to another member.
+- **If the grant's credit is deducted later**, the mark has nothing left to do
+  and can stay.
+- **If money returns to the document in Xero**, or its balance was never
+  settled, the hold-back shows again by itself. A mark never hides it.
+- **Pending marks change nothing.** The advice stays until the second officer
+  approves.
 
 The flags wait while credit is being returned to a document, and after a
 booking's use of it changes until the next refresh.
 
 Each entry clears by itself once Xero and the app agree again at a refresh,
-apart from the earlier-grant cases above that stay listed.
+apart from the earlier-grant cases above that wait for a deduction or a mark,
+or that are for other money.
 
 **Needs attention.** Once credit backed by one of these documents exists, the
 app applies it to a booking's invoice in Xero when the member spends it, and
@@ -1158,9 +1279,13 @@ keeps the pause on until it is checked too. How it works:
 | Saving a start date on **Stripe fees and payouts** says what would post has changed since the preview was read | A fee or payout arrived, or Xero's lock date moved, between the preview and the save | Nothing was saved. Read the new preview, tick the confirmation and save again |
 | The Xero check on System Health says Stripe payouts are **held because their period is locked in Xero** | A payout or payout return is dated on or before Xero's lock date, so it was not sent; a payout is never re-dated | [Answer the held payout](#post-stripe-fees-and-payouts-to-xero): unlock the period and **Retry**, or **Resolve (fixed in Xero)** with the hand entry's date and amount. While posting is switched off, **Retry** sends nothing new: it adopts the document if Xero already holds one, and otherwise cancels the posting; enter a cancelled one by hand, as the check says |
 | **Retry** on a failed extra invoice for a booking change is refused | The app refuses a retry it can see would bill the same charge twice, or only part of it (ALP-1119). Another invoice for the change is on its way or waiting for the member's card payment, was marked as made by hand, or is already in Xero; a larger request for the change failed, was sent or closed without an invoice; or the amount first queued was withdrawn, marked non-replayable or lost. It also refuses where Xero never answered an earlier attempt, so that invoice may already be there (ALP-1125) | Do what the message says: wait, retry the operation it names, or check the invoice in Xero, bill any difference by hand and then **Resolve (fixed in Xero)**. If the member already paid by card and has not been refunded, never ask them to pay again: record in Xero only what it does not show. Only where the message offers it, and **no payment is recorded** on an invoice for less than the full charge, you can instead void it there, let the app record the void, and press **Retry**: the full amount goes out. Never void one with a payment recorded on it: the retry could record that payment twice |
-| **Retry** on an extra invoice says an earlier attempt **may already be in Xero** | An earlier attempt for the same booking change ran for about 14 minutes or more without an answer, or was marked failed or reset while running. Xero forgets a request after about 6 minutes, so a repeat could be a second invoice (ALP-1125). Waiting does not change the answer | Look in Xero for that invoice. Raise by hand only what is missing for the change. Only once the change's full amount is billed, mark every failed operation for it resolved |
+| **Retry** on an extra invoice says an earlier attempt **may already be in Xero** | Xero never answered an earlier attempt for the same booking change, so that invoice may be there. Xero remembers a request for about 6 minutes from the first time it hears it. The app can repeat the same request safely for the first 5; after that a repeat could be a second invoice (ALP-1154). It sends nothing else for that change either, and a retired invoice is not brought back beside it when a late card payment arrives. Waiting does not change the answer | Look in Xero for that invoice. Raise by hand only what is missing for the change. Only once the change's full amount is billed, mark every failed operation for it resolved. Where a message or an audit record says the app **may still send an invoice for this booking change by itself**, raise nothing by hand while an operation for that change is queued, running or waiting for a card payment. Wait for it to finish, then check Xero |
 | A failed extra invoice says **The app did not send this extra invoice to Xero** | Just before sending, the app found another invoice for the same booking change on its way, in Xero, or possibly in Xero, or it could not finish that check (ALP-1125). Nothing was sent by this attempt | Follow the message on the row; it is shown in full. Where it says the app **could not finish its last check**, wait a few minutes and **Retry**. Otherwise compare the invoices in Xero with what the change should bill before you raise anything or mark the row resolved |
-| A failed operation says **Xero did not answer in time** | The request went out and no reply came back, so the document may be in Xero | Look for it in Xero first. If it is there, use **Resolve (fixed in Xero)**. If not, **Retry in background**. Xero ignores a repeat for only about 6 minutes, so a retry without checking can make a second document |
+| A failed operation says **Xero did not answer in time** | The request went out and no reply came back, so the document may be in Xero. The app ends an extra invoice's request itself after 30 seconds without an answer (ALP-1154) | **An extra invoice for a booking change** (the same steps where its row says **Xero had a problem on its own side**): look for it in Xero. Do not mark the row resolved just because you find an invoice there; the row may be the only sign that part of the charge is still unbilled. Do not raise anything by hand while an operation for that change is queued, running or waiting for a card payment. Then raise by hand only what is missing for the booking change, and mark every failed operation for that change resolved only once its full amount is billed. **Retry** is refused where the invoice may be there, because the member could be billed twice. If the row says that what failed was only a lookup, this attempt raised nothing: **Retry in background** in a few minutes. **Any other document:** look for it in Xero first. If it is there, use **Resolve (fixed in Xero)**. If not, **Retry in background**. Xero ignores a repeat for only about 6 minutes, so a retry without checking can make a second document |
+| A part-finished extra invoice says **This invoice is already in Xero** | Xero raised the invoice, but recording its payment there did not finish (ALP-1154) | Check the invoice in Xero. If the payment is on it, use **Resolve (fixed in Xero)**. If not, **Retry in background**, which records the payment and raises no second invoice |
+| A failed extra invoice's explanation adds **Xero never answered an earlier try of this invoice** | The row's latest error is something else (a contact Xero refused, for example, or Xero refusing a repeat whose wording changed because another share of the change was settled meanwhile), but an earlier try, on the same row or on the one this Retry repeats, went out and got no reply, so the invoice may already be in Xero (ALP-1154) | Check Xero for the invoice before you fix the error shown, retry or raise anything. Then follow the steps in the row above for an extra invoice |
+| A failed extra invoice says **The app could not connect to Xero** | The connection never opened, so this try sent nothing (ALP-1154) | **Retry in background** in a few minutes. If the row adds that Xero never answered an earlier try, follow the row above first |
+| A failed extra invoice says **Xero saw the same request key used for a different request** | Xero holds this invoice under the wording first sent, and a share settled since may have changed it, so what is there may bill too little (ALP-1154) | Do not mark it resolved because you find an invoice. Follow the steps above for an extra invoice that Xero did not answer in time |
 | **Mark non-replayable** on a failed extra invoice for a booking change is refused | The same invoice is already queued or being sent again, so the mark would not stop it (ALP-1119) | Wait for that to finish, then check Xero. If it has been running for a long time, use **Mark failed** on it first. A mark made just as a retry starts can still be too late, so check Xero then too |
 | **Resolve (fixed in Xero)** on a failed refund credit note asks for a credit note number, or refuses the one you typed | The app records which Xero credit note stands for that refund, so one note never records two refunds (#4421) | Type the number of the note you made for this refund, as Xero shows it (for example `CN-0123`). A number with a space before or after it is refused: remove the space. It must be approved or paid, for the amount the box shows, the booking's Xero contact (the member's, or the organisation's) and the currency of the booking's invoice (with no invoice, the one your Xero organisation keeps its books in), allocated to no other invoice, and not already recorded here; the box says which check failed. If a retry of the job ran meanwhile, wait for it and check Xero first ([Payments guide](payments.md#resolve-a-refund-credit-note-xero-could-not-raise)) |
 | **Resolve (fixed in Xero)** on a failed refund credit note says the app cannot read its amount | The job's stored amount is unreadable, so no note can be checked against it, and **Retry** refuses it too (#4421) | Use **Mark non-replayable** on it (it stops re-runs; the row stays listed) and ask the treasurer what Xero needs for that refund. Don't also make a credit note by hand |
@@ -1173,9 +1298,9 @@ keeps the pause on until it is checked too. How it works:
 | A Xero sync alert says **the refunds Xero accounts for on a bank-transfer payment add up to less than the refunds the club recorded on it** | Xero is short a refund credit note for money the club has paid back. The alert names the payment, its booking and, when Xero gave one, the credit note whose change raised it. The app kept its own record of the refunds. It is not raised while a refund credit note for the payment is still waiting to be sent to Xero (or failed and can still be retried), and an invoice correction (a price cut) counts beside the recorded refunds, so neither makes Xero look short. When a bank-transfer payment is recorded paid, the booking's staff timeline shows **Bank-transfer refunds kept above what Xero shows**, and the alert is sent once even if the app stopped part-way: it stays owed until it reaches an admin or waits in the email retry, and the hourly limit on other Xero alerts does not hold it back | The alert's advice, in its own words: "A refund on this payment may have no Xero credit note of its own: a later refund can be counted under the payment's first refund note instead of getting its own. Check the booking's invoice in Xero and raise a credit note by hand only for a refund whose credit note was never raised. Never raise one by hand for a refund whose credit note was voided in Xero: a voided note is handled on the treasurer's refund list or on Stuck States, and once it has been answered there, any replacement note comes from that answer." Open the booking's invoice in Xero and compare its refund credit notes with the refunds on the booking. A note you raise by hand is not linked to the payment in the app, so the alert can come back when the payment's other notes change in Xero: check your note is there and carry on. The payment's refunded total stays at the club's own record unless an older version had already lowered it; see [the deploy note](../xero/ARCHITECTURE.md#a-later-refund-folded-into-the-first-note-4230) |
 | A credit note voided in Xero still looks live here | The Xero app is not subscribed to Credit Notes, or the void was delivered before credit-note events were reconciled | In the Xero developer portal (**My Apps → your app → Webhooks**), tick **Credit Notes** as well as Invoices and Contacts. Then open **Inbound Events**, filter Category to CREDITNOTE, and **Replay** the void. A later void is recorded on its own. A payment's voided refund note is then switched off, whatever the payment, and the payment's refunded total is recounted. Replaying the same void again recounts it again and does not undo or re-adopt anything, though it may send the refund divergence alert again. A refund request's own voided note is switched off too, but moves no refunded total. An internet-banking payment's voided refund is then handled each night as [Voided bank-transfer refund notes](../xero/ARCHITECTURE.md#voided-bank-transfer-refund-notes-4162) describes |
 | A membership subscription invoice operation is **Failed** with "Membership subscription charge not found: [REDACTED]" | A fault before this release (#3971): the job lost the charge it was meant to invoice, so the member was never invoiced | Press **Retry in background** on the row. It goes back to the queue and the next Xero run invoices and emails the member; check the charge in [Subscriptions](subscriptions.md) afterwards. If one charge has several failed rows, only the newest offers the button; the older ones are superseded and need nothing, and show as repaired once it succeeds |
-| An operation is stuck **Running** with no Retry button | Its run stopped without finishing it — a worker was interrupted, or (before this release) a requeue failed early | After 15 minutes the row shows **Mark failed**. Use it, fix the cause named in the error, then **Retry in background**. Not for an extra invoice for a booking change that may have reached Xero: check Xero, raise by hand only what is missing, and once the change's full amount is billed mark every failed operation for it resolved (ALP-1125) |
+| An operation is stuck **Running** with no Retry button | Its run stopped without finishing it — a worker was interrupted, or (before this release) a requeue failed early | After 15 minutes the row shows **Mark failed**. Use it, fix the cause named in the error, then **Retry in background**. Not for an extra invoice for a booking change that may have reached Xero: check Xero, raise by hand only what is missing (and nothing while another operation for that change is queued, running or waiting), and once the change's full amount is billed mark every failed operation for it resolved (ALP-1125) |
 | A **REQUEUE** row says "not marked replayable" | A requeue is never replayed itself. Its error names the original operation and says where that operation now stands | Find the original operation it names. If it is back to **Failed**, fix the cause and requeue it again |
-| A **REVIEW** operation, `PRIMARY_INVOICE_OVERBILLED` or `PRIMARY_INVOICE_UNDERBILLED`, says a booking's primary invoice bills more or less than the booking is worth | The booking was changed in the seconds its first Xero invoice was being raised (#3980, `INV-PAY-136`). A shortfall is normally billed automatically on a supplementary invoice; this task appears when the invoice bills too much, or when no change could carry the shortfall — including a change already billed by the invoice for a late card payment the club kept (#4324), when the message asks you to bill only what that invoice does not. The same goes where another invoice for one of those changes is on its way or was already sent (ALP-1125). The message says by how much and, for an overcharge, how the change was settled (refund paid out, account credit, an unpaid request reduced) | Check the invoice in Xero. For an overcharge, raise a credit note for the amount if one is due, keeping in mind any refund already paid out; for a shortfall, bill it, or only the part another invoice does not cover where the message says there is one. Then **Resolve (fixed in Xero)**. **Retry** is not available: there is nothing for the app to resend |
+| A **REVIEW** operation, `PRIMARY_INVOICE_OVERBILLED` or `PRIMARY_INVOICE_UNDERBILLED`, says a booking's primary invoice bills more or less than the booking is worth | The booking was changed in the seconds its first Xero invoice was being raised (#3980, `INV-PAY-136`). A shortfall is normally billed automatically on a supplementary invoice; this task appears when the invoice bills too much, or when no change could carry the shortfall — including a change already billed by the invoice for a late card payment the club kept (#4324), when the message asks you to bill only what that invoice does not. The same goes where another invoice for one of those changes is on its way, was already sent, or may be in Xero from an attempt Xero never answered (ALP-1125, ALP-1154): then mark every failed operation for those changes resolved too, once the full amount is billed. The message says by how much and, for an overcharge, how the change was settled (refund paid out, account credit, an unpaid request reduced) | Check the invoice in Xero. For an overcharge, raise a credit note for the amount if one is due, keeping in mind any refund already paid out; for a shortfall, bill it, or only the part another invoice does not cover where the message says there is one. Then **Resolve (fixed in Xero)**. **Retry** is not available: there is nothing for the app to resend |
 | A booking is under **Failed** operations but not under **Missing invoices** | Its invoice reached Xero before a later step of the same operation failed; the list reads the club's invoice records, not the operation's status | Nothing to raise — do not **Trigger All Missing** for it. Open the booking to see which step is outstanding, then **Retry in background** or **Resolve (fixed in Xero)** on the operation |
 | A booking-invoice operation here is **Failed**, part-finished, or stuck **Running**, and you want to know which booking it belongs to | These rows are stored against the payment, not the booking, so the booking is not obvious from this screen | The booking says it itself: a full admin opening that booking sees a warning naming what Xero does and does not have, with a link back to this screen. **Retry in background** or **Resolve (fixed in Xero)** on the operation clears the warning, without touching the booking, the payment or the invoice |
 | A member's grouping looks wrong | The mode/rules changed but existing members were not re-grouped automatically | Run the **dry-run diff**, then **bulk re-sync** per the [runbook](../XERO_MEMBER_GROUPING_RUNBOOK.md) |

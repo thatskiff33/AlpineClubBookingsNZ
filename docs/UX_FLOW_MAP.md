@@ -414,7 +414,7 @@ Screen: `/admin/finance/xero/unallocated-payments`.
 
 Shows: overpayments and prepayments with balance, member and contact link; failures; mismatches (#5204).
 
-Journey: Read the list; finance edit refreshes, or converts one to credit for approval.
+Journey: Read the list; finance edit refreshes, or requests a conversion or sorted-in-Xero mark.
 
 [Guide](guides/xero.md#unallocated-payments) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 

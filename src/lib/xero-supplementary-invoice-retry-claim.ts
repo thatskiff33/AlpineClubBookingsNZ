@@ -83,11 +83,16 @@ export async function claimSupplementaryInvoiceRetry(
   const localModel = operation.localModel as XeroSupplementaryInvoiceAnchorModel;
   const localId = operation.localId!;
   const key = buildXeroSupplementaryInvoiceKey({ localModel, localId, ...figures });
-  const record = { sourceId: source?.row.id ?? operation.id, cents: figures.priceDiffCents + figures.changeFeeCents, billedChangeIds: retriedChangeIds(operation, source) };
   return prisma
     .$transaction(async (tx) => {
       const planned = await planUnderTheKeys(tx, { operation, source, mayRecordPaymentOf: retry.recordPayment ? retry.bookingId : null });
       if (planned.outcome !== "planned") return planned;
+      const record: SupplementaryRetryRecord = {
+        sourceId: source?.row.id ?? operation.id,
+        cents: figures.priceDiffCents + figures.changeFeeCents,
+        billedChangeIds: retriedChangeIds(operation, source),
+        repeatsUnansweredSend: planned.plan.repeatsUnansweredSend,
+      };
       const row = await startXeroSyncOperation({
         direction: "OUTBOUND",
         entityType: "INVOICE",

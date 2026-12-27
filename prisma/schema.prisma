@@ -787,6 +787,7 @@ model Member {
   reversedOpeningCreditBatches               OpeningCreditBatch[]                       @relation("ReversedOpeningCreditBatches")
   adminCreditAdjustmentRequestsRequested     AdminCreditAdjustmentRequest[]             @relation("AdminCreditAdjustmentRequestsRequested")
   adminCreditAdjustmentRequestsReviewed      AdminCreditAdjustmentRequest[]             @relation("AdminCreditAdjustmentRequestsReviewed")
+  adminCreditOverlapMarksWithdrawn           AdminCreditAdjustmentRequest[]             @relation("AdminCreditOverlapMarksWithdrawn")
   bookingsCreatedOnBehalf                    Booking[]                                  @relation("BookingsCreatedBy")
   bookingsAdminReviewed                      Booking[]                                  @relation("BookingsAdminReviewed")
   // #2364: hosting exceptions this admin accepted (D-R4 attribution). A real
@@ -8708,6 +8709,19 @@ model AdminCreditAdjustmentRequest {
   /// naming neither, never raises a note for it.
   ownMoneyReceiptAccount OwnMoneyReceiptAccount?
   ownMoneyGrantConfirmation Json?
+  /// #5682 (`INV-PAY-187`): a mark that finance settled in Xero the overlap
+  /// between this approved grant and the overpayment or prepayment below.
+  /// Approving it adds no credit. Both names or neither, and never beside
+  /// another source (CHECK `admin_credit_request_overlap_names`), so the
+  /// release before this one, which refuses to approve a positive request
+  /// naming no source, never turns one into credit.
+  overlapGrantRequestId   String?
+  overlapXeroCashCreditId String?
+  /// Set together when an officer withdraws an approved mark, with their
+  /// reason (CHECK `admin_credit_request_overlap_withdrawal`).
+  overlapWithdrawnAt      DateTime?
+  overlapWithdrawnById    String?
+  overlapWithdrawnReason  String?
   idempotencyKey String
   status         AdminCreditAdjustmentRequestStatus @default(PENDING)
   requestedById  String
@@ -8721,13 +8735,20 @@ model AdminCreditAdjustmentRequest {
   reviewedBy     Member?       @relation("AdminCreditAdjustmentRequestsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
   approvedCredit MemberCredit? @relation("ApprovedAdminCreditAdjustment")
   deductionCorrection AdminCreditDeductionCorrection?
-  xeroCashCredit XeroCashCredit? @relation(fields: [xeroCashCreditId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  xeroCashCredit XeroCashCredit? @relation("CashCreditConversionRequests", fields: [xeroCashCreditId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  overlapGrantRequest   AdminCreditAdjustmentRequest?  @relation("OverlapGrant", fields: [overlapGrantRequestId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  overlapMarks          AdminCreditAdjustmentRequest[] @relation("OverlapGrant")
+  overlapXeroCashCredit XeroCashCredit? @relation("CashCreditOverlapMarks", fields: [overlapXeroCashCreditId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  overlapWithdrawnBy    Member?         @relation("AdminCreditOverlapMarksWithdrawn", fields: [overlapWithdrawnById], references: [id], onDelete: SetNull)
 
   @@unique([requestedById, idempotencyKey])
   @@index([memberId, status, createdAt])
   @@index([requestedById, createdAt])
   @@index([reviewedById, createdAt])
   @@index([xeroCashCreditId])
+  @@index([overlapGrantRequestId])
+  @@index([overlapXeroCashCreditId])
+  @@index([overlapWithdrawnById])
 }
 
 /// ALP-1093 (`INV-PAY-182`): one row per keyed press of a create button that made
@@ -8800,7 +8821,8 @@ model XeroCashCredit {
   updatedAt      DateTime           @updatedAt
 
   backedCredits      MemberCredit[]
-  conversionRequests AdminCreditAdjustmentRequest[]
+  conversionRequests AdminCreditAdjustmentRequest[] @relation("CashCreditConversionRequests")
+  overlapMarks       AdminCreditAdjustmentRequest[] @relation("CashCreditOverlapMarks")
   cashAllocations    MemberCreditCashAllocation[]
   appReceiptLot      MemberCredit?  @relation("AppReceiptLot", fields: [appReceiptMemberCreditId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 

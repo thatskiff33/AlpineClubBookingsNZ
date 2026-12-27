@@ -7,16 +7,15 @@
  * slices and write-downs taken off (`freeCreditLots`).
  */
 import type { Prisma } from "@prisma/client";
-import { CREDIT_LOT_USE_ORDER, freeCreditLots, type AppliedCreditLot } from "./xero-applied-credit-plan";
+import { CREDIT_LOT_USE_ORDER, freeCreditLots, type FreeCreditLots } from "./xero-applied-credit-plan";
 import { creditLotWhere } from "./xero-applied-credit-slice-lookup";
 import { writtenDownCentsByMemberAndNote } from "./xero-credit-note-write-down";
 import { cashCentsDrawnByLot } from "./xero-cash-credit-slices";
 import { deductedCentsByMemberAndCashCredit } from "./xero-cash-credit-deductions";
 import { notelessDeductedCentsByMember } from "./admin-credit-noteless-deductions";
 
-/** A member's lots, each with its free credit, and the member's net write-down per note. */
-export interface MemberFreeCreditLots {
-  lots: AppliedCreditLot[];
+/** A member's lots, each with its free credit, where their noteless deductions landed, and their net write-down per note. */
+export interface MemberFreeCreditLots extends FreeCreditLots {
   writtenDownByNote: Map<string, number>;
 }
 
@@ -98,7 +97,7 @@ export async function loadFreeCreditLots(
     const writtenDownByNote = writtenDown.get(memberId) ?? new Map<string, number>();
     const own = positiveLots.filter((lot) => lot.memberId === memberId);
     byMember.set(memberId, {
-      lots: freeCreditLots(own, allocatedById, writtenDownByNote, {
+      ...freeCreditLots(own, allocatedById, writtenDownByNote, {
         deductedByCashCredit: deducted.get(memberId),
         notelessDeductedCents: notelessDeducted.get(memberId) ?? 0,
         setAsideByLotId,

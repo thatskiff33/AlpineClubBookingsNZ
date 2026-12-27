@@ -101,8 +101,14 @@ const OWNER = "@thatskiff33";
  * And 25 Oct 2026 (#4312, under that same 19% decision): the bank-transfer card
  * refund note modules (`card-refund-own-note*.ts`, `card-refund-resend-answer.ts`),
  * owned by the existing `*refund*` glob, fit under it.
+ * And 27 Dec 2026 (#5682, owner decision
+ * https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6116#issuecomment-8116817636):
+ * a grant's own deductions, the sorted-in-Xero mark and the wording for a Xero
+ * document (`xero-cash-credit-grant-deductions.ts`, `-overlap-mark.ts`,
+ * `-kind-words.ts`), owned by the existing `xero-*credit*` glob: 503 of 2645,
+ * 19.02%, so the ceiling moves to 20%.
  */
-const MAX_OWNED_SRC_LIB_SHARE = 0.19;
+const MAX_OWNED_SRC_LIB_SHARE = 0.2;
 
 /**
  * Outside `src/lib`, a share of one directory bounds nothing, so every pattern

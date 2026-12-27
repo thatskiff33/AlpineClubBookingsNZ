@@ -9,7 +9,7 @@ import type { Prisma } from "@prisma/client";
 import { anchorCaptureHasReceipt } from "@/lib/additional-capture-receipt-link";
 import { asRecord } from "@/lib/xero-json";
 import { readQueuedOutboxRequestFor, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
-import { isActiveAttempt, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
+import { isActiveAttempt, readSupplementaryInvoiceAttempts, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import {
   SUPPLEMENTARY_INVOICE_CREATE_WHERE,
@@ -117,6 +117,9 @@ export async function reviveRetiredSupplementaryInvoice(
       refusal = "invoice-already-linked";
     } else if (attempts.rows.some((row) => isActiveAttempt(row) && !retiredIds.includes(row.id))) {
       refusal = "another-invoice-queued";
+    } else if (attempts.rows.some((row) => row.id !== operation.id && unansweredSend(row, attempts.rows) !== "none")) {
+      // ALP-1154: a send Xero never answered may have raised that invoice, whatever became of its row. This row's own is asked as it is sent.
+      refusal = "may-be-in-xero";
     }
   }
 

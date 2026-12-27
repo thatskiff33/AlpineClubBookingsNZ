@@ -47,7 +47,8 @@ type CaptureRefusal = "short-of-ask" | "not-captured" | "unreadable-invoice";
 export type IssueRefusal =
   | CaptureRefusal
   | "invoice-already-linked"
-  | "another-invoice-queued";
+  | "another-invoice-queued"
+  | "may-be-in-xero";
 
 export const ISSUE_REFUSAL_TEXT: Record<IssueRefusal, string> = {
   "short-of-ask":
@@ -60,6 +61,9 @@ export const ISSUE_REFUSAL_TEXT: Record<IssueRefusal, string> = {
     "this booking change already has a supplementary invoice in Xero (raised since, probably by the booking-vs-Xero repair tool), so issuing it would bill it twice",
   "another-invoice-queued":
     "another supplementary invoice for this booking change is already queued or being sent, so issuing it would bill it twice",
+  // ALP-1154 (`INV-PAY-183`, `unansweredSend`).
+  "may-be-in-xero":
+    "Xero never answered an earlier attempt to send an invoice for this booking change, so that invoice may already be in Xero and issuing this one could bill it twice",
 };
 
 export type CapturedTransaction = { status: PaymentStatus; amountCents: number } | null;

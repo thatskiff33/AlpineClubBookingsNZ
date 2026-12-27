@@ -400,6 +400,14 @@ const NOTICE = {
   documents: [{ id: "cash-credit-row", xeroDocumentId: "xero-op-uuid", kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 5_000, remainingCents: 1_000, convertedCents: 4_000, currencyCode: "NZD" }],
 };
 
+// #5682: the grant and the Xero document a mark names. Filled on every fixture so their fields are checked.
+const OVERLAP = {
+  overlapGrantRequestId: "adj-0",
+  overlapGrantRequest: { amountCents: 6_000, createdAt: "2026-05-01T00:00:00.000Z", reviewedAt: "2026-05-02T00:00:00.000Z" },
+  overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 5_000 },
+  overlapXeroFigures: { remainingCents: 1_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 4_000, xeroShortOfCreditCents: 0 },
+};
+
 describe("list_credit_adjustment_requests", () => {
   const REQUESTS = [
     {
@@ -415,6 +423,9 @@ describe("list_credit_adjustment_requests", () => {
       ownMoneyDocumentNotice: NOTICE,
       ownMoneyGrantConfirmation: { confirmedAt: "2026-06-30T02:00:00.000Z", documents: NOTICE.documents },
       receiptWithdrawn: false,
+      ...OVERLAP,
+      overlapWithdrawnAt: "2026-06-30T03:00:00.000Z",
+      overlapWithdrawnReason: "Marked on the wrong overpayment",
       status: "APPROVED",
       requestedById: "treasurer-1",
       reviewedById: "secretary-2",
@@ -435,7 +446,7 @@ describe("list_credit_adjustment_requests", () => {
       handler: listCreditApprovals,
       args: { status: "approved" },
     });
-    expect(JSON.stringify(connection)).not.toMatch(/aroha@example\.org|9a7f3c1e/);
+    expect(JSON.stringify(connection)).not.toMatch(/aroha@example\.org|9a7f3c1e|wrong overpayment/);
     expect(browser).toEqual(REQUESTS);
     // The route still reads the filter case-insensitively.
     expect(h.getAdminAdjustmentRequests).toHaveBeenCalledWith("APPROVED");
@@ -481,6 +492,7 @@ describe("get_member_credits", () => {
       grantAccount: null,
       xeroCashCredit: { kind: "PREPAYMENT" },
       ownMoneyReceiptAccount: null,
+      ...OVERLAP,
       status: "PENDING",
       requestedById: "treasurer-1",
       idempotencyKey: "4b1c2d3e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
@@ -497,6 +509,7 @@ describe("get_member_credits", () => {
       grantAccount: null,
       xeroCashCredit: { kind: "OVERPAYMENT" },
       ownMoneyReceiptAccount: null,
+      ...OVERLAP,
       status: "PENDING",
       requestedById: "treasurer-1",
       idempotencyKey: "5c2d3e4f-6a7b-4c8d-9e0f-1a2b3c4d5e6f",

@@ -376,6 +376,7 @@ const MEMBER_DELETE_BLOCKER_SPECS: readonly BlockerSpec[] = [
             { memberId },
             { requestedById: memberId },
             { reviewedById: memberId },
+            { overlapWithdrawnById: memberId },
           ],
         },
       }),

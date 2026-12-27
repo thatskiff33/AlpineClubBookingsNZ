@@ -17,6 +17,7 @@ import {
   enqueueXeroSecondSupplementaryInvoiceOperation,
   restatePendingSupplementaryInvoiceAmount,
 } from "@/lib/xero-supplementary-invoice-enqueue";
+import { RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
 import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 import type { ClubFormat } from "@/lib/club-format";
 import type { UncollectedShareOverride } from "@/lib/edit-financial-review-charge-cancelled";
@@ -405,9 +406,9 @@ export async function recordShortEditReviewChargeInvoice({
     bookingModificationId,
     memberId,
     derivedTotalCents: totalCents,
-    // Unknowable by design - the handler replaces this ask's payload with the
-    // Xero invoice body when it sends - so the record says "short of this total"
-    // rather than inventing the difference.
+    // Not read here. The row keeps its queued amounts when it is sent (the Xero
+    // body is added beside them and replaces nothing), but this leg has never
+    // read them, so the record says "short of this total" rather than a difference.
     requestedTotalCents: null,
   });
   return true;
@@ -591,12 +592,10 @@ export async function recordUncollectedEditReviewChargeShare({
   memberId: string | null;
   derivedTotalCents: number;
   /**
-   * What the ask actually holds, when that is knowable. The card leg reads it
-   * off the `ADDITIONAL` ledger row; the accounting leg CANNOT, because
-   * `createXeroSupplementaryInvoice` replaces THIS ask's `requestPayload` with
-   * the Xero invoice body at dispatch, so once the row is claimed the queued
-   * amount is gone. (A second ask keeps its own; a different row, not this one.) Null says "short by an amount this record cannot
-   * state" rather than inventing one.
+   * What the ask actually holds, where the caller read it. The card leg reads it
+   * off the `ADDITIONAL` ledger row. The accounting leg passes null: its row keeps
+   * the queued amounts when it is sent, but that leg does not read them. Null says
+   * "short by an amount this record does not state" rather than inventing one.
    */
   requestedTotalCents: number | null;
   /** #3371: the part of `requestedTotalCents` carried in from another edit's
@@ -623,7 +622,7 @@ export async function recordUncollectedEditReviewChargeShare({
       : secondAsk === "unavailable"
         ? " A second invoice for the difference was NOT raised: the difference cannot be worked out automatically. What the sent invoice bills is in Xero rather than in this record, so the two have to be compared by a person. Do not raise one for the full total - the member has already been invoiced for most of it. Run the booking-vs-Xero repair for this booking, which compares the booking against Xero, and record what was done. If that report shows nothing, compare this booking against Xero by hand: it cannot yet see a booking whose charge came from a review of this kind."
         : secondAskWithheld
-          ? " No second invoice was raised, and that is deliberate rather than a failure. An invoice for this change was still on its way to Xero, or may already be there from an attempt Xero never answered, and it may yet bill the full amount - so raising a separate one now risks billing this amount twice. Check the Xero invoices for this booking against the total above: if they already come to that total, nothing is owed. If they fall short, bill the difference by hand. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then would stop a later share joining it. Record what was done."
+          ? ` No second invoice was raised, and that is deliberate rather than a failure. An invoice for this change was still on its way to Xero, or may already be there from an attempt Xero never answered, and it may yet bill the full amount - so raising a separate one now risks billing this amount twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} Then check the Xero invoices for this booking against the total above: if they already come to that total, nothing is owed. If they fall short, bill the difference by hand. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then would stop a later share joining it. Record what was done.`
           : secondAsk === "nothing-to-bill"
             ? " No second invoice was raised because this share is not a positive amount, so there is no difference for one to carry."
             : " A second invoice for the difference should have been raised automatically and could not be. Raise one by hand for the difference only, and record what was done.";
