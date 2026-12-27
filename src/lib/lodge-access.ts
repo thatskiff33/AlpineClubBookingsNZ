@@ -7,10 +7,13 @@ import type { LodgeAccessKind, PrismaClient } from "@prisma/client";
 
 type LodgeAccessDb = Pick<PrismaClient, "memberLodgeAccess">;
 
+/** What a member is told at a lodge their BOOKING_RESTRICTION rows leave out. */
+export const LODGE_BOOKING_REFUSED_MESSAGE = "This member cannot book the selected lodge.";
+
 export class LodgeBookingEligibilityError extends Error {
   status: number;
 
-  constructor(message = "This member cannot book the selected lodge.") {
+  constructor(message = LODGE_BOOKING_REFUSED_MESSAGE) {
     super(message);
     this.name = "LodgeBookingEligibilityError";
     this.status = 403;

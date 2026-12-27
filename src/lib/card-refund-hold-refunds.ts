@@ -14,6 +14,18 @@ export function refundsToCheckSentence(stripeRefundIds: readonly string[]): stri
 export const APP_REFUND_HOLD_REASON =
   "The app made a refund that may already have paid this debt, or may have been counted toward another one, and the app cannot tell which (INV-PAY-147, #5535).";
 
+/** ALP-1129: what only the hold for a payment's debts taken together says (`refundsBeyondDebtsOn`); `heldOnRefundsBeyondDebts` reads it back. */
+export const REFUNDS_BEYOND_DEBTS_HOLD_REASON =
+  "Refunds already made on this payment come to more than the other debts they were for, so some or all of this debt may already be paid (INV-PAY-186).";
+
+/** What both of those holds tell an officer to count before paying, and to do if money is still owed. */
+export const COUNT_EVERYTHING_BEFORE_PAYING =
+  "The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund.";
+
+/** #5535: which of the refunds a hold names the app did not make; nothing where it made them all. */
+export const madeOutsideAppSentence = (stripeRefundIds: readonly string[]): string =>
+  stripeRefundIds.length === 0 ? "" : ` Made outside the app, not by it: ${stripeRefundIds.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`;
+
 /** #5535: what an officer does with a held row Stuck States cannot close as paid another way (`paidAnotherWayRefusal`). */
 export const HELD_ROW_NO_BANK_CLOSE_ADVICE =
   "If Stuck States does not offer Paid another way on this row, waiting will not bring it back: work out what the member is still short, pay only that by bank transfer if it is anything, write what you paid in Comments on the member's record, and tell whoever looks after the site. If a transfer already made is not in Comments, write it there too, and do not pay it again. The row then stays on Stuck States until a later release can close it: do not pay it a second time because it is still listed.";
@@ -56,12 +68,26 @@ export function heldOnAppRefund(lastError: string | null): boolean {
   return lastError?.includes(APP_REFUND_HOLD_REASON) ?? false;
 }
 
-/** Whether its own words tell an officer not to wait for the card: that hold, or one whose refund has failed since (#5535). */
-export function saysWaitingWillNotHelp(lastError: string | null): boolean {
-  return heldOnAppRefund(lastError) || (lastError?.includes(HELD_ROW_NO_BANK_CLOSE_ADVICE) ?? false);
+/** Whether it is the hold for a payment's debts taken together (`INV-PAY-186`). */
+export function heldOnRefundsBeyondDebts(lastError: string | null): boolean {
+  return lastError?.includes(REFUNDS_BEYOND_DEBTS_HOLD_REASON) ?? false;
 }
 
-/** The refunds a held row's last failure names; none when it failed any other way, or an older release held it. */
+/** Whether its own words tell an officer not to wait for the card: one of those holds, or one whose refund has failed since (#5535). */
+export function saysWaitingWillNotHelp(lastError: string | null): boolean {
+  return heldOnAppRefund(lastError) || heldOnRefundsBeyondDebts(lastError) || (lastError?.includes(HELD_ROW_NO_BANK_CLOSE_ADVICE) ?? false);
+}
+
+/**
+ * What `lastError` says once an officer closes a held row: the refunds it was held on, then how it was closed. What the officer
+ * did not pay of it, those refunds paid, so they hold no later debt (`refundsBeyondDebtsOn`).
+ */
+export function closedAfterHold(lastError: string | null, closedMarker: string): string {
+  const named = refundsToCheckIn(lastError);
+  return named.length === 0 ? closedMarker : `${refundsToCheckSentence(named)} ${closedMarker}`;
+}
+
+/** The refunds a held row's last failure names, and so it still does once closed (`closedAfterHold`); none when it failed any other way, or an older release held it. */
 export function refundsToCheckIn(lastError: string | null): string[] {
   const named = /^Stripe refunds? to check: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError ?? "");
   return named ? named[1]!.split(", ") : [];

@@ -916,7 +916,9 @@ describe("multi-transaction refund allocation (#1097)", () => {
     };
     // The slice-key check reads the ledger and marks in one transaction (#5535); its reads are this store's own rows.
     const tx = { ...ctx.store, paymentRecoveryOperation: recoveryStore, payment: { ...ctx.store.payment,
-      findUnique: vi.fn(async () => ({ ...ctx.payment, transactions: ctx.transactions, refunds: [...ctx.refunds.values()], recoveryOperations: [row], dashboardRefundAnswers: [] })) } };
+      findUnique: vi.fn(async () => ({ ...ctx.payment, transactions: ctx.transactions, refunds: [...ctx.refunds.values()], recoveryOperations: [row], dashboardRefundAnswers: [] })) },
+      // The payment's debts taken together (INV-PAY-186): none closed by bank, no cancellation, none moved.
+      manualRefundTask: { findMany: vi.fn(async () => []) }, bookingEvent: { findFirst: vi.fn(async () => null) }, cardRefundDashboardAnswer: { findMany: vi.fn(async () => []) } };
     Object.assign(mocks.prisma, ctx.store, { paymentRecoveryOperation: recoveryStore, $transaction: vi.fn(async (run: (store: typeof tx) => unknown) => run(tx)) });
     const made: Array<ReturnType<typeof stripeRefund> & { metadata: Record<string, string> }> = [];
     const remembered = new Map<string, (typeof made)[number]>();
@@ -937,7 +939,7 @@ describe("multi-transaction refund allocation (#1097)", () => {
     expect(ctx.refunds.size).toBe(0);
     // Stripe forgot its keys after 24 hours. Every subsequent send is new money.
     remembered.clear();
-    const after = await checkCardRefundResend({ operation, plan, stripeKeyPrefix: operation.idempotencyKey, transactions: ctx.transactions });
+    const after = await checkCardRefundResend({ operation, plan, holdRow: async () => false, stripeKeyPrefix: operation.idempotencyKey, transactions: ctx.transactions.map((row) => ({ ...row, status: row.status as PaymentStatus })) });
     expect(after).toEqual([{ ...plan[0], madeRefundId: "re_made_0" }, plan[1]]);
     await refundPlanOrRetryRefusals({ operation, plan: after, format: CLUB_FORMAT_TEST, refund: send });
     expect(mocks.processRefund).toHaveBeenCalledTimes(2);

@@ -5100,8 +5100,9 @@ is documented to be).
 Bounces read from the club's bounce mailbox (#5517, `INV-INT-048`). A club on
 any other mail server names, on Admin → Help & system → Email Deliverability, the
 mailbox its server sends "delivery failed" messages to. The `bounce-mailbox`
-job reads it every 30 minutes, and the mailbox adapter
-(`email/mailbox-bounce-feedback.ts`) turns each standard delivery status
+job reads it every 30 minutes, on the club's declared live site only
+(`INV-INT-057`: a copy is SKIPPED, an unconfirmed site's run fails, and neither
+connects), and the mailbox adapter (`email/mailbox-bounce-feedback.ts`) turns each standard delivery status
 notification into the same neutral bounce event, for one row only: a `QUEUED`,
 `SENT` or `FAILED` row created within 30 days whose `messageId` the report
 returns and whose `to` is the report's failed recipient. That row moves to
@@ -6847,9 +6848,16 @@ toward another debt since, so it stops the whole row for an officer (#5535). So 
 already used. A counted outside-app refund
 without a matching slice key since the debt's creation second stops the whole
 row for an officer; there is no amount matching, no adoption of such a refund
-and no debt close. An incomplete
-page or unavailable evidence fails the attempt without sending, using normal
-backoff. Marked slices are not sent or checked. The specialised combined-group
+and no debt close. The payment's other captured charges are read the same way,
+and last of all the payment's debts are taken together: where refunds that have
+gone out come to more than the other debts they were for, and what is left over
+falls on this row, it stops for an officer too (ALP-1129, `INV-PAY-186`). A held
+row keeps the names of the refunds it was held on when "Paid another way" closes
+it, so what they paid of it holds no later debt. The hold and its reason are
+one write, so a worker that stops leaves the row either held or untouched. A charge
+the row does not refund that Stripe says does not exist also stops the row at once,
+naming that charge. An incomplete page or unavailable evidence fails the attempt
+without sending, using normal backoff. Marked slices are not sent or checked. The specialised combined-group
 executors retain their own replay protocols.
 
 A refund Stripe answers `failed` or `canceled` on a booking edit, a cancellation
