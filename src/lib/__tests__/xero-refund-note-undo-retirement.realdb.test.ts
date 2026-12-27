@@ -135,6 +135,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     await db.bookingLedgerLine.deleteMany({ where: { bookingId: { in: BOOKING_IDS } } });
     await db.manualRefundTask.deleteMany({ where: { bookingId: { in: BOOKING_IDS } } });
     await db.bookingEvent.deleteMany({ where: { bookingId: { in: BOOKING_IDS } } });
+    await db.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
     await db.paymentRefund.deleteMany({ where: { paymentId: { in: PAYMENT_IDS } } });
     await db.paymentTransaction.deleteMany({ where: { paymentId: { in: PAYMENT_IDS } } });
     await db.payment.deleteMany({ where: { id: { in: PAYMENT_IDS } } });
@@ -162,15 +163,15 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   }
 
   /** A refund handed back by bank transfer, as the real writers record it: the closed task, its allocation and bank line. */
-  async function handBack(taskId: string, cents: number, at: { bookingId?: string; paymentId?: string; occurrenceKey?: string } = {}) {
+  async function handBack(taskId: string, cents: number, at: { bookingId?: string; paymentId?: string; occurrenceKey?: string; kind?: "EDIT_FINANCIAL_REVIEW" } = {}) {
     const bookingId = at.bookingId ?? BOOKING_ID;
     const paymentId = at.paymentId ?? PAYMENT_ID;
     const { applyLocalRefundAllocation } = await import("@/lib/payment-transactions");
     const { postHandBackLedgerLine } = await import("@/lib/booking-ledger-hand-back");
     await db.$transaction(async (tx) => {
       await tx.manualRefundTask.create({ data: {
-        id: taskId, bookingId, paymentId, kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: cents, raisedAmountCents: cents, occurrenceKey: at.occurrenceKey ?? null,
-        status: "COMPLETED", completedAt: new Date(), completedByMemberId: OFFICER_ID, reason: P,
+        id: taskId, bookingId, paymentId, kind: at.kind ?? "CANCELLED_BOOKING_HAND_BACK", amountCents: cents, raisedAmountCents: cents, occurrenceKey: at.occurrenceKey ?? null,
+        status: "COMPLETED", completedAt: new Date(), completedByMemberId: OFFICER_ID, reason: P, ...(at.kind ? { settlementDirection: "REFUND_TO_MEMBER" as const } : {}),
       } });
       await applyLocalRefundAllocation({ paymentId, amountCents: cents, store: tx });
       await postHandBackLedgerLine({ bookingId, lodgeId: LODGE_ID, manualRefundTaskId: taskId, amountCents: cents, refundMethod: "internet-banking", paymentSource: "INTERNET_BANKING", officerMemberId: OFFICER_ID, store: tx });
@@ -741,10 +742,10 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       db.xeroObjectLink.create({ data: { ...linkData(id, cents, { perDelta: true, ...metadata }), xeroObjectNumber: number, createdAt } });
     const openItem = (taskId: string) => db.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: { status: true } });
 
-    /** Two $60 refunds on the $200 payment: one whose note has another role, and the cancellation's, noted CN-0123, then retired and followed up. */
-    async function besideAnotherRefund(occurrenceKey: string) {
+    /** Two $60 refunds on the $200 payment: one no refund note answers, and the cancellation's, noted CN-0123, then retired and followed up. */
+    async function besideAnotherRefund(refund: () => Promise<void>) {
       await paid();
-      await handBack(`${P}beside`, 60_00, { occurrenceKey });
+      await refund();
       const noteId = await clubNote("cancellation", 60_00);
       await handBack(`${P}hand-back`, 60_00);
       await noted(noteId, 60_00, `${P}hand-back`);
@@ -754,10 +755,20 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await connectClub();
       return { noteId, taskId: item!.followUpTaskId! };
     }
-    const OTHER_ROLE_REFUNDS = [["an edit's refund", `edit-refund-hand-back:${MODIFICATION_ID}`], ["an appeal's refund", `refund-request-hand-back:${P}request`]] as const;
+    const accountCredit = async () => {
+      const { applyLocalRefundAllocation } = await import("@/lib/payment-transactions");
+      await db.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: 60_00, type: "CANCELLATION_REFUND", description: P, sourceBookingId: BOOKING_ID } });
+      await db.$transaction((tx) => applyLocalRefundAllocation({ paymentId: PAYMENT_ID, amountCents: 60_00, store: tx }));
+    };
+    const REFUNDS_NO_REFUND_NOTE_ANSWERS = [
+      ["an edit's refund", () => handBack(`${P}beside`, 60_00, { occurrenceKey: `edit-refund-hand-back:${MODIFICATION_ID}` })],
+      ["an appeal's refund", () => handBack(`${P}beside`, 60_00, { occurrenceKey: `refund-request-hand-back:${P}request` })],
+      ["a review's refund", () => handBack(`${P}beside`, 60_00, { kind: "EDIT_FINANCIAL_REVIEW", occurrenceKey: `${P}review` })],
+      ["account credit", accountCredit],
+    ] as const;
 
-    it.each(OTHER_ROLE_REFUNDS)("MUTATION (cash by role): %s makes no room for a note that was replaced by hand", async (_name, occurrenceKey) => {
-      const { taskId } = await besideAnotherRefund(occurrenceKey);
+    it.each(REFUNDS_NO_REFUND_NOTE_ANSWERS)("MUTATION (cash by role): %s makes no room for a note that was replaced by hand", async (_name, refund) => {
+      const { taskId } = await besideAnotherRefund(refund);
       // CN-0200 for the same $60, recorded by an officer on a failed refund-note job.
       await otherNote(await clubNote("by-hand", 60_00, { number: "CN-0200" }), "CN-0200", 60_00);
       const before = await books();
@@ -766,12 +777,12 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(await books()).toEqual(before);
     });
 
-    it.each(OTHER_ROLE_REFUNDS)("beside %s, a later separate refund with its own note does not stop the undo", async (_name, occurrenceKey) => {
-      const { taskId } = await besideAnotherRefund(occurrenceKey);
+    it.each(REFUNDS_NO_REFUND_NOTE_ANSWERS)("beside %s, a later separate refund with its own note does not stop the undo", async (_name, refund) => {
+      const { taskId } = await besideAnotherRefund(refund);
       await handBack(`${P}later`, 40_00);
       await otherNote(await clubNote("later", 40_00, { number: "CN-0200" }), "CN-0200", 40_00, { handBackTaskId: `${P}later` });
       await undo({ taskId });
-      expect(await books()).toMatchObject({ refunded: 160_00, detail: 160_00, bankLines: -160_00, noted: 100_00, followUps: ["COMPLETED"] });
+      expect(await books()).toMatchObject({ refunded: 160_00, detail: 160_00, noted: 100_00, followUps: ["COMPLETED"] });
     });
 
     /** Alex's one $120 refund with two notes: CN-0123 and a duplicate, CN-0124, which may or may not name the refund. */
