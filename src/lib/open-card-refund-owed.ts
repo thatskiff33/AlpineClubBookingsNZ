@@ -405,10 +405,17 @@ export function operationWindowTakes(
   operation: Pick<CardRefundOperationRow, "createdAt" | "status" | "succeededAt">,
   refund: Pick<RecordedCardRefundRow, "createdAt" | "stripeCreatedAt">,
 ): boolean {
-  if (flooredToSecond(operation.createdAt) > stripeMadeAt(refund).getTime()) return false;
+  if (!madeSince(operation.createdAt, refund)) return false;
   if (operation.status !== SUCCEEDED || operation.succeededAt === null) return true;
   return stripeMadeAt(refund).getTime() <= operation.succeededAt.getTime();
 }
+
+/** The raised end of that window alone: Stripe made it no earlier than a debt was raised, whenever its row closed. */
+export const madeSince = (raisedAt: Date, refund: Pick<RecordedCardRefundRow, "createdAt" | "stripeCreatedAt">) => flooredToSecond(raisedAt) <= stripeMadeAt(refund).getTime();
+
+/** #5535 (`INV-SSOT`): the same of a slice, which can be older than its row: an Undo's row owes a debt first raised at `owedSince`. */
+export const madeSinceSliceOwed = (rowRaisedAt: Date, owedSince: Date | undefined, refund: Pick<RecordedCardRefundRow, "createdAt" | "stripeCreatedAt">) =>
+  madeSince(rowRaisedAt, refund) || (owedSince !== undefined && madeSince(owedSince, refund));
 
 /**
  * Every card refund operation on one payment with its slices, each filled by
