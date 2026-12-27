@@ -19,8 +19,8 @@
  *
  * A standing refund of exactly the missing amount that nothing else has used, made since the debt was raised, pays it, as
  * the owed figure's own attribution reads one (`attributeRecordedRefunds`). STATED LIMIT, that attribution's too: an
- * unrelated refund of exactly that amount on that charge cannot be told apart from it, and of two equal unmarked debts
- * on one charge the total is right though which of them was paid may not be.
+ * unrelated refund of exactly that amount on that charge (on any charge, for a row with no plan) cannot be told apart
+ * from it, and of two equal unmarked debts on one charge the total is right though which of them was paid may not be.
  *
  * NOT READ HERE: a group organiser's card row (`isOrganiserChildRefundKey`). Its refund is one on the combined payment
  * and names no transaction on this one, so nothing here could find it. It is closed only by its executor or by a bank
