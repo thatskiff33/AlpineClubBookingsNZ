@@ -37,7 +37,8 @@ type Settled = PromiseSettledResult<unknown>;
 type PauseHook = (pid: number) => Promise<void>;
 type RawTx = Parameters<typeof backendPid>[0];
 
-function gate() {
+/** A promise a case opens by hand. */
+export function gate() {
   let open!: () => void;
   const opened = new Promise<void>((resolve) => { open = resolve; });
   return { open, opened };
@@ -137,7 +138,7 @@ export async function firstStandWhilePaused(
  * longest budget any copy had (1,200 polls); a shorter one only fails a slow
  * runner, it never proves more.
  */
-async function settledOrBlockedBy(
+export async function settledOrBlockedBy(
   prisma: PrismaClient,
   pending: Promise<unknown>,
   writerPid: number,

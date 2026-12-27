@@ -13,12 +13,13 @@
  *   pnpm exec vitest run src/lib/__tests__/admin-credit-deduction-correction.realdb.test.ts
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Prisma } from "@prisma/client";
 import { CreditNote, LineAmountTypes } from "xero-node";
 import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+import { arrivingWhilePaused, clearPauses, expectFulfilled, gate, previewMerge, settledOrBlockedBy } from "./support/member-merge-race";
+import { backendPid, RACE_TRANSACTION_BUDGET, raiseRaceTransactionBudget } from "./support/race-lock-waits";
 
 vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
@@ -38,8 +39,8 @@ const seam = vi.hoisted(() => ({
   onClubFormat: null as (() => Promise<void>) | null,
   /** How often a member merge found one of the two members' credit keys taken. */
   mergeFoundKeyBusy: 0,
-  /** Runs once inside the merge's transaction, straight after it takes both members' credit keys. */
-  onMergeKeysHeld: null as ((tx: Prisma.TransactionClient) => Promise<void>) | null,
+  /** Where a case can pause a merge: straight after it takes both members' credit keys. */
+  MERGE_HOLDS_KEYS: "member-merge-holds-credit-keys",
 }));
 vi.mock("@/lib/club-format-server", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/club-format-server");
@@ -55,6 +56,7 @@ vi.mock("@/lib/club-format-server", async (importOriginal) => {
 });
 vi.mock("@/lib/member-credit-ledger-lock", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/member-credit-ledger-lock");
+  const { pauseIn } = await import("./support/member-merge-race");
   return {
     ...real,
     tryLockMemberCreditLedgers: async (...args: Parameters<typeof real.tryLockMemberCreditLedgers>) => {
@@ -64,9 +66,7 @@ vi.mock("@/lib/member-credit-ledger-lock", async (importOriginal) => {
         if (error instanceof real.MemberCreditLedgerBusyError) seam.mergeFoundKeyBusy += 1;
         throw error;
       }
-      const once = seam.onMergeKeysHeld;
-      seam.onMergeKeysHeld = null;
-      await once?.(args[1]);
+      await pauseIn(seam.MERGE_HOLDS_KEYS, args[1]);
     },
   };
 });
@@ -86,7 +86,6 @@ let db: (typeof import("@/lib/prisma"))["prisma"];
 let credit: typeof import("@/lib/member-credit");
 let worker: typeof import("@/lib/xero-admin-credit-deduction-correction");
 let cancel: typeof import("@/lib/admin-credit-deduction-cancel");
-let merge: typeof import("@/lib/member-merge");
 let lots: typeof import("@/lib/xero-applied-credit-lots");
 let mirror: typeof import("@/lib/xero-credit-note-mirror");
 let claim: typeof import("@/lib/xero-operation-claim");
@@ -161,8 +160,6 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
     credit = await import("@/lib/member-credit");
     worker = await import("@/lib/xero-admin-credit-deduction-correction");
     cancel = await import("@/lib/admin-credit-deduction-cancel");
-    // Loaded here, not on first use: a merge is started while a worker's transaction, limited to five seconds, is held open.
-    merge = await import("@/lib/member-merge");
     lots = await import("@/lib/xero-applied-credit-lots");
     mirror = await import("@/lib/xero-credit-note-mirror");
     claim = await import("@/lib/xero-operation-claim");
@@ -179,7 +176,6 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
 
   afterEach(() => {
     seam.onClubFormat = null;
-    seam.onMergeKeysHeld = null;
     override.resetXeroClientForTests();
     resetRateLimits();
   });
@@ -586,16 +582,17 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
   describe("against a member merge (ALP-1206)", () => {
     const COMPLETE = "member.credit.deduction.xero_correction.complete";
 
+    // The worker and cancel open their transactions with no options; see RACE_TRANSACTION_BUDGET.
+    let restoreBudget: () => void;
+    beforeEach(() => { restoreBudget = raiseRaceTransactionBudget(db); });
+    afterEach(() => {
+      restoreBudget();
+      clearPauses();
+    });
+
     /** The officer's preview of merging MEMBER into SURVIVOR; the returned call runs that merge, which deletes MEMBER. */
-    async function previewedMerge() {
-      const pair = { masterId: SURVIVOR, loserId: MEMBER, actorMemberId: APPROVER };
-      const preview = await merge.buildMemberMergePreview(pair);
-      expect(preview.blockers).toEqual([]);
-      return async () => {
-        await merge.executeMemberMerge({ ...pair, previewToken: preview.previewToken, confirmationText: preview.confirmationPhrase });
-      };
-    }
-    const mergeIntoSurvivor = async () => (await previewedMerge())();
+    const previewedMerge = () => previewMerge(SURVIVOR, MEMBER, APPROVER);
+    const mergeIntoSurvivor = async () => { await (await previewedMerge())(); };
 
     /** Runs `work` once, just before the named Xero call is sent. */
     function beforeXeroCall(name: string, work: () => Promise<void>) {
@@ -615,38 +612,21 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
 
     /** Another session that takes one lock and keeps it until `release`. */
     async function holdInAnotherSession(take: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<unknown>) {
-      const gate = Promise.withResolvers<void>();
-      const holding = Promise.withResolvers<number>();
+      const held = gate();
+      const letGo = gate();
+      let pid = 0;
       const done = db.$transaction(async (tx) => {
         await take(tx);
-        const [self] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid()::int AS pid`;
-        holding.resolve(self!.pid);
-        await gate.promise;
-      }, { timeout: 30_000 });
-      done.catch(holding.reject);
-      const pid = await holding.promise;
-      return { pid, release: async () => { gate.resolve(); await done; } };
+        pid = await backendPid(tx);
+        held.open();
+        await letGo.opened;
+      }, RACE_TRANSACTION_BUDGET);
+      await Promise.race([held.opened, done]);
+      return { pid, release: async () => { letGo.open(); await done; } };
     }
     type Holder = Awaited<ReturnType<typeof holdInAnotherSession>>;
     /** Another writer of the surviving member's credit. It holds their key and nothing else. */
     const holdSurvivorKey = () => holdInAnotherSession((tx) => credit.lockMemberCreditLedger(SURVIVOR, tx));
-
-    /** Waits until some session is blocked by `holder`, or `run` ends without ever waiting on it. */
-    async function waitsOn(holder: () => Holder | undefined, run: Promise<unknown>): Promise<boolean> {
-      let ended = false;
-      const end = () => { ended = true; };
-      run.then(end, end);
-      return vi.waitFor(async () => {
-        if (ended) return false;
-        const pid = holder()?.pid;
-        if (pid === undefined) throw new Error("the lock holder has not started");
-        const [row] = await db.$queryRaw<{ n: number }[]>`
-          SELECT count(*)::int AS n FROM pg_stat_activity
-          WHERE datname = current_database() AND ${pid}::int = ANY(pg_blocking_pids(pid))`;
-        if (row!.n === 0) throw new Error("no session is waiting on the holder yet");
-        return true;
-      }, { timeout: 20_000, interval: 20 });
-    }
 
     /** A 25.01 deduction from a 100.00 note, approved and waiting for its worker. */
     async function reservedDeduction() {
@@ -677,13 +657,16 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       expectStepUnwritten: () => Promise<void>,
     ) {
       let holder: Holder | undefined;
+      const survivorKeyHeld = gate();
       mergeAt(async () => {
         await mergeIntoSurvivor();
         holder = await holdSurvivorKey();
+        survivorKeyHeld.open();
       });
       const run = runWorker(seeded.correctionId);
       try {
-        expect(await waitsOn(() => holder, run), "the worker waits on the surviving member's key").toBe(true);
+        await Promise.race([survivorKeyHeld.opened, run]);
+        expect(await settledOrBlockedBy(db, run, holder!.pid, "the worker"), "the worker waits on the surviving member's key").toBe("waiting");
         await expectStepUnwritten();
       } finally {
         await holder?.release();
@@ -728,31 +711,9 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
 
     it("a merge still running when the worker takes the old key: the worker waits for it, then follows the credit it moved", async () => {
       const seeded = await reservedDeduction();
-      const runMerge = await previewedMerge();
-      const gate = Promise.withResolvers<void>();
-      let mergeSession: Holder | undefined;
-      let merging: Promise<void> | undefined;
-      beforeXeroCall("getCreditNote", async () => {
-        const holding = Promise.withResolvers<number>();
-        seam.onMergeKeysHeld = async (tx) => {
-          const [self] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid()::int AS pid`;
-          holding.resolve(self!.pid);
-          await gate.promise;
-        };
-        merging = runMerge();
-        merging.catch(holding.reject);
-        mergeSession = { pid: await holding.promise, release: async () => gate.resolve() };
-      });
-      const run = runWorker(seeded.correctionId);
-      try {
-        expect(await waitsOn(() => mergeSession, run), "the worker waits on the running merge").toBe(true);
-        expect(await correctionOf(seeded.requestId)).toMatchObject({ status: "RESERVED", memberId: MEMBER, providerMutationStartedAt: null });
-      } finally {
-        gate.resolve();
-        await Promise.allSettled([run, merging]);
-      }
-      await run;
-      await merging;
+      const { held: merged, arrived: worked } = await arrivingWhilePaused(db, seam.MERGE_HOLDS_KEYS, await previewedMerge(), () => runWorker(seeded.correctionId));
+      expectFulfilled(merged);
+      expectFulfilled(worked);
       await expectCompletedOnSurvivor(seeded);
       await expectNoticeOnSurvivor(seeded.requestId);
     });
@@ -767,7 +728,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       let merged = false;
       let merging: Promise<void> | undefined;
       try {
-        expect(await waitsOn(() => line, run), "the worker is inside its line transaction").toBe(true);
+        expect(await settledOrBlockedBy(db, run, line.pid, "the worker"), "the worker is inside its line transaction").toBe("waiting");
         merging = runMerge().then(() => { merged = true; });
         merging.catch(() => undefined);
         await vi.waitFor(() => expect(merged || seam.mergeFoundKeyBusy > 0).toBe(true), { timeout: 20_000, interval: 20 });
@@ -820,7 +781,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       let merged = false;
       let merging: Promise<void> | undefined;
       try {
-        expect(await waitsOn(() => operation, cancelling), "the cancel is inside its transaction").toBe(true);
+        expect(await settledOrBlockedBy(db, cancelling, operation.pid, "the cancel"), "the cancel is inside its transaction").toBe("waiting");
         merging = runMerge().then(() => { merged = true; });
         merging.catch(() => undefined);
         await vi.waitFor(() => expect(merged || seam.mergeFoundKeyBusy > 0).toBe(true), { timeout: 20_000, interval: 20 });
