@@ -125,16 +125,19 @@ interface SettlingShare {
  * Asks Xero once more, after the settlement committed and with no lock held, for
  * the invoice it never answered for. True only where the share may now be billed
  * on its own. The officer's request waits on it: one try of each write
- * (`tryOnce`), ended after 30 seconds. Never throws.
+ * (`tryOnce`), ended after 30 seconds. Never throws. A caller with no single
+ * share of its own, or nothing to bill, asks nothing.
  */
-export async function repeatUnansweredInvoiceForShare(share: SettlingShare & { createdByMemberId?: string; format: ClubFormat }): Promise<boolean> {
-  const { bookingModificationId, reviewTaskId } = share;
+export async function repeatUnansweredInvoiceForShare({
+  bookingModificationId, reviewTaskId, totalCents, shareCents, createdByMemberId, format,
+}: Omit<SettlingShare, "reviewTaskId" | "shareCents"> & { reviewTaskId: string | null; shareCents: number | null; createdByMemberId?: string; format: ClubFormat }): Promise<boolean> {
+  if (reviewTaskId === null || shareCents === null || shareCents <= 0) return false;
   try {
     const request = await attemptToRepeat(bookingModificationId);
     if (!request) return false;
     const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
-    const { retryRowId } = await retryXeroSyncOperation(request.operationId, share.format, { createdByMemberId: share.createdByMemberId, repeatOnly: true });
-    const mismatch = retryRowId ? await mismatchWith(request, retryRowId, share) : "the retry left no row";
+    const { retryRowId } = await retryXeroSyncOperation(request.operationId, format, { createdByMemberId, repeatOnly: true });
+    const mismatch = retryRowId ? await mismatchWith(request, retryRowId, { bookingModificationId, reviewTaskId, totalCents, shareCents }) : "the retry left no row";
     if (mismatch === null) return true;
     logger.warn({ bookingModificationId, reviewTaskId, operationId: request.operationId, retryRowId, mismatch }, "Repeated an unanswered supplementary Xero invoice, but it does not match what was stored, so the settled share is left to an officer (ALP-1179)");
   } catch (err) {

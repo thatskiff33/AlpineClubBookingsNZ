@@ -1031,6 +1031,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-supplementary-invoice-retry-claim` | An officer's retry claiming its own RUNNING row, or putting a late capture's released invoice back in the queue, in one short transaction under the enqueue's keys, before any Xero lookup (ALP-1125). |
 | `xero-supplementary-invoice-share-repeat` | A share settling just after an extra invoice went unanswered: while Xero still knows the key, asks once more for that same stored invoice, and lets the share be billed beside it only where everything that came back matches what was stored (ALP-1179, `INV-PAY-183`). |
 | `xero-supplementary-invoice-mark` | An officer's mark (non-replayable, or resolved) on a failed extra invoice, written under the keys a Retry claims its row under and rolled back where one started beside it (ALP-1179). |
+| `xero-resolve-mark` | The resolve route's mark on any row that asks for no credit note number: an extra invoice's under those keys (`xero-supplementary-invoice-mark`), any other's written first and withdrawn where a Retry is found running beside it. |
 | `xero-supplementary-invoice-send-gate` | The last question before every supplementary invoice create, asked under the changes' keys: is this claim still live, and is no other invoice for the same money in Xero or on its way (ALP-1125). It also puts every try of the call through one check that Xero still remembers the key (ALP-1154). It includes the organiser-extra waiver check (#4299). |
 | `xero-request-time-limit` | A time limit on one Xero request, kept on the wire (ALP-1154): a request made inside `withXeroRequestTimeLimit` is aborted at the limit and its socket closed, and reads as unanswered. Only the supplementary invoice create asks for one (30 seconds); every other Xero call goes out as before. |
 | `xero-cooldown-refusal` | Recognises a call the app's own Xero cooldown refused before it left, so the send it stamped can be taken back. |
@@ -3575,6 +3576,8 @@ on `manuallyResolvedAt`.
   only when the same check would keep the first mark. What remains: clock skew
   between the instance that wrote the mark and the one that stamped the retry,
   and a caller of `retryXeroSyncOperation` that bypassed the drain (none today).
+  An extra invoice's mark instead looks before it commits, under the keys a
+  retry claims its row under (`markResolvedInXero`, ALP-1179).
   A queued retry that stood down because it read a mark later withdrawn records
   that nothing ran and the operation may be unresolved. A stuck running retry
   points the officer at **Reset stale running operations**.

@@ -289,8 +289,8 @@ export type UncollectedEditReviewChargeCause = "ask-closed" | "ask-not-raised" |
  *     to bill it by hand.
  *   * `withheld` - a second invoice was DELIBERATELY not raised, because one
  *     for the change was on its way, or may already be in Xero, and could still
- *     bill this share or could not be shown not to (#3193 fix round, ALP-1125; the cases are on
- *     `XeroSupplementaryInvoiceEnqueueOutcome`). Which way it went is not
+ *     bill this share or could not be shown not to (#3193 fix round, ALP-1125;
+ *     the cases are on `XeroSupplementaryInvoiceEnqueueOutcome`). Which way it went is not
  *     knowable here, so the record says what to check rather than what to do.
  *   * `unavailable` - the caller holds no single settled share to bill, so
  *     raising anything would mean inventing a figure. The recovery replay is the
@@ -379,21 +379,9 @@ export async function recordShortEditReviewChargeInvoice({
 
   // #3193 fix round: an in-flight ask is not evidence that this share went
   // unbilled, so it buys no second invoice, unless a repeat settles it. Docblock above.
-  const knownSent =
-    outcome === "short-sent" ||
-    (reviewTaskId !== null &&
-      shareCents !== null &&
-      shareCents > 0 &&
-      (await repeatUnansweredInvoiceForShare({ bookingModificationId, reviewTaskId, totalCents, shareCents, createdByMemberId, format })));
-  const secondAsk: EditReviewSecondAskOutcome = knownSent
-    ? await raiseSecondEditReviewChargeInvoice({
-        bookingId,
-        bookingModificationId,
-        reviewTaskId,
-        shareCents,
-        createdByMemberId,
-      })
-    : "withheld";
+  const share = { bookingModificationId, reviewTaskId, shareCents, createdByMemberId };
+  const knownSent = outcome === "short-sent" || (await repeatUnansweredInvoiceForShare({ ...share, totalCents, format }));
+  const secondAsk: EditReviewSecondAskOutcome = knownSent ? await raiseSecondEditReviewChargeInvoice({ ...share, bookingId }) : "withheld";
 
   if (secondAsk === "raised" && shareCents !== null) {
     await recordSecondEditReviewChargeInvoice({

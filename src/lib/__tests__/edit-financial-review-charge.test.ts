@@ -1992,20 +1992,6 @@ describe("a share that could not join the Xero invoice (#3170 fix round, F2)", (
     expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    ["no review task", { reviewTaskId: null, shareCents: 3000 }],
-    ["no one share", { reviewTaskId: "task-2", shareCents: null }],
-    ["a share of nothing", { reviewTaskId: "task-2", shareCents: 0 }],
-  ])("MUTATION: a caller holding %s asks for nothing again (ALP-1179)", async (_which, share) => {
-    mocks.repeatUnansweredInvoiceForShare.mockResolvedValue(true);
-    const { recordShortEditReviewChargeInvoice } = await import("@/lib/edit-financial-review-charge-request");
-    await recordShortEditReviewChargeInvoice({
-      outcome: "short-in-flight", bookingId: "booking-1", bookingModificationId: "mod-1", memberId: "member-1", totalCents: 23000, format: CLUB_FORMAT_TEST, ...share,
-    } as Parameters<typeof recordShortEditReviewChargeInvoice>[0]);
-    expect(mocks.repeatUnansweredInvoiceForShare).not.toHaveBeenCalled();
-    expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).not.toHaveBeenCalled();
-  });
-
   /**
    * A throw is the same ending as a refusal, and it must not take the completion
    * with it: the money question is settled and committed by this point, so the

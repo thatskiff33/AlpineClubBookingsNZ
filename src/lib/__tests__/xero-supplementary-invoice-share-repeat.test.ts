@@ -131,6 +131,17 @@ describe("asking Xero once more before a share is billed", () => {
     expect(db.retry).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["no review task", { reviewTaskId: null, shareCents: 3_000 }],
+    ["no one share", { reviewTaskId: "task-1", shareCents: null }],
+    ["a share of nothing", { reviewTaskId: "task-1", shareCents: 0 }],
+  ])("MUTATION: asks nothing for a caller holding %s", async (_which, share) => {
+    lostNinety();
+    answers();
+    expect(await repeatUnansweredInvoiceForShare({ bookingModificationId: CHANGE, totalCents: 12_000, format: CLUB_FORMAT_TEST, ...share })).toBe(false);
+    expect(db.retry).not.toHaveBeenCalled();
+  });
+
   it("leaves the share to an officer where the repeat is refused or fails, and never throws", async () => {
     lostNinety();
     db.retry.mockRejectedValue(new Error("socket hang up"));
