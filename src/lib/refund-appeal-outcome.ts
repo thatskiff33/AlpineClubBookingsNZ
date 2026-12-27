@@ -149,6 +149,10 @@ function isApproved(request: { status: string }) {
   return request.status === "APPROVED";
 }
 
+/**
+ * The bank or cash part of each approved appeal, by request id: still owed, dismissed, and the part of that the member
+ * declined. The officers' list reads it inside `readApprovedAppealOutcomes`; a personal data export reads it alone.
+ */
 export async function readAppealHandBacks(
   db: Pick<PrismaClient, "manualRefundTask">,
   requests: ReadonlyArray<{ id: string; status: string }>,

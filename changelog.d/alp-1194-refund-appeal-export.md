@@ -1,1 +1,1 @@
-- The personal data download and subject access report now show how much of an approved bank or cash refund the member declined, alongside the original approval.
+- **A member's personal data file now shows the part of an approved refund they declined (#5740).** When a member declined the bank or cash part of an approved refund appeal, the personal data download and the subject access report still listed only the full approved amount. Each refund request now gives the declined amount beside it.
