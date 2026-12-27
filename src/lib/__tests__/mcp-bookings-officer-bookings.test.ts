@@ -792,7 +792,7 @@ describe("release_admin_capacity_hold", () => {
       adminCapacityHoldByMemberId: "officer-2",
       originBookingRequest: null,
     });
-    h.prisma.booking.update.mockResolvedValue({});
+    h.prisma.booking.updateMany.mockResolvedValue({ count: 1 });
 
     const { connection, browser } = await expectActionContract({
       actionId: "release_admin_capacity_hold",
@@ -801,8 +801,8 @@ describe("release_admin_capacity_hold", () => {
     });
 
     expect(h.requireAdmin).toHaveBeenCalledWith(BOOKINGS_EDIT);
-    expect(h.prisma.booking.update).toHaveBeenCalledWith({
-      where: { id: "booking-1" },
+    expect(h.prisma.booking.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "booking-1" }),
       data: { adminCapacityHoldAt: null, adminCapacityHoldByMemberId: null },
     });
     expect(connection).toEqual({ success: true });
