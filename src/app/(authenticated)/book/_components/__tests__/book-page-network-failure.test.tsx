@@ -204,6 +204,18 @@ describe.each([
   });
 });
 
+// A rule is only "not met" when the reply says so and says why.
+it.each([
+  ["a reason but no verdict", { message: "Saturday stays need two nights." }],
+  ["a verdict but no reason", { valid: false, message: null }],
+])("does not take %s as an answer from the booking rules", async (_name, body) => {
+  stubFetch({ firstCheck: { address: "/api/booking-policies/check", answer: () => Response.json(body) } });
+  render(<BookPage />);
+  fireEvent.click(await screen.findByText("pick test dates"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(`The booking rules for these dates ${NOT_CHECKED}`));
+  expect(screen.queryByText("add test guest")).not.toBeInTheDocument();
+});
+
 it("still shows the club's own rule when the dates do not meet it", async () => {
   stubFetch({
     firstCheck: {
