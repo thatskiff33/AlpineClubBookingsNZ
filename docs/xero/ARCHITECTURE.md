@@ -1100,7 +1100,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-resolve-refund-note` | "Resolve by hand" on a FAILED payment refund-note create that names no note (#4421, `INV-INT-028`): which rows ask for the Xero note's number (`refundNoteResolveShape`, `resolveCreditNotePrompt`), the note's check (reusing `verifyHandMadeRefundNote`), the `lock(1)`-then-Payment-row claim that records it on the row and as the payment's link (`writeHandMadeRefundNoteLink`), refusing a retry that ran or a note any other create row or link records, and the withdrawal that retires both (alerting if it fails). It also carries the resolve route's refund-note half (`resolveRecordingRefundNote`, `withdrawRecordedNoteOrAlert`, `answerExistingResolveMark`), and `xero-operation-resolve-guards.ts` its other pre-mark checks and plain mark writes, so the route stays a thin handler. Its words live in `bank-refund-void-follow-up-copy.ts`; the operator reason bounds in `xero-operation-resolution.ts`. |
 | `xero-resolve-reversal-invoice` | "Resolve by hand" on a failed card refund's reversal invoice (ALP-1102, `INV-INT-054`): the operations list's question (`readResolveReversalPrompts`), the check of the invoice the officer made (`verifyHandMadeReversalInvoice`, sharing its reading rules with the refund note's in `xero-hand-made-document`), and the `lock(1)`-then-Payment-row claim that links it or records that none was made. The same claim records the invoice made in place of one voided in Xero, on a finished row too (ALP-1160). Its words live in `xero-resolve-reversal-copy.ts`; which rows are still unsaid is `xero-card-refund-reversal-outbox.ts`'s. |
 | `xero-credit-sync-checker` | #2501 detect-and-warn reconciliation of **applied account credit**: compares each booking's stamped `BOOKING_APPLIED` sum (BookingApp's known credit, the same figure the #2483 email nets from) against its live Xero invoice `amountCredited`, and warns admins on drift with the exact per-booking amount. Read-only, idempotent, fail-safe. See "Credit-sync drift checker" below. |
-| `xero-cash-credit-conversion`, `xero-cash-credit-backing`, `xero-cash-credit-mismatches`, `xero-cash-credit-deductions`, `xero-cash-credit-earlier-grants`, `xero-cash-credit-grant-deductions`, `xero-cash-credit-overlap-mark` | #5204, #5682: turning a document into credit (the cap, the fresh Xero read, the document key), what each document still backs, the queue's out-of-step flags, an officer's deduction of backed credit, the earlier own-money grants that may be the same money and what was deducted from them, and finance's mark that such an overlap was sorted in Xero. See "Turning a document into credit (#5204)" below. |
+| `xero-cash-credit-conversion`, `xero-cash-credit-backing`, `xero-cash-credit-mismatches`, `xero-cash-credit-deductions`, `xero-cash-credit-earlier-grants`, `xero-cash-credit-grant-deductions`, `xero-cash-credit-overlap-mark`, `xero-cash-credit-named-deduction` | #5204, #5682: turning a document into credit (the cap, the fresh Xero read, the document key), what each document still backs, the queue's out-of-step flags, an officer's deduction of backed credit, the earlier own-money grants that may be the same money and what was deducted from them, finance's mark that such an overlap was sorted in Xero, and a deduction that names the duplicate it is for. See "Turning a document into credit (#5204)" below. |
 | `own-money-receipt`, `own-money-overpayment-payload`, `xero-own-money-overpayment`, `own-money-receipt-findings` | #5527: a member's own money recorded as a Xero receive overpayment: the waiting-lot rule and the queueing, the outbox payload, the worker that creates or adopts the receipt and stamps the lot, and the unmatched and possible-duplicate checks. See "A member's own money recorded as a receipt (#5527)" below. |
 | `xero-cash-credits` | #5204: the snapshot of unallocated receive overpayments and prepayments (`XeroCashCredit`) and the finance queue read from it. Read-only toward Xero; a refresh reads every page before it writes, and an older read never overwrites a newer one. See "Unallocated overpayments and prepayments (#5204)" below. |
 | `xero-cash-credit-slices`, `xero-cash-credit-allocation`, `xero-cash-credit-refusal`, `xero-cash-credit-problems`, `xero-cash-credit-return-payload`, `xero-applied-credit-removal-outbox` | #5204: credit backed by one of those documents. The ledger side of a spend and a hand-back (slices, return records, the queued return), the Xero side (allocate at spend, remove at return), the refusal codes and words, the one judgement of what needs finance that the queue and the repair check both read, the return's outbox payload, and the outbox's one branch for a deallocation or a return. See "Spending and returning backed credit (#5204)" below. |
@@ -6583,12 +6583,26 @@ credit, journal entry, Xero operation or member notice, only an audit row. An
 approved mark ends the advice to deduct for its cents of that grant on every
 document and never frees room to convert. So where finance settles the
 held-back part before the rest is converted, that room stays lost and no mark
-is offered; the queue tells officers to convert first. While a mark waits, the
+is offered; the queue tells officers to convert first, and the guide says how to
+put it right. While a mark waits, the
 approval screens show the second officer what the document held at the last
 refresh, how much had left it outside the app beyond approved marks and the
 credit converted from it, and any converted credit Xero no longer holds, which
 no mark settles (`overlapMarkXeroFigures`). Those amounts are left out when the
 queue would not judge the reading, and showing them makes no Xero call.
+
+**A deduction that names its duplicate** (#5682, ALP-1205, `INV-PAY-187`,
+`xero-cash-credit-named-deduction.ts`). An ordinary deduction takes the
+member's oldest credit, which may be goodwill or another overpayment's. This
+one stores the same two names as a mark, on a negative request, and takes only
+credit converted from the named document (`planNamedCreditDeduction`), as the
+same document-stamped row. Its cap (`namedDeductionCapCents`) is the least of
+the grant's own open advice, the document's advice for approved grants and the
+member's free credit from the document. Approved, it answers the advice for
+those cents of that grant on every document. What it puts back on the document
+is not room to convert: the queue lists it as already deducted, for finance to
+resolve in Xero. Approval reads the document from Xero first; the deduction
+itself sends nothing there.
 
 **Out of step with the app.** The queue lists, above the table, each document
 whose credit disagrees with Xero (`xero-cash-credit-mismatches.ts`, from the
@@ -6734,7 +6748,7 @@ cleared while Xero still shows the credit allocated to it.
 **A deduction takes backed credit last** (`INV-PAY-173`, owner decision 3 of
 17 Nov 2026). An officer's deduction (`INV-INT-045`) takes the member's
 unbacked credit first, then credit-note credit, and only then what the backed
-lots still hold free, as a negative `ADMIN_ADJUSTMENT` row stamped with the
+lots still hold free, oldest first, as a negative `ADMIN_ADJUSTMENT` row stamped with the
 document (`xero-cash-credit-deductions.ts`). The loader places it on the
 document's oldest lot with free credit, treating a booking's held cents as
 drawn even on the engine's retry of that booking, so a retry re-plans the

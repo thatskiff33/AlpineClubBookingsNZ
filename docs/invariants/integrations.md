@@ -669,14 +669,14 @@ to the cent. It never raises a second credit note.
 - **Reserved, then corrected.** Approval writes the deduction under the member's
   credit-ledger lock as write-down rows stamped with the note
   (`reserveNotedCreditDeduction`) and queues one
-  `ADMIN_CREDIT_DEDUCTION_CORRECTION`. Noteless credit is taken first. A grant
-  note still queued refuses the deduction.
+  `ADMIN_CREDIT_DEDUCTION_CORRECTION`. Noteless credit goes first; one
+  naming a duplicate takes no note (`INV-PAY-187`). A queued grant note refuses
+  it.
 - **Void or bill back, one line per note.** A note is voided only when it funds
   one lot, wholly unused and taken whole. Otherwise the app raises an unemailed
   invoice for only the cents taken back, with the note's contact, account and
   tax basis, and allocates it to the note. `correctXeroCreditNote`
-  (`xero-credit-note-correction.ts`) is the one helper, for #4517 and #5204 to
-  reuse.
+  (`xero-credit-note-correction.ts`) is the one helper.
 - **Applied once.** Each write has its own `buildXeroIdempotencyKey` key. A
   retry reads the note and finds the invoice by reference before writing. A
   note changed in Xero, or with mixed lines, fails without a write; several
