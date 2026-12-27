@@ -25,6 +25,10 @@ const h = vi.hoisted(() => ({
   /** Every write and lock, in the order it happened. */
   calls: [] as string[],
   transactionOptions: [] as unknown[],
+  /** Who each recorded undo names, and each owed recount cleared. */
+  recordedBy: [] as unknown[],
+  recordFails: false,
+  cleared: [] as unknown[],
   readerDeps: [] as unknown[],
   requireConnection: vi.fn(), assertTenant: vi.fn(), organisation: vi.fn(), totals: vi.fn(), otherTotals: vi.fn(), reaches: vi.fn(),
   note: vi.fn(), invoice: vi.fn(), expectation: vi.fn(), recount: vi.fn(), resolve: vi.fn(), refuseReplaced: vi.fn(), restore: vi.fn(),
@@ -68,8 +72,12 @@ vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => {
       for (const link of real.inRestoreOrder(links as Parameters<typeof real.inRestoreOrder>[0])) await h.restore(tx, link, note);
     },
     storedRefundNoteLinks: async (creditNoteId: string) => h.links.filter((link) => link.xeroObjectId === creditNoteId).map((link) => structuredClone(link)),
-    followUpsOfRetiredNote: async (_db: unknown, paymentId: string, creditNoteId: string) =>
-      h.tasks.filter((task) => task.paymentId === paymentId && task.creditNoteId === creditNoteId).map(({ id, status, amountCents }) => ({ id, status, amountCents })),
+    openFollowUpsOf: async (_db: unknown, retired: Link[]) => h.tasks
+      .filter((task) => task.status === "OPEN" && retired.some((link) => link.localModel === "Payment" && link.localId === task.paymentId && link.xeroObjectId === task.creditNoteId))
+      .sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ id, status, amountCents }) => ({ id, status, amountCents })),
+    recordRetirementUndoneBy: async (_tx: unknown, by: unknown, _note: unknown, lifted: Link[]) => {
+      if (h.recordFails) throw new Error("audit log unavailable"); h.recordedBy.push(by); h.calls.push(`record who undid ${lifted.map((link) => link.id).join(", ")}`); },
+    clearRecountOwed: async (_db: unknown, creditNoteId: string, undoneAt: string[]) => { if (undoneAt.length > 0) h.cleared.push([creditNoteId, undoneAt]); },
     refuseReplacedRetiredNote: h.refuseReplaced, retiredLinkFigureCents: h.figure,
   };
 });
@@ -142,6 +150,7 @@ const stored = (id: string) => h.links.find((row) => row.id === id)!;
 
 const undo = (target: { taskId: string } | { linkId: string } = { linkId: "link-1" }, over: Partial<{ confirmedTenantId: string; reason: string }> = {}) =>
   undoRefundNoteRetirement({ target, confirmedTenantId: TENANT, reason: "Retired against the wrong organisation", actorId: "officer-2", format: CLUB_FORMAT_TEST, ...over });
+const BY = { actorId: "officer-2", reason: "Retired against the wrong organisation", bookingId: "booking-1", organisationName: "Tokoroa Alpine Club", tenantId: TENANT };
 /** The refusal an officer reads, and the audit facts that travel with it. */
 async function refusal(run: Promise<unknown>) {
   const error = await run.then(() => null, (thrown: unknown) => thrown);
@@ -165,6 +174,9 @@ beforeEach(() => {
   h.payments = new Map([["pay-1", { bookingId: "booking-1" }], ["pay-2", { bookingId: "booking-2" }]]);
   h.calls = [];
   h.transactionOptions = [];
+  h.recordedBy = [];
+  h.recordFails = false;
+  h.cleared = [];
   h.readerDeps = [];
   h.onPaymentLock = null;
   h.organisation.mockResolvedValue({ organisationName: "Tokoroa Alpine Club", tenantId: TENANT });
@@ -205,7 +217,7 @@ describe("the $120 refund note retired by mistake (#5678, INV-PAY-186)", () => {
     expect(h.resolve).toHaveBeenCalledWith({
       taskId: "task-1", resolution: "completed", note: "Retired against the wrong organisation", actingMemberId: "officer-2",
       confirmedAmountCents: null, direction: null, recordedNightPrices: null,
-      bankRefundVoidAnswer: { answer: "retirement-undone", note: { creditNoteId: "cn-1", creditNoteNumber: "CN-0120", amountCents: 12_000, status: "AUTHORISED", total: 120, updatedDateUTC: "2026-06-30T21:15:04.000Z" } },
+      bankRefundVoidAnswer: { answer: "retirement-undone", by: BY, note: { creditNoteId: "cn-1", creditNoteNumber: "CN-0120", amountCents: 12_000, status: "AUTHORISED", total: 120, updatedDateUTC: "2026-06-30T21:15:04.000Z" } },
     }, CLUB_FORMAT_TEST);
     // The completion restored the link, so the undo opens no transaction of its own.
     expect(h.calls).toEqual(["complete task-1"]);
@@ -239,7 +251,8 @@ describe("the $120 refund note retired by mistake (#5678, INV-PAY-186)", () => {
   it("restores a link no follow-up holds under lock(1), then the Payment row, then the link, and checks again under them", async () => {
     // A card refund's note, or a bank refund's the nightly follow-up has not reached yet: no item is open.
     const result = await undo();
-    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "restore link-1", "COMMIT"]);
+    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "restore link-1", "record who undid link-1", "COMMIT"]);
+    expect(h.recordedBy).toEqual([BY]);
     expect(h.transactionOptions).toEqual([LOCK1_HOLDER_TRANSACTION_BUDGET]);
     expect(h.resolve).not.toHaveBeenCalled();
     // Asked before any transaction (the officer hears a refusal first) and again inside it, with the live amount.
@@ -258,7 +271,7 @@ describe("the $120 refund note retired by mistake (#5678, INV-PAY-186)", () => {
     await undo();
     expect(h.calls).toEqual([
       "BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "lock payment pay-2",
-      "restore link-1", "restore link-2", "restore link-mod", "COMMIT",
+      "restore link-1", "restore link-2", "restore link-mod", "record who undid link-mod, link-2, link-1", "COMMIT",
     ]);
   });
 
@@ -287,6 +300,50 @@ describe("the $120 refund note retired by mistake (#5678, INV-PAY-186)", () => {
     expect(result.recounted).toBe(false);
     expect(result.message).toContain("The app could not finish checking its totals against Xero. Open the booking and use Sync from Xero now.");
     expect(stored("link-1").active).toBe(true);
+  });
+});
+
+describe("an undo that stopped part way (#5678)", () => {
+  /** A link an earlier press brought back. */
+  const undone = (recountOwed: boolean) => ({ status: "AUTHORISED", total: 120, retirementUndone: { retiredAt: RETIRED.retiredAt, undoneAt: "u-1", recountOwed } });
+
+  it("MUTATION: who undid it cannot be recorded, so nothing is restored", async () => {
+    h.recordFails = true;
+    expect(await refusal(undo())).toMatchObject({ message: "audit log unavailable" });
+    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "restore link-1", "ROLLBACK"]);
+    expect(h.recount).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: stopped before the recount, a second press only recounts, and clears what was owed once it finished", async () => {
+    h.links = [link({ active: true, metadata: undone(true) })];
+    h.recount.mockResolvedValueOnce(false);
+    expect((await undo()).recounted).toBe(false);
+    expect(h.cleared).toEqual([]);
+    const result = await undo();
+    expect(result).toMatchObject({ recounted: true, closedTaskIds: [], after: { refundedAmountCents: 12_000 } });
+    expect(result.message).toBe("Credit note CN-0120 counts again, for $120.00 refunded. The payment shows $120.00 refunded.");
+    expect(h.cleared).toEqual([["cn-1", ["u-1"]]]);
+    expect(h.calls).toEqual([]);
+    // The live note is read and checked again, though nothing is lifted.
+    expect(h.note).toHaveBeenCalledTimes(2);
+  });
+
+  it("MUTATION: with nothing owed, or the note voided since, a second press is refused", async () => {
+    h.links = [link({ active: true, metadata: undone(false) })];
+    expect((await refusal(undo())).message).toContain("its retirement was already undone");
+    h.links = [link({ metadata: { ...undone(true), status: "VOIDED" } })];
+    expect((await refusal(undo())).status).toBe(409);
+    expect(h.recount).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: with this payment's note back and another payment's still retired, a second press goes on to that one", async () => {
+    h.links = [link({ active: true, metadata: undone(true) }), link({ id: "link-2", localId: "pay-2" })];
+    h.tasks = [followUp({ id: "task-2", paymentId: "pay-2" })];
+    const result = await undo();
+    expect(h.calls).toEqual(["complete task-2"]);
+    expect(result).toMatchObject({ paymentId: "pay-2", bookingId: "booking-2", closedTaskIds: ["task-2"] });
+    expect(result.message).toContain("It was already back on the booking you chose, so this finished the undo on booking ");
+    expect(h.cleared).toEqual([["cn-1", ["u-1"]]]);
   });
 });
 
@@ -467,7 +524,7 @@ describe("another writer acting beside the undo", () => {
     await undo();
     expect(h.calls).toEqual([
       "BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "COMMIT",
-      "BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "lock payment pay-2", "restore link-1", "restore link-2", "COMMIT",
+      "BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "lock payment pay-2", "restore link-1", "restore link-2", "record who undid link-1, link-2", "COMMIT",
     ]);
   });
 
@@ -518,7 +575,7 @@ describe("another writer acting beside the undo", () => {
       throw new ManualBookingPaymentError("This item was already resolved.", 409);
     });
     const result = await undo({ taskId: "task-1" });
-    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-2", "restore link-2", "COMMIT"]);
+    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-2", "restore link-2", "record who undid link-2", "COMMIT"]);
     expect(result.closedTaskIds).toEqual([]);
     expect(h.recount).toHaveBeenCalledTimes(1);
   });

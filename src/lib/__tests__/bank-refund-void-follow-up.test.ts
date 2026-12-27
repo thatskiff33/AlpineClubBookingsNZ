@@ -214,7 +214,7 @@ describe("followUpVoidedBankRefundNote (#4162)", () => {
   });
 
   describe("#5233: a note an operator retired because Xero does not hold it is never called voided", () => {
-    const retired = { metadata: { retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer-1", recounted: true } } };
+    const retired = { metadata: { status: "DELETED", retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer-1", recounted: true } } };
     const summaries = () => (audit.mock.calls as unknown as Array<[{ summary: string }]>).map(([row]) => row.summary);
 
     it("in the follow-up's reason, its stored context and the undo's audit", async () => {

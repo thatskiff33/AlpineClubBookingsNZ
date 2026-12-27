@@ -38,6 +38,7 @@ vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => ({
   }),
   claimRetiredRefundNoteLink: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`claim ${link.id}`); }),
   reopenRetiredNoteForPicks: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`reopen ${link.id} for picks`); }),
+  recordRetirementUndoneBy: vi.fn(async (_tx: unknown, _by: unknown, _note: unknown, lifted: { id: string }[]) => { h.calls.push(`record who undid ${lifted.map((link) => link.id).join(", ")}`); }),
   restoreRetiredRefundNoteLinks: vi.fn(async (_tx: unknown, links: { id: string }[], given: { amountCents: number }, completingTaskId?: string) => {
     if (links.length > 0) h.calls.push(`restore ${links.map((link) => link.id).join(", ")} for ${given.amountCents} closing ${completingTaskId}`);
   }),
@@ -70,6 +71,8 @@ const link = (over: Partial<Link> = {}): Link => ({
   role: "REFUND_CREDIT_NOTE", active: false, metadata: retiredMetadata(), ...over,
 });
 
+const by = { actorId: "officer-2", reason: "Retired against the wrong organisation", bookingId: "booking-1", organisationName: "Example Club", tenantId: ["tenant", "club"].join("-") };
+
 /** The completion's transaction: only the follow-up's own key is written through it here. */
 function fakeTx() {
   const update = vi.fn(async (args: { where: { id: string }; data: { occurrenceKey: string } }) => { h.calls.push(`key ${args.where.id} -> ${args.data.occurrenceKey}`); });
@@ -81,7 +84,7 @@ const task = (occurrenceKey = `bank-refund-void:${PAYMENT}:${NOTE_ID}`) => ({
 const route = (over: Record<string, unknown> = {}) => ({ kind: "local-allocation", paymentId: PAYMENT, refundCents: 12_000, ...over });
 const undo = (tx: never, over: { route?: ReturnType<typeof route> | null; task?: ReturnType<typeof task> } = {}) =>
   recordBankRefundVoidAnswerInTransaction({
-    task: over.task ?? task(), route: over.route === undefined ? route() : over.route, answer: { answer: "retirement-undone", note }, actingMemberId: "officer-2", store: tx,
+    task: over.task ?? task(), route: over.route === undefined ? route() : over.route, answer: { answer: "retirement-undone", note, by }, actingMemberId: "officer-2", store: tx,
   });
 async function refusal(run: Promise<void>) {
   const error = await run.then(() => { throw new Error("expected the undo to be refused"); }, (thrown: unknown) => thrown);
@@ -102,6 +105,7 @@ describe("closing a refund to re-confirm because its note's retirement was undon
       `replaced? link-own for 12000 closing ${TASK}`,
       "claim link-own",
       `write ${PAYMENT}:REFUND_CREDIT_NOTE`,
+      "record who undid link-own",
       `key ${TASK} -> bank-refund-void:${PAYMENT}:${NOTE_ID}#undone:${TASK}`,
     ]);
     // The live reading, stamped with Xero's own timestamp, naming the follow-up that put the $120.00 back.
@@ -147,6 +151,7 @@ describe("closing a refund to re-confirm because its note's retirement was undon
       "claim link-own",
       `write ${PAYMENT}:REFUND_CREDIT_NOTE`,
       "restore link-request, link-change for 12000 closing task-1",
+      "record who undid link-own, link-request, link-change",
       `key ${TASK} -> bank-refund-void:${PAYMENT}:${NOTE_ID}#undone:${TASK}`,
     ]);
   });

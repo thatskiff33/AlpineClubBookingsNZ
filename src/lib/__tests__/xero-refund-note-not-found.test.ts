@@ -460,7 +460,7 @@ describe("retireRefundNoteXeroCannotFind: retry and Finish recount (#5233)", () 
     const before = structuredClone(h.db.links[0]);
     h.readNote.mockResolvedValue(HELD_IN_XERO);
     const { sync, audit } = await refusal();
-    expect(sync).toEqual({ message: "Xero has this note; use Sync from Xero now.", status: 409 });
+    expect(sync).toEqual({ message: "Xero has this note, which was retired here. Use Undo retirement to count it again.", status: 409 });
     expect(audit.firstRetiredTenantId).toBe("tenant-old");
     expect(h.writes).toEqual([]);
     expect(h.recount).not.toHaveBeenCalled();

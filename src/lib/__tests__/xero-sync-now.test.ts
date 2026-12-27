@@ -127,13 +127,17 @@ describe("missing refund notes (#5233)", () => {
     const retired = { retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer", recounted: true } };
     // The retired note's modification link and allocation still name it; its refund link is inactive and recounted.
     h.links.mockResolvedValue([{ xeroObjectId: "missing", xeroObjectType: "CREDIT_NOTE", role: "MODIFICATION_CREDIT_NOTE" }]);
-    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "missing", { active: false, metadata: { total: 25, ...retired } })]);
+    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "missing", { active: false, metadata: { status: "DELETED", total: 25, ...retired } })]);
     expect(await syncBookingFromXeroNow("booking")).toMatchObject({ missingRefundNotes: [] });
   });
   it("offers to finish a retirement whose recount did not finish", async () => {
     const retired = { retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer", recounted: false } };
-    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "missing", { active: false, metadata: { total: 25, ...retired } })]);
+    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "missing", { active: false, metadata: { status: "DELETED", total: 25, ...retired } })]);
     expect(await syncBookingFromXeroNow("booking")).toMatchObject({ missingRefundNotes: [{ creditNoteId: "missing", recountOwed: true }] });
+  });
+  it("MUTATION: a retirement Xero really voided since owes no recount, whatever its marker says (#5678)", async () => {
+    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "missing", { active: false, metadata: { status: "VOIDED", total: 25, retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer", recounted: false } } })]);
+    expect((await syncBookingFromXeroNow("booking")).missingRefundNotes).toEqual([]);
   });
   it.each([true, false])("lists a retired note by link id even when its recount is complete=%s", async (recounted) => {
     h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "returned", {
@@ -182,7 +186,7 @@ describe("missing refund notes (#5233)", () => {
     h.refundLinks.mockResolvedValue([
       refundLink("REFUND_CREDIT_NOTE", "numbered-note-guid"),
       refundLink("REFUND_CREDIT_NOTE", "unnumbered-note-guid", { xeroObjectNumber: null }),
-      refundLink("REFUND_REQUEST_CREDIT_NOTE", "owed-note-guid", { active: false, metadata: { total: 25, ...owed } }),
+      refundLink("REFUND_REQUEST_CREDIT_NOTE", "owed-note-guid", { active: false, metadata: { status: "DELETED", total: 25, ...owed } }),
     ]);
     h.note.mockImplementation(async (id: string) => { throw new XeroCreditNoteNotFoundError(id); });
     const shaped = projectForConnection(await syncBookingFromXeroNow("booking"), XERO_SYNC_NOW_RECORD_CONNECTION_SHAPE) as { message: string };

@@ -84,6 +84,7 @@ vi.mock("@/lib/manual-refund-task-queue-reads", () => ({
   readOrDegrade: async (query: Promise<unknown[]>) => ({ rows: await query, unavailable: false }),
   readDismissedManualRefundTasks: async () => [{ id: "dismissed-row" }],
   readOpenTaskDisputes: async () => new Map(),
+  withRetirementsStillStanding: async (_db: unknown, tasks: unknown[]) => tasks,
 }));
 vi.mock("@/lib/manual-refund-task-queue-payload", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/manual-refund-task-queue-payload")),
