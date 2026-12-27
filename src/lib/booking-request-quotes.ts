@@ -1308,7 +1308,7 @@ export async function respondToBookingRequestQuote(input: {
       // side changes, so stale cancellation stops before every side effect.
       const liveRequest = await tx.bookingRequest.findUnique({
         where: { id: quote.bookingRequestId },
-        select: { version: true, status: true, heldBookingId: true, acceptedQuoteId: true },
+        select: { version: true, status: true, acceptedQuoteId: true, heldBooking: { select: { id: true, lodgeId: true } } },
       });
       const liveQuote = await tx.bookingRequestQuote.findUnique({
         where: { id: quote.id },
@@ -1321,6 +1321,7 @@ export async function respondToBookingRequestQuote(input: {
         liveRequest.acceptedQuoteId !== null ||
         liveQuote?.status !== BookingRequestQuoteStatus.SENT
       ) return { finalised: true as const, withdrawnMemberGuestIds: [] as string[], releasedHeldBookingId: null };
+      if (liveRequest.heldBooking) await acquireLodgeCapacityLock(tx, liveRequest.heldBooking.lodgeId);
       const claimed = await tx.bookingRequest.updateMany({
         where: {
           id: quote.bookingRequestId,
@@ -1352,11 +1353,10 @@ export async function respondToBookingRequestQuote(input: {
       // MG4 (#2309): who was told they were on the hold that is about to go.
       // Read BEFORE the cancellation, so this is the population as it stood
       // when the requester pressed cancel.
-      const withdrawnMemberGuestIds = liveRequest.heldBookingId
-        ? await collectNotifiedMemberGuestIds(tx, liveRequest.heldBookingId)
-        : [];
-      if (liveRequest.heldBookingId) {
-        const heldBookingId = liveRequest.heldBookingId;
+      const heldBookingId = liveRequest.heldBooking?.id ?? null;
+      let withdrawnMemberGuestIds: string[] = [];
+      if (heldBookingId) {
+        withdrawnMemberGuestIds = await collectNotifiedMemberGuestIds(tx, heldBookingId);
         await tx.booking.update({
           where: { id: heldBookingId },
           data: { status: BookingStatus.CANCELLED, nonMemberHoldUntil: null },
@@ -1373,7 +1373,7 @@ export async function respondToBookingRequestQuote(input: {
           data: { heldBookingId: null, version: { increment: 1 } },
         });
       }
-      return { finalised: false as const, withdrawnMemberGuestIds, releasedHeldBookingId: liveRequest.heldBookingId };
+      return { finalised: false as const, withdrawnMemberGuestIds, releasedHeldBookingId: heldBookingId };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
     if (cancelled.finalised) {
       // A concurrent admin decline (or a prior cancel) already finalised the

@@ -30,6 +30,24 @@ whole. The rule is `INV-LOCK-001`..`INV-LOCK-003` in
 [`docs/invariants/operations.md`](invariants/operations.md); where this guide and
 an id disagree, the id wins.
 
+**Cancelling a group, releasing a quote hold or deleting a cancelled booking
+(ALP-1197).** Take `lock(1)`, then `acquireLodgeCapacityLock` for the booking's
+immutable `lodgeId`, then write the booking. The organiser's cancel does this
+separately for each child. An officer placing a capacity hold takes only the
+lodge key before the row. If the officer wins, the later cancellation clears
+the hold and releases the beds. If cancellation wins while the officer waits,
+the officer reads `CANCELLED` under the key and gets 409 without a hold audit. The group
+clean-up is different: it still [guards the place it read](#group-settlement-initiation-its-combined-invoice-and-joiner-payers-3672).
+
+Soft deletion takes the lodge key before reloading the booking. Requester
+quote cancellation locks the held booking's lodge before claiming the request
+and quote. Both expiry sweeps lock the candidate hold's lodge before checking
+the pointer and status again. Even on bookings the officer cannot hold,
+member merge can hold the lodge key and update an attribution column such as
+`createdById` without `lock(1)`. Waiting for the lodge after writing that row
+would reverse merge's order. Bed reconciliation can safely take the same
+transaction's lodge key again.
+
 `creditAgeUpAdjustmentToAccount` takes only `lockMemberCreditLedger(memberId)`.
 After locking it claims a pending adjustment with `updateMany`; only the
 winner writes the credit lot and outbox row. It changes no booking or
@@ -272,8 +290,11 @@ on the number. No writer's key, order, participant or transaction changed.
 under each offer's own lodge key, then, after that commit, runs the offer pass
 once per lapsed offer, in join order, where it used to run once per distinct
 range. Each pass is the same `processWaitlistForDates` transaction as before:
-`lock(1)`, then every active lodge's capacity key in sorted order, inside
-`LOCK1_HOLDER_TRANSACTION_BUDGET`. The lapse it is handed only reorders the
+`lock(1)`, then in sorted order the capacity key of every active lodge, of every
+lodge with an entry it may offer, active or not (ALP-1197), and of the freed and
+default lodges, inside `LOCK1_HOLDER_TRANSACTION_BUDGET`. It then reads entries
+only at the lodges it locked: one that becomes offerable elsewhere while it
+waits keeps its place for a later pass. The lapse it is handed only reorders the
 candidates it has already read under those locks (`orderWaitlistOffers` is
 pure), and the offer write is unchanged. A sweep can now run more passes, each
 its own short transaction, so none holds a lock for longer. No key, tier,
@@ -3256,8 +3277,8 @@ mispricing a booking.
   - `booking-cancel.ts`, every claim: global -> lodge -> member-credit -> the
     `Payment` row where the branch takes it -> promo rows, through
     `cleanupPromoRedemption(tx, ...)`, which skips a booking with no code.
-  - `group-cancel.ts`, each child's own transaction: global -> promo rows (no
-    lodge key; its bed reconcile runs under the global key).
+  - `group-cancel.ts`, each child's own transaction: global -> child's lodge ->
+    booking row -> bed reconciliation -> promo rows.
   - `cron-waitlist.ts` past-date waitlist expiry and the admin review route's
     legacy-draft rejection: global -> lodge -> promo rows. Approval never
     cancels, so it never releases.
@@ -5287,8 +5308,9 @@ Bed-allocation mutation boundaries follow the same composition rule (#2593,
 #2594, #2595).
 The public lifecycle reconciler owns a transaction and takes global `lock(1)`
 before resolving and taking the booking's immutable lodge lock; callers already
-holding global use `reconcileBedAllocationsForBookingWithGlobalLockHeld`, and
-callers holding both use the explicitly named lodge-lock-held seam. Room/bed
+holding global use `reconcileBedAllocationsForBookingWithGlobalLockHeld`.
+It takes the lodge key again if the caller already holds both. Those callers
+can also use the explicitly named lodge-lock-held seam. Room/bed
 inventory update/delete, manual placement/range assignment, reviewed removal,
 reviewed move, and approval similarly expose transaction-owning public wrappers plus narrow
 `*WithLocksHeld` internals for existing transactions. A caller must never pass a
@@ -5525,7 +5547,7 @@ accepted for a short window; a rollback drains or closes these debts first.
 **#3854 adds booking-ledger lines to this cohort and no lock.** The settle
 posts each child's confirmation and share after its `lock(1)` and the sorted
 child-lodge keys, beside the PAID flips; the organiser cancel's per-child claim
-posts its plan refund and kept figure after its `lock(1)`; the plan's recovery
+posts its plan refund and kept figure after `lock(1)` and the child's lodge key; the plan's recovery
 replay posts beside the mirror's conditional update; and the #3653 recorder and
 pending-refund sweep converge the child's refund lines after `lock(1)` and the
 `Payment` row. Each is an insert after the locks the transaction already holds
@@ -7871,8 +7893,8 @@ guest nights. Generic hold cancellation and requester quote cancellation delete
 the reservation in the same transaction as the status flip. Reusing an existing
 unnamed-adult hold takes the same global-then-lodge locks and rechecks the live
 request, held booking and exact reservation nights before returning it. The
-quote-expiry worker's two direct hold-release paths also delete it under their existing
-global lifecycle lock. `resolveAcceptedSchoolPendingAdults` takes global then
+quote-expiry worker's two direct hold-release paths also delete it under the
+global lock then the held booking's lodge key. `resolveAcceptedSchoolPendingAdults` takes global then
 lodge in the same order,
 checks the accepted snapshot, hold and reservation after locking, and proves a
 unique mapping from original named/pending ordinals to the current party,

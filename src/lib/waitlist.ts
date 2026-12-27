@@ -405,25 +405,25 @@ export async function processWaitlistForDates(freedDates: {
       const defaultLodgeId = await getDefaultLodgeId(tx);
       const freedLodgeId = freedDates.lodgeId ?? defaultLodgeId;
       // Own-lodge checks span every candidate's lodge and the cross-lodge
-      // pass offers at the freed lodge, so hold every active lodge's
-      // capacity lock. Sorted order keeps concurrent processors
-      // deadlock-free; the club has a handful of lodges at most.
+      // pass offers at the freed lodge, so hold both and every active lodge's
+      // capacity lock, sorted, before any booking row (ALP-1197). A candidate's
+      // lodge can be inactive: an officer can switch one off with entries waiting.
       //
       // Accepted trade-off (#1565, owner-decided 2026-07-08): this
       // serializes the whole waitlist path club-wide, partly negating the
       // per-lodge lock isolation the booking path gained in the multi-lodge
       // work. Keep it — correctness (stable candidate statuses, no
       // cross-call double-offers) beats throughput at club scale. Narrow
-      // the lock set to {freed lodge} ∪ {eligible candidates' alternate
+      // the lock set to {freed lodge} ∪ {candidates' own and alternate
       // lodges} only if real-world contention is ever observed, and only
       // with careful re-validation under lock to stay double-offer-safe.
-      const activeLodges = await tx.lodge.findMany({
-        where: { active: true },
+      const lodgesToLock = await tx.lodge.findMany({
+        where: { OR: [{ active: true }, { bookings: { some: waitlistCandidateWhere(freedDates) } }] },
         select: { id: true },
         orderBy: { id: "asc" },
       });
       const lockLodgeIds = Array.from(
-        new Set([...activeLodges.map((lodge) => lodge.id), defaultLodgeId]),
+        new Set([...lodgesToLock.map((lodge) => lodge.id), defaultLodgeId, freedLodgeId]),
       ).sort();
       for (const lockLodgeId of lockLodgeIds) {
         await acquireLodgeCapacityLock(tx, lockLodgeId);
@@ -432,9 +432,9 @@ export async function processWaitlistForDates(freedDates: {
       const candidates = await tx.booking.findMany({
         // The queue's candidate filter and join order live in
         // `waitlist-queue.ts` (#5402), so the position members are shown is
-        // read from the same queue this pass walks. #2258: the filter leaves
-        // out entries with the "No emails" switch on; see its note.
-        where: waitlistCandidateWhere(freedDates),
+        // read from the same queue this pass walks. #2258: it leaves out entries
+        // with "No emails" on. Only at a lodge locked above: one can join meanwhile.
+        where: { ...waitlistCandidateWhere(freedDates), lodgeId: { in: lockLodgeIds } },
         include: {
           guests: { include: { nights: true } }, // per-night sets (issue #713)
           member: { select: { id: true, email: true, firstName: true, lastName: true } },
