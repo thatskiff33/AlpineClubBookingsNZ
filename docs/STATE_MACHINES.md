@@ -3731,8 +3731,10 @@ RESERVED -> RESERVED    a Xero failure; the operation is FAILED and only Retry o
 RESERVED -> CANCELLED   officer cancel, only while Xero holds nothing of the correction; restore rows give the cents back
 ```
 
-Every transition is a status-guarded `updateMany` under the member's
-credit-ledger lock. `providerMutationStartedAt` records that a Xero write may
+Every transition is a status-guarded `updateMany` under the credit-ledger lock
+of the member who holds the correction when the lock is taken: after a member
+merge the worker moves to the surviving member's lock, and a cancel under way
+is refused (ALP-1206). `providerMutationStartedAt` records that a Xero write may
 have landed; while set, cancel is refused. A failed run clears it only when no
 line has completed and the run ended on a definite answer: Xero refused a
 request outright, a call was refused before anything was sent, or Xero's own
