@@ -374,6 +374,11 @@ was, because each script is a single transaction. **None of them names a school,
 a member or a count** — a maintenance-window stack trace is the wrong place for
 the club's data — so this table is the only place the identifiers can be decoded.
 
+The two backfill refusals do not appear in the deploy's Prisma output, which says
+only `current transaction is aborted`. They are in the PostgreSQL log;
+[`PRODUCTION_UPGRADE_RUNBOOK.md` §2.1a](../PRODUCTION_UPGRADE_RUNBOOK.md#21a-step-1320-stopped-on-a-lock-timeout)
+has the command that finds them.
+
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | `school_member_classification_incomplete` from the backfill | At least one candidate row has no recorded decision. Almost always an officer approved another school booking between your last census and the window. | Nothing was written. Run the census (step 1) — it prints the list — and record the new rows (steps 3–4). **Then clear the failed migration before re-running**, or the next attempt refuses with P3009 instead: `pnpm exec prisma migrate resolve --rolled-back 20260928030000_backfill_school_bookings_to_organisations`. Both ways out, including how to back out of the window if the decision needs somebody who is not there, are in [`PRODUCTION_UPGRADE_RUNBOOK.md`](../PRODUCTION_UPGRADE_RUNBOOK.md) §2.4.2 under "If the backfill refuses inside the window". |
