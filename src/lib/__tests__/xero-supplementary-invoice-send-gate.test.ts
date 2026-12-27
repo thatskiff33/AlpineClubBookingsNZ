@@ -46,7 +46,7 @@ vi.mock("@/lib/prisma", () => {
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
 import { readCreateSendingStamp, readSupplementaryInvoiceAttempts, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
 import { CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
-import { onlyWhileXeroKnowsKey, passSupplementaryInvoiceSendGate, sendThroughSupplementaryInvoiceGate, SupplementaryInvoiceSendStoppedError, unsentStamp, type KeyClock } from "@/lib/xero-supplementary-invoice-send-gate";
+import { onlyWhileXeroKnowsKey, passSupplementaryInvoiceSendGate, sendThroughSupplementaryInvoiceGate, storedSendOfQueuedRow, SupplementaryInvoiceSendStoppedError, unsentStamp, type KeyClock } from "@/lib/xero-supplementary-invoice-send-gate";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 
 const STARTED = new Date("2026-07-01T00:00:00.000Z");
@@ -286,6 +286,19 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
       own(4.99);
       await expect(pass()).resolves.toEqual(again(minutesAgo(4.99).toISOString()));
     });
+  });
+
+  it("MUTATION: a queued row whose send went unanswered repeats its stored body, and stops where there is no body or no time to go by (ALP-1179)", async () => {
+    const asked = { billedChangeIds: ["mod_1"], recordPayment: false, key: "op_mine", localModel: "BookingModification" as const };
+    const firstSentAt = minutesAgo(1).toISOString();
+    mine().requestPayload = { ...body, ...myStamp() };
+    await expect(storedSendOfQueuedRow("op_mine", asked)).resolves.toBeNull();
+    mine().requestPayload = { ...body, ...myStamp({ firstSentAt }) };
+    await expect(storedSendOfQueuedRow("op_mine", asked)).resolves.toMatchObject({ operationId: "op_mine", invoices: body.invoices, firstUsedAt: firstSentAt });
+    for (const requestPayload of [myStamp({ firstSentAt }), body]) {
+      mine().requestPayload = requestPayload;
+      await expect(storedSendOfQueuedRow("op_mine", asked)).rejects.toThrow(/op_mine.*may already be in Xero/);
+    }
   });
 
   it("MUTATION: a refusal of the last send does not answer for an earlier one that never got an answer", async () => {

@@ -2113,11 +2113,14 @@ describe("redact-sensitive-json", () => {
       { password: "hunter2" },
       { lineItems: [{ ...line, description: "Bearer " + "abc123def456ghi789" }] },
       { reference: `see https://example.org/reset?token=${"abc123def456"}` },
+      Array.from({ length: 101 }).reduce<object>((inner) => ({ inner }), {}),
+      Object.assign(line, { self: line }),
     ]) {
       const stored = redactSensitiveJson([hidden]);
       expect(stored).not.toEqual([hidden]);
       expect(holdsRedactionMark(stored)).toBe(true);
     }
+    for (const mark of ["Booking for <hidden@address.invalid>", "[UNREADABLE]", "[REDACTION_FAILED]"]) expect(holdsRedactionMark([{ reference: mark }])).toBe(true);
     expect(holdsRedactionMark(null)).toBe(false);
   });
 });
