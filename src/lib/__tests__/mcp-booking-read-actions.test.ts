@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   promoCodes: vi.fn(),
   exceptionRequests: vi.fn(),
   prisma: {
+    // The stay check's rate-limit counter: inside the limit.
+    $queryRaw: vi.fn(async (_sql: unknown, _key: unknown, resetAt: unknown) => [{ count: 1, resetAt }]),
     lodge: { findUnique: vi.fn() },
     lodgeRoom: { findMany: vi.fn() },
     booking: { findUnique: vi.fn() },
