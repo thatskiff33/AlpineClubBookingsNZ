@@ -2460,7 +2460,8 @@ OPEN -> COMPLETED (Mark paid, or an imported booking's credit) of a late transfe
   put another on the payment back and settled it (`settledByOlderServer`: COMPLETED, or DISMISSED another way, with
   neverArrivedReceiptCents still set) and this one may hold its money (`tasksThatMayHoldMoneyOf`, which the settle
   asks too): by the rule above, or raised since beside one that may. Not refused where that one had itself been closed
-  as never arrived by then, or where this one lists every payment the settled task recorded
+  as never arrived by then, or where this one lists every payment the settled task recorded. Tasks an older server
+  raised are left out of both: they were sized with the settled task counted
 ```
 
 A server on the release before does not know this close. What it can leave, and
