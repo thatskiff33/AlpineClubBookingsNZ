@@ -5511,9 +5511,10 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   amount and invoices.
 - **Refuse** a retirement not standing (`isStandingRetirement`: marker and
   stored DELETED), replacement cover, a create that could still mint, a
-  dismissed follow-up, a hand-back raised since and still open, or another
-  note's follow-up that may be the same refund when the records cannot hold
-  both. Cover is measured only against refunds a refund note answers.
+  dismissed follow-up, or, when the records do not hold its refund beside the
+  others, an open hand-back raised since (always for a refund request's note) or
+  another note's follow-up that may be the same refund. Cover is measured only
+  against refunds a refund note answers.
 - **Restore through the existing writers** (`undoRefundNoteRetirement`), never
   move money or create a note. `resolveManualRefundTask` completes the open
   follow-ups in id order (`retirement-undone`), another note's included when
@@ -5525,7 +5526,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   nothing. Finish recount never re-retires an undone link.
 - **Audit in the lifting transaction**
   (`xero.refund_note.retirement_undone`): actor, reason, organisation, note and
-  each retirement lifted; the route adds the figures.
+  each retirement lifted, one row a booking; the route adds the figures.
 - **Recount after commit** (`reconcileHandMadeNoteAfterRecording`); a late void
   still applies. `retirementUndone.recountOwed` lets a retry finish it, and a
   retry goes on to payments still retired. Card cash never changes;

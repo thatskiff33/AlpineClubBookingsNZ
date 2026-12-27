@@ -2017,9 +2017,10 @@ organisation, through the same contact, currency, amount and allocation checks
 as `verifyHandMadeRefundNote`. Require AUTHORISED or PAID and ACCRECCREDIT.
 Refuse never-retired, already-undone, missing, voided or replaced notes and
 replacement creates that could still mint; a dismissed follow-up must first
-return to the queue. Refuse too while a hand-back raised since the retirement is
-open, or while another note's follow-up may be for the same refund and the
-records cannot hold both. An unfinished retirement recount does not prevent Undo.
+return to the queue. Where the records do not hold the note's refund beside the
+others, refuse too while a hand-back raised since the retirement is open (always
+for a refund request's note), or while another note's follow-up may be for the
+same refund. An unfinished retirement recount does not prevent Undo.
 
 Undo completes open follow-ups in id order through `resolveManualRefundTask`
 with internal answer `retirement-undone` (never a public answer schema value).
@@ -2037,7 +2038,7 @@ shared note is live.
 Remaining marked links use one transaction: `lock(1)`, Payment rows in sorted
 id order, re-read and replacement checks, then guarded claims and the link
 funnel. No lodge or member key is added. The transaction that lifts the markers
-also writes the audit row and leaves `retirementUndone.recountOwed` on each link,
+also writes the audit row, one a booking, and leaves `retirementUndone.recountOwed` on each link,
 cleared once the recount finishes. A partial undo can be finished by retrying
 from any payment of the note, the recount alone included. After any committed change, `reconcileHandMadeNoteAfterRecording`
 recounts through the inbound sync's path, including payments of the note's

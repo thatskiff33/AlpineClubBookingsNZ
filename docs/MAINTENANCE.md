@@ -4029,14 +4029,20 @@ by replacement cover or another note still waiting to be made: settle that
 operation and check the records before trying again. Two refusals name an item
 on the refund list to settle first:
 
-- **A hand-back worked out after the note was retired.** It was priced without
-  the note's refund, so paying it as well would refund the member twice.
+- **A hand-back raised after the note was retired**, where the payment's records
+  do not show the note's refund. It may have been worked out without it, so
+  paying it as well could refund the member twice.
   Dismiss it as **Raised in error**, undo the retirement, then put it back on
   the queue if the member is still owed it.
 - **A Refund to re-confirm item raised for another credit note**, where the app
-  cannot tell whether it is the same refund. If it is, void the retired note
-  in Xero and answer that item with a new credit note. If it is not, have the
-  payment's records checked first.
+  cannot tell whether it is the same refund. The message says what to do if it
+  is: void the retired note in Xero and answer that item with a new credit note,
+  or, where the other note is only retired here, undo that retirement instead.
+  If it is another refund, have the payment's records checked first.
+
+A note that **cannot be counted again** would bring the payment's credit notes
+above the refunds on record. If it does record a refund of its own, have the
+payment's records checked.
 
 An item dismissed as **the club keeps it** must first go back on the queue. Do
 not raise another credit note to get past a refusal, except where the message
@@ -4045,7 +4051,7 @@ itself tells you to.
 An unfinished retirement recount does not prevent Undo. If Undo stops part
 way, refresh and retry from any payment the note is on: it finishes the marked
 links and open items left behind, or only the recount if that is all that is
-owed.
+owed. **Sync from Xero now** does that same recount.
 A note that recorded several refunds may then show some items closed and one
 open. If that last item is answered another way instead, the refunds already
 put back are listed on **Stuck States** to pick again.

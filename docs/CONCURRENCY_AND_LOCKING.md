@@ -10739,9 +10739,9 @@ recount is owed may confirm another tenant after a reconnect; it takes the
 same live read there first and the same locks. Once the recount
 finishes, the closing write (`markRecounted`, #5678) marks only links still
 carrying this retirement and still owing its recount. It is one autocommit
-update that locks only those link rows and takes no Payment row: its WHERE
-needs this retirement's own marker, so it cannot re-retire a link an Undo
-restored.
+update for each link, so it never holds one link while it waits for another
+(`INV-LOCK-002`), and it takes no Payment row: its WHERE needs this
+retirement's own marker, so it cannot re-retire a link an Undo restored.
 
 Every link write of a retirement, its first and its second pass, is asked
 first (`stillThisRetirement`, #5678). `writeOneLink` opens one transaction
@@ -10760,8 +10760,10 @@ transaction before judging: no new statement, and after any Payment row the
 caller holds (`INV-LOCK-002`). Stated limits: the marker check reads before
 that lock, so a live reading racing the retirement's own first write can
 still land; it would contradict the not-found read the retirement just made.
-Two operators retiring the same note at once both write the same DELETED
-links; the marker keeps the later one's actor.
+Two operators retiring the same note at once: the later first write replaces
+the earlier marker, actor and `retiredAt`. Any further write of the earlier one
+is refused and told another officer retired the note, and its closing write
+matches no row, so the later attempt finishes the recount.
 
 ## Undoing a refund-note retirement (#5678)
 
@@ -10793,8 +10795,9 @@ lodge key or member key. Order (`INV-LOCK-002`):
    order, then re-reads all links and checks replacements before touching them.
    A newly discovered payment or open follow-up restarts discovery. Payment
    links precede other models, ordered by model, local id and role
-   (`inRestoreOrder`). `recordRetirementUndoneBy` writes the audit row (officer,
-   reason, organisation, note and each retirement lifted) in this transaction,
+   (`inRestoreOrder`). `recordRetirementUndoneBy` writes the audit row, one for
+   each booking (officer, reason, organisation, note and each retirement
+   lifted), in this transaction,
    and in the resolver's when it lifts the last links, so the markers never go
    without it. The route adds a row with the final figures after the recount.
 4. Both paths use `claimRetiredRefundNoteLink`: a guarded update requiring
@@ -10824,9 +10827,12 @@ scope (`linkReviewTaskId`, `queuedReviewTaskId`). On a payment it measures cover
 against the refunds a refund note answers (`refundNoteCashCents`): a card
 payment's `resolveRefundNoteEligibleCash`, and a bank payment's refund detail
 less account credit and the refunds whose notes have another role
-(`bankRefundsOfOtherNotesCents`). It also refuses, under the same locks, while a
+(`bankRefundsOfOtherNotesCents`). Where the records do not hold the note's
+refund beside the others, it also refuses, under the same locks, while a
 hand-back raised since the retirement is open, and while another note's
-follow-up may be for the same refund and the records cannot hold both. A
+follow-up may be for the same refund. A refund request's note is always asked
+about the hand-back. A refund known only from its note
+(`knownOnlyFromThisNote`) comes back beside others of different amounts. A
 follow-up proved to be for the same refund (both notes name one hand-back, for
 one amount) is closed with the note's own.
 
@@ -10834,9 +10840,10 @@ After any committed change, `reconcileHandMadeNoteAfterRecording` re-reads
 outside locks and runs the existing inbound recount, including previously
 allocated payments. Each follow-up is atomic, not the whole multi-payment
 undo; marked links and open items left after interruption allow retry, from
-any payment of the note. `clearRecountOwed`, one autocommit update of the link
-rows after the recount, clears only the undo it recounted, so an undo stopped
-before then is finished by a second press or by Sync from Xero now.
+any payment of the note. `clearRecountOwed`, one autocommit update for each link
+after the recount, clears only the undo it recounted, so an undo stopped
+before then is finished by a second press. Sync from Xero now does the same
+recount; it leaves the mark, which then costs one more recount at most.
 A failed closing read is reported, not rolled back across earlier commits.
 Registered direct site (`INV-LOCK-003`): `restoreLinksWithoutFollowUp#1`;
 follow-up completions reuse the resolver's registered site. Pinned by
