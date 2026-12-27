@@ -25,8 +25,8 @@
  *   payment, read exactly as the request's own row is (#4120).
  * - By bank transfer: this request's own hand-back task
  *   (`refundRequestHandBackOccurrenceKey`, `INV-PAY-118`) while OPEN, and once
- *   DISMISSED - that money never went back. The part of it the member declined
- *   (#5740) is named on its own.
+ *   DISMISSED - that money never went back. The part of it declined by the
+ *   person it was owed to (#5740) is named on its own.
  * - Closed as paid another way (`card-refund-paid-another-way.ts`): the row is
  *   SUCCEEDED, so it owes nothing, but a part close's unpaid rest never went
  *   back - read from the close's task, as a dismissed hand-back is (#4120),

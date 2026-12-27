@@ -387,8 +387,8 @@ describe("list_my_refund_reviews", () => {
     // The summary tells the assistant what each figure means.
     const summary = findMcpAction("list_my_refund_reviews")?.summary ?? "";
     for (const field of Object.keys(outcome)) expect(summary).toContain(`\`${field}\``);
-    // Until ALP-1200, a card refund that failed later is still counted as refunded.
-    expect(summary).toContain("`refundedAmountCents` has been refunded, except that a card refund which failed later can still be counted in it");
+    // Until ALP-1200, a refund that failed later, was never fully arranged, or has no record is still counted as refunded.
+    expect(summary).toContain("`refundedAmountCents` is what the club's records do not show as outstanding, so it is not proof the money arrived: a card refund that failed later or was never fully arranged, or an older bank refund, can still be counted in it");
     expect(objectKeysAndLeaves(connection).keys.includes("reviewedBy")).toBe(false);
     expect(objectKeysAndLeaves(connection).keys.includes("memberId")).toBe(false);
   });

@@ -87,7 +87,7 @@ export function approvedAppealRefundedCents(approvedAmountCents: number, outcome
 
 /**
  * Said where only the approval's audit records a card refund (`not_queued`): nothing marks it paid another way, so it
- * reads as not made for ever. The officers' line and the member's both say it.
+ * reads as not made until a card refund is recorded. The officers' line and the member's both say it.
  */
 const REFUND_ANOTHER_WAY_NOT_SHOWN = "A refund made another way does not show here"
 
