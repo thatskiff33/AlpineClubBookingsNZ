@@ -3035,15 +3035,10 @@ _Legacy: settles tasks raised before #4317._
   raises a `ManualRefundTask`
   (`raiseRefundRequestHandBack`), netted under that lock. A short card plan
   is logged drift, never a task. An unraisable task refuses approval.
-  - **One task per request**: occurrence key
-    `refund-request-hand-back:<RefundRequest id>`, unique,
-    `ON CONFLICT DO NOTHING`.
-  - **The same kind and marker as an edit's.** `isNonCancellationHandBackTask`
-    and `NOT_NON_CANCELLATION_HAND_BACK_WHERE` cover both. Completion records
-    the payment's refund (kept by `INV-ADDPAY-021`'s recount), the
-    bank-refund ledger line and a `REFUNDED`
-    event marked `refund_request_hand_back_completed`, outside the narrative's
-    settlement.
+  - Unique `refund-request-hand-back:<RefundRequest id>`, `ON CONFLICT DO NOTHING`.
+  - As for edits: `isNonCancellationHandBackTask`, `NOT_NON_CANCELLATION_HAND_BACK_WHERE`.
+    Completion records the refund (`INV-ADDPAY-021`), bank-refund ledger line
+    and `REFUNDED` event `refund_request_hand_back_completed`, outside the narrative's settlement.
   - **Its Xero note is queued on payout, one live note per request**
     (D-3813-8; a voided one, `INV-ADDPAY-041`): the approval notes the
     card part; completion atomically queues the request's note for the amount
@@ -3061,8 +3056,11 @@ _Legacy: settles tasks raised before #4317._
     cancels exclude the cancellation's task, whose reopen, and a cancelled
     edit's (ALP-1062), it caps (less `#4872`'s hold-back).
   - **Dismissal asks why** (`INV-PAY-175`); declining withdraws the
-    concession (#5740). Member screens read officers' outcome
-    (`readMemberAppealOutcomes`).
+    concession (#5740).
+  - **Refunded** (`readApprovedAppealOutcomes`): members, too
+    (`readMemberAppealOutcomes`). One shared cap per payment, newest first.
+    Follow failures and carries. Exclude parts no record shows refunded,
+    closed rows' too (limits: `backingOfCardRefundRows`).
   - **A cash-settled payment is refused**: a dismissed cancellation
     hand-back reads refundable, so an appeal could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**

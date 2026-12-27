@@ -431,12 +431,14 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
     createdAt: Date;
     cardRefundState: string;
     cardRefundOwedCents: number;
+    cardRefundStoppedCents: number;
     cardRefundRefusedCents: number;
     cardRefundUnansweredCents: number;
     handBackOwedCents: number;
     handBackDismissedCents: number;
     handBackDeclinedCents: number;
     cardRefundClosedUnpaidCents: number;
+    unverifiedAmountCents: number;
     member: { id: string; firstName: string; lastName: string };
     booking: {
       id: string;
@@ -479,12 +481,14 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
     createdAt: true,
     cardRefundState: true,
     cardRefundOwedCents: true,
+    cardRefundStoppedCents: true,
     cardRefundRefusedCents: true,
     cardRefundUnansweredCents: true,
     handBackOwedCents: true,
     handBackDismissedCents: true,
     handBackDeclinedCents: true,
     cardRefundClosedUnpaidCents: true,
+    unverifiedAmountCents: true,
     member: { id: true, firstName: true, lastName: true },
     booking: {
       id: true,
