@@ -1,15 +1,16 @@
 -- #5682 (INV-PAY-186): a finance officer's mark that the overlap between a
 -- member's own-money grant and a Xero overpayment or prepayment was settled in
 -- Xero, on the two-person credit adjustment request. Expand only: nullable
--- columns with no default and no backfill, three indexes, three foreign keys
+-- columns with no default and no backfill, three indexes, two foreign keys
 -- and two CHECKs that hold at once (every existing row holds NULL in each new
 -- column). The previous colour never selects or writes these columns.
 --
--- Member is locked first, while this migration holds nothing, so a member merge
--- in progress (which writes Member, then these requests) is simply waited for.
+-- Adding columns needs the whole table, so this waits for every transaction that
+-- has read or written these requests while it holds nothing itself. The key to
+-- Member is the next migration's: a member merge or hard delete reads these
+-- requests before it writes Member, and one migration that held Member while it
+-- waited here could deadlock with it.
 BEGIN;
-
-LOCK TABLE "Member" IN SHARE ROW EXCLUSIVE MODE;
 
 -- AlterTable
 ALTER TABLE "AdminCreditAdjustmentRequest" ADD COLUMN "overlapGrantRequestId" TEXT,
@@ -32,9 +33,6 @@ ALTER TABLE "AdminCreditAdjustmentRequest" ADD CONSTRAINT "AdminCreditAdjustment
 
 -- AddForeignKey
 ALTER TABLE "AdminCreditAdjustmentRequest" ADD CONSTRAINT "AdminCreditAdjustmentRequest_overlapXeroCashCreditId_fkey" FOREIGN KEY ("overlapXeroCashCreditId") REFERENCES "XeroCashCredit"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;
-
--- AddForeignKey
-ALTER TABLE "AdminCreditAdjustmentRequest" ADD CONSTRAINT "AdminCreditAdjustmentRequest_overlapWithdrawnById_fkey" FOREIGN KEY ("overlapWithdrawnById") REFERENCES "Member"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- A mark names both the grant and the document, and no source of credit. The
 -- previous colour refuses to approve a positive request that names no source,
