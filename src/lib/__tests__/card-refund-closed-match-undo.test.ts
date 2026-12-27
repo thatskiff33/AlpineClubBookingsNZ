@@ -19,7 +19,7 @@ const NOW = new Date("2026-06-30T00:00:00.000Z");
 type Row = DeadCardRefundPayment["recoveryOperations"][number];
 
 const row = (over: Partial<Row> = {}): Row => ({
-  id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", idempotencyKey: "payment_recovery_modification_refund_mod-1", amountCents: 8_000,
+  id: "op-1", bookingId: "b-1", type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", idempotencyKey: "payment_recovery_modification_refund_mod-1", amountCents: 8_000,
   allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash" }],
   paymentTransactionId: null, paymentIntentId: "pi_1", createdAt: RAISED, succeededAt: CLOSED, lastError: null, ...over,
 });
@@ -30,7 +30,7 @@ const payment = (over: Partial<DeadCardRefundPayment> = {}): DeadCardRefundPayme
   booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
   recoveryOperations: [row()],
   refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED }],
-  dashboardRefundAnswers: [{ stripeRefundId: "re_dash", answered: true, source: "automatic", paymentRecoveryOperationId: "op-1" }],
+  dashboardRefundAnswers: [{ stripeRefundId: "re_dash", answered: true, source: "automatic", paymentRecoveryOperationId: "op-1", sliceIndex: 0 }],
   ...over,
 } as DeadCardRefundPayment);
 const undo = (from: DeadCardRefundPayment, match: { operationId?: string; stripeRefundId?: string } = {}, reservedCents = 0, cameOff: readonly string[] = []) =>
@@ -319,7 +319,7 @@ describe("what the list and the email say of a match", () => {
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, ...(owedAgain ? { owedAgain } : {}) }] });
     const twice = (matched: Row, over: { own?: Partial<typeof own>; asked?: boolean } = {}) => payment({ amountCents: 40_000, refundedAmountCents: 16_000, recoveryOperations: [origin(true), matched],
       refunds: [{ ...own, ...over.own }, ...payment().refunds],
-      dashboardRefundAnswers: [...payment().dashboardRefundAnswers, ...(over.asked ? [{ stripeRefundId: "re_own", answered: false, source: "automatic" as const, paymentRecoveryOperationId: null }] : [])] });
+      dashboardRefundAnswers: [...payment().dashboardRefundAnswers, ...(over.asked ? [{ stripeRefundId: "re_own", answered: false, source: "automatic" as const, paymentRecoveryOperationId: null, sliceIndex: null }] : [])] });
     const closed = row();
     expect(undo(twice(closed), {}, 0, ["op-0"])).toEqual({ refusal: closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: false }) });
     expect(undo(twice(closed))).toMatchObject({ refusal: null }); // not known to be the same debt

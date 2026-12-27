@@ -225,6 +225,21 @@ async function heldOnFifty(charge?: "other") {
   clock(60);
   return { ...made, x };
 }
+/** $80.00 and $80.00 owed, one hand-made refund of `cents` for both, and both held on it. */
+async function bothHeldOn(cents: number) {
+  const paid = await paidByCard();
+  const provider = stripe(paid);
+  const [a, b] = [await owes(paid, "A", 0), await owes(paid, "B", 1)];
+  await waits(a);
+  await waits(b);
+  const x = provider.dashboard("X", 2, cents);
+  clock(3);
+  await webhook(paid, [x]);
+  await heldAt(4, provider, a, [x]);
+  await heldAt(5, provider, b, [x]);
+  clock(60);
+  return { paid, provider, a, b, x };
+}
 /** The answer's own send never starts: the process stops as its transaction commits. */
 const stopsAfterCommit = () => vi.spyOn(recovery, "runPaymentRecoveryOperationNow").mockImplementationOnce(async () => "failed");
 const appRefunds = (provider: Provider) => provider.kept.filter((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA]).map((each) => each.amount);
@@ -486,22 +501,6 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect([provider.asked, provider.out(), await stillOwed(paid, s.id)]).toEqual([[`${key}_${chargeId}_${REST}`], OWED, 0]);
     });
 
-    /** $80.00 and $80.00 owed, one hand-made refund of `cents` for both, and both held on it. */
-    async function bothHeldOn(cents: number) {
-      const paid = await paidByCard();
-      const provider = stripe(paid);
-      const [a, b] = [await owes(paid, "A", 0), await owes(paid, "B", 1)];
-      await waits(a);
-      await waits(b);
-      const x = provider.dashboard("X", 2, cents);
-      clock(3);
-      await webhook(paid, [x]);
-      await heldAt(4, provider, a, [x]);
-      await heldAt(5, provider, b, [x]);
-      clock(60);
-      return { paid, provider, a, b, x };
-    }
-
     it("a refund that closed one card refund and paid part of the next: the first is owed again on a row nothing sends, the second whole", async () => {
       const { paid, provider, a, b, x } = await bothHeldOn(10_000);
       const before = await planOf(b.id);
@@ -525,6 +524,181 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(again.map(({ amountCents }) => amountCents)).toEqual([OWED, OWED]);
       expect(await owedOnPayment(paid)).toBe(2 * OWED);
       expect(await questions(x)).toMatchObject([{ answered: false }]);
+    });
+  });
+
+  describe("the hand-made refund fails after its answer", () => {
+    const raised = (paid: Paid) => db.paymentRecoveryOperation.findMany({ where: { paymentId: paid.paymentId, idempotencyKey: { startsWith: "card_refund_failed_later_" } }, select: { id: true, amountCents: true, status: true, attempts: true, lastError: true } });
+    /** The $50.00 is owed again once, on a row for an officer that no run claims. */
+    async function expectFiftyOwedOnce(paid: Paid, provider: Provider, x: Stripe.Refund) {
+      const rows = await raised(paid);
+      expect(rows).toMatchObject([{ amountCents: HAND, status: "PENDING", attempts: 5, lastError: expect.stringContaining(`Stripe reported refund ${x.id} failed. An officer had recorded it as repaying a card refund`) }]);
+      expect(await run(rows[0]!)).toBe("not-claimed");
+      expect([await stillOwed(paid, rows[0]!.id), provider.out()]).toEqual([HAND, REST]);
+    }
+
+    it("after the rest was sent: the $30.00 stays sent and the $50.00 is owed again once, on a row for an officer", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      await answer(paid, a, x);
+      clock(120);
+      await fails(paid, provider, x.id);
+      await expectFiftyOwedOnce(paid, provider, x);
+      await fails(paid, provider, x.id);
+      await expectFiftyOwedOnce(paid, provider, x);
+      expect([await owedOnPayment(paid), (await rowOf(a.id)).status]).toEqual([HAND, "SUCCEEDED"]);
+    });
+
+    it.each(["failed", "canceled"] as const)("%s while the rest is queued: the rest is still sent, alone, and the $50.00 is owed again once", async (status) => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      await fails(paid, provider, x.id, status);
+      expect(await owedOnPayment(paid)).toBe(OWED);
+      expect(await run(a)).toBe("succeeded");
+      expect(provider.asked).toEqual([keyOf(a, REST)]);
+      await expectFiftyOwedOnce(paid, provider, x);
+      expect(await owedOnPayment(paid)).toBe(HAND);
+    });
+
+    it("while the rest is being sent: decided at once, without waiting for the send", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      await db.paymentRecoveryOperation.update({ where: { id: a.id }, data: { status: "PROCESSING" } });
+      await fails(paid, provider, x.id);
+      expect(await raised(paid)).toMatchObject([{ amountCents: HAND, attempts: 5 }]);
+      await db.paymentRecoveryOperation.update({ where: { id: a.id }, data: { status: "FAILED" } });
+      expect(await run(a)).toBe("succeeded");
+      expect(provider.asked).toEqual([keyOf(a, REST)]);
+      await expectFiftyOwedOnce(paid, provider, x);
+    });
+
+    it("the runner finds it failed, before it sends the rest: the rest goes and the $50.00 waits for an officer", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      provider.becomes(x.id, "failed");
+      expect(await run(a)).toBe("succeeded");
+      expect(provider.asked).toEqual([keyOf(a, REST)]);
+      await expectFiftyOwedOnce(paid, provider, x);
+    });
+
+    it("it repaid the card refund in full, which closed: owed again on a row for an officer, never sent", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      const y = provider.dashboard("Y", 61, REST);
+      clock(62);
+      await webhook(paid, [y]);
+      await answer(paid, a, x);
+      await answer(paid, a, y);
+      expect([(await rowOf(a.id)).status, provider.asked]).toEqual(["SUCCEEDED", []]);
+      await fails(paid, provider, x.id);
+      const rows = await raised(paid);
+      expect(rows).toMatchObject([{ amountCents: HAND, status: "PENDING", attempts: 5 }]);
+      expect(await owedOnPayment(paid)).toBe(HAND);
+    });
+
+    it("it paid two card refunds: what it paid of both is owed again once, and the second's rest still goes", async () => {
+      const { paid, provider, a, b, x } = await bothHeldOn(10_000);
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      await fails(paid, provider, x.id);
+      expect(await raised(paid)).toMatchObject([{ amountCents: 10_000, status: "PENDING", attempts: 5 }]);
+      expect(await owedOnPayment(paid)).toBe(2 * OWED);
+      expect(await run(b)).toBe("succeeded");
+      expect([provider.asked, provider.out(), await owedOnPayment(paid)]).toEqual([[keyOf(b, 6_000)], 6_000, 10_000]);
+    });
+
+    it("goodwill: nothing is owed for it", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      await answer(paid, a, x, { paysNone: true });
+      await fails(paid, provider, x.id);
+      expect([await raised(paid), await owedOnPayment(paid), provider.out()]).toEqual([[], 0, OWED]);
+    });
+
+    it("the card refund still waits for another answer: it owes the whole $80.00, and its words say that refund failed", async () => {
+      const { paid, provider, a } = await owedOne();
+      const [x, y] = [provider.dashboard("X", 2, HAND), provider.dashboard("Y", 3, 2_000)];
+      clock(4);
+      await webhook(paid, [x, y]);
+      await heldAt(5, provider, a, [x, y]);
+      clock(60);
+      await answer(paid, a, x);
+      await fails(paid, provider, x.id);
+      const { status, lastError } = await rowOf(a.id);
+      expect([status, await stillOwed(paid, a.id), await raised(paid)]).toEqual(["FAILED", OWED, []]);
+      expect(lastError).toContain(`Stripe has since reported ${x.id} failed`);
+      await answer(paid, a, y, { paysNone: true });
+      expect([provider.asked, provider.out(), await owedOnPayment(paid)]).toEqual([[keyOf(a, OWED)], OWED + 2_000, 0]);
+    });
+  });
+
+  describe("a hand-made refund made after the hold, which its words do not name", () => {
+    /** $50.00 the hold names, and one made since: the row waits to hear about both. */
+    async function madeSince(cents: number) {
+      const held = await heldOnFifty();
+      const y = held.provider.dashboard("Y", 61, cents);
+      clock(62);
+      await webhook(held.paid, [y]);
+      expect(await answer(held.paid, held.a, held.x)).toMatchObject([{ kind: "waits", sendCents: 0 }]);
+      return { ...held, y };
+    }
+
+    it("its answer, the last one waited for, settles the row: goodwill sends the rest", async () => {
+      const { paid, provider, a, y } = await madeSince(REST);
+      expect(await answer(paid, a, y, { paysNone: true })).toMatchObject([{ kind: "part", sendCents: REST }]);
+      expect([provider.asked, provider.out(), await owedOnPayment(paid)]).toEqual([[keyOf(a, REST)], OWED + REST, 0]);
+    });
+
+    it("and Undo of that answer holds the row again until it is given once more", async () => {
+      const { paid, provider, a, x, y } = await madeSince(REST);
+      stopsAfterCommit();
+      await answer(paid, a, y, { paysNone: true });
+      await undo(a, y);
+      expect([(await rowOf(a.id)).status, provider.asked, await planOf(a.id)]).toMatchObject(["FAILED", [], [{ amountCents: REST }, { amountCents: HAND, madeRefundId: x.id }]]);
+      expect(await answer(paid, a, y, { paysNone: true })).toMatchObject([{ sendCents: REST }]);
+    });
+  });
+
+  describe("when the rest goes", () => {
+    /** Held at minute 4 by the runner, and answered at this one. */
+    async function answeredAt(minute: number) {
+      const held = await heldOnFifty();
+      clock(minute);
+      const settled = await answer(held.paid, held.a, held.x);
+      return { ...held, settled };
+    }
+
+    it("31 minutes after the row last changed: at once", async () => {
+      const { paid, provider, a, settled } = await answeredAt(35);
+      expect(settled).toMatchObject([{ kind: "part", sendCents: REST, sendAt: new Date(seconds(35) * 1000) }]);
+      await expectRestSentOnce(paid, provider, a);
+    });
+
+    it("10 minutes after: it waits the other 20, and no run takes it before", async () => {
+      const { paid, provider, a, settled } = await answeredAt(14);
+      const due = new Date(seconds(34) * 1000);
+      expect(settled).toMatchObject([{ kind: "part", sendCents: REST, sendAt: due }]);
+      const format = await clubFormat.getClubFormat();
+      clock(33);
+      expect([await recovery.runPaymentRecoveryOperationNow(a.id, format), provider.asked]).toEqual(["not-claimed", []]);
+      clock(34);
+      expect(await recovery.runPaymentRecoveryOperationNow(a.id, format)).toBe("succeeded");
+      await expectRestSentOnce(paid, provider, a);
+    });
+
+    it("two answers do not start the wait again: it is counted from when the runner last had the row", async () => {
+      const { paid, provider, a } = await owedOne();
+      const [x, y] = [provider.dashboard("X", 2, HAND), provider.dashboard("Y", 2, 1_000)];
+      clock(3);
+      await webhook(paid, [x, y]);
+      await heldAt(4, provider, a, [x, y]);
+      clock(14);
+      expect(await answer(paid, a, x)).toMatchObject([{ kind: "waits" }]);
+      clock(24);
+      expect(await answer(paid, a, y)).toMatchObject([{ kind: "part", sendCents: 2_000, sendAt: new Date(seconds(34) * 1000) }]);
+      clock(34);
+      expect(await recovery.runPaymentRecoveryOperationNow(a.id, await clubFormat.getClubFormat())).toBe("succeeded");
+      expect([provider.asked, provider.out(), await owedOnPayment(paid)]).toEqual([[keyOf(a, 2_000)], OWED, 0]);
     });
   });
 });

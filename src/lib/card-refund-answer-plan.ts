@@ -1,8 +1,8 @@
 /**
  * ALP-1203 (`INV-PAY-190`): WHAT AN OFFICER'S ANSWER ABOUT A HAND-MADE STRIPE REFUND DOES TO THE CARD REFUNDS HELD ON IT.
  *
- * Every stopped card refund whose words name that refund is read again, oldest first, with the answer applied. It stays held while
- * another refund it names has no answer, or another open question could be about it. Otherwise the cents that fall on it
+ * Every stopped card refund held on Stripe refunds that waited for this answer is read again, oldest first, with the answer applied: one
+ * whose words name the refund, or that the refund was made late enough to repay. It stays held while another refund it names has no answer, or another open question could be about it. Otherwise the cents that fall on it
  * (`refundsBeyondDebtsOn`, the reading that held it) decide:
  *
  * - none do (goodwill, or the refund repaid something else in full): it is sent whole, as it stood;
@@ -129,7 +129,10 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
       ...open.filter((id) => refunds.has(id) && !failed(id) && (refunds.get(id)!.stripeCreatedAt === null || couldRepay(row, refunds.get(id)!))),
     ])];
   };
-  const held = new Set(rows.filter((row) => heldOnNamedRefunds(row) && refundsToCheckIn(row.lastError).includes(given.stripeRefundId)).map((row) => row.id));
+  /** Made too late for the words of a hold to name it, the refund may still be the last one a held row waited to hear about. */
+  const about = refunds.get(given.stripeRefundId);
+  const waitedForIt = (row: Row) => refundsToCheckIn(row.lastError).includes(given.stripeRefundId) || (about !== undefined && couldRepay(row, about));
+  const held = new Set(rows.filter((row) => heldOnNamedRefunds(row) && waitedForIt(row)).map((row) => row.id));
   const settled = new Set(rows.filter((row) => held.has(row.id) && waitingFor(row).length === 0).map((row) => row.id));
   // The hold is over for a row being settled: its cents are what falls on it, not what it was held for.
   let now: Row[] = rows.map((row) => (settled.has(row.id) ? { ...row, lastError: null } : row));

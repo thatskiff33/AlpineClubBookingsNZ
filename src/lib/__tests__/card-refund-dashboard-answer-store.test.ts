@@ -817,7 +817,7 @@ describe("an officer's answer", () => {
     const prior = { ...question(), answered: true, paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
     const { tx, created, audits, findUnique } = txFor([op], [prior]);
     findUnique.mockResolvedValue(op);
-    tx.payment.findUnique.mockResolvedValueOnce({ bookingId: "booking-1", recoveryOperations: [op], dashboardRefundAnswers: [] }).mockResolvedValue(null);
+    tx.payment.findUnique.mockResolvedValueOnce({ bookingId: "booking-1", recoveryOperations: [op], refunds: [], dashboardRefundAnswers: [] }).mockResolvedValue(null);
     const spy = withTransaction(tx);
     await undoDashboardRefundAnswer({ operationId: "op-1", stripeRefundId: "re_dash", answerId: "ans-1", actingMemberId: "member-1" });
     expect(created[0]).toMatchObject({ answered: false, source: "undo" });

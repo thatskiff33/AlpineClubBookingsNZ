@@ -67,11 +67,12 @@ export function refundPlanWithoutMark(plan: readonly RefundAllocationSlice[], re
 
 /**
  * Drop the live answer for each refund, and return the debts those answers
- * named. No answer closes a debt, so none is reopened here: an open debt keeps
- * its mark, and the failed-later writer re-plans it from that mark; a closed
- * debt (the runner found nothing to send, or an officer closed it) stays
- * closed, and that writer owes the failure on a row of its own, made by the
- * debt returned here (INV-PAY-142). `clearMark` is for a refusal that writer will not
+ * named. No debt is reopened here: an open one keeps its mark, and the
+ * failed-later writer re-plans it from that mark; a closed one (the runner found
+ * nothing to send, or an officer or an officer's answer closed it) stays closed,
+ * and that writer owes the failure on a row of its own, made by the debt returned
+ * here (INV-PAY-142). What the app did on an officer's answer is kept too, and
+ * that writer decides it (`failedAfterAnswer`, INV-PAY-190). `clearMark` is for a refusal that writer will not
  * re-plan (a canceled refund): the open slice can be sent again only when an
  * officer asks. A PROCESSING row is left as the runner holds it, and a mark is
  * not cleared when another row already owes that failure.
