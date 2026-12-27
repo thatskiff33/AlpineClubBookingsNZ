@@ -201,6 +201,8 @@ describe("BounceMailboxSection", () => {
     it("tells each site what to do, and the live site how to say it is one", () => {
       expect(BOUNCE_MAILBOX_NOT_READ.copy).toContain("Nothing needs doing on a copy.");
       expect(BOUNCE_MAILBOX_NOT_READ.copy).toContain("mark the live site's bounce reports as read");
+      // Environment Safety opens for a Full Admin only, and this card is read by others.
+      expect(BOUNCE_MAILBOX_NOT_READ.copy).toContain("ask a Full Admin to open Admin");
       for (const reason of ["declaration_missing", "declaration_invalid"] as const) {
         expect(BOUNCE_MAILBOX_NOT_READ[reason]).toContain("APP_ENVIRONMENT_ROLE=production");
       }

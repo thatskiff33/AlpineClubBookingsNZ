@@ -77,7 +77,7 @@ const DECLARE_THIS_SITE =
 /** The card's words for each reason, and the failed run's: what is not happening, why, and what to do. */
 export const BOUNCE_MAILBOX_NOT_READ: Readonly<Record<BounceMailboxNotReadReason, string>> = {
   copy:
-    `This site does not read the mailbox, because it is set as a copy, not the club's live site. Reading it here would mark the live site's bounce reports as read. Nothing needs doing on a copy. Any last check shown here may be the live site's, from before this copy was made. If this is the live site, ${adminMenuPath("environment")} says what makes it a copy.`,
+    `This site does not read the mailbox, because it is set as a copy, not the club's live site. Reading it here would mark the live site's bounce reports as read. Nothing needs doing on a copy. Any last check shown here may be the live site's, from before this copy was made. If this is the live site, ask a Full Admin to open ${adminMenuPath("environment")}, which says what makes it a copy.`,
   declaration_missing:
     `Bounces are not being read, because ${NOT_THE_LIVE_SITE}: APP_ENVIRONMENT_ROLE is not set. ${DECLARE_THIS_SITE}`,
   declaration_invalid:

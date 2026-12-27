@@ -398,6 +398,12 @@ describe("a site that is not the club's confirmed live site (ALP-1181)", () => {
     expect(await runTouchingNothing()).toEqual({ result: { status: "SKIPPED", reason: "not-live-site" } });
   });
 
+  it("tells an undeclared site that cannot read the stored secret to say which site it is, not to sign in again", async () => {
+    undeclareEnvironmentRole();
+    mocks.resolve.mockResolvedValue({ state: "secret-unreadable", mailbox: MAILBOX });
+    expect(await runTouchingNothing()).toEqual({ error: new BounceMailboxNotReadError("declaration_missing") });
+  });
+
   it("does not fail the run of an undeclared site that names no mailbox", async () => {
     undeclareEnvironmentRole();
     mocks.resolve.mockResolvedValue({ state: "not-configured" });

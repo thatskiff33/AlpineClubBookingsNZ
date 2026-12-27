@@ -1248,9 +1248,9 @@ only when it names an email the app sent, to that address.
   that mark moved the row, writes the suppression: a repeat read or
   overlapping run changes nothing.
 - **The job** (`email/bounce-mailbox-job.ts`, every 30 minutes) is SKIPPED
-  with no mailbox (also see `INV-INT-057`). Over TLS it lists the window's
-  mail and reads only reports' first 256 KiB, 200 messages a run, under a
-  session deadline. It saves UIDVALIDITY and the last finished UID, guarded on
+  with no mailbox (see `INV-INT-057`). Over TLS it lists only the
+  window's mail and reads only reports' first 256 KiB, 200 messages a run, under
+  a session deadline. It saves UIDVALIDITY and the last finished UID, guarded on
   the mailbox and position read. A failure records a fixed outcome.
 - **In the mailbox** it only flags each handled bounce report `\Seen`.
   Fetches peek: other mail is untouched and only counted, with the

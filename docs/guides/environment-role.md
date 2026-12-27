@@ -160,10 +160,12 @@ There are **three** places, deliberately, and they are the whole list: the
 **start-up log**, the **Production Or Non-Production** step on `/admin/settings/setup`,
 and the **Admin → Club settings → Environment Safety** page itself. There is no banner across the admin
 area, no notice on the dashboard, and no marker on the pages whose behaviour is
-actually affected, with one exception: the **Bounce mailbox** card at
-**Admin → Help & system → Email Deliverability**, where the mailbox is named, says
-when this site is not reading it and why, to any administrator who can see the
-page.
+actually affected, with one exception, the club's bounce mailbox. Where one is
+named, the **Bounce mailbox** card at **Admin → Help & system → Email Deliverability**
+says when this site is not reading it and why. Where the role is not confirmed,
+so does the error on each failed **Bounce mailbox** run at
+**Admin → Help & system → Background Jobs**. Both are there for any administrator
+who can see those pages.
 
 That is a decision rather than an omission, and it is worth saying so plainly
 because the absence of a warning on a booking screen is otherwise easy to read as
