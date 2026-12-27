@@ -84,7 +84,7 @@ the club's multi-lodge configuration.
 | --- | --- | --- |
 | Your offer will not accept | It has expired, or capacity changed again before you accepted | If it lapsed, you keep your place in line for the next opening; contact the club office if unsure |
 | The offered price is not what you expected | It is a cross-lodge offer at a lodge with different rates | The offer names the lodge and price; confirm only if you are happy with it |
-| You are not getting offers for other lodges | You did not opt into alternate lodges when you joined, or you joined with a promo code or a working-bee discount | To be considered for other lodges, join again without a code or working-bee discount and opt into alternate lodges. Joining again starts a new joining time |
+| You are not getting offers for other lodges | You did not opt into alternate lodges when you joined, or you joined with a promo code or a working-bee discount | To be considered for other lodges, cancel this waitlist place, then join again without a code or working-bee discount and opt into alternate lodges. You lose your original joining time |
 | The offer says a bed is needed but payment is required | Accepting an offer still needs the booking paid | Accept, then pay from the booking's **Complete Payment** card |
 | You no longer want the nights | Plans changed while you were waiting | Open the booking and cancel it — see [Changing or cancelling a booking](changing-or-cancelling-a-booking.md) |
 
