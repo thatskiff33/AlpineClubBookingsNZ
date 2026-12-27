@@ -17,18 +17,21 @@
  * time (seen through `pg_blocking_pids`), and PostgreSQL lets them through in that
  * order once the row is let go.
  *
- * The real route and the real clean-up run; only the session is a double. Ordinary
+ * The organiser's cancel, unlike the clean-up, must queue on the lodge key
+ * before the row. Its cases enable bed allocation and stub email and waitlist
+ * dispatch after commit. The route runs with a test session. Ordinary
  * Vitest runs skip it. Reads ONLY `CONCURRENCY_RACE_DATABASE_URL` and owns and
  * cleans its `race-alp1190-` fixtures. The `realdb-all` job runs it in a shard.
  */
 import { NextRequest } from "next/server";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "@/lib/__tests__/helpers/clock";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, raiseRaceTransactionBudget, untilBlockedBy } from "./support/race-lock-waits";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const OFFICER_ID = "race-alp1190-officer";
 
@@ -40,6 +43,8 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 
 const LODGE_ID = "race-alp1190-lodge";
+const ROOM_ID = "race-alp1197-room";
+const BED_ID = "race-alp1197-bed";
 const ORGANISER_BOOKING_ID = "race-alp1190-organiser-booking";
 const GROUP_ID = "race-alp1190-group";
 const JOINER_ID = "race-alp1190-joiner";
@@ -68,6 +73,9 @@ let restoreBudget = () => {};
       await prisma.groupBooking.deleteMany({ where: { id: GROUP_ID } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: { in: BOOKING_IDS } } });
       for (const id of BOOKING_IDS) await prisma.booking.deleteMany({ where: { id } });
+      await prisma.lodgeBed.deleteMany({ where: { id: BED_ID } });
+      await prisma.lodgeRoom.deleteMany({ where: { id: ROOM_ID } });
+      await prisma.lodgeSettings.deleteMany({ where: { lodgeId: LODGE_ID } });
       await prisma.lodge.deleteMany({ where: { id: LODGE_ID } });
       await prisma.member.deleteMany({ where: { id: OFFICER_ID } });
     }
@@ -104,7 +112,7 @@ let restoreBudget = () => {};
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       rowHolderClient = separateClient("race-alp1190-row-holder");
       observerClient = separateClient("race-alp1190-observer");
@@ -160,8 +168,8 @@ let restoreBudget = () => {};
     const savesArrivalTime = saves({ expectedArrivalTime: "18:30" });
 
     /**
-     * Both writers read, make up their minds and queue to write the joiner's row,
-     * `first` ahead of `second`, and are then let through in that order.
+     * The first writer waits for the row. The second queues behind the row
+     * holder or behind the first writer's lodge key.
      */
     async function writeInOrder<First, Second>(first: () => Promise<First>, second: () => Promise<Second>): Promise<[First, Second]> {
       let release!: () => void;
@@ -203,6 +211,42 @@ let restoreBudget = () => {};
       emailed: cancelledEmail.mock.calls.map(([params]) => (params.bookingContext as { bookingId: string }).bookingId),
     });
     const holdAudits = () => prisma.auditLog.count({ where: { entityId: JOINER_ID, action: { startsWith: "booking.admin_capacity_hold" } } });
+
+    it.each(["cancel", "hold"] as const)("whole group cancellation against a hold: %s first, no deadlock", async (first) => {
+      await prisma.booking.delete({ where: { id: OTHER_JOINER_ID } });
+      await prisma.lodgeSettings.create({ data: { id: LODGE_ID, lodgeId: LODGE_ID, capacity: 10 } });
+      await prisma.lodgeRoom.create({ data: { id: ROOM_ID, lodgeId: LODGE_ID, name: "Group room" } });
+      await prisma.lodgeBed.create({ data: { id: BED_ID, roomId: ROOM_ID, name: "Bunk", bedType: "SINGLE", sortOrder: 0 } });
+      const guest = await prisma.bookingGuest.create({
+        data: { bookingId: JOINER_ID, firstName: "Race", lastName: "Joiner", ageTier: "ADULT", stayStart: CHECK_IN, stayEnd: CHECK_OUT, priceCents: 0 },
+      });
+      await prisma.bedAllocation.create({
+        data: { bookingId: JOINER_ID, bookingGuestId: guest.id, roomId: ROOM_ID, bedId: BED_ID, stayDate: CHECK_IN },
+      });
+      vi.spyOn(await import("@/lib/email"), "sendBookingCancelledEmail").mockResolvedValue(undefined);
+      const modules = await import("@/lib/admin-modules");
+      const enabled = modules.isEffectiveModuleEnabled;
+      vi.spyOn(modules, "isEffectiveModuleEnabled").mockImplementation((key, db) => key === "bedAllocation" ? Promise.resolve(true) : enabled(key, db));
+      const errors = vi.spyOn((await import("@/lib/logger")).default, "error");
+      vi.spyOn(await import("@/lib/waitlist"), "processWaitlistForDates").mockResolvedValue({ offeredBookingId: null });
+      const { settleGroupBookingOnOrganiserCancel } = await import("@/lib/group-cancel");
+      const cancel = () => settleGroupBookingOnOrganiserCancel(ORGANISER_BOOKING_ID, OFFICER_ID, "127.0.0.1", CLUB_FORMAT_TEST, 6);
+      const hold = first === "cancel" ? (await writeInOrder(cancel, placesAHold))[1] : (await writeInOrder(placesAHold, cancel))[0];
+
+      expect(errors.mock.calls).toEqual([]);
+      if (first === "cancel") {
+        expect(hold.status).toBe(409);
+        expect(hold.body.error).toContain("the hold was not placed");
+      } else {
+        expect(hold).toMatchObject({ status: 200, body: { success: true } });
+      }
+      expect(await holdAudits()).toBe(first === "cancel" ? 0 : 1);
+      await expect.poll(() => prisma.auditLog.count({ where: { entityId: JOINER_ID, action: "booking.cancel" } })).toBe(1);
+      expect(await prisma.groupBooking.findUniqueOrThrow({ where: { id: GROUP_ID } })).toMatchObject({ status: "CANCELLED" });
+      expect(await joiner()).toMatchObject({ status: "CANCELLED", adminCapacityHoldAt: null, adminCapacityHoldByMemberId: null });
+      expect(await prisma.bedAllocation.count({ where: { bookingId: JOINER_ID } })).toBe(0);
+      expect(await prisma.bookingEvent.count({ where: { bookingId: JOINER_ID, type: "CANCELLED" } })).toBe(1);
+    });
 
     describe("something moves the joiner on after the clean-up has read them", () => {
       it.each([

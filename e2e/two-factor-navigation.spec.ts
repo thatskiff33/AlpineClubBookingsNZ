@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Response } from "./helpers/accessibility";
-import { PrismaClient, type AccessRole } from "@prisma/client";
+import { type Prisma, PrismaClient, type AccessRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { createPrismaPgAdapter } from "../src/lib/prisma-adapter";
 import { ensureMemberAccessRoles } from "../src/lib/member-access-role-writes";
@@ -48,7 +48,7 @@ function fixtureClient() {
       "Run through scripts/e2e-stack.sh against the disposable demo stack.",
     );
   }
-  return new PrismaClient({ adapter: createPrismaPgAdapter(url) });
+  return new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url) });
 }
 
 async function expectUsableKiosk(page: Page, accessResponse: Response, weekResponse: Response) {

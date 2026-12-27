@@ -198,7 +198,7 @@ let observerClient: import("@prisma/client").PrismaClient;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = separate("race-4098-reversal");
       observerClient = separate("race-4098-observer");

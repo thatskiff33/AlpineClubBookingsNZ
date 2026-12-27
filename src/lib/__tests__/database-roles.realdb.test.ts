@@ -353,7 +353,7 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
       vi.stubEnv("DATABASE_URL", urlFor(DATABASES.upgrade, "app"));
       const { PrismaClient: Prisma } = await import("@prisma/client");
       const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-      appPrisma = new Prisma({ adapter: createPrismaPgAdapter(urlFor(DATABASES.upgrade, "app")) });
+      appPrisma = new Prisma<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(urlFor(DATABASES.upgrade, "app")) });
     }, SCRATCH_HOOK_TIMEOUT_MS);
 
     afterAll(async () => {
@@ -374,7 +374,7 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
     it("reports server role facts for the operator, application and superuser membership (INV-OPS-018)", async () => {
       const { PrismaClient: Prisma } = await import("@prisma/client");
       const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-      const operator = new Prisma({ adapter: createPrismaPgAdapter(urlFor(DATABASES.upgrade)) });
+      const operator = new Prisma<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(urlFor(DATABASES.upgrade)) });
       try {
         expect(await readSetupDatabaseRole(operator)).toEqual({
           name: new URL(RACE_DB_URL).username, isSuperuser: true,
@@ -397,7 +397,7 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
     it("treats a superuser login narrowed by SET ROLE as a superuser (INV-OPS-018)", async () => {
       const { PrismaClient: Prisma } = await import("@prisma/client");
       const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-      const operator = new Prisma({ adapter: createPrismaPgAdapter(urlFor(DATABASES.upgrade)) });
+      const operator = new Prisma<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(urlFor(DATABASES.upgrade)) });
       try {
         // current_user is the app role; session_user is still the superuser
         // login, which could RESET ROLE back to it.

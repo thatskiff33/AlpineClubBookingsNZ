@@ -15,7 +15,7 @@
  * `CONCURRENCY_RACE_DATABASE_URL` (loopback, port 55442+, the
  * `concurrency_race_1881` marker). The race harness imports this file.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,7 +116,7 @@ let twoFactor: typeof import("@/lib/two-factor");
           return client;
         });
       }) as typeof writerPool.connect;
-      appPrisma = releaseOnDisconnect(new SeparatePrismaClient({
+      appPrisma = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({
         adapter: new PrismaPg(writerPool),
         omit: PRISMA_CLIENT_GLOBAL_OMIT,
       })) as unknown as PrismaClient;
@@ -127,7 +127,7 @@ let twoFactor: typeof import("@/lib/two-factor");
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("connection_limit", "1");
       url.searchParams.set("application_name", "race-4618");
-      prisma = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+      prisma = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       await prisma.$connect();
       officer = await import("@/lib/officer-two-factor");
       officerGrace = await import("@/lib/officer-two-factor-grace");

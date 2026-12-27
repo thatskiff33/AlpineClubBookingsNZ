@@ -34,7 +34,7 @@
  * (#1881), which imports this file so CI reaches it; it owns and cleans its own
  * `race-4838-` fixtures. No Stripe call is made: a hand-back sends nothing.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
@@ -229,7 +229,7 @@ const TASK_VARIANTS = [
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       webhookClient = separate("race-4838-webhook");
       observerClient = separate("race-4838-observer");

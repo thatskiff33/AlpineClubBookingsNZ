@@ -99,7 +99,7 @@ async function compileMemberWhereToSql(
   where: Prisma.MemberWhereInput,
 ): Promise<CapturedQuery> {
   const captured: CapturedQuery[] = [];
-  const prisma = new PrismaClient({
+  const prisma = new PrismaClient<Prisma.PrismaClientOptions>({
     adapter: recordingAdapterFactory(captured) as never,
   });
   try {

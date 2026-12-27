@@ -65,7 +65,7 @@
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
  *   pnpm exec vitest run src/lib/__tests__/ai-diagnostics-budget-race.realdb.test.ts
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
@@ -349,7 +349,7 @@ describe("diagnostics budget race DB safety guard (#2532)", () => {
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({
           adapter: createPrismaPgAdapter(url.toString()),
         }));
       };

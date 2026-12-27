@@ -45,7 +45,7 @@
  * (#1881), which imports this file so CI reaches it; it cleans its own
  * uniquely-namespaced `race-4320-` fixtures.
  */
-import { PaymentRecoveryOperationStatus, PaymentRecoveryOperationType, Role, type PrismaClient } from "@prisma/client";
+import { type Prisma, PaymentRecoveryOperationStatus, PaymentRecoveryOperationType, Role, type PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
@@ -416,7 +416,7 @@ async function money() {
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("connection_limit", "1");
       url.searchParams.set("application_name", applicationName);
-      return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+      return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
     };
     holderClient = separateClient("race-4320-holder");
     observerClient = separateClient("race-4320-observer");

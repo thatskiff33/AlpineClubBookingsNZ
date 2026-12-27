@@ -10,7 +10,7 @@
  * pg_locks, queues them in a deliberate order, then releases the holder. This
  * forces the interleaving without sleeps or test-only hooks in production code.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import {
   afterAll,
   afterEach,
@@ -726,7 +726,7 @@ describe("bed-allocation removal race DB safety guard (#2594)", () => {
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({
           adapter: createPrismaPgAdapter(url.toString()),
         }));
       };

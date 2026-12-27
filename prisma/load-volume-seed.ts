@@ -30,7 +30,7 @@
 // Tunables (all optional): LOAD_VOLUME_MEMBERS (3000), LOAD_VOLUME_SEASONS
 // (5 years back), LOAD_VOLUME_SEED (4940).
 // ---------------------------------------------------------------------------
-import { PrismaClient } from "@prisma/client";
+import { type Prisma, PrismaClient } from "@prisma/client";
 import { assertSafeDatabaseTarget } from "../load/lib/target-guard.js";
 import { assertDemoSeedMayRun, DEMO_SEED_DOMAIN } from "../src/lib/demo-seed-guard";
 import { createPrismaPgAdapter } from "../src/lib/prisma-adapter";
@@ -89,7 +89,7 @@ function calendarDayOf(value: Date): CalendarDate {
 async function main() {
   // Guard first: nothing below may read or write until both pass.
   assertSafeDatabaseTarget(process.env);
-  const prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
+  const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter() });
   try {
     await assertDemoSeedMayRun({
       env: process.env,

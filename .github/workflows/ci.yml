@@ -336,7 +336,7 @@ jobs:
       # gate on findings so the alerts still publish.
       - name: Upload Semgrep SARIF to code scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/semgrep-output/semgrep-results.published.sarif
           category: semgrep
@@ -695,7 +695,10 @@ jobs:
       # reporting type errors. #4752: the test project then outgrew 8 GB
       # (`tsc -p tsconfig.test.json --extendedDiagnostics` reported 9.0 GB on
       # main at 230200bc4), so the gate failed or passed by chance. 12 GB leaves
-      # headroom on the 16 GB hosted runner.
+      # headroom on the 16 GB hosted runner. ALP-1209: it had grown to 12.8 GB
+      # at 9cf2d1711f; naming each Prisma client's options type brought it to
+      # 9.2 GB at d3bc4f9a8d (it passes at 10,000 MB and not at 8,192). Look for
+      # one costly type with `--generateTrace` before raising the ceiling again.
       - name: Typecheck
         run: pnpm run typecheck
         env:
@@ -783,7 +786,7 @@ jobs:
       # 12 Nov 2026 (#5053), above Node's default ceiling (about 4 GB on the
       # 16 GB hosted runner), so this required build failed or passed by chance
       # with "JavaScript heap out of memory" (#5164). 8 GB leaves headroom, and
-      # nothing else runs beside the build here. `Typecheck` needs 12 GB
+      # nothing else runs beside the build here. `Typecheck` is given 12 GB
       # because it checks the test and e2e projects too (#4752). Every other
       # `next build` in CI, including the Docker image builds (as the
       # Dockerfile's build-only NODE_OPTIONS arg) and scripts/e2e-stack.sh,

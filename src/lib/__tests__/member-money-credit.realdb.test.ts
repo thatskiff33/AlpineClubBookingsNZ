@@ -83,7 +83,7 @@ async function creditFindings() {
     await scratch.owner.query(`INSERT INTO "Lodge" VALUES ($1)`, [LODGE]);
     const { PrismaClient: Prisma } = await import("@prisma/client");
     const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    prisma = new Prisma({ adapter: createPrismaPgAdapter(scratch.appUrl) });
+    prisma = new Prisma<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(scratch.appUrl) });
     app = new Client({ connectionString: scratch.appUrl });
     await app.connect();
   }, MEMBER_MONEY_SCRATCH_HOOK_TIMEOUT_MS);

@@ -21,7 +21,7 @@
  * modification service, so what is under test is the lock and cleanup protocol
  * itself and not the pricing scaffolding around it.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
@@ -385,7 +385,7 @@ function shortenFromTheEnd() {
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({
           adapter: createPrismaPgAdapter(url.toString()),
         }));
       };

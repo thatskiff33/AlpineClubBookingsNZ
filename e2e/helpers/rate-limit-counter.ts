@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { type Prisma, PrismaClient } from "@prisma/client";
 
 import { createPrismaPgAdapter } from "../../src/lib/prisma-adapter";
 
@@ -31,7 +31,7 @@ export async function readRateLimitCounters(
     );
   }
 
-  const prisma = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
+  const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url) });
   try {
     const rows = await prisma.rateLimitCounter.findMany({
       where: { id: { in: [...new Set(ids)] } },
