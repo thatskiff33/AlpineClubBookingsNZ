@@ -143,6 +143,24 @@ export function responseProvesXeroRefusedCreate(value: unknown): boolean {
 }
 
 /**
+ * ALP-1154: whether a failed call never opened a connection to Xero, so nothing
+ * it carried can be there: the address refused it, or its name could not be
+ * looked up. Read from the text xero-node rejects with for such a call
+ * (`response.statusCode` 0 and Node's own message as `response.body`). Not where
+ * an earlier try in the same call went unanswered. Anything else with no status
+ * (a reset, a time-out, several addresses refused at once) stays unknown.
+ */
+export function xeroConnectionNeverOpened(value: unknown): boolean {
+  const reply = asRecord(parsedStoredResponse(value));
+  if (!reply || reply[EARLIER_TRY_UNANSWERED_MARK] === true) return false;
+  const response = asRecord(reply.response);
+  return response?.statusCode === 0 && typeof response.body === "string" && /^(connect ECONNREFUSED|getaddrinfo (ENOTFOUND|EAI_AGAIN)) /.test(response.body);
+}
+
+/** ALP-1154: whether a failed create's error or stored response shows it left nothing in Xero: Xero refused it, or it never got there. */
+export const createLeftNothingInXero = (value: unknown): boolean => responseProvesXeroRefusedCreate(value) || xeroConnectionNeverOpened(value);
+
+/**
  * A stored response as an object. `failXeroSyncOperation` stores xero-node's
  * rejection as the JSON text it arrived as. The outbox then fails the same row
  * again with whatever the sender rethrew, and wraps a thrown string in an Error

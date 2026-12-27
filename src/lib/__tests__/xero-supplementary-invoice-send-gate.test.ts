@@ -1,5 +1,5 @@
-import type { Prisma } from "@prisma/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Prisma, XeroSyncOperation } from "@prisma/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { matchesWhere } from "./support/prisma-where";
 
@@ -44,17 +44,19 @@ vi.mock("@/lib/prisma", () => {
 });
 
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
-import { readCreateSendingStamp, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
-import { GATE_NOT_PASSED_REASON } from "@/lib/xero-supplementary-invoice-refusals";
-import { passSupplementaryInvoiceSendGate, sendThroughSupplementaryInvoiceGate, SupplementaryInvoiceSendStoppedError, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
+import { readCreateSendingStamp, readSupplementaryInvoiceAttempts, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
+import { CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
+import { onlyWhileXeroKnowsKey, passSupplementaryInvoiceSendGate, sendThroughSupplementaryInvoiceGate, SupplementaryInvoiceSendStoppedError, unsentStamp, type KeyClock } from "@/lib/xero-supplementary-invoice-send-gate";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 
 const STARTED = new Date("2026-07-01T00:00:00.000Z");
 const EARLIER = new Date("2026-06-30T00:00:00.000Z");
 const claim = { id: "op_mine", startedAt: STARTED };
 const stamp = (over: Record<string, unknown> = {}) => ({
-  createSending: { claimStartedAt: EARLIER.toISOString(), sentAt: EARLIER.toISOString(), firstSentAt: EARLIER.toISOString(), earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"], ...over },
+  createSending: { claimStartedAt: EARLIER.toISOString(), sentAt: EARLIER.toISOString(), firstSentAt: EARLIER.toISOString(), keyFirstUsedAt: null, earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"], ...over },
 });
+/** The claimed row's own stamp before its gate: its key is the one about to go, and nothing of it was sent. */
+const myStamp = (over: Record<string, unknown> = {}) => stamp({ claimStartedAt: STARTED.toISOString(), sentAt: null, firstSentAt: null, key: "op_mine", ...over });
 const body = { invoices: [{ total: 90 }] };
 
 function row(id: string, over: Record<string, unknown> = {}): Row {
@@ -63,21 +65,26 @@ function row(id: string, over: Record<string, unknown> = {}): Row {
     status: "RUNNING", correlationKey: id, startedAt: STARTED, completedAt: null, manuallyResolvedAt: null, requestPayload: null, responsePayload: null, lastErrorCode: null, xeroObjectId: null, ...over,
   };
 }
+/** What the gate answers where Xero never heard this key before. */
+const GO = { firstUsedAt: null, unanswered: false };
+/** What it answers where a send under this key got no answer, and Xero first heard the key then. */
+const again = (firstUsedAt: string) => ({ firstUsedAt, unanswered: true });
+const minutesAgo = (minutes: number) => new Date(STARTED.getTime() - minutes * 60_000);
 const mine = () => store.operations.find((operation) => operation.id === "op_mine")!;
 const pass = (over: Partial<Parameters<typeof passSupplementaryInvoiceSendGate>[0]> = {}) =>
-  passSupplementaryInvoiceSendGate({ claim, bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null, ...over });
+  passSupplementaryInvoiceSendGate({ claim, key: "op_mine", bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null, ...over });
 
 /** ALP-1125 (`INV-PAY-183`): the last question before a supplementary invoice goes to Xero. */
 describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
   beforeEach(() => {
-    store.operations = [row("op_mine", { requestPayload: { ...body, ...stamp({ claimStartedAt: STARTED.toISOString(), sentAt: null, firstSentAt: null }) } })];
+    store.operations = [row("op_mine", { requestPayload: { ...body, ...myStamp() } })];
     store.links = [];
     store.locked = [];
     store.whileWaiting = null;
     store.atCommit = null;
   });
 
-  it("MUTATION: a wait for the keys that timed out is a stop in plain words, and says nothing was sent", async () => {
+  it("MUTATION: a wait for the keys that timed out is a stop in plain words, and speaks for this try only", async () => {
     store.whileWaiting = () => {
       throw new Error("Transaction API error: Unable to start a transaction in the given time.");
     };
@@ -85,7 +92,9 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     expect(stopped).toBeInstanceOf(SupplementaryInvoiceSendStoppedError);
     const recorded = xeroSyncErrorFields(stopped);
     expect(recorded).toEqual({ lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, lastErrorMessage: GATE_NOT_PASSED_REASON });
-    expect(recorded.lastErrorMessage).toContain("nothing was sent");
+    expect(recorded.lastErrorMessage).toContain("this try sent nothing");
+    expect(recorded.lastErrorMessage).toContain("If an earlier try of this operation got no answer from Xero, its invoice may be there: check Xero first.");
+    expect(CLAIM_ENDED_REASON).toContain("this try sent nothing. If an earlier try of this operation got no answer from Xero, its invoice may be there: check Xero first.");
     expect(readCreateSendingStamp(mine().requestPayload)?.sentAt).toBeNull();
   });
 
@@ -95,16 +104,17 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
   });
 
   it("MUTATION: takes every billed change's key sorted, and writes the send on the row before it answers", async () => {
-    await expect(pass({ billedChangeIds: ["mod_2", "mod_1", "mod_2"] })).resolves.toBe("send");
+    await expect(pass({ billedChangeIds: ["mod_2", "mod_1", "mod_2"] })).resolves.toEqual(GO);
     expect(store.locked).toEqual(["mod_1", "mod_2"]);
     const sentAt = new Date().toISOString();
-    expect(mine().requestPayload).toEqual({ ...body, ...stamp({ claimStartedAt: STARTED.toISOString(), sentAt, firstSentAt: sentAt }) });
+    expect(mine().requestPayload).toEqual({ ...body, ...myStamp({ sentAt, firstSentAt: sentAt }) });
   });
 
   it("MUTATION: keeps when the row first went out unanswered", async () => {
-    mine().requestPayload = stamp({ claimStartedAt: STARTED.toISOString(), sentAt: null, earlierSendUnanswered: true });
-    await pass();
-    expect(mine().requestPayload).toMatchObject({ createSending: { sentAt: new Date().toISOString(), firstSentAt: EARLIER.toISOString(), earlierSendUnanswered: true } });
+    const firstSentAt = minutesAgo(4).toISOString();
+    mine().requestPayload = myStamp({ firstSentAt, earlierSendUnanswered: true });
+    await expect(pass()).resolves.toEqual(again(firstSentAt));
+    expect(mine().requestPayload).toMatchObject({ createSending: { sentAt: new Date().toISOString(), firstSentAt, earlierSendUnanswered: true } });
   });
 
   it.each([
@@ -130,10 +140,11 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
   it("another attempt that has not been let through is left to its own gate", async () => {
     store.operations.push(
       row("op_claimed", { requestPayload: { supplementaryRetry: { sourceId: "op_q", cents: 9000, billedChangeIds: ["mod_1"] } } }),
-      row("op_before_its_gate", { requestPayload: { ...body, ...stamp({ claimStartedAt: STARTED.toISOString(), sentAt: null }) } }),
+      row("op_before_its_gate", { requestPayload: { ...body, ...stamp({ claimStartedAt: STARTED.toISOString(), sentAt: null, firstSentAt: null }) } }),
       row("op_queued", { status: "PENDING", startedAt: null }),
+      row("op_given_back_after_a_refusal", { status: "PENDING", startedAt: null, requestPayload: stamp({ sentAt: null, firstSentAt: null, keyFirstUsedAt: EARLIER.toISOString() }) }),
     );
-    await expect(pass()).resolves.toBe("send");
+    await expect(pass()).resolves.toEqual(GO);
   });
 
   it("MUTATION: an invoice that landed while the keys were waited for stops it, and one voided in Xero does not", async () => {
@@ -143,7 +154,7 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     await expect(pass({ billedChangeIds: ["mod_1", "mod_2"] })).rejects.toThrow("may cover only part of it");
     await expect(pass()).rejects.not.toThrow("may cover only part of it");
     store.links = [link({ status: "VOIDED" })];
-    await expect(pass()).resolves.toBe("send");
+    await expect(pass()).resolves.toEqual(GO);
   });
 
   it("MUTATION: a combined invoice on another change stops the change it bills", async () => {
@@ -156,13 +167,15 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     ["ran 14 minutes before its own timeout overwrote the reset's code", { startedAt: EARLIER, completedAt: new Date(EARLIER.getTime() + 14 * 60_000), lastErrorCode: "TIMEOUT" }, true],
     ["ran 14 minutes before its own stop overwrote the reset's code", { startedAt: EARLIER, completedAt: new Date(EARLIER.getTime() + 14 * 60_000), lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE }, true],
     ["was resolved by an officer since", { completedAt: STARTED, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, manuallyResolvedAt: STARTED }, true],
-    ["failed inside Xero's own six minutes (ALP-1154)", { startedAt: EARLIER, completedAt: new Date(EARLIER.getTime() + 5 * 60_000), lastErrorCode: "TIMEOUT" }, false],
+    ["failed a day ago, inside Xero's own six minutes (ALP-1154)", { startedAt: EARLIER, completedAt: new Date(EARLIER.getTime() + 5 * 60_000), lastErrorCode: "TIMEOUT" }, true],
     ["was refused by Xero, however long it ran", { startedAt: EARLIER, completedAt: STARTED, lastErrorCode: "400", responsePayload: { response: { statusCode: 400 } } }, false],
+    ["never got a connection to Xero (item 9)", { startedAt: EARLIER, completedAt: STARTED, lastErrorCode: "UNKNOWN", responsePayload: JSON.stringify({ response: { statusCode: 0, body: "connect ECONNREFUSED 127.0.0.1:443" } }) }, false],
+    ["lost its connection once the request had gone", { startedAt: EARLIER, completedAt: STARTED, lastErrorCode: "UNKNOWN", responsePayload: JSON.stringify({ response: { statusCode: 0, body: "socket hang up" } }) }, true],
   ])("MUTATION: another attempt that %s", async (_which, over, stops) => {
     for (const requestPayload of [{ ...body, ...stamp() }, body]) {
       store.operations = [row("op_mine", { requestPayload: body }), row("op_slow", { status: "FAILED", requestPayload, ...over })];
       if (stops) await expect(pass()).rejects.toThrow(/may already be in Xero.*op_slow|op_slow.*may already be in Xero/);
-      else await expect(pass()).resolves.toBe("send");
+      else await expect(pass()).resolves.toEqual(GO);
     }
   });
 
@@ -173,7 +186,106 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
   ])("MUTATION: a row reset as stale may be in Xero only where a send of it can have gone out: %s", async (_which, requestPayload, stops) => {
     store.operations.push(row("op_reset", { status: "FAILED", completedAt: STARTED, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, requestPayload }));
     if (stops) await expect(pass()).rejects.toThrow(/may already be in Xero.*op_reset|op_reset.*may already be in Xero/);
-    else await expect(pass()).resolves.toBe("send");
+    else await expect(pass()).resolves.toEqual(GO);
+  });
+
+  /** ALP-1154: Xero forgets a key 6 minutes after its first call; this version leaves one of them spare. */
+  describe("a send Xero never answered, by its key", () => {
+    const unanswered = (minutes: number, over: Record<string, unknown> = {}) => {
+      const sent = minutesAgo(minutes);
+      const at = sent.toISOString();
+      const key = (over.correlationKey as string | undefined) ?? "op_lost";
+      return row("op_lost", { status: "FAILED", startedAt: sent, completedAt: sent, lastErrorCode: "TIMEOUT", requestPayload: { ...body, ...stamp({ claimStartedAt: at, sentAt: at, firstSentAt: at, key }) }, ...over });
+    };
+
+    it("MUTATION: another key's stops it however short a time ago it went", async () => {
+      store.operations.push(unanswered(0));
+      await expect(pass()).rejects.toThrow(/op_lost.*may already be in Xero/);
+      expect(mine().requestPayload).toMatchObject({ createSending: { sentAt: null } });
+    });
+
+    it("MUTATION: this key's may go again for 5 minutes, and the sender is told since when Xero has known it", async () => {
+      store.operations.push(unanswered(4.99, { correlationKey: "op_mine" }), unanswered(2, { id: "op_lost_again", correlationKey: "op_mine" }));
+      await expect(pass()).resolves.toEqual(again(minutesAgo(4.99).toISOString()));
+    });
+
+    it("MUTATION: this key's stops it from 5 minutes on, with the way out", async () => {
+      store.operations.push(unanswered(5, { correlationKey: "op_mine" }));
+      await expect(pass()).rejects.toThrow(/op_lost.*Check Xero for that one\. Raise by hand in Xero only what is missing for this booking change\. Once the full amount is billed, mark every failed operation for this booking change resolved\./);
+    });
+
+    it.each([
+      ["waits in the queue again", { status: "PENDING", startedAt: null, completedAt: null, lastErrorCode: null }, /already on its way \(operation op_lost\)/],
+      ["is claimed again and not yet through its own gate", { status: "RUNNING", startedAt: STARTED, completedAt: null, lastErrorCode: null,
+        requestPayload: { ...body, ...stamp({ claimStartedAt: STARTED.toISOString(), sentAt: null, firstSentAt: minutesAgo(1).toISOString(), earlierSendUnanswered: true, key: "op_lost" }) } }, /already on its way \(operation op_lost\)/],
+      ["waits for the member's card payment", { status: "WAITING_PAYMENT", startedAt: null, completedAt: null, lastErrorCode: null }, /waiting for the member's card payment \(operation op_lost\)/],
+      ["was closed beside a sibling an officer resolved", { status: "CANCELLED" }, /op_lost.*may already be in Xero.*Raise by hand in Xero only what is missing/],
+      ["was closed by a waiver", { status: "SKIPPED" }, /op_lost.*may already be in Xero/],
+    ])("MUTATION: another key's stops it whatever became of its row: one that %s (item 4)", async (_which, over, said) => {
+      store.operations.push(unanswered(1, over));
+      await expect(pass()).rejects.toThrow(said);
+      expect(mine().requestPayload).toMatchObject({ createSending: { sentAt: null } });
+    });
+
+    it("MUTATION: two rows that each may be in Xero under their own key stop each other, each with a sentence on the failures list, never silently", async () => {
+      mine().requestPayload = { ...body, ...myStamp({ firstSentAt: minutesAgo(1).toISOString(), earlierSendUnanswered: true }) };
+      store.operations.push(unanswered(1, { status: "PENDING", startedAt: null, completedAt: null, lastErrorCode: null }));
+      const first = await pass().catch((error: unknown) => error);
+      expect(xeroSyncErrorFields(first)).toEqual({ lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, lastErrorMessage: expect.stringContaining("already on its way (operation op_lost)") });
+      // The first is failed by its caller; then the other is claimed and asks.
+      Object.assign(mine(), { status: "FAILED", completedAt: STARTED, lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE });
+      const lost = store.operations.find((operation) => operation.id === "op_lost")!;
+      Object.assign(lost, { status: "RUNNING", startedAt: STARTED });
+      const second = await pass({ claim: { id: "op_lost", startedAt: STARTED }, key: "op_lost" }).catch((error: unknown) => error);
+      expect(xeroSyncErrorFields(second)).toEqual({ lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, lastErrorMessage: expect.stringMatching(/op_mine.*may already be in Xero.*Raise by hand in Xero only what is missing/) });
+    });
+
+    it("MUTATION: the key a send went under is the one on its stamp, whatever the row's key says since (item 3)", async () => {
+      // The previous version restated the queued row to a new amount, and so a new key, after the send.
+      store.operations.push(unanswered(2, { correlationKey: "restated" }));
+      (store.operations[1]!.requestPayload as { createSending: { key: string } }).createSending.key = "op_mine";
+      await expect(pass()).resolves.toEqual(again(minutesAgo(2).toISOString()));
+      (store.operations[1]!.requestPayload as { createSending: { key: string } }).createSending.key = "k_first";
+      store.operations[1]!.correlationKey = "op_mine";
+      await expect(pass()).rejects.toThrow(/op_lost.*may already be in Xero/);
+    });
+
+    it("MUTATION: the row's own earlier send under ANOTHER key stops it, however recent: Xero would raise both ($90.00 then $120.00, item 3)", async () => {
+      mine().requestPayload = { ...body, ...myStamp({ firstSentAt: minutesAgo(1).toISOString(), earlierSendUnanswered: true, key: "k_of_9000_cents" }) };
+      await expect(pass()).rejects.toThrow(/op_mine.*may already be in Xero/);
+      expect(readCreateSendingStamp(mine().requestPayload)?.sentAt).toBeNull();
+    });
+
+    it("MUTATION: a key Xero only ever refused may go again however long ago that was, and the answer says when Xero first heard it (item 6)", async () => {
+      mine().requestPayload = { ...body, ...myStamp({ keyFirstUsedAt: EARLIER.toISOString() }) };
+      await expect(pass()).resolves.toEqual({ firstUsedAt: EARLIER.toISOString(), unanswered: false });
+      // Written before the send: if this run dies now, its send is counted from the key's first use.
+      expect(readCreateSendingStamp(mine().requestPayload)).toMatchObject({ sentAt: new Date().toISOString(), firstSentAt: EARLIER.toISOString() });
+    });
+
+    it("MUTATION: when Xero first heard the key is read from every row that used it, a refused one included (item 6)", async () => {
+      const refusedAt = minutesAgo(3);
+      store.operations.push(row("op_refused", { status: "FAILED", correlationKey: "op_mine", startedAt: refusedAt, completedAt: refusedAt, lastErrorCode: "429", responsePayload: { response: { statusCode: 429 } },
+        requestPayload: { ...body, ...stamp({ claimStartedAt: refusedAt.toISOString(), sentAt: null, firstSentAt: null, keyFirstUsedAt: refusedAt.toISOString(), key: "op_mine" }) } }));
+      await expect(pass()).resolves.toEqual({ firstUsedAt: refusedAt.toISOString(), unanswered: false });
+      store.operations.push(unanswered(1, { id: "op_lost_since", correlationKey: "op_mine" }));
+      await expect(pass()).resolves.toEqual(again(refusedAt.toISOString()));
+      (store.operations[1]!.requestPayload as { createSending: { keyFirstUsedAt: string } }).createSending.keyFirstUsedAt = minutesAgo(5).toISOString();
+      await expect(pass()).rejects.toThrow(/op_mine.*may already be in Xero/);
+    });
+
+    it("MUTATION: this key's stops it where its row holds no send time, however recent", async () => {
+      store.operations.push(unanswered(1, { correlationKey: "op_mine", requestPayload: body }));
+      await expect(pass()).rejects.toThrow("may already be in Xero");
+    });
+
+    it("MUTATION: the row's own earlier send stops it from 5 minutes on, though no failed row shows it", async () => {
+      const own = (minutes: number) => { mine().requestPayload = { ...body, ...myStamp({ firstSentAt: minutesAgo(minutes).toISOString(), earlierSendUnanswered: true }) }; };
+      own(5);
+      await expect(pass()).rejects.toThrow(/op_mine.*may already be in Xero/);
+      own(4.99);
+      await expect(pass()).resolves.toEqual(again(minutesAgo(4.99).toISOString()));
+    });
   });
 
   it("MUTATION: a refusal of the last send does not answer for an earlier one that never got an answer", async () => {
@@ -191,7 +303,7 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     store.links = [{ localModel: "BookingModification", localId: "mod_1", xeroObjectType: "INVOICE", role: "SUPPLEMENTARY_INVOICE", active: true, xeroObjectId: "inv_1", metadata: null }];
     mine().localModel = "ManualRefundTask";
     mine().localId = "task_1";
-    await expect(pass({ localModel: "ManualRefundTask", billedChangeIds: ["task_1"] })).resolves.toBe("send");
+    await expect(pass({ localModel: "ManualRefundTask", billedChangeIds: ["task_1"] })).resolves.toEqual(GO);
     expect(store.locked).toEqual(["task_1"]);
     store.links[0]!.localModel = "ManualRefundTask";
     store.links[0]!.localId = "task_1";
@@ -218,6 +330,27 @@ describe("readSupplementaryInvoiceAttempts covers (ALP-1125)", () => {
   });
 });
 
+describe("readSupplementaryInvoiceAttempts standsInXero (ALP-1154)", () => {
+  const VOIDED = { status: "VOIDED" };
+  it.each([
+    ["finished, and its link stands", { status: "SUCCEEDED" }, [{ xeroObjectId: "inv_1" }], true],
+    ["raised with its payment still to record", { status: "PARTIAL" }, [{ xeroObjectId: "inv_1" }], true],
+    ["voided there, though its link stays active", { status: "SUCCEEDED" }, [{ xeroObjectId: "inv_1", metadata: VOIDED }], false],
+    ["voided there, beside another invoice that stands", { status: "SUCCEEDED" }, [{ xeroObjectId: "inv_1", metadata: VOIDED }, { xeroObjectId: "inv_2" }], false],
+    ["the same invoice id on another change", { status: "SUCCEEDED" }, [{ xeroObjectId: "inv_1", localId: "mod_2" }], false],
+    ["failed", { status: "FAILED" }, [{ xeroObjectId: "inv_1" }], false],
+  ] as Array<[string, Partial<XeroSyncOperation>, Array<Record<string, unknown>>, boolean]>)("MUTATION: %s", async (_which, over, links, stands) => {
+    const mineRow = row("op_1", { xeroObjectId: "inv_1", requestPayload: stamp({ billedChangeIds: ["mod_1", "mod_2"] }), ...over });
+    const db = {
+      bookingModification: { findMany: async () => [{ id: "mod_1", priceDiffCents: 9_000, changeFeeCents: 0 }, { id: "mod_2", priceDiffCents: 0, changeFeeCents: 0 }] },
+      xeroSyncOperation: { findMany: async () => [mineRow] },
+      xeroObjectLink: { findMany: async () => links.map((link) => ({ localId: "mod_1", metadata: null, ...link })) },
+    } as unknown as Prisma.TransactionClient;
+    const attempts = await readSupplementaryInvoiceAttempts(db, { localModel: "BookingModification", changeIds: ["mod_1", "mod_2"] });
+    expect(attempts.standsInXero(attempts.rows[0]!)).toBe(stands);
+  });
+});
+
 /** What becomes of the stamp where the send the gate let through is answered with a refusal. */
 describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
   const refusal = Object.assign(new Error("Account code 200 has been archived"), { response: { statusCode: 400, body: {} } });
@@ -225,7 +358,7 @@ describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
   /** Sends `op_mine`; `meanwhile` is what another writer does while Xero is asked. */
   const send = (meanwhile: () => void, error: Error = refusal) =>
     sendThroughSupplementaryInvoiceGate(
-      { claim, bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null },
+      { claim, key: "k", bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null },
       { create: async () => { meanwhile(); throw error; }, unsent },
     );
   beforeEach(() => {
@@ -258,7 +391,191 @@ describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
     expect(mine().requestPayload).toMatchObject({ createSending: { sentAt: expect.any(String) } });
   });
 
+  it("MUTATION: a try left unanswered is written on the row, so a refused contact repair after it is not read as Xero's answer (ALP-1154)", async () => {
+    await expect(send(() => undefined, Object.assign(new Error("Contact archived"), { response: { statusCode: 400, body: {} }, earlierTryUnanswered: true }))).rejects.toThrow("Contact archived");
+    Object.assign(mine(), { status: "FAILED", responsePayload: { response: { statusCode: 429 } } });
+    const failed = mine() as unknown as XeroSyncOperation;
+    expect(unansweredSend(failed, [failed])).not.toBe("none");
+  });
+
+  it("MUTATION: what an earlier send left unanswered is counted at every try of this one (ALP-1154)", async () => {
+    vi.useFakeTimers({ now: STARTED });
+    const firstSentAt = minutesAgo(4).toISOString();
+    unsent = { ...unsent, firstSentAt, earlierSendUnanswered: true };
+    mine().requestPayload = { ...body, createSending: { ...unsent } };
+    const tries = vi.fn().mockRejectedValue(refusal);
+    const sent = sendThroughSupplementaryInvoiceGate(
+      { claim, key: "k", bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null },
+      { unsent, create: async (eachTry) => {
+        await eachTry(tries).catch(() => undefined);
+        vi.setSystemTime(STARTED.getTime() + 60_000);
+        return eachTry(tries);
+      } },
+    );
+    await expect(sent).rejects.toThrow(MAY_BE_IN_XERO_REASON("op_mine"));
+    expect(tries).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  describe("when Xero first heard the key (ALP-1154, item 6)", () => {
+    const neverOpened = '{"response":{"statusCode":0,"body":"connect ECONNREFUSED 127.0.0.1:443"}}';
+    const through = (error: unknown) =>
+      sendThroughSupplementaryInvoiceGate(
+        { claim, key: "k", bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null },
+        { unsent, create: (eachTry) => eachTry(async () => { throw error; }) },
+      ).catch(() => readCreateSendingStamp(mine().requestPayload)!);
+    beforeEach(() => { vi.useFakeTimers({ now: STARTED }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("MUTATION: a refusal used the key, so its time is written on the row, which still says nothing was sent", async () => {
+      expect(await through(refusal)).toMatchObject({ sentAt: null, firstSentAt: null, earlierSendUnanswered: false, keyFirstUsedAt: STARTED.toISOString() });
+    });
+
+    it.each([
+      ["first heard inside the call", null, 2.5, 2],
+      ["first heard on an earlier claim, 4 minutes ago", minutesAgo(4).toISOString(), 1, 1],
+    ])("MUTATION: a key only refused, and still known as the call began, is not repeated past its time (%s): it ends at once on Xero's last refusal, and the row still says nothing was sent", async (_when, keyFirstUsedAt, tryMinutes, calls) => {
+      const { resetXeroRateLimitStateForTests, withXeroRetry } = await import("@/lib/xero-api-client");
+      resetXeroRateLimitStateForTests();
+      const refusals = [1, 2].map((n) => Object.assign(new Error(`Refused ${n}`), { response: { statusCode: 429, headers: { "retry-after": "1" }, body: {} } }));
+      if (keyFirstUsedAt) mine().requestPayload = { ...body, ...myStamp({ key: "k", keyFirstUsedAt }) };
+      const answers = [...refusals];
+      const onRateLimit = vi.fn();
+      const running = sendThroughSupplementaryInvoiceGate(
+        { claim, key: "k", bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null },
+        { unsent, create: (eachTry) => withXeroRetry(() => eachTry(async () => {
+          await new Promise((resolve) => { setTimeout(resolve, tryMinutes * 60_000); });
+          const refused = answers.shift();
+          if (refused) throw refused;
+          return "raised";
+        }), { onRateLimit }) },
+      ).catch((error: unknown) => error);
+      await vi.runAllTimersAsync();
+      expect(await running).toBe(refusals[calls - 1]);
+      expect(answers).toHaveLength(2 - calls);
+      // Only what Xero itself refused is counted and waited on.
+      expect(onRateLimit).toHaveBeenCalledTimes(calls);
+      expect(readCreateSendingStamp(mine().requestPayload)).toMatchObject({ sentAt: null, firstSentAt: null, earlierSendUnanswered: false, keyFirstUsedAt: keyFirstUsedAt ?? STARTED.toISOString() });
+    });
+
+    it("MUTATION: a connection that never opened used no key and sent nothing (item 9)", async () => {
+      expect(await through(neverOpened)).toMatchObject({ sentAt: null, firstSentAt: null, earlierSendUnanswered: false, keyFirstUsedAt: null });
+    });
+
+    it("MUTATION: a send left unanswered after an earlier refusal counts from the refusal, never from itself", async () => {
+      const refusedAt = minutesAgo(4).toISOString();
+      unsent = { ...unsent, keyFirstUsedAt: refusedAt };
+      mine().requestPayload = { ...body, createSending: { ...unsent } };
+      expect(await through(new Error("socket hang up"))).toMatchObject({ sentAt: STARTED.toISOString(), firstSentAt: refusedAt, earlierSendUnanswered: true, keyFirstUsedAt: refusedAt });
+    });
+  });
+
+  it("MUTATION: what the row says before a send keeps the key an unanswered send went under, and the first use of this key only (ALP-1154)", () => {
+    const create = { claim, key: "k", cents: 12_000, billedChangeIds: ["mod_1"] };
+    const at = EARLIER.toISOString();
+    expect(unsentStamp(stamp({ sentAt: null, firstSentAt: null, keyFirstUsedAt: at }), create)).toMatchObject({ key: "k", firstSentAt: null, keyFirstUsedAt: at });
+    expect(unsentStamp(stamp({ sentAt: null, firstSentAt: null, keyFirstUsedAt: at, key: "k_before" }), create)).toMatchObject({ key: "k", firstSentAt: null, keyFirstUsedAt: null });
+    expect(unsentStamp(stamp({ key: "k_before" }), create)).toMatchObject({ key: "k_before", firstSentAt: at, earlierSendUnanswered: true, keyFirstUsedAt: null });
+  });
+
   it("MUTATION: Xero's answer is reported even where the row cannot be written", async () => {
     await expect(send(() => { store.whileWaiting = () => { throw new Error("database away"); }; })).rejects.toBe(refusal);
+  });
+});
+
+/** ALP-1154: one create can be tried several times, minutes apart, inside `callXeroApi`. */
+describe("onlyWhileXeroKnowsKey, under the real retries (ALP-1154)", () => {
+  const TOO_OLD = new Error("Xero may have forgotten this key");
+  const reply = (statusCode: number, headers: Record<string, string> = {}) => Object.assign(new Error(`Xero answered ${statusCode}`), { response: { statusCode, headers, body: {} } });
+  beforeEach(() => { vi.useFakeTimers({ now: STARTED }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Runs `answers` one a try, each `tryMinutes` long, and says how many reached Xero and how it ended. */
+  async function tried(clock: KeyClock, tryMinutes: number, answers: Array<Error | "raised">) {
+    const { withXeroRetry } = await import("@/lib/xero-api-client");
+    const eachTry = onlyWhileXeroKnowsKey({ ...clock }, () => TOO_OLD);
+    let calls = 0;
+    const running = withXeroRetry(() => eachTry(async () => {
+      const answer = answers[calls++]!;
+      await new Promise((resolve) => { setTimeout(resolve, tryMinutes * 60_000); });
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }), { context: "createInvoices" }).catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    return { ended: await running, calls };
+  }
+
+  it("MUTATION: a create with a try Xero never answered never ends on a later refusal, even where its key's time runs out between the two checks", async () => {
+    // Every reading of the clock is a moment later, so the 5 minutes end between them.
+    for (const startAt of [0, 1, 2, 3]) {
+      let now = STARTED.getTime();
+      const clock: KeyClock = { firstUsedAt: STARTED.toISOString(), unanswered: false };
+      const spy = vi.spyOn(Date, "now").mockImplementation(() => now++);
+      const eachTry = onlyWhileXeroKnowsKey(clock, () => TOO_OLD);
+      await expect(eachTry(() => Promise.reject(reply(503)))).rejects.toThrow("Xero answered 503");
+      await expect(eachTry(() => Promise.reject(reply(429)))).rejects.toThrow("Xero answered 429");
+      now = STARTED.getTime() + 5 * 60_000 - startAt;
+      const ended = await eachTry(() => Promise.resolve("raised")).catch((error: unknown) => error);
+      spy.mockRestore();
+      expect(["raised", TOO_OLD]).toContain(ended);
+    }
+  });
+
+  it("MUTATION: a create ended on a refusal names Xero's answer in the usage record, and reads as no rate limit of its own", async () => {
+    const { getXeroErrorStatusCode } = await import("@/lib/xero-error-shape");
+    const eachTry = onlyWhileXeroKnowsKey({ firstUsedAt: STARTED.toISOString(), unanswered: false }, () => TOO_OLD);
+    await expect(eachTry(() => Promise.reject(reply(429)))).rejects.toThrow("Xero answered 429");
+    vi.setSystemTime(STARTED.getTime() + 5 * 60_000);
+    const ended = await eachTry(() => Promise.resolve("raised")).catch((error: unknown) => error);
+    expect((ended as Error).message).toContain("HTTP 429");
+    expect(getXeroErrorStatusCode(ended)).toBeUndefined();
+  });
+
+  it("MUTATION: a 5xx leaves the key's clock running from the start of that try: past 5 minutes nothing more is sent", async () => {
+    expect(await tried(GO, 5, [reply(503), "raised"])).toEqual({ ended: TOO_OLD, calls: 1 });
+    expect(await tried(GO, 1, [reply(503), "raised"])).toEqual({ ended: "raised", calls: 2 });
+  });
+
+  it("MUTATION: 429s alone raised nothing, so while Xero knows the key they never stop it", async () => {
+    expect(await tried(GO, 1, [reply(429, { "retry-after": "60" }), reply(429, { "retry-after": "60" }), "raised"])).toEqual({ ended: "raised", calls: 3 });
+  });
+
+  it("MUTATION: a 429 after an unanswered try does not put its clock back", async () => {
+    expect(await tried(GO, 2.5, [reply(503), reply(429, { "retry-after": "1" }), "raised"])).toEqual({ ended: TOO_OLD, calls: 2 });
+  });
+
+  it("MUTATION: a refused try used the key: a later try left unanswered counts from it (429 at 0:00, then one lost; item 6)", async () => {
+    const { resetXeroRateLimitStateForTests } = await import("@/lib/xero-api-client");
+    const clock = { ...GO };
+    const eachTry = onlyWhileXeroKnowsKey(clock, () => TOO_OLD);
+    await expect(eachTry(async () => { throw reply(429); })).rejects.toThrow("429");
+    expect(clock).toEqual({ firstUsedAt: STARTED.toISOString(), unanswered: false });
+    vi.setSystemTime(STARTED.getTime() + 100_000);
+    await expect(eachTry(async () => { throw reply(503); })).rejects.toThrow("503");
+    expect(clock).toEqual(again(STARTED.toISOString()));
+    // 4:59 after the 429 the same request may still go; at 5:00 it may not, though the lost try began only 3:20 before.
+    vi.setSystemTime(STARTED.getTime() + 299_000);
+    await expect(eachTry(async () => "raised")).resolves.toBe("raised");
+    vi.setSystemTime(STARTED.getTime() + 300_000);
+    await expect(eachTry(async () => "raised")).rejects.toBe(TOO_OLD);
+    vi.setSystemTime(STARTED);
+    // The same from an earlier claim's refusal, and a key only ever refused still goes.
+    resetXeroRateLimitStateForTests();
+    expect(await tried({ firstUsedAt: minutesAgo(4).toISOString(), unanswered: false }, 1, [reply(503), "raised"])).toEqual({ ended: TOO_OLD, calls: 1 });
+    expect(await tried({ firstUsedAt: EARLIER.toISOString(), unanswered: false }, 1, [reply(429, { "retry-after": "1" }), "raised"])).toEqual({ ended: "raised", calls: 2 });
+  });
+
+  it("MUTATION: a try that never got a connection used no key and starts no clock (item 9)", async () => {
+    const neverOpened = '{"response":{"statusCode":0,"body":"getaddrinfo ENOTFOUND api.xero.com"}}';
+    const clock = { ...GO };
+    await expect(onlyWhileXeroKnowsKey(clock, () => TOO_OLD)(async () => { throw neverOpened; })).rejects.toBe(neverOpened);
+    expect(clock).toEqual(GO);
+    await expect(onlyWhileXeroKnowsKey(clock, () => TOO_OLD)(async () => { throw new Error("socket hang up"); })).rejects.toThrow("socket hang up");
+    expect(clock).toEqual({ firstUsedAt: STARTED.toISOString(), unanswered: true });
+  });
+
+  it("MUTATION: an earlier send's own time counts from the first try", async () => {
+    expect(await tried(again(minutesAgo(4).toISOString()), 1, [reply(429, { "retry-after": "1" }), "raised"])).toEqual({ ended: TOO_OLD, calls: 1 });
+    expect(await tried(again(minutesAgo(5).toISOString()), 1, ["raised"])).toEqual({ ended: TOO_OLD, calls: 0 });
   });
 });

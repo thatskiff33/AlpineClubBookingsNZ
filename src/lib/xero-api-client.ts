@@ -31,10 +31,7 @@ import "server-only";
 import { XeroClient } from "xero-node";
 import { xeroTestClientOverride } from "./xero-test-client-override";
 import logger from "@/lib/logger";
-import {
-  recordXeroApiUsage,
-  type XeroRateLimitCategory,
-} from "@/lib/xero-api-usage";
+import { recordXeroApiUsage, type XeroRateLimitCategory } from "@/lib/xero-api-usage";
 import {
   getXeroErrorBodyMessage,
   getXeroErrorHeader,
@@ -43,6 +40,7 @@ import {
 import { markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
 import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
+import { installXeroRequestTimeLimit } from "@/lib/xero-request-time-limit";
 import { createXeroClient } from "./xero-oauth";
 import {
   XERO_TOKEN_REFRESH_LEASE_MS,
@@ -191,6 +189,7 @@ async function buildAuthenticatedXeroClient(
 
   const xero = await createXeroClient();
   await xero.initialize();
+  installXeroRequestTimeLimit(xero.accountingApi); // ALP-1154: for the calls that ask for one.
   xero.setTokenSet({
     access_token: tokens.accessToken,
     refresh_token: tokens.refreshToken,
