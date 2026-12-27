@@ -29,10 +29,15 @@ const DOCUMENTS: Row[] = [
 interface StubOptions {
   members?: Row[];
   grants?: Row[];
-  /** Xero corrections' lines, each with its correction's status. */
-  correctionLines?: Row[];
   /** Called on each read of the slices, so a test can change them between reads. */
   onSliceRead?: (read: number) => void;
+}
+
+/** Rows as an ascending `orderBy` returns them; as given without one, or for keys these rows leave out. */
+function inOrder(rows: Row[], orderBy: Record<string, "asc">[] | undefined): Row[] {
+  const keys = (orderBy ?? []).map((key) => Object.keys(key)[0]!);
+  const compare = (a: Row, b: Row) => keys.map((key) => Number(a[key]) - Number(b[key])).find((difference) => difference < 0 || difference > 0) ?? 0;
+  return [...rows].sort(compare);
 }
 
 function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
@@ -45,8 +50,8 @@ function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
   };
   return {
     memberCredit: {
-      findMany: async ({ where, distinct }: { where: unknown; distinct?: string[] }) => {
-        const rows = pick(credits, where);
+      findMany: async ({ where, distinct, orderBy }: { where: unknown; distinct?: string[]; orderBy?: Record<string, "asc">[] }) => {
+        const rows = inOrder(pick(credits, where), orderBy);
         return distinct ? [...new Map(rows.map((r) => [r.memberId, { memberId: r.memberId }])).values()] : rows;
       },
       groupBy: async ({ by, where }: { by: string[]; where: unknown }) => sum(pick(credits, where), by, "amountCents"),
@@ -63,7 +68,6 @@ function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
     xeroCashCredit: { findMany: async ({ where }: { where: unknown }) => pick(DOCUMENTS, where) },
     member: { findMany: async ({ where }: { where: unknown }) => pick(options.members ?? [], where) },
     adminCreditAdjustmentRequest: { findMany: async ({ where }: { where: unknown }) => pick(options.grants ?? [], where) },
-    adminCreditDeductionCorrectionLine: { findMany: async ({ where }: { where: unknown }) => pick(options.correctionLines ?? [], where) },
     // The club's calendar: grants approved before New Zealand's midnight fall on the day before in UTC.
     clubTimeSettings: { findUnique: async () => ({ timeZone: "Pacific/Auckland" }) },
   } as unknown as Prisma.TransactionClient;
@@ -208,33 +212,49 @@ describe("a grant counts net of what was deducted from its own credit (#5682)", 
   });
   const left = async (credits: Row[], options: StubOptions) =>
     (await loadXeroCashCreditBacking(stub(credits, [], { members, ...options }), ["P"])).get("P")!.earlierGrants.map((g) => [g.roomCents, g.adviceCents]);
-  const line = (cents: number, status: string, xeroCreditNoteId = "note-1"): Row => ({ xeroCreditNoteId, amountCents: cents, correction: { status } });
-  /** A row that writes the grant's note down, or (positive) gives it back. */
-  const onNote = (cents: number): Row => ({ ...lot(`note-row-${cents}`, "m1", cents, null), xeroCreditNoteId: "note-1", outsideSpendConvergedAt: READ_AT });
+  /**
+   * The rows that write the grant's note down or (positive) give it back, an hour apart in this order. A status is an
+   * officer's deduction and the state of its Xero correction; without one the row is outside spending, or cents back.
+   */
+  const onNote = (...rows: readonly (readonly [cents: number, status?: string])[]): Row[] => rows.map(([cents, status], hour) => ({
+    ...lot(`note-row-${hour}`, "m1", cents, null), xeroCreditNoteId: "note-1", outsideSpendConvergedAt: new Date(READ_AT.getTime() + hour * 3_600_000),
+    deductionCorrectionLine: status ? { correction: { status } } : null,
+  }));
+  const noted = credit({ xeroCreditNoteId: "note-1" });
+  const leftOnNote = (...rows: readonly (readonly [cents: number, status?: string])[]) => left([noted, ...onNote(...rows)], { grants: [grantOf(noted)] });
 
   it("on a note only it funds: completed corrections count for both, queued ones only for the advice, cancelled for neither", async () => {
-    const noted = credit({ xeroCreditNoteId: "note-1" });
-    const correctionLines = [line(3_000, "COMPLETED"), line(2_000, "RESERVED"), line(1_000, "CANCELLED"), line(4_000, "COMPLETED", "note-2")];
     // A cancelled correction's write-down was given back with it.
-    const rows = [noted, onNote(-3_000), onNote(-2_000), onNote(-1_000), onNote(1_000)];
-    expect(await left(rows, { grants: [grantOf(noted)], correctionLines })).toEqual([[7_000, 5_000]]);
+    expect(await leftOnNote([-3_000, "COMPLETED"], [-2_000, "RESERVED"], [-1_000, "CANCELLED"], [1_000])).toEqual([[7_000, 5_000]]);
     // Never more than the grant.
-    expect(await left([noted, onNote(-12_000)], { grants: [grantOf(noted)], correctionLines: [line(12_000, "COMPLETED")] })).toEqual([[0, 0]]);
+    expect(await leftOnNote([-12_000, "COMPLETED"])).toEqual([[0, 0]]);
+    // Another note's, or another member's on this one, counts for nothing.
+    const [own] = onNote([-4_000, "COMPLETED"]);
+    expect(await left([noted, { ...own, xeroCreditNoteId: "note-2" }, { ...own, memberId: "m2" }], { grants: [grantOf(noted)] })).toEqual([[10_000, 10_000]]);
   });
 
-  it("on a note whose completed correction was undone in Xero: only what is still written down, a queued one's cents first", async () => {
-    const noted = credit({ xeroCreditNoteId: "note-1" });
-    const completed = [line(4_000, "COMPLETED")];
-    expect(await left([noted, onNote(-4_000), onNote(4_000)], { grants: [grantOf(noted)], correctionLines: completed })).toEqual([[10_000, 10_000]]);
-    expect(await left([noted, onNote(-4_000), onNote(1_500)], { grants: [grantOf(noted)], correctionLines: completed })).toEqual([[7_500, 7_500]]);
-    const withQueued = [...completed, line(2_000, "RESERVED")];
-    expect(await left([noted, onNote(-4_000), onNote(-2_000), onNote(4_000)], { grants: [grantOf(noted)], correctionLines: withQueued })).toEqual([[10_000, 8_000]]);
+  it("on a note whose completed correction was undone in Xero: only what still stands, a queued one's cents aside", async () => {
+    expect(await leftOnNote([-4_000, "COMPLETED"], [4_000])).toEqual([[10_000, 10_000]]);
+    expect(await leftOnNote([-4_000, "COMPLETED"], [1_500])).toEqual([[7_500, 7_500]]);
+    expect(await leftOnNote([-4_000, "COMPLETED"], [4_000], [-2_000, "RESERVED"])).toEqual([[10_000, 8_000]]);
   });
 
-  it("on a note that funds another credit too, in full: the lines do not say whose cents went", async () => {
-    const noted = credit({ xeroCreditNoteId: "note-1" });
-    const sharing = { ...credit({ xeroCreditNoteId: "note-1" }), id: "other-lot" };
-    expect(await left([noted, sharing], { grants: [grantOf(noted)], correctionLines: [line(3_000, "COMPLETED")] })).toEqual([[10_000, 10_000]]);
+  it.each([
+    ["spending before a correction that is then undone never stands in for it", [[-6_000], [-4_000, "COMPLETED"], [4_000]], 10_000],
+    ["nor does spending after the undo", [[-4_000, "COMPLETED"], [4_000], [-6_000]], 10_000],
+    ["spending undone before the correction takes nothing off it", [[-6_000], [6_000], [-4_000, "COMPLETED"]], 6_000],
+    ["spending that stands leaves the correction counted", [[-6_000], [-4_000, "COMPLETED"]], 6_000],
+    ["cents back beyond the corrections come off the spending", [[-6_000], [-4_000, "COMPLETED"], [7_000], [-2_000, "COMPLETED"]], 8_000],
+    ["cents that came back beside both are taken to be the correction's, which errs toward holding back", [[-6_000], [-4_000, "COMPLETED"], [6_000]], 10_000],
+  ] as const)("on a note also spent in Xero outside the app: %s", async (_name, rows, cents) => {
+    expect(await leftOnNote(...rows)).toEqual([[cents, cents]]);
+    // The rows' own times decide, not the order they are read in.
+    expect(await left([noted, ...onNote(...rows).reverse()], { grants: [grantOf(noted)] })).toEqual([[cents, cents]]);
+  });
+
+  it("on a note that funds another credit too, in full: the rows do not say whose cents went", async () => {
+    const sharing = { ...noted, id: "other-lot" };
+    expect(await left([noted, sharing, ...onNote([-3_000, "COMPLETED"])], { grants: [grantOf(noted)] })).toEqual([[10_000, 10_000]]);
   });
 
   it("with its own Xero receipt: the deductions stamped with that receipt, and no other document's", async () => {

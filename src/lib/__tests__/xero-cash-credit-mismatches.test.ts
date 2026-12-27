@@ -61,7 +61,7 @@ describe("xeroCashCreditMismatches", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), fresh, contacts);
     expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 30_000 });
     expect(flag!.message).toMatch(/may be the same money/);
-    expect(flag!.parts).toEqual([{ cents: 30_000, message: expect.stringMatching(/Held back from conversion.*do not convert it.*apply this part of the overpayment by hand in Xero/) }]);
+    expect(flag!.parts).toEqual([{ cents: 30_000, message: expect.stringMatching(/Held back from conversion.*First convert anything the page still offers for this overpayment and have it approved: once the held part is resolved in Xero, the app holds back that much of the rest instead\. Then, .*do not convert it.*apply this part of the overpayment by hand in Xero/) }]);
     // Never more than was granted.
     expect(kinds(document(5_000), backing({ freeCentsByMember: new Map(), earlierGrants: earlierGrants(1_000) }))).toEqual([["EARLIER_OWN_MONEY_GRANT", 1_000]]);
   });
@@ -252,7 +252,7 @@ describe("xeroCashCreditMismatches", () => {
   it("says a deduction takes other credit first, when the entry clears, and not to deduct twice off another payment's credit", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierGrants: earlierGrants(10_000) }), contacts);
     expect(flag!.parts![0]!.message).toMatch(/A deduction takes other credit first and converted credit last, oldest first: this clears once it has come off that grant's own credit, or off credit converted from this overpayment\./);
-    expect(flag!.parts![0]!.message).toMatch(/If this amount was already deducted for this overpayment, do not deduct it again: it can stay listed when the deduction came off credit converted from another overpayment or prepayment, or when the grant was for more than this overpayment\./);
+    expect(flag!.parts![0]!.message).toMatch(/If this amount was already deducted for this overpayment, do not deduct it again: it can stay listed when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit, or when the grant was for more than this overpayment\./);
   });
 
   it("counts a grant net of what was deducted from its own credit, which clears the advice and frees exactly that room (#5682)", () => {

@@ -302,6 +302,44 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await expect(convert(4_000)).rejects.toThrow(/None of this overpayment can be converted/);
   });
 
+  /** The app reads the grant's $100.00 note again, with this much of it left in Xero. */
+  async function readNote(remainingCents: number) {
+    const { xeroCreditNoteId } = await db.memberCredit.findUniqueOrThrow({ where: { approvalRequestId: GRANT } });
+    const read = await mirror.mirrorCreditNoteOutsideSpend({
+      creditNoteId: xeroCreditNoteId!, status: "AUTHORISED", totalCents: 10_000, remainingCents, allocations: [],
+      payments: remainingCents === 10_000 ? [] : [{ paymentId: `${P}-refund`, cents: 10_000 - remainingCents }], updatedAt: new Date("2026-06-25T00:00:00.000Z"),
+    });
+    expect(read).toMatchObject({ acted: true });
+  }
+  async function deductInXero(cents: number) {
+    const { correctionId } = await deduct(cents);
+    await correctInXero(correctionId!);
+  }
+
+  // $300.00 overpaid, a $100.00 grant on a note and $200.00 converted: only what still stands deducted may be converted.
+  // Each step is Kim's balance after it and what the overpayment then offers.
+  it.each([
+    ["outside spending cannot stand in for a deduction undone in Xero", [["outside", 6_000], ["deduct", 4_000], ["undone", 4_000]], 24_000, 0],
+    ["the same, with the outside spending after the undo", [["deduct", 4_000], ["undone", 4_000], ["outside", 6_000]], 24_000, 0],
+    ["a deduction made after outside spending was undone still counts", [["outside", 6_000], ["undone", 6_000], ["deduct", 4_000]], 26_000, 4_000],
+    ["a deduction beside outside spending still counts", [["outside", 6_000], ["deduct", 4_000]], 20_000, 4_000],
+    // Xero does not say which of the two came back, so the app takes the deduction to have (a stated limit).
+    ["outside spending undone beside a deduction counts against it", [["outside", 6_000], ["deduct", 4_000], ["undone", 6_000]], 26_000, 0],
+  ] as const)("on the grant's note, %s", async (_name, steps, balanceCents, convertibleCents) => {
+    await seedOverpayment(30_000);
+    await legacyGrant(10_000);
+    await convert(20_000);
+    let leftOnNote = 10_000;
+    for (const [step, cents] of steps) {
+      leftOnNote += step === "undone" ? cents : -cents;
+      if (step === "deduct") await deductInXero(cents);
+      else await readNote(leftOnNote);
+    }
+    expect(await balance()).toBe(balanceCents);
+    expect(await row()).toMatchObject({ convertibleCents });
+    if (convertibleCents === 0) await expect(convert(1)).rejects.toThrow(/None of this overpayment can be converted/);
+  });
+
   it("case 2: the hold-back resolved in Xero turns into deduct advice, though Kim holds the right money", async () => {
     const xeroDocumentId = await seedOverpayment(30_000);
     await legacyGrant(10_000);
@@ -689,6 +727,49 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await listed()).toEqual([]);
       expect(await balance()).toBe(20_000);
     });
+  });
+
+  it("a deduction that comes off the member's other credit leaves the balance right and the entry listed, and the page says why", async () => {
+    await seedOverpayment(30_000);
+    await convert(30_000);
+    // A goodwill credit on its own older note, for nothing to do with the overpayment.
+    const goodwill = await legacyGrant(10_000, { id: `${P}-goodwill`, on: "2026-06-10" });
+    await db.adminCreditAdjustmentRequest.update({ where: { id: `${P}-goodwill` }, data: { grantAccount: "GOODWILL" } });
+    const grant = await legacyGrant(10_000);
+    expect(await balance()).toBe(50_000);
+
+    const { correctionId } = await deduct(10_000);
+    await correctInXero(correctionId!);
+    expect(await db.adminCreditDeductionCorrectionLine.findMany({ where: { correctionId: correctionId! }, select: { sourceMemberCreditId: true, amountCents: true } }))
+      .toEqual([{ sourceMemberCreditId: goodwill.id, amountCents: 10_000 }]);
+    // $300.00 paid and $100.00 goodwill: the balance is right, and the grant's own credit is untouched, so it is still listed.
+    expect(await balance()).toBe(40_000);
+    expect(grant.id).not.toBe(goodwill.id);
+    expect(await listed()).toEqual([["EARLIER_OWN_MONEY_GRANT", 10_000, 10_000]]);
+    expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/do not deduct it again: it can stay listed when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit/);
+  });
+
+  it("the held part settled in Xero first takes the room the page offered, which the page warns of; converting first does not", async () => {
+    // $400.00 overpaid, a $100.00 grant and $200.00 converted: $100.00 can be converted and $100.00 is held back.
+    const xeroDocumentId = await seedOverpayment(40_000);
+    await legacyGrant(10_000);
+    await convert(20_000);
+    expect(await row()).toMatchObject({ convertibleCents: 10_000 });
+    expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/^Held back from conversion to cover an approved grant\. First convert anything the page still offers for this overpayment/);
+
+    // The limit: settled first, the $100.00 left is held back for the same grant, and there is nothing to mark.
+    const allocationID = await resolveInXero(xeroDocumentId, 10_000);
+    expect(await row()).toMatchObject({ convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" });
+    await expect(askMark(10_000)).rejects.toThrow(/nothing to mark/);
+    fake.deleteCashAllocation(xeroDocumentId, allocationID);
+    await db.xeroCashCredit.update({ where: { id: DOCUMENT }, data: { remainingCents: 40_000 } });
+
+    // In the order the page asks for, Kim ends with the $400.00 paid, and the mark clears the entry.
+    await convert(10_000);
+    await resolveInXero(xeroDocumentId, 10_000);
+    await mark(10_000);
+    expect(await balance()).toBe(40_000);
+    expect(await listed()).toEqual([]);
   });
 
   it("case 3: a deduction that lands on an older overpayment leaves the newer one's advice, which says to check first", async () => {
