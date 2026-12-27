@@ -270,8 +270,9 @@ member is told the club will arrange their refund.
      refund owed is cancelled, and any payment recorded with it is set to nothing
      in this booking's records, so Net Collected drops it. The app then checks
      the invoice in Xero again. If it has not finished, it says so and tries
-     again by itself; if the task is too old for it to try, it asks you to use
-     **Sync from Xero now** on the booking. Fix the mistake in Xero as well. If the money did
+     again by itself; if the task is too old for it to try, or Xero did not say in
+     full how much has been paid, it asks you to use **Sync from Xero now** on the
+     booking. Fix the mistake in Xero as well. If the money did
      arrive and you gave it back as account credit, choose **Raised in error**
      instead. Refused once any of that transfer is marked paid back, or when the
      app can't tell which payment the refund was for.

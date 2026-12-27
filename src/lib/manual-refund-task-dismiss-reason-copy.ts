@@ -120,12 +120,12 @@ export const HAND_BACK_DISMISS_REASON_MESSAGE: Readonly<Record<HandBackDismissal
 };
 
 /**
- * ALP-1136: what became of the reading of the invoice after a close as never arrived: done, still to be done by the app
- * itself, or not one the app can make (`late-cash-reread.ts`).
+ * ALP-1136: what became of the reading of the invoice after a close as never arrived: done in full, still to be done by
+ * the app itself, or not one the app can make, or could make only in part (ALP-1202, `late-cash-reread.ts`).
  */
 export type NeverArrivedReread = "read" | "retrying" | "not-read";
 
-/** Added to "The money never arrived" when the app cannot read the invoice again by itself. */
+/** Added to "The money never arrived" when the app cannot read the invoice again by itself, or Xero's answer was incomplete. */
 export const HAND_BACK_NEVER_ARRIVED_NOT_READ =
   "The app has not checked the invoice for another payment. Once the mistake is out of Xero, open the booking and choose Sync from Xero now.";
 /** ...and when it has not finished reading it. */
