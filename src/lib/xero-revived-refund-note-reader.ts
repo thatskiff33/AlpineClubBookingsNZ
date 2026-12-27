@@ -118,15 +118,15 @@ export class XeroCreditNoteReaderTenantChangedError extends Error {
 export function createPinnedXeroReader(deps: { budgetAllows?: () => Promise<boolean>; expectedTenantId?: string; workflow?: string } = {}) {
   const budgetAllows = deps.budgetAllows ?? xeroDailyBudgetAllowsDeferrableCall;
   const workflow = deps.workflow ?? REVIVED_REFUND_NOTE_REPORT_WORKFLOW;
-  async function read<T>(documentId: string, as: { operation: string; resourceType: string }, call: (xero: XeroClient, tenantId: string) => Promise<T | undefined>): Promise<T | null> {
+  const metered = (operation: string, resourceType: string, documentId: string) => ({ operation, resourceType, workflow, context: `${workflow}(${documentId})`, ...REVIVED_REPORT_READ_OPTIONS });
+  async function read<T>(call: (xero: XeroClient, tenantId: string) => Promise<T | undefined>): Promise<T | null> {
     try {
       if (!(await budgetAllows())) {
         throw new RevivedReportStop("daily-limit", "The app's share of today's Xero calls is used up; run the report again tomorrow.");
       }
       const { xero, tenantId } = await getAuthenticatedXeroClient();
       if (deps.expectedTenantId !== undefined && tenantId !== deps.expectedTenantId) throw new XeroCreditNoteReaderTenantChangedError();
-      const document = await callXeroApi(() => call(xero, tenantId), { ...as, workflow, context: `${workflow}(${documentId})`, ...REVIVED_REPORT_READ_OPTIONS });
-      return document ?? null;
+      return (await call(xero, tenantId)) ?? null;
     } catch (error) {
       if (error instanceof RevivedReportStop || error instanceof XeroCreditNoteReaderTenantChangedError) throw error;
       if (getXeroErrorStatusCode(error) === 404) return null;
@@ -137,11 +137,17 @@ export function createPinnedXeroReader(deps: { budgetAllows?: () => Promise<bool
   }
   return {
     creditNote: async (creditNoteId: string): Promise<CreditNote | null> => {
-      const note = await read(creditNoteId, { operation: "getCreditNote", resourceType: "CREDIT_NOTE" }, async (xero, tenantId) => (await xero.accountingApi.getCreditNote(tenantId, creditNoteId)).body.creditNotes?.[0]);
+      const note = await read(async (xero, tenantId) => {
+        const response = await callXeroApi(() => xero.accountingApi.getCreditNote(tenantId, creditNoteId), metered("getCreditNote", "CREDIT_NOTE", creditNoteId));
+        return response.body.creditNotes?.[0];
+      });
       return note?.creditNoteID ? note : null;
     },
     invoice: async (invoiceId: string): Promise<Invoice | null> => {
-      const invoice = await read(invoiceId, { operation: "getInvoice", resourceType: "INVOICE" }, async (xero, tenantId) => (await xero.accountingApi.getInvoice(tenantId, invoiceId)).body.invoices?.[0]);
+      const invoice = await read(async (xero, tenantId) => {
+        const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, invoiceId), metered("getInvoice", "INVOICE", invoiceId));
+        return response.body.invoices?.[0];
+      });
       return invoice?.invoiceID ? invoice : null;
     },
   };
