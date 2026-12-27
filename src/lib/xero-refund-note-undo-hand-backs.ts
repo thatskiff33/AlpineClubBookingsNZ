@@ -6,7 +6,8 @@ import type { ClubFormat } from "@/lib/club-format";
 import { isLaterTransfersTask } from "@/lib/late-cash-task-marks";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { MANUAL_REFUND_TASK_REOPEN_ACTION } from "@/lib/manual-refund-task-reopen-audit";
-import { isEditRefundHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { isEditRefundHandBackTask, isRefundRequestHandBackTask, OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT } from "@/lib/manual-refund-task-settlement-rules";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { formatCents } from "@/lib/utils";
 
 /**
@@ -50,8 +51,9 @@ export type UndoHandBackQuestion = {
  */
 export async function openHandBackRefusal(db: Prisma.TransactionClient, asked: UndoHandBackQuestion): Promise<string | null> {
   const open = await db.manualRefundTask.findMany({
-    // Every hand-back shares the one kind; a part payment to check names its payment in a column of its own.
-    where: { status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK", OR: [{ paymentId: asked.payment.id }, { partPaymentReviewPaymentId: asked.payment.id }] },
+    // The filter a refund appeal's cap adds up: every open hand-back, whoever raised it. A part payment to check names its
+    // payment in a column of its own.
+    where: { ...OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT.where, OR: [{ paymentId: asked.payment.id }, { partPaymentReviewPaymentId: asked.payment.id }] },
     select: OPEN_ITEM_SELECT,
   });
   const promises = open.filter((item) => !isBankRefundVoidFollowUpTask(item) && !isLaterTransfersTask(item));
@@ -80,7 +82,7 @@ export async function openHandBackRefusal(db: Prisma.TransactionClient, asked: U
 const centsOf = (items: readonly OpenItem[]) => items.reduce((sum, item) => sum + Math.max(0, item.amountCents ?? 0), 0);
 const cannotBeDismissed = (item: OpenItem) => isEditRefundHandBackTask(item) && item.booking.status === "CANCELLED";
 const lastQueued = (items: readonly QueuedItem[]): QueuedItem | null =>
-  [...items].sort((a, b) => b.queuedAt.getTime() - a.queuedAt.getTime() || b.id.localeCompare(a.id))[0] ?? null;
+  [...items].sort((a, b) => b.queuedAt.getTime() - a.queuedAt.getTime() || compareOrdinal(b.id, a.id))[0] ?? null;
 
 /** A put-back leaves `createdAt` alone; its audit entry, written in its own transaction, says when it was. */
 async function withQueuedAt(db: Prisma.TransactionClient, items: readonly OpenItem[]): Promise<QueuedItem[]> {
