@@ -443,6 +443,7 @@ describe("processWaitlistForDates", () => {
       member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
       memberId: "m1",
       lodgeId: "lodge-1",
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };
@@ -480,6 +481,7 @@ describe("processWaitlistForDates", () => {
 
     mockTxBookingFindMany.mockResolvedValue([
       {
+        lodge: { active: true },
         id: "booking1",
         memberId: "m1",
         checkIn: new Date("2026-06-15"),
@@ -514,6 +516,7 @@ describe("processWaitlistForDates", () => {
 
     // Snapshot 20000 at creation; season rates rose while it waited: 24000.
     const candidate = {
+      lodge: { active: true },
       id: "booking1",
       memberId: "m1",
       checkIn: new Date("2026-07-01"),
@@ -622,6 +625,7 @@ describe("processWaitlistForDates", () => {
     const night1 = new Date("2026-08-01T00:00:00.000Z");
     const night2 = new Date("2026-08-02T00:00:00.000Z");
     const candidate = {
+      lodge: { active: true },
       id: "booking1",
       memberId: "m1",
       checkIn: new Date("2026-08-01"),
@@ -713,6 +717,7 @@ describe("processWaitlistForDates", () => {
     const night1 = new Date("2026-08-01T00:00:00.000Z");
     const night2 = new Date("2026-08-02T00:00:00.000Z");
     const candidate = {
+      lodge: { active: true },
       id: "booking1",
       memberId: "m1",
       checkIn: new Date("2026-08-01"),
@@ -804,6 +809,7 @@ describe("processWaitlistForDates", () => {
     const night1 = new Date("2026-08-01T00:00:00.000Z");
     const night2 = new Date("2026-08-02T00:00:00.000Z");
     const candidate = {
+      lodge: { active: true },
       id: "booking1",
       memberId: "m1",
       checkIn: new Date("2026-08-01"),
@@ -883,6 +889,7 @@ describe("processWaitlistForDates", () => {
     const { sendWaitlistOfferEmail } = await import("@/lib/email");
 
     const candidate = {
+      lodge: { active: true },
       id: "booking1",
       memberId: "m1",
       checkIn: new Date("2026-07-01"),
@@ -940,6 +947,7 @@ describe("processWaitlistForDates", () => {
     const { checkCapacityForGuestRanges: mockCheckCapacity } = await import("@/lib/capacity");
 
     const candidate = {
+      lodge: { active: true },
       id: "booking1",
       memberId: "m1",
       checkIn: new Date("2026-07-01"),
@@ -996,6 +1004,7 @@ describe("processWaitlistForDates", () => {
     const { checkCapacityForGuestRanges: mockCheckCapacity } = await import("@/lib/capacity");
 
     const candidate = {
+      lodge: { active: true },
       id: "booking1",
       memberId: "m1",
       checkIn: new Date("2026-07-01"),
@@ -1055,6 +1064,7 @@ describe("processWaitlistForDates", () => {
     const { checkCapacityForGuestRanges: mockCheckCapacity } = await import("@/lib/capacity");
 
     const candidate = {
+      lodge: { active: true },
       id: "booking1",
       memberId: "m1",
       checkIn: new Date("2026-07-01"),
@@ -1089,6 +1099,7 @@ describe("processWaitlistForDates", () => {
     const { sendWaitlistOfferEmail } = await import("@/lib/email");
 
     const candidate = {
+      lodge: { active: true },
       id: "booking1",
       memberId: "m1",
       checkIn: new Date("2026-07-01"),
@@ -1153,6 +1164,7 @@ describe("processWaitlistForDates", () => {
       member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
       memberId: "m1",
       lodgeId: "lodge-1",
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };
@@ -1198,6 +1210,7 @@ describe("processWaitlistForDates", () => {
       member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
       memberId: "m1",
       lodgeId: "lodge-1",
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };
@@ -1251,6 +1264,7 @@ describe("processWaitlistForDates", () => {
       member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
       memberId: "m1",
       lodgeId: "lodge-1",
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };
@@ -1752,6 +1766,7 @@ describe("expireStaleOffers", () => {
       lodgeId,
       ...nights,
       createdAt: new Date(createdAt),
+      lodge: { active: true },
       waitlistAlternateLodges: [],
     });
     mockTxBookingFindMany
@@ -1855,6 +1870,9 @@ describe("expireStaleOffers", () => {
       .mockResolvedValue([
         {
           id: "next-candidate",
+          lodgeId: "lodge-1",
+          lodge: { active: true },
+          waitlistAlternateLodges: [],
           checkIn: new Date("2026-08-01"),
           checkOut: new Date("2026-08-03"),
           createdAt: new Date("2026-05-02"),
@@ -1922,6 +1940,7 @@ describe("expireStaleOffers", () => {
         finalPriceCents: 20000,
         guests: [{ id: `g-${id}`, ageTier: "ADULT", isMember: true, memberId: `m-${id}`, nights: [] }],
         member: { id: `m-${id}`, email: `${id}@test.com`, firstName: id, lastName: "Next" },
+        lodge: { active: true },
         waitlistAlternateLodges: [],
         promoRedemptions: [],
       };
@@ -1966,7 +1985,7 @@ describe("expireStaleOffers", () => {
 });
 
 describe("the lodges an offer pass locks (ALP-1197)", () => {
-  it("locks every active lodge, every lodge with an entry it may offer, and the freed lodge, in order, before it reads an entry", async () => {
+  it("locks active, freed and candidate lodges, including closed homes, before reading entries", async () => {
     const { processWaitlistForDates } = await import("@/lib/waitlist");
     const { acquireLodgeCapacityLock } = await import("@/lib/capacity");
     const range = { checkIn: new Date("2026-07-10"), checkOut: new Date("2026-07-12") };
@@ -1977,7 +1996,6 @@ describe("the lodges an offer pass locks (ALP-1197)", () => {
 
     await processWaitlistForDates({ ...range, lodgeId: "lodge-freed" }, CLUB_FORMAT_TEST);
 
-    // Not only the active ones: an officer can switch a lodge off with entries waiting.
     expect(mockTx.lodge.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { OR: [{ active: true }, { bookings: { some: waitlistCandidateWhere(range) } }] },
@@ -2013,6 +2031,7 @@ describe("the offer's and the lapse's owed notices (#5433)", () => {
         member: { id: "m1", email: "test@test.com", firstName: "John", lastName: "Doe" },
         memberId: "m1",
         lodgeId: "lodge-1",
+        lodge: { active: true },
         waitlistAlternateLodges: [],
         promoRedemptions: [],
       },
@@ -2183,6 +2202,7 @@ describe("the lapse notices go after the re-offer passes (#5433 review F)", () =
           memberId: "m-told",
           member: { id: "m-told", email: "told@test.com", firstName: "Told", lastName: "Doe" },
           guests: [{ id: "g1" }],
+          lodge: { active: true },
           waitlistAlternateLodges: [],
           promoRedemptions: [],
         },
@@ -2211,6 +2231,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
       finalPriceCents: 20000,
       guests: [{ id: `g-${id}`, ageTier: "ADULT", isMember: true, memberId: `m-${id}`, nights: [] }],
       member: { id: `m-${id}`, email: `${id}@test.com`, firstName: id, lastName: "Queue" },
+      lodge: { active: true },
       waitlistAlternateLodges: [],
       promoRedemptions: [],
     };
@@ -2254,7 +2275,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
 
     mockTxBookingFindMany.mockReset();
     mockTxBookingFindMany.mockResolvedValueOnce(queue).mockResolvedValue([]);
-    const key = { id: "q1", createdAt: queue[0]!.createdAt, offeredLodgeId: "lodge-1" };
+    const key = { id: "q1", createdAt: queue[0]!.createdAt, lodgeId: "lodge-1", offeredLodgeId: "lodge-1" };
     const { offeredBookingId } = await processWaitlistForDates(range, CLUB_FORMAT_TEST, { key, run: [key] });
     expect(offeredBookingId).toBe("q2");
   });

@@ -17,7 +17,8 @@ import { runXeroInboundCronCycle } from "@/lib/xero-cron-runner";
 import type { CreditNote, Invoice } from "xero-node";
 import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
-import { type MissingRefundNote, readRetiredNotFoundInXero, retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { isStandingRetirement, type MissingRefundNote, readRetiredNotFoundInXero, retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { retiredLinkFigureCents } from "@/lib/xero-refund-note-retirement-claim";
 import { CARD_REFUND_REVERSAL_INVOICE_ROLE } from "@/lib/xero-card-refund-reversal-outbox";
 
 export const XERO_SYNC_NOW_RATE_LIMIT = { id: "xero-sync-now", limit: 3, windowSeconds: 60 };
@@ -143,11 +144,12 @@ function numbered(kind: "refund note" | "invoice", numbers: readonly (string | n
 function summary(
   changed: number, invoices: number, creditNotes: number, contactFields = 0,
   missingRefundNotes: MissingRefundNote[] = [], missingInvoices: { id: string; number: string | null }[] = [],
+  retiredRefundNotes: RetiredRefundNote[] = [],
 ) {
   const toRetire = missingRefundNotes.filter((note) => !note.recountOwed);
   const owed = missingRefundNotes.filter((note) => note.recountOwed);
   return {
-    changed, invoices, creditNotes, contactFields, missingRefundNotes, missingInvoiceIds: missingInvoices.map((invoice) => invoice.id),
+    changed, invoices, creditNotes, contactFields, missingRefundNotes, retiredRefundNotes, missingInvoiceIds: missingInvoices.map((invoice) => invoice.id),
     message: [
       changed + contactFields > 0
         ? `Updated ${changed} financial record(s) and ${contactFields} contact field(s); checked ${invoices} invoice(s) and ${creditNotes} credit note(s).`
@@ -157,6 +159,9 @@ function summary(
         : []),
       ...(owed.length > 0
         ? [`${owed.length} retired refund-note link(s) still need their refunded total and cover recounted: ${numbered("refund note", owed.map((note) => note.number))}. Use Finish recount.`]
+        : []),
+      ...(retiredRefundNotes.length > 0
+        ? [`${retiredRefundNotes.length} refund-note link(s) retired here: ${numbered("refund note", retiredRefundNotes.map((note) => note.number))}. If the connected organisation holds the note after all, use Undo retirement: it is refused where another credit note has replaced this one since.`]
         : []),
       ...(missingInvoices.length > 0
         ? [`Xero has no such invoice for ${missingInvoices.length} linked invoice(s): ${numbered("invoice", missingInvoices.map((invoice) => invoice.number))}; they were not synced.`]
@@ -244,28 +249,41 @@ export async function syncBookingFromXeroNow(bookingId: string) {
     if (parsed.success) noteIds.add(parsed.data.creditNoteId);
   }
   const missing = await reconcileDocuments(invoiceIds, noteIds, refundLinks);
-  return summary(changesBetween(before, await businessSnapshot(bookingOwner(booking).memberId, [bookingId])), invoiceIds.size + missingInvoices.length, noteIds.size, 0, missing, missingInvoices);
+  return summary(changesBetween(before, await businessSnapshot(bookingOwner(booking).memberId, [bookingId])), invoiceIds.size + missingInvoices.length, noteIds.size, 0, missing, missingInvoices, refundLinks.flatMap((link) => link.retired ? [link.retired] : []));
 }
 
-type RefundLinkOfBooking = { note: MissingRefundNote; active: boolean; recountOwed: boolean };
+/** A retired link the booking sync lists for an explicit officer Undo, never restored by syncing. */
+export interface RetiredRefundNote extends MissingRefundNote {
+  linkId: string;
+  retiredAt: string | null;
+}
 
-/** The payment's refund-note links (either role): active ones, and retired ones whose recount is still owed (#5233). */
+type RefundLinkOfBooking = { note: MissingRefundNote; active: boolean; recountOwed: boolean; retired: RetiredRefundNote | null };
+
+/** The payment's refund-note links: active ones, plus every standing retirement for the officer's Undo (#5678). */
 async function refundLinksOfPayment(paymentId: string | undefined): Promise<RefundLinkOfBooking[]> {
   if (!paymentId) return [];
   const rows = await prisma.xeroObjectLink.findMany({
     where: { localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", role: { in: [...REFUND_NOTE_LINK_ROLES] } },
-    select: { xeroObjectId: true, xeroObjectNumber: true, role: true, active: true, metadata: true },
+    select: { id: true, localModel: true, localId: true, xeroObjectType: true, xeroObjectId: true, xeroObjectNumber: true, role: true, active: true, metadata: true },
   });
-  return rows.flatMap((row): RefundLinkOfBooking[] => {
+  const links: RefundLinkOfBooking[] = [];
+  for (const row of rows) {
     const role = REFUND_NOTE_LINK_ROLES.find((candidate) => candidate === row.role);
     const retired = readRetiredNotFoundInXero(row.metadata);
-    const recountOwed = !row.active && retired !== null && !retired.recounted;
-    if (!role || (!row.active && !recountOwed)) return [];
-    return [{
-      active: row.active, recountOwed,
-      note: { creditNoteId: row.xeroObjectId, number: row.xeroObjectNumber, role, paymentId, countedCents: getRefundContributionCentsFromCreditNoteMetadata(row.metadata), recountOwed },
-    }];
-  });
+    const standing = isStandingRetirement(row);
+    // A retirement Xero's own void overtook owes no recount of its own: the void made one.
+    const recountOwed = !row.active && standing && retired?.recounted === false;
+    if (!role || (!row.active && !retired)) continue;
+    const note: MissingRefundNote = { creditNoteId: row.xeroObjectId, number: row.xeroObjectNumber, role, paymentId, countedCents: getRefundContributionCentsFromCreditNoteMetadata(row.metadata), recountOwed };
+    // A retired link is DELETED, so it counts nothing now: Undo's confirm step names the refund it would count again,
+    // by the figure the undo itself judges (`retiredLinkFigureCents`).
+    const undoable = retired && standing
+      ? { ...note, countedCents: await retiredLinkFigureCents(prisma, row), linkId: row.id, retiredAt: retired.retiredAt }
+      : null;
+    links.push({ active: row.active, recountOwed, note, retired: undoable });
+  }
+  return links;
 }
 
 export async function syncClubFromXeroNow() {

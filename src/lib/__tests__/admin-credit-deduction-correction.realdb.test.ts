@@ -5,6 +5,8 @@
  * After completion the app's free credit on the note equals Xero's remaining
  * credit to the cent; a failure part-way keeps the cents reserved; a retry after
  * a lost reply applies the correction once; and racing writers leave one outcome.
+ * ALP-1206: a member merge between the worker's Xero calls moves the correction to
+ * the surviving member, and the worker then takes the surviving member's key.
  *
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
@@ -16,6 +18,8 @@ import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+import { arrivingWhilePaused, clearPauses, expectFulfilled, gate, holdInAnotherSession, previewMerge, settledOrBlockedBy } from "./support/member-merge-race";
+import { raiseRaceTransactionBudget } from "./support/race-lock-waits";
 
 vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
@@ -29,13 +33,54 @@ vi.mock("@/lib/xero-operation-outbox", async (importOriginal) => ({
   kickQueuedXeroOutboxOperationsIfConnected: async () => undefined,
 }));
 
+/** Passthroughs that let a merge race reach points the Xero fake cannot. */
+const seam = vi.hoisted(() => ({
+  /** Runs once when the worker reads the club's formats: after its first read of the correction, before any transaction. */
+  onClubFormat: null as (() => Promise<void>) | null,
+  /** How often a member merge found one of the two members' credit keys taken. */
+  mergeFoundKeyBusy: 0,
+  /** Where a case can pause a merge: straight after it takes both members' credit keys. */
+  MERGE_HOLDS_KEYS: "member-merge-holds-credit-keys",
+}));
+vi.mock("@/lib/club-format-server", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/club-format-server");
+  return {
+    ...real,
+    clubFormatValues: async () => {
+      const once = seam.onClubFormat;
+      seam.onClubFormat = null;
+      await once?.();
+      return real.clubFormatValues();
+    },
+  };
+});
+vi.mock("@/lib/member-credit-ledger-lock", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/member-credit-ledger-lock");
+  const { pauseIn } = await import("./support/member-merge-race");
+  return {
+    ...real,
+    tryLockMemberCreditLedgers: async (...args: Parameters<typeof real.tryLockMemberCreditLedgers>) => {
+      try {
+        await real.tryLockMemberCreditLedgers(...args);
+      } catch (error) {
+        if (error instanceof real.MemberCreditLedgerBusyError) seam.mergeFoundKeyBusy += 1;
+        throw error;
+      }
+      await pauseIn(seam.MERGE_HOLDS_KEYS, args[1]);
+    },
+  };
+});
+
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const MEMBER = "race-5241-member";
+/** The member MEMBER is merged into (ALP-1206). */
+const SURVIVOR = "race-5241-survivor";
+const HOLDERS = [MEMBER, SURVIVOR];
 const REQUESTER = "race-5241-requester";
 const APPROVER = "race-5241-approver";
 const SECOND_APPROVER = "race-5241-approver-2";
-const PEOPLE = [MEMBER, REQUESTER, APPROVER, SECOND_APPROVER];
+const PEOPLE = [...HOLDERS, REQUESTER, APPROVER, SECOND_APPROVER];
 
 let db: (typeof import("@/lib/prisma"))["prisma"];
 let credit: typeof import("@/lib/member-credit");
@@ -55,16 +100,16 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
   let sequence = 0;
 
   async function clean() {
-    const corrections = await db.adminCreditDeductionCorrection.findMany({ where: { memberId: MEMBER }, select: { id: true } });
+    const corrections = await db.adminCreditDeductionCorrection.findMany({ where: { memberId: { in: HOLDERS } }, select: { id: true } });
     const ids = corrections.map((c) => c.id);
     await db.adminCreditDeductionCorrectionLine.deleteMany({ where: { correctionId: { in: ids } } });
     await db.xeroObjectLink.deleteMany({ where: { localModel: "AdminCreditDeductionCorrection", localId: { in: ids } } });
     await db.xeroSyncOperation.deleteMany({ where: { localModel: "AdminCreditDeductionCorrection", localId: { in: ids } } });
     await db.adminCreditDeductionCorrection.deleteMany({ where: { id: { in: ids } } });
-    await db.memberCredit.deleteMany({ where: { memberId: MEMBER } });
-    await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: MEMBER } });
+    await db.memberCredit.deleteMany({ where: { memberId: { in: HOLDERS } } });
+    await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: HOLDERS } } });
     await db.xeroSyncCursor.deleteMany({ where: { resourceType: mirror.CREDIT_NOTE_MIRROR_CURSOR_RESOURCE } });
-    await db.auditLog.deleteMany({ where: { OR: [{ memberId: { in: PEOPLE } }, { targetId: MEMBER }, { subjectMemberId: MEMBER }] } });
+    await db.auditLog.deleteMany({ where: { OR: [{ memberId: { in: PEOPLE } }, { targetId: { in: HOLDERS } }, { subjectMemberId: { in: HOLDERS } }] } });
     await db.member.deleteMany({ where: { id: { in: PEOPLE } } });
   }
 
@@ -72,8 +117,10 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
   async function seedNotedGrant(cents = 10_000) {
     await clean();
     await db.member.createMany({
-      data: PEOPLE.map((id) => ({ id, email: `${id}@example.invalid`, passwordHash: "x", firstName: id, lastName: "Race", role: id === MEMBER ? "USER" : "ADMIN", ageTier: "ADULT" })),
+      data: PEOPLE.map((id) => ({ id, email: `${id}@example.invalid`, passwordHash: "x", firstName: id, lastName: "Race", role: HOLDERS.includes(id) ? "USER" : "ADMIN", ageTier: "ADULT" })),
     });
+    // A member merge checks that its officer is an administrator who can sign in.
+    await db.member.update({ where: { id: APPROVER }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
     contactId = fake.createContact(`contact-${++sequence}`, "Member Race").contactID;
     const response = await session.xero.accountingApi.createCreditNotes(session.tenantId, { creditNotes: [{
       type: CreditNote.TypeEnum.ACCRECCREDIT, status: CreditNote.StatusEnum.AUTHORISED,
@@ -99,8 +146,8 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
     await worker.completeAdminCreditDeductionCorrection({ syncOperation: claimed, payload: { queueType: "ADMIN_CREDIT_DEDUCTION_CORRECTION", correctionId } });
   }
 
-  const freeOnNote = async (noteId: string) =>
-    (await lots.loadFreeCreditLots(db, [MEMBER])).get(MEMBER)!.lots.filter((l) => l.xeroCreditNoteId === noteId).reduce((sum, l) => sum + l.remainingCents, 0);
+  const freeOnNote = async (noteId: string, holder = MEMBER) =>
+    (await lots.loadFreeCreditLots(db, [holder])).get(holder)!.lots.filter((l) => l.xeroCreditNoteId === noteId).reduce((sum, l) => sum + l.remainingCents, 0);
   const xeroNote = (noteId: string) => fake.snapshot().creditNotes.find((n) => n.creditNoteID === noteId)!;
   const correctionOf = async (requestId: string) => db.adminCreditDeductionCorrection.findUniqueOrThrow({ where: { requestId }, include: { lines: true } });
 
@@ -121,12 +168,14 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
   });
 
   beforeEach(() => {
+    seam.mergeFoundKeyBusy = 0;
     fake = new XeroFake();
     session = xeroTransport(fake);
     override.setXeroClientForTests(session);
   });
 
   afterEach(() => {
+    seam.onClubFormat = null;
     override.resetXeroClientForTests();
     resetRateLimits();
   });
@@ -528,5 +577,214 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
     expect((await correctionOf(approved.request.id)).status).toBe("CANCELLED");
     expect(await credit.getMemberCreditBalance(MEMBER)).toBe(15_000);
     expect([noteId, secondNoteId]).toContain(voidLine.xeroCreditNoteId);
+  });
+
+  describe("against a member merge (ALP-1206)", () => {
+    const COMPLETE = "member.credit.deduction.xero_correction.complete";
+
+    // The worker and cancel open their transactions with no options; see RACE_TRANSACTION_BUDGET.
+    let restoreBudget: () => void;
+    beforeEach(() => { restoreBudget = raiseRaceTransactionBudget(db); });
+    afterEach(() => {
+      restoreBudget();
+      clearPauses();
+    });
+
+    /** The officer's preview of merging MEMBER into SURVIVOR; the returned call runs that merge, which deletes MEMBER. */
+    const previewedMerge = () => previewMerge(SURVIVOR, MEMBER, APPROVER);
+    const mergeIntoSurvivor = async () => { await (await previewedMerge())(); };
+
+    /** Runs `work` once, just before the named Xero call is sent. */
+    function beforeXeroCall(name: string, work: () => Promise<void>) {
+      let ran = false;
+      override.setXeroClientForTests({ tenantId: session.tenantId, xero: { accountingApi: new Proxy(session.xero.accountingApi, {
+        get(target, key) {
+          const method = Reflect.get(target, key) as (...args: unknown[]) => Promise<unknown>;
+          if (key !== name || ran) return method;
+          return async (...args: unknown[]) => {
+            ran = true;
+            await work();
+            return method.apply(target, args);
+          };
+        },
+      }) } as never });
+    }
+
+    type Holder = Awaited<ReturnType<typeof holdInAnotherSession>>;
+    /** Another writer of the surviving member's credit. It holds their key and nothing else. */
+    const holdSurvivorKey = () => holdInAnotherSession(db, (tx) => credit.lockMemberCreditLedger(SURVIVOR, tx));
+
+    /** A 25.01 deduction from a 100.00 note, approved and waiting for its worker. */
+    async function reservedDeduction() {
+      const { noteId } = await seedNotedGrant();
+      const { request } = await approvedDeduction(2_501);
+      return { noteId, requestId: request.id, correctionId: (await correctionOf(request.id)).id };
+    }
+
+    /** Completed once, on the surviving member, with Xero and the app agreeing to the cent. */
+    async function expectCompletedOnSurvivor({ noteId, requestId }: { noteId: string; requestId: string }) {
+      expect(await db.member.findUnique({ where: { id: MEMBER } })).toBeNull();
+      expect(await correctionOf(requestId)).toMatchObject({ status: "COMPLETED", memberId: SURVIVOR });
+      expect(fake.snapshot().invoices).toHaveLength(1);
+      expect(xeroNote(noteId).remainingCreditCents).toBe(7_499);
+      expect(await freeOnNote(noteId, SURVIVOR)).toBe(7_499);
+      expect(await credit.getMemberCreditBalance(SURVIVOR)).toBe(7_499);
+    }
+    async function expectNoticeOnSurvivor(requestId: string) {
+      const { buildAuditMemberScopeWhere } = await import("@/lib/audit-query");
+      expect(await db.auditLog.count({ where: { action: COMPLETE, entityId: requestId } })).toBe(1);
+      expect(await db.auditLog.count({ where: { AND: [{ action: COMPLETE, entityId: requestId }, buildAuditMemberScopeWhere(SURVIVOR, "subject")] } })).toBe(1);
+    }
+
+    /** The merge commits, then another writer takes the survivor's key: the worker's next transaction must wait for it. */
+    async function expectWorkerWaitsForSurvivorKey(
+      seeded: Awaited<ReturnType<typeof reservedDeduction>>,
+      mergeAt: (work: () => Promise<void>) => void,
+      expectStepUnwritten: () => Promise<void>,
+    ) {
+      let holder: Holder | undefined;
+      const survivorKeyHeld = gate();
+      mergeAt(async () => {
+        await mergeIntoSurvivor();
+        holder = await holdSurvivorKey();
+        survivorKeyHeld.open();
+      });
+      const run = runWorker(seeded.correctionId);
+      try {
+        await Promise.race([survivorKeyHeld.opened, run]);
+        expect(await settledOrBlockedBy(db, run, holder!.pid, "the worker"), "the worker waits on the surviving member's key").toBe("waiting");
+        await expectStepUnwritten();
+      } finally {
+        await holder?.release();
+        await run.catch(() => undefined);
+      }
+      await run;
+      await expectCompletedOnSurvivor(seeded);
+      await expectNoticeOnSurvivor(seeded.requestId);
+    }
+
+    it("a merge before the fence: the worker waits for the surviving member's key before it marks the write", async () => {
+      const seeded = await reservedDeduction();
+      await expectWorkerWaitsForSurvivorKey(seeded, (work) => beforeXeroCall("getCreditNote", work), async () => {
+        expect(await correctionOf(seeded.requestId)).toMatchObject({ status: "RESERVED", memberId: SURVIVOR, providerMutationStartedAt: null });
+        expect(fake.snapshot().invoices).toHaveLength(0);
+      });
+    });
+
+    it("a merge before the line's result: the worker waits for the surviving member's key before it records the line", async () => {
+      const seeded = await reservedDeduction();
+      await expectWorkerWaitsForSurvivorKey(seeded, (work) => beforeXeroCall("createCreditNoteAllocation", work), async () => {
+        const waiting = await correctionOf(seeded.requestId);
+        expect(waiting).toMatchObject({ status: "RESERVED", memberId: SURVIVOR, lines: [{ completedAt: null, xeroInvoiceId: null }] });
+        expect(waiting.providerMutationStartedAt).not.toBeNull();
+      });
+    });
+
+    it("a merge before completion: the worker waits for the surviving member's key before it completes", async () => {
+      const seeded = await reservedDeduction();
+      await runWorker(seeded.correctionId);
+      // Rewound to where a run that stopped after its last line, before completing, leaves it.
+      await db.adminCreditDeductionCorrection.update({ where: { id: seeded.correctionId }, data: { status: "RESERVED", completedAt: null } });
+      await db.auditLog.deleteMany({ where: { action: COMPLETE, entityId: seeded.requestId } });
+      await db.xeroSyncOperation.updateMany({ where: { localModel: "AdminCreditDeductionCorrection", localId: seeded.correctionId }, data: { status: "FAILED" } });
+
+      await expectWorkerWaitsForSurvivorKey(seeded, (work) => { seam.onClubFormat = work; }, async () => {
+        const waiting = await correctionOf(seeded.requestId);
+        expect(waiting).toMatchObject({ status: "RESERVED", memberId: SURVIVOR });
+        expect(waiting.lines.every((line) => line.completedAt !== null)).toBe(true);
+      });
+    });
+
+    it("a merge still running when the worker takes the old key: the worker waits for it, then follows the credit it moved", async () => {
+      const seeded = await reservedDeduction();
+      const { held: merged, arrived: worked } = await arrivingWhilePaused(db, seam.MERGE_HOLDS_KEYS, await previewedMerge(), () => runWorker(seeded.correctionId));
+      expectFulfilled(merged);
+      expectFulfilled(worked);
+      await expectCompletedOnSurvivor(seeded);
+      await expectNoticeOnSurvivor(seeded.requestId);
+    });
+
+    it("a correction that holds the member's key first makes the merge wait, then both finish", async () => {
+      const seeded = await reservedDeduction();
+      const runMerge = await previewedMerge();
+      // The line's own row, which a merge never touches: holding the correction's row would stop the merge by itself.
+      const line = await holdInAnotherSession(db, (tx) =>
+        tx.$executeRaw`SELECT 1 FROM "AdminCreditDeductionCorrectionLine" WHERE "correctionId" = ${seeded.correctionId} FOR UPDATE`);
+      const run = runWorker(seeded.correctionId);
+      let merged = false;
+      let merging: Promise<void> | undefined;
+      try {
+        expect(await settledOrBlockedBy(db, run, line.pid, "the worker"), "the worker is inside its line transaction").toBe("waiting");
+        merging = runMerge().then(() => { merged = true; });
+        merging.catch(() => undefined);
+        await vi.waitFor(() => expect(merged || seam.mergeFoundKeyBusy > 0).toBe(true), { timeout: 20_000, interval: 20 });
+        expect(merged, "the merge does not commit while the worker holds the key").toBe(false);
+        expect(await db.member.count({ where: { id: MEMBER } })).toBe(1);
+      } finally {
+        await line.release();
+        await Promise.allSettled([run, merging]);
+      }
+      await run;
+      await merging;
+      await expectCompletedOnSurvivor(seeded);
+    });
+
+    /** A correction whose first run Xero refused before any write, so it can be cancelled. */
+    async function cancellableDeduction() {
+      const seeded = await reservedDeduction();
+      session.failNext({ statusCode: 400, body: { Message: "note read refused" } });
+      await expect(runWorker(seeded.correctionId)).rejects.toThrow();
+      return seeded;
+    }
+    const cancelFor = (memberId: string, correctionId: string) =>
+      cancel.cancelAdminCreditDeductionCorrection({ memberId, correctionId, adminId: APPROVER });
+
+    it("a merge while cancel reads Xero: cancel says where to go and changes nothing, and a cancel on the survivor restores the cents once", async () => {
+      const { noteId, requestId, correctionId } = await cancellableDeduction();
+      beforeXeroCall("getInvoices", mergeIntoSurvivor);
+
+      await expect(cancelFor(MEMBER, correctionId)).rejects.toMatchObject({
+        name: "MemberCreditValidationError", message: expect.stringContaining("merged into another member"),
+      });
+      expect(await correctionOf(requestId)).toMatchObject({ status: "RESERVED", memberId: SURVIVOR });
+      expect((await db.xeroSyncOperation.findFirstOrThrow({ where: { localModel: "AdminCreditDeductionCorrection", localId: correctionId } })).status).toBe("FAILED");
+      expect(await credit.getMemberCreditBalance(SURVIVOR)).toBe(7_499);
+
+      await cancelFor(SURVIVOR, correctionId);
+      await expect(cancelFor(SURVIVOR, correctionId)).rejects.toThrow(/already ended/);
+      expect((await correctionOf(requestId)).status).toBe("CANCELLED");
+      expect(await credit.getMemberCreditBalance(SURVIVOR)).toBe(10_000);
+      expect(await freeOnNote(noteId, SURVIVOR)).toBe(10_000);
+      expect(xeroNote(noteId).remainingCreditCents).toBe(10_000);
+    });
+
+    it("a cancel that holds the member's key first keeps the merge out, and the restored credit moves with the merge run after it", async () => {
+      const { noteId, requestId, correctionId } = await cancellableDeduction();
+      const runMerge = await previewedMerge();
+      const operation = await holdInAnotherSession(db, (tx) =>
+        tx.$executeRaw`SELECT 1 FROM "XeroSyncOperation" WHERE "localModel" = 'AdminCreditDeductionCorrection' AND "localId" = ${correctionId} FOR UPDATE`);
+      const cancelling = cancelFor(MEMBER, correctionId);
+      let merged = false;
+      let merging: Promise<void> | undefined;
+      try {
+        expect(await settledOrBlockedBy(db, cancelling, operation.pid, "the cancel"), "the cancel is inside its transaction").toBe("waiting");
+        merging = runMerge().then(() => { merged = true; });
+        merging.catch(() => undefined);
+        await vi.waitFor(() => expect(merged || seam.mergeFoundKeyBusy > 0).toBe(true), { timeout: 20_000, interval: 20 });
+        expect(merged, "the merge does not commit while the cancel holds the key").toBe(false);
+      } finally {
+        await operation.release();
+        await Promise.allSettled([cancelling, merging]);
+      }
+      await cancelling;
+      // The restored credit is a row this merge had not counted when it started, so it refuses whole (#4855) and is run again.
+      await expect(merging).rejects.toMatchObject({ name: "MemberMergeError", code: "merge_drift_in_transaction" });
+      expect(await correctionOf(requestId)).toMatchObject({ status: "CANCELLED", memberId: MEMBER });
+      expect(await credit.getMemberCreditBalance(MEMBER)).toBe(10_000);
+      await mergeIntoSurvivor();
+      expect(await correctionOf(requestId)).toMatchObject({ status: "CANCELLED", memberId: SURVIVOR });
+      expect(await credit.getMemberCreditBalance(SURVIVOR)).toBe(10_000);
+      expect(await freeOnNote(noteId, SURVIVOR)).toBe(10_000);
+    });
   });
 });

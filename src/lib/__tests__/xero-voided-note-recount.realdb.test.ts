@@ -242,7 +242,9 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
           lookup = realLinkFindMany(args as never);
           return lookup;
         }
-        if (armed && where.xeroObjectId === VOIDED_NOTE && where.active === true && where.localModel === undefined) {
+        // The note's active-link read. A cancelled reading asks for its retired links too (#5678), as an `OR` over `active`.
+        const readsActiveLinks = where.active === true || (Array.isArray(where.OR) && where.OR.some((arm: Record<string, unknown>) => arm.active === true));
+        if (armed && where.xeroObjectId === VOIDED_NOTE && readsActiveLinks && where.localModel === undefined) {
           return (async () => {
             // A voided-mirror lookup already issued beside this read (the
             // pre-fix shape) answers first, from the state before the void.

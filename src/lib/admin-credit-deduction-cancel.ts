@@ -13,6 +13,7 @@ const RETRY = "This correction may already have changed Xero. Retry it; its rese
 const HELD_IN_XERO = "Xero already holds part of this correction, so its reserved credit cannot be restored. Retry it; if it cannot finish, void its correction invoice in Xero, then cancel.";
 const XERO_UNREADABLE = "Xero could not be checked just now, so nothing was changed. Try cancelling again shortly.";
 const RAN_MEANWHILE = "The Xero correction ran while it was being checked. Reload, then retry or cancel it.";
+const MERGED_AWAY = "This member was merged into another member while Xero was being checked, so nothing was changed. Open the other member and cancel it there.";
 const CANCELLABLE = ["PENDING", "FAILED"];
 
 /** A failed preflight can be cancelled; an ambiguous dispatched write can only be retried. */
@@ -52,6 +53,10 @@ export async function cancelAdminCreditDeductionCorrection(input: {
   const journal = await resolveBookingMoneyPostingContext();
   await prisma.$transaction(async (tx) => {
     await lockMemberCreditLedger(input.memberId, tx);
+    // A member merge during the Xero reads moves the correction and deletes the member named here. The officer
+    // named that member, so refuse rather than restore the credit to someone they did not choose.
+    const held = await tx.adminCreditDeductionCorrection.findUnique({ where: { id: correction.id }, select: { memberId: true } });
+    if (held?.memberId !== input.memberId) throw new MemberCreditValidationError(MERGED_AWAY);
     const claim = await tx.xeroSyncOperation.updateMany({
       where: { id: seen.id, status: { in: CANCELLABLE }, startedAt: seen.startedAt, updatedAt: seen.updatedAt },
       data: { status: "CANCELLED", completedAt: new Date() },

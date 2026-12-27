@@ -76,6 +76,7 @@ import {
 import {
   WAITLIST_CONFIRM_AWAITING_OPERATOR_BODY,
   WAITLIST_CONFIRM_OFFER_RELEASE_FAILED_AUDIT_ACTION,
+  WAITLIST_CONFIRM_RELEASED_UNAVAILABLE_BODY,
   WAITLIST_CONFIRM_STATUS_MOVED_BODY,
   WAITLIST_OFFER_RELEASED_CAPACITY_BODY,
 } from "@/lib/waitlist-confirm-recovery-contract";
@@ -439,6 +440,17 @@ describe("zero-dollar waitlist participant contention (#2597)", () => {
     expect(mocks.bookingUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
       confirmationLedger.postStoredBookingConfirmationLedgerLines.mock.invocationCallOrder[0]!,
     );
+  });
+});
+
+describe("what a member is told once their place is restored (ALP-1211)", () => {
+  it.each([
+    ["the bed went", WAITLIST_OFFER_RELEASED_CAPACITY_BODY],
+    ["the confirm failed", WAITLIST_CONFIRM_RELEASED_UNAVAILABLE_BODY],
+  ])("promises no offer when %s, since offers may be paused at the lodge", (_why, body) => {
+    expect(body.error).toContain("your place on the waitlist was restored");
+    expect(body.error).toContain("We will email you if we can offer you a place.");
+    expect(body.error).not.toMatch(/you will be offered|next spot/i);
   });
 });
 

@@ -161,13 +161,14 @@ function makePreviewDb() {
     }),
   ];
   // #5402: the live queue the member record reads the position from. Two
-  // entries joined earlier at the same lodge on the same nights.
-  const waitlistQueue = ["queue-1", "queue-2"].map((id, index) => ({
+  // entries joined earlier at the same lodge on the same nights, then this one.
+  const waitlistQueue = ["queue-1", "queue-2", "waitlist-1"].map((id, index) => ({
     id,
     lodgeId: "lodge-1",
     checkIn: new Date("2099-08-01T00:00:00.000Z"),
     checkOut: new Date("2099-08-03T00:00:00.000Z"),
     createdAt: new Date(`2026-06-0${index + 1}T00:00:00.000Z`),
+    lodge: { active: true },
     waitlistAlternateLodges: [],
   }));
   const subscriptions = [

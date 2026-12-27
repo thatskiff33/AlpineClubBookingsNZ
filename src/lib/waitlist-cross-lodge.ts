@@ -1,5 +1,4 @@
 import type { AgeTier, Prisma } from "@prisma/client";
-import { bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
 import { BookingEventType, BookingStatus } from "@prisma/client";
 import {
   calculateBookingHoldDecision,
@@ -63,6 +62,7 @@ import {
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { offerSnapshotAcrossWindowRestart } from "@/lib/waitlist-offer-epoch";
+import { canOfferAtAnotherLodge } from "@/lib/waitlist-queue";
 
 // Cross-lodge waitlist support (ADR-004). The processor consults these
 // helpers when a member has opted into alternate lodges: the quote decides
@@ -86,12 +86,8 @@ export interface WaitlistQuoteEntry {
   checkIn: Date;
   checkOut: Date;
   guests: WaitlistQuoteGuest[];
-  // Truthy when the entry carries a promo redemption. Promo-bearing entries
-  // are never offered cross-lodge: revalidating a promo at another lodge
-  // collides with usage-limit counting of the entry's own redemption, and
-  // silently dropping the promo would quote the member a higher price than
-  // they signed up for. Their same-lodge flow is unchanged.
-  hasPromoRedemption: boolean;
+  // An entry carrying one is never offered cross-lodge (`canOfferAtAnotherLodge`).
+  promoRedemptions: readonly unknown[];
 }
 
 export type CrossLodgeQuote =
@@ -113,7 +109,7 @@ export async function quoteWaitlistEntryAtLodge(
   /** Resolved by the caller before opening the capacity transaction. */
   yearEndMonth: number,
 ): Promise<CrossLodgeQuote> {
-  if (entry.hasPromoRedemption) {
+  if (!canOfferAtAnotherLodge(entry)) {
     return { offerable: false, reason: "promo" };
   }
 
@@ -627,7 +623,7 @@ export async function confirmCrossLodgeWaitlistOffer(
           checkIn: entry.checkIn,
           checkOut: entry.checkOut,
           guests: entry.guests,
-          hasPromoRedemption: bookingPromoRedemptions(entry).length > 0,
+          promoRedemptions: entry.promoRedemptions,
         },
         offeredLodgeId,
         yearEndMonth,

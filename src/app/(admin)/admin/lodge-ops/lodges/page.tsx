@@ -35,6 +35,7 @@ import { AddLodgeCapacityField } from "./_components/add-lodge-capacity-field";
 import { LodgePropertiesCard } from "./_components/lodge-properties-card";
 import { OtherLodgesPanel } from "./_components/other-lodges-panel";
 import { adminHref } from "@/lib/admin-hubs";
+import { LODGE_DEACTIVATION_EFFECT } from "@/lib/lodge-deactivation-effect";
 
 /**
  * The three lodge DETAIL fields, which `GET /api/admin/lodges` omits for a
@@ -283,14 +284,14 @@ export default function AdminLodgesPage() {
           const d = data.dependencies;
           const parts = [
             d.futureBookings ? `${d.futureBookings} future booking(s)` : null,
-            d.waitlistEntries ? `${d.waitlistEntries} waitlist entry(ies)` : null,
+            d.waitlistEntries ? `${d.waitlistEntries} waitlist ${d.waitlistEntries === 1 ? "entry" : "entries"}` : null,
             d.hutLeaderAssignments
               ? `${d.hutLeaderAssignments} hut-leader assignment(s)`
               : null,
             d.kioskBindings ? `${d.kioskBindings} bound kiosk account(s)` : null,
           ].filter(Boolean);
           const proceed = window.confirm(
-            `${lodge.name} still has ${parts.join(", ")}. Deactivating stops new bookings but leaves these in place. Deactivate anyway?`,
+            `${lodge.name} still has ${parts.join(", ")}. ${LODGE_DEACTIVATION_EFFECT} Deactivate anyway?`,
           );
           if (proceed) {
             await setActive(lodge, active, true);

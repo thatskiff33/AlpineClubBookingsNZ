@@ -8,7 +8,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // wanted it, so a weaker copy cannot drift in beside this one.
 import { jobBlock } from "./helpers/ci-workflow";
 import { DATA_MIGRATION_VERIFICATIONS } from "../../../prisma/migration-verification";
-import { splitSqlStatements } from "../../../prisma/migration-verification/split-statements";
+import {
+  readOuterTransaction,
+  splitSqlStatements,
+} from "../../../prisma/migration-verification/split-statements";
 import type {
   DataMigrationCase,
   DataMigrationExpectation,
@@ -89,14 +92,6 @@ function migrationSql(name: string): string {
 function rollbackSql(name: string): string {
   // Test helper: the repo's own migrations directory, same as above.
   return readFileSync(path.join(MIGRATIONS_DIR, name, "rollback.sql"), "utf8");
-}
-
-function hasExplicitTransactionEnvelope(sql: string): boolean {
-  const statements = splitSqlStatements(sql).map((statement) => statement.trim());
-  return (
-    /(?:^|\n)\s*BEGIN\s*;?\s*$/i.test(statements[0] ?? "") &&
-    /^COMMIT\s*;?$/i.test(statements.at(-1) ?? "")
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -280,7 +275,7 @@ describe("data-migration verification wiring (#2418)", () => {
       ).toBeGreaterThan(0);
 
       const sql = migrationSql(fixture.migration);
-      const hasTransactionEnvelope = hasExplicitTransactionEnvelope(sql);
+      const hasTransactionEnvelope = readOuterTransaction(sql).enveloped;
       if (hasTransactionEnvelope) {
         expect(
           fixture.executionMode,

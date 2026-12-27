@@ -1804,7 +1804,7 @@ jobs:
       # The default checkout, one commit: no step here and no suite the protocol
       # file imports runs git, so history would only be downloaded, not read
       # (ALP-1228). `race-protocol-ci-job.test.ts` fails when that stops being
-      # true. A suite that does need history belongs in a `realdb-all` shard only.
+      # true. The `realdb-all` shards check out one commit too (ALP-1232).
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -2056,13 +2056,12 @@ jobs:
       # A malformed value stops both scripts; it never means "every file".
       REALDB_SHARD: ${{ matrix.shard }}/4
     steps:
-      # Full history: some suites in a whole-directory run read the repository's
-      # own git history (#2909), and a shallow clone fails them with an error
-      # that names nothing about the checkout.
+      # The default checkout, one commit: no step here, no file a shard runs and
+      # no script those files start runs git, so history would only be
+      # downloaded, not read (ALP-1232). `realdb-ci-coverage-census.test.ts`
+      # fails when that stops being true.
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
 
       # The pnpm version comes from `packageManager` in package.json (#3673).
       - name: Set up pnpm

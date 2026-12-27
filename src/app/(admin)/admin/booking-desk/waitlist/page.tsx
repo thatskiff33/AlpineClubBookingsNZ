@@ -7,6 +7,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import { AlertTriangle } from "lucide-react";
 import { formatCents } from "@/lib/utils";
 import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
+import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -65,6 +66,7 @@ import {
   heldBackByNoEmails,
   withheldOfferNextStep,
 } from "./offer-email-wording";
+import { formatWaitingContext } from "./waiting-wording";
 
 // #2668: a capacity write whose outcome is unknown says so once, in the shared builder's words.
 const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
@@ -85,6 +87,8 @@ interface WaitlistEntry {
   guestCount: number;
   status: string;
   waitlistPosition: number | null;
+  /** Set only while the entry is paused, read with the position (ALP-1211). */
+  waitlistPausedReason: WaitlistPausedReason | null;
   waitlistOfferedAt: string | null;
   waitlistOfferExpiresAt: string | null;
   requiresAdminReview: boolean;
@@ -165,21 +169,7 @@ function getWaitlistActionContext(clubTime: BoundClubTime, entry: WaitlistEntry)
     return expires ? `Offer expires ${expires}` : "Offer sent; no expiry recorded";
   }
 
-  // #2258: a silenced entry is deliberately excluded from offers, so it will sit
-  // here indefinitely. Say so plainly — otherwise it reads as an ordinary entry
-  // waiting its turn, and an officer wonders why it is never offered. While
-  // silenced it shows no position and is not counted in the positions of the
-  // members behind it; clearing the switch puts it back in its original place
-  // (owner decision, 22 Nov 2026, #5402; `INV-LOCKOUT-060`).
-  if (entry.noEmails) {
-    return "Silenced — will not be offered while emails are off";
-  }
-
-  if (entry.waitlistPosition) {
-    return `Position #${entry.waitlistPosition} waiting for capacity`;
-  }
-
-  return "Waiting for capacity";
+  return formatWaitingContext(entry);
 }
 
 function offerEmailDetail(clubTime: BoundClubTime, delivery: WaitlistOfferEmailDelivery) {

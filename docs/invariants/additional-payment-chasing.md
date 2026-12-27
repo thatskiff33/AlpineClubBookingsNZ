@@ -1421,35 +1421,31 @@ _Legacy: settles tasks raised before #4317._
 ### INV-ADDPAY-042
 
 - **A voided bank-transfer refund note is undone, then asked once** (#4162,
-  owner decision 17 Oct 2026). The hand-back records the payout; its note
-  mirrors it. Each night, after #4161's heal, the follow-up
-  (`bank-refund-void-follow-up.ts`) handles every voided `REFUND_CREDIT_NOTE`
-  on an `INTERNET_BANKING` payment EXACTLY ONCE (`bank-refund-void-scan.ts`):
-- **A spare moves nothing.** When live notes, plus notes resolved by hand
-  (`INV-INT-025`, #4265), still cover every bank hand-back, a marker on the
-  link records it.
-- **Otherwise one transaction**, under `lock(1)` then the Payment row:
-  re-classify, defer while a create could mint, claim with the follow-up's
-  unique key `bank-refund-void:<payment>:<note>`, then unwind the allocation,
-  reverse the hand-back's line and recompute the total from the detail. The
-  follow-up is a new open `CANCELLED_BOOKING_HAND_BACK`; the completed task is
-  never reopened. A dismissed follow-up reopens within `INV-PAY-117`'s cap;
-  once cancelled, only if dismissed after, within `INV-PAY-118`'s (ALP-1055). A
-  note matches by the task it names, else by a unique amount. For an unmatched
-  one a person picks the live bank refunds it recorded on Stuck States, and the
-  same undo runs (owner, 18 Oct 2026): one pick per
-  refund, keyed `<payment>:<note>:<line>`, until the picks add up to the
-  note's amount (one pick if unreadable). A line its own live notes record
-  even in part is never matched or picked; a card refund's record is never undone
-  here.
-- **Nothing is raised in Xero without a person.** No email, booking event or
-  provider call. Completing the follow-up needs an answer: a fresh note keyed
-  and sized on it, or a hand-made note checked in Xero first and then tracked,
-  never one another record tracks or an unfinished or hand-resolved create
-  row names (#4321, `INV-INT-028`).
-- **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`: nothing
-  writes, the person's pick included.
-  Pinned by `bank-refund-void-follow-up` (unit and realdb),
+  owner decision 17 Oct 2026). Each night after #4161's heal,
+  `bank-refund-void-follow-up.ts` handles voided `REFUND_CREDIT_NOTE` links on
+  `INTERNET_BANKING` payments (`bank-refund-void-scan.ts`).
+- **A spare moves nothing.** Live notes plus notes resolved by hand
+  (`INV-INT-025`, #4265) covering every bank hand-back leave a link marker.
+- **One transaction**, `lock(1)` then Payment row: re-classify, defer while
+  a create could mint, claim unique key `bank-refund-void:<payment>:<note>`,
+  unwind the allocation, reverse the hand-back line and recompute from detail.
+  The follow-up is a new OPEN `CANCELLED_BOOKING_HAND_BACK`, never the
+  completed task reopened. A dismissed follow-up reopens within
+  `INV-PAY-117`'s cap; once cancelled, only if dismissed after, within
+  `INV-PAY-118`'s (ALP-1055).
+- A note matches its named task, else a unique amount. For an unmatched note,
+  a person picks live bank refunds on Stuck States (owner, 18 Oct 2026), one
+  per refund keyed `<payment>:<note>:<line>`, until their sum reaches its
+  amount; one pick if unreadable. Never match or pick a line its own live notes
+  record even partly, nor undo a card refund's record.
+- **No automatic Xero raise.** No email, booking event or provider call.
+  Completion needs a fresh note keyed and sized on it, or a hand-made note
+  checked live and tracked, never one another record tracks or an unfinished
+  or hand-resolved create names (#4321, `INV-INT-028`). Undo retirement instead
+  completes it with its original note and frees the key (`INV-PAY-189`).
+- **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`: no follow-up,
+  pick or answer writes. Explicit Undo retirement remains available.
+- Pinned by `bank-refund-void-follow-up` (unit and realdb),
   `bank-refund-void-answer` and `advisory-lock-guard`.
 
 ### INV-ADDPAY-043

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bookingsAdminSession, financeAdminSession } from "./helpers/admin-area-gate-sessions";
+import { bookingsAdminSession, financeAdminSession, readOnlyAdminSession } from "./helpers/admin-area-gate-sessions";
 import { evaluateRequireAdminMock } from "./helpers/require-admin-mock";
 const h = vi.hoisted(() => {
   class XeroSyncNowError extends Error { constructor(message: string, readonly status: number) { super(message); } }
@@ -45,7 +45,13 @@ describe("retire-not-found route (#5233)", () => {
     expect(h.rate).toHaveBeenCalledWith({ id: "xero-refund-note-retire", limit: 6, windowSeconds: 60 }, "officer");
     expect(h.retire).not.toHaveBeenCalled();
   });
-  it("asks for a fresh sign-in before retiring, as an irreversible change (#5233)", async () => {
+  it("refuses view-only officers on both methods before the rate limit or Xero", async () => {
+    h.auth.mockResolvedValue(readOnlyAdminSession);
+    expect((await GET()).status).toBe(403);
+    expect((await POST(request(body))).status).toBe(403);
+    expect(h.rate).not.toHaveBeenCalled(); expect(h.organisation).not.toHaveBeenCalled(); expect(h.retire).not.toHaveBeenCalled();
+  });
+  it("asks for a fresh sign-in before retiring (#5233, #5678)", async () => {
     h.recent.mockResolvedValue({ ok: false, response: new Response("{}", { status: 403 }) });
     expect((await POST(request(body))).status).toBe(403);
     expect(h.retire).not.toHaveBeenCalled(); expect(h.rate).not.toHaveBeenCalled();
@@ -58,6 +64,7 @@ describe("retire-not-found route (#5233)", () => {
   });
   it("returns the connected organisation the dialog names", async () => {
     expect(await (await GET()).json()).toEqual({ organisationName: "Test Alpine Club", tenantId: "tenant" });
+    expect(h.recent).not.toHaveBeenCalled();
   });
   it.each([{ ...body, confirmed: false }, { ...body, confirmed: undefined }, { ...body, role: "ACCOUNT_CREDIT_NOTE" }])(
     "refuses without the tick or for a role outside the refund-note pair, retiring nothing", async (value) => {

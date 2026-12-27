@@ -15,6 +15,7 @@ import { Landmark } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { UndoRetiredRefundNoteDialog } from "@/components/admin/undo-retired-refund-note-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -86,7 +87,7 @@ const NOTHING_TO_PICK_REASONS: Record<string, string> = {
     `${CARD_REFUND_STAYS} The app never raises its credit note again, not even after a later refund of the same payment, so raise one by hand in Xero if that refund should still show there. If Stripe failed that refund later and the app sent it again, this note may also have stood for the refund sent in its place: check whether that refund has a credit note of its own in Xero for its full amount, and if not, raise one by hand for what is missing.`,
 };
 
-/** A retired row's card-refund line: the record stays, and no second note is raised while no restore exists (#5678). */
+/** A retired row's card-refund line: the record stays, and no second note is raised; Finance can Undo its retirement (#5678). */
 const retiredCardRefundReason = `${CARD_REFUND_STAYS} ${RETIRED_NOTE_NO_NEW_NOTE}`;
 
 /** Why the row has nothing to pick, for its kind of note (#5233): a retired row is never told to raise a note again. */
@@ -128,6 +129,7 @@ export function BankRefundVoidsToAnswerPanel({
   const noteId = useId();
   const errorId = useId();
   const choiceName = useId();
+  const [undoing, setUndoing] = useState<BankRefundVoidToAnswerRow | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
   const [pickedLineId, setPickedLineId] = useState<string | null>(null);
   const [note, setNote] = useState("");
@@ -264,6 +266,9 @@ export function BankRefundVoidsToAnswerPanel({
                     </div>
                   ))}
                 </div>
+                {row.retiredNotFoundInXero === true && <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm"
+                  aria-label={`Undo the retirement of the refund note on booking ${row.bookingReference}`}
+                  onClick={() => setUndoing(row)}>Undo retirement</ViewOnlyActionButton>}
                 {deferred || !writesEnabled ? null : (
                   <ViewOnlyActionButton
                     canEdit={canEdit}
@@ -281,6 +286,10 @@ export function BankRefundVoidsToAnswerPanel({
           })}
         </ul>
 
+        {undoing && <UndoRetiredRefundNoteDialog key={undoing.linkId} target={{ linkId: undoing.linkId }} number={undoing.creditNoteNumber} amountCents={undoing.amountCents}
+          onClose={() => setUndoing(null)} onUndone={(message) => {
+            setUndoing(null); setListNotice(message); toast.success(message); router.refresh();
+          }} />}
         <Dialog open={target !== null} onOpenChange={(next) => !busy && !next && setTarget(null)}>
           <DialogContent>
             <DialogHeader>
