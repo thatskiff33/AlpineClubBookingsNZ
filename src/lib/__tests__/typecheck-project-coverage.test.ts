@@ -581,7 +581,11 @@ describe("typecheck project coverage", () => {
     return fullAppGraph;
   };
 
+  // `skipLibCheck` hides the TS2717 a second, conflicting copy in a `.d.ts`
+  // causes, and file load order then picks the winner. `next-auth` re-exports
+  // the `@auth/core` interfaces, so augmenting either name is the same type.
   it("declares each NextAuth session, user and token interface exactly once", () => {
+    // Checked by `pnpm run typecheck`: Auth.js alone leaves `id` optional.
     expectTypeOf<User["id"]>().toEqualTypeOf<string>();
     const owners = new Map<string, string[]>([
       ["next-auth:Session", []],

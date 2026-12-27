@@ -147,9 +147,7 @@ declare module "next-auth" {
       /** A passkey is stored. The public key is not. Absent means none. */
       hasPasskey?: boolean;
       twoFactorMethod: "TOTP" | "EMAIL" | null;
-      /** Post-login landing preference (#2090). Null follows the role default:
-       * first accessible admin page for admins, otherwise /dashboard.
-       */
+      /** Post-login landing preference (#2090). null = role default: an admin's first accessible page, else /dashboard. */
       postLoginLanding: PostLoginLanding | null;
     };
   }
