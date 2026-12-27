@@ -404,6 +404,30 @@ async function deleteCrossLodgeSeason() {
       }
     });
 
+    it("leaves an entry that became offerable while it waited, at a lodge it never locked, for a later pass (ALP-1197)", async () => {
+      const id = `${PREFIX}late`;
+      const range = { checkIn: day("2031-08-11"), checkOut: day("2031-08-13"), lodgeId: LODGE_A };
+      await seed({ id, lodgeId: LODGE_B, checkIn: "2031-08-11", checkOut: "2031-08-13", createdAt: joined(1), noEmails: true });
+      await setCapacity(LODGE_B, 2);
+      await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
+      try {
+        let pass: ReturnType<typeof waitlist.processWaitlistForDates> | undefined;
+        await prisma.$transaction(async (tx) => {
+          await acquireLodgeCapacityLock(tx, LODGE_A);
+          const holderPid = await backendPid(tx);
+          pass = waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST);
+          await untilBlockedChain(prisma, holderPid, 1);
+          // The "No emails" switch takes no advisory lock, so it can clear while the pass waits.
+          await prisma.booking.update({ where: { id }, data: { noEmails: false } });
+        }, RACE_TRANSACTION_BUDGET);
+        expect(await pass).toEqual({ offeredBookingId: null });
+        expect(await status(id)).toBe("WAITLISTED");
+        expect(await waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST)).toMatchObject({ offeredBookingId: id });
+      } finally {
+        await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
+      }
+    });
+
     it("an expired offer with no bed free takes its original place back", async () => {
       const three = await seedThree("x", { status: "WAITLIST_OFFERED", waitlistOfferExpiresAt: day("2026-06-30") });
       const [first] = three.ids;

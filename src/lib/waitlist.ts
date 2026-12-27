@@ -414,7 +414,7 @@ export async function processWaitlistForDates(freedDates: {
       // per-lodge lock isolation the booking path gained in the multi-lodge
       // work. Keep it — correctness (stable candidate statuses, no
       // cross-call double-offers) beats throughput at club scale. Narrow
-      // the lock set to {freed lodge} ∪ {eligible candidates' alternate
+      // the lock set to {freed lodge} ∪ {candidates' own and alternate
       // lodges} only if real-world contention is ever observed, and only
       // with careful re-validation under lock to stay double-offer-safe.
       const lodgesToLock = await tx.lodge.findMany({
@@ -432,9 +432,9 @@ export async function processWaitlistForDates(freedDates: {
       const candidates = await tx.booking.findMany({
         // The queue's candidate filter and join order live in
         // `waitlist-queue.ts` (#5402), so the position members are shown is
-        // read from the same queue this pass walks. #2258: the filter leaves
-        // out entries with the "No emails" switch on; see its note.
-        where: waitlistCandidateWhere(freedDates),
+        // read from the same queue this pass walks. #2258: it leaves out entries
+        // with "No emails" on. Only at a lodge locked above: one can join meanwhile.
+        where: { ...waitlistCandidateWhere(freedDates), lodgeId: { in: lockLodgeIds } },
         include: {
           guests: { include: { nights: true } }, // per-night sets (issue #713)
           member: { select: { id: true, email: true, firstName: true, lastName: true } },

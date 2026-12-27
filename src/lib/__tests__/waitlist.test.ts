@@ -1986,6 +1986,10 @@ describe("the lodges an offer pass locks (ALP-1197)", () => {
     const locked = vi.mocked(acquireLodgeCapacityLock).mock.calls.map(([, lodgeId]) => lodgeId);
     expect(locked).toEqual([...locked].sort());
     expect(locked).toEqual(expect.arrayContaining(["lodge-c", "lodge-freed", "lodge-x"]));
+    // And it considers no entry at a lodge it did not lock.
+    expect(mockTxBookingFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { ...waitlistCandidateWhere(range), lodgeId: { in: locked } } }),
+    );
     expect(vi.mocked(acquireLodgeCapacityLock).mock.invocationCallOrder.at(-1)!).toBeLessThan(
       mockTxBookingFindMany.mock.invocationCallOrder[0]!,
     );

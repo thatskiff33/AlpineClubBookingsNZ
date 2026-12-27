@@ -17,6 +17,6 @@ Did a global-lock bed reconciler caller write the booking before its lodge lock?
 - No: `booking-create.ts` (draft, main and child) and `booking-import/write.ts` lock the lodge before inserting new rows.
 - No: `confirm-draft`, `guests`, `force-confirm` and `exclusive-hold` routes take the booking's lodge before updating it.
 - No: `cron-confirm-pending.ts` takes the lodge before all five branches. `saved-card-charge-claim.ts` runs inside `runSavedCardClaimRelease`, which takes both keys before the callback.
-- Yes: `waitlist.ts`, the offer pass. It locked the active lodges, but an officer can switch a lodge off with entries waiting, and an entry there was written before its lodge key. It now also locks the lodge of every entry it may offer, and the freed lodge, in the same sorted order.
+- Yes: `waitlist.ts`, the offer pass. It locked the active lodges, but an officer can switch a lodge off with entries waiting, and an entry there was written before its lodge key. It now also locks the lodge of every entry it may offer, and the freed lodge, in the same sorted order, and reads entries only at the lodges it locked.
 - No: the rest of `waitlist.ts` locks the own lodge for reversion and both confirmation outcomes, and sorted candidate lodges for expiry.
 - No: the public wrapper in `bed-allocation-lifecycle.ts` writes nothing before delegating.
