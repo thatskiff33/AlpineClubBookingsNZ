@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { refundsToCheckIn, releasedByAnswersAbout } from "@/lib/card-refund-hold-refunds";
 import { buildBookingModificationRefundRecoveryIdempotencyKey, buildSupersededPaymentRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
@@ -49,6 +49,7 @@ let clubFormat: typeof import("@/lib/club-format-settings");
 let actions: typeof import("@/lib/card-refund-dead-row-actions");
 let anotherWay: typeof import("@/lib/card-refund-paid-another-way");
 let officer: typeof import("@/lib/card-refund-dashboard-answer-officer");
+let figures: typeof import("@/lib/payment-net-collected");
 let sequence = 0;
 
 type Charge = { id: string; intentId: string };
@@ -152,6 +153,9 @@ const waits = (debt: { id: string }) => db.paymentRecoveryOperation.update({ whe
 const rowOf = (id: string) => db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id }, select: { status: true, allocationPlan: true, lastError: true } });
 const stillOwed = async (paid: Paid, id: string) =>
   deadRow.deadCardRefundStillOwed(await db.payment.findUniqueOrThrow({ where: { id: paid.paymentId }, select: deadRow.DEAD_CARD_REFUND_PAYMENT_SELECT }), id).owedCents;
+/** All the payment still owes back by card. */
+const owedOnPayment = async (paid: Paid) =>
+  figures.refundsOwedOfCashParts(figures.getNetCollectedCashParts(await db.payment.findUniqueOrThrow({ where: { id: paid.paymentId }, select: deadRow.DEAD_CARD_REFUND_PAYMENT_SELECT })));
 /** The row's attempts spent, so Stuck States offers its actions. */
 const dead = (id: string) => db.paymentRecoveryOperation.update({ where: { id }, data: { status: "FAILED", attempts: 5, nextRetryAt: null, processingStartedAt: null } });
 
@@ -248,6 +252,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
     clubFormat = await import("@/lib/club-format-settings");
     actions = await import("@/lib/card-refund-dead-row-actions");
     anotherWay = await import("@/lib/card-refund-paid-another-way");
+    figures = await import("@/lib/payment-net-collected");
     officer = await import("@/lib/card-refund-dashboard-answer-officer");
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
@@ -296,7 +301,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       stopsAfterCommit();
       await answer(paid, a, x);
       expect([provider.asked, await stillOwed(paid, a.id)]).toEqual([[], REST]);
-      expect(await rowOf(a.id)).toMatchObject({ status: "PENDING", lastError: null });
+      expect(await rowOf(a.id)).toMatchObject({ status: "PENDING", lastError: releasedByAnswersAbout([x.id]) });
       expect(await run(a)).toBe("succeeded");
       await expectRestSentOnce(paid, provider, a);
     });
@@ -362,4 +367,164 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
     });
   });
 
+  /** The question is asked again, and the row is held on that refund, owing what it did with the plan it had. */
+  async function expectAskedAgain(paid: Paid, debt: { id: string }, refund: Stripe.Refund, plan: unknown, cents = OWED) {
+    const row = await rowOf(debt.id);
+    expect([row.status, row.allocationPlan]).toEqual(["FAILED", plan]);
+    expect(refundsToCheckIn(row.lastError)).toContain(refund.id);
+    expect(await stillOwed(paid, debt.id)).toBe(cents);
+    expect(await questions(refund)).toMatchObject([{ answered: false }]);
+  }
+  const questions = (refund: Stripe.Refund) => db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: refund.id, undoneAt: null }, select: { answered: true, sliceIndex: true, paymentRecoveryOperationId: true } });
+  const planOf = async (id: string) => (await rowOf(id)).allocationPlan;
+
+  describe("undoing the answer", () => {
+    it("before the rest is sent: the $80.00 is owed again under its own key, and goodwill then sends it", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      const before = await planOf(a.id);
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      await undo(a, x);
+      await expectAskedAgain(paid, a, x, before);
+      await answer(paid, a, x, { paysNone: true });
+      expect([provider.asked, provider.out(), await stillOwed(paid, a.id)]).toEqual([[keyOf(a, OWED)], OWED + HAND, 0]);
+    });
+
+    it("refused while the rest is being sent, after it went, and while nobody knows whether it did", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      const as = (data: object) => db.paymentRecoveryOperation.update({ where: { id: a.id }, data });
+      await as({ status: "PROCESSING" });
+      await expect(undo(a, x)).rejects.toThrow("being sent");
+      await as({ status: "PENDING" });
+      provider.answers.lost = 1;
+      expect(await run(a)).toBe("failed");
+      await expect(undo(a, x)).rejects.toThrow("does not yet know whether it did");
+      expect(await run(a)).toBe("succeeded");
+      await expect(undo(a, x)).rejects.toThrow("$30.00 has already gone back to the card, so this answer cannot be undone.");
+      await expectRestSentOnce(paid, provider, a);
+      expect(await questions(x)).toMatchObject([{ answered: true }]);
+    });
+
+    it("once the runner held the rest on a later refund, only while Stripe shows nothing under the rest's key", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      const before = await planOf(a.id);
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      const y = provider.dashboard("Y", 61, 1_000);
+      clock(62);
+      await webhook(paid, [y]);
+      expect(await run(a)).toBe("failed");
+      expect([provider.asked, refundsToCheckIn((await rowOf(a.id)).lastError)]).toEqual([[], [y.id]]);
+      const own = provider.app("rest", 63, REST, keyOf(a, REST));
+      await expect(undo(a, x)).rejects.toThrow("$30.00 has already gone back to the card");
+      provider.kept.splice(provider.kept.indexOf(own), 1);
+      stripeRaceHooks.listRefunds = vi.fn(async () => { throw new Error("Stripe is down"); });
+      await expect(undo(a, x)).rejects.toThrow("could not be read just now");
+      stripeRaceHooks.listRefunds = vi.fn(async (intentId: string) => provider.kept.filter((each) => each.payment_intent === intentId));
+      await undo(a, x);
+      await expectAskedAgain(paid, a, x, before);
+      expect(refundsToCheckIn((await rowOf(a.id)).lastError).sort()).toEqual([x.id, y.id].sort());
+    });
+
+    it("the answers about two refunds cut one card refund: undoing the first leaves the second's piece, and its answer still names it", async () => {
+      const { paid, provider, a } = await owedOne();
+      const [x, y] = [provider.dashboard("X", 2, HAND), provider.dashboard("Y", 3, 2_000)];
+      clock(4);
+      await webhook(paid, [x, y]);
+      await heldAt(5, provider, a, [x, y]);
+      clock(60);
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      expect(await rowOf(a.id)).toMatchObject({ status: "FAILED" });
+      await answer(paid, a, y);
+      expect([(await rowOf(a.id)).status, await stillOwed(paid, a.id)]).toEqual(["PENDING", 1_000]);
+      await undo(a, x);
+      const row = await rowOf(a.id);
+      expect([row.status, refundsToCheckIn(row.lastError), await stillOwed(paid, a.id)]).toEqual(["FAILED", [x.id], 6_000]);
+      const [named] = await questions(y);
+      expect((row.allocationPlan as Array<{ madeRefundId?: string; amountCents: number }>)[named!.sliceIndex!]).toMatchObject({ madeRefundId: y.id, amountCents: 2_000 });
+      await answer(paid, a, x, { paysNone: true });
+      expect([provider.asked, await stillOwed(paid, a.id), provider.out()]).toEqual([[keyOf(a, 6_000)], 0, OWED + HAND]);
+    });
+
+    it("goodwill, while the whole refund waits in the queue: it is held again and nothing is sent", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      const before = await planOf(a.id);
+      stopsAfterCommit();
+      await answer(paid, a, x, { paysNone: true });
+      expect((await rowOf(a.id)).status).toBe("PENDING");
+      await undo(a, x);
+      await expectAskedAgain(paid, a, x, before);
+      expect(provider.asked).toEqual([]);
+    });
+
+    it("a superseded payment's refund that kept no plan keeps none again", async () => {
+      const paid = await paidByCard();
+      const provider = stripe(paid);
+      const { id: chargeId, intentId } = paid.other;
+      const key = buildSupersededPaymentRefundRecoveryIdempotencyKey(chargeId, intentId);
+      const row = await db.paymentRecoveryOperation.create({ data: {
+        type: "REFUND_SUPERSEDED_PAYMENT", bookingId: paid.id, paymentId: paid.paymentId, paymentTransactionId: chargeId, paymentIntentId: intentId, amountCents: OWED,
+        idempotencyKey: key, nextRetryAt: null, createdAt: new Date(seconds(0) * 1000),
+      } });
+      const s = { id: row.id, cents: OWED, charge: paid.other };
+      await waits(s);
+      const x = provider.dashboard("X", 2, HAND);
+      clock(3);
+      await webhook(paid, [x]);
+      await heldAt(4, provider, s, [x]);
+      clock(60);
+      stopsAfterCommit();
+      await answer(paid, s, x);
+      expect(await stillOwed(paid, s.id)).toBe(REST);
+      await undo(s, x);
+      await expectAskedAgain(paid, s, x, null);
+      clock(91); // the Undo wrote the row, so its rest waits for thirty minutes more
+      await answer(paid, s, x);
+      expect([provider.asked, provider.out(), await stillOwed(paid, s.id)]).toEqual([[`${key}_${chargeId}_${REST}`], OWED, 0]);
+    });
+
+    /** $80.00 and $80.00 owed, one hand-made refund of `cents` for both, and both held on it. */
+    async function bothHeldOn(cents: number) {
+      const paid = await paidByCard();
+      const provider = stripe(paid);
+      const [a, b] = [await owes(paid, "A", 0), await owes(paid, "B", 1)];
+      await waits(a);
+      await waits(b);
+      const x = provider.dashboard("X", 2, cents);
+      clock(3);
+      await webhook(paid, [x]);
+      await heldAt(4, provider, a, [x]);
+      await heldAt(5, provider, b, [x]);
+      clock(60);
+      return { paid, provider, a, b, x };
+    }
+
+    it("a refund that closed one card refund and paid part of the next: the first is owed again on a row nothing sends, the second whole", async () => {
+      const { paid, provider, a, b, x } = await bothHeldOn(10_000);
+      const before = await planOf(b.id);
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      expect([(await rowOf(a.id)).status, (await rowOf(b.id)).status, await stillOwed(paid, b.id)]).toEqual(["SUCCEEDED", "PENDING", 6_000]);
+      await undo(b, x);
+      await expectAskedAgain(paid, b, x, before);
+      expect((await rowOf(a.id)).status).toBe("SUCCEEDED");
+      const again = await db.paymentRecoveryOperation.findMany({ where: { paymentId: paid.paymentId, id: { notIn: [a.id, b.id] } }, select: { id: true, amountCents: true, status: true, attempts: true } });
+      expect(again).toMatchObject([{ amountCents: OWED, status: "PENDING", attempts: 5 }]);
+      expect([await stillOwed(paid, again[0]!.id), await owedOnPayment(paid), provider.asked]).toEqual([OWED, 2 * OWED, []]);
+    });
+
+    it("a refund that closed two card refunds: each is owed again once, on a row of its own", async () => {
+      const { paid, provider, a, b, x } = await bothHeldOn(2 * OWED);
+      await answer(paid, a, x);
+      expect([(await rowOf(a.id)).status, (await rowOf(b.id)).status, provider.asked]).toEqual(["SUCCEEDED", "SUCCEEDED", []]);
+      await undo(a, x);
+      const again = await db.paymentRecoveryOperation.findMany({ where: { paymentId: paid.paymentId, id: { notIn: [a.id, b.id] } }, select: { id: true, amountCents: true, idempotencyKey: true } });
+      expect(again.map(({ amountCents }) => amountCents)).toEqual([OWED, OWED]);
+      expect(await owedOnPayment(paid)).toBe(2 * OWED);
+      expect(await questions(x)).toMatchObject([{ answered: false }]);
+    });
+  });
 });

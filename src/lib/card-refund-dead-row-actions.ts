@@ -243,6 +243,8 @@ export async function rearmDeadCardRefundRow(
     read: { allocationPlan: unknown; listed: readonly ListedStripeRefund[] } | null;
     sendAt?: Date;
     summary?: string;
+    /** What the queued row says of why it was released (`releasedByAnswersAbout`). */
+    releasedBy?: string;
   },
 ): Promise<TryCardAgainResult> {
   const { read } = input;
@@ -299,7 +301,7 @@ export async function rearmDeadCardRefundRow(
 
   const claimed = await tx.paymentRecoveryOperation.updateMany({
     where: deadRowClaimWhere(operation),
-    data: rearmedPaymentRecoveryOperationData(input.sendAt ?? new Date()),
+    data: { ...rearmedPaymentRecoveryOperationData(input.sendAt ?? new Date()), lastError: input.releasedBy ?? null },
   });
   if (claimed.count === 0) throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
 

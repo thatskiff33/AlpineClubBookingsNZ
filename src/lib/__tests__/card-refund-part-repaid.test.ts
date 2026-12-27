@@ -73,9 +73,9 @@ describe("a slice part paid by a hand-made refund (INV-PAY-190)", () => {
     const superseded = row(null, { type: "REFUND_SUPERSEDED_PAYMENT", idempotencyKey: "bare-key", amountCents: 8_000, paymentTransactionId: "charge-1" });
     const plan = planPaidBy(superseded, [repaid("re_X", 5_000, "charge-2")])!;
     expect(plan[0]).toEqual({ paymentTransactionId: "charge-1", amountCents: 3_000, cutFrom: [{ paymentTransactionId: "charge-1", amountCents: 8_000, stripeKey: "bare-key" }] });
-    expect(planWithoutRefund({ ...superseded, allocationPlan: plan }, "re_X")).toEqual({ plan: null });
+    expect(planWithoutRefund({ ...superseded, allocationPlan: plan }, "re_X")).toEqual({ plan: null, owed: [expect.objectContaining({ amountCents: superseded.amountCents })] });
     const paidOnItsCharge = planPaidBy(superseded, [repaid("re_X", 8_000)])!;
-    expect(planWithoutRefund({ ...superseded, allocationPlan: paidOnItsCharge }, "re_X")).toEqual({ plan: null });
+    expect(planWithoutRefund({ ...superseded, allocationPlan: paidOnItsCharge }, "re_X")).toEqual({ plan: null, owed: [expect.objectContaining({ amountCents: superseded.amountCents })] });
     expect(planPaidBy(row(null, { amountCents: 8_000 }), [repaid("re_X", 5_000)])).toBeNull();
   });
 
@@ -89,7 +89,7 @@ describe("a slice part paid by a hand-made refund (INV-PAY-190)", () => {
 describe("undoing it (INV-PAY-190)", () => {
   it.each([[[owes(8_000)]], [[{ ...owes(8_000), stripeKeySuffix: "refused2", failedRefundIds: ["re_F"] }, owes(2_000, "charge-2")]]])("puts the slice and its key back as they were", (plan) => {
     const cut = planPaidBy(row(plan), [repaid("re_X", 5_000, "charge-3")])!;
-    expect(planWithoutRefund({ ...row(plan), allocationPlan: cut }, "re_X")).toEqual({ plan });
+    expect(planWithoutRefund({ ...row(plan), allocationPlan: cut }, "re_X")).toEqual({ plan, owed: plan });
   });
 
   it("two refunds pay one slice: undoing either leaves the other's piece, and undoing both restores the slice", () => {
@@ -101,7 +101,7 @@ describe("undoing it (INV-PAY-190)", () => {
     expect(withoutX.reduce((sum, slice) => sum + slice.amountCents, 0)).toBe(8_000);
     // The $30.00 left after X alone is asked for again under the very key it had then.
     expect(keys(planWithoutRefund({ ...start, allocationPlan: cut }, "re_Y").plan!)[0]).toBe(`${PREFIX}_charge-1_3000`);
-    expect(planWithoutRefund({ ...start, allocationPlan: withoutX }, "re_Y")).toEqual({ plan: [owes(8_000)] });
+    expect(planWithoutRefund({ ...start, allocationPlan: withoutX }, "re_Y")).toEqual({ plan: [owes(8_000)], owed: [owes(8_000)] });
   });
 
   it("two refunds pay the whole slice between them: undoing one owes its cents again on the slice's own charge", () => {
@@ -113,7 +113,7 @@ describe("undoing it (INV-PAY-190)", () => {
   });
 
   it("only takes the mark off a slice that was never cut", () => {
-    expect(planWithoutRefund(row([{ ...owes(8_000), madeRefundId: "re_X" }]), "re_X")).toEqual({ plan: [owes(8_000)] });
+    expect(planWithoutRefund(row([{ ...owes(8_000), madeRefundId: "re_X" }]), "re_X")).toEqual({ plan: [owes(8_000)], owed: [owes(8_000)] });
   });
 });
 

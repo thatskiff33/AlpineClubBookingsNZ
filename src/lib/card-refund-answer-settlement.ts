@@ -20,7 +20,7 @@ import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } fr
 import { rearmDeadCardRefundRow, STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
-import { closedAfterHold, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { closedAfterHold, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
 import { AppRefundBeforeResendError, RefundsBeyondDebtsBeforeResendError } from "@/lib/card-refund-resend-preflight";
@@ -144,6 +144,7 @@ export async function settleAnsweredRows(
         actingMemberId,
         read: { allocationPlan, listed: listed ?? [] },
         sendAt,
+        releasedBy: releasedByAnswersAbout([...new Set([stripeRefundId, ...refundsToCheckIn(row.lastError)])]),
         summary: `Card refund released by an officer's answer about Stripe refund ${stripeRefundId}. Stripe is checked before anything is sent.`,
       });
       settled.push({ ...kept, sendCents: owedCents, sendAt });

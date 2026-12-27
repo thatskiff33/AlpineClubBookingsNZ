@@ -74,7 +74,7 @@ const undo = () => undoDashboardRefundAnswer({ operationId: "op-1", stripeRefund
 const nothing = { plans: [], raised: [], questions: [], audits: [] };
 
 beforeEach(() => {
-  vi.spyOn(prisma.paymentRecoveryOperation, "findUnique").mockResolvedValue({ paymentId: "pay-1" } as never);
+  vi.spyOn(prisma.paymentRecoveryOperation, "findUnique").mockResolvedValue({ paymentId: "pay-1", payment: { recoveryOperations: [] } } as never);
   vi.spyOn(prisma.paymentTransaction, "findMany").mockResolvedValue([] as never);
   vi.spyOn(prisma.paymentTransaction, "findUnique").mockResolvedValue({ stripePaymentIntentId: "pi_1" } as never);
   vi.spyOn(prisma.paymentRefund, "findMany").mockResolvedValue([] as never);

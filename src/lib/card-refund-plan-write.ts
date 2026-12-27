@@ -22,12 +22,13 @@ export function onPlanWhere(plan: Prisma.JsonValue | ReadonlyArray<RefundAllocat
  * answer: a compare-and-set on the status, attempts and plan read. The mark
  * alone never closes the row (INV-PAY-149): an exhausted row whose every slice
  * is marked is closed with Nothing left owed, or by the officer's answer that
- * marked it (`also`, INV-PAY-190), under lock(1). False when the claim lost.
+ * marked it (`also`, INV-PAY-190), under lock(1). A null plan puts back a row
+ * that stored none before an answer cut it. False when the claim lost.
  */
 export async function writeAnsweredPlan(
   tx: Pick<Prisma.TransactionClient, "paymentRecoveryOperation">,
   operation: { id: string; status: string; attempts: number; allocationPlan: Prisma.JsonValue },
-  plan: readonly RefundAllocationSlice[],
+  plan: readonly RefundAllocationSlice[] | null,
   also: Prisma.PaymentRecoveryOperationUpdateManyMutationInput = {},
 ): Promise<boolean> {
   const written = await tx.paymentRecoveryOperation.updateMany({
@@ -37,7 +38,7 @@ export async function writeAnsweredPlan(
       attempts: operation.attempts,
       ...onPlanWhere(operation.allocationPlan),
     },
-    data: { ...also, allocationPlan: plan as unknown as Prisma.InputJsonValue },
+    data: { ...also, allocationPlan: plan === null ? Prisma.DbNull : (plan as unknown as Prisma.InputJsonValue) },
   });
   return written.count === 1;
 }

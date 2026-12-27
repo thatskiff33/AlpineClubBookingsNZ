@@ -93,6 +93,22 @@ export function closedMarkerOf(lastError: string | null): string | null {
   return named.length === 0 ? lastError : lastError!.slice(refundsToCheckSentence(named).length + 1);
 }
 
+/** A held row's words, naming this refund too: its answer was undone, so the row waits for it again (`INV-PAY-190`). */
+export function alsoHeldOn(lastError: string | null, stripeRefundId: string): string {
+  const named = refundsToCheckIn(lastError);
+  if (named.includes(stripeRefundId)) return lastError!;
+  return `${refundsToCheckSentence([...named, stripeRefundId])} ${closedMarkerOf(lastError) ?? ""}`.trimEnd();
+}
+
+/** What a card refund an officer's answers put back in the queue says until the runner takes it (`INV-PAY-190`): which refunds they were about, so an Undo finds it. */
+export const releasedByAnswersAbout = (stripeRefundIds: readonly string[]): string => `Released by an officer's answer about Stripe: ${stripeRefundIds.join(", ")}.`;
+
+/** Those refunds, or none where no answer released it. */
+export function releasedByAnswersIn(lastError: string | null): string[] {
+  const named = /^Released by an officer's answer about Stripe: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError ?? "");
+  return named ? named[1]!.split(", ") : [];
+}
+
 /** The refunds a held row's last failure names, and so it still does once closed (`closedAfterHold`); none when it failed any other way, or an older release held it. */
 export function refundsToCheckIn(lastError: string | null): string[] {
   const named = /^Stripe refunds? to check: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError ?? "");

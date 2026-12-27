@@ -32,7 +32,7 @@ export type CardRefundCarriedFromStore = Pick<Prisma.TransactionClient, "manualR
 
 /**
  * THE ONE READING OF A LINK (`INV-SSOT`): for each still-owed row's key, the id of the row its debt came off - the one its
- * close closed, or the one its undone answer had paid. A key that names no such row, or whose record is gone, is left out.
+ * close closed, or the one its undone answer had paid (which the key names itself where that answer paid several). A key that names no such row, or whose record is gone, is left out.
  * One query for the answers and one for the closes, however many keys, and neither when none need it.
  */
 export async function readCardRefundCarriedFrom(store: CardRefundCarriedFromStore, idempotencyKeys: readonly string[]): Promise<Map<string, string>> {
@@ -40,7 +40,7 @@ export async function readCardRefundCarriedFrom(store: CardRefundCarriedFromStor
     const source = cardRefundStillOwedSource(key);
     return source ? [{ key, source }] : [];
   });
-  const answerIds = sources.flatMap(({ source }) => (source.kind === "undone-answer" ? [source.answerId] : []));
+  const answerIds = sources.flatMap(({ source }) => (source.kind === "undone-answer" && source.closedOperationId === undefined ? [source.answerId] : []));
   const recordIds = sources.flatMap(({ source }) => (source.kind === "part-close" ? [source.recordId] : []));
   const answers = answerIds.length
     ? await store.cardRefundDashboardAnswer.findMany({ where: { id: { in: answerIds } }, select: { id: true, paymentRecoveryOperationId: true } })
@@ -54,7 +54,7 @@ export async function readCardRefundCarriedFrom(store: CardRefundCarriedFromStor
   ]);
   return new Map(
     sources.flatMap(({ key, source }) => {
-      const from = fromByLink.get(source.kind === "undone-answer" ? source.answerId : source.recordId);
+      const from = source.kind === "part-close" ? fromByLink.get(source.recordId) : (source.closedOperationId ?? fromByLink.get(source.answerId));
       return from ? [[key, from] as const] : [];
     }),
   );

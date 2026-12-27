@@ -94,7 +94,7 @@ export const DEAD_CARD_REFUND_PAYMENT_SELECT = {
   ...netCollectedPaymentSelect,
   recoveryOperations: {
     ...netCollectedPaymentSelect.recoveryOperations,
-    select: { ...netCollectedPaymentSelect.recoveryOperations.select, lastError: true, paymentIntentId: true },
+    select: { ...netCollectedPaymentSelect.recoveryOperations.select, lastError: true, paymentIntentId: true, bookingId: true, stripeKeyPrefix: true },
   },
 } as const satisfies Prisma.PaymentSelect;
 

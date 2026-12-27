@@ -384,7 +384,7 @@ describe("an officer's answer", () => {
 
   /** The door names the payment and lists its charges before the transaction; Stripe's own reads are the real-PostgreSQL suites'. */
   function withTransaction(tx: object) {
-    vi.spyOn(prisma.paymentRecoveryOperation, "findUnique").mockResolvedValue({ paymentId: "pay-1" } as never);
+    vi.spyOn(prisma.paymentRecoveryOperation, "findUnique").mockResolvedValue({ paymentId: "pay-1", payment: { recoveryOperations: [] } } as never);
     vi.spyOn(prisma.paymentTransaction, "findMany").mockResolvedValue([] as never);
     return vi.spyOn(prisma, "$transaction").mockImplementation(((fn: (client: object) => Promise<unknown>) => fn(tx)) as never);
   }
