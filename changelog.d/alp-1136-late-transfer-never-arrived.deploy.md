@@ -11,7 +11,7 @@ Once the old version has fully stopped, check whether any late bank transfer ref
 1. Open its booking and use **Sync from Xero now**, so the new version reads the invoice again and owes anything the old version left out.
 2. If it was put back and shows less than the bank transfer, return the rest by hand and raise its Xero credit note by hand.
 3. If it was put back and then closed again as **Raised in error** or as kept by the club, it still reads "The money never arrived" or shows the transfer missing from the booking's payments. Put it back and close it again the same way, so the payments count the transfer. If the app says a newer refund may be for the same money, leave it closed: that refund's receipt already counts the transfer. The exception is a newer refund that was itself closed as **The money never arrived**: the payments then stay short by that transfer, so ask the treasurer to note it.
-4. If it was put back and marked paid, the booking's payments stay short by that transfer: ask the treasurer to note it. If another refund on the same booking then refuses **Mark paid**, follow the message it gives.
+4. If it was put back and marked paid, the booking's payments stay short by that transfer: ask the treasurer to note it. If another refund on the same booking then refuses **Mark paid** or account credit, follow the message it gives.
 
 Then look for a refund that was closed as **Raised in error** before this update because the money never came. If there is none, there is nothing more to do. Closed tasks are listed for 30 days in **Money to settle**, on the admin payments page. For each one:
 
