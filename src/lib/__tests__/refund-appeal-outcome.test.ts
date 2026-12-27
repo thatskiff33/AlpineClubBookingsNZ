@@ -209,6 +209,10 @@ describe("what the records support on an approved appeal", () => {
         const store = db(approval({ operations: [whole], refunds: [made("now", { amountCents: 3_000 })], refundedAmountCents: 7_000 }));
         expect(await read(store)).toMatchObject({ refundedAmountCents: 7_000, unverifiedAmountCents: 3_000 });
       });
+      it("nor is a refund for more than its row leaves", async () => {
+        const row = operation({ status: "SUCCEEDED", succeededAt: AT, createdAt: ANSWERED, amountCents: 7_000, allocationPlan: null });
+        expect(await read(db(approval({ operations: [row], refunds: [made("now", { amountCents: 5_000 })] })))).toMatchObject({ refundedAmountCents: 7_000, unverifiedAmountCents: 3_000 });
+      });
       it("nor is a refund the audit's own plan already marks", async () => {
         const plan = [{ paymentTransactionId: "txn-old", amountCents: 3_500, madeRefundId: refundId("now") }, { paymentTransactionId: "txn-new", amountCents: 1_000 }];
         const audits = [{ targetId: appeal.id, metadata: { bankTransferCents: 0, cardRefundQueued: false, cardRefundUnqueued: { attemptedAt: CLAIMED.toISOString(), plan } }, createdAt: ANSWERED }];

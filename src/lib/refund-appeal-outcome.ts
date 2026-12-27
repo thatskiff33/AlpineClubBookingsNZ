@@ -159,7 +159,11 @@ function inlineCardRefunds<T extends RecordedCardRefundRow>(
   let leftCents = amountCents - (recorded?.amountCents ?? 0);
   const made = sinceAsked.reduce((sum, refund) => sum + refund.amountCents, 0) === amountCents
     ? sinceAsked
-    : madeFrom(request.reviewedAt).filter((refund) => refund.amountCents <= leftCents && (leftCents -= refund.amountCents) >= 0);
+    : madeFrom(request.reviewedAt).filter((refund) => {
+        if (refund.amountCents > leftCents) return false;
+        leftCents -= refund.amountCents;
+        return true;
+      });
   for (const refund of made) taken.add(refund.stripeRefundId);
   return made;
 }
