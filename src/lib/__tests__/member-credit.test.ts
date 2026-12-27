@@ -2551,7 +2551,7 @@ describe("a mark that a grant's overlap was sorted in Xero", () => {
 
     it("returns the same request when the page sends it twice, and refuses the key for a different grant", async () => {
       const { createAdminAdjustmentRequest } = await import("@/lib/member-credit");
-      const first = { id: "req-1", ...deduction, requestedById: "admin-requester", xeroCashCreditId: null, ownMoneyReceiptAccount: null, idempotencyKey: "named-key" };
+      const first = { ...deduction, requestedById: "admin-requester", xeroCashCreditId: null, ownMoneyReceiptAccount: null, idempotencyKey: "named-key" };
       prismaMock.adminCreditAdjustmentRequest.findUnique.mockImplementation(async ({ where }: any) => (where.requestedById_idempotencyKey ? first : { memberId: "member-1" }));
       await expect(ask(-2_500)).resolves.toMatchObject({ replayed: true, request: { id: "req-1" } });
       await expect(createAdminAdjustmentRequest("member-1", -2_500, "Duplicate of the overpayment", "admin-requester", "named-key", { duplicateDeduction: { ...names, grantRequestId: "grant-2" } })).rejects.toThrow("This idempotency key was already used for a different adjustment request");
