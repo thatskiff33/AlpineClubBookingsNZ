@@ -2997,7 +2997,7 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
 });
 
 describe("M5c credit writers keep the member credit key before rows, payments and journal posts (#4517)", () => {
-  const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const source = (file: string) => stripComments(readFileSync(path.join(process.cwd(), file), "utf8"));
   const inOrder = (body: string, markers: readonly string[], label: string) => {
     const at = markers.map((marker) => body.indexOf(marker));
     markers.forEach((marker, i) => expect(at[i], `${label}: ${marker} is missing`).toBeGreaterThanOrEqual(0));
@@ -3048,7 +3048,7 @@ describe("M5c credit writers keep the member credit key before rows, payments an
 
 describe("the credit-deduction correction worker locks the credit's current holder (ALP-1206)", () => {
   it("opens every transaction through the one helper that takes the key and reads the holder again", () => {
-    const worker = readFileSync(path.join(process.cwd(), "src/lib/xero-admin-credit-deduction-correction.ts"), "utf8");
+    const worker = stripComments(readFileSync(path.join(process.cwd(), "src/lib/xero-admin-credit-deduction-correction.ts"), "utf8"));
     // A transaction opened beside the helper would lock whoever held the credit before the Xero calls.
     expect(worker.match(/\$transaction\(/g)).toHaveLength(1);
     expect(worker.match(/\blockMemberCreditLedger\(/g)).toHaveLength(1);

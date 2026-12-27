@@ -219,6 +219,10 @@ no correction invoice. Cancel checks Xero itself each time.
 - **Xero may have been changed and the app could not tell** (a timeout or lost
   reply), **or one note of several is already corrected:** cancel is refused.
   Retry until it finishes. A correction cannot be marked resolved.
+- **The member was merged into another member:** the correction moves with the
+  credit. Look for it on the surviving member's credit card and retry or cancel
+  it there. A cancel already under way when the merge lands is refused, and
+  nothing is changed.
 
 **Known limit.** A deduction across notes A and B that has corrected A, where
 B is then changed in Xero (spent, or voided when the app was to bill it back),
