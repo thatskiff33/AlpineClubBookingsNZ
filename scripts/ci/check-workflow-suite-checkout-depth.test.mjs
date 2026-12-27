@@ -63,14 +63,37 @@ function writeFixtureFile(root, relativePath, contents) {
   writeFileSync(absolute, contents, "utf8");
 }
 
-function audit(workflows, files = {}) {
+function audit(workflows, files = {}, realdbFiles = []) {
   return auditWorkflows({
     workflows: Object.entries(workflows).map(([name, source]) => ({
       path: `.github/workflows/${name}`,
       source,
     })),
     readSourceFile: (relativePath) => files[relativePath],
+    listRealdbFiles: () => realdbFiles,
   });
+}
+
+/** The lines with which a `realdb-all` shard lists its files and runs them. */
+const REALDB_SHARD_RUN = [
+  "set -euo pipefail",
+  'files_text=$(node scripts/ci/realdb-files.mjs --shard "$REALDB_SHARD")',
+  'mapfile -t files <<< "$files_text"',
+  'pnpm exec vitest run --reporter=default "${files[@]}"',
+];
+
+/** A default-depth job whose one step runs these lines. */
+function shardWorkflow(lines = REALDB_SHARD_RUN) {
+  return [
+    "jobs:",
+    "  shards:",
+    "    steps:",
+    "      - uses: actions/checkout@v7",
+    "      - name: Run the shard",
+    "        run: |",
+    ...lines.map((line) => `          ${line}`),
+    "",
+  ].join("\n");
 }
 
 /** A job that runs the whole suite, parameterised on its checkout inputs. */
@@ -222,6 +245,30 @@ describe("classifying a `run:` script", () => {
     const invocations = classifyRunScript(script);
     expect(invocations).toHaveLength(1);
     expect(invocations[0].kind).toBe("targeted");
+  });
+
+  it("reads the array a step fills from the real-PostgreSQL list as a shard (ALP-1232)", () => {
+    expect(classifyRunScript(REALDB_SHARD_RUN.join("\n")).map(({ kind }) => kind)).toEqual(["realdb-shard"]);
+  });
+
+  // MUTATION (ALP-1232): `runsRealdbShard` returning true for any "${files[@]}" fails every
+  // case but the last three; without its positional check those three fail too.
+  it.each([
+    ["never filled", (lines) => lines.toSpliced(1, 2)],
+    ["filled from another command", (lines) => lines.with(1, "files_text=$(git ls-files)")],
+    ["filled without a shard", (lines) => lines.with(1, "files_text=$(node scripts/ci/realdb-files.mjs)")],
+    ["filled after the run", (lines) => [lines[0], lines[3], lines[1], lines[2]]],
+    ["filled a second time", (lines) => lines.toSpliced(3, 0, "mapfile -t files < other.txt")],
+    ["whose text is written a second time", (lines) => lines.toSpliced(2, 0, 'files_text="src"')],
+    ["added to", (lines) => lines.toSpliced(3, 0, "files+=(src/lib)")],
+    ["emptied", (lines) => lines.toSpliced(3, 0, "files=()")],
+    ["beside another path", (lines) => lines.with(3, `${lines[3]} src`)],
+    ["of another name", (lines) => lines.with(3, 'pnpm exec vitest run "${others[@]}"')],
+    ["not used at all", (lines) => lines.with(3, "pnpm exec vitest run")],
+  ])("counts an array %s as the whole suite, and refuses it a default checkout", (_label, change) => {
+    const lines = change(REALDB_SHARD_RUN);
+    expect(classifyRunScript(lines.join("\n")).map(({ kind }) => kind)).toEqual(["full-suite"]);
+    expect(audit({ "ci.yml": shardWorkflow(lines) }).problems).toHaveLength(1);
   });
 
   it("collects the paths a targeted invocation names", () => {
@@ -411,6 +458,18 @@ describe("auditing workflows", () => {
     expect(problems[0]).toContain("drives git against this repository's own commits");
   });
 
+  it("holds a real-PostgreSQL shard to every file on the list, not to a full checkout (ALP-1232)", () => {
+    const [plain, reader] = ["src/a.realdb.test.ts", "src/b.realdb.test.ts"];
+    const files = { [plain]: "it('works', () => {});", [reader]: 'git(REPO_ROOT, "rev-parse", "HEAD^1");' };
+
+    expect(audit({ "ci.yml": shardWorkflow() }, files, [plain])).toMatchObject({ problems: [], fullSuiteJobs: 0 });
+    // MUTATION (ALP-1232): `auditWorkflows` using the invocation's own selectors, which are
+    // empty, fails here with "expected [] to have a length of 1 but got +0".
+    const { problems } = audit({ "ci.yml": shardWorkflow() }, files, [plain, reader]);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(reader);
+  });
+
   it("does not fail a targeted job whose named file cannot be read", () => {
     const { problems } = audit({
       "ci.yml": [
@@ -457,12 +516,11 @@ describe("this repository", () => {
     // #3431 moved CI's full suite to Vitest's four-file shards. The canary is
     // now the one unsharded run; require-test-shards.test.mjs pins the matrix
     // checkout depth and partition, so neither path can quietly lose coverage.
-    // The realdb-all job (#4458) is the second: it passes its file list
-    // as a shell array the gate cannot read, so the gate counts it as a whole
-    // suite and holds it to fetch-depth: 0, which it has. The money-coverage
-    // workflow's shards (#4459) are the third: they run the suite under
-    // `--coverage` and check out in full, like the required shards.
-    expect(fullSuiteJobs).toBe(3);
+    // The money-coverage workflow's shards (#4459) are the second: they run the
+    // suite under `--coverage` and check out in full, like the required shards.
+    // The realdb-all job (#4458) was a third until ALP-1232, when the gate
+    // learned to read its file list.
+    expect(fullSuiteJobs).toBe(2);
   });
 
   it("runs the file-size ratchet as verify's actual final step", () => {
@@ -522,6 +580,13 @@ describe("this repository", () => {
         .flatMap((step) => classifyRunScript(step.run))
         .map((invocation) => invocation.kind),
     ).toContain("full-suite");
+  });
+
+  it("reads the real realdb-all step as a shard of the real-PostgreSQL list (ALP-1232)", () => {
+    const { jobs } = parseWorkflowYaml(readFileSync(path.join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8"));
+    expect(
+      jobs["realdb-all"].steps.flatMap((step) => classifyRunScript(step.run ?? "")).map(({ kind }) => kind),
+    ).toEqual(["realdb-shard"]);
   });
 
   it("leaves the realdb jobs, which run targeted files, passing — with only the depth each one's git use needs", () => {

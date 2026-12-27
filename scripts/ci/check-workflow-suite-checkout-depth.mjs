@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isMainModule } from "../lib/is-main-module.mjs";
 import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
+import { realdbFilesToRun } from "./realdb-files.mjs";
 
 /**
  * Fails when a workflow job runs this repository's unit suite without checking
@@ -45,6 +46,12 @@ import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
  *    each against a service Postgres and touch no git — so the rule must leave
  *    them passing. Detection here is deliberately conservative: when it cannot
  *    tell, it does not fail. Rule 1 is the load-bearing half.
+ * 3. **A `realdb-all` shard is targeted too** (ALP-1232), though its files reach
+ *    Vitest as a shell array. The gate reads the array as the real-PostgreSQL
+ *    file list only when that step fills it from `scripts/ci/realdb-files.mjs`
+ *    and nothing else, and then holds every file on the list to rule 2. An array
+ *    filled any other way could hold anything, so it still counts as the whole
+ *    suite.
  *
  * ## What it deliberately does not do
  *
@@ -266,6 +273,38 @@ function classifyInvocation(texts, index) {
 
 const RUNNER_HEADS = new Set(["npm", "pnpm", "yarn", "npx"]);
 
+/** The two lines that put a real-PostgreSQL shard's list in the array `files`. */
+const LIST_REALDB_SHARD = 'files_text=$(node scripts/ci/realdb-files.mjs --shard "$REALDB_SHARD")';
+const FILL_FILES = 'mapfile -t files <<< "$files_text"';
+const WRITES_FILES =
+  /\bfiles(?:_text)?(?:\[[^\]]*\])?\+?=|\b(?:mapfile|readarray|read)\b.*\sfiles(?:_text)?\b/;
+
+/**
+ * True when a `vitest run` takes its files from the array `files` alone, and the
+ * step fills that array from the real-PostgreSQL list, before the run and from
+ * nowhere else. The lines are matched whole, on purpose: another spelling is
+ * not recognised, which leaves the run counted as the whole suite.
+ *
+ * An EMPTY array really is the whole suite. `realdb-files.mjs` refuses an empty
+ * share, and `realdb-ci-coverage-census.test.ts` pins the step's own stop.
+ */
+function runsRealdbShard(script, command) {
+  const [, ...args] = command.split(" ");
+  const positional = args.filter((arg) => !arg.startsWith("-"));
+  if (positional.join(" ") !== "run ${files[@]}") return false;
+
+  const lines = script.split("\n").map((line) => line.trim());
+  const listedAt = lines.indexOf(LIST_REALDB_SHARD);
+  const filledAt = lines.indexOf(FILL_FILES);
+  const runAt = lines.findIndex((line) => line.includes('"${files[@]}"'));
+  return (
+    listedAt >= 0 &&
+    listedAt < filledAt &&
+    filledAt < runAt &&
+    lines.filter((line) => WRITES_FILES.test(line)).length === 2
+  );
+}
+
 /**
  * Classify every unit-suite invocation in a `run:` script.
  *
@@ -284,7 +323,8 @@ export function classifyRunScript(script) {
       if (!RUNNER_HEADS.has(text) && baseName(text) !== "vitest") continue;
       const invocation = classifyInvocation(texts, index);
       if (invocation) {
-        invocations.push(invocation);
+        const realdbShard = invocation.kind === "full-suite" && runsRealdbShard(script, invocation.command);
+        invocations.push(realdbShard ? { ...invocation, kind: "realdb-shard" } : invocation);
         break;
       }
     }
@@ -298,8 +338,8 @@ export function classifyRunScript(script) {
 
 /**
  * A git command literal, alone or opening a shell string, or a call of a local
- * `git(...)` helper. `race-protocol-ci-job.test.ts` holds every suite the race
- * protocol imports to it as well.
+ * `git(...)` helper. `src/lib/__tests__/helpers/one-commit-checkout.ts` holds the
+ * suites of the jobs that check out one commit to it as well.
  */
 export const GIT_CALL = /(["'`])git(?:\1|\s)|\bgit\s*\(/;
 
@@ -365,8 +405,11 @@ function describeStep(step, index) {
  *   Reads a file a targeted invocation names, or returns undefined when it is
  *   not a readable file (a glob, a directory, a deleted path). Unreadable means
  *   "cannot tell", which means no failure.
+ * @param {() => string[]} options.listRealdbFiles
+ *   Every file the real-PostgreSQL shards run between them. A shard's number is
+ *   not known here, so each one is held to the whole list.
  */
-export function auditWorkflows({ workflows, readSourceFile }) {
+export function auditWorkflows({ workflows, readSourceFile, listRealdbFiles }) {
   const problems = [];
   let jobsInspected = 0;
   let fullSuiteJobs = 0;
@@ -407,7 +450,8 @@ export function auditWorkflows({ workflows, readSourceFile }) {
           if (invocation.kind === "full-suite") {
             fullSuiteSites.push({ step, index, invocation });
           } else {
-            for (const selector of invocation.selectors) {
+            const files = invocation.kind === "realdb-shard" ? listRealdbFiles() : invocation.selectors;
+            for (const selector of files) {
               targetedSelectors.push({ step, index, selector });
             }
           }
@@ -474,7 +518,9 @@ export function checkWorkingTree(repoRoot) {
     }
   };
 
-  return { workflowCount: workflows.length, ...auditWorkflows({ workflows, readSourceFile }) };
+  const listRealdbFiles = () => realdbFilesToRun(repoRoot);
+
+  return { workflowCount: workflows.length, ...auditWorkflows({ workflows, readSourceFile, listRealdbFiles }) };
 }
 
 if (isMainModule(import.meta.url)) {

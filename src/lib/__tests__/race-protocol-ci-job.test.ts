@@ -3,10 +3,10 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { parseWorkflowYaml, type WorkflowJob } from "../../../scripts/lib/workflow-yaml.mjs";
-import { GIT_CALL } from "../../../scripts/ci/check-workflow-suite-checkout-depth.mjs";
 import { OWN_JOB_FILES } from "../../../scripts/ci/realdb-files.mjs";
 import { RACE_PROTOCOL_JOB_ID, RACE_PROTOCOL_STEP_NAME, VERIFY_GATE, verifyPolledJobs } from "./helpers/ci-workflow";
 import { reachedTestFiles } from "./helpers/imported-test-files";
+import { ONE_COMMIT_CHECKOUT, oneCommitCheckoutProblems } from "./helpers/one-commit-checkout";
 import { stripComments } from "./support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
@@ -114,24 +114,15 @@ describe("the advisory-lock race protocol's own CI job (#5672)", () => {
     // Every branch and all history took 11 and 21 minutes to download on a slow
     // night, and nothing here reads them.
     // MUTATION (ALP-1228): `fetch-depth: 0` on the checkout fails with
-    // "expected { 'fetch-depth': '0' } to not have property "fetch-depth"".
-    const checkouts = steps().filter((candidate) => String(candidate.uses ?? "").startsWith("actions/checkout@"));
-    expect(checkouts).toHaveLength(1);
-    expect(checkouts[0]?.with ?? {}).not.toHaveProperty("fetch-depth");
-    const gitSteps = steps().filter((candidate) => /\bgit\b/.test(String(candidate.run ?? "")));
-    expect(gitSteps.map((candidate) => candidate.name)).toEqual([]);
+    // "the checkout sets `fetch-depth: 0`".
     // On one commit some git reads fail and others answer from the truncated
     // history without an error, so a suite that calls git may not join the harness.
     // `ci:workflowcheck` reads only the file a step names, not what it imports.
     // MUTATION (ALP-1228): `execFileSync("git", …)` or `execSync("git log")` in an imported suite
     // fails, naming that suite.
     const readCode = (file: string) => stripComments(readFileSync(join(REPO_ROOT, file), "utf8"));
-    const suites = [PROTOCOL_FILE, ...reachedTestFiles(PROTOCOL_FILE, readCode)];
-    expect(suites.length, "the import scan is not vacuous").toBeGreaterThan(100);
-    expect(
-      suites.filter((file) => GIT_CALL.test(readCode(file))),
-      "the race job checks out one commit: leave a suite that needs history to a realdb-all shard",
-    ).toEqual([]);
+    expect(reachedTestFiles(PROTOCOL_FILE, readCode).length, "the import scan is not vacuous").toBeGreaterThan(100);
+    expect(oneCommitCheckoutProblems(job, [PROTOCOL_FILE]), ONE_COMMIT_CHECKOUT).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
 
   it("is reached only by verify's poll: nothing needs it, and no other job names it", () => {

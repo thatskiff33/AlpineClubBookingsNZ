@@ -1336,10 +1336,18 @@ the **whole** suite — wrapped invocations included, which is why the canary's
 job has no `actions/checkout` step with `fetch-depth: 0`. A job that runs only
 **targeted** files (`pnpm exec vitest run <path>`) needs full history only when one of
 those files reads the repository's own history, which is why
-`data-migration-verification` and `advisory-lock-races` are correct checking out
-shallow. The gate reads only the file a step names, not what that file imports,
-so `race-protocol-ci-job.test.ts` fails when a suite the race protocol imports
-runs git (ALP-1228).
+`data-migration-verification`, `advisory-lock-races` and `realdb-all` are correct
+checking out shallow. A `realdb-all` shard hands Vitest a shell array, which the
+gate accepts only when that step fills it from `scripts/ci/realdb-files.mjs` and
+nothing else; it then reads every file on that list. Any other array counts as
+the whole suite (ALP-1232).
+
+The gate reads only the files a step names, not what they import or start.
+`race-protocol-ci-job.test.ts` (ALP-1228) and `realdb-ci-coverage-census.test.ts`
+(ALP-1232) go further for the two jobs that check out one commit: they fail when
+a step runs git, or when a suite, a test file it imports, or a script under
+`scripts/` or `prisma/` that it starts calls git. Neither follows the
+application code a suite imports, nor a shell script.
 
 The fix when it fails is `fetch-depth: 0` on that job's checkout step. It is
 **not** making the test skip when history is missing: a test that quietly
@@ -2407,7 +2415,9 @@ is red for a known reason, or cannot share the process, with its issue or PR,
 and minus that script's `OWN_JOB_FILES`, which names each file that a required
 job of its own runs, with the job. `--shard <i>/<n>` prints one shard's share:
 the sorted list dealt round-robin, so every file on the list runs in exactly one
-shard. Add a realdb file and it joins a shard with no edit.
+shard. Add a realdb file and it joins a shard with no edit. The shards check out
+one commit, so a realdb suite may not read this repository's git history: the
+census below fails when one calls git (ALP-1232).
 `realdb-ci-coverage-census.test.ts` fails when a file is not in exactly one of a
 shard, the quarantine and `OWN_JOB_FILES`; when an own-job entry's job does not
 run its file, does not check that it ran, or is not required by `verify`; when a
