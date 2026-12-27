@@ -51,6 +51,7 @@ import { ManualRefundTaskWithheldShareInstruction, ManualRefundTaskWithheldShare
 import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
 import { PartPaymentReviewXeroPaidLine } from "@/components/admin/part-payment-review-xero-paid-line";
+import { ManualRefundTaskReadFailures } from "@/components/admin/manual-refund-task-read-failures";
 import { UndoRetiredRefundNoteDialog } from "@/components/admin/undo-retired-refund-note-dialog";
 import { BankRefundFollowUpAnswerChoice } from "@/components/admin/bank-refund-void-answer-choice";
 import { BANK_REFUND_VOID_NOTES_ENDED, RETIRED_NOTE_NO_NEW_NOTE, bankRefundVoidQuestion, offeredHandMadeNoteNumber, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
@@ -923,7 +924,7 @@ export function ManualRefundTaskQueue() {
                     </div>
                     {isRetiredReview(task) ? null : (
                     <div className="flex flex-wrap gap-2">
-                      {task.bankRefundVoidFollowUp?.retiredNotFoundInXero === true && <ViewOnlyActionButton canEdit={canEdit} describeReason={false} type="button" variant="outline"
+                      {task.bankRefundVoidFollowUp?.retiredNotFoundInXero === true && <ViewOnlyActionButton canEdit={canEdit} type="button" variant="outline"
                         onClick={() => { setUndoNotice(""); setUndoing(task); }}>Undo retirement</ViewOnlyActionButton>}
                       {/*
                         #3213: NO COMPLETION CONTROL ON A WITHHELD SHARE, and
@@ -1119,37 +1120,7 @@ export function ManualRefundTaskQueue() {
           </Dialog>
         </Card>
       ) : null}
-      {/*
-        The route answered but could not read this list. Said in one line instead
-        of an empty card, for the same reason as above: an empty card asserts that
-        no money was refunded automatically, and a query that failed has not
-        earned the right to assert that.
-      */}
-      {autoRefundedUnavailable ? (
-        <p
-          className="text-sm text-muted-foreground"
-          data-testid="automatic-refund-notices-unavailable"
-        >
-          The record of automatic refunds could not be loaded, so this page
-          cannot say whether any payment was refunded automatically. The
-          hand-back queue above is unaffected. Reload the page.
-        </p>
-      ) : null}
-      {/*
-        #3498: the read failed, said in a line of its own rather than by showing
-        an empty card. "Nothing was dismissed lately" is a claim about money
-        decisions, and a failed query is not entitled to make it.
-      */}
-      {dismissedUnavailable ? (
-        <p
-          className="text-sm text-muted-foreground"
-          data-testid="dismissed-manual-refund-tasks-unavailable"
-        >
-          We could not read the money tasks that were closed recently, so they
-          are not listed. Reload the page to try again; nothing about them has
-          changed.
-        </p>
-      ) : null}
+      <ManualRefundTaskReadFailures autoRefunded={autoRefundedUnavailable} dismissed={dismissedUnavailable} />
       {dismissed.length > 0 ? (
         <ManualRefundTaskReopenCard dismissed={dismissed} onReopened={load} />
       ) : null}

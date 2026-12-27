@@ -22,8 +22,8 @@ import {
   RESOLVED_OPERATION_LINK_KEY,
   verifyHandMadeRefundNote,
   writeHandMadeRefundNoteLink,
-  type VerifiedHandMadeRefundNote,
 } from "@/lib/bank-refund-void-answer";
+import type { VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import {
   alreadyResolvedWithNoteMessage,
   handMadeNoteAlreadyRecordedMessage,

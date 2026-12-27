@@ -3835,7 +3835,7 @@ in the completion's transaction, keyed and sized on the follow-up (the
 `payment:<id>:refund-credit-note:paid-another-way:<task>:<own cover>:v3`), dated
 today. "Already in Xero" reads the hand-made note by number before the
 transaction (`getCreditNotes`, and the payment's invoice for its contact,
-`bank-refund-void-answer.ts`; one retry, 5s wait, "Xero is busy" on a rate
+`bank-refund-void-answer.ts`, checked by `xero-refund-note-check.ts`; one retry, 5s wait, "Xero is busy" on a rate
 limit, "try again tomorrow" on the daily limit), checks it is an `ACCRECCREDIT` that is AUTHORISED or PAID, for the
 amount, in the refund's currency (ALP-1123, above), for the invoice's contact (else the owner's), allocated to no other
 invoice, tracked by nothing else here (this payment's own inactive,

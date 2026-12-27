@@ -9,8 +9,8 @@ import {
   refuseRetiredOwnRefundNote,
   verifyHandMadeRefundNote,
   writeHandMadeRefundNoteLink,
-  type VerifiedHandMadeRefundNote,
 } from "@/lib/bank-refund-void-answer";
+import type { VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import { handMadeNoteAlreadyRecordedMessage, offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 import { createAuditLog } from "@/lib/audit";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";

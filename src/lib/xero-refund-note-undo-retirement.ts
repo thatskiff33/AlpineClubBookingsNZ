@@ -1,10 +1,9 @@
 import "server-only";
 import {
-  checkRefundNoteAgainstPayment,
   readPaymentHandMadeNoteExpectation,
   reconcileHandMadeNoteAfterRecording,
-  type VerifiedHandMadeRefundNote,
 } from "@/lib/bank-refund-void-answer";
+import { checkRefundNoteAgainstPayment, type VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow-up-copy";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import type { ClubFormat } from "@/lib/club-format";

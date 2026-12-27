@@ -345,11 +345,13 @@ const KEEPS_OWN_REASON: Readonly<Record<string, number>> = {
   "components/admin/manual-refund-task-dismiss-reasons.tsx": 1,
   "components/admin/manual-refund-task-dispute-reduction.tsx": 1,
   "components/admin/manual-refund-task-imported-credit.tsx": 1,
-  "components/admin/manual-refund-task-queue.tsx": 2,
+  "components/admin/manual-refund-task-queue.tsx": 3,
   "components/admin/manual-refund-task-reopen-card.tsx": 1,
   "components/admin/non-member-contact-form.tsx": 2,
   "components/admin/page-content-panel.tsx": 2,
   "components/admin/site-banners-panel.tsx": 1,
+  // #5678: the confirm button inside the Undo dialog, which three banner-bearing panels open.
+  "components/admin/undo-retired-refund-note-dialog.tsx": 1,
 };
 
 /**
@@ -1151,6 +1153,7 @@ describe("view-only section banner coverage (#2160)", () => {
       "app/(admin)/admin/membership/membership-types/page.tsx",
       "app/(admin)/admin/system/issue-reports/page.tsx",
       "components/admin/bed-allocation-move-dialog.tsx",
+      "components/admin/undo-retired-refund-note-dialog.tsx",
     ];
     expect(SEPARATE_A11Y_CONTAINER.filter((rel) => !(rel in KEEPS_OWN_REASON))).toEqual(
       [],

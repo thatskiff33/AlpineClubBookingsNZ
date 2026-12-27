@@ -36,8 +36,8 @@ import {
   refuseAlreadyRecordedHandMadeNote,
   verifyHandMadeRefundNote,
   writeHandMadeRefundNoteLink,
-  type VerifiedHandMadeRefundNote,
 } from "@/lib/bank-refund-void-answer";
+import type { VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import { BankRefundVoidAnswerRefusal, voidedNoteSentence, writeBankRefundVoidMarker } from "@/lib/bank-refund-void-follow-up";
 import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { bookingOwner } from "@/lib/booking-owner";

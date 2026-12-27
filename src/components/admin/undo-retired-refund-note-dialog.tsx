@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action";
+import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useClubFormat } from "@/components/club-format-provider";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { FocusedActionError } from "@/components/focused-action-error";
@@ -79,7 +79,6 @@ export function UndoRetiredRefundNoteDialog({ target, number, amountCents, onClo
         <DialogTitle>Undo retiring credit note {number ?? "with no number"}?</DialogTitle>
         <DialogDescription>The app reads the note from Xero first. Nothing changes unless it is live and matches this payment&apos;s contact, amount and currency.</DialogDescription>
       </DialogHeader>
-      <AdminViewOnlySectionBanner canEdit={canEdit}>Finance edit access is required to undo a retirement.</AdminViewOnlySectionBanner>
       <ul className="list-disc space-y-1 pl-5 text-sm">
         {/* An item is about one refund, a link about the whole note: several refunds can share one. */}
         <li>{"taskId" in target && amountCents !== null
@@ -102,7 +101,7 @@ export function UndoRetiredRefundNoteDialog({ target, number, amountCents, onClo
       <FocusedActionError id={errorId} error={error} attentionKey={attention} />
       <DialogFooter>
         <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-        <ViewOnlyActionButton canEdit={canEdit} describeReason={false} disabled={busy || !organisation || !confirmed || !reason.trim()} onClick={() => void undo()}>
+        <ViewOnlyActionButton canEdit={canEdit} disabled={busy || !organisation || !confirmed || !reason.trim()} onClick={() => void undo()}>
           {busy ? "Undoing…" : "Undo retirement"}
         </ViewOnlyActionButton>
       </DialogFooter>
