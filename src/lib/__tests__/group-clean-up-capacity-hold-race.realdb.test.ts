@@ -12,6 +12,10 @@
  *  - the hold's write matches only a booking still waiting for payment, so an
  *    officer who loses to the clean-up is told so, not that the hold is placed.
  *
+ * Releasing a hold takes no lock at all (ALP-1195). Its write matches only the
+ * status and hold it read, so a release that loses to a payment, a confirmation or
+ * another officer is refused, and never audited as "the beds are bookable again".
+ *
  * Neither order is hoped for. A third connection holds the joiner's row, which
  * stops no read: each writer makes up its mind and then queues to write, one at a
  * time (seen through `pg_blocking_pids`), and PostgreSQL lets them through in that
@@ -211,6 +215,26 @@ let restoreBudget = () => {};
       emailed: cancelledEmail.mock.calls.map(([params]) => (params.bookingContext as { bookingId: string }).bookingId),
     });
     const holdAudits = () => prisma.auditLog.count({ where: { entityId: JOINER_ID, action: { startsWith: "booking.admin_capacity_hold" } } });
+
+    it.each([
+      ["payment", { status: "PAID" }],
+      ["confirmation", { status: "CONFIRMED" }],
+      ["a replacement hold", { adminCapacityHoldAt: new Date() }],
+      ["a change of holder", { adminCapacityHoldByMemberId: null }],
+      ["soft deletion", { deletedAt: new Date() }],
+    ] as const)("refuses release without an audit when %s wins after the read", async (_change, change) => {
+      const hold = { adminCapacityHoldAt: LONG_AGO, adminCapacityHoldByMemberId: OFFICER_ID };
+      await saves(hold)();
+
+      const [, response] = await writeInOrder(saves(change), () => holdRoute.DELETE(
+        new NextRequest(`http://localhost/api/admin/bookings/${JOINER_ID}/capacity-hold`, { method: "DELETE" }),
+        { params: Promise.resolve({ id: JOINER_ID }) },
+      ));
+
+      expect(response.status).toBe(409);
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: JOINER_ID } })).toMatchObject({ ...hold, ...change });
+      expect(await holdAudits()).toBe(0);
+    });
 
     it.each(["cancel", "hold"] as const)("whole group cancellation against a hold: %s first, no deadlock", async (first) => {
       await prisma.booking.delete({ where: { id: OTHER_JOINER_ID } });
