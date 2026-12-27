@@ -254,7 +254,7 @@ describe("xeroCashCreditMismatches", () => {
   it("says the deduction it offers takes only this document's credit, and never to deduct again for one already made", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierGrants: earlierGrants(10_000) }), contacts);
     expect(flag!.parts![0]!.message).toMatch(/takes only credit converted from this overpayment, never the member's other credit, and a second officer approves it\. Finance then resolves the same amount in Xero, without paying it to the member\./);
-    expect(flag!.parts![0]!.message).toMatch(/If an ordinary deduction already took it off, do not deduct it again either: mark it as sorted in Xero, giving that deduction as the reason, and if it came off another overpayment or prepayment, resolve the amount on that one in Xero\./);
+    expect(flag!.parts![0]!.message).toMatch(/If an ordinary deduction already took it off, do not deduct it again either: mark it as sorted in Xero, giving that deduction as the reason, and if it came off another overpayment or prepayment, resolve the amount on that one in Xero, without paying it to the member or using it for something they owe\./);
   });
 
   // ALP-1205: $300 converted, a $100 grant. Every figure is an example.

@@ -711,7 +711,9 @@ exactly that much to convert (#5682).
   reject it. If it was for this payment, convert what the page then offers;
   if it was for other money, ask for it again choosing where it arrived.
 - If the grant was for other money, the app cannot release the hold: apply
-  the document by hand in Xero, as before.
+  the document by hand in Xero, as before. Do not, if an ordinary deduction of
+  a duplicate left the amount here
+  ([Cases to watch](#marking-an-overlap-as-sorted-in-xero)).
 
 **A member's own money is now a receipt the app records** (#5527). Since
 #5527 an officer who credits a member's own money (an overpayment, or a
@@ -792,7 +794,9 @@ whose credit in the app no longer matches Xero:
     Xero holds less, so the same cents may read as a part beyond the
     hold-back: unless the member now has them twice, do not deduct for them,
     [mark them as sorted in Xero](#marking-an-overlap-as-sorted-in-xero).
-    For other money, apply that part by hand in Xero. A request **still
+    For other money, apply that part by hand in Xero, unless an ordinary
+    deduction of a duplicate left it here
+    ([Cases to watch](#marking-an-overlap-as-sorted-in-xero)). A request **still
     waiting for approval** is not their money yet and can no longer be
     approved: reject it; if it was for this document, convert what the page
     then offers; if it was for other money, ask for it again choosing where it
@@ -875,9 +879,10 @@ whose credit in the app no longer matches Xero:
     not convert it again on the strength of that. Resolve the amount there in
     Xero, without paying it to the member or using it for something they owe.
   - After a grant is answered, a later ordinary deduction for another reason,
-    such as a refund, can be listed as held back or as already deducted as a
-    duplicate. Check the credit history: if the deduction was for a refund,
-    that amount is the member's and can be paid to them.
+    such as a refund or a fee, can be listed as held back or as already
+    deducted as a duplicate. Check the credit history. If it was for a refund,
+    that amount can be paid to them. If it was for a fee, apply it to that fee
+    in Xero.
   - An ordinary deduction off a grant that a mark, money settled in Xero or
     **Deduct the duplicate** already answered can, when the member also has a
     second duplicated grant, make the page ask for too much. Check the credit
