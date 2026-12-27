@@ -55,9 +55,8 @@ import {
 import { getAdminPage } from "@/lib/admin-hubs";
 import { formatCents } from "@/lib/utils";
 import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
+import { isStayNotChecked, stayNotChecked } from "@/lib/stay-check-refusal-copy";
 import {
-  datesNotChecked,
-  isDatesNotChecked,
   lateRefusal,
   quoteRefusal,
   QUOTE_FAILED,
@@ -468,7 +467,7 @@ export default function AdminBookPage() {
       );
       if (!ownsCurrentLodge()) return;
       // ALP-1184: the guests step warns from this answer, so stay on the dates.
-      if (!res.ok) return actionFailure.fail(datesNotChecked(res.status));
+      if (!res.ok) return actionFailure.fail(stayNotChecked("beds", res.status));
       const data = await res.json();
       if (!ownsCurrentLodge()) return;
       setAvailableBeds(data.minAvailable);
@@ -491,7 +490,7 @@ export default function AdminBookPage() {
       ) {
         return;
       }
-      if (ownsCurrentLodge()) actionFailure.fail(datesNotChecked());
+      if (ownsCurrentLodge()) actionFailure.fail(stayNotChecked("beds"));
     } finally {
       if (dateSelectionAbortRef.current === controller) {
         dateSelectionAbortRef.current = null;
@@ -911,7 +910,7 @@ export default function AdminBookPage() {
                     // that only the server would reject at submit.
                     if (!e.target.checked && checkIn && checkIn < todayStr) {
                       changeStay(null, null);
-                      if (isDatesNotChecked(actionFailure.error)) actionFailure.clear();
+                      if (isStayNotChecked("beds", actionFailure.error)) actionFailure.clear();
                     }
                   }}
                   className="mt-0.5 rounded border-border"

@@ -141,6 +141,9 @@ function stubFetch(scenario: Scenario) {
       });
     }
     if (u.includes("/api/booking-messages")) return jsonResponse({ messages: {} });
+    if (u.includes("/api/availability/check"))
+      return jsonResponse({ lodgeCapacity: 20, nightDetails: [] });
+    if (u.includes("/api/booking-policies/check")) return jsonResponse({ valid: true });
     if (u.includes("/api/bookings/rooms"))
       return jsonResponse({ enabled: false, rooms: [] });
     if (u.includes("/api/bookings/quote")) {
