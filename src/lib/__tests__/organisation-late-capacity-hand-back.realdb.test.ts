@@ -36,7 +36,7 @@ const PREFIX = "race-1111";
 /** The email's refund line when no figure is settled: it names none and promises nothing. */
 const CLUB_TO_CHECK = "The club will check your bank transfer for this booking and will be in touch about any refund.";
 /** The end of the caution a figure Xero did not give in full carries, so nothing of it was cut off. */
-const RAISED_IN_ERROR_ADVICE = 'dismiss the task as "Raised in error", pay back what did arrive and raise its credit note in Xero by hand.';
+const DISMISS_ADVICE = 'dismiss this as "The money never arrived". If another amount did, dismiss it as "Raised in error", return that and raise its Xero credit note by hand.';
 const fixture = keptBankSettleFixture(PREFIX);
 const { MEMBER_ID, LODGE_ID, BOOKING_ID, PAYMENT_ID, OTHER_BOOKING_ID, OTHER_PAYMENT_ID, CHECK_IN, CHECK_OUT, clean, bookInvoicedAndCutTo, paymentFigures } = fixture;
 
@@ -296,7 +296,7 @@ async function chargedOnTheJournal(): Promise<void> {
       expect(tasks).toMatchObject([{ amountCents: 20_000, raisedAmountCents: 20_000 }]);
       for (const words of [tasks[0].reason, alertsNow()[0].errorMessage]) {
         expect(words).toContain("Xero did not say how much arrived");
-        expect(words?.endsWith(RAISED_IN_ERROR_ADVICE)).toBe(true);
+        expect(words?.endsWith(DISMISS_ADVICE)).toBe(true);
       }
       await closeHandBackTask(20_000);
       expect(await paymentFigures()).toEqual({ amountCents: 30_000, refundedAmountCents: 30_000, status: "REFUNDED" });
@@ -314,7 +314,7 @@ async function chargedOnTheJournal(): Promise<void> {
       expect(tasks).toMatchObject([{ amountCents: 12_000 }]);
       for (const words of [tasks[0].reason, alertsNow()[0].errorMessage]) {
         expect(words).toContain("Xero did not say in full how much arrived");
-        expect(words?.endsWith(RAISED_IN_ERROR_ADVICE)).toBe(true);
+        expect(words?.endsWith(DISMISS_ADVICE)).toBe(true);
       }
       expect(await emailedRefundLines()).toEqual(arm === "NO BEDS LEFT" ? [CLUB_TO_CHECK] : []);
     });

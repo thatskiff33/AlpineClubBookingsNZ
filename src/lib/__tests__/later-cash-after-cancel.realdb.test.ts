@@ -36,7 +36,7 @@ const fixture = keptBankSettleFixture(PREFIX);
 const { BOOKING_ID, PAYMENT_ID, CORRECTION, clean, bookInvoicedAndCutTo, paymentFigures } = fixture;
 
 let prisma: PrismaClient;
-const { ORGANISATION_ID, ownedByOrganisation, deliverCash, withNoBedsLeft, closeHandBackTask } = organisationLateCash(PREFIX, fixture, () => prisma);
+const { ORGANISATION_ID, ownedByOrganisation, deliverCash, withNoBedsLeft, closeHandBackTask, chargedOnTheJournal, holdPaymentRow } = organisationLateCash(PREFIX, fixture, () => prisma);
 
 /** Who the cancelled booking belongs to: a member's first transfer is credited, an organisation's is owed by hand. */
 type Owner = "MEMBER" | "ORGANISATION";
@@ -92,25 +92,12 @@ async function refundDebts(taskId: string) {
   });
 }
 
-/** The booking's charge on the journal: only then does a refund debt post. */
-async function chargedOnTheJournal(): Promise<void> {
-  const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
-  const { postStoredBookingConfirmationLedgerLines } = await import("@/lib/booking-ledger-confirmation-sync");
-  const journal = await resolveBookingMoneyPostingContext();
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    await postStoredBookingConfirmationLedgerLines(tx, BOOKING_ID, journal);
-  });
-}
-
 /** What the booking's money ledger says came in by bank, and what went back. */
 async function bankedCents() {
   const lines = await prisma.bookingLedgerLine.findMany({ where: { bookingId: BOOKING_ID, kind: { in: ["BANK_RECEIPT", "BANK_REFUND"] } }, select: { kind: true, amountCents: true } });
   const total = (kind: string) => lines.filter((line) => line.kind === kind).reduce((sum, line) => sum + Math.abs(line.amountCents), 0);
   return { receivedCents: total("BANK_RECEIPT"), returnedCents: total("BANK_REFUND") };
 }
-
-const holdPaymentRow = () => fixture.holdLocks((tx) => tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${PAYMENT_ID} FOR UPDATE`);
 
 const reviewNow = () =>
   prisma.manualRefundTask.findUniqueOrThrow({ where: { id: REVIEW_ID }, select: { status: true, partPaymentReviewXeroPaidAt: true, partPaymentReviewXeroPaidCents: true } });

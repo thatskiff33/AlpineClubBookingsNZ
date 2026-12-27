@@ -1,6 +1,7 @@
 import type { ManualRefundTaskKind } from "@prisma/client";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
+import { isLateCashTask } from "@/lib/late-cash-task-marks";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import {
   cancelCardShortfallPart, editRefundHandBackOccurrenceKey, isCardRefundPaidAnotherWayTask, isNonCancellationHandBackTask, isPartPaymentReviewTask,
@@ -54,3 +55,6 @@ export function isJournalHandBackTask(task: HandBackFacts): boolean {
 export function isCancellationOwnHandBack(task: HandBackFacts): boolean {
   return isJournalHandBackTask(task) && !isNonCancellationHandBackTask(task) && cancelCardShortfallPart(task) === null;
 }
+
+/** The hand-back of a bank transfer that arrived too late (ALP-1136): the only one whose money can turn out never to have arrived. */
+export const isLateCashHandBack = (task: HandBackFacts) => isCancellationOwnHandBack(task) && isLateCashTask(task);

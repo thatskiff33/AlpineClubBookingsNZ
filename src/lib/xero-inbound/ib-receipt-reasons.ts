@@ -30,6 +30,25 @@ export const IB_RECEIPT_KEPT_REASON = "xero_invoice_paid_reconciliation";
 export const IB_LATER_CASH_REASON = "xero_invoice_later_cash";
 
 /**
+ * ALP-1136 (`INV-PAY-188`): what the `reason` of a late transfer's receipt starts
+ * with once officers said its money never arrived
+ * (`late-cash-never-arrived.ts`). The receipt then holds 0 cents. The reason it
+ * had follows the colon, so putting the task back can restore it.
+ */
+export const IB_NEVER_ARRIVED_REASON = "xero_invoice_cash_never_arrived";
+
+export const neverArrivedReceiptReason = (reason: string | null) => (reason === null ? IB_NEVER_ARRIVED_REASON : `${IB_NEVER_ARRIVED_REASON}:${reason}`);
+
+/** Whether a receipt was set to 0 because its money never arrived. */
+export const isNeverArrivedReceipt = (row: { reason: string | null }) => row.reason?.split(":")[0] === IB_NEVER_ARRIVED_REASON;
+
+/** The reason a receipt had before it was set to 0, or its own when it never was. */
+export function reasonBeforeNeverArrived(reason: string | null): string | null {
+  if (reason === IB_NEVER_ARRIVED_REASON) return null;
+  return isNeverArrivedReceipt({ reason }) ? reason!.slice(IB_NEVER_ARRIVED_REASON.length + 1) : reason;
+}
+
+/**
  * The CANCELLED event's `reason` when a bank transfer arrived with no beds left
  * and the settle cancelled the booking. `organisation-late-cash-audit.ts` finds
  * by it the organisations' bookings such a settle once reported as credited.
@@ -67,15 +86,24 @@ export function isInternetBankingPrimary(row: { kind: PaymentTransactionKind; so
  * kept by the settle), so it still includes the corrected amount, and counting
  * the correction keeps the payment's net at the cash. A payment never
  * captured, or with a cash-sized receipt, never counts one. A later transfer's
- * own receipt (`IB_LATER_CASH_REASON`) is left out of the question: the first
- * receipt still answers it. Pure, over the payment's rows: the refunded-total
+ * own receipt (`IB_LATER_CASH_REASON`) is left out of the question, and so is one
+ * whose money never arrived (`isNeverArrivedReceipt`), which holds nothing: the
+ * other receipts still answer it. Pure, over the payment's rows: the refunded-total
  * repair and the Xero repair tool both read it.
  */
 export function receiptCountsInvoiceCorrections(
   rows: ReadonlyArray<{ kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus; reason: string | null }>,
 ): boolean {
-  const receipts = rows.filter((row) => isCapturedInternetBankingPrimary(row) && row.reason !== IB_LATER_CASH_REASON);
+  const receipts = rows.filter((row) => isCapturedInternetBankingPrimary(row) && row.reason !== IB_LATER_CASH_REASON && !isNeverArrivedReceipt(row));
   return receipts.length > 0 && receipts.every((row) => STORED_FIGURE_RECEIPT_REASONS.has(row.reason));
+}
+
+/**
+ * ALP-1136: the same question of one receipt set to 0 because its money never
+ * arrived: whether the cents it held included the invoice's corrections.
+ */
+export function neverArrivedReceiptCountedCorrections(row: { kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus; reason: string | null }): boolean {
+  return receiptCountsInvoiceCorrections([{ ...row, reason: reasonBeforeNeverArrived(row.reason) }]);
 }
 
 /**

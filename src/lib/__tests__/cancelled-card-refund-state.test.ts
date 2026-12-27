@@ -242,6 +242,16 @@ describe("readCardShortfallTaskStatuses reads a dead card part as stalled (#4125
     }));
   });
 
+  // MUTATION: counting it would tell the member the cancellation's own refund was closed.
+  it("ALP-1136: a later bank transfer's task is no part of the cancellation's refund, and an organisation's first late one is", async () => {
+    db.tasks.mockResolvedValue([
+      dismissed({ occurrenceKey: "later-cash-hand-back:payment-1:30000", dismissalOutcome: "RAISED_IN_ERROR", amountCents: 18_000 }),
+      dismissed({ reason: "Send it back by hand (#3369).", dismissalOutcome: "RAISED_IN_ERROR", amountCents: 12_000 }),
+    ]);
+
+    expect(await readCardShortfallTaskStatuses("booking-1")).toEqual({ raisedInError: { bankPart: false, handBackCents: 12_000 } });
+  });
+
   it("#5355: a cash cancellation's declined hand-back is read with no shortfall part, and reads no card refund", async () => {
     db.tasks.mockResolvedValue([dismissed({ dismissalOutcome: "CLUB_KEEPS", amountCents: 8_000 })]);
 

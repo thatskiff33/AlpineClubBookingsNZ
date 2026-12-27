@@ -3329,6 +3329,7 @@ describe("processStoredXeroInboundEvents", () => {
       note: null,
       partPaymentReviewXeroPaidAt: null,
       partPaymentReviewRecordedCents: 5000,
+      lateCashXeroPaymentIds: [],
       booking: { memberId: "mem_cancelled" },
       ...overrides,
     });
@@ -3373,6 +3374,7 @@ describe("processStoredXeroInboundEvents", () => {
         data: {
           partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:00:00.000Z"),
           partPaymentReviewXeroPaidCents: 20000,
+          lateCashXeroPaymentIds: ["xpay_ib_cancelled"],
           status: "OPEN",
           completedAt: null,
           completedByMemberId: null,
@@ -3415,6 +3417,7 @@ describe("processStoredXeroInboundEvents", () => {
         data: {
           partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:00:00.000Z"),
           partPaymentReviewXeroPaidCents: 5000,
+          lateCashXeroPaymentIds: ["xpay_ib_cancelled"],
         },
       });
       expect(reopenEntries()).toEqual([]);
@@ -3466,6 +3469,7 @@ describe("processStoredXeroInboundEvents", () => {
         data: {
           partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:00:00.000Z"),
           partPaymentReviewXeroPaidCents: 12345,
+          lateCashXeroPaymentIds: ["xpay_ib_cancelled"],
         },
       });
       expect(reopenEntries()).toEqual([]);

@@ -79,7 +79,10 @@ has no beds left, a member gets the money as account credit. An organisation has
 no account, so the app puts one hand-back task in **Money to settle** on the
 admin payments page and emails admins. Pay the organisation back by bank
 transfer, then mark the task paid back. If Xero did not say in full how much
-arrived, the task and the email say so: check the bank statement first. If a
+arrived, the task and the email say so: check the bank statement first. If
+nothing arrived, dismiss the task as **The money never arrived**. If the app says
+it can't tell which recorded payment the refund is for, choose **Not now** and ask
+the treasurer to check the booking's payments. If a
 different amount arrived, dismiss the task as **Raised in error** with a note,
 pay back what did arrive, and raise its credit note in Xero by hand. The app will
 not show that refund, so put the amount you paid in the note, and check that note
@@ -94,9 +97,42 @@ example, $120 arrived and was credited, then another $180: the task is for $180.
 The task is raised once Xero gives the invoice's cash in full. Check the invoice
 in Xero and the bank statement, return the money, then mark the task paid back.
 If the money was already sent back, dismiss it as **Already paid another way**;
-if you already added it as account credit by hand, as **Raised in error**. When
-the booking has an item with no amount for a part payment, the extra is noted on
-that item instead, and the item comes back if you had closed it. If money is
+if you already added it as account credit by hand, as **Raised in error**. If the
+money was never there, because someone typed a payment in Xero by mistake,
+dismiss it as **The money never arrived** and fix the mistake in Xero too: the
+refund is cancelled, and any payment recorded with it comes out of the booking's
+records, so Net Collected no longer counts it. If a real payment arrives later, the app raises a
+new task for it. If you have marked any of that transfer as paid back, the app
+refuses. You can put the task back if the money does turn up, unless a newer task
+may be for the same transfer. Work from the newer task, and ask the treasurer if
+the bank statement shows more money than it is for.
+
+When you close the task the app reads the invoice from Xero again, so a real
+payment that has already replaced the mistake gets its task straight away. If
+Xero couldn't be reached, the app says it has not finished and tries again by
+itself, even after a restart: you need do nothing. If the task is an older one,
+raised before the app recorded which payments it was for, the app does not read
+the invoice and says so. Take the mistake out of Xero, then open the booking and
+choose **Sync from Xero now**. If the first payment is also deleted and typed in again while the
+mistake is still in Xero, a new task for the mistake may appear: take the mistake
+out of Xero, then close that task the same way. The mistake may also
+have stopped the app clearing what the invoice still owed after the
+cancellation. The app doesn't try that again, so if the cancelled booking's
+invoice still shows an amount due, raise the credit note in Xero by hand.
+
+**Raised in error** tells the app the money was dealt with, so it raises no
+second task for that amount. If the payments on the invoice have changed since
+the task was raised, or the app never recorded which ones they were, it cannot tell new money from
+old. It then sends *Money on a cancelled booking's invoice* once, naming the
+closed task, and asks you to check the bank statement. If money arrived that
+nobody has returned, put that task back on the list and pay it there. When the
+email names a different amount from the task's, it asks you to return the money
+and raise its Xero credit note by hand, and to leave the task closed.
+
+When the booking has an item with no amount for a part payment, the extra is noted on
+that item instead, and the item comes back if you had closed it. It also comes
+back when a different payment of the same or a smaller amount replaces the one it
+noted. If money is
 noted on it while you are closing it, the app refuses and asks you to look
 again.
 
@@ -300,6 +336,7 @@ Operations**: fix it in Xero, then choose **Resolve (fixed in Xero)**.
 | A member is told a payment "the club needs to settle by hand" stops them cancelling online | The booking has a payment recorded that the app cannot credit (an organisation's booking, or Xero could not give the amount exactly) | An officer cancels it; the treasurer is emailed to settle the payment in Xero |
 | A **Bank transfer amount needs checking** email arrived | The app kept the amount it had recorded (the payment could not be tied to this booking alone), or the member paid more or less than the booking owes (#3979), or a credit note that was taking money off the transfer was cancelled in Xero, taken off the invoice or cut, and left the recorded amount above the booking (#5561) | Check the invoice in Xero. Refund or credit an overpayment, or collect a shortfall. For a credit note, check first that the money has not already gone back. If the recorded amount is wrong, the owner or a developer corrects it with the refunded total, in the database (see the settled-cash audit in MAINTENANCE.md) |
 | You get *Money on a cancelled booking's invoice*, saying the app has raised no refund task | More bank transfer money is on the invoice than the app's receipts hold, and the app cannot tell how much came before the cancellation (ALP-1131) | Check the invoice in Xero and the bank statement. Return by hand anything that arrived after the cancellation. If the email says an earlier notice covered part of it, check whether that part was dealt with. It is sent once for each higher invoice total |
+| You get *Money on a cancelled booking's invoice*, naming a refund task closed as Raised in error | The money on the invoice may be what that task was for, or a new payment: the invoice's payments may have changed since the task was raised (ALP-1136) | Check the bank statement. If money arrived that nobody has returned, put that task back on the list and pay it there; if the email names a different amount, return it and raise its Xero credit note by hand instead. If it was already given back, do nothing |
 | Cancelling says the booking's payment changed while it was being cancelled | A further payment reached Xero after the cancel checked it | Cancel again; it re-reads Xero |
 | Members aren't offered Internet Banking at checkout | The module is off, or the booking is inside the minimum lead time | Turn the module on and check the **Minimum lead time** value |
 | An admin alert says "Booking may have been paid twice — card and Xero" | A card payment had already settled the booking, and Xero then reported its Internet Banking invoice paid too (#3638). The bank payment is recorded; nothing was refunded | Check the invoice's payment in Xero: if it is separate money from the member, agree with them which payment to refund; if it is the card money matched to the invoice by hand, correct the match in Xero |
