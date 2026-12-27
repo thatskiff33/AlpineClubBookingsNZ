@@ -1264,6 +1264,25 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await retiredByMistake(noteId, false);
       expect((await refusal(undoLink(noteId))).message).toContain("would come to more than was refunded");
     });
+    it.each([
+      ["it names no hand-back itself", async (noteId: string) => {
+        await db.xeroSyncOperation.updateMany({ where: { localId: PAYMENT_ID, xeroObjectId: noteId }, data: { requestPayload: { refundMethod: "internet-banking", refundAmountCents: REFUND } } });
+      }],
+      ["another note names a refund the records do not hold", async () => {
+        await db.xeroObjectLink.create({ data: { ...linkData(`${P}gone-note`, 40_00, { perDelta: true, handBackTaskId: `${P}gone` }), xeroObjectNumber: "CN-0200" } });
+      }],
+      ["another note's amount cannot be read", async () => {
+        await db.xeroObjectLink.create({ data: { ...linkData(`${P}unread-note`, 0), xeroObjectNumber: "CN-0200", metadata: { perDelta: true, status: "AUTHORISED" } } });
+      }],
+    ] as const)("MUTATION (its own hand-back, not proved): it stays retired where %s", async (_name, spoil) => {
+      const { noteId } = await besideAnOlderNote();
+      await spoil(noteId);
+      await retireAgainstDemo(noteId);
+      await connectClub();
+      const before = await books();
+      expect((await refusal(undoLink(noteId))).message).toContain("would come to more than was refunded");
+      expect(await books()).toEqual(before);
+    });
     it("MUTATION (its own hand-back, raised since): a cancellation's hand-back sized without the older note's $30 stops it until it is declined", async () => {
       const { noteId, before } = await besideAnOlderNote();
       await retiredByMistake(noteId, false);
