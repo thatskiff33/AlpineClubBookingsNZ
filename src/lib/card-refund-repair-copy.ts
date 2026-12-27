@@ -117,6 +117,14 @@ export const GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT = `Stripe holds a refund for 
 /** A live refund on the old whole-group intent that is not the frozen plan's one refund. #4361 stage 3's too. */
 export const GROUP_CARD_REFUND_LEGACY_OTHER_LIVE = `Stripe holds another refund on the organiser's card, so this old whole-group refund cannot be settled from here. Nothing was written. ${askDeveloper("C")}`;
 
-/** What `lastError` says on a row procedure B closed, for a person reading it. Nothing parses it. */
+/**
+ * What `lastError` says on a row "Nothing left owed" closed (`closeCardRefundNothingLeftOwed`), for a person reading it.
+ * This one and procedure B's below are also matched, whole, by the refund appeal reading (`backingOfCardRefundRows`,
+ * ALP-1200): both doors send nothing, so such a row counts only for the refunds behind it. Rows already closed keep the
+ * words they were written with, so changing either sentence would stop those rows being recognised.
+ */
+export const NOTHING_LEFT_OWED_MARKER = "Closed by the treasurer: nothing left owed, a later Stripe refund covers it (#4368)";
+
+/** What `lastError` says on a row procedure B closed. Matched whole too, as above. */
 export const DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER =
   "Closed by a developer's repair: nothing left owed on this payment and Stripe agrees with the app (#5268)";

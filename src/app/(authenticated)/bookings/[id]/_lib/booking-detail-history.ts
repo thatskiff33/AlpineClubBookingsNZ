@@ -128,8 +128,8 @@ export async function loadBookingDetailHistory({
       // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
       // #4145: closed "Paid another way", what the officer paid back.
       cancelledCardRefund: cancelled ? await readCancelledCardRefund(booking.id, tx) : {},
-      // ALP-1192 (`INV-PAY-118`): what has become of the latest appeal, for the Cancellation Outcome's lines. Read with
-      // the booking's other appeals, which share the payment's cap.
+      // ALP-1192 (`INV-PAY-118`): what has become of the latest appeal, for the Cancellation Outcome's lines. The
+      // reader finds the payment's other appeals, which share its cap.
       latestAppealOutcome: cancelled && latestAppeal
         ? ((await readMemberAppealOutcomes(tx, booking.payment?.id ?? null, booking.refundRequests)).get(latestAppeal.id) ?? null)
         : null,

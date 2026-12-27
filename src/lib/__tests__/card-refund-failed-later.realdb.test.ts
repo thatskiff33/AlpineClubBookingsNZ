@@ -123,6 +123,7 @@ let markerFinishedAt: Date | null = null;
       await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
       await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
+      await prisma.refundRequest.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
@@ -258,6 +259,23 @@ let markerFinishedAt: Date | null = null;
       if (!prisma) return;
       await deleteFixtures();
       if (markerFinishedAt) await setCutoff(markerFinishedAt);
+    });
+
+    it("the member's approved appeal stops counting a pending refund when it fails later", async () => {
+      const { readMemberRefundAppeals } = await import("@/lib/refund-appeal-outcome");
+      const { buildRefundRequestRefundRecoveryIdempotencyKey } = await import("@/lib/payment-recovery-keys");
+      const request = await prisma.refundRequest.create({
+        data: { bookingId: BOOKING_ID, memberId: MEMBER_ID, reason: "Appeal", status: "APPROVED", approvedAmountCents: REFUND_CENTS },
+      });
+      await closedDoorRow(buildRefundRequestRefundRecoveryIdempotencyKey(request.id));
+      const refund = (status: string) => stripeRefund(["re", "appeal", request.id].join("_"), status, {
+        bookingId: BOOKING_ID, reason: "refund_appeal_approved", refundRequestId: request.id,
+      });
+      const read = async () => (await readMemberRefundAppeals(prisma, BOOKING_ID))[0];
+      await doorRecords(refund("pending"));
+      expect(await read()).toMatchObject({ refundedAmountCents: REFUND_CENTS, cardPendingAmountCents: 0 });
+      await recordRefusedCardRefund(refund("failed"));
+      expect(await read()).toMatchObject({ refundedAmountCents: 0, cardPendingAmountCents: REFUND_CENTS });
     });
 
     it.each([
