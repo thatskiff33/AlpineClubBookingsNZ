@@ -56,7 +56,8 @@ export async function queueNeverArrivedReread(tx: Prisma.TransactionClient, task
  *
  * READ IS READ IN FULL (ALP-1202). Xero can answer without the invoice's cash being
  * readable in full: the settle then decides nothing, and nothing reads it again by
- * itself. The officer is told what they are told when the app could not read it.
+ * itself. The officer is told what they are told when the app cannot make the reading.
+ * Only the door says so: a reading the inbound job finishes later tells nobody.
  */
 export async function rereadInvoiceOfNeverArrivedTask({ taskId, eventId }: QueuedReread): Promise<NeverArrivedReread> {
   if (eventId === null) return "not-read";
@@ -66,10 +67,20 @@ export async function rereadInvoiceOfNeverArrivedTask({ taskId, eventId }: Queue
     // Asked of the event, not of this run: the inbound job may have taken it first.
     const event = await prisma.xeroInboundEvent.findUnique({ where: { id: eventId }, select: { status: true, correlationKey: true } });
     if (event?.status !== "PROCESSED") return "retrying";
-    const { inboundInvoiceCashReadInFull } = await import("@/lib/xero-inbound/reconcile-operation");
-    return (await inboundInvoiceCashReadInFull(event.correlationKey)) ? "read" : "not-read";
+    return (await finishedReadingWasInFull(taskId, event.correlationKey)) ? "read" : "not-read";
   } catch (error) {
     logger.warn({ err: error, taskId, eventId }, "Could not re-read the invoice of a late bank transfer closed as never arrived; the inbound job reads it (ALP-1136)");
     return "retrying";
+  }
+}
+
+/** False when its answer can't be looked up: the event is finished, so nothing tries it again, and a retry must not be promised. */
+async function finishedReadingWasInFull(taskId: string, correlationKey: string): Promise<boolean> {
+  try {
+    const { inboundInvoiceCashReadInFull } = await import("@/lib/xero-inbound/reconcile-operation");
+    return await inboundInvoiceCashReadInFull(correlationKey);
+  } catch (error) {
+    logger.warn({ err: error, taskId, correlationKey }, "Could not look up whether the invoice of a late bank transfer closed as never arrived was read in full; the officer is asked to sync (ALP-1202)");
+    return false;
   }
 }

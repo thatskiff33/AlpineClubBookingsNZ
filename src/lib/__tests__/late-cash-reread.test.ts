@@ -91,6 +91,12 @@ describe("running the stored reading after the commit", () => {
     await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("not-read");
   });
 
+  it("MUTATION: ALP-1202: finished, but its answer can't be looked up: the officer is told to sync, never that the app will try again", async () => {
+    mocks.readInFull.mockRejectedValue(new Error("connection dropped"));
+    await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("not-read");
+    expect(mocks.warn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: "task-1", correlationKey: "key-1" }), expect.any(String));
+  });
+
   it("MUTATION: the inbound job took the event first and finished it: it is read", async () => {
     mocks.processStored.mockResolvedValue({ found: 0, processed: 0, succeeded: 0, failed: 0, skipped: 0 });
     await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("read");

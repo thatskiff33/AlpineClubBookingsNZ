@@ -110,16 +110,19 @@ the bank statement shows more money than it is for.
 When you close the task the app reads the invoice from Xero again, so a real
 payment that has already replaced the mistake gets its task straight away. If
 Xero couldn't be reached, the app says it has not finished and tries again by
-itself, even after a restart: you need do nothing. If the task is an older one,
-raised before the app recorded which payments it was for, the app does not read
-the invoice and says so. Take the mistake out of Xero, then open the booking and
-choose **Sync from Xero now**. It says the same if Xero did not say in full how
-much has been paid. If the first payment is also deleted and typed in again while the
-mistake is still in Xero, a new task for the mistake may appear: take the mistake
-out of Xero, then close that task the same way. The mistake may also
-have stopped the app clearing what the invoice still owed after the
-cancellation. The app doesn't try that again, so if the cancelled booking's
-invoice still shows an amount due, raise the credit note in Xero by hand.
+itself, even after a restart. It does not tell you if that later try gets only
+part of the answer, so if no new task appears and you still expect a real
+payment, choose **Sync from Xero now** on the booking. If the task is an older
+one, raised before the app recorded which payments it was for, the app does not
+read the invoice and says so. Take the mistake out of Xero, then open the
+booking and choose **Sync from Xero now**. If Xero answered but did not say in
+full how much has been paid, the app asks you to do the same. If the first
+payment is also deleted and typed in again while the mistake is still in Xero, a
+new task for the mistake may appear: take the mistake out of Xero, then close
+that task the same way. The mistake may also have stopped the app clearing what
+the invoice still owed after the cancellation. The app doesn't try that again,
+so if the cancelled booking's invoice still shows an amount due, raise the
+credit note in Xero by hand.
 
 **Raised in error** tells the app the money was dealt with, so it raises no
 second task for that amount. If the payments on the invoice have changed since
