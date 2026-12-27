@@ -94,12 +94,13 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    connected AI apps use the same figure as this screen. If a card refund fails
    later, the part owed again drops out of **Refunded** until it is paid.
    Appeals share the payment's remaining balance, newest first, even across pages.
-   If the card plan fell short or an older internet banking appeal has no task,
-   the amount without a recorded refund is shown separately. Check the payment
-   records with the treasurer before paying it. A short card plan creates no
-   task for the difference.
+   An older card appeal counts the card refunds made while it was being approved.
+   If the card plan fell short, or an older internet banking appeal has no task,
+   the line "has no refund on record" gives the amount. Check the payment records
+   with the treasurer before paying it. A short card plan creates no task for the
+   difference.
 
-   **What the member sees.** Lines say what is
+   **What the member sees.** Lines say what has no refund on record, what is
    still to be refunded by bank transfer or in cash, how much of a card refund
    has not been confirmed as made, what was declined, and what is not being
    paid under this appeal because the club closed it: raised in error,

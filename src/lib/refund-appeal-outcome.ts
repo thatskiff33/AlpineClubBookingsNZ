@@ -39,8 +39,15 @@
  *   (`card_refund_still_owed_<record>`, #4516): that close's own record says
  *   it left nothing unpaid.
  *
- * A later failure follows its maker through any further carries. A short plan
- * or an older bank approval without a task is not evidence of payment.
+ * - Failed later (ALP-1200, #4104): the row raised for a refund Stripe accepted
+ *   and then failed (`card_refund_failed_later_<refund>`) is the appeal's too,
+ *   followed from the row that made the refund, through every later failure,
+ *   carry and close.
+ * - With no refund on record (ALP-1200): what neither a card row, a refund Stripe
+ *   made during the approval (`inlineCardRefunds`) nor a bank task accounts for -
+ *   a card plan that fell short, or an Internet Banking approval before #3827.
+ *   An approval alone is no evidence of payment.
+ *
  * Read-only, three queries for a page of requests; a fourth, for any
  * paid-another-way close, when one of the appeals' card refunds has SUCCEEDED;
  * and one each for the undone answers and the part closes when a payment has
@@ -59,12 +66,16 @@ import {
 } from "@/lib/manual-refund-task-settlement-rules";
 import {
   cardRefundSentAfterPaidAnotherWay,
+  cardRefundsAttributedByOperation,
   cardRefundSlicesByOperation,
   failedLaterRefundMaker,
+  isCountedCardRefund,
   openCardRefundOwedCents,
+  operationWindowTakes,
   parseRefundAllocationPlan,
   unsentSliceCents,
   type CardRefundOperationRow,
+  type RecordedCardRefundRow,
 } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
 import { buildOrganiserChildAppealRefundKey, buildRefundRequestRefundRecoveryIdempotencyKey, cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
@@ -115,17 +126,26 @@ function isAppealRefundRow(operation: { idempotencyKey: string }, requestId: str
 
 type OutcomeStore = Pick<PrismaClient, "payment" | "auditLog" | "manualRefundTask" | "cardRefundDashboardAnswer">;
 
-function recordedCardPart(metadata: unknown, approved: number, internetBanking: boolean, operation: CardRefundOperationRow | null): number {
-  const audit = metadata as { cardRefundPlannedCents?: unknown; bankTransferCents?: unknown; cardRefundOwedCents?: unknown } | null;
-  const planned = audit?.cardRefundPlannedCents;
-  if (operation) {
-    return typeof planned === "number" && Number.isSafeInteger(planned) && planned >= 0
-      ? Math.min(planned, operation.amountCents)
-      : operation.amountCents;
-  }
-  const bank = audit?.bankTransferCents;
-  if (internetBanking && audit?.cardRefundOwedCents === 0 && typeof bank === "number" && Number.isSafeInteger(bank) && bank >= 0 && bank <= approved) return approved - bank;
-  return 0;
+/**
+ * The refunds an approval made by card that no row holds. Before ALP-921 a row was written only for what Stripe left
+ * unmade, so an approval Stripe answered in full is recorded by its refunds alone. Each was made between the request's
+ * claim (`reviewedAt`) and the approval's audit, written once Stripe had answered; that is the window read here, by the
+ * owed figure's own rule. One another row or appeal already counts is not taken twice.
+ */
+function inlineCardRefunds<T extends RecordedCardRefundRow>(
+  refunds: readonly T[],
+  { reviewedAt, auditedAt, atMostCents }: { reviewedAt: Date | null; auditedAt: Date | undefined; atMostCents: number },
+  taken: Set<string>,
+): T[] {
+  if (!reviewedAt || !auditedAt) return [];
+  const window = { createdAt: reviewedAt, status: PaymentRecoveryOperationStatus.SUCCEEDED, succeededAt: auditedAt };
+  let leftCents = atMostCents;
+  return refunds.filter((refund) => {
+    if (taken.has(refund.stripeRefundId) || refund.amountCents > leftCents || !operationWindowTakes(window, refund)) return false;
+    taken.add(refund.stripeRefundId);
+    leftCents -= refund.amountCents;
+    return true;
+  });
 }
 
 function isApproved(request: { status: string }) {
@@ -165,10 +185,12 @@ export async function readAppealHandBacks(
 
 type AppealRequest = { id: string; status: string; approvedAmountCents?: number | null; booking: { payment: { id: string } | null } };
 
+/** What each approved appeal has still to give back, by request id. Any page of a payment's appeals reads the same: the cap is shared over them all. */
 export async function readApprovedAppealOutcomes(db: OutcomeStore, requests: readonly AppealRequest[]) {
   return (await readApprovedAppealEvidence(db, requests)).outcomes;
 }
 
+/** Those outcomes, with the keys of every card refund row that is each appeal's: the census must not take one for the cancellation's. */
 export async function readApprovedAppealEvidence(db: OutcomeStore, requests: readonly AppealRequest[]) {
   const approved = requests.filter(isApproved);
   const outcomes = new Map<string, ApprovedAppealOutcome>();
@@ -187,7 +209,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
                 refundRequests: {
                   where: { status: "APPROVED" },
                   orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-                  select: { id: true, approvedAmountCents: true },
+                  select: { id: true, approvedAmountCents: true, reviewedAt: true },
                 },
               },
             },
@@ -209,11 +231,11 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
   const [audits, carriedFrom] = await Promise.all([
     db.auditLog.findMany({
       where: { action: "refund-request.approve", entityType: "RefundRequest", entityId: { in: payments.flatMap(({ booking }) => booking.refundRequests.map(({ id }) => id)) } },
-      select: { entityId: true, metadata: true },
+      select: { entityId: true, metadata: true, createdAt: true },
     }),
     readCardRefundCarriedFrom(db, payments.flatMap((payment) => payment.recoveryOperations.map((row) => row.idempotencyKey))),
   ]);
-  const metadata = new Map(audits.map((audit) => [audit.entityId, audit.metadata]));
+  const auditOf = new Map(audits.map((audit) => [audit.entityId, audit]));
   const cardParts = new Map<string, number>();
   const approvedAmounts = new Map(approved.map((request) => [request.id, request.approvedAmountCents]));
 
@@ -224,26 +246,33 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
     // Each appeal's card refund: its recovery row, or the operation its audit records.
     const unqueued = new Map<string, CardRefundOperationRow>();
     const rowsByRequest = new Map<string, typeof payment.recoveryOperations>();
+    // The rows each row's debt went on to, and each failed refund's own row where no row had made that refund.
     const children = new Map<string, typeof payment.recoveryOperations>();
+    const owedForInline = new Map<string, (typeof payment.recoveryOperations)[number]>();
     for (const row of payment.recoveryOperations) {
       const refundId = cardRefundFailedLaterRefundId(row.idempotencyKey);
       const parent = refundId ? failedLaterRefundMaker(payment, refundId, row.allocationPlan) : carriedFrom.get(row.idempotencyKey);
       if (parent) children.set(parent, [...(children.get(parent) ?? []), row]);
+      else if (refundId) owedForInline.set(refundId, row);
     }
+    // Refunds another row counts are never an inline attempt's.
+    const taken = new Set([...cardRefundsAttributedByOperation(payment).values()].flatMap((refunds) => refunds.map((refund) => refund.stripeRefundId)));
+    const inlineCandidates = payment.refunds.filter((refund) => isCountedCardRefund(refund) || owedForInline.has(refund.stripeRefundId));
     for (const request of appeals) {
-      const row = payment.recoveryOperations.find((each) => isAppealRefundRow(each, request.id));
-      const operation = row ? null : unqueuedOperation(request.id, metadata.get(request.id));
-      if (operation) unqueued.set(request.id, operation);
-      if (row) {
-        const family = new Set([row]);
-        for (const each of family) {
-          for (const child of children.get(each.id) ?? []) family.add(child);
-        }
-        rowsByRequest.set(request.id, [...family]);
-      }
+      const audit = auditOf.get(request.id);
       const amount = approvedAmounts.get(request.id) ?? request.approvedAmountCents ?? 0;
       approvedAmounts.set(request.id, amount);
-      cardParts.set(request.id, recordedCardPart(metadata.get(request.id), amount, payment.source === "INTERNET_BANKING", row ?? operation));
+      const row = payment.recoveryOperations.find((each) => isAppealRefundRow(each, request.id));
+      const operation = row ? null : unqueuedOperation(request.id, audit?.metadata);
+      if (operation) unqueued.set(request.id, operation);
+      const recorded = row ?? operation;
+      const inline = recorded ? [] : inlineCardRefunds(inlineCandidates, { reviewedAt: request.reviewedAt, auditedAt: audit?.createdAt, atMostCents: amount }, taken);
+      cardParts.set(request.id, recorded ? recorded.amountCents : inline.reduce((sum, refund) => sum + refund.amountCents, 0));
+      const family = new Set([...(row ? [row] : []), ...inline.flatMap((refund) => owedForInline.get(refund.stripeRefundId) ?? [])]);
+      for (const each of family) {
+        for (const child of children.get(each.id) ?? []) family.add(child);
+      }
+      rowsByRequest.set(request.id, [...family]);
     }
     const owing = { ...payment, recoveryOperations: [...payment.recoveryOperations, ...unqueued.values()] };
     const slicesById = new Map(cardRefundSlicesByOperation(owing).map(({ operation, slices }) => [operation.id, slices]));

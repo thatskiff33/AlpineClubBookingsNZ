@@ -19,6 +19,7 @@ export type AppealCardRefundState = "made" | "retrying" | "dead" | "not_queued"
 
 /** What an approved appeal has still to give back, as the screen reads it (`readApprovedAppealOutcomes`). */
 export interface ApprovedAppealOutcome {
+  /** ALP-1200: approved, but no record shows it refunded, owed or closed. */
   unverifiedAmountCents: number
   cardRefundState: AppealCardRefundState
   /** Not yet given back by card. */
@@ -129,8 +130,9 @@ export function refundAppealOutstandingLines(
  * It leaves out what only an officer acts on: whether a card refund is being retried, was refused or got no answer.
  */
 export interface MemberAppealOutcome {
-  unverifiedAmountCents: number
   refundedAmountCents: number
+  /** No refund on record: neither refunded nor being refunded, as far as the records show. */
+  unverifiedAmountCents: number
   /** By card, not confirmed as made: retrying, or stopped. */
   cardPendingAmountCents: number
   /** The same, on an old appeal whose retry row was never written (`not_queued`): paid another way, it stays here. */

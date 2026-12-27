@@ -584,6 +584,10 @@ export function cardRefundPaymentBeforeFailure(payment: CardRefundOwedPaymentRow
   };
 }
 
+/**
+ * #4166 (`INV-SSOT`): the row that made a refund Stripe failed later, from the plan of the row raised to owe it. An
+ * explicit null there says no row made it; a row written before the maker was recorded is read by the attribution instead.
+ */
 export function failedLaterRefundMaker(payment: CardRefundOwedPaymentRow | undefined, refundId: string, allocationPlan: unknown): string | null {
   const recorded = parseRefundAllocationPlan(allocationPlan)?.[0]?.madeByOperationId;
   if (recorded !== undefined) return recorded;
