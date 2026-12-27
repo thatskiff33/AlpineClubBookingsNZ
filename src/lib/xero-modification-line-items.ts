@@ -426,8 +426,8 @@ export async function resolveModificationDocumentLineItems(args: {
   /**
    * The tasks whose settled review shares these lines itemise
    * (`selection.shares`, the set rendered), empty when the single line is
-   * sent. The export manifest covers exactly these (#4525, ALP-436); not
-   * stored on the operation, so its payload is unchanged.
+   * sent. The export manifest covers exactly these (#4525, ALP-436). A
+   * supplementary invoice stores them on its operation for a repeat (ALP-1179).
    */
   itemisedShareTaskIds: string[];
 }> {

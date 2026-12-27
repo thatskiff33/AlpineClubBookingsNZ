@@ -76,6 +76,11 @@ const CARD_ALREADY_TAKEN =
 export const withCard = (reason: string) => `${reason} ${CARD_ALREADY_TAKEN}`;
 export const SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON =
   "This invoice is already queued or being sent again, so marking this attempt would not stop it. Wait for that to finish, then check Xero.";
+/** ALP-1179: the same mark, where what was found beside it has already finished, or has stopped answering. */
+export const MARK_WHILE_ONE_RAN_REASON = (operationId: string) =>
+  `This invoice was sent again, or another operation for it changed, while you pressed this (operation ${operationId}), so this one was not marked non-replayable. Check that operation and Xero, then press Mark non-replayable again if this one is still failed.`;
+export const MARK_WHILE_ONE_IS_STUCK_REASON = (operationId: string) =>
+  `Another attempt at this invoice has been running for a long time and looks stuck (operation ${operationId}), so this one was not marked non-replayable. Use Mark failed on that operation, then check Xero and press Mark non-replayable again if this one is still failed.`;
 /** ALP-1179: a resolve says the money was billed by hand, so nothing that could bill it again may still go. */
 export const RESOLVE_WHILE_ONE_MAY_GO_REASON = (operationId: string) =>
   `Another Xero invoice for this booking change is queued, running or waiting for a card payment (operation ${operationId}), so this one was not marked resolved. Wait for that to finish, then check Xero before resolving this one.`;

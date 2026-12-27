@@ -100,6 +100,14 @@ describe("a send that may still go", () => {
     await expect(mark(row, "made-by-hand")).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "larger" } });
   });
 
+  it("MUTATION: a row that never said its key is held to every attempt of its change, since its retry's row has a key and it has none", async () => {
+    const row = attempt("clicked", { correlationKey: null });
+    attempt("elsewhere", { status: "RUNNING", localId: "edit-9" });
+    for (const says of both) await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
+    attempt("its-retry", { status: "RUNNING", correlationKey: "ninety" });
+    for (const says of both) await expect(mark(row, says)).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "its-retry" } });
+  });
+
   it.each(both)("MUTATION: %s is refused beside a queued Retry of any row it covers, and not by one that ended before", async (says) => {
     const row = attempt("clicked");
     attempt("sibling");

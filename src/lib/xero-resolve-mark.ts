@@ -34,7 +34,7 @@ export async function markResolvedInXero(
 ): Promise<{ claimed: boolean } | { refused: string }> {
   if (isRetriedCreate(operation)) {
     const marked = await markSupplementaryInvoiceAttempt(operation, { says: "made-by-hand", write: (tx) => claimResolvedInXeroMark(mark, tx) });
-    return marked.outcome === "overtaken" ? { refused: overtakenMarkRefusal(marked.beside) } : { claimed: marked.outcome === "marked" };
+    return marked.outcome === "overtaken" ? { refused: overtakenMarkRefusal(marked.beside, "resolve") } : { claimed: marked.outcome === "marked" };
   }
   if (!(await claimResolvedInXeroMark(mark))) return { claimed: false };
   const runningRetry = await findRetryOverlappingMark(mark.id, mark.resolvedAt);

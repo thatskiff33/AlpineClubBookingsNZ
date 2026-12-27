@@ -447,9 +447,21 @@ describe("a send Xero never answered (ALP-1125)", () => {
     for (const clicked of [asked, later, first]) {
       expect(await planSupplementaryInvoiceRetry(clicked)).toMatchObject({
         kind: "replay",
-        repeats: { operationId: "first", invoices: [{ type: "ACCREC", date: "2026-06-21" }], priceLines: { sentBy: "first" }, firstUsedAt: new Date(SENT_AT.getTime() + 10_000).toISOString() },
+        repeats: { operationId: "first", invoices: [{ type: "ACCREC", date: "2026-06-21" }], priceLines: { sentBy: "first" }, itemisedShareTaskIds: [], firstUsedAt: new Date(SENT_AT.getTime() + 10_000).toISOString() },
       });
     }
+  });
+
+  it.each([
+    ["the shares its lines itemise, as stored", { itemisedShareTaskIds: ["share-1"], priceLines: { shareCount: 1 } }, ["share-1"]],
+    ["none, where its lines itemise none", { priceLines: { shareCount: 0 } }, []],
+    ["that it cannot say, where the row counts them and does not name them", { priceLines: { shareCount: 1 } }, null],
+  ])("MUTATION: a repeat says %s (ALP-1179)", async (_which, stored, itemisedShareTaskIds) => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 2 * 60_000 });
+    queued("queued", FIRST, 5_000);
+    const sent = sentAfter("sent", 0, [{ type: "ACCREC" }]);
+    Object.assign(sent.requestPayload as object, stored);
+    expect(await planSupplementaryInvoiceRetry(sent)).toMatchObject({ kind: "replay", repeats: { itemisedShareTaskIds } });
   });
 
   it.each([

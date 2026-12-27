@@ -341,7 +341,7 @@ export async function createXeroSupplementaryInvoice(params: {
   // ALP-1179: a repeat bills the lines it was stored with, so what is recorded of it is read from those.
   const lines = repeats ? (storedInvoiceRequestLines(repeats).storedLines ?? []) : lineItems;
   const priceLines = repeats ? repeats.priceLines : itemised.record;
-  const itemisedShareTaskIds = repeats && !asRecord(priceLines)?.shareCount ? [] : itemised.itemisedShareTaskIds;
+  const itemisedShareTaskIds = repeats?.itemisedShareTaskIds ?? itemised.itemisedShareTaskIds;
   const manifestRequest = { bookingId, legacyKey: invoiceIdempotencyKey, lines, taxRendering, priceLines, itemisedShareTaskIds,
     anchor: shortfallReviewTaskId ? { kind: "SECOND_ASK" as const, modificationId: bookingModificationId, taskId: shortfallReviewTaskId } : { kind: "MODIFICATION" as const, modificationId: bookingModificationId } };
   const send = repeats
@@ -411,7 +411,7 @@ export async function createXeroSupplementaryInvoice(params: {
     invoices: buildInvoices(resolvedContactId),
     // #3530: whether the lines above are the edit's stored lines or the
     // single fallback line, and why - beside the document they describe.
-    priceLines,
+    priceLines, itemisedShareTaskIds, // ALP-1179: which shares, for a repeat: another may have settled by then.
   });
   const requestPayload = buildStoredPayload(contactId);
 
@@ -466,9 +466,9 @@ export async function createXeroSupplementaryInvoice(params: {
       repairContactLink: organiserBilling ? undefined : invoicedPartyContactRepair(booking),
       workflow: "createXeroSupplementaryInvoice",
       operationId: operationId!,
-      // ALP-1179: read once a send has failed. Never repaired once one went unanswered, in this call or before it:
+      // ALP-1179: read once a send has failed. Never repaired once one went unanswered, in this call or before it, on this row or another:
       // the repair would write another body over the one Xero may hold, and send it under the same key.
-      get repairExistingLink() { return repairExistingLink || createSending.earlierSendUnanswered; },
+      get repairExistingLink() { return repairExistingLink || createSending.earlierSendUnanswered || repeats !== null; },
       createdByMemberId,
       // The contact-repair rewrite carries the same preserved payload: a repair
       // that then failed in Xero would otherwise re-open the hole above.

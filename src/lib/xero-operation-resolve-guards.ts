@@ -11,7 +11,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operation-serialization";
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
-import { RESOLVE_WHILE_ONE_MAY_GO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
+import { MARK_WHILE_ONE_IS_STUCK_REASON, MARK_WHILE_ONE_RAN_REASON, RESOLVE_WHILE_ONE_MAY_GO_REASON, SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 
@@ -231,10 +231,13 @@ export function retryRunningRefusal(
   return "A retry of this Xero operation is running, so it was not marked resolved. Wait for the retry to finish, then check Xero: if the retry stood down because of this attempt, nothing ran and you can resolve it again.";
 }
 
-/** ALP-1179: why a supplementary invoice's resolve was rolled back: `beside` is still going, or ran while the officer was resolving. */
-export function overtakenMarkRefusal(beside: ConflictingRetry): string {
+/** ALP-1179: why a supplementary invoice's mark was rolled back: `beside` is still going, looks stuck, or ran while the officer pressed it. */
+export function overtakenMarkRefusal(beside: ConflictingRetry, mark: "resolve" | "non-replayable"): string {
   const stillGoing = XERO_ACTIVE_OPERATION_STATUSES.some((status) => status === beside.status);
-  return stillGoing && !isStaleRunningXeroOperation(beside, new Date()) ? RESOLVE_WHILE_ONE_MAY_GO_REASON(beside.id) : retryRunningRefusal(beside);
+  const stuck = isStaleRunningXeroOperation(beside, new Date());
+  if (mark === "resolve") return stillGoing && !stuck ? RESOLVE_WHILE_ONE_MAY_GO_REASON(beside.id) : retryRunningRefusal(beside);
+  if (stuck) return MARK_WHILE_ONE_IS_STUCK_REASON(beside.id);
+  return stillGoing ? SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON : MARK_WHILE_ONE_RAN_REASON(beside.id);
 }
 
 /**

@@ -78,7 +78,7 @@ export type SupplementaryRetryPlan =
 /** The card sentences, unless every request concerned survives and records no payment. */
 const withCardUnlessUnpaid = (reason: string, requests: Array<SupplementaryRetrySource | null>) =>
   requests.every((request) => request !== null && !request.recordPayment) ? reason : withCard(reason);
-function readSupplementaryPayload(requestPayload: unknown): QueuedSupplementaryInvoiceOutboxPayload | null {
+export function readSupplementaryPayload(requestPayload: unknown): QueuedSupplementaryInvoiceOutboxPayload | null {
   const payload = readQueuedOutboxPayload(requestPayload);
   return payload?.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE ? payload : null;
 }
@@ -104,7 +104,8 @@ export function secondAskMayBeRetried(operation: Pick<RetriedRow, "requestPayloa
 /** An invoice create of a booking change or of a review share's second ask; a booking's own is not retried from here. */
 export const isRetriedCreate = (operation: RetriedRow) => operation.localModel !== "Booking" && isSupplementaryInvoiceCreate(operation);
 
-const newestFirst = (left: XeroSyncOperation, right: XeroSyncOperation) => right.createdAt.getTime() - left.createdAt.getTime() || (left.id < right.id ? 1 : -1);
+/** The order in which attempts are looked at: the latest one, then by id. */
+export const newestFirst = (left: Pick<XeroSyncOperation, "id" | "createdAt">, right: Pick<XeroSyncOperation, "id" | "createdAt">) => right.createdAt.getTime() - left.createdAt.getTime() || (left.id < right.id ? 1 : -1);
 
 /** Every supplementary invoice create on the retried row's anchor, newest first. */
 async function readAnchorCreates(operation: RetriedRow, db: Prisma.TransactionClient): Promise<XeroSyncOperation[]> {

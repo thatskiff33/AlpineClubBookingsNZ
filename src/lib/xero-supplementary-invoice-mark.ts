@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import type { ConflictingRetry } from "@/lib/xero-operation-resolve-guards";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-operation-queue";
-import { isActiveAttempt, readSupplementaryInvoiceAttempts, sharesKey } from "@/lib/xero-supplementary-invoice-attempts";
+import { isActiveAttempt, mayShareKey, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 
 /**
@@ -67,7 +67,7 @@ export async function markSupplementaryInvoiceAttempt(
       const billedChangeIds = onAnchor.billedChangeIds(operation);
 
       const look = async (): Promise<Attempt[]> => {
-        const attempts = (await billing(billedChangeIds)).rows.filter((row) => mark.says === "made-by-hand" || sharesKey(operation, row));
+        const attempts = (await billing(billedChangeIds)).rows.filter((row) => mark.says === "made-by-hand" || mayShareKey(operation, row));
         const queuedRetries = await tx.xeroSyncOperation.findMany({
           where: { operationType: XERO_REQUEUE_OPERATION_TYPE, correlationKey: { in: attempts.map((row) => buildXeroOperationRequeueCorrelationKey(row.id)) } },
           select: { id: true, status: true, startedAt: true, completedAt: true },

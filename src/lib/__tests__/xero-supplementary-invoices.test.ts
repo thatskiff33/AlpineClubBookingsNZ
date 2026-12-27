@@ -638,6 +638,8 @@ describe("createXeroSupplementaryInvoice mixed-sign components (#1356)", () => {
     expect(enqueued.requestPayload.priceLines).toEqual({
       source: "STORED", reason: null, storedSumCents: null, sharesSumCents: 3275, billedCents: 3275, lineCount: 2, shareCount: 2,
     });
+    // ALP-1179: which shares, stored for a repeat.
+    expect(enqueued.requestPayload.itemisedShareTaskIds).toEqual(["t1", "t2"]);
     expect(enqueued.idempotencyKey).toBe("booking-mod:mod_lines:supplementary-invoice:3275:0:v1");
     // #4525 (ALP-436): the manifest covers exactly the shares these lines itemise.
     expect(mocks.recordSupplementaryInvoiceManifest).toHaveBeenCalledWith(expect.objectContaining({
@@ -1463,14 +1465,28 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
   });
 
   it("MUTATION: an officer's Retry of one sends the stored body too, and its own row says so and nothing of a send of its own (ALP-1179)", async () => {
-    const repeats = { operationId: "op_q", invoices: [firstBody()], priceLines: { mode: "AS_FIRST_SENT" }, firstUsedAt: new Date(Date.now() - 2 * 60_000).toISOString() };
+    const repeats = { operationId: "op_q", invoices: [firstBody()], priceLines: { mode: "AS_FIRST_SENT" }, itemisedShareTaskIds: ["share-then"], firstUsedAt: new Date(Date.now() - 2 * 60_000).toISOString() };
     const repeatsUnanswered = { ...retry, repeatsUnansweredSend: true };
     await expect(createXeroSupplementaryInvoice({ ...params, retryClaim: { ...claim, retry: repeatsUnanswered, repeats } })).resolves.toBe("inv_supp");
     sentAsFirst();
     expect(stored()[0]).toMatchObject({ supplementaryRetry: repeatsUnanswered, createSending: { firstSentAt: null, earlierSendUnanswered: false } });
     // What is recorded of it is read from the lines that went, and those are planned no other GST.
     expect(mocks.planSupplementaryInvoiceLines).not.toHaveBeenCalled();
-    expect(mocks.recordSupplementaryInvoiceManifest).toHaveBeenCalledWith(expect.objectContaining({ lines: firstBody().lineItems, sentLines: firstBody().lineItems, taxOverrides: null, priceLines: { mode: "AS_FIRST_SENT" } }));
+    expect(mocks.recordSupplementaryInvoiceManifest).toHaveBeenCalledWith(expect.objectContaining({ lines: firstBody().lineItems, sentLines: firstBody().lineItems, taxOverrides: null, priceLines: { mode: "AS_FIRST_SENT" }, itemisedShareTaskIds: ["share-then"] }));
+    // Kept for the next repeat too, by when the shares settled by now may be more.
+    expect(stored()[0]).toMatchObject({ itemisedShareTaskIds: ["share-then"] });
+  });
+
+  it("MUTATION: a repeat is never sent to another contact, though the send it repeats was another row's (ALP-1179)", async () => {
+    const mayRepair: boolean[] = [];
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(async (options) => {
+      mayRepair.push(!options.repairExistingLink);
+      return options.run({ contactId: "contact_1" });
+    });
+    const repeats = { operationId: "op_q", invoices: [firstBody()], priceLines: null, itemisedShareTaskIds: [], firstUsedAt: new Date(Date.now() - 2 * 60_000).toISOString() };
+    await createXeroSupplementaryInvoice({ ...params, retryClaim: { ...claim, retry: { ...retry, repeatsUnansweredSend: true }, repeats } });
+    await createXeroSupplementaryInvoice(params);
+    expect(mayRepair).toEqual([false, true]);
   });
 
   it.each([true, undefined])("MUTATION: tried once only where asked, both writes: a settling share never waits out a rate limit (%s, ALP-1179)", async (tryOnce) => {

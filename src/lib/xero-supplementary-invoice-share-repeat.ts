@@ -12,7 +12,7 @@ import { asArray, asRecord, readNumber, readString } from "@/lib/xero-json";
 import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-payload";
 import { readStoredInvoiceTotalCents, recordedRepairPayment } from "@/lib/xero-partial-invoice-repair-amount";
 import { isStandingInvoiceLink, readCreateSendingStamp, readSupplementaryInvoiceAttempts, sameChanges, type StoredSend } from "@/lib/xero-supplementary-invoice-attempts";
-import { planSupplementaryInvoiceRetry, type SupplementaryRetrySource } from "@/lib/xero-supplementary-invoice-retry-source";
+import { newestFirst, planSupplementaryInvoiceRetry, readSupplementaryPayload, type SupplementaryRetrySource } from "@/lib/xero-supplementary-invoice-retry-source";
 
 /**
  * ALP-1179 (`INV-PAY-183`): A SHARE THAT SETTLES AFTER A LOST REPLY.
@@ -40,7 +40,7 @@ async function attemptToRepeat(bookingModificationId: string): Promise<(Repeated
   const { rows } = await readSupplementaryInvoiceAttempts(prisma, { localModel: "BookingModification", changeIds: [bookingModificationId] });
   const failed = rows
     .filter((row) => row.localId === bookingModificationId && row.status === "FAILED" && row.manuallyResolvedAt === null)
-    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || (left.id < right.id ? 1 : -1));
+    .sort(newestFirst);
   for (const row of failed) {
     const plan = await planSupplementaryInvoiceRetry(row);
     if (plan?.kind === "replay" && plan.repeats) return { operationId: row.id, source: plan.source, repeats: plan.repeats };
@@ -55,8 +55,8 @@ const onlyInvoice = (invoices: unknown) => {
 
 /** What a queued request asked for that must not have moved: its amount, whether it records a payment, and which card payment. */
 const askedFor = (row: Pick<XeroSyncOperation, "requestPayload">) => {
-  const request = asRecord(row.requestPayload);
-  return { cents: supplementaryInvoiceBilledCents(request), recordPayment: request?.recordPayment !== false, paymentIntentId: readString(request?.paymentIntentId) };
+  const request = readSupplementaryPayload(row.requestPayload);
+  return { cents: supplementaryInvoiceBilledCents(row.requestPayload), recordPayment: request?.recordPayment !== false, paymentIntentId: request?.paymentIntentId ?? null };
 };
 
 /**

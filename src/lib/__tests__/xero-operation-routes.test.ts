@@ -685,13 +685,22 @@ describe("Xero operation admin retry routes", () => {
       expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: "xero.operation.marked_non_replayable" }), txClient);
     });
 
-    it("MUTATION: Mark non-replayable answers the same 409 where a retry was found beside it, and where the row had moved", async () => {
-      mocks.markSupplementaryInvoiceAttempt.mockResolvedValueOnce({ outcome: "overtaken", beside: beside() });
-      const overtaken = await press(markNonReplayableOperation);
-      expect(overtaken.status).toBe(409);
-      await expect(overtaken.json()).resolves.toEqual({
-        error: "This invoice is already queued or being sent again, so marking this attempt would not stop it. Wait for that to finish, then check Xero.",
-      });
+    it("MUTATION: Mark non-replayable answers 409 where a retry was found beside it, saying whether to wait, to end a stuck one or to look, and where the row had moved", async () => {
+      const refusal = async (found: Record<string, unknown>) => {
+        mocks.markSupplementaryInvoiceAttempt.mockResolvedValueOnce({ outcome: "overtaken", beside: beside(found) });
+        const response = await press(markNonReplayableOperation);
+        expect(response.status).toBe(409);
+        return ((await response.json()) as { error: string }).error;
+      };
+      const wait = "This invoice is already queued or being sent again, so marking this attempt would not stop it. Wait for that to finish, then check Xero.";
+      await expect(refusal({})).resolves.toBe(wait);
+      await expect(refusal({ status: "PENDING", startedAt: null })).resolves.toBe(wait);
+      await expect(refusal({ startedAt: new Date(0) })).resolves.toMatch(/looks stuck \(operation op_beside\), so this one was not marked non-replayable\. Use Mark failed on that operation/);
+      for (const status of ["SUCCEEDED", "FAILED"]) {
+        const ran = await refusal({ status, completedAt: new Date() });
+        expect(ran).toMatch(/while you pressed this \(operation op_beside\), so this one was not marked non-replayable\. Check that operation and Xero/);
+        expect(ran).not.toMatch(/Wait for|resolved/);
+      }
 
       mocks.xeroOperationUpdateMany.mockResolvedValue({ count: 0 });
       const lost = await press(markNonReplayableOperation);

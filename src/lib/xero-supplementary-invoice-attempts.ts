@@ -280,6 +280,8 @@ function keyOf(row: KeyedRow): string | null {
 }
 /** Whether two rows send one Xero request: the same key, which a retry's row shares with the row it replays. */
 export const sharesKey = (row: KeyedRow, other: KeyedRow) => other.id === row.id || (keyOf(row) !== null && keyOf(other) === keyOf(row));
+/** The same, where a row that never said its key may share any other's: its retry's row has one and it has none (ALP-1179). */
+export const mayShareKey = (row: KeyedRow, other: KeyedRow) => keyOf(row) === null || sharesKey(row, other);
 
 /** When Xero first heard `key`, on any try any of `rows` wrote down; null where none did. */
 export function keyFirstUsedAt(key: string, rows: readonly Pick<AttemptRow, "requestPayload">[]): string | null {
@@ -344,6 +346,8 @@ export interface StoredSend {
   invoices: unknown[];
   /** How its lines were built, stored beside them. */
   priceLines: unknown;
+  /** The settled review shares those lines itemise; null where the row does not say which (the previous version's). */
+  itemisedShareTaskIds: string[] | null;
   /** When Xero first heard the key, as far as any row knows. */
   firstUsedAt: string;
 }
@@ -368,7 +372,9 @@ export function storedSendToRepeat(row: AttemptRow, rows: readonly AttemptRow[])
   const firstUsedAt = [keyFirstUsedAt(first.stamp!.key, rows), first.stamp!.firstSentAt!].filter((at) => at !== null).sort()[0]!;
   const invoices = first.request!.invoices as unknown[];
   if (!xeroStillKnowsKey(firstUsedAt) || invoices.length !== 1 || holdsRedactionMark(invoices)) return "unrepeatable";
-  return { operationId: first.sent.id, invoices, priceLines: first.request!.priceLines ?? null, firstUsedAt };
+  const priceLines = first.request!.priceLines ?? null;
+  const itemisedShareTaskIds = stringsOf(first.request!.itemisedShareTaskIds) ?? (asRecord(priceLines)?.shareCount ? null : []);
+  return { operationId: first.sent.id, invoices, priceLines, itemisedShareTaskIds, firstUsedAt };
 }
 
 /**

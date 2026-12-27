@@ -9,7 +9,7 @@ import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { readAppliedCreditLedgerQueueType } from "@/lib/xero-applied-credit-operation-serialization";
-import { SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
+import { overtakenMarkRefusal } from "@/lib/xero-operation-resolve-guards";
 import { markSupplementaryInvoiceAttempt } from "@/lib/xero-supplementary-invoice-mark";
 import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
@@ -113,12 +113,12 @@ export async function POST(
     // ALP-1179: a retry sends a supplementary invoice on another row, so its mark is written under the keys a
     // retry claims that row under, and rolled back where one is found beside it.
     const marked = isRetriedCreate(operation)
-      ? (await markSupplementaryInvoiceAttempt(operation, { says: "one-request", write })).outcome
-      : (await prisma.$transaction(write)) ? "marked" : "lost";
-    if (marked === "overtaken") {
-      return NextResponse.json({ error: SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON }, { status: 409 });
+      ? await markSupplementaryInvoiceAttempt(operation, { says: "one-request", write })
+      : { outcome: (await prisma.$transaction(write)) ? "marked" as const : "lost" as const };
+    if (marked.outcome === "overtaken") {
+      return NextResponse.json({ error: overtakenMarkRefusal(marked.beside, "non-replayable") }, { status: 409 });
     }
-    if (marked === "lost") {
+    if (marked.outcome === "lost") {
       return NextResponse.json(
         { error: "A retry is running on this operation; try again when it finishes." },
         { status: 409 }
