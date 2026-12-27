@@ -1351,7 +1351,7 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     const { installXeroRequestTimeLimit } = await import("@/lib/xero-request-time-limit");
     const request: { signal?: AbortSignal } = {};
     createInvoices.mockImplementation(async () => {
-      installXeroRequestTimeLimit({ accountingApi: { setDefaultAuthentication: (hook: { applyToRequest: (request: object) => void }) => hook.applyToRequest(request) } } as never);
+      installXeroRequestTimeLimit({ setDefaultAuthentication: (hook) => { void hook.applyToRequest(request as never); } });
       return { body: { invoices: [{ invoiceID: "inv_supp", invoiceNumber: "INV-0042" }] } };
     });
     await expect(createXeroSupplementaryInvoice(params)).resolves.toBe("inv_supp");

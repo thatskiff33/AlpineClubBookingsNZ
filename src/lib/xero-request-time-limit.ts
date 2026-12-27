@@ -24,9 +24,13 @@ const applyTimeLimit = (request: { signal?: unknown }): void => {
   if (signal) request.signal = signal;
 };
 
-/** Makes `xero`'s accounting requests keep the limit their caller runs under. xero-node asks this hook before every request. */
-export function installXeroRequestTimeLimit(xero: XeroClient): void {
-  xero.accountingApi.setDefaultAuthentication({ applyToRequest: applyTimeLimit });
+/**
+ * Makes a client's accounting requests keep the limit their caller runs under.
+ * xero-node asks this hook before every request. Setting it sends nothing, so it
+ * takes only the hook's setter and is not a `callXeroApi` request.
+ */
+export function installXeroRequestTimeLimit(accountingApi: Pick<XeroClient["accountingApi"], "setDefaultAuthentication">): void {
+  accountingApi.setDefaultAuthentication({ applyToRequest: applyTimeLimit });
 }
 
 /**

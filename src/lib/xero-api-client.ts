@@ -189,7 +189,7 @@ async function buildAuthenticatedXeroClient(
 
   const xero = await createXeroClient();
   await xero.initialize();
-  installXeroRequestTimeLimit(xero); // ALP-1154: for the calls that ask for one.
+  installXeroRequestTimeLimit(xero.accountingApi); // ALP-1154: for the calls that ask for one.
   xero.setTokenSet({
     access_token: tokens.accessToken,
     refresh_token: tokens.refreshToken,

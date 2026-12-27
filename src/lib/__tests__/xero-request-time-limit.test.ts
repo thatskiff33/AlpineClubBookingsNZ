@@ -31,7 +31,7 @@ describe("withXeroRequestTimeLimit, on the wire (ALP-1154)", () => {
     await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
     const xero = new XeroClient({ clientId: "a", clientSecret: "b", redirectUris: ["http://localhost"], scopes: [] });
     xero.accountingApi.basePath = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    installXeroRequestTimeLimit(xero);
+    installXeroRequestTimeLimit(xero.accountingApi);
     return xero;
   }
   const create = (xero: XeroClient, key: string) => xero.accountingApi.createInvoices("tenant", { invoices: [] }, undefined, undefined, key);
