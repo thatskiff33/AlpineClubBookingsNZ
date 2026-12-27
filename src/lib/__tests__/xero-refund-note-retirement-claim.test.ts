@@ -168,6 +168,12 @@ describe("which links are a standing retirement", () => {
     expect(undoneFollowUpCreditNoteId(null, "pay-1")).toBeNull();
   });
 
+  it("lists a note's open follow-ups in id order, each once, whichever of its payment links reads them", async () => {
+    const db = fakeDb({ followUps: [{ id: "task-2", status: "OPEN", amountCents: 7_000 }, { id: "task-1", status: "OPEN", amountCents: 5_000 }, { id: "task-0", status: "COMPLETED", amountCents: 1_000 }] });
+    const open = await claim.openFollowUpsOf(asTx(db), [link(), link({ id: "link-request", role: "REFUND_REQUEST_CREDIT_NOTE" }), link({ id: "link-change", localModel: "BookingModification", localId: "mod-1" })]);
+    expect(open.map((task) => task.id)).toEqual(["task-1", "task-2"]);
+  });
+
   it("MUTATION: tells the note's own keys on a payment, picks included, from another note's, another payment's and a freed one", () => {
     const own = "bank-refund-void:pay-1:cn-1";
     for (const key of [own, `${own}:line-1`]) expect(isBankRefundVoidKeyOfNote(key, "pay-1", "cn-1")).toBe(true);
@@ -504,6 +510,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     it.each<[string, () => ReturnType<typeof fakeDb>, string]>([
       ["the older note is for the same amount, so may be a second copy", () => beside({}, 12_000), ALREADY_COVERED],
       ["its hand-back paid less than the note records", () => beside({ handBackCents: 11_999 }), TOO_MUCH],
+      ["a note an officer resolved by hand is for the same amount and names no refund", () => { h.coverage.mockResolvedValue({ unreadableOperationIds: [], countedRows: [{ operationId: "op-1", handBackTaskId: null, amountCents: 12_000 }] }); return beside(); }, TOO_MUCH],
       ["the note names no hand-back", () => { const db = beside(); h.handBackOf.mockResolvedValue(null); return db; }, TOO_MUCH],
       ["with both, more would show refunded than was paid", () => beside({ paidCents: 14_999 }), "with it, this payment would show more refunded than was paid"],
     ])("MUTATION: not when %s", async (_name, state, because) => {
