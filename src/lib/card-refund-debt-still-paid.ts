@@ -353,7 +353,7 @@ export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<
  * WHICH REFUNDS. One Stripe lists now, that counts, that no slice is marked with but one a bank transfer had already paid
  * (`markedSincePaidByBank`), that no officer said paid none of the debts, and that the owed figure places on nothing, on this row, or on a
  * row closed by bank before it was recorded. One placed on another open row
- * is that row's to be held on, by this same rule when it runs, unless that row may be being sent now (`isRowBeingWorked`) and is not held on it.
+ * is that row's to be held on, by this same rule when it runs, unless that row may be being sent now (`isRowBeingWorked`).
  *
  * WHAT IS LEFT OVER. Each was made for the debt that names it (`ownRefundIds`), or the slices the app's own could have been made for,
  * or, from the Stripe dashboard, every debt of its charge and amount raised by then. Where one of those is unpaid it takes its own
@@ -437,7 +437,7 @@ export function refundsBeyondDebtsOn({
     if (!listed.has(id) || (marked.has(id) && !links.setAside.has(id)) || paidNone.has(id)) continue;
     const on = rows.find((row) => row.id === placedOn.get(id));
     const paidLate = on && bankCloses.has(on.id) && (links.setAside.has(id) || recordedAfterClose(on, refund.createdAt));
-    if (on && on.id !== operationId && !paidLate && (!isRowBeingWorked(on) || refundsToCheckIn(on.lastError).includes(id))) continue;
+    if (on && on.id !== operationId && !paidLate && !isRowBeingWorked(on)) continue;
     const ends = madeFor(refund).flatMap((fit) => debtEnds(fit, links)).map((end) => ({ end, paid: paidAt(end, id) }));
     if (ends.length === 0) continue;
     let left = refund.amountCents;

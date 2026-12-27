@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PaymentSource, PaymentStatus } from "@prisma/client";
 import type Stripe from "stripe";
 
-const { list, record, updateMany, claimFindUnique, paymentFindUnique, closesFindMany, cancelledFindFirst, liveAnswered, lockPayment, transaction, calls } = vi.hoisted(() => ({
-  list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), claimFindUnique: vi.fn(), paymentFindUnique: vi.fn(), closesFindMany: vi.fn(), cancelledFindFirst: vi.fn(), liveAnswered: vi.fn(), lockPayment: vi.fn(), transaction: vi.fn(),
+const { list, record, updateMany, claimFindUnique, paymentFindUnique, closesFindMany, cancelledFindFirst, liveAnswered, lockPayment, transaction, holdRow, calls } = vi.hoisted(() => ({
+  list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), claimFindUnique: vi.fn(), paymentFindUnique: vi.fn(), closesFindMany: vi.fn(), cancelledFindFirst: vi.fn(), liveAnswered: vi.fn(), lockPayment: vi.fn(), transaction: vi.fn(), holdRow: vi.fn(),
   /** The Payment row lock, the evidence read and the mark, in the order they ran. */
   calls: [] as string[],
 }));
@@ -39,7 +39,6 @@ import { unretryableRecoveryCause } from "@/lib/recovery-unretryable-cause";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
 import * as dashboardAnswers from "@/lib/card-refund-dashboard-answer-store";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
-import { heldPaymentRecoveryClaimWhere } from "@/lib/payment-recovery-constants";
 import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 
 const arose = new Date("2026-06-30T12:00:00.750Z");
@@ -50,6 +49,7 @@ const args = {
   stripeKeyPrefix: "refund_test",
   plan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }],
   transactions: [captured("transaction-test", "pi_test")],
+  holdRow,
 };
 function refund(overrides: Record<string, unknown> = {}): Stripe.Refund {
   return { id: "re_test", amount: 4000, currency: "nzd", status: "succeeded", charge: "ch_test", payment_intent: "pi_test", created: Math.floor(arose.getTime() / 1000), metadata: {}, ...overrides } as Stripe.Refund;
@@ -68,6 +68,7 @@ const evidence = (recoveryOperations: unknown[], refunds: unknown[]) => paymentF
 beforeEach(() => {
   calls.length = 0;
   updateMany.mockReset().mockImplementation(async () => (calls.push("mark"), { count: 1 }));
+  holdRow.mockReset().mockImplementation(async () => (calls.push("held"), true));
   claimFindUnique.mockReset().mockResolvedValue({ id: "operation-test" });
   lockPayment.mockReset().mockImplementation(async () => void calls.push("lock"));
   paymentFindUnique.mockReset().mockImplementation(async () => (calls.push("read"), { recoveryOperations: [ownRow()], refunds: [], dashboardRefundAnswers: [] }));
@@ -506,9 +507,10 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
     expect(error).toMatchObject({ stripeRefundIds: ["re_app"] });
     expect(list.mock.calls.map(([intent]) => intent)).toEqual(["pi_test", "pi_other"]);
     expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ paymentTransactionId: "transaction-other", fallbackPaymentIntentId: "pi_other" }));
-    // Why it is held is written before the lock is let go, on this run's claim: another worker's reading finds the refund used.
-    expect(calls).toEqual(["lock", "read", "mark"]);
-    expect(updateMany).toHaveBeenCalledExactlyOnceWith({ where: heldPaymentRecoveryClaimWhere(args.operation), data: { lastError: (error as Error).message } });
+    // The row is held before the lock is let go: another worker's reading finds the refund used, and one that fails next finds the row held.
+    expect(calls).toEqual(["lock", "read", "held"]);
+    expect(holdRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ paymentRecoveryOperation: { updateMany } }), (error as Error).message);
+    expect(updateMany).not.toHaveBeenCalled();
     expect(transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { maxWait: 10_000, timeout: 30_000 });
     expect(claimFindUnique).not.toHaveBeenCalled();
     // Which of two equal debts a refund is counted on first must not turn on how PostgreSQL returns them.
@@ -516,7 +518,7 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
   });
 
   it("MUTATION: a run whose claim another took holds nothing: that run asks for itself", async () => {
-    updateMany.mockResolvedValue({ count: 0 });
+    holdRow.mockResolvedValueOnce(false);
     const checked = checkCardRefundResend(both);
     await expect(checked).rejects.toThrow("claim changed");
     await expect(checked).rejects.not.toBeInstanceOf(UnattributedCardRefundBeforeResendError);

@@ -298,6 +298,7 @@ let refundCreatedSeconds = 0;
           plan: PLAN,
           transactions: [{ id: TRANSACTION_ID, stripePaymentIntentId: INTENT, source: "STRIPE", status: "SUCCEEDED" }],
           stripeKeyPrefix: "refund_race_5535",
+          holdRow: async () => false,
         }),
       ).rejects.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
     });

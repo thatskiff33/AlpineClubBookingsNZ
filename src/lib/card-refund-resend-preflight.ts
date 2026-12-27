@@ -83,7 +83,8 @@ export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeRese
 
 /**
  * ALP-1129 (`INV-PAY-186`): the hold for refunds that come to more than the debts they were for, where what is left over falls on this
- * row (`refundsBeyondDebtsOn`). It names no figure: which debt the money was for is what the officer settles.
+ * row (`refundsBeyondDebtsOn`). It names no figure: which debt the money was for is what the officer settles. Thrown only once the row
+ * has been held with these words, so the runner writes nothing more for it.
  */
 export class RefundsBeyondDebtsBeforeResendError extends UnattributedCardRefundBeforeResendError {
   constructor(stripeRefundIds: string[], outsideAppRefundIds: readonly string[]) {
@@ -104,6 +105,8 @@ type PreflightInput = {
   /** Every charge of the payment: those the plan does not refund can hold a refund that paid its debt (`INV-PAY-186`). */
   transactions: readonly Charge[];
   stripeKeyPrefix: string;
+  /** Ends the caller's attempt held with these words, inside the transaction given; false where its claim was lost (`INV-PAY-186`). */
+  holdRow: (tx: Prisma.TransactionClient, message: string) => Promise<boolean>;
 };
 
 /**
@@ -121,6 +124,7 @@ export async function preflightCardRefundResend({
   plan,
   transactions,
   stripeKeyPrefix,
+  holdRow,
 }: PreflightInput): Promise<{ plan: RefundAllocationSlice[]; listedByTransaction: ReadonlyMap<string, readonly Stripe.Refund[]> }> {
   const listedByTransaction = new Map<string, readonly Stripe.Refund[]>();
   let updatedPlan = [...plan];
@@ -254,7 +258,7 @@ export async function preflightCardRefundResend({
     if (unexpected.length > 0) throw new UnattributedCardRefundBeforeResendError(unexpected);
     if (markError) throw markError;
   }
-  if (!owesNothing()) await holdRowCoveredByRefundsOfOtherDebts(operation, hasStoredPlan ? updatedPlan : null, [...listedByTransaction.values()].flat());
+  if (!owesNothing()) await holdRowCoveredByRefundsOfOtherDebts(operation, hasStoredPlan ? updatedPlan : null, [...listedByTransaction.values()].flat(), holdRow);
   await requireClaimStillHeld(operation);
   return { plan: updatedPlan, listedByTransaction };
 }
@@ -268,11 +272,13 @@ const CLAIM_CHANGED = "Refund preflight plan or claim changed (INV-PAY-147)";
  *
  * ONE SHORT TRANSACTION UNDER THE PAYMENT ROW, after every provider read. The refund recorder, an officer's answer, Undo, "Paid another
  * way", a cancellation and the failed-later writer all hold that row, so each has committed and is read here, or waits. It writes one
- * thing: why this row is held, on this run's claim, so that another worker's reading under the same lock finds the refund already used
- * and does not hold its own row on it too. The runner's failure then writes the same words. STATED LIMIT: what commits between this and
- * Stripe's reply is not seen, as for every reading above, nor is a send that never asks here (`INV-PAY-186`).
+ * thing, on this run's claim: the row is held, for this reason (`holdRow`). So another worker's reading under the same lock finds the
+ * refund already used and does not hold its own row on it too, and a refund that fails next finds a held row to tell of. The email and
+ * the audit entry follow the commit. STATED LIMITS: a process that stops between that commit and the email leaves the row on Stuck States
+ * with nobody emailed, as after any failure. What commits between this and Stripe's reply is not seen, as for every reading above, nor
+ * is a send that never asks here (`INV-PAY-186`).
  */
-async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["operation"], plan: RefundAllocationSlice[] | null, listed: readonly Stripe.Refund[]): Promise<void> {
+async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["operation"], plan: RefundAllocationSlice[] | null, listed: readonly Stripe.Refund[], holdRow: PreflightInput["holdRow"]): Promise<void> {
   if (!listed.some((refund) => isRecordedRefundStatus(refund.status ?? "unknown"))) return;
   const held = await prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, operation.paymentId);
@@ -309,8 +315,7 @@ async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["op
     });
     if (holding.length === 0) return null;
     const hold = new RefundsBeyondDebtsBeforeResendError(holding, listed.filter((refund) => holding.includes(refund.id) && madeOutsideApp(refund)).map((refund) => refund.id));
-    const written = await tx.paymentRecoveryOperation.updateMany({ where: heldPaymentRecoveryClaimWhere(operation), data: { lastError: hold.message } });
-    if (written.count !== 1) throw new Error(CLAIM_CHANGED);
+    if (!(await holdRow(tx, hold.message))) throw new Error(CLAIM_CHANGED);
     return hold;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
   if (held) throw held;

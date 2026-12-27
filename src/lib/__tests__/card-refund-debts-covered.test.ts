@@ -280,8 +280,6 @@ describe("whose debt what is left over falls on", () => {
   it("MUTATION: a debt already held on it keeps it, so one raised since is sent, equal or not", () => {
     expect(holding([A, held("B", 9, ["re_y"]), C], [X, Y])).toEqual([]);
     expect(holding([A, held("B", 9, ["re_y"], sizes(13_000)), C], [X, Y])).toEqual([]);
-    // Still being held by another worker: its words are written before its status is.
-    expect(holding([A, held("B", 9, ["re_y"], { status: "PROCESSING", attempts: 1 }), C], [X, Y])).toEqual([]);
     // Held on another refund, it takes none of this one.
     expect(holding([A, held("B", 9, ["re_other"]), C], [X, Y])).toEqual(["re_y"]);
   });
@@ -324,9 +322,8 @@ describe("whose debt what is left over falls on", () => {
     const made = { re_y: sentFor(A) };
     expect(holding([A, row("C", 1, { status: "PENDING", attempts: 0 }), B], [X, Y], { made })).toEqual(["re_y"]);
     expect(holding([A, row("C", 1, { attempts: 5, nextRetryAt: null }), B], [X, Y], { made })).toEqual([]);
-    // Its worker has written why it is held, and not yet that it is: it keeps the refund.
-    expect(holding([A, held("C", 1, ["re_y"], { status: "PROCESSING", attempts: 1 }), B], [X, Y], { made })).toEqual([]);
-    expect(holding([A, held("C", 1, ["re_other"], { status: "PROCESSING", attempts: 1 }), B], [X, Y], { made })).toEqual(["re_y"]);
+    expect(holding([A, row("C", 1, { status: "PROCESSING", attempts: 1 }), B], [X, Y], { made })).toEqual(["re_y"]);
+    expect(holding([A, held("C", 1, ["re_y"]), B], [X, Y], { made })).toEqual([]);
   });
 
   it("MUTATION: slices of the plan being sent that are already made take none of it, and the plan is this run's, not the stored one", () => {

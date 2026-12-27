@@ -43,16 +43,14 @@ import {
   refundPaymentTransactions,
   reserveCardRefundAttempt,
   upsertPaymentIntentTransaction,
-  PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,
   planCardRefundFromLedger,
   type RefundAllocationSlice,
 } from "@/lib/payment-transactions";
 import { readPlanlessRowCardPlanHeldBack } from "@/lib/card-plan-held-back";
 // #3372: the one plan parser, shared with the "Refunds owed" net-out.
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
-import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
-import { auditHeldCardRefund, writtenHoldStillStanding } from "@/lib/card-refund-written-hold";
-import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
+import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, RefundsBeyondDebtsBeforeResendError, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
+import { auditHeldCardRefund, holdRowUnderPaymentLock } from "@/lib/card-refund-row-hold";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { refundPlanOrRetryRefusals, settledDoorCloseWon } from "@/lib/refused-card-refund-retry";
@@ -1263,9 +1261,6 @@ export async function markPaymentRecoveryOperationFailed({
    * threshold, because it also fences `attempts`: the claim increments it as it
    * rewrites `processingStartedAt`, and a terminal failure raises it to the
    * ceiling in the write that sets FAILED and clears `processingStartedAt`.
-   *
-   * ALP-1129: and `lastError` to be what was read, so a hold a slow worker writes
-   * after that read keeps its words (`INV-PAY-186`). The next sweep finishes it.
    */
   fromProcessingStartedAt?: Date | null;
   /**
@@ -1294,7 +1289,7 @@ export async function markPaymentRecoveryOperationFailed({
 }): Promise<PaymentRecoveryFailureOutcome> {
   // Both fences apply when both are given: each is its own clause, so neither
   // can overwrite the other's `processingStartedAt`.
-  const claimFence = fromProcessingStartedAt === undefined ? undefined : { processingStartedAt: fromProcessingStartedAt, lastError: operation.lastError };
+  const claimFence = fromProcessingStartedAt === undefined ? undefined : { processingStartedAt: fromProcessingStartedAt };
   const attemptFence = fromAttempts === undefined ? undefined : { attempts: fromAttempts, processingStartedAt: { not: null } };
   const marked = await (client ?? prisma).paymentRecoveryOperation.updateMany({
     where: {
@@ -1596,7 +1591,10 @@ async function failPaymentRecoveryOperation(
     ? error.message
     : await unretryableRecoveryCause(operation, error);
   const terminal = cause !== null || operation.attempts >= MAX_PAYMENT_RECOVERY_ATTEMPTS;
-  const outcome = await markPaymentRecoveryOperationFailed({
+  // `INV-PAY-186`: the reading that throws this one has failed the row already (`holdRowUnderPaymentLock`).
+  const held = error instanceof RefundsBeyondDebtsBeforeResendError;
+  if (held) await alertExhaustedPaymentRecoveryOperation(operation, error.message, format);
+  const outcome = held ? "failed" : await markPaymentRecoveryOperationFailed({
     operation,
     format,
     message: cause ?? errorMessage(error),
@@ -1759,49 +1757,25 @@ async function resetStaleProcessingOperations(format: ClubFormat) {
   });
 
   for (const operation of stale) {
-    if (refundsToCheckIn(operation.lastError).length === 0) await failStaleOperation(operation, null, format);
-    else await finishOrRetryWrittenHold(operation, format);
+    const terminal = operation.attempts >= MAX_PAYMENT_RECOVERY_ATTEMPTS;
+
+    await markPaymentRecoveryOperationFailed({
+      operation,
+      format,
+      message: terminal
+        ? "Payment recovery worker timed out on the final attempt before completion."
+        : "Payment recovery worker timed out before completion.",
+      terminal,
+      nextRetryAt: new Date(),
+      fromStatuses: STALE_PROCESSING_RECOVERY_STATUSES,
+      // The exact attempt this loop read. See the parameter's docblock: without
+      // it, a row re-claimed between the read and this write is killed mid-flight
+      // by a fence that only looks at status.
+      fromProcessingStartedAt: operation.processingStartedAt,
+      // #4083: and the attempt it read, in the same fence.
+      fromAttempts: operation.attempts,
+    });
   }
-}
-
-/** The sweep's one write of a stale row: `held`, a hold its worker had written and that still stands, ends it in those words. */
-async function failStaleOperation(operation: PaymentRecoveryOperation, held: string | null, format: ClubFormat, join: Pick<Parameters<typeof markPaymentRecoveryOperationFailed>[0], "client" | "deferAlert"> = {}) {
-  const terminal = held !== null || operation.attempts >= MAX_PAYMENT_RECOVERY_ATTEMPTS;
-  const message = held ?? (terminal ? "Payment recovery worker timed out on the final attempt before completion." : "Payment recovery worker timed out before completion.");
-  const outcome = await markPaymentRecoveryOperationFailed({
-    operation,
-    format,
-    message,
-    terminal,
-    nextRetryAt: new Date(),
-    fromStatuses: STALE_PROCESSING_RECOVERY_STATUSES,
-    // The exact attempt this loop read. See the parameter's docblock: without
-    // it, a row re-claimed between the read and this write is killed mid-flight
-    // by a fence that only looks at status.
-    fromProcessingStartedAt: operation.processingStartedAt,
-    // #4083: and the attempt it read, in the same fence.
-    fromAttempts: operation.attempts,
-    ...join,
-  });
-  return { held, message, outcome };
-}
-
-/**
- * `INV-PAY-186`: the worker had already decided to hold this row, and said why. Whether that still stands is read, and the row is
- * written, under the Payment row (`INV-LOCK-002`: Payment, then the recovery row; no provider call). The officers' email and the
- * audit entry follow the commit. A payment that cannot be read or locked leaves its row for the next sweep, not the batch behind it.
- */
-async function finishOrRetryWrittenHold(operation: PaymentRecoveryOperation, format: ClubFormat) {
-  const written = await prisma.$transaction(async (tx) => {
-    await lockPaymentForRefundedTotal(tx, operation.paymentId);
-    return failStaleOperation(operation, await writtenHoldStillStanding(tx, operation), format, { client: tx, deferAlert: true });
-  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS).catch((err: unknown) => {
-    logger.error({ err, operationId: operation.id }, "Could not finish the card refund hold a stopped worker had written; the next sweep tries again (INV-PAY-186)");
-    return null;
-  });
-  if (written?.outcome !== "failed") return;
-  await alertExhaustedPaymentRecoveryOperation(operation, written.message, format);
-  if (written.held !== null) await auditHeldCardRefund(operation, written.held, refundsToCheckIn(written.held));
 }
 
 async function markSupersededTransactionFailed(
@@ -2036,6 +2010,7 @@ async function processRefundSupersededPaymentOperation(
     stripeKeyPrefix: operation.idempotencyKey,
     plan: persistedPlan ?? [{ paymentTransactionId: refreshedTransaction.id, amountCents: operation.amountCents }],
     transactions: [refreshedTransaction, ...otherCharges],
+    holdRow: holdRowUnderPaymentLock(operation, format),
   });
 
   // #4699: sized on the ledger AFTER the preflight records what Stripe lists. Another door's refund
@@ -2239,6 +2214,7 @@ async function processBookingModificationRefundOperation(
         .filter((row) => row.amountCents - row.refundedAmountCents > 0)
         .map((row) => ({ paymentTransactionId: row.id, amountCents: row.amountCents })),
     transactions: payment.transactions,
+    holdRow: holdRowUnderPaymentLock(operation, format),
   });
   if (plan) plan = preflightPlan;
 

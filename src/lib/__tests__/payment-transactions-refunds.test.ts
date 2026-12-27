@@ -939,7 +939,7 @@ describe("multi-transaction refund allocation (#1097)", () => {
     expect(ctx.refunds.size).toBe(0);
     // Stripe forgot its keys after 24 hours. Every subsequent send is new money.
     remembered.clear();
-    const after = await checkCardRefundResend({ operation, plan, stripeKeyPrefix: operation.idempotencyKey, transactions: ctx.transactions.map((row) => ({ ...row, status: row.status as PaymentStatus })) });
+    const after = await checkCardRefundResend({ operation, plan, holdRow: async () => false, stripeKeyPrefix: operation.idempotencyKey, transactions: ctx.transactions.map((row) => ({ ...row, status: row.status as PaymentStatus })) });
     expect(after).toEqual([{ ...plan[0], madeRefundId: "re_made_0" }, plan[1]]);
     await refundPlanOrRetryRefusals({ operation, plan: after, format: CLUB_FORMAT_TEST, refund: send });
     expect(mocks.processRefund).toHaveBeenCalledTimes(2);

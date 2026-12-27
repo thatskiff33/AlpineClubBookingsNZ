@@ -31,12 +31,12 @@ import { sameCardDebt } from "@/lib/refund-slice-evidence";
  *   cap made read nothing, and that names no refund to wait for, is not told of: it is on Stuck States, as before.
  * - A row held because the payment's refunds came to more than its other debts (`INV-PAY-186`) is told of whichever refund on the payment
  *   fails: one fewer counts, so it may be owed in full, and the refund it names may be what another debt needs now (`owed-on-held-row` too).
+ *   One that reads as paid in full, by a refund that still counts, is not: the row this failure raises is what is owed.
  * - A row with tries left needs neither: its next run finds the refund failed, and sends.
  * - A row a worker holds is not refused or waited for. If that run read Stripe before the failure, it either finds the
  *   refund refused in the ledger and sends, or holds the row and tells the officers to check a refund that by then shows failed.
- *   One that stopped after writing why it holds the row and before holding it is the stale sweep's: that decides under this same lock,
- *   so it either sees the failure and has the row tried again, or has held the row, which is then told of here (`writtenHoldStillStanding`).
- *   STATED LIMIT: a failure recorded in the moment between a live run's two writes leaves the words it wrote first, and nobody is told.
+ *   A hold for more refunds than debts (`INV-PAY-186`) is decided and written under this same lock, so it either sees the failure or is
+ *   told of here.
  * - A refund that is not the club's (`not-resent`) can be the other half of such a pair: the debt had closed on the app's own,
  *   which failed first and is owed on a row. Its message tells an officer to pay the member, so it says there may be a row for
  *   the same money (`not-resent-may-be-held`), and what that row owes: the one held on this refund, whatever its amount, or
