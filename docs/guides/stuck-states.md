@@ -654,7 +654,8 @@ and compare it with everything they were owed. Then:
   this row does not offer Paid another way" says.
 - **They have had none of it.** Pay them and close it with **Paid another way**.
 
-If Stripe later fails one of the refunds named, the debt it was for is owed again.
+If Stripe later fails any refund on the payment, the debt it was for is owed again,
+the row says so and officers are emailed.
 The row may then not offer **Paid another way** or **Try the card again**: see "When
 this row does not offer Paid another way" under
 [Close a card refund Stripe gave up on](#close-a-card-refund-stripe-gave-up-on).
@@ -665,11 +666,13 @@ cancellation, goes without the check. So does a refund out of a group
 organiser's card payment. If a member had already been refunded
 twice, check what they have had before you make a change that refunds them again.
 
-The app compares amounts. A dashboard refund in an amount that matches none of
-the payment's debts is read as goodwill and stops nothing. If a debt was paid a
-second time that way, say $50.00 and then $30.00 for an $80.00 debt, the app does
-not see it, and still sends a later refund that is owed. Count what the member
-has had yourself before the next change that refunds them.
+A refund counts for a debt only when it was made on the same card charge as that
+debt and for its exact amount. The app reads any other dashboard refund as goodwill,
+and it stops nothing (ALP-1203). If a debt was paid a second time that way, say
+$50.00 and then $30.00 for an $80.00 debt, or $80.00 on the booking's other card
+charge before the next refund was owed, the app does not see it, and still sends a
+later refund that is owed. Count what the member has had yourself before the next
+change that refunds them.
 
 The app can also stop a refund that is still owed, because it cannot see what
 another one was for:
@@ -677,10 +680,30 @@ another one was for:
 - **A goodwill refund** made in the Stripe dashboard on the same card charge, for
   the same amount as an earlier debt, after that debt was paid and before this one
   arose. It looks like a second payment of the earlier debt. Pay the member and
-  use **Paid another way**.
+  use **Paid another way**. The app cannot tell what the refund was for, so it then
+  stops the next refund the payment owes too, and every one after it: check each the
+  same way.
 - **A dashboard refund of any amount on another card charge of the same booking**,
   made after this debt arose, with nobody having said what it paid. Record that it
   paid none of these debts, then use **Try the card again**.
+
+#### Another card charge the app could not read
+
+The email and the row say "The app could not read the refunds on another card
+charge of this payment", and name that charge. The app checks every card charge of
+the payment before it retries a refund, so while one can't be read it sends nothing.
+The charge the refund is for is not the problem.
+
+- **Stripe did not answer.** The app tried five times. Look at the refunds on the
+  named charge in the Stripe dashboard. If none of them paid this debt, use **Try
+  the card again** once Stripe is answering, or **Paid another way** if that button
+  is not offered.
+- **Stripe says it has no such charge.** The app stops on the first try. Look for
+  the charge in the Stripe dashboard, in live and in test mode. If it is there, tell
+  whoever looks after the site: the app may be reading the wrong account or mode. If
+  it isn't, **Try the card again** will stop here again: count what the member has
+  had back, pay what is still owed and use **Paid another way**. Every later card
+  refund retried on this payment stops the same way.
 
 #### When a match can't be undone
 

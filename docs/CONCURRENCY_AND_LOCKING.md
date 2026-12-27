@@ -9708,7 +9708,9 @@ itself is the runner's guarded terminal failure, as above, with the same words.
 A refund can have paid a debt twice on any of the payment's charges, so the
 preflight first lists and records the captured charges the plan does not refund,
 each as above and outside every transaction: one extra Stripe request a charge.
-A read that fails sends nothing and retries. When the row's own charges show
+A read that fails sends nothing and retries, naming that charge
+(`OtherCardChargeUnreadError`); where Stripe says it has no such charge, no retry
+can help, so the row stops at once for an officer. When the row's own charges show
 every slice made, it neither lists the others nor takes this reading. When Stripe
 lists no refund that counts, it takes no reading either.
 
@@ -9730,15 +9732,28 @@ from the moment its reason is written. Otherwise the first row to ask is held,
 whole. The refund is never left for another waiting row: a door may send that row,
 or the app may give up on it, without this reading. The one exception is a refund
 the owed figure already places on another open row that nobody can be sending: it
-is that row's. No cent of a refund therefore holds two rows, whichever runs first
-or if both run at once; one larger than the first row's debt can hold the next on
-what is left. A worker that stops after writing the reason and before the failure
-leaves a `PROCESSING` row that names its refunds. The stale sweep finishes that
-hold with its own words and its audit entry (`writtenHoldStillStanding`), and does
-not queue it again, because the next claim would clear the names. Where every
-refund named has failed since, it queues the row like any other. Its fence also
-holds `lastError` to what it read, so a hold a slow worker writes meanwhile is
-left for the next sweep.
+is that row's. This hold therefore puts no cent of a refund on two rows, whichever
+runs first or if both run at once; one larger than the first row's debt can hold
+the next on what is left. The hold for the app's own refund (`INV-PAY-147`, #5535)
+is another rule, about one row, so the two can name the same refund.
+
+A worker that stops after writing the reason and before the failure leaves a
+`PROCESSING` row that names its refunds. The stale sweep takes the Payment row,
+reads whether that hold still stands (`writtenHoldStillStanding`) and writes the
+row in the same transaction (`finishOrRetryWrittenHold`), so no refund can fail,
+and no answer land, between the two. The officers' email and the audit entry
+follow the commit. A hold that stands is finished with its own words and not
+queued again, because the next claim would clear the names. It no longer stands
+where every refund named has failed, been marked on another row or been answered
+as paying none of the debts, or where any refund on the payment has failed since
+the claim: the row is queued like any other, and its next run decides afresh. The
+sweep's fence also holds `lastError` to what it read, so a hold a slow worker
+writes meanwhile is left for the next sweep. A payment it cannot lock leaves that
+one row for the next sweep.
+
+When any refund on the payment fails, a row this rule already holds is told of it
+(`tellOfHeldRows`, below): one fewer refund counts, so its words may no longer be
+true. It is not queued again.
 
 "Paid another way" keeps the refunds a held row names (`closedAfterHold`). It
 reads the row before it holds the Payment row, and a failure recorded in between
@@ -9749,18 +9764,27 @@ officer reads it again.
 Forced on real PostgreSQL in `card-refund-debts-covered.realdb.test.ts`: each
 writer waiting for the reading, both row orders, a second worker reading after the
 first has written its reason and before it has failed, the stale sweep finishing
-that hold, queueing it once its refund has failed and leaving one written since it
-read, and the gap below, where the recorder, a later failure,
-an Undo of another debt's match, another debt's "Paid another way" and a
-cancellation each commit, and "Paid another way" of the row being sent is refused.
+that hold, queueing it once any refund on the payment has failed, making a failure
+that lands while it decides wait, and leaving one written since it read, and the
+gap below, where the recorder, a later failure, an Undo of another debt's match,
+another debt's "Paid another way" and a cancellation each commit, and "Paid
+another way" of the row being sent is refused.
 
 Limits. What commits between this reading and Stripe's reply is not seen,
 including a refund by another worker already past its own reading: the next
 debt's reading sees it. A refund that the action raising it sends at once, before
 any recovery (the direct callers of `refundPaymentTransactions`), never takes
-this reading. Nor does a group's organiser-card refund: see below. The reading
-compares amounts: a second refund of a debt in an amount that fits no debt is
-read as goodwill and covers nothing, so a later debt is still sent.
+this reading. Nor does a group's organiser-card refund: see below. A refund
+counts for a debt only on the debt's own charge and for its exact amount. Any
+other is read as goodwill and covers nothing, so a later debt is still sent
+(ALP-1203). The other way about, one goodwill refund that does fit an earlier debt
+stays left over once an officer has paid the row it held by bank, so it holds
+every later debt in turn. A door can still be sending a row it raised when the
+runner claims and holds it, and its close takes no Payment row: the row is then
+paid by its own request, the refund it was held on is spare again, and another
+debt sent meanwhile on the strength of that hold has gone (ALP-1196). And a
+failure recorded between a live run's two writes, the reason and then the failed
+row, leaves the words it wrote first, and nobody is told.
 
 Counterparts reconciled for ALP-1129: #6088, #6049, #6047, #6045, #6027, #5949,
 #5918, #5906, #5887 and #5799, and by file also #6022, #5981 and #5939. None of
@@ -9915,11 +9939,13 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   to it, by the same compare-and-set. A held equal debt that owes more than before the
   delivery, because the refunds left now pay others, is written too: the payment is
   read once before the first decision and once after the last, under the same
-  Payment row lock. It never re-arms the row, because an officer may
+  Payment row lock. A row held on the payment's debts taken together
+  (`INV-PAY-186`) is written whichever refund on the payment failed. It never
+  re-arms the row, because an officer may
   have paid by bank before recording it. A row a worker holds is left alone: if its run
   read Stripe before the failure, it finds the refund refused in the ledger and
   sends, or holds the row and tells the officers to check a refund that by then
-  shows failed.
+  shows failed. If that worker stopped, the stale sweep decides under this lock.
 - **The same transaction ends by settling "none needed" credit notes** (#6010,
   `settleNoneNeededAfterFailure`): the voided notes' `XeroObjectLink` rows, last
   and `NOWAIT`. A busy one rolls the recording back, as above
