@@ -51,12 +51,12 @@ which by definition that booking is not. See
    original place again, and where the queues are ordered by join time alone,
    an older opt-in from another lodge counts ahead, including when that lodge
    reopens. It counts only entries at the same lodge whose nights overlap, so
-   two entries can both be #1 at different lodges or on stays that do not overlap. Where your club
-   lets members opt into another lodge and orders the queues by join time
-   alone, an older opt-in from another lodge counts ahead too. The number is
-   not a promise of who is offered next: a bed goes to the first entry whose
-   party fits, so a smaller party further back can be offered first. An entry
-   with an offer out shows the offer instead of a number.
+   two entries can both be #1 at different lodges or on stays that do not
+   overlap. Where your club lets members opt into another lodge and orders the
+   queues by join time alone, an older opt-in from another lodge counts ahead
+   too. The number is not a promise of who is offered next: a bed goes to the
+   first entry whose party fits, so a smaller party further back can be offered
+   first. An entry with an offer out shows the offer instead of a number.
 
    A [deactivated lodge](lodges.md#deactivate-a-lodge) gets no new offers.
    Its waitlist entries stay visible without numbers and receive no offers
