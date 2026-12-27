@@ -17,6 +17,7 @@ import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 
 vi.mock("server-only", () => ({}));
 
@@ -67,6 +68,9 @@ async function teardown() {
   await prisma.familyGroupMember.deleteMany({ where: { familyGroupId: FAMILY } });
   await prisma.familyGroup.deleteMany({ where: { id: FAMILY } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId: BOOKING } });
+  await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING } });
+  await prisma.refundRequest.deleteMany({ where: { bookingId: BOOKING } });
+  await prisma.payment.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.booking.deleteMany({ where: { id: BOOKING } });
   await prisma.choreTemplate.deleteMany({ where: { id: P } });
   await prisma.memberAccessRole.deleteMany({ where: { memberId: { startsWith: P } } });
@@ -202,6 +206,41 @@ async function teardown() {
     const file = await builder.buildSubjectAccessExport(subject, grant!);
     return { file: file!, text: JSON.stringify(file) };
   }
+
+  it("keeps approval separate from a whole or partial decline and never treats a club correction as a decline", async () => {
+    const payment = await prisma.payment.create({ data: { bookingId: BOOKING, amountCents: 40_000 } });
+    const appeals: ReadonlyArray<{ reason: string; amount: number; outcome: "CLUB_KEEPS" | "RAISED_IN_ERROR" | null; status?: "OPEN" }> = [
+      { reason: "whole", amount: 20_000, outcome: "CLUB_KEEPS" },
+      { reason: "part", amount: 8_000, outcome: "CLUB_KEEPS" },
+      { reason: "unrecorded", amount: 6_000, outcome: null },
+      { reason: "still owed", amount: 5_000, outcome: null, status: "OPEN" },
+      { reason: "correction", amount: 7_000, outcome: "RAISED_IN_ERROR" },
+      { reason: "none", amount: 0, outcome: null },
+      { reason: "private", amount: 900, outcome: "CLUB_KEEPS" },
+    ];
+    for (const { reason, amount, outcome, status = "DISMISSED" } of appeals) {
+      const request = await prisma.refundRequest.create({ data: {
+        bookingId: BOOKING, memberId: reason === "private" ? BOOKER : SUBJECT, reason,
+        status: "APPROVED", requestedAmountCents: 25_000, approvedAmountCents: 20_000, adminNotes: "Officer only",
+      } });
+      if (amount) await prisma.manualRefundTask.create({ data: {
+        bookingId: BOOKING, paymentId: payment.id, kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: amount,
+        occurrenceKey: refundRequestHandBackOccurrenceKey(request.id), reason: "Officer only",
+        status, dismissalOutcome: outcome,
+      } });
+    }
+    await prisma.refundRequest.create({ data: { bookingId: BOOKING, memberId: SUBJECT, reason: "pending" } });
+    const { file } = await ownFile();
+    const row = (reason: string, declinedAmountCents: number) => ({
+      bookingId: BOOKING, reason, requestedAmountCents: 25_000, approvedAmountCents: 20_000, declinedAmountCents,
+      status: "APPROVED", reviewedAt: null, createdAt: expect.any(Date),
+    });
+    expect(file.refundRequests).toHaveLength(7);
+    expect(file.refundRequests).toEqual(expect.arrayContaining([
+      row("whole", 20_000), row("part", 8_000), row("correction", 0), row("none", 0), row("unrecorded", 0), row("still owed", 0),
+      { ...row("pending", 0), status: "PENDING", requestedAmountCents: null, approvedAmountCents: null },
+    ]));
+  });
 
   it("carries the member's credits in labelled integer cents, family, application and email log", async () => {
     const { file } = await ownFile();

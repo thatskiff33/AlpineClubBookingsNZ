@@ -147,14 +147,12 @@ declare module "next-auth" {
       /** A passkey is stored. The public key is not. Absent means none. */
       hasPasskey?: boolean;
       twoFactorMethod: "TOTP" | "EMAIL" | null;
-      /**
-       * Post-login landing preference (#2090). null = follow the role default
-       * (admin access ⇒ first accessible admin page, else /dashboard).
-       */
+      /** Post-login landing preference (#2090). null = role default: an admin's first accessible page, else /dashboard. */
       postLoginLanding: PostLoginLanding | null;
     };
   }
   interface User {
+    id: string;
     role: AppRole;
     forcePasswordChange: boolean;
     isEmailVerified: boolean;
