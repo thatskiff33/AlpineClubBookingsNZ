@@ -170,7 +170,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
 
     it.each([
       ["read as refunded", { refundedAmountCents: 20_000 }, []],
-      ["no record", { refundedAmountCents: 0, unverifiedAmountCents: 20_000 }, ["$200.00 of the approved amount has no refund on record."]],
+      ["no record", { refundedAmountCents: 0, unverifiedAmountCents: 20_000 }, ["$200.00 of the approved amount has no refund recorded against this appeal. A refund made another way does not show here."]],
       ["failed later", { refundedAmountCents: 0, cardPendingAmountCents: 20_000 }, ["$200.00 of the card refund has not been confirmed as made yet."]],
       ["part owed", { refundedAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, [OWED]],
       ["part raised in error", { refundedAmountCents: 12_000, closedUnpaidAmountCents: 8_000 }, [CLOSED]],

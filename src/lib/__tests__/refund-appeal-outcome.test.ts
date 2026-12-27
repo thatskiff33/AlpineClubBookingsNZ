@@ -31,11 +31,10 @@ function operation(overrides: Record<string, unknown> = {}) {
 }
 
 function db({
-  source = "STRIPE",
-  refundRequests = [{ id: "rq-1", approvedAmountCents: 10_000 }] as Array<{ id: string; approvedAmountCents: number | null; reviewedAt?: Date | null }>,
+  refundRequests = [{ id: "rq-1", approvedAmountCents: 10_000 }] as Array<{ id: string; approvedAmountCents: number | null; createdAt?: Date; reviewedAt?: Date | null }>,
   operations = [operation()],
   refundedAmountCents = 1_500,
-  audits = [] as Array<{ entityId: string; metadata: unknown; createdAt?: Date }>,
+  audits = [] as Array<{ targetId: string; metadata: unknown; createdAt?: Date }>,
   tasks = [] as Array<{ occurrenceKey: string; status?: string; dismissalOutcome?: string | null; amountCents: number | null; raisedAmountCents?: number | null }>,
   refunds = [
     { stripeRefundId: "re_made", paymentTransactionId: "txn-new", amountCents: 1_500, status: "succeeded", createdAt: MADE_AT, stripeCreatedAt: MADE_AT },
@@ -47,8 +46,7 @@ function db({
       findMany: vi.fn(async () => [
         {
           id: "p-1",
-          source,
-          booking: { refundRequests: refundRequests.map((request) => ({ reviewedAt: null, ...request })) },
+          booking: { refundRequests: refundRequests.map((request) => ({ createdAt: new Date("2026-06-19T00:00:00.000Z"), reviewedAt: null, ...request })) },
           status: "PARTIALLY_REFUNDED",
           amountCents: 10_000,
           refundedAmountCents,
@@ -113,27 +111,28 @@ describe("what the records support on an approved appeal", () => {
     expect(await read(store)).toMatchObject({ refundedAmountCents: 3_000, cardPendingAmountCents: 7_000, closedUnpaidAmountCents: 0 });
   });
   it.each([0, 7_000])("the approval planned %i cents and never arranged the rest", async (cardRefundPlannedCents) => {
-    const audits = [{ entityId: appeal.id, metadata: { cardRefundPlannedCents, bankTransferCents: 0 } }];
+    const audits = [{ targetId: appeal.id, metadata: { cardRefundPlannedCents, bankTransferCents: 0 } }];
     const store = db({ operations: cardRefundPlannedCents ? [{ ...paid, amountCents: cardRefundPlannedCents }] : [], audits });
     expect(await read(store)).toMatchObject({ refundedAmountCents: cardRefundPlannedCents, unverifiedAmountCents: 10_000 - cardRefundPlannedCents });
   });
   it("an older Internet Banking approval with no task proves no bank refund", async () => {
-    const store = db({ source: "INTERNET_BANKING", operations: [] });
+    const store = db({ operations: [] });
     expect(await read(store)).toMatchObject({ refundedAmountCents: 0, unverifiedAmountCents: 10_000 });
     const officer = await readApprovedAppealOutcomes(store as never, [appeal]);
     expect(refundAppealOutstandingLines(officer.get(appeal.id)!, String)).toEqual([
-      "10000 of the approved amount has no refund on record. Check the payment records before paying it another way.",
+      "10000 of the approved amount has no refund recorded against this appeal. A refund made another way does not show here. Check Stripe, Xero and the bank records before paying it.",
     ]);
   });
-  describe("a card refund Stripe made during the approval, which wrote no row (before ALP-921)", () => {
+  describe("a card refund Stripe made during the approval, which its row does not hold (before ALP-921)", () => {
+    const ASKED = new Date("2026-06-19T12:00:00.000Z");
     const CLAIMED = new Date("2026-06-20T00:00:00.500Z");
     const ANSWERED = new Date("2026-06-20T00:00:06.000Z");
     const refundId = (name: string) => ["re", name].join("_");
     const made = (name: string, over: Record<string, unknown> = {}) => ({ stripeRefundId: refundId(name), paymentTransactionId: "txn-old", amountCents: 10_000, status: "succeeded", createdAt: MADE_AT, stripeCreatedAt: MADE_AT, ...over });
     const approval = (over: Record<string, unknown> = {}) => ({
       operations: [] as ReturnType<typeof operation>[],
-      refundRequests: [{ id: appeal.id, approvedAmountCents: 10_000, reviewedAt: CLAIMED }],
-      audits: [{ entityId: appeal.id, metadata: {}, createdAt: ANSWERED }],
+      refundRequests: [{ id: appeal.id, approvedAmountCents: 10_000, createdAt: ASKED, reviewedAt: CLAIMED }],
+      audits: [{ targetId: appeal.id, metadata: { bankTransferCents: 0 }, createdAt: ANSWERED }],
       refunds: [made("inline")] as Array<Record<string, unknown>>,
       refundedAmountCents: 10_000,
       ...over,
@@ -150,7 +149,7 @@ describe("what the records support on an approved appeal", () => {
     });
     it("with its bank part beside it, each counts once", async () => {
       const tasks = [{ occurrenceKey: "refund-request-hand-back:rq-1", status: "OPEN", amountCents: 7_000 }];
-      const store = db(approval({ source: "INTERNET_BANKING", refunds: [made("inline", { amountCents: 3_000 })], tasks, refundedAmountCents: 3_000 }));
+      const store = db(approval({ refunds: [made("inline", { amountCents: 3_000 })], tasks, refundedAmountCents: 3_000 }));
       expect(await read(store)).toMatchObject({ refundedAmountCents: 3_000, bankOrCashOwedAmountCents: 7_000, unverifiedAmountCents: 0 });
     });
     it.each([
@@ -175,10 +174,47 @@ describe("what the records support on an approved appeal", () => {
       const second = { ...appeal, id: "rq-2" };
       const store = db(approval({
         refundRequests: [appeal, second].map(({ id }) => ({ id, approvedAmountCents: 10_000, reviewedAt: CLAIMED })),
-        audits: [appeal, second].map(({ id }) => ({ entityId: id, metadata: {}, createdAt: ANSWERED })),
+        audits: [appeal, second].map(({ id }) => ({ targetId: id, metadata: { bankTransferCents: 0 }, createdAt: ANSWERED })),
       }));
       const outcomes = await readMemberAppealOutcomes(store as never, "p-1", [appeal, second]);
       expect([outcomes.get("rq-1"), outcomes.get("rq-2")]).toMatchObject([REFUNDED, UNPROVEN]);
+    });
+    describe("approved before #846, when Stripe was asked before the claim", () => {
+      const EARLIER = { stripeCreatedAt: new Date("2026-06-19T23:59:57.000Z") };
+      const early = (refunds: Array<Record<string, unknown>>, metadata: unknown = null) => db(approval({ refunds, audits: [{ targetId: appeal.id, metadata, createdAt: ANSWERED }] }));
+      it("refunds since the member asked that are exactly what was approved are this appeal's", async () => {
+        expect(await read(early([made("a", { ...EARLIER, amountCents: 6_000 }), made("b", { amountCents: 4_000 })]))).toMatchObject(REFUNDED);
+      });
+      it.each([
+        ["not exactly what was approved", [made("inline", { ...EARLIER, amountCents: 9_000 })], null],
+        ["made before the member asked", [made("inline", { stripeCreatedAt: new Date("2026-06-19T11:59:59.000Z") })], null],
+        ["from an approval that recorded its parts", [made("inline", EARLIER)], { bankTransferCents: 0 }],
+      ])("a refund %s proves nothing", async (_case, refunds, metadata) => {
+        expect(await read(early(refunds, metadata))).toMatchObject(UNPROVEN);
+      });
+    });
+    describe("where Stripe made part at once and its row holds the rest", () => {
+      const rest = (allocationPlan: unknown) => operation({ status: "SUCCEEDED", succeededAt: new Date("2026-06-20T01:00:00.000Z"), createdAt: ANSWERED, amountCents: 4_000, allocationPlan });
+      const parts = [made("now", { amountCents: 6_000 }), made("retry", { amountCents: 4_000, paymentTransactionId: "txn-new", stripeCreatedAt: new Date("2026-06-20T00:30:00.000Z") })];
+      it.each([["naming its own slice", [{ paymentTransactionId: "txn-new", amountCents: 4_000 }]], ["with no plan", null]])("%s, both count", async (_shape, plan) => {
+        expect(await read(db(approval({ operations: [rest(plan)], refunds: parts })))).toMatchObject(REFUNDED);
+      });
+      it("the part made at once, failed later, is owed under this appeal", async () => {
+        const owed = operation({ ...failed(refundId("now"), null), amountCents: 6_000, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 6_000, madeByOperationId: null }] });
+        const store = db(approval({ operations: [rest([{ paymentTransactionId: "txn-new", amountCents: 4_000 }]), owed], refunds: [{ ...parts[0], status: "failed" }, parts[1]], refundedAmountCents: 4_000 }));
+        expect(await read(store)).toMatchObject({ refundedAmountCents: 4_000, cardPendingAmountCents: 6_000, unverifiedAmountCents: 0 });
+      });
+      it("a slice of the row's own plan is not counted beside it", async () => {
+        const whole = operation({ status: "SUCCEEDED", succeededAt: AT, createdAt: ANSWERED, amountCents: 7_000, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 3_000 }, { paymentTransactionId: "txn-new", amountCents: 4_000 }] });
+        const store = db(approval({ operations: [whole], refunds: [made("now", { amountCents: 3_000 })], refundedAmountCents: 7_000 }));
+        expect(await read(store)).toMatchObject({ refundedAmountCents: 7_000, unverifiedAmountCents: 3_000 });
+      });
+      it("nor is a refund the audit's own plan already marks", async () => {
+        const plan = [{ paymentTransactionId: "txn-old", amountCents: 3_500, madeRefundId: refundId("now") }, { paymentTransactionId: "txn-new", amountCents: 1_000 }];
+        const audits = [{ targetId: appeal.id, metadata: { bankTransferCents: 0, cardRefundQueued: false, cardRefundUnqueued: { attemptedAt: CLAIMED.toISOString(), plan } }, createdAt: ANSWERED }];
+        const store = db(approval({ audits, refunds: [made("now", { amountCents: 3_000 })], refundedAmountCents: 3_000 }));
+        expect(await read(store)).toMatchObject({ unverifiedAmountCents: 5_500 });
+      });
     });
     it("failed later, its debt is this appeal's: owed, then refunded once paid again", async () => {
       const owed = failed(refundId("inline"), null);
@@ -191,19 +227,23 @@ describe("what the records support on an approved appeal", () => {
   });
   it.each(["OPEN", "COMPLETED", "DISMISSED"])("a mixed approval counts its %s bank task once", async (status) => {
     const tasks = [{ occurrenceKey: "refund-request-hand-back:rq-1", status, amountCents: 3_000 }];
-    const store = db({ source: "INTERNET_BANKING", operations: [{ ...paid, amountCents: 7_000 }], tasks });
+    const store = db({ operations: [{ ...paid, amountCents: 7_000 }], tasks });
     expect(await read(store)).toMatchObject({ refundedAmountCents: status === "COMPLETED" ? 10_000 : 7_000, unverifiedAmountCents: 0 });
   });
   it("a short plan and a retry are separate parts of the same approval", async () => {
-    const audits = [{ entityId: appeal.id, metadata: { cardRefundPlannedCents: 2_500, bankTransferCents: 0 } }];
+    const audits = [{ targetId: appeal.id, metadata: { cardRefundPlannedCents: 2_500, bankTransferCents: 0 } }];
     expect(await read(db({ audits }))).toMatchObject({ refundedAmountCents: 1_500, cardPendingAmountCents: 1_000, unverifiedAmountCents: 7_500 });
   });
   it("an off-page appeal already uses the payment's last $10", async () => {
     const second = { ...approved, id: "rq-2" };
-    const other = operation({ id: "op-2", idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(second.id) });
-    const store = db({ operations: [operation(), other], refundedAmountCents: 9_000, refundRequests: [approved, second] });
+    const plan = [{ paymentTransactionId: "txn-new", amountCents: 1_500, madeRefundId: "re_other" }, { paymentTransactionId: "txn-old", amountCents: 1_000, stripeKeySuffix: "refused1" }];
+    const other = operation({ id: "op-2", idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(second.id), allocationPlan: plan });
+    const refunds = ["re_made", "re_other"].map((stripeRefundId) => ({ stripeRefundId, paymentTransactionId: "txn-new", amountCents: 1_500, status: "succeeded", createdAt: MADE_AT, stripeCreatedAt: MADE_AT }));
+    const store = db({ operations: [operation(), other], refunds, refundedAmountCents: 9_000, refundRequests: [approved, second] });
     const page = await readApprovedAppealOutcomes(store as never, [second]);
-    expect(page.get(second.id)?.cardRefundOwedCents).toBe(0);
+    // The $10 of this appeal the cap cuts off was refunded some other way, not under it.
+    expect(page.get(second.id)).toMatchObject({ cardRefundOwedCents: 0, unverifiedAmountCents: 1_000 });
+    expect(approvedAppealRefundedCents(2_500, page.get(second.id)!)).toBe(1_500);
     expect(page.has(approved.id)).toBe(false);
     expect(store.payment.findMany).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({
       booking: { select: { refundRequests: expect.objectContaining({ where: { status: "APPROVED" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }) } },
@@ -329,7 +369,7 @@ describe("an approved appeal with no recovery row", () => {
   // have been made at Stripe), attempted a moment before the made refund.
   const ATTEMPTED_AT = "2026-06-20T00:00:00.000Z";
   const unqueuedAudit = {
-    entityId: "rq-1",
+    targetId: "rq-1",
     metadata: {
       cardRefundOwedCents: 2_000,
       cardRefundQueued: false,
@@ -387,7 +427,7 @@ describe("an approved appeal with no recovery row", () => {
 
   it("an audit row that queued its retry, or carries no plan, is read as nothing owed", async () => {
     for (const metadata of [{ cardRefundOwedCents: 2_500, cardRefundQueued: true }, { cardRefundOwedCents: 2_500, cardRefundQueued: false }]) {
-      expect(await outcomeOf(db({ operations: [], audits: [{ entityId: "rq-1", metadata }] }))).toMatchObject({ cardRefundState: "made", cardRefundOwedCents: 0 });
+      expect(await outcomeOf(db({ operations: [], audits: [{ targetId: "rq-1", metadata }] }))).toMatchObject({ cardRefundState: "made", cardRefundOwedCents: 0 });
     }
   });
 });
@@ -551,7 +591,7 @@ describe("what has become of an approved appeal, as the member's own screens rea
   // are. MUTATION: the caveat on every unconfirmed card refund fails the case above; on none, this one.
   const untracked = () => db({
     operations: [],
-    audits: [{ entityId: "rq-1", metadata: { cardRefundQueued: false, cardRefundUnqueued: { attemptedAt: "2026-06-20T00:00:00.000Z", plan: [
+    audits: [{ targetId: "rq-1", metadata: { cardRefundQueued: false, cardRefundUnqueued: { attemptedAt: "2026-06-20T00:00:00.000Z", plan: [
       { paymentTransactionId: "txn-new", amountCents: 1_500, madeRefundId: ["re", "made"].join("_") },
       { paymentTransactionId: "txn-old", amountCents: 1_000 },
     ] } } }],

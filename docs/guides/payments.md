@@ -479,7 +479,7 @@ approved amount (on a booking paid partly by card, for the part the card
 refund cannot carry), and the member's email says the club **will** refund
 them by bank transfer. Older appeals may have no task. An approval alone does
 not show that the money went back. Check the bank records before paying an
-amount shown with no refund on record in [Refund Requests](refund-requests.md).
+amount shown with no refund recorded in [Refund Requests](refund-requests.md).
 For an open task, pay it and mark it paid back exactly as above. Marking
 it paid back queues that appeal's own Xero refund credit note for the amount
 you paid back; each appeal gets its own note, beside the payment's one refund

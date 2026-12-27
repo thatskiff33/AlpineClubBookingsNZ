@@ -387,7 +387,7 @@ describe("list_my_refund_reviews", () => {
     // The summary tells the assistant what each figure means.
     const summary = findMcpAction("list_my_refund_reviews")?.summary ?? "";
     for (const field of Object.keys(outcome)) expect(summary).toContain(`\`${field}\``);
-    expect(summary).toContain("`refundedAmountCents` is the amount recorded as refunded; `unverifiedAmountCents` has no refund on record");
+    expect(summary).toContain("`refundedAmountCents` is the amount recorded as refunded; `unverifiedAmountCents` has no refund recorded against the appeal, and a refund made another way does not show here");
     expect(objectKeysAndLeaves(connection).keys.includes("reviewedBy")).toBe(false);
     expect(objectKeysAndLeaves(connection).keys.includes("memberId")).toBe(false);
   });

@@ -235,7 +235,7 @@ describe("what has become of the latest appeal", () => {
 
     expect((await historyFor(booking as never)).latestAppealOutcome).toMatchObject({ refundedAmountCents: 0, cardPendingAmountCents: 8000 });
     expect(mocks.appealAudits).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ action: "refund-request.approve", entityId: { in: ["rr-2", "rr-1"] } }) }),
+      expect.objectContaining({ where: expect.objectContaining({ action: "refund-request.approve", targetId: { in: ["rr-2", "rr-1"] } }) }),
     );
   });
 

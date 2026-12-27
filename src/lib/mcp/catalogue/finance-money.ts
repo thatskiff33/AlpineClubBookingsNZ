@@ -200,7 +200,7 @@ export const FINANCE_MONEY_MCP_ACTIONS: readonly McpAction[] = [
     id: "list_refund_requests",
     title: "List refund requests",
     summary:
-      "One page of members' refund requests (appeals), with each booking's payment, the most an approval can give back (`appealCeilingCents`) and, for an approved request, what has still to go back by card or bank transfer. `unverifiedAmountCents` has no refund on record, even when `cardRefundState` is `made`. Check the payment records before paying it another way. `handBackDeclinedCents` is the part of `handBackDismissedCents` that was declined, not an extra amount. `status` is `PENDING` (the default, oldest first), `APPROVED`, `REJECTED` or `ALL`. Amounts are integer cents. Approving or declining a request is done on the website.",
+      "One page of members' refund requests (appeals), with each booking's payment, the most an approval can give back (`appealCeilingCents`) and, for an approved request, what has still to go back by card or bank transfer. `unverifiedAmountCents` has no refund recorded against the appeal, even when `cardRefundState` is `made`. A refund made another way does not show here, so check Stripe, Xero and the bank records before paying it. `handBackDeclinedCents` is the part of `handBackDismissedCents` that was declined, not an extra amount. `status` is `PENDING` (the default, oldest first), `APPROVED`, `REJECTED` or `ALL`. Amounts are integer cents. Approving or declining a request is done on the website.",
     method: "GET",
     path: "/api/admin/refund-requests",
     query: adminRefundRequestsQuerySchema,

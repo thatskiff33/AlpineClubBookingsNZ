@@ -19,7 +19,7 @@ export type AppealCardRefundState = "made" | "retrying" | "dead" | "not_queued"
 
 /** What an approved appeal has still to give back, as the screen reads it (`readApprovedAppealOutcomes`). */
 export interface ApprovedAppealOutcome {
-  /** ALP-1200: approved, but no record shows it refunded, owed or closed. */
+  /** ALP-1200: approved, but no record against this appeal shows it refunded, owed or closed. */
   unverifiedAmountCents: number
   cardRefundState: AppealCardRefundState
   /** Not yet given back by card. */
@@ -93,7 +93,8 @@ export function approvedAppealRefundedCents(approvedAmountCents: number, outcome
  * reads as not made until a card refund is recorded. The officers' line and the member's both say it.
  */
 const REFUND_ANOTHER_WAY_NOT_SHOWN = "A refund made another way does not show here"
-const UNVERIFIED_REFUND = "of the approved amount has no refund on record."
+/** ALP-1200: it says only what the records lack, as a refund made another way, or not linked to its appeal, may exist. */
+const UNVERIFIED_REFUND = `of the approved amount has no refund recorded against this appeal. ${REFUND_ANOTHER_WAY_NOT_SHOWN}.`
 
 /** An approved appeal's outstanding parts, as the screen lists them under "Refunded" (`readApprovedAppealOutcomes`). */
 export function refundAppealOutstandingLines(
@@ -101,7 +102,7 @@ export function refundAppealOutstandingLines(
   formatAmount: (cents: number) => string,
 ): string[] {
   const lines: string[] = []
-  if (outcome.unverifiedAmountCents) lines.push(`${formatAmount(outcome.unverifiedAmountCents)} ${UNVERIFIED_REFUND} Check the payment records before paying it another way.`)
+  if (outcome.unverifiedAmountCents) lines.push(`${formatAmount(outcome.unverifiedAmountCents)} ${UNVERIFIED_REFUND} Check Stripe, Xero and the bank records before paying it.`)
   const owed = outcome.cardRefundOwedCents ?? 0
   if (owed > 0 && outcome.cardRefundState === "retrying") lines.push(`${formatAmount(owed)} of the card refund is queued for retry.`)
   if (owed > 0 && outcome.cardRefundState === "dead") lines.push(`${formatAmount(owed)} of the card refund is still owed, and is not being retried.`)
@@ -131,7 +132,7 @@ export function refundAppealOutstandingLines(
  */
 export interface MemberAppealOutcome {
   refundedAmountCents: number
-  /** No refund on record: neither refunded nor being refunded, as far as the records show. */
+  /** No refund recorded against this appeal: neither refunded nor being refunded, as far as the records show. */
   unverifiedAmountCents: number
   /** By card, not confirmed as made: retrying, or stopped. */
   cardPendingAmountCents: number
