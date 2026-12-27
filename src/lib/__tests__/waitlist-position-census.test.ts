@@ -38,6 +38,7 @@ function productionScriptFiles(dir = "scripts"): string[] {
 const POSITION_PAYLOAD_RECEIVERS: Record<string, string[]> = {
   // the admin waitlist API's entries
   "src/app/(admin)/admin/booking-desk/waitlist/page.tsx": ["entry"],
+  "src/app/(admin)/admin/booking-desk/waitlist/waiting-wording.ts": ["entry"],
   // the member record preview's waitlist records
   "src/app/(admin)/admin/membership/members/[id]/_components/member-seasonal-membership-card.tsx": ["booking"],
   // the return-to-waitlist response
@@ -54,20 +55,17 @@ const POSITION_PAYLOAD_RECEIVERS: Record<string, string[]> = {
  * however deeply it is nested inside a `data: { ... }`.
  */
 const REVIEWED_POSITION_KEYS: string[] = [
-  // The admin board's entry type, filled by the waitlist API.
+  // The admin board's entry type, filled by the waitlist API, and its wording's parameter.
   "src/app/(admin)/admin/booking-desk/waitlist/page.tsx :: waitlistPosition: number | null;",
+  "src/app/(admin)/admin/booking-desk/waitlist/waiting-wording.ts :: waitlistPosition: number | null;",
   // The member record card's preview type.
   "src/app/(admin)/admin/membership/members/[id]/_components/member-seasonal-membership-card.tsx :: waitlistPosition: number | null;",
-  // The pay-door cards' prop: its type, its destructure and its render.
-  "src/app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx :: Position: #{waitlistPosition}",
-  "src/app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx :: waitlistPosition,",
-  "src/app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx :: waitlistPosition: number | null;",
   // Return-to-waitlist: the audit metadata, the transaction result, the response.
   "src/app/api/admin/bookings/[id]/return-to-waitlist/route.ts :: waitlistPosition,",
   "src/app/api/admin/bookings/[id]/return-to-waitlist/route.ts :: waitlistPosition,",
   "src/app/api/admin/bookings/[id]/return-to-waitlist/route.ts :: waitlistPosition: result.displayedWaitlistPosition,",
   // The admin waitlist API's response field.
-  "src/app/api/admin/waitlist/route.ts :: waitlistPosition: positions.get(b.id) ?? null,",
+  "src/app/api/admin/waitlist/route.ts :: waitlistPosition: positions.get(b.id)?.position ?? null,",
   // The member record preview's serialiser: its parameter and its output key.
   "src/lib/seasonal-membership-assignments.ts :: function serializeBookingSummary(booking: BookingPreviewRecord, waitlistPosition: number | null) {",
   "src/lib/seasonal-membership-assignments.ts :: waitlistPosition,",
@@ -169,6 +167,8 @@ describe("waitlist position census (#5402, INV-CAP-041)", { timeout: CENSUS_TIME
       "@/config/club-settings-defaults",
       // No imports of its own; the one definition of a shared night (INV-SSOT-001).
       "@/lib/booking-night-overlap",
+      // Imports only `ordinal-order`; the one read of promo codes (INV-SSOT-001, ALP-1211).
+      "@/lib/booking-promo-redemptions",
       // No imports of its own; the one ordinal comparator (INV-SSOT-001, #3252).
       "@/lib/ordinal-order",
       "@prisma/client",

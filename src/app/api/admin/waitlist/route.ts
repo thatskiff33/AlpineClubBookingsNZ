@@ -111,7 +111,7 @@ export async function GET(request: NextRequest) {
   const offerEmailDeliveries = await getWaitlistOfferEmailDeliveries(bookings);
   // #5402: each row's true place in its lodge's queue, read now from the whole
   // queue (not this page or the date filter), in one batch. Null for an offered
-  // or silenced entry.
+  // or paused entry, and the reason says which pause it is (ALP-1211).
   const positions = await getDisplayedWaitlistPositions(prisma, bookings);
 
   const entries = bookings.map((b): AdminWaitlistEntry => ({
@@ -127,7 +127,8 @@ export async function GET(request: NextRequest) {
     guestCount: b.guests.length,
     guests: b.guests,
     status: b.status,
-    waitlistPosition: positions.get(b.id) ?? null,
+    waitlistPosition: positions.get(b.id)?.position ?? null,
+    waitlistPausedReason: positions.get(b.id)?.pausedReason ?? null,
     waitlistOfferedAt: b.waitlistOfferedAt?.toISOString() || null,
     waitlistOfferExpiresAt: b.waitlistOfferExpiresAt?.toISOString() || null,
     requiresAdminReview: b.requiresAdminReview,

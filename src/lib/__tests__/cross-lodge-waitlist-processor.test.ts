@@ -76,6 +76,7 @@ vi.mock("@/lib/email", () => ({
 vi.mock("@/lib/audit", () => ({ logAudit: mocks.logAudit }));
 
 import { confirmWaitlistOffer, processWaitlistForDates } from "@/lib/waitlist";
+import { canOfferAtAnotherLodge } from "@/lib/waitlist-queue";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const CHECK_IN = new Date("2026-08-10");
@@ -102,8 +103,9 @@ function candidate(input: {
       firstName: "Test",
       lastName: input.id,
     },
+    lodge: { active: true },
     waitlistAlternateLodges: (input.alternates ?? []).map((lodgeId) => ({ lodgeId })),
-    promoRedemption: input.promo ? { id: `promo-${input.id}` } : null,
+    promoRedemptions: input.promo ? [{ id: `promo-${input.id}` }] : [],
   };
 }
 
@@ -203,6 +205,29 @@ describe("processWaitlistForDates cross-lodge pass", () => {
 
     const where = currentTx.booking.findMany.mock.calls[0][0].where;
     expect(where.noEmails).toBe(false);
+  });
+
+  it("skips a closed home lodge even when it has room and offers the open alternate", async () => {
+    const entry = candidate({ id: "hut", lodgeId: "lodge-a", createdAt: "2026-07-01T10:00:00Z", alternates: ["lodge-b"] });
+    entry.lodge.active = false;
+    currentTx = makeTx([entry]);
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
+    await processWaitlistForDates({ checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" }, CLUB_FORMAT_TEST);
+    expect(currentTx.booking.update.mock.calls[0][0].data.waitlistOfferedLodgeId).toBe("lodge-b");
+  });
+
+  it.each([[true, null], [false, "hut"]] as const)("offers a closed lodge's entry elsewhere only without a promo code (promo %s, ALP-1211)", async (promo, offeredBookingId) => {
+    const entry = candidate({ id: "hut", lodgeId: "lodge-a", createdAt: "2026-07-01T10:00:00Z", alternates: ["lodge-b"], promo });
+    entry.lodge.active = false;
+    currentTx = makeTx([entry]);
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
+    // The quote's own promo gate, on what the pass hands it.
+    mocks.quoteWaitlistEntryAtLodge.mockImplementation(async (_tx, quoted) =>
+      canOfferAtAnotherLodge(quoted) ? { offerable: true, finalPriceCents: 34000 } : { offerable: false, reason: "promo" });
+    expect(await processWaitlistForDates({ checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" }, CLUB_FORMAT_TEST)).toMatchObject({ offeredBookingId });
+    expect(mocks.quoteWaitlistEntryAtLodge).toHaveBeenCalledOnce();
+    expect(currentTx.booking.update).toHaveBeenCalledTimes(promo ? 0 : 1);
+    expect(mocks.sendWaitlistOfferEmail).toHaveBeenCalledTimes(promo ? 0 : 1);
   });
 
   it("MERGED lets an older cross-lodge opt-in take the freed spot, recording lodge and price", async () => {
@@ -343,6 +368,7 @@ describe("processWaitlistForDates cross-lodge pass", () => {
       const keyFor = (offeredLodgeId: string) => ({
         id: "entry-a",
         createdAt: new Date("2026-07-01T10:00:00Z"),
+        lodgeId: "lodge-a",
         offeredLodgeId,
       });
 
@@ -372,6 +398,31 @@ describe("processWaitlistForDates cross-lodge pass", () => {
       });
     },
   );
+
+  it("reads the setting for a cross-lodge lapse even when no opt-in is left, and under MERGED starts after it (ALP-1211)", async () => {
+    // F and G wait at lodge B; X, who joined between them at lodge A, let its
+    // offer of lodge B lapse and is no longer a candidate.
+    const f = candidate({ id: "entry-f", lodgeId: "lodge-b", createdAt: "2026-07-01T10:00:00Z" });
+    const g = candidate({ id: "entry-g", lodgeId: "lodge-b", createdAt: "2026-07-03T10:00:00Z" });
+    currentTx = makeTx([f, g]);
+    mocks.getWaitlistCrossLodgeOrder.mockResolvedValue("MERGED");
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
+    const key = {
+      id: "entry-x",
+      createdAt: new Date("2026-07-02T10:00:00Z"),
+      lodgeId: "lodge-a",
+      offeredLodgeId: "lodge-b",
+    };
+
+    const result = await processWaitlistForDates(
+      { checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" },
+      CLUB_FORMAT_TEST,
+      { key, run: [key] },
+    );
+
+    expect(mocks.getWaitlistCrossLodgeOrder).toHaveBeenCalledTimes(1);
+    expect(result.offeredBookingId).toBe("entry-g");
+  });
 
   it("never builds a cross-lodge opportunity for a candidate who did not opt into the freed lodge", async () => {
     const nonOptIn = candidate({
@@ -472,14 +523,5 @@ describe("cross-lodge waitlist source contracts", () => {
     expect(block).toContain("createConfirmedBooking");
     expect(block).toContain("status: BookingStatus.CANCELLED");
     expect(block).not.toMatch(/data:\s*{[^}]*\blodgeId\s*:/);
-  });
-
-  it("promo-bearing entries are excluded from cross-lodge quotes", () => {
-    expect(crossLodgeSource).toContain("entry.hasPromoRedemption");
-    const quoteStart = crossLodgeSource.indexOf(
-      "export async function quoteWaitlistEntryAtLodge",
-    );
-    const quoteBlock = crossLodgeSource.slice(quoteStart, quoteStart + 600);
-    expect(quoteBlock).toContain('reason: "promo"');
   });
 });

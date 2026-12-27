@@ -24,7 +24,7 @@ import {
 } from "@/lib/waitlist-return-contract";
 import { isTransactionContention } from "@/lib/prisma-errors";
 import { processWaitlistForDates } from "@/lib/waitlist";
-import { getWaitlistPositionOf, isWaitlistPositionShown } from "@/lib/waitlist-queue";
+import { getReturnedWaitlistPosition } from "@/lib/waitlist-queue";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
@@ -246,10 +246,11 @@ export async function POST(
 
         // The place the member is told they hold, read from the live queue under
         // the locks (#5402, `INV-CAP-041`). It keeps `createdAt`, so its old place.
-        const waitlistPosition = await getWaitlistPositionOf(tx, {
+        const place = await getReturnedWaitlistPosition(tx, {
           id: bookingId, lodgeId: key.lodgeId, createdAt: key.createdAt,
-          checkIn: booking.checkIn, checkOut: booking.checkOut,
+          checkIn: booking.checkIn, checkOut: booking.checkOut, noEmails: booking.noEmails,
         });
+        const waitlistPosition = place.quoted;
 
         await createAuditLog(
           {
@@ -315,8 +316,7 @@ export async function POST(
           checkIn: booking.checkIn,
           checkOut: booking.checkOut,
           waitlistPosition,
-          // What the officer's screen shows: no number for a silenced entry.
-          displayedWaitlistPosition: isWaitlistPositionShown({ status: BookingStatus.WAITLISTED, noEmails: booking.noEmails }) ? waitlistPosition : null,
+          displayedWaitlistPosition: place.shown,
         };
       },
       LOCK1_HOLDER_TRANSACTION_BUDGET,

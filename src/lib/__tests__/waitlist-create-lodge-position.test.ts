@@ -194,6 +194,7 @@ describe("createWaitlistedBooking per-lodge position", () => {
           checkIn: new Date("2026-08-10"),
           checkOut: new Date("2026-08-12"),
           createdAt: new Date("2026-07-01"),
+          lodge: { active: true },
           waitlistAlternateLodges: [],
         },
       ]

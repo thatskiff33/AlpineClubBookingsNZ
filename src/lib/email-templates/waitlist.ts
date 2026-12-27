@@ -153,7 +153,7 @@ export function waitlistPlaceRestoredTemplate(
       { label: "Check-out", value: emailCalendarDay(checkOut) },
       { label: "Your Position", value: "#" + String(position) },
     ])}
-    ${paragraph("You do not need to do anything. We will email you again as soon as a spot opens up for these nights.")}
+    ${paragraph("You do not need to do anything. We will email you if we can offer you a place.")}
     ${button("View Booking", BASE_URL + "/bookings")}
   `);
 }

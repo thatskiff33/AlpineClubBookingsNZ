@@ -20,7 +20,7 @@ import {
   type StructuredAuditEvent,
 } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
-import { getDisplayedWaitlistPositions } from "@/lib/waitlist-queue";
+import { getDisplayedWaitlistPositions, type DisplayedWaitlistPosition } from "@/lib/waitlist-queue";
 import { getAuthSecret, requireAuthSecret } from "@/lib/runtime-config";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { calendarDateOfDateOnlyInstant, clubToday, dateOnlyInstantOf } from "@/lib/club-time";
@@ -338,11 +338,11 @@ function serializeBookingSummary(booking: BookingPreviewRecord, waitlistPosition
   };
 }
 
-function summarizeBookings(bookings: BookingPreviewRecord[], positions: ReadonlyMap<string, number | null> = new Map()) {
+function summarizeBookings(bookings: BookingPreviewRecord[], positions: ReadonlyMap<string, DisplayedWaitlistPosition> = new Map()) {
   return {
     count: bookings.length,
     truncatedCount: Math.max(0, bookings.length - BOOKING_SUMMARY_LIMIT),
-    list: bookings.slice(0, BOOKING_SUMMARY_LIMIT).map((b) => serializeBookingSummary(b, positions.get(b.id) ?? null)),
+    list: bookings.slice(0, BOOKING_SUMMARY_LIMIT).map((b) => serializeBookingSummary(b, positions.get(b.id)?.position ?? null)),
   };
 }
 

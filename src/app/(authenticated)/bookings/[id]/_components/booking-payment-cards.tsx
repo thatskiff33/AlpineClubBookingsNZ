@@ -21,14 +21,16 @@ import type { BookingDetailLinkedParty } from "../_lib/booking-detail-linked-par
 import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
 import type { BookingDetailMessages } from "../_lib/booking-detail-messages";
+import type { DisplayedWaitlistPosition } from "@/lib/waitlist-queue";
 
 type BookingPaymentCardsProps = {
   booking: BookingDetailRecord;
   /**
    * #5402: the booking's place in its lodge's queue, read on this request by
-   * the page (`loadBookingDetailWaitlistPosition`). Null when none is shown.
+   * the page (`loadBookingDetailWaitlistPosition`). `position` is null when none
+   * is shown; `pausedReason` distinguishes alternate offers from a full pause.
    */
-  waitlistPosition: number | null;
+  waitlistPlace: DisplayedWaitlistPosition;
   club: BoundClubTime;
   money: BoundClubFormat;
   viewer: BookingDetailViewer;
@@ -37,6 +39,15 @@ type BookingPaymentCardsProps = {
   payment: BookingDetailPayment;
   messages: BookingDetailMessages;
 };
+
+function waitlistPauseCopy(reason: NonNullable<DisplayedWaitlistPosition["pausedReason"]>, nonOwnerAdminViewer: boolean) {
+  if (reason === "alternates_only") {
+    return nonOwnerAdminViewer
+      ? "This lodge is closed. The member may still get offers at other open lodges they chose. Their original join time still counts."
+      : "This lodge is closed. You may still get offers at other open lodges you chose. Your original join time still counts.";
+  }
+  return "Offers are paused. When they resume, the queue will use the original date and time this booking joined the waitlist.";
+}
 
 /**
  * THE PAY DOORS (#2958): the draft confirm and complete-booking cards, the
@@ -51,7 +62,7 @@ type BookingPaymentCardsProps = {
  */
 export function BookingPaymentCards({
   booking,
-  waitlistPosition,
+  waitlistPlace,
   club,
   money,
   viewer,
@@ -161,13 +172,13 @@ export function BookingPaymentCards({
             <CardTitle headingLevel={2} className="text-cat1-11">On the Waitlist</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            {waitlistPosition !== null && (
+            {waitlistPlace.position !== null && (
               <p className="text-sm font-medium text-cat1-11">
-                Position: #{waitlistPosition}
+                Position: #{waitlistPlace.position}
               </p>
             )}
             <p className="text-sm text-cat1-11">
-              {nonOwnerAdminViewer ? (
+              {waitlistPlace.pausedReason !== null ? waitlistPauseCopy(waitlistPlace.pausedReason, nonOwnerAdminViewer) : nonOwnerAdminViewer ? (
                 <>
                   We&apos;ll email the member when a spot opens up. They&apos;ll
                   have {WAITLIST_OFFER_HOURS} hours to confirm the booking.

@@ -716,7 +716,7 @@ describe("list_waitlist", () => {
         ],
       ]),
     );
-    h.waitlistPositions.mockResolvedValue(new Map([["booking-3", 2]]));
+    h.waitlistPositions.mockResolvedValue(new Map([["booking-3", { position: 2, pausedReason: null }]]));
 
     const { connection, browser } = await expectActionContract({
       actionId: "list_waitlist",
@@ -763,6 +763,7 @@ describe("list_waitlist", () => {
       entries: [
         {
           memberEmail: "ana@example.test",
+          waitlistPausedReason: null,
           offerEmailDelivery: { emailLogId: "email-log-1", errorMessage: "Mailbox ana@example.test is full" },
         },
       ],
