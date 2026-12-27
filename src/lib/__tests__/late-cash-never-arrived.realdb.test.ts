@@ -1779,6 +1779,25 @@ async function putBack(taskId: string): Promise<unknown> {
         expect(await recordedTook([thirdTask])).toEqual([{ taskId: thirdTask, requestTook: [] }]);
       });
 
+      it("a request closed after it was recorded, then a newer one for the same 40 dollars: they are dealt with once", async () => {
+        await creditedBesideCorrection(4_000);
+        const firstTask = await raisedBy([A, B]);
+        await close(firstTask, IN_ERROR);
+        const requestId = await approve(4_000);
+        await putBack(firstTask);
+        expect(await recordedTook([firstTask])).toEqual([{ taskId: firstTask, requestTook: [{ taskId: firstTask, requestTaskId: requestId, cents: 4_000 }] }]);
+        await closeAgain(requestId, IN_ERROR, 25);
+        const secondTask = await raisedBy([A, B, SECOND]);
+        await closeAgain(secondTask, IN_ERROR, 26);
+        await approvedAt(await approve(4_000, "newer"), 27);
+        await fixture.syncNote(CORRECTION, 4_000);
+        await putBack(secondTask);
+        expect(await taskNow(secondTask)).toMatchObject({ status: "OPEN", amountCents: 2_000 });
+        // 300 + 20 + 20 + the newer request's 40 dollars dealt with, of 430.
+        expect(await newlyOwed(FURTHER, 4_000)).toBe(5_000);
+        expect(await recordedTook([secondTask])).toEqual([{ taskId: secondTask, requestTook: [] }]);
+      });
+
       it("a request approved while the task stood as never arrived took none of its cents", async () => {
         const FORTY: ListedPayment = { id: `${PREFIX}-g`, cents: 4_000 };
         await creditedBesideCorrection(2_000);

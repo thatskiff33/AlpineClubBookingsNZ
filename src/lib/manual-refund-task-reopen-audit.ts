@@ -4,6 +4,7 @@ import { createAuditLog } from "@/lib/audit";
 import { putsReceiptBack } from "@/lib/manual-refund-task-audit";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
+import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { approvedAppeals, closedAt, isClosedAsNeverArrived, isDismissed, LATE_CASH_TASK_SELECT, type LateCashTaskRow, raisedCentsOf } from "@/lib/xero-inbound/late-cash-closed-tasks";
 
 /** A reopen's entry, as every reader of one asks for it. */
@@ -25,7 +26,8 @@ export const MANUAL_REFUND_TASK_REOPEN_ACTION = "booking-payment.manual-refund-t
  * entry says which: `requestTook`, the cents each request took, for the reading of
  * later cash (`later-cash-hand-back.ts`), which only adds them up. Each cent of a
  * request is recorded once across the payment's tasks, and never one the request
- * paid of another closed task, which counts whole already (`shareLowered`).
+ * paid of another closed task, or took again after an earlier request that is
+ * closed now: both count already (`shareLowered`).
  *
  * What it does not know is owed again, never hidden: a put-back before this key or
  * by an older server, one of a task closed as never arrived, the part of a request
@@ -152,22 +154,26 @@ const sumCents = (rows: readonly { cents: number }[]) => rows.reduce((sum, { cen
  * Who took the lowered cents, over the payment's approved refund requests, by when each took its cash. One closed by now
  * holds none.
  *
- * A request first pays the payment's own tasks that were closed before it and still are: their cents count whole, so
- * only what it has left can be a lowered task's. Cents recorded already pay nothing more. From the rest, `lowered`
- * first, then what an earlier put-back lowered and no entry has named yet: its request may have been paying the task
- * that goes back now. No cent of a request or of a task is named twice.
+ * A request first pays what was closed before it and still is: the payment's own tasks, whose cents count whole, and
+ * what an entry names an earlier request for, whose close freed those cents to be asked for again. So only what it has
+ * left can be a lowered task's. Cents recorded already pay nothing more. From the rest, `lowered` first, then what an
+ * earlier put-back lowered and no entry has named yet: its request may have been paying the task that goes back now.
+ * No cent of a request or of a task is named twice.
  */
 function shareLowered(lowered: Lowering, tasks: readonly LateCashTaskRow[], entries: readonly ReopenEntry[]): RequestTook[] {
   const own = tasks.filter((task) => isCancellationOwnHandBack(task) && !isClosedAsNeverArrived(task));
   const lowerings = [lowered, ...entries.flatMap(loweringIn).filter(({ taskId }) => own.some((task) => task.id === taskId && task.neverArrivedReceiptCents === null))];
   const recorded = entries.flatMap((entry) => requestTookIn(entry.metadata).map((took) => ({ ...took, putBackAt: entry.createdAt })));
+  const recordedForCents = (request: LateCashTaskRow) => sumCents(recorded.filter((row) => row.requestTaskId === request.id && own.some((task) => task.id === row.taskId)));
+  const closedRequests = tasks.filter((task) => isRefundRequestHandBackTask(task) && isDismissed(task));
   const named: RequestTook[] = [];
   let paidClosedCents = 0;
   const requests = approvedAppeals(tasks).map((request) => datedByItsCash(request, entries)).sort((a, b) => (olderThan(a, b) ? -1 : 1));
   for (const request of requests) {
-    const closedBefore = own.filter((task) => isDismissed(task) && closedAt(task).createdAt <= request.createdAt);
+    const closedBefore = (task: LateCashTaskRow) => closedAt(task).createdAt <= request.createdAt;
+    const closedCents = raisedCentsOf(own.filter((task) => isDismissed(task) && closedBefore(task))) + closedRequests.filter(closedBefore).reduce((sum, closed) => sum + recordedForCents(closed), 0);
     const unrecordedCents = Math.max(0, handBackRaisedCents(request) - sumCents(recorded.filter((row) => row.requestTaskId === request.id)));
-    const paysClosedCents = Math.min(unrecordedCents, Math.max(0, raisedCentsOf(closedBefore) - paidClosedCents));
+    const paysClosedCents = Math.min(unrecordedCents, Math.max(0, closedCents - paidClosedCents));
     paidClosedCents += paysClosedCents;
     let leftCents = unrecordedCents - paysClosedCents;
     for (const { taskId, closedAt: closed, putBackAt, cents } of lowerings) {

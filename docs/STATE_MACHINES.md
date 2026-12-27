@@ -2993,9 +2993,10 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      `dismissedAmountCents`, `reopenedAmountCents` and
                      `requestTook`: which approved refund requests took the
                      lowered part, each cent of one recorded once across the
-                     payment's tasks, and none that paid another task closed
-                     before the request was approved, or last put back. It
-                     names none for a task that had been closed because its
+                     payment's tasks. It names no cent that paid another task
+                     closed before the request was approved, or last put back,
+                     and none already recorded for an earlier request that was
+                     closed by then. It names none for a task that had been closed because its
                      money never arrived (ALP-1218). Later cash counts it as
                      dealt with, even once the request is closed
                      (`INV-PAY-188`). It is refused only with no cash free, or

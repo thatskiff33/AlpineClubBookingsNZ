@@ -150,6 +150,20 @@ describe("what a put-back for less records", () => {
     entryFindMany.mockResolvedValue(entries);
     await expect(took(4_000)).resolves.toEqual(expected);
   });
+
+  /** `t2` was put back $40 short on the 22nd, naming `r1`, which was closed on the 23rd. Then `r2` was approved, and `t1` goes back $40 short. */
+  it.each<[string, number, Record<string, unknown>, Record<string, unknown>, Took[]]>([
+    ["as large: it took those same cents again, which count already", 4_000, {}, {}, []],
+    ["larger: only what it took beyond them", 6_000, {}, {}, [item("t1", "r2", 2_000)]],
+    ["approved at the very moment of that close", 4_000, { completedAt: day(24) }, {}, []],
+    ["approved before that close: its cash is its own", 4_000, { completedAt: day(25) }, {}, [item("t1", "r2", 4_000)]],
+    ["beside the older one still open", 4_000, { status: "OPEN", completedAt: null }, {}, [item("t1", "r2", 4_000)]],
+    ["the named task closed as never arrived since, so its cents no longer count", 4_000, {}, NEVER_ARRIVED, [item("t1", "r2", 4_000)]],
+  ])("MUTATION: a request after an older one was closed, %s", async (_name, cents, older, first, expected) => {
+    taskFindMany.mockResolvedValue([own("t1"), own("t2", first), request("r1", 4_000, { status: "DISMISSED", completedAt: day(23), ...older }), request("r2", cents, { createdAt: day(24) })]);
+    entryFindMany.mockResolvedValue([putBack("t2", 4_000, [item("t2", "r1", 4_000)])]);
+    await expect(took(4_000)).resolves.toEqual(expected);
+  });
 });
 
 describe("reading what was recorded", () => {
