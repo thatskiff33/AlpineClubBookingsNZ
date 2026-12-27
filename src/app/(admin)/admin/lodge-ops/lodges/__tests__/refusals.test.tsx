@@ -85,7 +85,7 @@ describe("lodges: a refused active toggle", () => {
   itWordsA403Save({ submit: toggleActive });
 
   it("explains the pause and original order before deactivating a lodge with a waitlist", async () => {
-    const confirm = vi.fn((_message: string) => false);
+    const confirm = vi.fn<(message: string) => boolean>().mockReturnValue(false);
     vi.stubGlobal("confirm", confirm);
     await toggleActive(() => Response.json({
       code: "LODGE_HAS_DEPENDENCIES",

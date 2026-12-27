@@ -502,6 +502,8 @@ async function deleteCrossLodgeSeason() {
         const paused = await adminApiEntries(nights.checkIn, nights.checkOut);
         expect(await candidates()).toEqual([]);
         expect(paused.find((entry) => entry.id === id)?.waitlistPausedReason).toBe("lodge_deactivated");
+        const quote = await queue.getWaitlistPositionOf(prisma, { ...range, id: `${id}quote`, lodgeId: LODGE_A, createdAt: joined(2) });
+        expect(quote).toBe(order === "MERGED" ? 2 : 1);
         await prisma.lodge.update({ where: { id: LODGE_A }, data: { active: true } });
         expect(await waitlist.processWaitlistForDates({ ...range, lodgeId: LODGE_B }, CLUB_FORMAT_TEST)).toEqual({ offeredBookingId: null });
         await setCapacity(LODGE_A, 2);

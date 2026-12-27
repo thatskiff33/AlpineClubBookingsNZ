@@ -53,7 +53,7 @@ function row(input: Partial<Row> & { id: string; minute: number }): Row {
 type Range = { lt?: Date; gt?: Date; lte?: Date };
 type Where = {
   id?: { in: string[] };
-  AND?: { OR: Array<{ lodgeId?: { in: string[] } }> };
+  AND?: { OR?: unknown[] };
   status?: string;
   noEmails?: boolean;
   checkIn?: Range;
@@ -91,8 +91,7 @@ function fakeDb(rows: Row[], crossLodgeOrder: WaitlistCrossLodgeOrder | null) {
         (r) =>
           (!where.id || where.id.in.includes(r.id)) &&
           (where.status === undefined || r.status === where.status) &&
-          (!where.AND || r.lodgeActive || r.alternates.some(active) ||
-            where.AND.OR.some((clause) => clause.lodgeId?.in.includes(r.lodgeId))) &&
+          (!where.AND?.OR || r.lodgeActive || r.alternates.some(active)) &&
           (where.noEmails === undefined || r.noEmails === where.noEmails) &&
           inRange(r.checkIn, where.checkIn) &&
           inRange(r.checkOut, where.checkOut) &&
@@ -119,7 +118,7 @@ function fakeDb(rows: Row[], crossLodgeOrder: WaitlistCrossLodgeOrder | null) {
         createdAt: r.createdAt,
         noEmails: r.noEmails,
         lodge: { active: r.lodgeActive },
-        waitlistAlternateLodges: r.alternates.filter((id) => !where.id || active(id)).map((lodgeId) => ({ lodgeId, lodge: { active: active(lodgeId) } })),
+        waitlistAlternateLodges: r.alternates.filter((id) => !where.id || active(id)).map((lodgeId) => ({ lodgeId })),
       }));
   });
   const bookingDefaultsFindUnique = vi.fn(async () =>
@@ -330,13 +329,15 @@ describe("getWaitlistPositions and the display rule", () => {
     expect(await positionsOf(closed)).toEqual({ c1: null, c2: null, c3: null });
   });
 
-  it("counts a closed lodge's opt-in only at an open destination in a mixed quote", async () => {
+  it("quotes as if the destination alone reopened, even for opt-ins from another closed lodge", async () => {
     const paused = row({ id: "first", minute: 1, lodgeActive: false, alternates: ["lodge-b"] });
     const next = row({ id: "next", minute: 2, lodgeId: "lodge-b" });
     const { db } = fakeDb([paused, next], "MERGED");
     expect(Object.fromEntries(await getWaitlistPositions(db, [paused, next]))).toEqual({ first: 1, next: 2 });
     const bothClosed = [paused, { ...next, lodgeActive: false }];
-    expect(Object.fromEntries(await getWaitlistPositions(fakeDb(bothClosed, "MERGED").db, bothClosed))).toEqual({ first: 1, next: 1 });
+    const closedDb = fakeDb(bothClosed, "MERGED").db;
+    expect(Object.fromEntries(await getWaitlistPositions(closedDb, bothClosed))).toEqual({ first: 1, next: 2 });
+    expect(Object.fromEntries(await getWaitlistPositions(closedDb, [next]))).toEqual({ next: 2 });
   });
 
   it.each([

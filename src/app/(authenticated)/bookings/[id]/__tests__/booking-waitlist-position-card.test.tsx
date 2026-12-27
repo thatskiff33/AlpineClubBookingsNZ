@@ -17,6 +17,7 @@ function render(
   position: number | null,
   storedPosition: number | null,
   pausedReason: DisplayedWaitlistPosition["pausedReason"] = null,
+  nonOwnerAdminViewer = false,
 ) {
   return renderToStaticMarkup(
     <BookingPaymentCards
@@ -24,7 +25,7 @@ function render(
       waitlistPlace={{ position, pausedReason }}
       club={{} as never}
       money={bindClubFormat(CLUB_FORMAT_TEST)}
-      viewer={{ canManageBooking: true, isBookingOwner: true, nonOwnerAdminViewer: false, canSeeAdminTools: false, canEditFinance: false } as never}
+      viewer={{ canManageBooking: true, isBookingOwner: !nonOwnerAdminViewer, nonOwnerAdminViewer, canSeeAdminTools: false, canEditFinance: false } as never}
       access={{ isDeleted: false, isDraft: false, isWaitlisted: true, isWaitlistOffered: false } as never}
       party={{ hasProvisionalChildren: false, provisionalChildGuestCount: 0 } as never}
       payment={{ internetBankingPayment: null } as never}
@@ -45,6 +46,7 @@ describe("member booking page waitlist position (#5402)", () => {
   it("explains open alternatives without a number or a full pause", () => {
     const html = render(null, 2, "alternates_only");
     expect(html).toContain("You can still get offers at other open lodges you chose");
+    expect(render(null, 2, "alternates_only", true)).toContain("The member can still get offers");
     expect(html).not.toContain("Position:");
     expect(html).not.toContain("Offers are paused");
   });

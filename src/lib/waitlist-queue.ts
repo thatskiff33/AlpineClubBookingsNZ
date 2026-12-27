@@ -364,7 +364,7 @@ type WaitlistPositionDb = Pick<
  * emails" switch: an email path may ask for a booking the offer pass would not
  * consider (one just offered, or silenced). At a deactivated lodge there is no
  * live queue, so a quote gives the place the entry would have if the lodge
- * reopened now; other deactivated lodges stay out of it (ALP-1211). In display
+ * alone reopened, including opt-ins from closed lodges (ALP-1211). In display
  * mode a key missing from the live queue gets no number;
  * `getDisplayedWaitlistPositions` is the rule for what a screen shows.
  *
@@ -393,9 +393,7 @@ export async function getWaitlistPositions(
   const queue = await db.booking.findMany({
     where: {
       ...candidates,
-      AND: mode === "quote"
-        ? { OR: [...candidates.AND.OR, { lodgeId: { in: lodgeIds } }] }
-        : candidates.AND,
+      AND: mode === "quote" ? {} : candidates.AND,
       createdAt: {
         lte: new Date(Math.max(...keys.map((key) => key.createdAt.getTime()))),
       },
@@ -411,7 +409,7 @@ export async function getWaitlistPositions(
       checkOut: true,
       createdAt: true,
       lodge: { select: { active: true } },
-      waitlistAlternateLodges: { select: { lodgeId: true, lodge: { select: { active: true } } } },
+      waitlistAlternateLodges: { select: { lodgeId: true } },
     },
     orderBy: WAITLIST_QUEUE_ORDER_BY,
   });
@@ -433,16 +431,9 @@ export async function getWaitlistPositions(
       if (entry.id === key.id) {
         if (mode === "quote" || entry.lodge.active) entries.push(target);
       } else if (bookingsOverlap(entry, key)) {
-        if (mode === "quote" && entry.lodgeId === key.lodgeId) {
-          entries.push({ ...entry, lodge: { active: true } });
-        } else if (
-          entry.lodge.active ||
-          entry.waitlistAlternateLodges.some(
-            (alternate) => alternate.lodgeId === key.lodgeId && alternate.lodge.active,
-          )
-        ) {
-          entries.push(entry);
-        }
+        entries.push(mode === "quote" && entry.lodgeId === key.lodgeId
+          ? { ...entry, lodge: { active: true } }
+          : entry);
       }
     }
     if (!entries.includes(target)) {

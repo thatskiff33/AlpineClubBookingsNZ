@@ -1725,15 +1725,12 @@ capacity or double-booking violation.
 ### INV-CAP-042
 
 - **A lapsed offer's place goes on down the queue** (#5410, owner decisions
-  22 Nov 2026). `expireStaleOffers` makes one offer pass per lapsed offer, in
-  join order, handing it that lapse and every other lapse of the same run. The
-  pass walks `orderWaitlistOffers`: the `INV-CAP-041` order, started just after
-  the lapsed opportunity's join place, even if that entry is now silenced or its
-  lodge inactive, and wrapped to the front, then any opportunity of
-  another booking that lapsed in the run, then the lapsed opportunity, so two
-  members who lapse together cannot pass places between them. A queue of
-  one is re-offered only at an open destination. A closed home does not
-  prevent rotation or re-offer at an open alternate.
+  22 Nov 2026). `expireStaleOffers` passes all lapses to `orderWaitlistOffers`
+  once per lapse, in join order. Each pass starts after that opportunity's
+  join place in `INV-CAP-041` order, even after silencing or closure, then
+  wraps. Other bookings that lapsed this run follow, then the lapsed
+  opportunity itself. A queue of one is re-offered only at an open destination.
+  A closed home does not prevent rotation or re-offer at an open alternate.
 - **Only the opportunity at the offered lodge moves.** Under `OWN_LODGE_FIRST`,
   only the part that held the lapsed offer rotates. The other keeps its order.
   Lapses follow both parts (owner decision, 23 Nov 2026).
