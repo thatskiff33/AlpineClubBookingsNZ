@@ -565,6 +565,7 @@ import { PENDING_ASK_NETTED_BY_REDUCTION_NOTE } from "@/lib/additional-ask-recov
 import { WAITING_REISSUE_FOLDED_BY_INCREASE_NOTE } from "@/lib/additional-ask-reissue";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
+import { holdRowUnderPaymentLock } from "@/lib/card-refund-row-hold";
 
 /**
  * #4516 review: the superseded capture's SUCCEEDED flip is a status-guarded
@@ -1925,6 +1926,14 @@ describe("payment recovery worker", () => {
         expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
         expect(audited()).toEqual([]);
         expect(mockSendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: the hold is written through the reading's own transaction, never beside it", async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const tx = { paymentRecoveryOperation: { updateMany } } as unknown as Parameters<ReturnType<typeof holdRowUnderPaymentLock>>[0];
+        mockPaymentRecoveryUpdateMany.mockClear();
+        expect(await holdRowUnderPaymentLock(paidTwice(REFUNDS), CLUB_FORMAT_TEST)(tx, "held")).toBe(true);
+        expect([updateMany.mock.calls.length, mockPaymentRecoveryUpdateMany.mock.calls.length]).toEqual([1, 0]);
       });
 
       it("a hold whose audit entry cannot be written is still a hold", async () => {
