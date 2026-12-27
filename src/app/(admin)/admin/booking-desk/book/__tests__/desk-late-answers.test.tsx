@@ -98,7 +98,6 @@ vi.mock("@/components/promo-code-input", () => ({
 import AdminBookPage from "@/app/(admin)/admin/booking-desk/book/page"
 import {
   CREATE_UNCONFIRMED,
-  DATES_NOT_CHECKED,
   DRAFT_UNCONFIRMED,
 } from "@/app/(admin)/admin/booking-desk/book/_lib/booking-create-refusals"
 import { BOOKING_ATTEMPT_DIFFERENT_CODE, differentAttemptMessage } from "@/lib/booking-create-attempt"
@@ -107,7 +106,7 @@ import {
   DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE,
   DEPENDANT_IDENTITY_UNRESOLVED_CODE,
 } from "@/lib/booking-dependant-identity"
-import { STAY_CHECK_RATE_LIMITED } from "@/lib/stay-check-refusal-copy"
+import { stayNotChecked } from "@/lib/stay-check-refusal-copy"
 
 interface Press {
   forMemberId: string
@@ -473,7 +472,7 @@ describe("a dropped connection while the dates are checked", () => {
     await click("Pick Alex")
     datesFail = true
     await click("Two nights")
-    await waitFor(() => expect(banner()).toHaveTextContent(DATES_NOT_CHECKED))
+    await waitFor(() => expect(banner()).toHaveTextContent(stayNotChecked("beds")))
     expect(await datesStep()).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "One visitor" })).not.toBeInTheDocument()
     datesFail = false
@@ -496,7 +495,7 @@ describe("a dropped connection while the dates are checked", () => {
 
 const FAULT = reply({ error: "Internal server error" }, 500)
 const OVER_LIMIT = reply({ error: "Too many requests. Please try again later." }, 429)
-const expectStillOnDates = async (says = DATES_NOT_CHECKED) => {
+const expectStillOnDates = async (says = stayNotChecked("beds")) => {
   await waitFor(() => expect(banner()?.textContent).toBe(says))
   expect(await datesStep()).toBeInTheDocument()
   expect(screen.queryByRole("button", { name: "One visitor" })).not.toBeInTheDocument()
@@ -505,7 +504,7 @@ const expectStillOnDates = async (says = DATES_NOT_CHECKED) => {
 describe("a refused check of the dates", () => {
   it.each<[string, () => Response, string?]>([
     ["a server fault", FAULT],
-    ["too many requests", OVER_LIMIT, STAY_CHECK_RATE_LIMITED],
+    ["too many requests", OVER_LIMIT, stayNotChecked("beds", 429)],
     ["a refusal", reply({ error: "This member cannot book the selected lodge." }, 403)],
     ["a proxy's error page", () => new Response("<html>Bad gateway</html>", { status: 502 })],
   ])("%s says so, and the same dates can be chosen again", async (_name, answer, says) => {
@@ -546,7 +545,7 @@ describe("a refused check of the dates", () => {
 
   it.each<[string, () => Response, string?]>([
     ["a server fault", FAULT],
-    ["too many requests", OVER_LIMIT, STAY_CHECK_RATE_LIMITED],
+    ["too many requests", OVER_LIMIT, stayNotChecked("beds", 429)],
   ])("%s goes when unticking the past stay clears the dates it was about", async (_name, answer, says) => {
     render(<AdminBookPage />)
     await click("Pick Alex")
