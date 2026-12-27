@@ -43,6 +43,7 @@ import {
   refundPaymentTransactions,
   reserveCardRefundAttempt,
   upsertPaymentIntentTransaction,
+  PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,
   planCardRefundFromLedger,
   type RefundAllocationSlice,
 } from "@/lib/payment-transactions";
@@ -1758,26 +1759,49 @@ async function resetStaleProcessingOperations(format: ClubFormat) {
   });
 
   for (const operation of stale) {
-    // `INV-PAY-186`: the worker had already decided to hold it, and said why. Finish that hold: its refunds are not another row's now.
-    const held = await writtenHoldStillStanding(operation);
-    const terminal = held !== null || operation.attempts >= MAX_PAYMENT_RECOVERY_ATTEMPTS;
-
-    const outcome = await markPaymentRecoveryOperationFailed({
-      operation,
-      format,
-      message: held ?? (terminal ? "Payment recovery worker timed out on the final attempt before completion." : "Payment recovery worker timed out before completion."),
-      terminal,
-      nextRetryAt: new Date(),
-      fromStatuses: STALE_PROCESSING_RECOVERY_STATUSES,
-      // The exact attempt this loop read. See the parameter's docblock: without
-      // it, a row re-claimed between the read and this write is killed mid-flight
-      // by a fence that only looks at status.
-      fromProcessingStartedAt: operation.processingStartedAt,
-      // #4083: and the attempt it read, in the same fence.
-      fromAttempts: operation.attempts,
-    });
-    if (held !== null && outcome === "failed") await auditHeldCardRefund(operation, held, refundsToCheckIn(held));
+    if (refundsToCheckIn(operation.lastError).length === 0) await failStaleOperation(operation, null, format);
+    else await finishOrRetryWrittenHold(operation, format);
   }
+}
+
+/** The sweep's one write of a stale row: `held`, a hold its worker had written and that still stands, ends it in those words. */
+async function failStaleOperation(operation: PaymentRecoveryOperation, held: string | null, format: ClubFormat, join: Pick<Parameters<typeof markPaymentRecoveryOperationFailed>[0], "client" | "deferAlert"> = {}) {
+  const terminal = held !== null || operation.attempts >= MAX_PAYMENT_RECOVERY_ATTEMPTS;
+  const message = held ?? (terminal ? "Payment recovery worker timed out on the final attempt before completion." : "Payment recovery worker timed out before completion.");
+  const outcome = await markPaymentRecoveryOperationFailed({
+    operation,
+    format,
+    message,
+    terminal,
+    nextRetryAt: new Date(),
+    fromStatuses: STALE_PROCESSING_RECOVERY_STATUSES,
+    // The exact attempt this loop read. See the parameter's docblock: without
+    // it, a row re-claimed between the read and this write is killed mid-flight
+    // by a fence that only looks at status.
+    fromProcessingStartedAt: operation.processingStartedAt,
+    // #4083: and the attempt it read, in the same fence.
+    fromAttempts: operation.attempts,
+    ...join,
+  });
+  return { held, message, outcome };
+}
+
+/**
+ * `INV-PAY-186`: the worker had already decided to hold this row, and said why. Whether that still stands is read, and the row is
+ * written, under the Payment row (`INV-LOCK-002`: Payment, then the recovery row; no provider call). The officers' email and the
+ * audit entry follow the commit. A payment that cannot be read or locked leaves its row for the next sweep, not the batch behind it.
+ */
+async function finishOrRetryWrittenHold(operation: PaymentRecoveryOperation, format: ClubFormat) {
+  const written = await prisma.$transaction(async (tx) => {
+    await lockPaymentForRefundedTotal(tx, operation.paymentId);
+    return failStaleOperation(operation, await writtenHoldStillStanding(tx, operation), format, { client: tx, deferAlert: true });
+  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS).catch((err: unknown) => {
+    logger.error({ err, operationId: operation.id }, "Could not finish the card refund hold a stopped worker had written; the next sweep tries again (INV-PAY-186)");
+    return null;
+  });
+  if (written?.outcome !== "failed") return;
+  await alertExhaustedPaymentRecoveryOperation(operation, written.message, format);
+  if (written.held !== null) await auditHeldCardRefund(operation, written.held, refundsToCheckIn(written.held));
 }
 
 async function markSupersededTransactionFailed(

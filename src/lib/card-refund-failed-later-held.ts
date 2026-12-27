@@ -34,7 +34,9 @@ import { sameCardDebt } from "@/lib/refund-slice-evidence";
  * - A row with tries left needs neither: its next run finds the refund failed, and sends.
  * - A row a worker holds is not refused or waited for. If that run read Stripe before the failure, it either finds the
  *   refund refused in the ledger and sends, or holds the row and tells the officers to check a refund that by then shows failed.
- *   One that stopped before it could hold the row is tried again by the stale sweep (`writtenHoldStillStanding`).
+ *   One that stopped after writing why it holds the row and before holding it is the stale sweep's: that decides under this same lock,
+ *   so it either sees the failure and has the row tried again, or has held the row, which is then told of here (`writtenHoldStillStanding`).
+ *   STATED LIMIT: a failure recorded in the moment between a live run's two writes leaves the words it wrote first, and nobody is told.
  * - A refund that is not the club's (`not-resent`) can be the other half of such a pair: the debt had closed on the app's own,
  *   which failed first and is owed on a row. Its message tells an officer to pay the member, so it says there may be a row for
  *   the same money (`not-resent-may-be-held`), and what that row owes: the one held on this refund, whatever its amount, or

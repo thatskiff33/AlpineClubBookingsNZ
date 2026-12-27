@@ -1097,24 +1097,33 @@ describe("payment recovery worker", () => {
 
   describe("a hold a stale worker had written before it stopped (INV-PAY-186)", () => {
     const lastError = `${refundsToCheckSentence(["re_app", "re_dash"])} ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}`;
-    const sweep = async (refunds: Array<[string, string]>, over: Partial<PaymentRecoveryOperation> = {}) => {
+    const claimedAt = new Date("2026-05-01T00:00:00.000Z");
+    const before = new Date("2026-04-30T00:00:00.000Z");
+    type Payment = { recoveryOperations?: unknown[]; dashboardRefundAnswers?: unknown[] };
+    const sweep = async (refunds: Array<[string, string, Date?]>, over: Partial<PaymentRecoveryOperation> = {}, payment: Payment = {}) => {
       const staleHeld = makeOperation({
-        id: "recovery-stale-held", attempts: 1, lastError, status: PaymentRecoveryOperationStatus.PROCESSING, processingStartedAt: new Date("2026-05-01T00:00:00.000Z"), ...over,
+        id: "recovery-stale-held", attempts: 1, lastError, status: PaymentRecoveryOperationStatus.PROCESSING, processingStartedAt: claimedAt, ...over,
       });
       mockPaymentRecoveryFindMany.mockResolvedValueOnce([staleHeld]).mockResolvedValueOnce([]);
-      mockPaymentRefundFindMany.mockResolvedValueOnce(refunds.map(([stripeRefundId, status]) => ({ stripeRefundId, status, paymentTransactionId: "txn-1", amountCents: 8_000, createdAt: new Date() })));
+      mockPaymentFindUnique.mockResolvedValueOnce({
+        refunds: refunds.map(([stripeRefundId, status, updatedAt = before]) => ({ stripeRefundId, status, paymentTransactionId: "txn-1", amountCents: 8_000, createdAt: before, updatedAt })),
+        recoveryOperations: [{ id: staleHeld.id, allocationPlan: null }], dashboardRefundAnswers: [], ...payment,
+      });
       await processPaymentRecoveryOperations({ limit: 1 });
       return mockPaymentRecoveryUpdateMany.mock.calls.map(([query]) => query).filter((query) => query.where.id === "recovery-stale-held");
     };
     const audited = () => mockCreateAuditLog.mock.calls.filter(([entry]) => entry.action === "booking-payment.card-refund.resend-held");
 
-    it.each([["both count", "succeeded"], ["one has failed since", "failed"]])("MUTATION: is finished in its own words, with attempts left, emailed and audited: %s", async (_what, status) => {
+    it.each([["both count", "succeeded"], ["one had failed before the worker read them", "failed"]])("MUTATION: is finished in its own words, with attempts left, emailed and audited: %s", async (_what, status) => {
       // Re-armed, its next claim would clear the words, and with them which refunds it was held on.
       const writes = await sweep([["re_app", status], ["re_dash", "succeeded"]]);
       expect(writes).toEqual([expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", nextRetryAt: null, lastError }) })]);
       // Only what the sweep read: a hold written since keeps its words.
-      expect(writes[0].where.AND[0]).toEqual({ processingStartedAt: new Date("2026-05-01T00:00:00.000Z"), lastError });
-      expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining(REFUNDS_BEYOND_DEBTS_HOLD_REASON) }), CLUB_FORMAT_TEST);
+      expect(writes[0].where.AND[0]).toEqual({ processingStartedAt: claimedAt, lastError });
+      // Decided and written under the Payment row; the email follows the commit.
+      expect(mockLockPaymentForRefundedTotal).toHaveBeenCalledWith(expect.anything(), "payment-1");
+      expect(mockLockPaymentForRefundedTotal.mock.invocationCallOrder[0]!).toBeLessThan(mockPaymentFindUnique.mock.invocationCallOrder[0]!);
+      expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorMessage: expect.stringContaining(REFUNDS_BEYOND_DEBTS_HOLD_REASON) }), CLUB_FORMAT_TEST);
       expect(audited()).toEqual([[expect.objectContaining({ category: "payment", summary: lastError, metadata: expect.objectContaining({ stripeRefundIds: ["re_app", "re_dash"] }) })]]);
     });
 
@@ -1124,9 +1133,33 @@ describe("payment recovery worker", () => {
       expect(audited()).toEqual([]);
     });
 
-    it("MUTATION: every refund it names has failed since, so nothing covers the debt and it is tried again", async () => {
-      const writes = await sweep([["re_app", "failed"], ["re_dash", "canceled"]]);
+    const triedAgain = (writes: unknown[]) => {
       expect(writes).toEqual([expect.objectContaining({ data: expect.objectContaining({ nextRetryAt: expect.any(Date), lastError: "Payment recovery worker timed out before completion." }) })]);
+      expect(audited()).toEqual([]);
+      expect(mockSendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+    };
+    const paidNone = (stripeRefundId: string) => ({ stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: null });
+    const marks = (madeRefundId: string, id = "another-row") => ({ id, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId }] });
+
+    it.each([
+      ["every refund it names has failed", [["re_app", "failed"], ["re_dash", "canceled"]], {}],
+      ["one refund on the payment, not named here, has failed since the claim", [["re_app", "succeeded"], ["re_dash", "succeeded"], ["re_x", "failed", claimedAt]], {}],
+      ["another debt has used one and an officer says the other paid none", [["re_app", "succeeded"], ["re_dash", "succeeded"]], { recoveryOperations: [marks("re_app")], dashboardRefundAnswers: [paidNone("re_dash")] }],
+    ] as Array<[string, Array<[string, string, Date?]>, Payment]>)("MUTATION: it no longer stands, so the debt is tried again and decided afresh: %s", async (_what, refunds, payment) => {
+      triedAgain(await sweep(refunds, {}, payment));
+    });
+
+    it("MUTATION: one refund it names that is still unused is enough, and its own mark is not another debt's", async () => {
+      const both = [["re_app", "succeeded"], ["re_dash", "succeeded"]] as Array<[string, string]>;
+      for (const payment of [{ recoveryOperations: [marks("re_app")] }, { dashboardRefundAnswers: [paidNone("re_dash")] }, { recoveryOperations: [marks("re_app", "recovery-stale-held"), marks("re_dash")] }]) {
+        mockPaymentRecoveryUpdateMany.mockClear();
+        expect(await sweep(both, {}, payment)).toEqual([expect.objectContaining({ data: expect.objectContaining({ nextRetryAt: null, lastError }) })]);
+      }
+    });
+
+    it("MUTATION: a payment that cannot be locked leaves its row for the next sweep, and the batch goes on", async () => {
+      mockLockPaymentForRefundedTotal.mockRejectedValueOnce(new Error("lock wait timed out"));
+      expect(await sweep([["re_app", "succeeded"]])).toEqual([]);
       expect(audited()).toEqual([]);
     });
   });

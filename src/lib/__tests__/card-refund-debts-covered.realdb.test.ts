@@ -53,6 +53,7 @@ let clubFormat: typeof import("@/lib/club-format-settings");
 let actions: typeof import("@/lib/card-refund-dead-row-actions");
 let anotherWay: typeof import("@/lib/card-refund-paid-another-way");
 let officer: typeof import("@/lib/card-refund-dashboard-answer-officer");
+let writtenHold: typeof import("@/lib/card-refund-written-hold");
 let cancel: typeof import("@/lib/booking-cancel");
 let sequence = 0;
 
@@ -244,6 +245,7 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
     actions = await import("@/lib/card-refund-dead-row-actions");
     anotherWay = await import("@/lib/card-refund-paid-another-way");
     officer = await import("@/lib/card-refund-dashboard-answer-officer");
+    writtenHold = await import("@/lib/card-refund-written-hold");
     cancel = await import("@/lib/booking-cancel");
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
@@ -648,6 +650,34 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
         // The sweep's own run may have sent it already: it is the row now due, unless an older one waits.
         await run(b);
         expect([(await rowOf(b.id)).status, provider.out()]).toEqual(["SUCCEEDED", 2 * OWED]);
+      });
+
+      it("MUTATION: another refund on the payment failed before the sweep, so what the refund it names pays has changed: it is decided afresh, and sent", async () => {
+        const { paid, provider, b, x } = await stopped();
+        clock(11);
+        await fails(paid, provider, x.id);
+        await sweepStale();
+        await run(b);
+        expect([(await rowOf(b.id)).status, provider.out()]).toEqual(["SUCCEEDED", 2 * OWED]);
+      });
+
+      it("MUTATION: the refund fails while the sweep is deciding: it waits for the payment row, finds the row held, and tells of it", async () => {
+        const { paid, provider, b, own } = await stopped();
+        const real = writtenHold.writtenHoldStillStanding;
+        let failure: Promise<unknown> = Promise.resolve();
+        const deciding = vi.spyOn(writtenHold, "writtenHoldStillStanding").mockImplementationOnce(async (tx, operation) => {
+          const pid = await backendPid(tx as never);
+          failure = fails(paid, provider, own.id);
+          failure.catch(() => {});
+          await untilBlockedBy(db, [pid]);
+          return real(tx, operation);
+        });
+        clock(11);
+        await sweepStale();
+        await failure;
+        expect(deciding).toHaveBeenCalled();
+        const { status, lastError } = await rowOf(b.id);
+        expect([status, lastError]).toEqual(["FAILED", expect.stringContaining(`Stripe has since reported ${own.id} failed, so no money went back by it.`)]);
       });
 
       it("the worker was only slow, and wrote it after the sweep read the row: the sweep leaves it, and the next one finishes it", async () => {
