@@ -1272,13 +1272,14 @@ sent again, by **Retry**, **Retry all** or the queue. If the app asks later for
 the same amount on that change, that one is stopped too and shows as a failed
 operation: raise it by hand if it is missing. A few failed operations stopped
 before the app had settled what to send. Marking one of those stops every later
-invoice for that change in the same way.
+invoice for that change's total in the same way.
 
-It does not stop a request for another amount. Where Xero refused the invoice you
+It does not stop a settled amount that goes on its own invoice, nor, apart from
+those few, a request for another total. Where Xero refused the invoice you
 marked, another amount settled later on the same change can still be billed at
 the change's full total, beside the one you raised by hand. So look in Xero again
-after any later amount on that change settles. If the app billed the full total, void or credit the part that is billed
-twice.
+after any later amount on that change settles. If the app billed the full total,
+void or credit the part that is billed twice.
 
 **When the app asks Xero again by itself.** Where Xero never answered, and
 another amount on the same change settles within 5 minutes, the app asks Xero
