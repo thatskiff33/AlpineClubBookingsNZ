@@ -129,6 +129,8 @@ export async function createXeroSupplementaryInvoice(params: {
    * retry closes it where this throws before the invoice's own steps do.
    */
   retryClaim?: SupplementaryRetryClaim;
+  /** ALP-1179: each write to Xero is tried once, with no wait on its rate limit: an officer's request is waiting on it. */
+  tryOnce?: boolean;
   /**
    * #4525 review: the card capture the payment records, for a call with no
    * outbox row to read it from (an officer's inline retry of a FAILED row
@@ -155,6 +157,7 @@ export async function createXeroSupplementaryInvoice(params: {
     repairExistingLink,
     syncOperation,
     retryClaim,
+    tryOnce,
   } = params;
   const givenClaim = syncOperation ?? retryClaim;
   /** Nothing to raise. A retry fails instead: a finished row under its request's key would read as the repair, and take the money off the failures list. */
@@ -452,6 +455,7 @@ export async function createXeroSupplementaryInvoice(params: {
           resourceType: "INVOICE",
           workflow: "createXeroSupplementaryInvoice",
           context: `createInvoices(supplementary ${localId})`,
+          ...(tryOnce ? { maxRetries: 0 } : {}),
         }
       );
     const response = await retryXeroWriteWithContactRepair({
@@ -548,6 +552,7 @@ export async function createXeroSupplementaryInvoice(params: {
             resourceType: "PAYMENT",
             workflow: "createXeroSupplementaryInvoice",
             context: `createPayments(supplementary ${localId})`,
+            ...(tryOnce ? { maxRetries: 0 } : {}),
           }
         );
         paymentResponseBody = paymentResponse.body.payments?.[0] ?? null;

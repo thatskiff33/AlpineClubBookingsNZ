@@ -64,6 +64,7 @@ const mocks = vi.hoisted(() => ({
   queueXeroBookingEditSettlement: vi.fn(),
   restatePendingSupplementaryInvoiceAmount: vi.fn(),
   enqueueXeroSecondSupplementaryInvoiceOperation: vi.fn(),
+  repeatUnansweredInvoiceForShare: vi.fn(),
   enqueueEditFinancialReviewRefundRecovery: vi.fn(),
   markEditFinancialReviewRefundRecoverySucceeded: vi.fn(),
   enqueueAdditionalPaymentIntentRecovery: vi.fn(),
@@ -255,6 +256,9 @@ vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({
     mocks.restatePendingSupplementaryInvoiceAmount(...a),
   enqueueXeroSecondSupplementaryInvoiceOperation: (...a: unknown[]) =>
     mocks.enqueueXeroSecondSupplementaryInvoiceOperation(...a),
+}));
+vi.mock("@/lib/xero-supplementary-invoice-share-repeat", () => ({
+  repeatUnansweredInvoiceForShare: (...a: unknown[]) => mocks.repeatUnansweredInvoiceForShare(...a),
 }));
 vi.mock("@/lib/audit", () => ({
   createAuditLog: (...a: unknown[]) => mocks.createAuditLog(...a),
@@ -663,6 +667,7 @@ beforeEach(() => {
   // #3193: the second ask's ordinary answer - it queued this share's own small
   // invoice. `none` there means "no invoice exists or will", which is the only
   // outcome that leaves the difference uncollected.
+  mocks.repeatUnansweredInvoiceForShare.mockResolvedValue(false);
   mocks.enqueueXeroSecondSupplementaryInvoiceOperation.mockResolvedValue({
     queueOperationId: "queue-op-second-ask",
     outcome: "covers-total",
@@ -1956,6 +1961,49 @@ describe("a share that could not join the Xero invoice (#3170 fix round, F2)", (
     expect(details).toMatch(
       /do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations\. Then check the Xero invoices for this booking against the total above: .* If they fall short, bill the difference by hand\. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then would stop a later share joining it\. Record what was done\.$/,
     );
+  });
+
+  // ALP-1179: an invoice nobody can say was sent is asked for once more, and only one that comes back as stored buys the share its own.
+  it.each([true, false])("MUTATION: an unanswered invoice is asked for again, and this share is billed only where the answer matches it (%s)", async (matches) => {
+    mocks.queueXeroBookingEditSettlement.mockResolvedValue({ supplementaryInvoice: "short-in-flight" });
+    mocks.repeatUnansweredInvoiceForShare.mockResolvedValue(matches);
+
+    await settleSecondShare();
+    await flushDispatch();
+
+    expect(mocks.repeatUnansweredInvoiceForShare).toHaveBeenCalledExactlyOnceWith({
+      bookingModificationId: "mod-1", reviewTaskId: "task-2", totalCents: 23000, shareCents: 3000, createdByMemberId: "admin-2", format: CLUB_FORMAT_TEST,
+    });
+    const recorded = mocks.createAuditLog.mock.calls.map(([entry]) => entry as { action: string; metadata: Record<string, unknown> }).filter(({ action }) => action.startsWith("booking.editFinancialReview.chargeShare"));
+    if (matches) {
+      expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reviewTaskId: "task-2", shareCents: 3000 }), expect.anything());
+      expect(recorded.map(({ action }) => action)).toEqual(["booking.editFinancialReview.chargeShareReinvoiced"]);
+    } else {
+      expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).not.toHaveBeenCalled();
+      expect(recorded).toEqual([expect.objectContaining({ action: "booking.editFinancialReview.chargeShareUncollected", metadata: expect.objectContaining({ secondAsk: "withheld" }) })]);
+    }
+  });
+
+  it("MUTATION: an invoice known to be sent is never asked for again (ALP-1179)", async () => {
+    mocks.queueXeroBookingEditSettlement.mockResolvedValue({ supplementaryInvoice: "short-sent" });
+    await settleSecondShare();
+    await flushDispatch();
+    expect(mocks.repeatUnansweredInvoiceForShare).not.toHaveBeenCalled();
+    expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["no review task", { reviewTaskId: null, shareCents: 3000 }],
+    ["no one share", { reviewTaskId: "task-2", shareCents: null }],
+    ["a share of nothing", { reviewTaskId: "task-2", shareCents: 0 }],
+  ])("MUTATION: a caller holding %s asks for nothing again (ALP-1179)", async (_which, share) => {
+    mocks.repeatUnansweredInvoiceForShare.mockResolvedValue(true);
+    const { recordShortEditReviewChargeInvoice } = await import("@/lib/edit-financial-review-charge-request");
+    await recordShortEditReviewChargeInvoice({
+      outcome: "short-in-flight", bookingId: "booking-1", bookingModificationId: "mod-1", memberId: "member-1", totalCents: 23000, format: CLUB_FORMAT_TEST, ...share,
+    } as Parameters<typeof recordShortEditReviewChargeInvoice>[0]);
+    expect(mocks.repeatUnansweredInvoiceForShare).not.toHaveBeenCalled();
+    expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).not.toHaveBeenCalled();
   });
 
   /**

@@ -1473,6 +1473,14 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     expect(mocks.recordSupplementaryInvoiceManifest).toHaveBeenCalledWith(expect.objectContaining({ lines: firstBody().lineItems, sentLines: firstBody().lineItems, taxOverrides: null, priceLines: { mode: "AS_FIRST_SENT" } }));
   });
 
+  it.each([true, undefined])("MUTATION: tried once only where asked, both writes: a settling share never waits out a rate limit (%s, ALP-1179)", async (tryOnce) => {
+    mocks.retryXeroWriteWithContactRepair.mockImplementation((options) => options.run({ contactId: "contact_1" }));
+    createInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv_supp", invoiceNumber: "INV-0042", total: 30 }] } });
+    await createXeroSupplementaryInvoice({ ...params, recordPayment: true, tryOnce });
+    const retriesOf = Object.fromEntries(mocks.callXeroApi.mock.calls.map(([, options]) => [options.operation, options.maxRetries]));
+    expect(retriesOf).toEqual({ createInvoices: tryOnce ? 0 : undefined, createPayments: tryOnce ? 0 : undefined });
+  });
+
   it.each([
     ["part of the stored body was hidden", [{ reference: "[REDACTED]" }]],
     ["no one invoice is stored", []],

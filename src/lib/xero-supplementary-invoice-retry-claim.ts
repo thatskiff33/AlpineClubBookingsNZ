@@ -78,10 +78,11 @@ async function planUnderTheKeys(tx: Prisma.TransactionClient, retry: RetryUnderK
  * bills. It holds no `queueType`, so no outbox pass takes it, and says what it
  * replays (`supplementaryRetry`). `recordPayment` is read again there: a
  * payment recorded elsewhere meanwhile wins. `repeats` is the stored request it
- * sends again, where Xero never answered one (ALP-1179).
+ * sends again, where Xero never answered one (ALP-1179); `repeatOnly` refuses
+ * where there is none any more.
  */
 export async function claimSupplementaryInvoiceRetry(
-  retry: Omit<RetryUnderKeys, "mayRecordPaymentOf"> & { bookingId: string; recordPayment: boolean; figures: { priceDiffCents: number; changeFeeCents: number }; createdByMemberId?: string },
+  retry: Omit<RetryUnderKeys, "mayRecordPaymentOf"> & { bookingId: string; recordPayment: boolean; figures: { priceDiffCents: number; changeFeeCents: number }; createdByMemberId?: string; repeatOnly?: boolean },
 ): Promise<{ outcome: "claimed"; claim: SupplementaryRetryClaim; recordPayment: boolean } | SupplementaryRetryClaimRefusal> {
   const { operation, source, figures } = retry;
   const localModel = operation.localModel as XeroSupplementaryInvoiceAnchorModel;
@@ -91,6 +92,7 @@ export async function claimSupplementaryInvoiceRetry(
     .$transaction(async (tx) => {
       const planned = await planUnderTheKeys(tx, { operation, source, mayRecordPaymentOf: retry.recordPayment ? retry.bookingId : null });
       if (planned.outcome !== "planned") return planned;
+      if (retry.repeatOnly && !planned.plan.repeats) return { outcome: "refused" as const, reason: CHANGED_MEANWHILE_REASON };
       const record: SupplementaryRetryRecord = {
         sourceId: source?.row.id ?? operation.id,
         cents: figures.priceDiffCents + figures.changeFeeCents,

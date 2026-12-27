@@ -18,6 +18,7 @@ import {
   restatePendingSupplementaryInvoiceAmount,
 } from "@/lib/xero-supplementary-invoice-enqueue";
 import { RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
+import { repeatUnansweredInvoiceForShare } from "@/lib/xero-supplementary-invoice-share-repeat";
 import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 import type { ClubFormat } from "@/lib/club-format";
 import type { UncollectedShareOverride } from "@/lib/edit-financial-review-charge-cancelled";
@@ -288,7 +289,7 @@ export type UncollectedEditReviewChargeCause = "ask-closed" | "ask-not-raised" |
  *     to bill it by hand.
  *   * `withheld` - a second invoice was DELIBERATELY not raised, because one
  *     for the change was on its way, or may already be in Xero, and could still
- *     bill this share (#3193 fix round, ALP-1125; the cases are on
+ *     bill this share or could not be shown not to (#3193 fix round, ALP-1125; the cases are on
  *     `XeroSupplementaryInvoiceEnqueueOutcome`). Which way it went is not
  *     knowable here, so the record says what to check rather than what to do.
  *   * `unavailable` - the caller holds no single settled share to bill, so
@@ -317,13 +318,17 @@ export type EditReviewSecondAskOutcome =
  * 31 Aug 2026 decision is that it becomes its own ask, a second and separate
  * supplementary invoice for THIS SHARE alone.
  *
- * ONLY `short-sent` BUYS THAT SECOND INVOICE (#3193 fix round). A sent invoice
- * is fixed forever, so adding this share beside it adds exactly what is missing.
- * `short-in-flight` is an invoice nobody can yet say was sent, or for how much,
- * so one beside it could bill this share twice. That refusal therefore takes the
- * recorded-shortfall path instead. The cases, and the worked $310-for-$280
- * sequence, are on `XeroSupplementaryInvoiceEnqueueOutcome`; they are not
- * restated here.
+ * ONLY AN INVOICE KNOWN TO BE SENT BUYS THAT SECOND ONE (#3193 fix round). A
+ * sent invoice is fixed forever, so adding this share beside it adds exactly
+ * what is missing: that is `short-sent`. `short-in-flight` is an invoice nobody
+ * can yet say was sent, or for how much, so one beside it could bill this share
+ * twice. The cases, and the worked $310-for-$280 sequence, are on
+ * `XeroSupplementaryInvoiceEnqueueOutcome`; they are not restated here. One of
+ * them can be settled at once (ALP-1179): where Xero never answered and still
+ * remembers the key, the same invoice is asked for again
+ * (`repeatUnansweredInvoiceForShare`), and where what comes back matches what
+ * was stored it is a sent invoice like any other. Everything else takes the
+ * recorded-shortfall path.
  *
  * THE SHARE, NOT THE TOTAL, is the rest of the safety argument. `short-sent`
  * follows a restate that found nothing restatable and nothing already covering,
@@ -373,17 +378,22 @@ export async function recordShortEditReviewChargeInvoice({
   if (outcome !== "short-sent" && outcome !== "short-in-flight") return false;
 
   // #3193 fix round: an in-flight ask is not evidence that this share went
-  // unbilled, so it buys no second invoice. Docblock above.
-  const secondAsk: EditReviewSecondAskOutcome =
-    outcome === "short-in-flight"
-      ? "withheld"
-      : await raiseSecondEditReviewChargeInvoice({
-          bookingId,
-          bookingModificationId,
-          reviewTaskId,
-          shareCents,
-          createdByMemberId,
-        });
+  // unbilled, so it buys no second invoice, unless a repeat settles it. Docblock above.
+  const knownSent =
+    outcome === "short-sent" ||
+    (reviewTaskId !== null &&
+      shareCents !== null &&
+      shareCents > 0 &&
+      (await repeatUnansweredInvoiceForShare({ bookingModificationId, reviewTaskId, totalCents, shareCents, createdByMemberId, format })));
+  const secondAsk: EditReviewSecondAskOutcome = knownSent
+    ? await raiseSecondEditReviewChargeInvoice({
+        bookingId,
+        bookingModificationId,
+        reviewTaskId,
+        shareCents,
+        createdByMemberId,
+      })
+    : "withheld";
 
   if (secondAsk === "raised" && shareCents !== null) {
     await recordSecondEditReviewChargeInvoice({
