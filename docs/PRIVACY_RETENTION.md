@@ -116,6 +116,10 @@ What the file contains, and what it leaves out:
   information the member must be given; confirm that with the club's privacy
   adviser before relying on it.
 - Money is in integer cents, labelled with the currency.
+- Each refund request keeps the amount originally approved. `declinedAmountCents`
+  shows how much of the bank or cash refund the member declined, or zero if
+  none. A task the club marked **Raised in error** is not a member's refusal.
+  The approved amount is not proof of payment.
 
 ## Hidden details in uploaded images
 

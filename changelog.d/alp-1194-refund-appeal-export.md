@@ -1,0 +1,1 @@
+- The personal data download and subject access report now show how much of an approved bank or cash refund the member declined, alongside the original approval.

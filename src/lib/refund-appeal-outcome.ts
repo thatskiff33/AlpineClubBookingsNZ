@@ -145,11 +145,42 @@ function withStillOwed<T extends { id: string; idempotencyKey: string }>(row: T,
   return rows;
 }
 
+function isApproved(request: { status: string }) {
+  return request.status === "APPROVED";
+}
+
+export async function readAppealHandBacks(
+  db: Pick<PrismaClient, "manualRefundTask">,
+  requests: ReadonlyArray<{ id: string; status: string }>,
+) {
+  const approved = requests.filter(isApproved);
+  const outcomes = new Map<string, Pick<ApprovedAppealOutcome, "handBackOwedCents" | "handBackDismissedCents" | "handBackDeclinedCents">>();
+  if (!approved.length) return outcomes;
+  const handBacks = await db.manualRefundTask.findMany({
+    where: {
+      occurrenceKey: { in: approved.map((request) => refundRequestHandBackOccurrenceKey(request.id)) },
+      status: { in: ["OPEN", "DISMISSED"] },
+    },
+    select: { occurrenceKey: true, status: true, amountCents: true, dismissalOutcome: true },
+  });
+  for (const request of approved) {
+    const key = refundRequestHandBackOccurrenceKey(request.id);
+    const tasks = handBacks.filter((task) => task.occurrenceKey === key);
+    const cents = (counts: (task: (typeof tasks)[number]) => boolean) => tasks.filter(counts).reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
+    outcomes.set(request.id, {
+      handBackOwedCents: cents((task) => task.status === "OPEN"),
+      handBackDismissedCents: cents((task) => task.status === "DISMISSED"),
+      handBackDeclinedCents: cents(isDeclinedHandBackTask),
+    });
+  }
+  return outcomes;
+}
+
 export async function readApprovedAppealOutcomes(
   db: OutcomeStore,
   requests: ReadonlyArray<{ id: string; status: string; booking: { payment: { id: string } | null } }>,
 ): Promise<Map<string, ApprovedAppealOutcome>> {
-  const approved = requests.filter((request) => request.status === "APPROVED");
+  const approved = requests.filter(isApproved);
   const outcomes = new Map<string, ApprovedAppealOutcome>();
   if (approved.length === 0) return outcomes;
   const paymentIds = [...new Set(approved.flatMap((request) => (request.booking.payment ? [request.booking.payment.id] : [])))];
@@ -176,13 +207,7 @@ export async function readApprovedAppealOutcomes(
       where: { action: "refund-request.approve", entityType: "RefundRequest", entityId: { in: approved.map((request) => request.id) } },
       select: { entityId: true, metadata: true },
     }),
-    db.manualRefundTask.findMany({
-      where: {
-        occurrenceKey: { in: approved.map((request) => refundRequestHandBackOccurrenceKey(request.id)) },
-        status: { in: ["OPEN", "DISMISSED"] },
-      },
-      select: { occurrenceKey: true, status: true, amountCents: true, dismissalOutcome: true },
-    }),
+    readAppealHandBacks(db, approved),
   ]);
 
   const carriedFrom = await readCardRefundCarriedFrom(db, payments.flatMap((payment) => payment.recoveryOperations.map((row) => row.idempotencyKey)));
@@ -250,16 +275,8 @@ export async function readApprovedAppealOutcomes(
     if (unpaidCents > 0) outcomes.set(requestId, { ...outcome, cardRefundClosedUnpaidCents: outcome.cardRefundClosedUnpaidCents + unpaidCents });
   }
 
-  for (const request of approved) {
-    const key = refundRequestHandBackOccurrenceKey(request.id);
-    const tasks = handBacks.filter((task) => task.occurrenceKey === key);
-    const cents = (counts: (task: (typeof tasks)[number]) => boolean) => tasks.filter(counts).reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
-    outcomes.set(request.id, {
-      ...(outcomes.get(request.id) ?? NOTHING_OWED),
-      handBackOwedCents: cents((task) => task.status === "OPEN"),
-      handBackDismissedCents: cents((task) => task.status === "DISMISSED"),
-      handBackDeclinedCents: cents(isDeclinedHandBackTask),
-    });
+  for (const [requestId, handBack] of handBacks) {
+    outcomes.set(requestId, { ...(outcomes.get(requestId) ?? NOTHING_OWED), ...handBack });
   }
   return outcomes;
 }
