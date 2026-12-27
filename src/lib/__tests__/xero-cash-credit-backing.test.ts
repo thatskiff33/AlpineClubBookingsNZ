@@ -378,7 +378,7 @@ describe("duplicateAdvice: the one figure for cents a grant may have credited tw
       // deduction took goodwill, and its $100 is marked, though no money left Xero.
       const grant = earlierGrant(30_000, { marks: [names(10_000)] });
       const b = converted([grant], { expectedInXeroCents: 30_000, overlapMarks: [{ mark: names(10_000), grant }] });
-      expect(marksStillInXeroCents(conversionRoom(40_000, b), b)).toBe(10_000);
+      expect(marksStillInXeroCents(conversionRoom(40_000, b), b)).toEqual({ leastCents: 10_000, mostCents: 10_000 });
       expect(advice(40_000, b)).toMatchObject({ approvedCents: 10_000, deductibleCents: 0, deductionLimit: "MARK_STILL_IN_XERO", markLimited: false });
       // One cent short of having left still counts.
       expect(advice(30_001, b)).toMatchObject({ deductibleCents: 0, deductionLimit: "MARK_STILL_IN_XERO" });
@@ -387,6 +387,9 @@ describe("duplicateAdvice: the one figure for cents a grant may have credited tw
       // A booking's $50 Xero has given out and the app has not recorded must not pass for marked money.
       const used = { ...b, freeCentsByMember: new Map([["m1", 25_000]]), unallocatedHeldCents: 5_000 };
       expect(advice(34_999, used)).toMatchObject({ deductibleCents: 0, deductionLimit: "MARK_STILL_IN_XERO" });
+      // Once the marked $100 has left, only that use could make it read as still there. The mark is right, so it is not blamed.
+      expect(marksStillInXeroCents(conversionRoom(30_000, used), used)).toEqual({ leastCents: 0, mostCents: 5_000 });
+      expect(advice(30_000, used)).toMatchObject({ deductibleCents: 0, deductionLimit: "BOOKING_USE_UNRECORDED" });
     });
 
     it("once a deduction names the document, lets a mark name only what left Xero beyond it", () => {

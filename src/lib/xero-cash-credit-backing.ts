@@ -155,10 +155,13 @@ export function settledOutsideAppCents(room: ConversionRoom, backing: XeroCashCr
 /**
  * The approved marks' cents that have not left Xero: a mark made because an ordinary deduction took the duplicate off
  * other credit, or by mistake. Xero's balance less what it would hold had the marked cents gone. A booking's use the
- * app has not recorded may already be out of that balance, and must not pass for marked money, so it is added back.
+ * app has not recorded may already be out of that balance, and must not pass for marked money. So there are two
+ * figures: the least, as the balance reads, and the most, with that use added back.
  */
-export function marksStillInXeroCents(room: ConversionRoom, backing: XeroCashCreditBacking): number {
-  return Math.min(approvedMarkCents(backing.overlapMarks.map(({ mark }) => mark)), Math.max(0, room.balanceCents + backing.unallocatedHeldCents - backing.expectedInXeroCents));
+export function marksStillInXeroCents(room: ConversionRoom, backing: XeroCashCreditBacking): { leastCents: number; mostCents: number } {
+  const markedCents = approvedMarkCents(backing.overlapMarks.map(({ mark }) => mark));
+  const stillThere = (balanceCents: number) => Math.min(markedCents, Math.max(0, balanceCents - backing.expectedInXeroCents));
+  return { leastCents: stillThere(room.balanceCents), mostCents: stillThere(room.balanceCents + backing.unallocatedHeldCents) };
 }
 
 /** A grant whose cents beyond the hold-back may be held twice. */
@@ -248,9 +251,9 @@ export function duplicateAdvice(room: ConversionRoom, backing: XeroCashCreditBac
   const markableCents = markLimited ? Math.max(0, settledCents - backing.unallocatedHeldCents) : duplicateCents;
   const approvedGrants = approvedCents === 0 ? [] : open.filter(({ grant }) => !grant.pending)
     .map(({ grant, cents: openCents }) => ({ grant, cents: Math.min(openCents, duplicateCents), markableCents: Math.min(openCents, markableCents) }));
-  const markStillInXero = marksStillInXeroCents(room, backing) > 0;
-  const deductibleCents = markStillInXero ? 0 : Math.max(0, approvedCents - backing.unallocatedHeldCents);
-  const deductionLimit = deductibleCents === approvedCents ? null : markStillInXero ? "MARK_STILL_IN_XERO" : "BOOKING_USE_UNRECORDED";
+  const marksInXero = marksStillInXeroCents(room, backing);
+  const deductibleCents = marksInXero.mostCents > 0 ? 0 : Math.max(0, approvedCents - backing.unallocatedHeldCents);
+  const deductionLimit = deductibleCents === approvedCents ? null : marksInXero.leastCents > 0 ? "MARK_STILL_IN_XERO" : "BOOKING_USE_UNRECORDED";
   return { approvedCents, pendingCents, approvedGrants, deductibleCents, deductionLimit, markLimited, namedHeldCents };
 }
 

@@ -1006,13 +1006,24 @@ To finish, deal with the whole duplicate by name:
 
 1. If you marked it because of the ordinary deduction, withdraw that mark.
 2. Put back what the ordinary deduction took. Add it as **Goodwill** credit on
-   the member's **Account Credit** card. If it came off another overpayment or
-   prepayment, add no credit: the app holds that room back until step 3 is
-   approved, and that document then offers it to convert again.
+   the member's **Account Credit** card. In the reason, name the deduction it
+   puts back. If the deduction took credit from another overpayment or
+   prepayment, wait until step 4: the app holds that room back until step 3 is
+   approved.
 3. Click **Deduct the duplicate** for the whole duplicate, and have it
    approved.
-4. Convert again on the other document, if step 2 said so.
-5. Finance resolves the deducted amount in Xero, as for any deduction by name.
+4. If step 2 said to wait, convert again on the other document what the page
+   offers, up to the amount the ordinary deduction took. Add the rest, if any,
+   as Goodwill credit, as in step 2. The page may offer less than was taken, or
+   nothing: a grant can still hold that room back, and the app's own receipts
+   never convert.
+5. Finance resolves the amount deducted by name in Xero, as for any deduction by
+   name. If you added Goodwill credit in step 4, finance also resolves that much
+   on the other document, without paying it to the member.
+
+Use Goodwill even where the deduction took the member's own money. A new
+**Member's own money** grant would count as one more possible duplicate. The
+treasurer can move the amount to another account in Xero.
 
 For example, a member overpaid $400 and holds $100 of goodwill. $300 of the
 overpayment was converted, and $300 of it was also granted. An ordinary $100

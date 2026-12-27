@@ -241,7 +241,7 @@ async function assertOverlapMarkFits(tx: Prisma.TransactionClient, mark: Overlap
     );
   }
   if (mark.amountCents <= duplicate.markableCents) return;
-  if (judged.advice.markLimited && mark.amountCents <= duplicate.cents) {
+  if (duplicate.markableCents < duplicate.cents) {
     throw new MemberCreditValidationError(`${duplicate.markableCents > 0 ? `This mark can be for at most ${formatCents(duplicate.markableCents, format)}. ` : ""}${markLimitMessage(document.word)}`);
   }
   throw new MemberCreditValidationError(

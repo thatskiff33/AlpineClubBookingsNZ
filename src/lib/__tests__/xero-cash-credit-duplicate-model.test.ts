@@ -19,6 +19,12 @@ import type { DocumentOverlapMark, GrantOverlapMark } from "@/lib/xero-cash-cred
  *   other credit, or held-back money settled in Xero, less what is marked.
  * - Following the page always ends: nothing is asked, and the member holds
  *   exactly what is theirs. No entry is left that nobody can clear.
+ * - A mark is only blamed for money still in Xero when some marked money is,
+ *   even while a booking's use is not recorded yet.
+ *
+ * It knows one overpayment. Credit put back by converting it again on another
+ * one, or as goodwill beside a receipt, is in
+ * `xero-cash-credit-duplicate-warnings.realdb.test.ts`.
  *
  * Left out, as limits `INV-PAY-187` states: deductions off the grant's own
  * credit after it is answered, and settling the held-back part before the
@@ -258,6 +264,7 @@ describe("duplicates answered in any order (INV-PAY-187)", () => {
         log.push(done);
         const { advice } = paid.page();
         if (paid.unrecorded === 0) expect(advice.approvedCents, `seed ${seed}: ${log.join("; ")}`).toBeLessThanOrEqual(paid.explained);
+        if (advice.deductionLimit === "MARK_STILL_IN_XERO") expect(paid.marked, `seed ${seed}: a mark blamed for a booking's use: ${log.join("; ")}`).toBeGreaterThan(paid.settled);
         seen.limited += advice.deductionLimit === "MARK_STILL_IN_XERO" || advice.markLimited ? 1 : 0;
       }
       const mistaken = () => paid.marks.some(({ reason }) => reason === "mistake");

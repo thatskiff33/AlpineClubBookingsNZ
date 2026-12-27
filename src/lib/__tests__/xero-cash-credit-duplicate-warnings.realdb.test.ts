@@ -124,6 +124,22 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     return db.memberCredit.create({ data: { memberId, amountCents: cents, type: "ADMIN_ADJUSTMENT", description: "The transfer of 1 June", approvalRequestId: id, xeroCreditNoteId } });
   }
 
+  /** Kim's 100.00 recorded as the app's own receipt (#5527): its grant, its credit and its overpayment in Xero. */
+  async function ownReceipt(id: string, approvedOn: string) {
+    const receipt = fake.createCashCredit(`${P}-receipt-key`, "OVERPAYMENT", contactId, 10_000, approvedOn).cashCreditID;
+    await db.adminCreditAdjustmentRequest.create({ data: {
+      id, memberId: KIM, amountCents: 10_000, description: "The transfer of 1 June", idempotencyKey: `${id}-key`, requestedById: REQUESTER,
+      ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK", status: "APPROVED", reviewedById: APPROVER, reviewedAt: new Date(`${approvedOn}T00:00:00.000Z`),
+    } });
+    const lot = await db.memberCredit.create({ data: { memberId: KIM, amountCents: 10_000, type: "ADMIN_ADJUSTMENT", description: "The transfer of 1 June", approvalRequestId: id } });
+    await db.xeroCashCredit.create({ data: {
+      id: RECEIPT, kind: "OVERPAYMENT", xeroDocumentId: receipt, xeroContactId: contactId, currencyCode: "NZD", documentDate: new Date(`${approvedOn}T00:00:00.000Z`),
+      totalCents: 10_000, remainingCents: 10_000, syncedAt: new Date("2026-07-01T00:00:00.000Z"), appReceiptMemberCreditId: lot.id, xeroBankTransactionId: `${P}-bank`,
+    } });
+    await db.memberCredit.update({ where: { id: lot.id }, data: { xeroCashCreditId: RECEIPT } });
+    return receipt;
+  }
+
   /** Two officers deduct credit; its Xero correction, if any, is left queued. */
   async function deduct(cents: number) {
     const { request } = await credit.createAdminAdjustmentRequest(KIM, -cents, "Credited twice", REQUESTER, `${P}-key-${++sequence}`, null);
@@ -831,17 +847,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
 
     it("a receipt grant whose approver never saw the overpayment, because it was not in the snapshot yet", async () => {
       // Kim's 100.00 recorded as the app's own receipt; the 300.00 overpayment of 1 June is only refreshed afterwards.
-      const receipt = fake.createCashCredit(`${P}-receipt-key`, "OVERPAYMENT", contactId, 10_000, "2026-06-20").cashCreditID;
-      await db.adminCreditAdjustmentRequest.create({ data: {
-        id: GRANT, memberId: KIM, amountCents: 10_000, description: "The transfer of 1 June", idempotencyKey: `${GRANT}-key`, requestedById: REQUESTER,
-        ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK", status: "APPROVED", reviewedById: APPROVER, reviewedAt: new Date("2026-06-20T00:00:00.000Z"),
-      } });
-      const lot = await db.memberCredit.create({ data: { memberId: KIM, amountCents: 10_000, type: "ADMIN_ADJUSTMENT", description: "The transfer of 1 June", approvalRequestId: GRANT } });
-      await db.xeroCashCredit.create({ data: {
-        id: RECEIPT, kind: "OVERPAYMENT", xeroDocumentId: receipt, xeroContactId: contactId, currencyCode: "NZD", documentDate: new Date("2026-06-20T00:00:00.000Z"),
-        totalCents: 10_000, remainingCents: 10_000, syncedAt: new Date("2026-07-01T00:00:00.000Z"), appReceiptMemberCreditId: lot.id, xeroBankTransactionId: `${P}-bank`,
-      } });
-      await db.memberCredit.update({ where: { id: lot.id }, data: { xeroCashCreditId: RECEIPT } });
+      await ownReceipt(GRANT, "2026-06-20");
 
       await overlapSettledInXero({ granted: true });
       expect(await listed()).toEqual([["EARLIER_OWN_MONEY_GRANT", 10_000, 10_000]]);
@@ -970,6 +976,12 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       return xeroDocumentId;
     }
     /** $100.00 of goodwill, which is nobody's overpayment. */
+    /** A booking uses converted credit; the app has not recorded that use in Xero yet. */
+    async function useOnBooking(cents: number) {
+      const lot = await db.memberCredit.findFirstOrThrow({ where: { memberId: KIM, xeroCashCreditId: DOCUMENT, amountCents: { gt: 0 } } });
+      await db.memberCredit.create({ data: { memberId: KIM, amountCents: -cents, type: "BOOKING_APPLIED", description: "Spent" } });
+      return db.memberCreditCashAllocation.create({ data: { memberCreditId: lot.id, xeroCashCreditId: DOCUMENT, appliedToBookingId: `${P}-booking`, heldCents: cents, updatedAt: new Date("2026-06-30T00:00:00.000Z") } });
+    }
     async function goodwillCredit(id = `${P}-goodwill`, on = "2026-06-10") {
       const lot = await legacyGrant(10_000, { id, on });
       await db.adminCreditAdjustmentRequest.update({ where: { id }, data: { grantAccount: "GOODWILL" } });
@@ -1096,6 +1108,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await grantShown()).toMatchObject({ duplicateCents: 10_000, markableCents: 0, markLimitReason: expect.stringMatching(/^A deduction of a duplicate already names this overpayment/) });
       const refused = /^A deduction of a duplicate already names this overpayment, .* do not mark it: put back what that deduction took, then use "Deduct the duplicate"/;
       await expect(askMark(10_000)).rejects.toThrow(refused);
+      // Asking for more than the page shows gets the same way out.
+      await expect(askMark(10_001)).rejects.toThrow(refused);
       // The deducted money leaves Xero first, and that is not the mark's.
       await resolveInXero(xeroDocumentId, 10_000);
       await expect(askMark(1)).rejects.toThrow(refused);
@@ -1141,7 +1155,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await deductNamed(10_000);
       await deduct(10_000);
       expect([await balance(), await convertedFrom(OLDER), await convertedFrom()]).toEqual([60_000, 40_000, 20_000]);
-      await expect(askMark(10_000)).rejects.toThrow(/If it came off another overpayment or prepayment, do not add credit: convert it again there once the deduction of the duplicate is approved\./);
+      await expect(askMark(10_000)).rejects.toThrow(/If it came off another overpayment or prepayment, wait until the deduction of the duplicate is approved\. Then convert again there what this page offers, up to that amount, and put back only the rest as Goodwill credit\./);
 
       // The grant holds that room back until the duplicate is answered.
       expect(await row(OLDER)).toMatchObject({ convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" });
@@ -1154,24 +1168,85 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect([await row(OLDER), await row()]).toMatchObject([nothingLeft, nothingLeft]);
     });
 
+    it("an ordinary deduction off an older overpayment the grant holds back too: what cannot be converted again there is put back as goodwill", async () => {
+      // $100.00 and $400.00 overpaid, $300.00 of the second converted, and $300.00 of it granted and spent. $200.00 is right.
+      const olderXeroId = await seedOverpayment(10_000, { id: OLDER, date: "2026-05-01" });
+      const xeroDocumentId = await seedOverpayment(40_000);
+      await convert(10_000, OLDER);
+      await convert(30_000);
+      await spendGrant(await legacyGrant(30_000), 30_000);
+      await deduct(10_000);
+      await deductNamed(10_000);
+      await deductNamed(10_000);
+      expect([await balance(), await convertedFrom(OLDER), await convertedFrom()]).toEqual([10_000, 0, 10_000]);
+      // The grant still holds $100.00 back, and it may be the older one's money: so nothing converts again there.
+      expect(await row(OLDER)).toMatchObject({ convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" });
+      await goodwillCredit(`${P}-goodwill-again`);
+      expect(await balance()).toBe(20_000);
+
+      // The page still says the rest there is finance's to settle, and not the member's.
+      expect((await row(OLDER)).mismatches.flatMap((flag) => flag.parts ?? [])).toEqual([expect.objectContaining({ cents: 10_000, message: expect.stringMatching(/resolve it in Xero without paying it to the member/) })]);
+      await resolveInXero(olderXeroId, 10_000, OLDER);
+      await resolveInXero(xeroDocumentId, 30_000);
+      await mark(10_000);
+      expect(await balance()).toBe(20_000);
+      // The older one is empty in Xero, so the page no longer lists it.
+      expect([await row(OLDER), await row()]).toEqual([undefined, expect.objectContaining(nothingLeft)]);
+    });
+
+    it("an ordinary deduction off the app's own receipt, which never converts: put back as goodwill, and finance settles the receipt", async () => {
+      const receipt = await ownReceipt(`${P}-receipt-grant`, "2026-05-01");
+      const xeroDocumentId = await seedOverpayment(40_000);
+      await convert(30_000);
+      await spendGrant(await legacyGrant(30_000), 30_000);
+      await deduct(10_000);
+      expect([await balance(), await convertedFrom(RECEIPT)]).toEqual([30_000, 0]);
+      await deductNamed(20_000);
+      expect(await row(RECEIPT)).toMatchObject({ convertibleCents: 0 });
+      await goodwillCredit(`${P}-goodwill-again`);
+      // $500.00 paid, $300.00 of it spent.
+      expect(await balance()).toBe(20_000);
+      expect((await row(RECEIPT)).mismatches).toEqual([expect.objectContaining({ cents: 10_000 })]);
+      await resolveInXero(receipt, 10_000, RECEIPT);
+      await resolveInXero(xeroDocumentId, 30_000);
+      await mark(10_000);
+      expect(await balance()).toBe(20_000);
+      expect([await row(RECEIPT), await row()]).toEqual([undefined, expect.objectContaining(nothingLeft)]);
+    });
+
+    it("a mark for money that did leave Xero is never blamed for a booking's use: the officer waits for that, and then deducts", async () => {
+      // $400.00 overpaid, $300.00 converted and granted. Finance settled the held-back $100.00 in Xero and marked it.
+      const xeroDocumentId = await seedOverpayment(40_000);
+      await convert(30_000);
+      await spendGrant(await legacyGrant(30_000), 30_000);
+      await resolveInXero(xeroDocumentId, 10_000);
+      await mark(10_000);
+      expect(await grantShown()).toMatchObject({ deductible: { cents: 20_000 } });
+      const slice = await useOnBooking(5_000);
+      expect(await grantShown()).toMatchObject({ deductible: null, deductionLimitReason: expect.stringMatching(/^Part of the credit converted from this overpayment is on a booking/) });
+      await expect(askNamed(20_000)).rejects.toThrow(/^Part of the credit converted from this overpayment is on a booking, .* deduct what the page asks for/);
+      await resolveInXero(xeroDocumentId, 5_000);
+      await db.memberCreditCashAllocation.update({ where: { id: slice.id }, data: { xeroAllocationId: `${P}-applied`, updatedAt: slice.updatedAt } });
+      await deductNamed(20_000);
+      // $400.00 paid, $350.00 of it spent.
+      expect(await balance()).toBe(5_000);
+    });
+
     it("counts none of a booking's use that Xero has and the app has not recorded: nothing is taken until it is, and then nothing is asked", async () => {
       // $300.00 overpaid, $100.00 granted, $200.00 converted and $50.00 of it on a booking. Nothing is credited twice.
       const xeroDocumentId = await seedOverpayment(30_000);
       await legacyGrant(10_000);
       await convert(20_000);
-      const lot = await db.memberCredit.findFirstOrThrow({ where: { memberId: KIM, xeroCashCreditId: DOCUMENT } });
-      const settled = new Date("2026-06-30T00:00:00.000Z");
-      const slice = await db.memberCreditCashAllocation.create({ data: { memberCreditId: lot.id, xeroCashCreditId: DOCUMENT, appliedToBookingId: `${P}-booking`, heldCents: 5_000, updatedAt: settled } });
-      await db.memberCredit.create({ data: { memberId: KIM, amountCents: -5_000, type: "BOOKING_APPLIED", description: "Spent" } });
+      const slice = await useOnBooking(5_000);
       expect([await balance(), await asks()]).toEqual([25_000, [["held back", 10_000]]]);
       // Xero gives the $50.00 to the booking's invoice, and the queue is refreshed before the app has written that down.
       await resolveInXero(xeroDocumentId, 5_000);
       expect(await asks()).toEqual([["held back", 5_000], ["deduct", 5_000]]);
       expect(await grantShown()).toMatchObject({ deductible: null, deductionLimitReason: expect.stringMatching(/^Part of the credit converted from this overpayment is on a booking, and the app has not recorded that use in Xero yet/) });
-      await expect(askNamed(5_000)).rejects.toThrow(/on a booking, and the app has not recorded that use in Xero yet, so the duplicate may read too high by that much\. Wait for it to be recorded, refresh the list from Xero/);
+      await expect(askNamed(5_000)).rejects.toThrow(/on a booking, and the app has not recorded that use in Xero yet, so it cannot tell how much of the duplicate is left\. Wait for it to be recorded, refresh the list from Xero/);
       expect(await balance()).toBe(25_000);
 
-      await db.memberCreditCashAllocation.update({ where: { id: slice.id }, data: { xeroAllocationId: `${P}-applied`, updatedAt: settled } });
+      await db.memberCreditCashAllocation.update({ where: { id: slice.id }, data: { xeroAllocationId: `${P}-applied`, updatedAt: slice.updatedAt } });
       expect([await balance(), await asks()]).toEqual([25_000, [["held back", 10_000]]]);
     });
 

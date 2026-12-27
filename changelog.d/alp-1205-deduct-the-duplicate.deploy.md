@@ -7,19 +7,18 @@ officer
 Until the old version has stopped, do not ask for or approve a **Deduct the
 duplicate** request on Finance → Xero → Unallocated Payments. v0.15.0 does not
 know these requests. It lists one as a plain deduction, with no grant and no
-overpayment or prepayment named, and can approve it as an ordinary one. The
-member's balance is then right, but the amount may come off other credit, and
-nobody is told to resolve it in Xero.
+overpayment or prepayment named. It can approve it as an ordinary deduction, or
+refuse it while the member has unspent credit on a Xero credit note. If it
+approves one, the member's balance is right, but the amount may come off other
+credit, and nobody is told to resolve it in Xero.
 
 Before going back to the old version, reject every **Deduct the duplicate**
 request that is still waiting for approval.
 
-After going back to the old version, it does not know what was already deducted
-this way. Finance resolves that amount in Xero, so for such a duplicate:
-
-- Do not deduct it again, even if the page asks for it.
-- Do not convert it, or add it as credit, again, even if the page still lists
-  it as the member's money.
+In v0.15.0 that page only lists what Xero holds and refreshes it. It does not say
+what was already deducted this way, and such an amount still shows there as not
+yet applied. Finance resolves that amount in Xero. So after going back, do not
+add it to the member as credit again, and do not deduct it again.
 
 ## How to check it worked
 

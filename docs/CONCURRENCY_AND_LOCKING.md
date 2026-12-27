@@ -9021,10 +9021,12 @@ then document (`INV-LOCK-002`), and no key is new.
   ones can wait together after a merge, or when two holders ask at once: each
   is refused for the other until one is rejected.
 - **No entry nobody can clear.** Each refusal beside a mark or another named
-  deduction tells the officer the way out: settle it in Xero, or withdraw the
-  mark, put back what an ordinary deduction took and deduct the whole by name.
+  deduction tells the officer the way out: settle it in Xero, wait for a
+  booking's use to be recorded, or withdraw the mark, put back what an ordinary
+  deduction took and deduct the whole by name.
   `xero-cash-credit-duplicate-model.test.ts` follows that way out from random
-  sequences.
+  sequences on one overpayment. Putting credit back beside a second overpayment
+  or an app receipt is in `xero-cash-credit-duplicate-warnings.realdb.test.ts`.
 - **What it cannot see.** A deduction another holder of the credit asks for
   after the check is not seen; its own approver decides it with this one on
   record. A booking's use of the document that Xero shows but the app has not
