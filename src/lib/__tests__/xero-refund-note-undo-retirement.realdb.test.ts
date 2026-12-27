@@ -418,11 +418,13 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   /** Xero makes the one credit note waiting for the payment, as the outbox run records it. */
   async function xeroMakesTheWaitingNote() {
     const waiting = await db.xeroSyncOperation.findFirstOrThrow({ where: { localId: PAYMENT_ID, status: { not: "SUCCEEDED" } }, select: { id: true, requestPayload: true } });
-    const cents = (waiting.requestPayload as { refundAmountCents: number }).refundAmountCents;
+    const { refundAmountCents: cents, refundRequestId } = waiting.requestPayload as { refundAmountCents: number; refundRequestId?: string };
+    // A refund request's note has a role of its own.
+    const own = refundRequestId ? { role: "REFUND_REQUEST_CREDIT_NOTE" } : {};
     const number = `CN-${cents}`;
     const madeId = await clubNote(number, cents, { number });
     await db.xeroSyncOperation.update({ where: { id: waiting.id }, data: { status: "SUCCEEDED", xeroObjectType: "CREDIT_NOTE", xeroObjectId: madeId, xeroObjectNumber: number, completedAt: new Date() } });
-    await db.xeroObjectLink.create({ data: { ...linkData(madeId, cents, { perDelta: true }), xeroObjectNumber: number, createdAt: new Date() } });
+    await db.xeroObjectLink.create({ data: { ...linkData(madeId, cents, refundRequestId ? { refundRequestId } : { perDelta: true }), ...own, xeroObjectNumber: number, createdAt: new Date() } });
     return cents;
   }
 
@@ -1179,6 +1181,15 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: other }, select: { status: true } })).toEqual({ status: "OPEN" });
     });
 
+    it("known from its note, another refund's item, answered: with that refund re-confirmed by a new note, the note still comes back", async () => {
+      const { noteId, separateId } = await besideASeparateRefund(50_00);
+      await voidedByWebhook(separateId);
+      await completeItem((await nightly(separateId))!.followUpTaskId!, { answer: "fresh-note" });
+      expect(await xeroMakesTheWaitingNote()).toBe(50_00);
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND + 50_00, detail: 50_00, noted: REFUND + 50_00, followUps: ["COMPLETED"] });
+    });
+
     /** Alex's $120, on record and noted CN-0123, beside an older $30 (or `olderCents`) known only from CN-0150, as it stood before CN-0123 was retired. */
     async function besideAnOlderNote({ olderCents = 30_00, paidCents = PAID, handedBackCents = REFUND } = {}) {
       const noteId = await alexsRefund({ paidCents, handedBackCents });
@@ -1672,6 +1683,54 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
         // What it says of the refund list is so.
         await expect(clubKeepsIt(id, "raised-in-error")).rejects.toMatchObject({ status: 409 });
       });
+    });
+  });
+
+  /**
+   * WHICH OPEN HAND-BACK STOPS THE UNDO, one row a kind. $200 paid, $120 of it refunded and known only from CN-0123, so
+   * $80 is left; while the note was retired the app read $200 left. `since` and `tooMuch`: an item raised since the
+   * retirement for the $80, or for the whole $200. A "Refund to re-confirm" item is the refund itself, not a new one:
+   * - the note's OWN never stops the undo, which closes it ("undoing from the open item"). Answered, it does: that is a second note.
+   * - ANOTHER note's stops it only where the two may be one refund, or both would pass what was paid ("not proved the
+   *   same refund", "more than was paid"). For a different amount it stays open ("another refund's item"), and once
+   *   answered the undo still goes through ("another refund's item, answered").
+   */
+  describe("which open hand-back stops the undo (`INV-PAY-189`)", () => {
+    const [LEFT, STOPS, PASSES] = [PAID - REFUND, true, false];
+    const KINDS = [
+      { kind: "a cancellation's", key: () => null, reason: undefined, since: STOPS, tooMuch: STOPS, why: "worked out from what is left to refund, which left the note's refund out" },
+      { kind: "a refund request's", key: () => `refund-request-hand-back:${P}request`, reason: undefined, since: STOPS, tooMuch: STOPS, why: "held to what is left to refund, which left the note's refund out" },
+      { kind: "an organisation's first late transfer's", key: () => null, reason: "Return the money by hand (#3369).", since: STOPS, tooMuch: STOPS, why: "with no amount from Xero, worked out from the refunds the payment shows" },
+      { kind: "a booking edit's", key: () => `edit-refund-hand-back:${P}change`, reason: undefined, since: PASSES, tooMuch: STOPS, why: "held to what was paid, so right while everything promised still fits" },
+      { kind: "a later bank transfer's", key: () => `later-cash-hand-back:${PAYMENT_ID}:${PAID + PAID}`, reason: undefined, since: PASSES, tooMuch: PASSES, why: "worked out from the new cash alone" },
+    ] as const;
+
+    it.each(KINDS)("$kind: $why", async ({ key, reason, since, tooMuch }) => {
+      for (const [cents, stops] of [[LEFT, since], [PAID, tooMuch]] as const) {
+        await clearRun();
+        const noteId = await knownFromItsNote();
+        await openHandBack(key(), { cents, reason });
+        const before = await books();
+        if (stops) {
+          expect((await refusal(undoLink(noteId))).message).toMatch(/cannot be counted again (yet: a hand-back|while a refund of)/);
+          expect(await books()).toEqual(before);
+        } else {
+          await undoLink(noteId);
+          expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
+        }
+        expect(await taskStatus(LATER_ID)).toBe("OPEN");
+      }
+    });
+
+    it.each(KINDS)("the paid twin: $kind for the 80 dollars left, once paid, no longer stops it", async ({ key, reason }) => {
+      const noteId = await knownFromItsNote();
+      await openHandBack(key(), { cents: LEFT, reason });
+      await markPaid(LATER_ID);
+      if (await queuedCreates()) await xeroMakesTheWaitingNote();
+      await undoLink(noteId);
+      // An edit's refund joins the total with the change's own credit note, retirement or none.
+      const refunded = key()?.startsWith("edit-refund-hand-back:") ? REFUND : PAID;
+      expect(await books()).toMatchObject({ refunded, detail: LEFT, liveNotes: expect.arrayContaining([noteId]) });
     });
   });
 
