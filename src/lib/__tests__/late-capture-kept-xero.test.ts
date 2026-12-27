@@ -903,6 +903,35 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
       });
     }
 
+    /** ALP-1154: another row for the change as the revive's reading of every attempt finds it, beside the retired one. */
+    const besideRetired = (other: Record<string, unknown>) => {
+      const retired = changeInvoice("CANCELLED", "STALE_WAITING_PAYMENT");
+      answerWith(retired);
+      const evidence = mocks.operationFindMany.getMockImplementation()!;
+      const at = new Date("2026-06-30T23:00:00.000Z");
+      const full = { direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", queueType: null, correlationKey: null, startedAt: null, completedAt: null,
+        manuallyResolvedAt: null, responsePayload: null, xeroObjectId: null };
+      const lost = { ...full, id: "op_lost", status: "FAILED", lastErrorCode: "XERO_TIMEOUT", localModel: "BookingModification", localId: "mod_change", startedAt: at, completedAt: at,
+        requestPayload: { invoices: [{ type: "ACCREC" }] }, ...other };
+      mocks.operationFindMany.mockImplementation(async (args: { where?: { localId?: unknown } } = {}) =>
+        args.where?.localId && typeof args.where.localId === "object" ? [{ ...full, ...retired }, lost] : evidence(args));
+    };
+    it("MUTATION: a retired change invoice is not revived where Xero never answered another attempt's send, and the alert says that invoice may be in Xero (ALP-1154, item 5)", async () => {
+      besideRetired({});
+      const { ISSUE_REFUSAL_TEXT } = await import("@/lib/xero-supplementary-invoice-capture-rules");
+      await expect(plan()).resolves.toMatchObject({ kind: "change-payment", refusalAlert: { operationId: "op_retired", reason: "may-be-in-xero", wasRetired: true } });
+      expect(mocks.operationUpdateMany).toHaveBeenCalledWith({ ...capturedStamp,
+        data: { ...capturedStamp.data, lastErrorMessage: expect.stringContaining(ISSUE_REFUSAL_TEXT["may-be-in-xero"]) } });
+      expect(ISSUE_REFUSAL_TEXT["may-be-in-xero"]).toContain("may already be in Xero");
+      expect(mocks.enqueueXeroKeptLateCaptureInvoiceOperation).not.toHaveBeenCalled();
+    });
+    it("a failed attempt Xero refused outright raised nothing, so the retired invoice is revived (ALP-1154, item 5)", async () => {
+      besideRetired({ responsePayload: { response: { statusCode: 400, body: { Message: "A validation exception occurred" } } } });
+      const answer = await plan();
+      expect(answer).not.toHaveProperty("refusalAlert");
+      expect(mocks.operationUpdateMany).not.toHaveBeenCalledWith(capturedStamp);
+    });
+
     for (const code of ["STALE_WAITING_PAYMENT_CAPTURED", "STALE_WAITING_PAYMENT_COVERED"]) {
       it(`MUTATION: a change invoice the reaper retired (${code}) still answers it, and is not revived`, async () => {
         answerWith(changeInvoice("CANCELLED", code));

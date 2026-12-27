@@ -246,6 +246,23 @@ let sequence = 0;
       expect(new Set(attempts.map((row) => row.idempotencyKey)).size).toBe(1);
     });
 
+    it.each(["Retry", "Retry all"] as const)("MUTATION: five minutes after a send Xero never answered, %s sends nothing and says to check Xero first (ALP-1154)", async (button) => {
+      const { anchor, queuedRow } = await failedCombined({ by: "card" });
+      const { returnOutboxRowToPending, UNCLAIMED } = await import("@/lib/xero-outbox-pending-request");
+      await returnOutboxRowToPending({ operationId: queuedRow, where: { status: "FAILED" }, data: UNCLAIMED, request: { keep: true } });
+      refuse.set("createInvoices", () => new Error("socket hang up"));
+      expect(await runOutboxRow(prisma, queuedRow, PREFIX)).toMatchObject({ failed: 1 });
+      for (let minute = 0; minute < 5; minute += 1) tick();
+
+      const pressed = await press(button).catch((error: Error) => [error.message]);
+
+      expect(pressed).toEqual([expect.stringContaining("may already be in Xero")]);
+      // The booking is paid by card, and the invoice bills two changes: the officer is told of both.
+      expect(pressed[0]).toMatch(/Raise by hand in Xero only what is missing for this booking change\..*resolved\. This operation bills more than one booking change.* If the member has already paid this charge by card/);
+      expect(await attemptsOn(anchor)).toHaveLength(1);
+      expect(sent).toEqual([]);
+    });
+
     it("a $50.00 invoice the fault already sent: Retry all says why it stops, and once that invoice is voided the $90.00 is billed", async () => {
       const { bookingId, anchor } = await failedCombined({ by: "bank transfer" });
       await pressAndFail("Retry");

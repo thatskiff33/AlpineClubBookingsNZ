@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   createAdminAdjustmentRequest: vi.fn(),
   reviewAdminAdjustmentRequest: vi.fn(),
   getClientIp: vi.fn(),
+  withdrawOverlapMark: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -41,6 +42,11 @@ vi.mock("@/lib/member-credit", () => ({
   },
 }));
 
+vi.mock("@/lib/xero-cash-credit-overlap-mark", () => ({
+  withdrawOverlapMark: mocks.withdrawOverlapMark,
+  OVERLAP_MARK_NOT_FOUND_MESSAGE: "That mark was not found.",
+}));
+
 vi.mock("@/lib/rate-limit", () => ({
   getClientIp: mocks.getClientIp,
 }));
@@ -58,6 +64,7 @@ import {
   POST as createAdjustmentRequest,
 } from "@/app/api/admin/members/[id]/credits/route";
 import { PATCH as reviewAdjustmentRequest } from "@/app/api/admin/members/[id]/credits/[requestId]/route";
+import { POST as withdrawMark } from "@/app/api/admin/members/[id]/credits/[requestId]/withdraw-mark/route";
 import {
   expectDefaultInvalidJsonAnswer,
   jsonRequest,
@@ -126,7 +133,7 @@ describe("malformed body on the admin credit routes (#5407)", () => {
   });
 
   it("applies a valid PATCH body as before", async () => {
-    mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision: "APPROVE" });
+    mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision: "APPROVE", request: { overlapGrantRequestId: null } });
     mocks.getMemberCreditBalance.mockResolvedValue(2500);
 
     const response = await reviewAdjustmentRequest(
@@ -146,7 +153,7 @@ describe("malformed body on the admin credit routes (#5407)", () => {
 
   it("passes the different-money confirmation through the approval route used by the browser and MCP", async () => {
     const ownMoneyConfirmation = { confirmed: true, snapshot: "a".repeat(64) };
-    mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision: "APPROVE" });
+    mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision: "APPROVE", request: { overlapGrantRequestId: null } });
     mocks.getMemberCreditBalance.mockResolvedValue(2500);
     const response = await reviewAdjustmentRequest(
       jsonRequest("/api/admin/members/member-1/credits/req-1", { decision: "APPROVE", ownMoneyConfirmation }, { method: "PATCH" }),
@@ -422,5 +429,87 @@ describe("converting a Xero overpayment through POST /api/admin/members/[id]/cre
     const response = await createAdjustmentRequest(convert(), routeParams);
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "Only $30.00 of this overpayment is left to convert." });
+  });
+});
+
+// INV-PAY-187 (#5682): a mark that an overlap was sorted in Xero is asked for on the same POST, naming the grant and the
+// document; approved on the same PATCH; and withdrawn, with a reason, on its own route. All of it needs finance edit.
+describe("marking an overlap as sorted in Xero (#5682)", () => {
+  const sortedInXero = { grantRequestId: "grant-1", xeroCashCreditId: "cash-row" };
+  const key = ["5b7c9d1e", "2f3a", "4b5c", "8d6e", "7f8091a2b3c4"].join("-");
+  const ask = (body: Record<string, unknown> = {}) => createAdjustmentRequest(
+    jsonRequest("/api/admin/members/member-1/credits", { amountCents: 10_000, description: "Refunded in Xero", idempotencyKey: key, sortedInXero, ...body }),
+    { params: Promise.resolve({ id: "member-1" }) },
+  );
+  const withdraw = (body: unknown = { reason: "Marked the wrong grant" }) => withdrawMark(
+    jsonRequest("/api/admin/members/member-1/credits/mark-1/withdraw-mark", body),
+    { params: Promise.resolve({ id: "member-1", requestId: "mark-1" }) },
+  );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.auth.mockResolvedValue(financeAdminSession);
+    mocks.requireActiveSessionUser.mockResolvedValue(null);
+    mocks.getClientIp.mockReturnValue("127.0.0.1");
+    mocks.getMemberCreditBalance.mockResolvedValue(30_000);
+    mocks.createAdminAdjustmentRequest.mockResolvedValue({ request: { id: "mark-1", status: "PENDING" }, replayed: false });
+    mocks.withdrawOverlapMark.mockResolvedValue(undefined);
+  });
+
+  it("asks for a mark naming the grant and the document, and says it is a mark and not credit", async () => {
+    const response = await ask();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ requestId: "mark-1", message: expect.stringMatching(/^Mark that .*100\.00 was sorted in Xero submitted for approval$/) });
+    expect(mocks.createAdminAdjustmentRequest).toHaveBeenCalledWith("member-1", 10_000, "Refunded in Xero", financeAdminSession.user.id, key, { sortedInXero }, "127.0.0.1");
+  });
+
+  it("refuses a mark that deducts, converts, or names an account", async () => {
+    for (const body of [
+      { amountCents: -10_000 }, { xeroCashCreditId: "cash-row" }, { grantAccount: "GOODWILL" }, { grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: "STRIPE_BANK" },
+      { sortedInXero: { grantRequestId: "grant-1" } },
+    ]) expect((await ask(body)).status, JSON.stringify(body)).toBe(400);
+    expect(mocks.createAdminAdjustmentRequest).not.toHaveBeenCalled();
+  });
+
+  it("tells the approving officer that no credit was changed", async () => {
+    const review = async (decision: string) => {
+      mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision, request: { amountCents: 10_000, overlapGrantRequestId: "grant-1" }, correctionId: null });
+      const response = await reviewAdjustmentRequest(jsonRequest("/api/admin/members/member-1/credits/mark-1", { decision }, { method: "PATCH" }),
+        { params: Promise.resolve({ id: "member-1", requestId: "mark-1" }) });
+      return ((await response.json()) as { message: string }).message;
+    };
+    expect(await review("APPROVE")).toBe("Marked as sorted in Xero; no credit was changed");
+    expect(await review("REJECT")).toBe("Mark rejected");
+  });
+
+  it("withdraws a mark for a finance editor, with the reason", async () => {
+    expect((await withdraw({ reason: "  Marked the wrong grant " })).status).toBe(200);
+    expect(mocks.withdrawOverlapMark).toHaveBeenCalledWith({
+      memberId: "member-1", requestId: "mark-1", adminId: financeAdminSession.user.id, reason: "Marked the wrong grant", ipAddress: "127.0.0.1",
+    });
+  });
+
+  it("refuses to withdraw without finance edit, without a reason, or with a malformed body", async () => {
+    for (const session of [readOnlyAdminSession, contentAdminSession]) {
+      mocks.auth.mockResolvedValue(session);
+      expect((await withdraw()).status).toBe(403);
+    }
+    mocks.auth.mockResolvedValue(financeAdminSession);
+    expect((await withdraw({ reason: "   " })).status).toBe(400);
+    expect((await withdraw({ reason: "x".repeat(501) })).status).toBe(400);
+    await expectDefaultInvalidJsonAnswer(await withdraw(MALFORMED_JSON_BODY));
+    expect(mocks.withdrawOverlapMark).not.toHaveBeenCalled();
+  });
+
+  it("answers an unknown mark with 404, one not in force with 409, and hides an unexpected failure", async () => {
+    const { MemberCreditValidationError } = await import("@/lib/policies/member-credit");
+    mocks.withdrawOverlapMark.mockRejectedValueOnce(new MemberCreditValidationError("That mark was not found."));
+    expect((await withdraw()).status).toBe(404);
+    mocks.withdrawOverlapMark.mockRejectedValueOnce(new MemberCreditValidationError("This mark is not in force."));
+    const refused = await withdraw();
+    expect([refused.status, await refused.json()]).toEqual([409, { error: "This mark is not in force." }]);
+    mocks.withdrawOverlapMark.mockRejectedValueOnce(new Error("db down"));
+    const failed = await withdraw();
+    expect([failed.status, await failed.json()]).toEqual([500, { error: "Failed to withdraw the mark" }]);
   });
 });

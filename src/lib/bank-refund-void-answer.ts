@@ -316,7 +316,7 @@ export async function refuseAlreadyRecordedHandMadeNote(
 }
 
 /**
- * #5678 (`INV-PAY-186`): a follow-up closed because its note's retirement was undone, inside the completion's
+ * #5678 (`INV-PAY-188`): a follow-up closed because its note's retirement was undone, inside the completion's
  * transaction, after its allocation put the refund back. Under those locks the retirement must still stand and the note
  * must not have been replaced; then the link is claimed and written live as this follow-up's tracked note, so the money
  * and the note come back together or not at all. A note several picks share is restored by the last one, naming none of

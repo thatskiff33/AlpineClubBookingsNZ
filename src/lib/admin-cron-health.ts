@@ -667,8 +667,8 @@ export function getAdminCronJobDefinitions(
     ),
     defineCronJob(
       {
-        // #5517: records SKIPPED until a Full Admin names a bounce mailbox on
-        // Admin → System → Email deliverability.
+        // #5517: records SKIPPED until a Full Admin names a bounce mailbox on Admin → System → Email
+        // deliverability, and always on a copy of the live site (INV-INT-057).
         jobName: "bounce-mailbox",
         label: "Bounce mailbox",
         schedule: "10,40 * * * *",

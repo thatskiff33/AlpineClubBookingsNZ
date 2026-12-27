@@ -81,7 +81,7 @@ export const CARD_REFUND_VOIDS_TITLE = "Voided or retired card refund notes to a
 /** #6010: the chip on a refund note operation that waits for that list's answer, wherever operations are listed. */
 export const AWAITS_REFUND_NOTE_ANSWER_LABEL = "Waiting for an officer";
 
-/** #5678 (`INV-PAY-186`): where an officer finds Undo retirement, and what it does. Syncing alone keeps the retirement. */
+/** #5678 (`INV-PAY-188`): where an officer finds Undo retirement, and what it does. Syncing alone keeps the retirement. */
 const UNDO_RETIREMENT_WHERE = "on the note's open item or on the booking's Sync from Xero now list. The app checks the note against Xero first and closes any open re-confirmation item for you.";
 
 /** #5678: the officer's own Undo replaces the maintainer-only route. */

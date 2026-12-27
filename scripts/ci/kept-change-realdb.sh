@@ -80,6 +80,8 @@ files=(
   # #5204: two approvals converting one overpayment, capped under its document key.
   src/lib/__tests__/xero-cash-credit-conversion-race.realdb.test.ts
   src/lib/__tests__/xero-cash-credit-own-money-grant.realdb.test.ts
+  # #5682: the queue's deduct advice cleared by a deduction or by an approved mark, and their races.
+  src/lib/__tests__/xero-cash-credit-duplicate-warnings.realdb.test.ts
   # #5527: a member's own money recorded as one Xero receipt, replayed and raced against conversion.
   src/lib/__tests__/xero-own-money-receipt.realdb.test.ts
   # #5419: an officer's Retry of a released joining fee invoice row sends the queued amount.
@@ -143,6 +145,8 @@ files=(
   src/lib/__tests__/late-capture-card-refund-note-cap.realdb.test.ts
   # #5535: a dashboard refund's answer, its Undo and a later failure in the member-money journal.
   src/lib/__tests__/card-refund-dashboard-answer-journal.realdb.test.ts
+  # ALP-1129: a debt the payment's other refunds already cover is held, and one nothing has paid is still sent.
+  src/lib/__tests__/card-refund-debts-covered.realdb.test.ts
   # #5535: a re-send after a dashboard refund fails is held on the app's own refund made under an earlier key.
   src/lib/__tests__/card-refund-earlier-key.realdb.test.ts
   # #5473: the journal's GST on supplementary invoices and edit credit notes, over the Xero fake.

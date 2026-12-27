@@ -568,6 +568,7 @@ describe("Dual-hat self-booking and officer on-behalf (#1442)", () => {
     });
     (mockedPrisma.promoCodeAssignment.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
     (mockedPrisma.bookingGuest.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (mockedPrisma.memberLodgeAccess.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   });
 
   it("lets a dual-hat admin (USER + ADMIN) create their own draft booking", async () => {
@@ -618,6 +619,35 @@ describe("Dual-hat self-booking and officer on-behalf (#1442)", () => {
     expect(res.status).toBe(403);
     const body = await res.json();
     expect(body.error).toContain("Email not verified");
+  });
+
+  // The two availability reads answer an officer at every lodge (ALP-1187), so
+  // these two are what still hold them to their own restriction.
+  it("refuses a dual-hat admin's own quote and own booking at a lodge they are restricted away from", async () => {
+    mockedAuth.mockResolvedValue(dualHatSession);
+    (mockedPrisma.member.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+      active: true, emailVerified: true, xeroContactId: "xero-a", ageTier: "ADULT",
+    });
+    (mockedPrisma.memberLodgeAccess.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { lodgeId: "other-lodge" },
+    ]);
+    const guests = [{ firstName: "Ada", lastName: "Admin", ageTier: "ADULT", isMember: true }];
+    const refusal = { error: "This member cannot book the selected lodge." };
+
+    const quote = await postQuote(
+      new NextRequest("http://localhost/api/bookings/quote", {
+        method: "POST",
+        body: JSON.stringify({ checkIn, checkOut, guests }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    expect(quote.status).toBe(403);
+    expect(await quote.json()).toEqual(refusal);
+
+    const created = await POST(makeRequest({ checkIn, checkOut, draft: true, guests }));
+    expect(created.status).toBe(403);
+    expect(await created.json()).toEqual(refusal);
+    expect(mockedPrisma.booking.create).not.toHaveBeenCalled();
   });
 
   it("still forces admin-only accounts (no USER token) onto the on-behalf page", async () => {

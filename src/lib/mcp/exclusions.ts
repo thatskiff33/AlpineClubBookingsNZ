@@ -62,9 +62,9 @@ export const MCP_PERMANENT_EXCLUSION_REASONS = {
   "club-setup":
     "Sets up the club's money and its links to other services: the bank account members pay into, fees, tax settings, finance-report, accounting and item-code mappings, Xero contact grouping, integration credentials, the Xero and Stripe connections, the Xero member import and webhook health check, and the analytics, MiroTalk, Google and Alpine Central Server integration settings, which an officer changes on the website.",
   "service-export": "An export another system collects with its own shared key, not something a person asks for.",
-  // #5527: the two ways out of a stuck own-money receipt.
+  // #5527: the two ways out of a stuck own-money receipt. #5682: undoing finance's mark that an overlap was sorted there.
   "reads-xero-first":
-    "Records a member's own-money receipt in Xero again, or withdraws that credit, which a finance officer decides after reading Xero themselves, on the website.",
+    "Records a member's own-money receipt in Xero again, withdraws that credit, or withdraws finance's mark that a duplicate was sorted in Xero, which a finance officer decides after reading Xero themselves, on the website.",
   // Support & System (ALP-724). The officer gate offers an action by admin
   // area and level (`INV-MCP-009`); these routes admit only a Full Admin.
   "full-admin":
@@ -397,7 +397,13 @@ const PERMANENT_ROUTES: ReadonlyArray<{
   },
   // #5527: recording a stuck own-money receipt again, or withdrawing its
   // credit, rests on a finance officer's own reading of the bank line in Xero.
-  { reason: "reads-xero-first", routes: ["POST /api/admin/xero/operations/[id]/receipt-recovery"] },
+  {
+    reason: "reads-xero-first",
+    routes: [
+      "POST /api/admin/xero/operations/[id]/receipt-recovery",
+      "POST /api/admin/members/[id]/credits/[requestId]/withdraw-mark",
+    ],
+  },
   // Handlers that call `requireRecentAuth` without being on `STEP_UP_ROUTES`
   // (which lists the destructive operations, #4619). A connection never holds
   // a fresh proof (`INV-MCP-005`); the census finds every such handler.

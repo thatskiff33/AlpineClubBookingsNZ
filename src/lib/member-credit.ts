@@ -32,11 +32,12 @@ import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { clubFormatValues } from "@/lib/club-format-server";
 import type { ClubFormat } from "@/lib/club-format";
-import { adjustmentAwaitsAccount, adjustmentIsLegacyOwnMoneyGrant, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE, LEGACY_OWN_MONEY_GRANT_MESSAGE, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
+import { adjustmentApprovalBlock, adminCreditGrantAuditClause, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import { assertNoIdenticalPendingReceiptRequest, confirmOwnMoneyGrant, enqueueOwnMoneyOverpayment, ownMoneyGrantDocumentNotice, ownMoneyReceiptStatuses, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
 import { OWN_MONEY_RECEIPT_AUDIT_ACTION, OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
+import { assertOverlapMarkApprovable, assertOverlapMarkRequestable, overlapMarkOf, recordOverlapMark, withOverlapXeroFigures, type WithOverlapXeroFigures } from "@/lib/xero-cash-credit-overlap-mark";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
@@ -70,6 +71,8 @@ const adminAdjustmentRequestSelect = {
   grantAccount: true,
   xeroCashCreditId: true,
   ownMoneyReceiptAccount: true, // #5527
+  overlapGrantRequestId: true, // #5682: with the next, a mark that an overlap was sorted in Xero
+  overlapXeroCashCreditId: true,
   idempotencyKey: true,
   status: true,
   requestedById: true,
@@ -93,6 +96,15 @@ type BookingModificationCreditRecord = Prisma.MemberCreditGetPayload<{
   select: typeof bookingModificationCreditSelect;
 }>;
 
+/** #5682: what a mark that an overlap was sorted in Xero names, for the officers who decide it. */
+const overlapMarkDetailSelect = {
+  overlapGrantRequestId: true,
+  overlapGrantRequest: { select: { amountCents: true, createdAt: true, reviewedAt: true } },
+  overlapXeroCashCredit: { select: { id: true, kind: true, documentDate: true, totalCents: true } },
+  overlapWithdrawnAt: true,
+  overlapWithdrawnReason: true,
+} satisfies Prisma.AdminCreditAdjustmentRequestSelect;
+
 const adminAdjustmentRequestListSelect = {
   id: true,
   memberId: true,
@@ -102,6 +114,7 @@ const adminAdjustmentRequestListSelect = {
   xeroCashCredit: { select: { kind: true } }, // #5204: what a conversion turns into credit
   ownMoneyReceiptAccount: true, // #5527: where a member's own money arrived
   ownMoneyGrantConfirmation: true,
+  ...overlapMarkDetailSelect,
   status: true,
   requestedById: true,
   reviewedById: true,
@@ -141,7 +154,7 @@ type AdminAdjustmentRequestListRow = Prisma.AdminCreditAdjustmentRequestGetPaylo
   select: typeof adminAdjustmentRequestListSelect;
 }>;
 
-export type AdminAdjustmentRequestListItem = Omit<AdminAdjustmentRequestListRow, "approvedCredit"> & {
+export type AdminAdjustmentRequestListItem = Omit<AdminAdjustmentRequestListRow, "approvedCredit"> & WithOverlapXeroFigures & {
   /** #5527: today's documents, for a pending receipt request only; a decided one shows its stored confirmation. */
   ownMoneyDocumentNotice: OwnMoneyDocumentNotice | null;
   /** #5527: finance withdrew the approved receipt credit (its audit row names this request). */
@@ -842,7 +855,7 @@ export async function getAdminMemberCreditHistory(memberId: string) {
  * Get pending admin adjustment requests for a member.
  */
 export async function getPendingAdminAdjustmentRequests(memberId: string) {
-  return prisma.adminCreditAdjustmentRequest.findMany({
+  return withOverlapXeroFigures(prisma, await prisma.adminCreditAdjustmentRequest.findMany({
     where: {
       memberId,
       status: AdminCreditAdjustmentRequestStatus.PENDING,
@@ -852,9 +865,11 @@ export async function getPendingAdminAdjustmentRequests(memberId: string) {
         select: { id: true, firstName: true, lastName: true },
       },
       xeroCashCredit: { select: { kind: true } }, // #5204: what a conversion turns into credit
+      overlapGrantRequest: overlapMarkDetailSelect.overlapGrantRequest,
+      overlapXeroCashCredit: overlapMarkDetailSelect.overlapXeroCashCredit,
     },
     orderBy: { createdAt: "desc" },
-  });
+  }));
 }
 
 /**
@@ -886,7 +901,7 @@ export async function getAdminAdjustmentRequests(
     return typeof id === "string" ? [id] : [];
   }));
   // Today's documents only for a request still waiting: a decided one shows what was confirmed then.
-  return Promise.all(requests.map(async (request) => ({
+  return Promise.all((await withOverlapXeroFigures(prisma, requests)).map(async (request) => ({
     ...request,
     ownMoneyDocumentNotice: request.ownMoneyReceiptAccount && request.status === AdminCreditAdjustmentRequestStatus.PENDING ? await ownMoneyGrantDocumentNotice(request.memberId) : null,
     receiptWithdrawn: withdrawn.has(request.id),
@@ -1021,7 +1036,10 @@ export async function createAdminAdjustmentRequest(
   ipAddress?: string
 ) {
   validateAdjustmentAmount(amountCents);
-  const { grantAccount: storedGrantAccount, xeroCashCreditId, ownMoneyReceiptAccount } = resolveAdjustmentSource(amountCents, source);
+  const stored = resolveAdjustmentSource(amountCents, source);
+  const { grantAccount: storedGrantAccount, xeroCashCreditId, ownMoneyReceiptAccount } = stored;
+  const mark = overlapMarkOf({ ...stored, amountCents });
+  const asked = { memberId, amountCents, description, requestedById: adminId, ...stored };
 
   const existingRequest = await findAdminAdjustmentRequestByIdempotencyKey(
     adminId,
@@ -1029,15 +1047,7 @@ export async function createAdminAdjustmentRequest(
   );
 
   if (existingRequest) {
-    assertMatchingIdempotentAdjustmentRequest(existingRequest, {
-      memberId,
-      amountCents,
-      description,
-      requestedById: adminId,
-      grantAccount: storedGrantAccount,
-      xeroCashCreditId,
-      ownMoneyReceiptAccount,
-    });
+    assertMatchingIdempotentAdjustmentRequest(existingRequest, asked);
 
     logger.info(
       {
@@ -1067,17 +1077,10 @@ export async function createAdminAdjustmentRequest(
     const request = await prisma.$transaction(async (tx) => {
       await lockMemberCreditLedger(memberId, tx);
 
+      // #5682: before the insert, whose keys would refuse an unknown grant or document without saying why.
+      if (mark) await assertOverlapMarkRequestable(tx, { ...mark, memberId, amountCents }, format);
       const createdRequest = await tx.adminCreditAdjustmentRequest.create({
-        data: {
-          memberId,
-          amountCents,
-          description,
-          grantAccount: storedGrantAccount,
-          xeroCashCreditId,
-          ownMoneyReceiptAccount,
-          idempotencyKey,
-          requestedById: adminId,
-        },
+        data: { ...asked, idempotencyKey },
         select: adminAdjustmentRequestSelect,
       });
 
@@ -1086,7 +1089,8 @@ export async function createAdminAdjustmentRequest(
       // #5527: the same receipt asked for twice is refused; credit converted earlier is not evidence of a repeat.
       if (ownMoneyReceiptAccount) await assertNoIdenticalPendingReceiptRequest(tx, createdRequest);
 
-      await createAuditLog(
+      if (mark) await recordOverlapMark(tx, "request", { ...createdRequest, ...mark }, { adminId, format, ipAddress });
+      else await createAuditLog(
         {
           action: "member.credit.adjustment.request",
           category: "payment",
@@ -1120,15 +1124,7 @@ export async function createAdminAdjustmentRequest(
       );
 
       if (replayedRequest) {
-        assertMatchingIdempotentAdjustmentRequest(replayedRequest, {
-          memberId,
-          amountCents,
-          description,
-          requestedById: adminId,
-          grantAccount: storedGrantAccount,
-          xeroCashCreditId,
-          ownMoneyReceiptAccount,
-        });
+        assertMatchingIdempotentAdjustmentRequest(replayedRequest, asked);
 
         logger.info(
           {
@@ -1229,14 +1225,10 @@ export async function reviewAdminAdjustmentRequest(
       throw new MemberCreditValidationError("A different admin must approve this adjustment");
     }
 
-    if (decision === "APPROVE" && adjustmentAwaitsAccount(request)) {
-      throw new MemberCreditValidationError(GRANT_ACCOUNT_MISSING_MESSAGE);
-    }
-
-    if (decision === "APPROVE" && adjustmentIsLegacyOwnMoneyGrant(request)) {
-      throw new MemberCreditValidationError(LEGACY_OWN_MONEY_GRANT_MESSAGE);
-    }
-
+    const mark = overlapMarkOf(request); // #5682
+    // No account chosen, own money from before receipts, or a deduction naming a grant, which this version never writes.
+    const approvalBlock = decision === "APPROVE" ? adjustmentApprovalBlock(request) : null;
+    if (approvalBlock) throw new MemberCreditValidationError(approvalBlock);
     if (decision === "APPROVE" && request.ownMoneyReceiptAccount && receipt?.account !== request.ownMoneyReceiptAccount) {
       throw new MemberCreditValidationError(OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE);
     }
@@ -1250,6 +1242,7 @@ export async function reviewAdminAdjustmentRequest(
         tx
       );
       if (request.xeroCashCreditId) await assertConversionApprovable(tx, { ...request, xeroCashCreditId: request.xeroCashCreditId }, conversion, format);
+      if (mark) await assertOverlapMarkApprovable(tx, { ...mark, memberId, amountCents: request.amountCents }, conversion, format);
     }
 
     const reviewedAt = new Date();
@@ -1275,6 +1268,13 @@ export async function reviewAdminAdjustmentRequest(
 
     if (updated.count !== 1) {
       throw new MemberCreditValidationError("This adjustment request has already been reviewed");
+    }
+
+    // #5682: a mark that an overlap was sorted in Xero moves no money. It writes no credit, journal entry, note or
+    // Xero operation, and tells the member nothing: only the officers' audit row, whichever way it is decided.
+    if (mark) {
+      await recordOverlapMark(tx, decision === "APPROVE" ? "approve" : "reject", { ...request, ...mark }, { adminId, format, ipAddress });
+      return { decision, request, credit: null, correctionId: null };
     }
 
     if (decision === "REJECT") {

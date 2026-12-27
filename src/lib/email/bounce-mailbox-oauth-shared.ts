@@ -1,7 +1,7 @@
 import type { BounceMailboxSignIn } from "@prisma/client";
 
 import { RECENT_AUTH_WINDOW_MS } from "@/lib/recent-auth";
-import { BOUNCE_MAILBOX_DEFAULTS, BOUNCE_MAILBOX_LIMITS, type BounceMailboxTlsMode } from "./bounce-mailbox-settings-shared";
+import { BOUNCE_MAILBOX_DEFAULTS, BOUNCE_MAILBOX_LIMITS, NOT_THE_LIVE_SITE, type BounceMailboxTlsMode } from "./bounce-mailbox-settings-shared";
 
 /**
  * #5518: SIGNING IN TO A GOOGLE OR MICROSOFT BOUNCE MAILBOX, as the admin
@@ -248,7 +248,7 @@ export const BOUNCE_MAILBOX_GOOGLE_ACCESS = {
   // A copy of the live site's data holds the live site's access, so only the declared live site asks (`INV-CONFIG-003`).
   // Also the answer on a live site that is undeclared or could not read which installation it is, where someone must act.
   "not-live-site":
-    `Google was not asked to cancel the earlier access, because this site is not confirmed as your club's live site, and cancelling could stop the live site reading the mailbox. If no other site uses that access and this card does not show a Google sign-in with that account, remove your club's app from the account at ${GOOGLE_APP_ACCESS_PAGE}. The audit log names the account.`,
+    `Google was not asked to cancel the earlier access, because ${NOT_THE_LIVE_SITE}, and cancelling could stop the live site reading the mailbox. If no other site uses that access and this card does not show a Google sign-in with that account, remove your club's app from the account at ${GOOGLE_APP_ACCESS_PAGE}. The audit log names the account.`,
   // Google cancels per account and Cloud project, so where both share a project the old one takes the new with it.
   // It may stand beside a later "cancelled", so it says which change it is about.
   "kept-same-account":

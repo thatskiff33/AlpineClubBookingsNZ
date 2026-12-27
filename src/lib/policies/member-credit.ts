@@ -25,6 +25,9 @@ export interface AdminAdjustmentRequestComparison {
   xeroCashCreditId: string | null;
   /** #5527: where a member's own money arrived, for a credit the app records as a receipt. */
   ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null;
+  /** #5682: the grant's request and the document a mark says finance sorted in Xero. */
+  overlapGrantRequestId: string | null;
+  overlapXeroCashCreditId: string | null;
 }
 
 /**
@@ -49,40 +52,51 @@ export function assertGrantAccountMatchesAmount(
  * overpayment or prepayment that already holds it (no note is ever raised);
  * or, for a member's own money (#5527), the account it arrived in (the app
  * records a receive overpayment there at approval, and no note is raised).
+ * A mark that finance sorted a grant's overlap in Xero (#5682) brings no money:
+ * it names the grant's request and the document, and adds no credit.
  */
 export type AdminAdjustmentSource =
   | AdminCreditGrantAccount
   | { xeroCashCreditId: string }
   | { ownMoneyReceiptAccount: OwnMoneyReceiptAccount }
+  | { sortedInXero: { grantRequestId: string; xeroCashCreditId: string } }
   | null;
 
-/** What a request stores of where its money comes from: at most one is set. */
-export interface StoredAdjustmentSource {
-  grantAccount: AdminCreditGrantAccount | null;
-  xeroCashCreditId: string | null;
-  ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null;
-}
+/** What a request stores of where its money comes from: at most one is set, and a mark's two names go together. */
+export type StoredAdjustmentSource = Pick<
+  AdminAdjustmentRequestComparison,
+  "grantAccount" | "xeroCashCreditId" | "ownMoneyReceiptAccount" | "overlapGrantRequestId" | "overlapXeroCashCreditId"
+>;
+
+const NO_SOURCE: StoredAdjustmentSource = {
+  grantAccount: null, xeroCashCreditId: null, ownMoneyReceiptAccount: null, overlapGrantRequestId: null, overlapXeroCashCreditId: null,
+};
 
 export const CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE = "A conversion adds credit: enter a positive amount.";
+export const OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE = "A mark says how much was sorted in Xero: enter a positive amount.";
 
 /** The account or document a request stores, refusing a source its amount cannot have. */
 export function resolveAdjustmentSource(
   amountCents: number,
   source: AdminAdjustmentSource,
 ): StoredAdjustmentSource {
+  if (source !== null && typeof source === "object" && "sortedInXero" in source) {
+    if (amountCents <= 0) throw new MemberCreditValidationError(OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE);
+    return { ...NO_SOURCE, overlapGrantRequestId: source.sortedInXero.grantRequestId, overlapXeroCashCreditId: source.sortedInXero.xeroCashCreditId };
+  }
   if (source !== null && typeof source === "object" && "ownMoneyReceiptAccount" in source) {
     // #5527: a member's own money is recorded as a receipt into the account it arrived in.
     if (amountCents <= 0) throw new MemberCreditValidationError("A deduction does not choose where money arrived.");
-    return { grantAccount: null, xeroCashCreditId: null, ownMoneyReceiptAccount: source.ownMoneyReceiptAccount };
+    return { ...NO_SOURCE, ownMoneyReceiptAccount: source.ownMoneyReceiptAccount };
   }
   if (source !== null && typeof source === "object") {
     if (amountCents <= 0) throw new MemberCreditValidationError(CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE);
-    return { grantAccount: null, xeroCashCreditId: source.xeroCashCreditId, ownMoneyReceiptAccount: null };
+    return { ...NO_SOURCE, xeroCashCreditId: source.xeroCashCreditId };
   }
   assertGrantAccountMatchesAmount(amountCents, source);
   // #5527: a new "Member's own money" grant names where the money arrived; only goodwill raises a note.
   if (amountCents > 0 && source === "MEMBER_OWN_MONEY") throw new MemberCreditValidationError(OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE);
-  return { grantAccount: amountCents > 0 ? source : null, xeroCashCreditId: null, ownMoneyReceiptAccount: null };
+  return { ...NO_SOURCE, grantAccount: amountCents > 0 ? source : null };
 }
 
 export interface CreditAmountEntry {
@@ -169,7 +183,9 @@ export function assertMatchingIdempotentAdjustmentRequest(
     request.requestedById !== expected.requestedById ||
     request.grantAccount !== expected.grantAccount ||
     request.xeroCashCreditId !== expected.xeroCashCreditId ||
-    request.ownMoneyReceiptAccount !== expected.ownMoneyReceiptAccount
+    request.ownMoneyReceiptAccount !== expected.ownMoneyReceiptAccount ||
+    request.overlapGrantRequestId !== expected.overlapGrantRequestId ||
+    request.overlapXeroCashCreditId !== expected.overlapXeroCashCreditId
   ) {
     throw new MemberCreditValidationError(ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT);
   }

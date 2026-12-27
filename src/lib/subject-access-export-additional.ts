@@ -1,5 +1,6 @@
 import "server-only";
 
+import { adjustmentIsOverlapMark } from "@/lib/admin-credit-grant-account";
 import { prisma } from "@/lib/prisma";
 import type { AdditionalRecordModel } from "@/lib/subject-access-export-coverage";
 
@@ -55,7 +56,9 @@ export async function readAdditionalSubjectRecords(memberId: string) {
       select: { type: true, status: true, createdAt: true, reviewedAt: true },
     }),
     prisma.deletionRequest.findMany({ where: own, select: { status: true, reason: true, reviewedAt: true, createdAt: true } }),
-    prisma.adminCreditAdjustmentRequest.findMany({ where: own, select: { amountCents: true, reviewedAt: true, createdAt: true } }),
+    // #5682: a mark that an overlap was sorted in Xero is such a request too, but adds no credit.
+    prisma.adminCreditAdjustmentRequest.findMany({ where: own, select: { amountCents: true, reviewedAt: true, createdAt: true, overlapGrantRequestId: true } })
+      .then((rows) => rows.map(({ overlapGrantRequestId, ...row }) => ({ ...row, addsNoCredit: adjustmentIsOverlapMark({ ...row, overlapGrantRequestId }) }))),
     // The officer's own acts on an opening-credit batch (#4988). The batch total
     // is other members' money and the reversal reason is officer text, so both
     // stay out, as officer notes do above.

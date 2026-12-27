@@ -1,10 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  declareEnvironmentRole,
+  expectEnvironmentRolePremise,
+  undeclareEnvironmentRole,
+} from "@/lib/__tests__/helpers/environment-role";
 
 /**
  * #5517 (INV-INT-048): the bounce mailbox job against a fake mailbox. What it
  * reads, which messages it marks as read and which it only counts, where it
  * resumes, and what it records when the mailbox cannot be reached or a message
- * cannot be handled.
+ * cannot be handled. Only the club's declared live site reads one
+ * (ALP-1181, INV-INT-057), so that is what the suite declares.
  */
 
 vi.mock("server-only", () => ({}));
@@ -14,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   record: vi.fn(),
   apply: vi.fn(),
   saveRotated: vi.fn(),
+  /** The administrator's safer override: null is "never used". */
+  readOverride: vi.fn(),
 }));
 
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
@@ -22,7 +31,7 @@ vi.mock("../bounce-mailbox-config", () => ({
   recordBounceMailboxCheck: mocks.record,
   saveRotatedBounceMailboxRefreshToken: mocks.saveRotated,
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/prisma", () => ({ prisma: { environmentSafetySettings: { findUnique: mocks.readOverride } } }));
 vi.mock("../mailbox-bounce-feedback", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("../mailbox-bounce-feedback")),
   applyMailboxBounce: mocks.apply,
@@ -30,7 +39,10 @@ vi.mock("../mailbox-bounce-feedback", async (importOriginal) => ({
 
 const { BounceMailboxOpenError } = await import("../bounce-mailbox-reader");
 const { BounceMailboxRefreshFailure } = await import("../bounce-mailbox-oauth");
-const { BOUNCE_MAILBOX_RUN_LIMITS, BounceMailboxRunError, runBounceMailboxJob } = await import("../bounce-mailbox-job");
+const { BOUNCE_MAILBOX_RUN_LIMITS, BounceMailboxNotReadError, BounceMailboxRunError, runBounceMailboxJob } = await import(
+  "../bounce-mailbox-job"
+);
+const { BOUNCE_MAILBOX_NOT_READ } = await import("../bounce-mailbox-settings-shared");
 
 const NOW = new Date("2026-07-01T00:00:00.000Z");
 const WINDOW_START = new Date("2026-06-01T00:00:00.000Z");
@@ -78,8 +90,11 @@ const MESSAGES: Message[] = [
   { uid: 8n, report: false, body: "auto-reply" },
 ];
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
+  mocks.readOverride.mockReset().mockResolvedValue(null);
+  declareEnvironmentRole("production");
+  await expectEnvironmentRolePremise("PRODUCTION");
   mocks.record.mockResolvedValue(true);
   mocks.saveRotated.mockResolvedValue(true);
   mocks.apply.mockImplementation(async (raw: Buffer) => {
@@ -88,6 +103,8 @@ beforeEach(() => {
     return { outcome: "names-no-email", emailLogsMarked: 0 };
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("runBounceMailboxJob", () => {
   it("does nothing, and connects to nothing, with no mailbox configured", async () => {
@@ -318,5 +335,78 @@ describe("runBounceMailboxJob", () => {
       expect(mailbox.open).not.toHaveBeenCalled();
       expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({ outcome, bouncesApplied: null }));
     });
+  });
+});
+
+/**
+ * ALP-1181 (INV-INT-057): a site restored from the live database holds the live
+ * site's mailbox and its sign-in. Only a declared live site may use them.
+ */
+describe("a site that is not the club's confirmed live site (ALP-1181)", () => {
+  const forced = () => mocks.readOverride.mockResolvedValue({ forceNonProduction: true, updatedAt: NOW, updatedByMemberId: null });
+  const unreadable = () => mocks.readOverride.mockRejectedValue(new Error("database unavailable"));
+
+  const CONNECTIONS = {
+    "a password mailbox": { kind: "password", password: "secret" },
+    "a Google mailbox": { kind: "oauth", provider: "GOOGLE", clientId: "id", tenant: null, clientSecret: "s", refreshToken: "r", refreshTokenVersion: "v1" },
+    "a Microsoft mailbox": { kind: "oauth", provider: "MICROSOFT", clientId: "id", tenant: null, clientSecret: "s", refreshToken: "r", refreshTokenVersion: "v1" },
+  } as const;
+
+  /** Runs the job over a mailbox with a bounce report in it, and shows it asked and wrote nothing. */
+  async function runTouchingNothing() {
+    const mailbox = fakeMailbox(MESSAGES);
+    const refresh = vi.fn(async () => ({ accessToken: "access-1", rotatedRefreshToken: "refresh-2" }));
+    const ran = await runBounceMailboxJob({ open: mailbox.open, refresh, now: () => NOW }).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    expect(refresh).not.toHaveBeenCalled();
+    expect(mailbox.open).not.toHaveBeenCalled();
+    expect(mailbox.asked.markedRead).toEqual([]);
+    expect(mocks.saveRotated).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect(mocks.apply).not.toHaveBeenCalled();
+    return ran;
+  }
+
+  describe.each(Object.entries(CONNECTIONS))("%s", (_label, auth) => {
+    beforeEach(() => mocks.resolve.mockResolvedValue({ state: "ready", connection: { ...MAILBOX, auth, ...NOT_READ_YET } }));
+
+    it.each([
+      ["a declared copy", () => declareEnvironmentRole("non-production")],
+      ["a live site whose safer override is on", forced],
+    ])("is left alone by %s, as an ordinary skip", async (_site, arrange) => {
+      arrange();
+      expect(await runTouchingNothing()).toEqual({ result: { status: "SKIPPED", reason: "not-live-site" } });
+    });
+
+    it.each([
+      ["a site nobody has declared", undeclareEnvironmentRole, "declaration_missing"],
+      ["a site declared with a value that is not one", () => declareEnvironmentRole("staging"), "declaration_invalid"],
+      ["a declared live site that could not read its safer override", unreadable, "override_unreadable"],
+      ["an undeclared site that could not read its safer override", () => (undeclareEnvironmentRole(), unreadable()), "override_unreadable"],
+    ] as const)("is left alone by %s, which fails the run and says why", async (_site, arrange, reason) => {
+      arrange();
+      expect(await runTouchingNothing()).toEqual({ error: new BounceMailboxNotReadError(reason) });
+      expect(new BounceMailboxNotReadError(reason).message).toBe(BOUNCE_MAILBOX_NOT_READ[reason]);
+    });
+  });
+
+  it("does not ask a copy, which cannot read the live site's secrets under its own key, to sign in again", async () => {
+    declareEnvironmentRole("non-production");
+    mocks.resolve.mockResolvedValue({ state: "secret-unreadable", mailbox: MAILBOX });
+    expect(await runTouchingNothing()).toEqual({ result: { status: "SKIPPED", reason: "not-live-site" } });
+  });
+
+  it("tells an undeclared site that cannot read the stored secret to say which site it is, not to sign in again", async () => {
+    undeclareEnvironmentRole();
+    mocks.resolve.mockResolvedValue({ state: "secret-unreadable", mailbox: MAILBOX });
+    expect(await runTouchingNothing()).toEqual({ error: new BounceMailboxNotReadError("declaration_missing") });
+  });
+
+  it("does not fail the run of an undeclared site that names no mailbox", async () => {
+    undeclareEnvironmentRole();
+    mocks.resolve.mockResolvedValue({ state: "not-configured" });
+    expect(await runTouchingNothing()).toEqual({ result: { status: "SKIPPED", reason: "no-mailbox" } });
   });
 });

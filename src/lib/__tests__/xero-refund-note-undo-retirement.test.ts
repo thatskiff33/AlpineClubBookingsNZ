@@ -1,5 +1,5 @@
 /**
- * Unit proof of #5678's service (`undoRefundNoteRetirement`, `INV-PAY-186`): an officer undoes the retirement of a
+ * Unit proof of #5678's service (`undoRefundNoteRetirement`, `INV-PAY-188`): an officer undoes the retirement of a
  * refund credit note Xero holds after all.
  *
  * The real-database suite (`xero-refund-note-undo-retirement.realdb.test.ts`) proves the writes and the races against
@@ -209,7 +209,7 @@ beforeEach(() => {
   });
 });
 
-describe("the $120 refund note retired by mistake (#5678, INV-PAY-186)", () => {
+describe("the $120 refund note retired by mistake (#5678, INV-PAY-188)", () => {
   it("closes the open \"Refund to re-confirm\" by its own door, recounts, and says the $120 is refunded once", async () => {
     h.tasks = [followUp()];
     const result = await undo({ taskId: "task-1" });

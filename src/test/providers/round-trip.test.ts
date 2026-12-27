@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { StripeFake, StripeFakeError } from "./stripe-fake";
 import { XeroFake, XeroValidationError } from "./xero-fake";
 import { ingestProviders, renderStep, RoundTripJournal, type RoundTripStep } from "./round-trip-harness";
@@ -11,8 +11,8 @@ const step = fc.record({
 });
 
 describe("provider round trip (test-only adapter for #4461)", () => {
-  it("random outbound prefixes ingest without a new posting and preserve each member's totals", () => {
-    fc.assert(fc.property(fc.array(step, { minLength: 1, maxLength: 80 }), steps => {
+  it("random outbound prefixes ingest without a new posting and preserve each member's totals", async () => {
+    await fc.assert(fc.property(fc.array(step, { minLength: 1, maxLength: 80 }), steps => {
       const xero = new XeroFake(); const stripe = new StripeFake();
       const source = new RoundTripJournal(); const imported = new RoundTripJournal();
       for (const [index, event] of steps.entries()) {
@@ -57,8 +57,8 @@ describe("provider round trip (test-only adapter for #4461)", () => {
   });
 });
 
-it("random external refunds converge to independent member cash totals on every delivery", () => {
-  fc.assert(fc.property(fc.array(fc.record({
+it("random external refunds converge to independent member cash totals on every delivery", async () => {
+  await fc.assert(fc.property(fc.array(fc.record({
     member: fc.constantFrom(...members), amount: fc.integer({ min: 1, max: 5000 }), fail: fc.boolean(),
   }), { maxLength: 60 }), events => {
     const xero = new XeroFake(); const stripe = new StripeFake(); const journal = new RoundTripJournal();

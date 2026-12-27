@@ -45,7 +45,7 @@ import { linkReviewTaskId, queuedReviewTaskId } from "@/lib/xero-review-task-key
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
 /**
- * #5678 (`INV-PAY-186`): WHAT AN UNDO ASKS AND CLAIMS OF A RETIRED REFUND NOTE, INSIDE ITS CALLER'S TRANSACTION. Shared
+ * #5678 (`INV-PAY-188`): WHAT AN UNDO ASKS AND CLAIMS OF A RETIRED REFUND NOTE, INSIDE ITS CALLER'S TRANSACTION. Shared
  * by its two writers, so neither can drift: the completion that closes a "Refund to re-confirm"
  * (`recordBankRefundVoidAnswerInTransaction`) and the restore of the links no follow-up holds
  * (`undoRefundNoteRetirement`). Both hold `lock(1)`, then the Payment row; the link row is taken last, by the claim.

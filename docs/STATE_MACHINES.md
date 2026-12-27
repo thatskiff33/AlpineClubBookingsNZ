@@ -3049,7 +3049,7 @@ as any hand-back's completion does, and writes NO `REFUNDED` event: the money
 moved once. OPEN -> DISMISSED is "the club keeps it", with a reason. The
 previous app version completes it as an ordinary hand-back.
 
-**#5678: Undo retirement completes it with its original note** (`INV-PAY-186`).
+**#5678: Undo retirement completes it with its original note** (`INV-PAY-188`).
 Finance confirms the organisation and a reason after a fresh sign-in; the
 original note must pass the live status, contact, currency, amount and invoice
 checks and have no replacement. A follow-up another note's void raised closes
@@ -3688,7 +3688,8 @@ refund requested -> approved/rejected -> Stripe refund or Xero credit/member cre
 approved, not by card -> OPEN officer refund task -> COMPLETED records the refund (#3827, D-3813-7)
 admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
-Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back; backed lot, no note) / rejected (#5204)
+Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back net of deductions of their own credit; backed lot, no note) / rejected (#5204)
+mark that a grant's overlap with a Xero overpayment was sorted in Xero requested -> approved (Xero balance re-read; no credit written; the advice to deduct ends) / rejected; approved -> withdrawn by one officer with a reason, status stays APPROVED (#5682, INV-PAY-187)
 "Member's own money" credit requested (receipt account chosen) -> approved: usable credit + one OWN_MONEY_OVERPAYMENT queued / rejected (#5527)
 "Member's own money" request made before #5527 (no receipt account) -> approval refused; rejected only (#5527)
 admin deduction of overpayment-backed credit approved -> applied at once, nothing sent to Xero, queue flags the overpayment (#5204)
@@ -5082,8 +5083,9 @@ is documented to be).
 Bounces read from the club's bounce mailbox (#5517, `INV-INT-048`). A club on
 any other mail server names, on Admin → Help & system → Email Deliverability, the
 mailbox its server sends "delivery failed" messages to. The `bounce-mailbox`
-job reads it every 30 minutes, and the mailbox adapter
-(`email/mailbox-bounce-feedback.ts`) turns each standard delivery status
+job reads it every 30 minutes, on the club's declared live site only
+(`INV-INT-057`: a copy is SKIPPED, an unconfirmed site's run fails, and neither
+connects), and the mailbox adapter (`email/mailbox-bounce-feedback.ts`) turns each standard delivery status
 notification into the same neutral bounce event, for one row only: a `QUEUED`,
 `SENT` or `FAILED` row created within 30 days whose `messageId` the report
 returns and whose `to` is the report's failed recipient. That row moves to
@@ -5938,7 +5940,7 @@ card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   `INV-ADDPAY-069`): no Xero call, Retry refused (409), shown as "Waiting for an
   officer". Held in part, it raises the rest and ends as usual
 retired refund-note link, marked DELETED -> live only through explicit Undo
-  retirement (#5678, `INV-PAY-186`), never an ordinary live sync. Requires the
+  retirement (#5678, `INV-PAY-188`), never an ordinary live sync. Requires the
   original live note, no replacement, and the guarded retirement claim. Once a
   real void is recorded (stored VOIDED) the link is voided, not retired: no
   Undo, and the ordinary voided-note answers apply;
@@ -6835,9 +6837,16 @@ toward another debt since, so it stops the whole row for an officer (#5535). So 
 already used. A counted outside-app refund
 without a matching slice key since the debt's creation second stops the whole
 row for an officer; there is no amount matching, no adoption of such a refund
-and no debt close. An incomplete
-page or unavailable evidence fails the attempt without sending, using normal
-backoff. Marked slices are not sent or checked. The specialised combined-group
+and no debt close. The payment's other captured charges are read the same way,
+and last of all the payment's debts are taken together: where refunds that have
+gone out come to more than the other debts they were for, and what is left over
+falls on this row, it stops for an officer too (ALP-1129, `INV-PAY-186`). A held
+row keeps the names of the refunds it was held on when "Paid another way" closes
+it, so what they paid of it holds no later debt. The hold and its reason are
+one write, so a worker that stops leaves the row either held or untouched. A charge
+the row does not refund that Stripe says does not exist also stops the row at once,
+naming that charge. An incomplete page or unavailable evidence fails the attempt
+without sending, using normal backoff. Marked slices are not sent or checked. The specialised combined-group
 executors retain their own replay protocols.
 
 A refund Stripe answers `failed` or `canceled` on a booking edit, a cancellation

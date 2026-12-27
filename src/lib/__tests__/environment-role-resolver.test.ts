@@ -29,7 +29,6 @@ import {
   ENVIRONMENT_SAFETY_SETTINGS_ID,
   ENVIRONMENT_SAFETY_SETTINGS_SELECT,
   __resetEnvironmentRoleUnreadableLogThrottle,
-  getEnvironmentRole,
   resolveEnvironmentRole,
 } from "@/lib/environment-role";
 import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
@@ -121,25 +120,25 @@ afterEach(() => {
 describe("the declaration is read live from the process environment", () => {
   it("resolves PRODUCTION from APP_ENVIRONMENT_ROLE=production with no override", async () => {
     declare("production");
-    await expect(getEnvironmentRole()).resolves.toBe("PRODUCTION");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "PRODUCTION");
   });
 
   it("resolves NON_PRODUCTION from APP_ENVIRONMENT_ROLE=non-production", async () => {
     declare("non-production");
-    await expect(getEnvironmentRole()).resolves.toBe("NON_PRODUCTION");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "NON_PRODUCTION");
   });
 
   it("resolves UNKNOWN when nothing is declared", async () => {
-    await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
   });
 
   it("re-reads on every call rather than freezing at import", async () => {
     declare("production");
-    await expect(getEnvironmentRole()).resolves.toBe("PRODUCTION");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "PRODUCTION");
     declare("non-production");
-    await expect(getEnvironmentRole()).resolves.toBe("NON_PRODUCTION");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "NON_PRODUCTION");
     declare(undefined);
-    await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
   });
 });
 
@@ -219,7 +218,7 @@ describe("an unreadable override fails closed", () => {
 
   it("resolves UNKNOWN when nothing is declared either", async () => {
     h.findUnique.mockRejectedValue(new Error("connection refused"));
-    await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
   });
 
   it("leaves a declared non-production intact", async () => {
@@ -263,7 +262,7 @@ describe("a failed override read says why, once per window", () => {
         'The table `public.EnvironmentSafetySettings` does not exist in the current database.',
       ),
     );
-    await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
 
     expect(h.logger.error).toHaveBeenCalledTimes(1);
     const [context, message] = h.logger.error.mock.calls[0] as [
@@ -289,7 +288,7 @@ describe("a failed override read says why, once per window", () => {
       },
     });
     h.findUnique.mockRejectedValue(error);
-    await getEnvironmentRole();
+    await resolveEnvironmentRole();
 
     const logged = JSON.stringify(h.logger.error.mock.calls[0]);
     expect(logged).toContain("connection refused");
@@ -301,34 +300,34 @@ describe("a failed override read says why, once per window", () => {
   it("does not log again inside the window", async () => {
     h.findUnique.mockRejectedValue(new Error("connection refused"));
 
-    await getEnvironmentRole();
+    await resolveEnvironmentRole();
     expect(h.logger.error).toHaveBeenCalledTimes(1);
 
     // Nine more resolutions in the same window — the shape a cron sweep of
     // pending emails would produce during an outage.
-    for (let i = 0; i < 9; i += 1) await getEnvironmentRole();
+    for (let i = 0; i < 9; i += 1) await resolveEnvironmentRole();
     expect(h.logger.error).toHaveBeenCalledTimes(1);
 
     vi.setSystemTime(new Date(FROZEN.getTime() + WINDOW_MS - 1000));
-    await getEnvironmentRole();
+    await resolveEnvironmentRole();
     expect(h.logger.error).toHaveBeenCalledTimes(1);
   });
 
   it("logs again once the window has passed", async () => {
     h.findUnique.mockRejectedValue(new Error("connection refused"));
 
-    await getEnvironmentRole();
+    await resolveEnvironmentRole();
     expect(h.logger.error).toHaveBeenCalledTimes(1);
 
     vi.setSystemTime(new Date(FROZEN.getTime() + WINDOW_MS + 1));
-    await getEnvironmentRole();
+    await resolveEnvironmentRole();
     expect(h.logger.error).toHaveBeenCalledTimes(2);
   });
 
   it("says nothing at all when the read succeeds", async () => {
     declare("production");
     h.findUnique.mockResolvedValue(null);
-    await getEnvironmentRole();
+    await resolveEnvironmentRole();
     expect(h.logger.error).not.toHaveBeenCalled();
   });
 
@@ -342,7 +341,7 @@ describe("a failed override read says why, once per window", () => {
       matters.
     */
     h.delegatePresent.value = false;
-    await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
     expect(h.logger.error).not.toHaveBeenCalled();
   });
 });
@@ -350,7 +349,7 @@ describe("a failed override read says why, once per window", () => {
 describe("an absent Prisma delegate is an interface contract, not an internal detail", () => {
   /*
     #3034 review finding 3. This is pinned rather than left implicit because
-    #3035 and #3036 will call `getEnvironmentRole()` from code paths whose
+    #3035 and #3036 call `resolveEnvironmentRole()` from code paths whose
     existing test suites mock `@/lib/prisma` partially. If this ever became a
     throw it would break those suites at import time, in numbers, and the cause
     would be nowhere near the failure.
@@ -369,13 +368,13 @@ describe("an absent Prisma delegate is an interface contract, not an internal de
   it("resolves UNKNOWN rather than throwing even under a declared production", async () => {
     declare("production");
     h.delegatePresent.value = false;
-    await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
   });
 
   it("still keeps a declared non-production intact", async () => {
     declare("non-production");
     h.delegatePresent.value = false;
-    await expect(getEnvironmentRole()).resolves.toBe("NON_PRODUCTION");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "NON_PRODUCTION");
   });
 
   it("never throws for any declaration", async () => {
@@ -400,7 +399,7 @@ describe("nothing is ever inferred", () => {
 
   it("all the production-looking signals together still resolve UNKNOWN", async () => {
     for (const name of HEURISTIC_SIGNALS) setEnv(name, PRODUCTION_LOOKING[name]);
-    await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
   });
 
   it("all the non-production-looking signals together still resolve UNKNOWN", async () => {
@@ -410,7 +409,7 @@ describe("nothing is ever inferred", () => {
     for (const name of HEURISTIC_SIGNALS) {
       setEnv(name, NON_PRODUCTION_LOOKING[name]);
     }
-    await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
   });
 
   it.each([...HEURISTIC_SIGNALS])(
@@ -418,7 +417,7 @@ describe("nothing is ever inferred", () => {
     async (name) => {
       declare("production");
       setEnv(name, NON_PRODUCTION_LOOKING[name]);
-      await expect(getEnvironmentRole()).resolves.toBe("PRODUCTION");
+      await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "PRODUCTION");
     },
   );
 
@@ -432,7 +431,7 @@ describe("nothing is ever inferred", () => {
     "ignores APP_RUNTIME_ROLE=%s entirely",
     async (value) => {
       setEnv("APP_RUNTIME_ROLE", value);
-      await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+      await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
     },
   );
 });
@@ -448,7 +447,7 @@ describe("restore scenarios", () => {
     // The restored dump can bring any EnvironmentSafetySettings row it likes —
     // including none, which is what production would have.
     h.findUnique.mockResolvedValue(null);
-    await expect(getEnvironmentRole()).resolves.toBe("NON_PRODUCTION");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "NON_PRODUCTION");
   });
 
   it("a production database restored onto an instance with NO declaration is UNKNOWN, not production", async () => {
@@ -465,9 +464,9 @@ describe("restore scenarios", () => {
     // decision back to the declaration, which here says nothing.
     declare(undefined);
     h.findUnique.mockResolvedValue(overrideRow(false));
-    await expect(getEnvironmentRole()).resolves.toBe("UNKNOWN");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "UNKNOWN");
     h.findUnique.mockResolvedValue(overrideRow(true));
-    await expect(getEnvironmentRole()).resolves.toBe("NON_PRODUCTION");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "NON_PRODUCTION");
   });
 });
 
@@ -475,11 +474,11 @@ describe("no caching", () => {
   it("re-reads the database on every call, so switching the override takes effect at once", async () => {
     declare("production");
     h.findUnique.mockResolvedValue(null);
-    await expect(getEnvironmentRole()).resolves.toBe("PRODUCTION");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "PRODUCTION");
 
     // The administrator presses the switch.
     h.findUnique.mockResolvedValue(overrideRow(true));
-    await expect(getEnvironmentRole()).resolves.toBe("NON_PRODUCTION");
+    await expect(resolveEnvironmentRole()).resolves.toHaveProperty("role", "NON_PRODUCTION");
     expect(h.findUnique).toHaveBeenCalledTimes(2);
   });
 });

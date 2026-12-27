@@ -55,7 +55,7 @@ export function retiredNotFoundInXero(link: { metadata: unknown }): boolean {
 }
 
 /**
- * #5678 (`INV-PAY-186`): THE ONE RULE FOR "RETIRED": marked by an operator, and still DELETED as the retirement left it.
+ * #5678 (`INV-PAY-188`): THE ONE RULE FOR "RETIRED": marked by an operator, and still DELETED as the retirement left it.
  * A reading of Xero's that overtook it makes the note VOIDED, and it is a voided note from then on, everywhere.
  */
 export function isStandingRetirement(link: { metadata: unknown }): boolean {

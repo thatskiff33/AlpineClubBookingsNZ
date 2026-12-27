@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   deleteCredential: vi.fn(),
   createAuditLog: vi.fn(),
   updateMany: vi.fn(),
+  /** The administrator's safer override: null is "never used". */
+  readOverride: vi.fn(async (): Promise<unknown> => null),
 }));
 
 const tx = vi.hoisted(() => ({
@@ -58,7 +60,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: vi.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)),
     bounceMailboxSettings: { findUnique: tx.bounceMailboxSettings.findUnique, updateMany: mocks.updateMany },
-    environmentSafetySettings: { findUnique: async () => null },
+    environmentSafetySettings: { findUnique: mocks.readOverride },
   },
 }));
 vi.mock("@/lib/integration-credentials", () => ({
@@ -112,6 +114,9 @@ beforeEach(() => {
 });
 
 describe("getBounceMailboxStatus", () => {
+  beforeEach(() => declareEnvironmentRole("production"));
+  afterEach(() => vi.unstubAllEnvs());
+
   it("tells the card the mailbox, whether a password is stored, the last check and the count of other mail, never the password", async () => {
     storedMailbox({ lastCheckedAt: new Date("2026-07-01T00:00:00.000Z"), lastBouncesApplied: 2 });
     const status = await getBounceMailboxStatus();
@@ -126,6 +131,7 @@ describe("getBounceMailboxStatus", () => {
       nonBounceMessagesSeen: 12,
       oauthRedirectUri: REDIRECT_URI,
       pendingSignIn: false,
+      notReadBecause: null,
     });
     expect(JSON.stringify(status)).not.toContain("old password");
   });
@@ -142,7 +148,36 @@ describe("getBounceMailboxStatus", () => {
       nonBounceMessagesSeen: 0,
       oauthRedirectUri: REDIRECT_URI,
       pendingSignIn: false,
+      notReadBecause: null,
     });
+  });
+});
+
+/** ALP-1181 (INV-INT-057): the same check the job makes, so the card cannot say "read" where the job does not. */
+describe("getBounceMailboxStatus on a site that does not read the mailbox (ALP-1181)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const override = (answer: () => Promise<unknown>) => () => {
+    declareEnvironmentRole("production");
+    mocks.readOverride.mockImplementationOnce(answer);
+  };
+
+  it.each([
+    ["a declared copy", () => declareEnvironmentRole("non-production"), "copy"],
+    ["a live site whose safer override is on", override(async () => ({ forceNonProduction: true, updatedAt: new Date(0), updatedByMemberId: null })), "copy"],
+    ["a site nobody has declared", () => declareEnvironmentRole(""), "declaration_missing"],
+    ["a site declared with a value that is not one", () => declareEnvironmentRole("staging"), "declaration_invalid"],
+    [
+      "a live site that could not read its safer override",
+      override(async () => {
+        throw new Error("database unavailable");
+      }),
+      "override_unreadable",
+    ],
+  ])("tells the card why on %s, and still shows the mailbox", async (_label, arrange, notReadBecause) => {
+    storedMailbox();
+    arrange();
+    await expect(getBounceMailboxStatus()).resolves.toMatchObject({ settings: DRAFT, notReadBecause });
   });
 });
 

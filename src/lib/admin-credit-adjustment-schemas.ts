@@ -8,7 +8,7 @@
 import { z } from "zod";
 
 import { ADMIN_CREDIT_GRANT_ACCOUNTS, OWN_MONEY_RECEIPT_ACCOUNTS, OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE } from "@/lib/admin-credit-grant-account";
-import { CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE } from "@/lib/policies/member-credit";
+import { CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE, OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE } from "@/lib/policies/member-credit";
 
 export const adminCreditAdjustmentRequestSchema = z
   .object({
@@ -27,8 +27,26 @@ export const adminCreditAdjustmentRequestSchema = z
      * account; no credit note is raised. Required for that account.
      */
     ownMoneyReceiptAccount: z.enum(OWN_MONEY_RECEIPT_ACCOUNTS).optional(),
+    /**
+     * #5682: say finance sorted in Xero the overlap between an approved grant
+     * (its request's id) and an overpayment or prepayment
+     * (`XeroCashCredit.id`), for the amount. It adds no credit.
+     */
+    sortedInXero: z.object({
+      grantRequestId: z.string().min(1).max(64),
+      xeroCashCreditId: z.string().min(1).max(64),
+    }).optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.sortedInXero !== undefined) {
+      if (value.amountCents <= 0) {
+        ctx.addIssue({ code: "custom", path: ["amountCents"], message: OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE });
+      }
+      if (value.xeroCashCreditId !== undefined || value.grantAccount || value.ownMoneyReceiptAccount) {
+        ctx.addIssue({ code: "custom", path: ["sortedInXero"], message: "A mark adds no credit, so it names no Xero account and converts nothing." });
+      }
+      return;
+    }
     if (value.xeroCashCreditId !== undefined) {
       if (value.amountCents <= 0) {
         ctx.addIssue({ code: "custom", path: ["amountCents"], message: CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE });
@@ -76,6 +94,11 @@ export const adminCreditAdjustmentReviewSchema = z.object({
 export const adminCreditAdjustmentReviewParamsSchema = z.object({
   id: z.string().min(1),
   requestId: z.string().min(1),
+});
+
+/** What a finance officer sends to withdraw an approved mark (`POST /api/admin/members/[id]/credits/[requestId]/withdraw-mark`). */
+export const overlapMarkWithdrawalSchema = z.object({
+  reason: z.string().trim().min(1, "Say why the mark is withdrawn").max(500),
 });
 
 /** The review queue's filter (`GET /api/admin/credit-approvals`). */

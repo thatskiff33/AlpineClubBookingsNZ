@@ -2034,9 +2034,9 @@ resolve `UNKNOWN`. Four things stop that becoming a silent outage:
 4. **Confirm the answer after the deploy.** On `/admin/settings/setup` the **Production
    Or Non-Production** step must read *production*, with a green tick. A
    deployment that declares non-production shows an amber warning there instead
-   (#4980) — "If this is the club's live site, members are getting no email and
-   Xero contact addresses are being replaced." — until an administrator
-   acknowledges it as a real copy. A copy forced by the safer override alone stays
+   (#4980) — "If this is the club's live site, members are getting no email, Xero
+   contact addresses are being replaced and the bounce mailbox is not being
+   read." — until an administrator acknowledges it as a real copy. A copy forced by the safer override alone stays
    complete, because an administrator chose it inside the app.
 
 For a deployment brought up by hand rather than through the deploy script, set
@@ -2674,7 +2674,7 @@ Only these operational-tuning env vars remain (they are not credentials):
 | `XERO_ENABLE_AUTOLOAD_XERO_CONTACT_GROUPS` | Enables automatic Xero contact-group loading.                          |
 | `XERO_ENABLE_BANK_REFUND_VOID_WRITES`      | `true` lets the nightly follow-up of voided bank-transfer refund notes write (#4162); anything else is report-only. Run `pnpm run xero:bank-refund-void-count` first ([UPGRADING.md](docs/UPGRADING.md)). |
 | `XERO_INBOUND_FAILED_RETRY_BACKOFF_MS`     | Optional retry backoff for failed inbound Xero reconciliation.         |
-| `XERO_HTTP_TIMEOUT_MS`                     | Optional OAuth-layer HTTP timeout (identity discovery and token requests) in ms; default 10000, overriding xero-node's 3500ms. |
+| `XERO_HTTP_TIMEOUT_MS`                     | Optional OAuth-layer HTTP timeout (identity discovery and token requests) in ms; default 10000, overriding xero-node's 3500ms. It does not reach accounting calls. One of those has a limit, fixed in code and not configurable: a booking change's extra invoice create is ended after 30 seconds without an answer (ALP-1154). |
 
 Existing env-configured deployments upgrading past #2079 must re-enter Xero
 credentials in-app and reconnect Xero — see the **upgrade runbook** in
@@ -2950,7 +2950,10 @@ it was and only counted (`INV-INT-048`,
 [the guide](docs/guides/email-deliverability.md#read-bounces-from-your-mailbox)).
 The server must resolve to a public address, and the job's outbound IMAP
 connection (usually port 993) must be allowed from the cron container. With no
-mailbox named the job records SKIPPED and connects to nothing.
+mailbox named the job records SKIPPED and connects to nothing. Only the club's
+declared live site reads the mailbox (`INV-INT-057`): on a copy the job is
+SKIPPED, and where the [environment role](#environment-role) is `UNKNOWN` its
+run fails; neither connects.
 
 A Google Workspace or Gmail, or Microsoft 365 or Outlook, mailbox (#5518) signs
 in with OAuth through the club's own app registration instead of a password,

@@ -1098,7 +1098,7 @@ function buildEnvironmentRoleCheck(
         status: forcedByAdministrator ? "complete" : "warning",
         message: forcedByAdministrator
           ? "This installation is treated as NON-PRODUCTION because an administrator has switched the safer override on."
-          : `This installation is declared NON-PRODUCTION — a copy, a staging site or a developer's checkout. If this is the club's live site, members are getting no email and Xero contact addresses are being replaced. Set APP_ENVIRONMENT_ROLE=production and restart. If it really is a copy, acknowledge this step.`,
+          : `This installation is declared NON-PRODUCTION — a copy, a staging site or a developer's checkout. If this is the club's live site, members are getting no email, Xero contact addresses are being replaced and the bounce mailbox is not being read. Set APP_ENVIRONMENT_ROLE=production and restart. If it really is a copy, acknowledge this step.`,
         /*
           THE WITHHELD COUNT GOES FIRST. It answers the question an operator
           meeting an unexpected non-production installation actually has — "is
