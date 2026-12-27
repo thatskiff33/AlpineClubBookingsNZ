@@ -15,7 +15,7 @@ export function XeroWaitingShareNotice({ operation }: { operation: Parameters<ty
   const amount = formatCents(cents, format);
   return (
     <p className="text-sm">
-      A settled share of {amount} was waiting on this invoice, and is not on it. Look in the booking&apos;s history: if nothing there says that share was billed or left to an officer, the app stopped first, and the {amount} is still to bill.
+      A settled share of {amount} was waiting on this invoice, and is not on it. Look in the booking&apos;s history and at its invoices in Xero: if neither shows that share billed or left to an officer, the app stopped first, and the {amount} is still to bill.
     </p>
   );
 }

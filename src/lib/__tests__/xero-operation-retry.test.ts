@@ -2093,7 +2093,8 @@ describe("retryXeroSyncOperation", () => {
       it("MUTATION: an officer's own Retry of the same names no share", async () => {
         unanswered(new Date(Date.now() - 60_000).toISOString());
         await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
-        expect(mocks.createOperation.mock.calls[0]![0].data.requestPayload.supplementaryRetry).not.toHaveProperty("waitingShare");
+        expect(mocks.createOperation.mock.calls[0]![0].data).toMatchObject({ requestPayload: { supplementaryRetry: { repeatsUnansweredSend: true } } });
+        expect(JSON.stringify(mocks.createOperation.mock.calls[0]![0].data)).not.toContain("waitingShare");
       });
 
       it("MUTATION: with nothing unanswered once the keys are held, it is refused and nothing is sent", async () => {

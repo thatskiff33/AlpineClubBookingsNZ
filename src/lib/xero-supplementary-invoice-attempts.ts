@@ -72,7 +72,7 @@ export interface SupplementaryRetryRecord {
   repeatsUnansweredSend: boolean;
   /**
    * The share this repeat was made for (ALP-1179), written before the call: should
-   * the process stop there, nothing else names it. Null or absent for an officer's own Retry.
+   * the process stop there, nothing else names it. Absent for an officer's own Retry.
    */
   waitingShare?: WaitingShare;
 }

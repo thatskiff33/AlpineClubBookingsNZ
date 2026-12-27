@@ -1291,7 +1291,8 @@ an officer. It compares nothing else.
 
 If the app stops while it is asking, that attempt stays as running, and later as
 stuck, in **Xero Operations**. It then says which settled amount was waiting on
-it. Look in the booking's history before you bill that amount. Two gaps remain. If
+it. Look in the booking's history and at its invoices in Xero before you bill that
+amount: it may have been billed, or left to an officer, already. Two gaps remain. If
 the app stops after Xero answered but before the new amount got its invoice, the
 finished row says nothing. And if you **Retry** the stuck attempt, the new attempt
 does not repeat the note, so write the amount down first.
