@@ -32,6 +32,11 @@ import {
 } from "@/lib/connection-shapes/bookings-bookings";
 import { connectionJson } from "@/lib/mcp-connection-request";
 
+const HOLD_NOT_PLACED = {
+  error: "This booking changed while its beds were being held, so the hold was not placed. Refresh the page to see where it stands.",
+  status: 409,
+} as const;
+
 /**
  * POST /api/admin/bookings/[id]/capacity-hold — Admin Hold (#1764).
  *
@@ -65,12 +70,12 @@ export async function POST(
 
   try {
     const result = await prisma.$transaction(async (tx) => {
-      // Pre-lock read of the lock key only; lodgeId is immutable, so keying
-      // the advisory lock from it is safe. Every decision below consumes the
-      // post-lock re-read.
+      // Pre-lock read of the immutable lock key. Every decision below consumes
+      // the post-lock re-read; the status here only tells a booking that moved
+      // on during the wait from one that was never eligible.
       const lockTarget = await tx.booking.findUnique({
         where: { id: bookingId },
-        select: { lodgeId: true },
+        select: { lodgeId: true, status: true },
       });
       if (!lockTarget) {
         return { error: "Booking not found", status: 404 as const };
@@ -105,6 +110,7 @@ export async function POST(
       }
 
       if (booking.status !== BookingStatus.PAYMENT_PENDING) {
+        if (lockTarget.status === BookingStatus.PAYMENT_PENDING) return HOLD_NOT_PLACED;
         return {
           error:
             "Only payment-pending bookings can take an admin capacity hold.",
@@ -180,13 +186,7 @@ export async function POST(
             : {}),
         },
       });
-      if (claimed.count === 0) {
-        return {
-          error:
-            "This booking changed while its beds were being held, so the hold was not placed. Refresh the page to see where it stands.",
-          status: 409 as const,
-        };
-      }
+      if (claimed.count === 0) return HOLD_NOT_PLACED;
 
       const overbooked = !capacity.available;
       await createAuditLog(

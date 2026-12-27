@@ -220,6 +220,29 @@ describe("POST /api/admin/bookings/[id]/capacity-hold (Admin Hold)", () => {
     expect(mocks.tx.auditLog.create).not.toHaveBeenCalled();
   });
 
+  it("refuses without an audit when cancellation won the lodge key", async () => {
+    mocks.tx.booking.findUnique
+      .mockResolvedValueOnce({ lodgeId: "lodge-1", status: "PAYMENT_PENDING" })
+      .mockResolvedValueOnce(paymentPendingBooking({ status: "CANCELLED" }));
+
+    const response = await POST(holdRequest(), routeParams());
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("the hold was not placed");
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
+    expect(mocks.tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("does not say a booking cancelled before the request changed during it", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(paymentPendingBooking({ status: "CANCELLED" }));
+
+    const response = await POST(holdRequest(), routeParams());
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain("Only payment-pending bookings");
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
+  });
+
   it("says the hold was not placed, and records none, when the booking changed after the re-read (ALP-1190)", async () => {
     // The group clean-up cancels under the global lock, not the lodge's key.
     mocks.tx.booking.updateMany.mockResolvedValue({ count: 0 });
