@@ -5,7 +5,7 @@ import { requireActiveSessionUser } from "@/lib/session-guards";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { availabilityQuerySchema } from "@/lib/availability-query-schema";
 import { getLodgeCapacity, getMonthAvailability } from "@/lib/capacity";
-import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
+import { refuseRestrictedLodgeAvailability } from "@/lib/lodge-availability-access";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import {
   eachDateOnlyInRange,
@@ -67,13 +67,9 @@ export async function GET(request: NextRequest) {
     lodgeId = await getDefaultLodgeId(prisma);
   }
 
-  // A BOOKING_RESTRICTION-ed member must not read a forbidden lodge's
-  // availability, mirroring the booking create path (assertMemberMayBookLodge).
-  if (!(await isMemberEligibleToBookLodge(prisma, session.user.id, lodgeId))) {
-    return NextResponse.json(
-      { error: "This member cannot book the selected lodge." },
-      { status: 403 }
-    );
+  const restrictedResponse = await refuseRestrictedLodgeAvailability(request, session.user, lodgeId);
+  if (restrictedResponse) {
+    return restrictedResponse;
   }
 
   const startDate = getMonthStartDateOnly(year, month);

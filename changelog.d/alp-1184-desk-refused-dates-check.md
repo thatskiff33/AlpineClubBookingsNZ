@@ -8,5 +8,4 @@
   free beds could not be checked and stays on the dates, as it already did for a
   dropped connection. For an officer whose own membership limits them
   to certain lodges, that check was always refused at the others; it is now
-  answered there too. The calendar still shows **?** for those lodges' nights,
-  and the nights can be chosen. Nothing to do after upgrading.
+  answered there too. Nothing to do after upgrading.
