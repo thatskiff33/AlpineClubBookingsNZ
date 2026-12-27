@@ -2,7 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
 import { refundMethodWording } from "@/lib/payment-status-display";
-import { declinedAppealRefundLine } from "@/lib/refund-request-card-refund-copy";
+import { memberAppealLines } from "@/lib/refund-request-card-refund-copy";
 import { humanizeStatus, paymentStatusClass } from "@/lib/status-colors";
 import type { BookingDetailHistory } from "../_lib/booking-detail-history";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
@@ -18,7 +18,13 @@ import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
  * #3991: for a viewer `canSeeOwnerCredit` excludes (a linked guest) the
  * projection hides the two account-credit lines (`showCancellationCreditLines`)
  * and the hand-back note, and gives a neutral badge; what was paid, refunded
- * and retained stays, which still lets the credit be worked out.
+ * and retained stays, which still lets the credit be worked out. ALP-1192: what
+ * the latest appeal still owes is hidden from a linked guest by the same gate;
+ * what of it was closed unpaid or declined is shown to everyone.
+ *
+ * ALP-1192: the appeal says no "Refunded" figure, to anyone. The shared reading
+ * still counts a card refund that failed later or was never planned, so the
+ * figure could contradict what the page says is owed. ALP-1200 mends that.
  *
  * ALP-1001: the restored-credit line does not wait on a captured payment. A
  * booking paid wholly by account credit took no payment, and its cancellation
@@ -42,8 +48,8 @@ export function BookingCancellationOutcome({
   booking: BookingDetailRecord;
   money: BoundClubFormat;
   payment: BookingDetailPayment;
-  /** #5740: what was declined of the latest appeal (`loadBookingDetailHistory`). */
-  history: Pick<BookingDetailHistory, "declinedAppealCents">;
+  /** ALP-1192: what has become of the latest appeal (`loadBookingDetailHistory`). */
+  history: Pick<BookingDetailHistory, "latestAppealOutcome">;
 }) {
   const {
     paymentDisplay,
@@ -58,7 +64,9 @@ export function BookingCancellationOutcome({
     showCancellationCreditLines,
     latestRefundAppeal,
   } = payment;
-  const declinedAppealLine = declinedAppealRefundLine(history.declinedAppealCents, money.cents);
+  const appealLines = memberAppealLines(history.latestAppealOutcome ?? {}, money.cents);
+  // #3991: money still being handed back is the owner's, so it is hidden from a linked guest.
+  const appealOutcomeLines = [...(showCancellationCreditLines ? appealLines.stillToPay : []), ...appealLines.notRefunded];
   return (
     <>
       {booking.status === "CANCELLED" && (
@@ -186,9 +194,11 @@ export function BookingCancellationOutcome({
                       Approved {money.cents(latestRefundAppeal.approvedAmountCents)}
                     </span>
                   ) : null}
-                  {declinedAppealLine ? (
-                    <span className="ml-2 text-muted-foreground">{declinedAppealLine}</span>
-                  ) : null}
+                  {latestRefundAppeal.approvedAmountCents
+                    ? appealOutcomeLines.map((line) => (
+                        <p key={line} className="mt-1 text-muted-foreground">{line}</p>
+                      ))
+                    : null}
                 </div>
               )}
             </div>
