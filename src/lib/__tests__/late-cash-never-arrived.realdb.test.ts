@@ -20,15 +20,12 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { NEVER_ARRIVED_REREAD_SOURCE } from "@/lib/late-cash-reread";
 import {
   HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE,
   REOPEN_NEWER_LATE_CASH_TASK_MESSAGE,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
-import { MANUAL_REFUND_TASK_REOPEN_ACTION } from "@/lib/manual-refund-task-reopen-audit";
 import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
-import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeKeptSettleRaceDbUrl, keptBankSettleFixture } from "./support/kept-bank-settle-fixture";
 import { type ListedPayment, organisationLateCash } from "./support/organisation-late-cash";
@@ -48,6 +45,10 @@ const fixture = keptBankSettleFixture(PREFIX);
 const { MEMBER_ID, BOOKING_ID, PAYMENT_ID, CORRECTION, clean, bookInvoicedAndCutTo, paymentFigures } = fixture;
 
 let prisma: PrismaClient;
+/** Read once the database URL is set, never imported above: their modules load the app's Prisma client, which keeps the URL it finds then. */
+let NEVER_ARRIVED_REREAD_SOURCE: string;
+let MANUAL_REFUND_TASK_REOPEN_ACTION: string;
+let HAND_MADE_DOCUMENT_READ: typeof import("@/lib/xero-hand-made-document").HAND_MADE_DOCUMENT_READ;
 const { ORGANISATION_ID, ownedByOrganisation, organisationUnpaid, deliverCash, deliverPayments, closeHandBackTask, chargedOnTheJournal, cancelledAtPolicy, overlapping, bothOverlapping, ageTheNoticeClaims } = organisationLateCash(PREFIX, fixture, () => prisma);
 
 type Owner = "MEMBER" | "ORGANISATION";
@@ -286,6 +287,9 @@ async function putBack(taskId: string): Promise<unknown> {
     assertSafeKeptSettleRaceDbUrl(RACE_DB_URL);
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = await fixture.open());
+    ({ NEVER_ARRIVED_REREAD_SOURCE } = await import("@/lib/late-cash-reread"));
+    ({ MANUAL_REFUND_TASK_REOPEN_ACTION } = await import("@/lib/manual-refund-task-reopen-audit"));
+    ({ HAND_MADE_DOCUMENT_READ } = await import("@/lib/xero-hand-made-document"));
     await prisma.member.upsert({
       where: { id: OFFICER_ID },
       create: { id: OFFICER_ID, email: `${OFFICER_ID}@example.invalid`, firstName: "Race", lastName: "Officer", passwordHash: "x" },
