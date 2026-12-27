@@ -39,9 +39,14 @@ vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => ({
   claimRetiredRefundNoteLink: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`claim ${link.id}`); }),
   reopenRetiredNoteForPicks: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`reopen ${link.id} for picks`); }),
   recordRetirementUndoneBy: vi.fn(async (_tx: unknown, _by: unknown, _note: unknown, lifted: { id: string }[]) => { h.calls.push(`record who undid ${lifted.map((link) => link.id).join(", ")}`); }),
-  restoreRetiredRefundNoteLinks: vi.fn(async (_tx: unknown, links: { id: string }[], given: { amountCents: number }, completingTaskId?: string) => {
+  restoreRetiredRefundNoteLinks: vi.fn(async (_tx: unknown, links: { id: string }[], given: { amountCents: number }, _format: unknown, completingTaskId?: string) => {
     if (links.length > 0) h.calls.push(`restore ${links.map((link) => link.id).join(", ")} for ${given.amountCents} closing ${completingTaskId}`);
   }),
+}));
+// The refunded total, decided again once every link of the note is live.
+vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations")),
+  decideBankTransferRefundedTotal: vi.fn(async (_tx: unknown, payment: { id: string; creditNoteId: string }) => { h.calls.push(`decide the total of ${payment.id} with ${payment.creditNoteId}`); }),
 }));
 vi.mock("@/lib/xero-sync", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-sync")),
@@ -105,6 +110,8 @@ describe("closing a refund to re-confirm because its note's retirement was undon
       `replaced? link-own for 12000 closing ${TASK}`,
       "claim link-own",
       `write ${PAYMENT}:REFUND_CREDIT_NOTE`,
+      // MUTATION: an older note may record a refund only it knows of, which the completion's own total leaves out.
+      `decide the total of ${PAYMENT} with ${NOTE_ID}`,
       "record who undid link-own",
       `key ${TASK} -> bank-refund-void:${PAYMENT}:${NOTE_ID}#undone:${TASK}`,
     ]);
@@ -151,6 +158,8 @@ describe("closing a refund to re-confirm because its note's retirement was undon
       "claim link-own",
       `write ${PAYMENT}:REFUND_CREDIT_NOTE`,
       "restore link-request, link-change for 12000 closing task-1",
+      // Decided last, once every link of the note counts again.
+      `decide the total of ${PAYMENT} with ${NOTE_ID}`,
       "record who undid link-own, link-request, link-change",
       `key ${TASK} -> bank-refund-void:${PAYMENT}:${NOTE_ID}#undone:${TASK}`,
     ]);

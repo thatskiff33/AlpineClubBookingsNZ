@@ -371,7 +371,7 @@ export async function refuseReplacedRetiredNote(
     if (edit) refuse(editHandBackPastPaidMessage(name, payment.bookingId, edit, payment.amountCents, input.format));
   };
   const refuseRaisedSince = async () => {
-    if (bank && (await handBackRaisedSince(db, paymentId, since))) refuse(handBackRaisedSinceMessage(name, payment.bookingId, retiredAt !== undefined));
+    if (bank && (await handBackRaisedSince(db, paymentId, since))) refuse(handBackRaisedSinceMessage(name, payment.bookingId, Boolean(retiredAt)));
   };
 
   if (link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE) {

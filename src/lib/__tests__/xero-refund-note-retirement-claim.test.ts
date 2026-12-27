@@ -38,6 +38,7 @@ vi.mock("@/lib/bank-refund-void-scan", async (importOriginal) => ({
 vi.mock("@/lib/audit", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/audit")), createAuditLog: h.audit }));
 
 const claim = await import("@/lib/xero-refund-note-retirement-claim");
+const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
 const { laterCashHandBackOccurrenceKey } = await import("@/lib/late-cash-task-marks");
 const { isStandingRetirement } = await import("@/lib/xero-missing-refund-note");
 const { bankRefundVoidFollowUpReviewContext } = await import("@/lib/bank-refund-void-follow-up-copy");
@@ -63,18 +64,22 @@ function link(over: Partial<Link> = {}): Link {
 const withMetadata = (extra: Record<string, unknown>) => link({ metadata: { status: "DELETED", total: 120, retiredNotFoundInXero: RETIRED, ...extra } });
 
 /** A transaction client as the claim reads it: the note's follow-ups, the payment's refund detail, and what was recorded since. */
-function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[]; handBackSince?: boolean | string; refundedCents?: number | null; paidCents?: number; handBackCents?: number | null; newerLink?: boolean; newerResolved?: boolean; changeNotes?: Array<{ metadata: unknown }>; changeCreates?: Array<{ queueType: string | null; requestPayload: unknown }>; payment?: { source: string; xeroRefundCreditNoteId: string | null } | null; claimed?: number } = {}) {
+function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[]; handBackSince?: boolean | string; edit?: { amountCents: number | null; status?: string }; otherHandBacksCents?: number; laterTransfersCents?: number; refundedCents?: number | null; paidCents?: number; handBackCents?: number | null; newerLink?: boolean; newerResolved?: boolean; changeNotes?: Array<{ metadata: unknown }>; changeCreates?: Array<{ queueType: string | null; requestPayload: unknown }>; payment?: { source: string; xeroRefundCreditNoteId: string | null } | null; claimed?: number } = {}) {
   const db = {
     manualRefundTask: {
-      findMany: vi.fn(async ({ select }: { select: { reviewContext?: true; partPaymentReviewPaymentId?: true } }) => {
+      findMany: vi.fn(async ({ select }: { select: { reviewContext?: true; occurrenceKey?: true } }) => {
         // The hand-backs raised since: a string is one's key, `true` a plain cancellation's.
-        if (select.partPaymentReviewPaymentId) {
-          const occurrenceKey = typeof state.handBackSince === "string" ? state.handBackSince : null;
-          return state.handBackSince ? [{ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey, partPaymentReviewPaymentId: null, reason: "Cancelled" }] : [];
+        if (select.occurrenceKey && !select.reviewContext) {
+          return state.handBackSince ? [{ occurrenceKey: typeof state.handBackSince === "string" ? state.handBackSince : null }] : [];
         }
         return select.reviewContext ? state.otherFollowUps ?? [] : state.followUps ?? [];
       }),
       findUnique: vi.fn(async () => (state.handBackCents === undefined ? null : { amountCents: state.handBackCents })),
+      // An open booking edit's hand-back, and what every open hand-back comes to: a later transfer's are read on their own.
+      findFirst: vi.fn(async () => (state.edit ? { amountCents: state.edit.amountCents, booking: { status: state.edit.status ?? "PAID" } } : null)),
+      aggregate: vi.fn(async ({ where }: { where: { occurrenceKey?: unknown } }) => ({
+        _sum: { amountCents: where.occurrenceKey ? state.laterTransfersCents ?? null : (state.edit?.amountCents ?? 0) + (state.otherHandBacksCents ?? 0) + (state.laterTransfersCents ?? 0) },
+      })),
     },
     paymentTransaction: { aggregate: vi.fn(async () => ({ _sum: { refundedAmountCents: state.refundedCents === undefined ? 12_000 : state.refundedCents } })) },
     xeroObjectLink: { findFirst: vi.fn(async () => (state.newerLink ? { id: "link-newer" } : null)), findMany: vi.fn(async () => state.changeNotes ?? []) },
@@ -92,13 +97,14 @@ function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[
 const asTx = (db: ReturnType<typeof fakeDb>) => db as never;
 /** The $120 note, asked of a payment that refunded $120 and has no other note. */
 const ask = (db: ReturnType<typeof fakeDb>, input: { link?: Link; amountCents?: number; completingTaskId?: string } = {}) =>
-  claim.refuseReplacedRetiredNote(asTx(db), { link: input.link ?? link(), amountCents: input.amountCents ?? 12_000, completingTaskId: input.completingTaskId });
+  claim.refuseReplacedRetiredNote(asTx(db), { link: input.link ?? link(), amountCents: input.amountCents ?? 12_000, completingTaskId: input.completingTaskId, format: CLUB_FORMAT_TEST });
 const refused = (run: Promise<unknown>) => run.then(() => null, (error: { message: string; status: number }) => ({ message: error.message, status: error.status }));
 const REPLACED = (because: string) => ({ status: 409, message: `Credit note CN-0120 was replaced after it was retired: ${because}. Counting it again would record one refund twice, so nothing was changed.` });
 
 const REPLACED_BY_ANOTHER = { status: 409, message: `${REPLACED("another credit note was recorded for this payment").message} If it records a refund of its own, have the payment's records checked first.` };
 
 const ALREADY_COVERED = "this payment's other credit notes already cover the refunds its records show";
+const LEFT_OUT = "so that hand-back may leave out the note's refund";
 const TOO_MUCH = "with it, this payment's credit notes would come to more than was refunded";
 const CANNOT_COUNT = (because: string) => ({ status: 409, message: `Credit note CN-0120 cannot be counted again: ${because}, so it could record one refund twice. Nothing was changed. If it records a refund of its own, have the payment's records checked first.` });
 
@@ -248,7 +254,8 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     const db = fakeDb();
     await expect(ask(db, { link: request })).resolves.toBeUndefined();
     expect(h.requestNotes).toHaveBeenCalledWith("pay-1", "request-1", db);
-    expect(h.coverage).not.toHaveBeenCalled();
+    // Which hand-back the note names is asked only of a payment's own note.
+    expect(h.handBackOf).not.toHaveBeenCalled();
     h.requestNotes.mockResolvedValue({ live: true });
     expect(await refused(ask(db, { link: request }))).toEqual(REPLACED("its refund request has another credit note"));
   });
@@ -374,7 +381,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     const db = fakeDb({ ...bank, refundedCents: 0 });
     const answer = await refused(ask(db));
     expect(answer?.status).toBe(409);
-    expect(answer?.message).toMatch(/^A hand-back for booking \S+ was raised after Credit note CN-0120 was retired and is still open, so it may leave out its refund: .*Dismiss that item on the refund list \(if it asks why, as "Raised in error"\), undo the retirement, then put the item back on the queue if the member is still owed it\. Nothing was changed\.$/);
+    expect(answer?.message).toMatch(/^Credit note CN-0120 cannot be counted again yet: a hand-back for booking \S+ was raised after it was retired and is still open, so that hand-back may leave out the note's refund\. .*Dismiss that item on the refund list \(if it asks why, as "Raised in error"\), undo the retirement, then put the item back on the queue if any of it is still owed\. Nothing was changed\.$/);
     expect(db.manualRefundTask.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "OPEN", createdAt: { gte: new Date(RETIRED_AT) } }) }));
     // A later bank transfer's own hand-back is worked out from the new cash, so it leaves nothing out.
     await expect(ask(fakeDb({ ...bank, refundedCents: 0, handBackSince: laterCashHandBackOccurrenceKey("pay-1", 32_000, null) }))).resolves.toBeUndefined();
@@ -382,12 +389,12 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     await expect(ask(fakeDb(bank))).resolves.toBeUndefined();
     // A refund request's own note has no such measure, so it is always asked about.
     const request = link({ role: "REFUND_REQUEST_CREDIT_NOTE" });
-    expect((await refused(ask(fakeDb(bank), { link: request })))?.message).toContain("may leave out its refund");
+    expect((await refused(ask(fakeDb(bank), { link: request })))?.message).toContain(LEFT_OUT);
     // But never on a card payment, whose total is Stripe's with the note or without it.
     await expect(ask(fakeDb({ handBackSince: true }), { link: request })).resolves.toBeUndefined();
     // Retired before retirements recorded when: the item may be the older of the two.
     const undated = link({ metadata: { status: "DELETED", total: 120, retiredNotFoundInXero: { ...RETIRED, retiredAt: undefined } } });
-    expect((await refused(ask(fakeDb({ ...bank, refundedCents: 0 }), { link: undated })))?.message).toMatch(/^A hand-back for booking \S+ may have been raised after /);
+    expect((await refused(ask(fakeDb({ ...bank, refundedCents: 0 }), { link: undated })))?.message).toMatch(/a hand-back for booking \S+ may have been raised after /);
   });
 
   describe("a bank refund the app knew only from this note, beside a $50 refund with its own note", () => {
@@ -448,7 +455,62 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
       expect(await refused(ask(withChange(19_999)))).toEqual(CANNOT_COUNT("with it, this payment would show more refunded than was paid"));
     });
     it("MUTATION: nor while a hand-back raised since is open", async () => {
-      expect((await refused(ask(beside({ handBackSince: true }))))?.message).toContain("may leave out its refund");
+      expect((await refused(ask(beside({ handBackSince: true }))))?.message).toContain(LEFT_OUT);
+    });
+  });
+
+  describe("a booking edit's open hand-back", () => {
+    // $400 paid by bank transfer; the $120 this note records is missing from the refunds while it is retired.
+    const bank = { payment: { source: "INTERNET_BANKING", xeroRefundCreditNoteId: null }, paidCents: 40_000 };
+    const PAST_PAID = "would give back more than was paid";
+    it("MUTATION: refuses one that, with the note, would pass what was paid by a cent, and lets one that fits through", async () => {
+      await expect(ask(fakeDb({ ...bank, refundedCents: 0, edit: { amountCents: 28_000 } }))).resolves.toBeUndefined();
+      const answer = await refused(ask(fakeDb({ ...bank, refundedCents: 0, edit: { amountCents: 28_001 } })));
+      expect(answer?.status).toBe(409);
+      expect(answer?.message).toContain("a refund of $280.01 from a change to booking");
+      expect(answer?.message).toContain("come to $120.00 of the $400.00 paid");
+      expect(answer?.message).toContain(PAST_PAID);
+    });
+    it("MUTATION: counts the note once where the records already hold its refund", async () => {
+      await expect(ask(fakeDb({ ...bank, refundedCents: 12_000, edit: { amountCents: 28_000 } }))).resolves.toBeUndefined();
+      expect((await refused(ask(fakeDb({ ...bank, refundedCents: 12_000, edit: { amountCents: 28_001 } }))))?.message).toContain(PAST_PAID);
+    });
+    it("MUTATION: counts a refund request's note as nothing more, for its refund is on record as the request's", async () => {
+      const request = link({ role: "REFUND_REQUEST_CREDIT_NOTE" });
+      h.otherRoleRefunds.mockResolvedValue(12_000);
+      await expect(ask(fakeDb({ ...bank, refundedCents: 12_000, edit: { amountCents: 28_000 } }), { link: request })).resolves.toBeUndefined();
+      expect((await refused(ask(fakeDb({ ...bank, refundedCents: 12_000, edit: { amountCents: 28_001 } }), { link: request })))?.message).toContain(PAST_PAID);
+    });
+    it("MUTATION: is never asked of a card payment", async () => {
+      await expect(ask(fakeDb({ paidCents: 40_000, edit: { amountCents: 40_000 } }))).resolves.toBeUndefined();
+    });
+  });
+
+  describe("a note that names its own hand-back, beside an older $30 note known only from itself", () => {
+    // $120 went back and is on record; the $30 note stood beside it before CN-0120 was retired by mistake.
+    const older = { id: "link-older", xeroObjectId: "cn-older", xeroObjectNumber: "CN-0150" };
+    const beside = (state: Parameters<typeof fakeDb>[0] = {}, olderCents: number | null = 3_000) => {
+      h.coveredElsewhere.mockResolvedValue(olderCents ?? 0);
+      h.recordedRefunds.mockResolvedValue([12_000]);
+      h.idSets.mockResolvedValue({ live: new Set([older.xeroObjectId]), cancelled: new Set<string>() });
+      h.noteLinks.mockResolvedValue([older]);
+      h.recordedCents.mockResolvedValue(olderCents);
+      h.handBackOf.mockImplementation(async (_db: unknown, _id: unknown, note: { xeroObjectId: string }) => (note.xeroObjectId === "cn-1" ? "task-refund" : null));
+      return fakeDb({ refundedCents: 12_000, handBackCents: 12_000, payment: { source: "INTERNET_BANKING", xeroRefundCreditNoteId: null }, ...state });
+    };
+    it("MUTATION: comes back, as the notes stood before", async () => {
+      await expect(ask(beside())).resolves.toBeUndefined();
+    });
+    it.each<[string, () => ReturnType<typeof fakeDb>, string]>([
+      ["the older note is for the same amount, so may be a second copy", () => beside({}, 12_000), ALREADY_COVERED],
+      ["its hand-back paid less than the note records", () => beside({ handBackCents: 11_999 }), TOO_MUCH],
+      ["the note names no hand-back", () => { const db = beside(); h.handBackOf.mockResolvedValue(null); return db; }, TOO_MUCH],
+      ["with both, more would show refunded than was paid", () => beside({ paidCents: 14_999 }), "with it, this payment would show more refunded than was paid"],
+    ])("MUTATION: not when %s", async (_name, state, because) => {
+      expect(await refused(ask(state()))).toEqual(CANNOT_COUNT(because));
+    });
+    it("MUTATION: not once a newer note that names no refund was recorded", async () => {
+      expect(await refused(ask(beside({ newerLink: true })))).toEqual(REPLACED_BY_ANOTHER);
     });
   });
 
@@ -674,9 +736,9 @@ describe("restoreRetiredRefundNoteLink: the live reading written back", () => {
     const change = link({ id: "link-change", localModel: "BookingModification", localId: "mod-1", role: "MODIFICATION_CREDIT_NOTE" });
     const reading = { ...live, amountCents: 12_000 };
     // The booking change has a newer note, and it is listed after the payment's own link.
-    await expect(claim.restoreRetiredRefundNoteLinks(asTx(fakeDb({ changeNotes: [{ metadata: {} }] })), [link(), change], reading)).rejects.toMatchObject({ status: 409 });
+    await expect(claim.restoreRetiredRefundNoteLinks(asTx(fakeDb({ changeNotes: [{ metadata: {} }] })), [link(), change], reading, CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409 });
     expect(h.upsert).not.toHaveBeenCalled();
-    await claim.restoreRetiredRefundNoteLinks(asTx(fakeDb()), [change, link()], reading);
+    await claim.restoreRetiredRefundNoteLinks(asTx(fakeDb()), [change, link()], reading, CLUB_FORMAT_TEST);
     expect(h.upsert.mock.calls.map(([input]) => (input as { localId: string }).localId)).toEqual(["pay-1", "mod-1"]);
   });
 
@@ -684,9 +746,9 @@ describe("restoreRetiredRefundNoteLink: the live reading written back", () => {
     const request = link({ id: "link-request", role: "REFUND_REQUEST_CREDIT_NOTE" });
     const closing = () => fakeDb({ followUps: [{ id: "task-1", status: "COMPLETED", amountCents: 12_000 }] });
     const reading = { ...live, amountCents: 12_000 };
-    await expect(claim.restoreRetiredRefundNoteLinks(asTx(closing()), [request], reading, "task-1")).resolves.toBeUndefined();
+    await expect(claim.restoreRetiredRefundNoteLinks(asTx(closing()), [request], reading, CLUB_FORMAT_TEST, "task-1")).resolves.toBeUndefined();
     expect(h.upsert).toHaveBeenCalledTimes(1);
-    await expect(claim.restoreRetiredRefundNoteLinks(asTx(closing()), [request], reading)).rejects.toMatchObject({ status: 409 });
+    await expect(claim.restoreRetiredRefundNoteLinks(asTx(closing()), [request], reading, CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409 });
   });
 
   it("writes nothing when the claim is lost", async () => {
