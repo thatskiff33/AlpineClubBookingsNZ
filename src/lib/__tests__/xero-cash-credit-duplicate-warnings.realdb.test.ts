@@ -1373,7 +1373,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     it.each(["conversion", "deduction"] as const)("race with a conversion, %s first: the cents it deducts are never converted again", async (first) => {
       await convertedTwice();
       const requestId = await askNamed(10_000);
-      // Asked for with no room, which the page refuses: approval is what decides.
+      // An overpayment that asks for a deduction never has room to convert, so the page refuses this one: approval is what decides.
       const conversion = await db.adminCreditAdjustmentRequest.create({ data: {
         memberId: KIM, amountCents: 10_000, description: "Again", idempotencyKey: `${P}-key-${++sequence}`, requestedById: REQUESTER, xeroCashCreditId: DOCUMENT,
       } });
