@@ -2458,7 +2458,9 @@ DISMISSED -> OPEN: receipt back at its cents and reason, column cleared, debt re
   not list every payment this one recorded (one that lists them all was sized with the mistake taken off, so both stand)
 OPEN -> COMPLETED (Mark paid, or an imported booking's credit) of a late transfer's task: refused when an older server
   put another on the payment back and settled it (`settledByOlderServer`: COMPLETED, or DISMISSED another way, with
-  neverArrivedReceiptCents still set) and, by the same rule, this one or a task raised before it may hold its money
+  neverArrivedReceiptCents still set) and this one may hold its money (`tasksThatMayHoldMoneyOf`, which the settle
+  asks too): by the rule above, or raised since beside one that may. Not refused where that one had itself been closed
+  as never arrived by then, or where this one lists every payment the settled task recorded
 ```
 
 A server on the release before does not know this close. What it can leave, and

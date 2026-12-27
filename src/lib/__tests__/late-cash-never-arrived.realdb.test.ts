@@ -180,8 +180,8 @@ async function putBackByOlderServer(taskId: string, reopenedAt = at(24, 30), roo
 
 /**
  * The same, the cash taken as free. These payments hold only what the test is about, so that server would refuse. One it
- * does not refuse also holds cash the club kept, or whose refund was given by hand: `mistakeBesideReturned` has both the
- * cash and the cap.
+ * does not refuse also holds cash the club kept, cash whose refund was given by hand, or a receipt that server wrote for
+ * more than its task. `mistakeBesideReturned` has both the cash and the cap.
  */
 const putBackWithRoomAssumed = (taskId: string, reopenedAt?: Date) => putBackByOlderServer(taskId, reopenedAt, "assumed");
 
