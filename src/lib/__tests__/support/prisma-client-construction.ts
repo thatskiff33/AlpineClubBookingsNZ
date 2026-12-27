@@ -3,8 +3,12 @@
  * it in source text (ALP-1209).
  */
 
-/** Regex source: the type arguments that may stand between a class name and its `(`. */
-export const TYPE_ARGUMENTS = String.raw`(?:<[^;]*?>\s*)?`;
+/**
+ * Regex source: the type arguments that may stand between a class name and its
+ * `(`. A `;` ends the search except inside braces, where it separates the
+ * members of an object type, up to two levels deep.
+ */
+export const TYPE_ARGUMENTS = String.raw`(?:<(?:[^;{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?>\s*)?`;
 
 /**
  * The type argument every client is built with.

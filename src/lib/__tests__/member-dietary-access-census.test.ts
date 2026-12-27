@@ -1043,6 +1043,7 @@ describe(`member dietary access census scanner (${INVARIANT_ID}) — mutation pr
       `import { PrismaClient as Db } from "@prisma/client";\nconst client = new Db({ adapter: a() });`,
       `const client = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: a() });`,
       `const client = new PrismaClient<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: a() });`,
+      `const client = new PrismaClient<{ adapter: A; log: L }>({ adapter: a() });`,
     ]) {
       expect(rulesOf(source), source).toContain("constructor");
     }

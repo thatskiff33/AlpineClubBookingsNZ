@@ -104,6 +104,7 @@ describe("the race harness's own clients", () => {
     expect(built.find(({ file }) => file === `${TESTS}/lodge-admission-races.realdb.test.ts`)?.clients).toEqual([2, 2]);
     expect(clientsBuilt("const a = new PrismaClient({}); // releaseOnDisconnect(new PrismaClient({}))")).toEqual([1, 0]);
     expect(clientsBuilt("a = new PrismaClient<P.O>({}); b = releaseOnDisconnect(new Client<P.O>({ adapter: c }));")).toEqual([2, 1]);
+    expect(clientsBuilt("a = new PrismaClient<{ b: B; c: C }>({}); d = new Client<{ b: B; c: C }>({ adapter: e });")).toEqual([2, 0]);
     expect(clientsBuilt("db = new Client({ adapter: a }); pg = new Client({ connectionString: b });")).toEqual([1, 0]);
   });
 

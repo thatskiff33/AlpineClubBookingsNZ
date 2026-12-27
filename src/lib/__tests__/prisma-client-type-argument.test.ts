@@ -25,7 +25,10 @@ const EXEMPT: Readonly<Record<string, string>> = {
 const BUILT = new RegExp(String.raw`\bnew\s+(?:[\w$]+\s*\.\s*)*([\w$]+)\s*${TYPE_ARGUMENTS}\(\s*(?:\{\s*(\w+))?`, "g");
 /** The name a file gives the class: `{ PrismaClient: Name }` on a dynamic import, `PrismaClient as Name` on a static one. */
 const RENAMED = /\bPrismaClient\s*(?::|\bas\b)\s*([\w$]+)/g;
-const TYPED = new RegExp(String.raw`<[^<>]*\b${CLIENT_OPTIONS_ARGUMENT.replace(".", String.raw`\.`)}>\s*\(`);
+/** The written type and nothing beside it: `{ adapter: A } & Prisma.PrismaClientOptions` costs as much as leaving it out. */
+const TYPED = new RegExp(
+  String.raw`<\s*(?:import\([^)]*\)\s*\.\s*)?${CLIENT_OPTIONS_ARGUMENT.replace(".", String.raw`\.`)}\s*,?\s*>\s*\(`,
+);
 
 /** Each client `source` builds without the written type, as the text found. */
 function clientsWithoutType(source: string): string[] {
@@ -49,11 +52,14 @@ describe("Prisma clients are built with their options type written out", () => {
     expect(clientsWithoutType(`const { PrismaClient: Db } = await import("x"); db = new Db(options);`)).toHaveLength(1);
     expect(clientsWithoutType(`import { PrismaClient as Db } from "x"; db = new Db(options);`)).toHaveLength(1);
     expect(clientsWithoutType(`db = new PrismaClient<{ adapter: A }>({ adapter: a });`)).toHaveLength(1);
+    expect(clientsWithoutType(`db = new PrismaClient<{ adapter: A; log: { emit: E; level: L }[] }>({ adapter: a });`)).toHaveLength(1);
+    expect(clientsWithoutType(`db = new PrismaClient<{ adapter: A } & Prisma.PrismaClientOptions>({ adapter: a });`)).toHaveLength(1);
   });
 
   it("accepts the written type, a pg client and a comment", () => {
     expect(clientsWithoutType(`db = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: a });`)).toEqual([]);
     expect(clientsWithoutType(`db = new Client<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: a });`)).toEqual([]);
+    expect(clientsWithoutType(`db = new PrismaClient<\n  Prisma.PrismaClientOptions,\n>({ adapter: a });`)).toEqual([]);
     expect(clientsWithoutType(`pg = new Client({ connectionString: b }); // new PrismaClient({})`)).toEqual([]);
   });
 
