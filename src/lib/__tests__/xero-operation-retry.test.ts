@@ -2086,7 +2086,7 @@ describe("retryXeroSyncOperation", () => {
         unanswered(sentAt);
         await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatOnly: true })).resolves.toMatchObject({ retryRowId: "op_retry" });
         expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ tryOnce: true, retryClaim: expect.objectContaining({ repeats: expect.objectContaining({ operationId: "op_queued", invoices: [{ type: "ACCREC" }] }) }) }));
-        expect(mocks.createOperation.mock.calls[0]![0].data.requestPayload.supplementaryRetry).toMatchObject({ sourceId: "op_queued", repeatsUnansweredSend: true });
+        expect(mocks.createOperation.mock.calls[0]![0].data).toMatchObject({ requestPayload: { supplementaryRetry: { sourceId: "op_queued", repeatsUnansweredSend: true } } });
       });
 
       it("MUTATION: with nothing unanswered once the keys are held, it is refused and nothing is sent", async () => {
