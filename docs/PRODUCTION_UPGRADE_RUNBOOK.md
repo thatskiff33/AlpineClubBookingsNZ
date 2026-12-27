@@ -343,10 +343,10 @@ matter for this upgrade:
   through the `migrate` service, applying the pending migrations to the shared
   Postgres **while the old color can still be serving traffic**. Since #3377 that
   connection carries a **5-second lock timeout**: a migration that cannot get its
-  lock in that time stops the deploy having applied nothing, rather than queueing
-  on a hot table and taking every later read down with it. The step prints the
-  bound in force before it runs. See
-  [§2.1a](#21a-step-1320-stopped-on-a-lock-timeout) for what to do when it fires.
+  lock in that time stops the deploy, rather than queueing on a hot table and
+  taking every later read down with it. The step prints the bound in force before
+  it runs. See [§2.1a](#21a-step-1320-stopped-on-a-lock-timeout) for the two
+  messages this can print and what to do when it fires.
 - **Step 14/20 / Step 15/20 — starts the new (target) web color and refreshes
   the cron leader on the new release, both before cutover.**
   Each container is asked, from inside it, whether it is ready
@@ -415,17 +415,70 @@ serving and no schema change has been applied.
 
 ### 2.1a Step 13/20 stopped on a lock timeout
 
-**What you are looking at.**
+**What you are looking at.** One of two messages. Which one you get depends on
+whether the migration file opens its own transaction with `BEGIN;`, not on what
+went wrong. Both were recorded from `prisma migrate deploy` (Prisma 7.10,
+PostgreSQL 16) with another session holding the lock.
+
+Message A, from a migration with no `BEGIN;` of its own. It names the lock
+timeout:
 
 ```
+Applying migration `20261222125129_add_saved_card_claim_at`
 Error: P3018
-A migration failed to apply. New migrations cannot be applied before the error
-is recovered from.
+
+A migration failed to apply. New migrations cannot be applied before the error is recovered from. Read more about how to resolve migration issues in a production database: https://pris.ly/d/migrate-resolve
+
+Migration name: 20261222125129_add_saved_card_claim_at
+
 Database error code: 55P03
-Database error: ERROR: canceling statement due to lock timeout
+
+Database error:
+ERROR: canceling statement due to lock timeout
 ```
 
-This is a guard firing, not a broken migration. Since
+Message B, from a migration with its own `BEGIN;`. It carries neither `P3018`
+nor `55P03`, and it does not name the lock timeout:
+
+```
+Applying migration `20270115050000_group_place_since`
+Error: ERROR: current transaction is aborted, commands ignored until end of transaction block
+   0: schema_commands::commands::apply_migrations::Applying migration
+           with migration_name="20270115050000_group_place_since"
+             at schema-engine/commands/src/commands/apply_migrations.rs:95
+   1: schema_core::state::ApplyMigrations
+             at schema-engine/core/src/state.rs:255
+```
+
+**Message B does not tell you what failed, so confirm it.** Any first error
+inside the migration's transaction prints the same text: a lock timeout, a
+deadlock, or a data check that refused on purpose. Prisma's own next statement
+hits the aborted transaction, and that second error is the one it prints. The
+`logs` column of `_prisma_migrations` is no help either; it is NULL. The real
+error is in the PostgreSQL log:
+
+```bash
+docker compose logs --since 30m postgres | grep -E "ERROR|DETAIL|HINT|STATEMENT"
+```
+
+Widen `30m` if the deploy stopped longer ago. Find the last `current transaction
+is aborted` line whose `STATEMENT` is `UPDATE "_prisma_migrations"`, then read the
+`ERROR` just before it **with the same process number in square brackets**:
+
+```
+2026-12-28 02:55:27.681 NZDT [7689] ERROR:  canceling statement due to lock timeout
+2026-12-28 02:55:27.682 NZDT [7689] ERROR:  current transaction is aborted, commands ignored until end of transaction block
+2026-12-28 02:55:27.682 NZDT [7689] STATEMENT:  UPDATE "_prisma_migrations" SET "logs" = $1 WHERE "id" = $2
+```
+
+- `canceling statement due to lock timeout`: it was a lock timeout. Carry on
+  here.
+- `deadlock detected`: it was a deadlock. Carry on here; the recovery is the same.
+- Anything else: it was not a lock problem, and this section does not apply. That
+  line, with any `HINT` under it, is the real error. Clearing the row and
+  deploying again will meet it again until its cause is fixed.
+
+A lock timeout is a guard firing, not a broken migration. Since
 [#3377](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3377) the
 migrate connection carries `lock_timeout` (5 s by default, printed at step 13).
 Eighty rows of the safety ledger promise exactly this behaviour: a migration
@@ -442,7 +495,7 @@ bound fires on that, no migration was ever started:
 | | A migration's lock (the common case) | Prisma's own advisory lock |
 | --- | --- | --- |
 | A migration name in the error | yes | **no** |
-| Prisma error code | `P3018` | not `P3018`; the raw database error |
+| What the error says | message A or message B | `canceling statement due to lock timeout`, with no `P3018` |
 | New `_prisma_migrations` row | yes, `applied_steps_count = 0` | **none** |
 | A straight retry gives | `P3009` | the same timeout, or success |
 
@@ -467,13 +520,22 @@ undoing. Everything below is for the left-hand column.
 locks several tables up front (`20261127050000_retain_ledger_history_on_booking_delete`
 takes eight, parents first, each bounded by its own one-second `lock_timeout`)
 can meet a writer holding them in the other order. PostgreSQL then aborts one
-side; when it is the migration, the error is `P3018` with `40P01` and the state
-and recovery below are exactly those of a lock timeout.
+side. When it is the migration, the state and recovery below are exactly those of
+a lock timeout. A migration with no `BEGIN;` prints message A with `40P01` and
+`deadlock detected` in place of the lock-timeout lines. That example has its own
+`BEGIN;`, so it prints message B, and only the PostgreSQL log says `deadlock
+detected`.
 
-**What state the club is in.** Safe, and no worse than before the deploy. The
-old colour is still serving on the old schema, no traffic has moved, and the
-migration applied nothing — `_prisma_migrations` records the attempt with
-`applied_steps_count = 0` and a NULL `finished_at`. Nothing is half-done.
+**What state the club is in.** The old colour is still serving and no traffic has
+moved. `_prisma_migrations` records the attempt with a NULL `finished_at`. What
+the migration left behind depends on the message:
+
+- **Message B: nothing was applied.** The whole file is one transaction, and it
+  rolled back.
+- **Message A: nothing was applied if the statement that timed out was the first
+  in the file.** With no `BEGIN;`, each statement commits on its own, so any
+  statement before the cancelled one **is already in the database**. Step 2 checks
+  this. Do not rely on `applied_steps_count`: it reads 0 either way.
 
 **Do not simply run the deploy again.** The failed row makes every later
 `prisma migrate deploy` refuse with **`P3009`** ("found failed migrations in the
@@ -501,8 +563,23 @@ retry meets a second refusal under a different name.
    [§8](#8-production-execution-record) — a deploy that hits this twice for the
    same reason is telling you about a bug, not about bad luck.
 
-2. **Clear the failed row.** `--rolled-back` is the true statement: the
-   migration's own transaction was cancelled before it wrote anything.
+2. **For message A only, check that nothing was applied.** For message B, go to
+   step 3. Print the statement that was cancelled:
+
+   ```bash
+   docker compose logs --since 30m postgres \
+     | grep -E -A 30 "canceling statement due to lock timeout|deadlock detected"
+   ```
+
+   The `STATEMENT` under the error is the one that stopped. Find it in
+   `prisma/migrations/<migration_name>/migration.sql`. If no other statement comes
+   before it (comments do not count), nothing was applied: go to step 3. If one
+   does, skip step 3 and use
+   [the part-applied recovery](#when-part-of-the-migration-was-applied) instead.
+
+3. **Clear the failed row.** `--rolled-back` is the true statement for message B,
+   and for message A once step 2 has shown that nothing was applied. The command
+   is the same for both.
 
    ```bash
    docker compose --profile migrate run --rm migrate \
@@ -516,18 +593,54 @@ retry meets a second refusal under a different name.
    Never `--applied` here. That would tell Prisma the migration had run, and the
    schema change would be missing from the database forever, invisibly.
 
-3. **Deploy again in a quieter window,** once the transaction you found in step
+4. **Deploy again in a quieter window,** once the transaction you found in step
    1 has finished or been dealt with. Nothing else needs undoing.
 
-**When the lock holder cannot be cleared and the deploy must go ahead**, take
-the window properly rather than widening the bound: stop the old colour and its
-workers, and follow the windowed sequence in
-[§2.4](#24-windowed-migration-deploy-sequence). Raising
+#### When part of the migration was applied
+
+Only for message A, when step 2 found statements before the cancelled one. Do not
+use `--rolled-back`: the next deploy would run the file from the top and stop on
+its first statement, with `P3018` and an error such as `column … already exists`
+(`42701`). Finish the migration by hand, then record it:
+
+1. Wait until the transaction you found in step 1 has finished.
+2. Save the cancelled statement **and every statement after it** from
+   `migration.sql`, unchanged, as `/tmp/finish.sql`. Put `BEGIN;` on the first line
+   and `COMMIT;` on the last, so that a second timeout applies none of it.
+3. Run it through the `migrate` service, which keeps the lock timeout and the role
+   that migrations run as:
+
+   ```bash
+   docker compose --profile migrate run --rm -T migrate \
+     ./node_modules/.bin/prisma db execute --stdin < /tmp/finish.sql
+   ```
+
+   It must print `Script executed successfully.` If it stops on a lock timeout
+   again, nothing in the file was applied, and it is safe to run it again.
+4. Only then record the migration as applied. `--applied` is true here because
+   every statement in the file has now run:
+
+   ```bash
+   docker compose --profile migrate run --rm migrate \
+     ./node_modules/.bin/prisma migrate resolve --applied <migration_name>
+   ```
+
+5. Deploy again. Prisma skips this migration and applies any that are still
+   pending.
+
+If you are not certain which statements ran, stop and get help before recording
+anything. The old colour is still serving.
+
+#### When the lock holder cannot be cleared
+
+If the deploy must go ahead anyway, take the window properly rather than
+widening the bound: stop the old colour and its workers, and follow the windowed
+sequence in [§2.4](#24-windowed-migration-deploy-sequence). Raising
 `MIGRATION_LOCK_TIMEOUT_MS` is the wrong lever — the deploy script refuses
 anything at or over the web slots' `pool_timeout` (10 s today, so the highest it
-accepts is 9999 ms) precisely because by then that `pool_timeout` has expired and
-the blocked table is already refusing member requests with Prisma `P2024`. A longer wait does not avoid the outage, it
-guarantees it.
+accepts is 9999 ms) precisely because by then that `pool_timeout` has expired
+and the blocked table is already refusing member requests with Prisma `P2024`. A
+longer wait does not avoid the outage, it guarantees it.
 
 ### 2.2 AgeTier `NOT_APPLICABLE` — deploy in a quiet window
 
@@ -1491,6 +1604,12 @@ guard against this, and it is why check 1 runs after traffic is removed rather
 than the afternoon before. It can still happen: an approval landing between the
 census and the window is exactly the case the backfill's fail-closed check
 exists for. What follows is not obvious, and the obvious thing does not work.
+
+The deploy output does not name the refusal. The backfill has its own `BEGIN;`,
+so Prisma prints only `current transaction is aborted, commands ignored until end
+of transaction block`. `school_member_classification_incomplete` and its hint are
+in the PostgreSQL log; the command that finds them is in
+[§2.1a](#21a-step-1320-stopped-on-a-lock-timeout).
 
 `prisma migrate deploy` writes each migration's `_prisma_migrations` row
 **before** applying it. `20260928030000` raising
