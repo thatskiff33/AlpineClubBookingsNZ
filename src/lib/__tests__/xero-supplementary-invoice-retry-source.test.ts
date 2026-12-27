@@ -463,6 +463,17 @@ describe("a send Xero never answered (ALP-1125)", () => {
     expect(await refusal(sentAfter("sent", 0, invoices))).toContain("operation sent");
   });
 
+  it("MUTATION: the 5 minutes run from the key's first use, though Xero refused that one (ALP-1179)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 5 * 60_000 - 1 });
+    const sent = sentAfter("sent", 60, [{ type: "ACCREC" }]);
+    queued("queued", FIRST, 5_000);
+    const refusedTry = sentAfter("refused", 0, [{ type: "ACCREC" }]);
+    refusedTry.responsePayload = JSON.stringify({ response: { statusCode: 400 } });
+    expect(await planSupplementaryInvoiceRetry(sent)).toMatchObject({ kind: "replay", repeats: { operationId: "sent", firstUsedAt: SENT_AT.toISOString() } });
+    vi.setSystemTime(SENT_AT.getTime() + 5 * 60_000);
+    expect(await refusal(sent)).toContain("operation sent");
+  });
+
   it("MUTATION: a mark on any row with the key stops every one of them, and no other change's (ALP-1179)", async () => {
     vi.useFakeTimers({ now: SENT_AT.getTime() + 60_000 });
     const asked = queued("queued", FIRST, 5_000);
