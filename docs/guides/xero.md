@@ -702,10 +702,10 @@ step with the app**. Deducting the duplicate from the grant's credit releases
 exactly that much to convert (#5682).
 
 - If the grant was for this payment, the member already has the credit: do
-  not convert the document, and resolve it in Xero. Once it is resolved, the
-  entry may ask for a deduction: unless the member was paid it back, do not
-  deduct for it, mark it as sorted in Xero
-  ([below](#marking-an-overlap-as-sorted-in-xero)).
+  not convert the document, and resolve it in Xero without paying it to the
+  member. Once it is resolved, the entry may ask for a deduction: unless the
+  member now has the money twice, do not deduct for it, mark it as sorted in
+  Xero ([below](#marking-an-overlap-as-sorted-in-xero)).
 - If it is a request still waiting for approval, the member does not have
   that money yet, and a request from before #5527 can no longer be approved:
   reject it. If it was for this payment, convert what the page then offers;
@@ -787,10 +787,10 @@ whose credit in the app no longer matches Xero:
 - an **earlier ordinary grant may be the same money** (above), in up to two
   parts, each with its own amount:
   - the part **held back from conversion**: if an approved grant was for this
-    document, the member already has that money, so do not convert it and
-    resolve it in Xero. Once it is resolved there, Xero holds less, so the
-    same cents may read as a part beyond the hold-back: unless the member was
-    paid them back, do not deduct for them,
+    document, the member already has that money, so do not convert it, and
+    resolve it in Xero without paying it to them. Once it is resolved there,
+    Xero holds less, so the same cents may read as a part beyond the
+    hold-back: unless the member now has them twice, do not deduct for them,
     [mark them as sorted in Xero](#marking-an-overlap-as-sorted-in-xero).
     For other money, apply that part by hand in Xero. A request **still
     waiting for approval** is not their money yet and can no longer be
@@ -871,8 +871,13 @@ whose credit in the app no longer matches Xero:
     again. Mark the duplicate as sorted in Xero, giving the deduction as the
     reason; the second officer checks the deduction in the member's credit
     history. If that deduction came off credit converted from another document,
-    that document is listed as deducted in the app: do not convert it again on
-    the strength of it, resolve that amount there in Xero.
+    that document lists the amount as held back, or as deducted in the app. Do
+    not convert it again on the strength of that. Resolve the amount there in
+    Xero, without paying it to the member or using it for something they owe.
+  - After a grant is answered, a later ordinary deduction for another reason,
+    such as a refund, can be listed as held back or as already deducted as a
+    duplicate. Check the credit history: if the deduction was for a refund,
+    that amount is the member's and can be paid to them.
   - An ordinary deduction off a grant that a mark, money settled in Xero or
     **Deduct the duplicate** already answered can, when the member also has a
     second duplicated grant, make the page ask for too much. Check the credit

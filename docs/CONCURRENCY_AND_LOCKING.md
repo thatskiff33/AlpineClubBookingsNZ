@@ -9010,8 +9010,8 @@ then document (`INV-LOCK-002`), and no key is new.
   after the check is not seen; its own approver decides it with this one on
   record. A booking's use of the document that Xero shows but the app has not
   stamped yet reads as money gone, so the advice, and this, can be too high by
-  that much. A named deduction cannot be withdrawn: the remedy is a new credit
-  adjustment.
+  that much. A named deduction cannot be withdrawn: finance applies that amount
+  by hand in Xero for the member.
 
 Registered in `advisory-lock-guard.test.ts`'s scoped inventory
 (`INV-LOCK-003`). `xero-cash-credit-duplicate-warnings.realdb.test.ts` races it

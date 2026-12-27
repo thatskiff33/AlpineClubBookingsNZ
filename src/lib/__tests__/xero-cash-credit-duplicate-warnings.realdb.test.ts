@@ -953,13 +953,13 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     }
     /** Case 3: $500.00 converted from an older overpayment and $300.00 from a newer one, which the spent grant duplicates. */
     async function caseThree() {
-      await seedOverpayment(50_000, { id: OLDER, date: "2026-05-01" });
+      const olderXeroId = await seedOverpayment(50_000, { id: OLDER, date: "2026-05-01" });
       const xeroDocumentId = await seedOverpayment(30_000);
       await convert(50_000, OLDER);
       await convert(30_000);
       await spendGrant(await legacyGrant(10_000));
       expect(await balance()).toBe(80_000);
-      return xeroDocumentId;
+      return { olderXeroId, xeroDocumentId };
     }
     /** $300.00 overpaid and all converted, then the $100.00 grant. */
     async function convertedTwice() {
@@ -973,17 +973,26 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const nothingLeft = { convertibleCents: 0, mismatches: [] };
 
     it("case 3: an ordinary deduction takes the older overpayment's credit, so the newer one still asks for it", async () => {
-      await caseThree();
+      const { olderXeroId } = await caseThree();
       await deduct(10_000);
       expect(await balance()).toBe(70_000);
       expect([await convertedFrom(OLDER), await convertedFrom()]).toEqual([40_000, 30_000]);
       expect(await asks()).toEqual([["deduct", 10_000]]);
       expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/First check the member's credit history/);
       expect(await row(OLDER)).toMatchObject({ convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" });
+
+      // Marked for that reason: the older one still holds the $100.00, which finance settles without the member having it again.
+      await mark(10_000);
+      expect(await row()).toMatchObject(nothingLeft);
+      expect(await asks(OLDER)).toEqual([["held back", 10_000]]);
+      expect((await row(OLDER)).mismatches[0]!.parts![0]!.message).toMatch(/If an ordinary deduction of a duplicate left this part here, resolve it in Xero without paying it to the member or using it for something they owe\./);
+      await resolveInXero(olderXeroId, 10_000, OLDER);
+      expect([await row(OLDER), await row()]).toMatchObject([nothingLeft, nothingLeft]);
+      expect(await balance()).toBe(70_000);
     });
 
     it("case 3: the named one leaves $500.00 and $200.00, lists only the newer overpayment to resolve, and then nothing", async () => {
-      const xeroDocumentId = await caseThree();
+      const { xeroDocumentId } = await caseThree();
       expect([await asks(OLDER), await asks()]).toEqual([[["deduct", 10_000]], [["deduct", 10_000]]]);
       expect((await row()).mismatches[0]!.parts![0]!.grants).toEqual([expect.objectContaining({ requestId: GRANT, deductible: { memberId: KIM, cents: 10_000 }, waitingDeductionCents: 0 })]);
 
