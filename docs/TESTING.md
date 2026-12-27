@@ -1338,16 +1338,17 @@ job has no `actions/checkout` step with `fetch-depth: 0`. A job that runs only
 those files reads the repository's own history, which is why
 `data-migration-verification`, `advisory-lock-races` and `realdb-all` are correct
 checking out shallow. A `realdb-all` shard hands Vitest a shell array, which the
-gate accepts only when that step fills it from `scripts/ci/realdb-files.mjs` and
-nothing else; it then reads every file on that list. Any other array counts as
-the whole suite (ALP-1232).
+gate accepts only when that step fills it from `scripts/ci/realdb-files.mjs`,
+stops if it is empty and does nothing else; it then reads every file on that
+list. Any other array counts as the whole suite (ALP-1232).
 
 The gate reads only the files a step names, not what they import or start.
 `race-protocol-ci-job.test.ts` (ALP-1228) and `realdb-ci-coverage-census.test.ts`
-(ALP-1232) go further for the two jobs that check out one commit: they fail when
-a step runs git, or when a suite, a test file it imports, or a script under
-`scripts/` or `prisma/` that it starts calls git. Neither follows the
-application code a suite imports, a script a step runs, or a shell script.
+(ALP-1232) go further for the last two of those jobs: they fail when a step runs
+git, or when a suite, a test file it imports, or a script under `scripts/` or
+`prisma/` that it starts calls git. Neither follows anything else a suite or a
+script imports (a test helper, application code), a script a step runs, or a
+shell script.
 
 The fix when it fails is `fetch-depth: 0` on that job's checkout step. It is
 **not** making the test skip when history is missing: a test that quietly

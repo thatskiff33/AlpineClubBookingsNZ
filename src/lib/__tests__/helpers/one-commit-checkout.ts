@@ -17,9 +17,10 @@ const namedScripts = (code: string) =>
  * one commit some git reads fail, and others answer from the truncated history
  * without an error, so nothing the job runs may call git: no step, no file on its
  * list, no test file those import, and no script one of them starts. It does not
- * follow a script that a step runs, a shell script, or what a file imports from
- * the application. `read` returns a repo-relative file's code without its
- * comments, and throws for a file that is not there.
+ * follow a script that a step runs, a shell script, or anything else a suite or a
+ * script imports, such as a test helper or application code. `read` returns
+ * a repo-relative file's code without its comments, and throws for a file that is
+ * not there.
  *
  * `ci:workflowcheck` asks less of each file, that it does not read this
  * repository's history, and does not look at imports or scripts.

@@ -78,6 +78,9 @@ function audit(workflows, files = {}, realdbFiles = []) {
 const REALDB_SHARD_RUN = [
   "set -euo pipefail",
   'files_text=$(node scripts/ci/realdb-files.mjs --shard "$REALDB_SHARD")',
+  'if [ -z "$files_text" ]; then',
+  "exit 1",
+  "fi",
   'mapfile -t files <<< "$files_text"',
   'pnpm exec vitest run --reporter=default "${files[@]}"',
 ];
@@ -251,24 +254,27 @@ describe("classifying a `run:` script", () => {
     expect(classifyRunScript(REALDB_SHARD_RUN.join("\n")).map(({ kind }) => kind)).toEqual(["realdb-shard"]);
   });
 
-  // MUTATION (ALP-1232): `runsRealdbShard` returning true for any "${files[@]}" fails the
-  // first eight, and dropping its positional check fails "beside another path", each with
+  // MUTATION (ALP-1232): `runsRealdbShard` without its FILL_REALDB_SHARD comparison fails
+  // eleven of these, without RUN_REALDB_SHARD the four that change the last line, and with
+  // any `echo` allowed "changed inside an echo", each with
   // "expected [ 'realdb-shard' ] to deeply equal [ 'full-suite' ]".
   it.each([
-    ["never filled", (lines) => lines.toSpliced(1, 2)],
+    ["never filled", (lines) => lines.toSpliced(1, 5)],
     ["filled from another command", (lines) => lines.with(1, "files_text=$(git ls-files)")],
     ["filled without a shard", (lines) => lines.with(1, "files_text=$(node scripts/ci/realdb-files.mjs)")],
-    ["filled after the run", (lines) => [lines[0], lines[3], lines[1], lines[2]]],
-    ["filled a second time", (lines) => lines.toSpliced(3, 0, "mapfile -t files < other.txt")],
-    ["whose text is written a second time", (lines) => lines.toSpliced(2, 0, 'files_text="src"')],
-    ["added to", (lines) => lines.toSpliced(3, 0, "files+=(src/lib)")],
-    ["emptied", (lines) => lines.toSpliced(3, 0, "files=()")],
-    ["unset before the run", (lines) => lines.toSpliced(3, 0, "unset files")],
-    ["filled only conditionally", (lines) => [lines[0], "if false; then", lines[1], lines[2], "fi", lines[3]]],
-    ["consumed as an option value", (lines) => lines.with(3, 'pnpm exec vitest run --config "${files[@]}"')],
-    ["beside another path", (lines) => lines.with(3, `${lines[3]} src`)],
-    ["of another name", (lines) => lines.with(3, 'pnpm exec vitest run "${others[@]}"')],
-    ["not used at all", (lines) => lines.with(3, "pnpm exec vitest run")],
+    ["filled after the run", (lines) => [lines[0], lines[6], ...lines.slice(1, 6)]],
+    ["filled a second time", (lines) => lines.toSpliced(6, 0, "mapfile -t files < other.txt")],
+    ["whose text is written a second time", (lines) => lines.toSpliced(5, 0, 'files_text="src"')],
+    ["added to", (lines) => lines.toSpliced(6, 0, "files+=(src/lib)")],
+    ["emptied", (lines) => lines.toSpliced(6, 0, "files=()")],
+    ["unset before the run", (lines) => lines.toSpliced(6, 0, "unset files")],
+    ["filled only conditionally", (lines) => [lines[0], "if false; then", ...lines.slice(1, 6), "fi", lines[6]]],
+    ["not checked for being empty", (lines) => lines.toSpliced(2, 3)],
+    ["changed inside an echo", (lines) => lines.toSpliced(6, 0, 'echo "${files:=src}"')],
+    ["consumed as an option value", (lines) => lines.with(6, 'pnpm exec vitest run --config "${files[@]}"')],
+    ["beside another path", (lines) => lines.with(6, `${lines[6]} src`)],
+    ["of another name", (lines) => lines.with(6, 'pnpm exec vitest run "${others[@]}"')],
+    ["not used at all", (lines) => lines.with(6, "pnpm exec vitest run")],
   ])("counts an array %s as the whole suite, and refuses it a default checkout", (_label, change) => {
     const lines = change(REALDB_SHARD_RUN);
     expect(classifyRunScript(lines.join("\n")).map(({ kind }) => kind)).toEqual(["full-suite"]);
