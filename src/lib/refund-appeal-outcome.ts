@@ -1,7 +1,9 @@
 /**
  * #4117 (`INV-PAY-128`): WHAT AN APPROVED REFUND APPEAL HAS STILL TO GIVE BACK,
  * for the refund-requests screen, so its "Refunded" figure is what went back
- * rather than what was approved.
+ * rather than what was approved, and for the member's own screens
+ * (`readMemberAppealOutcomes`), which say the same. A personal data export
+ * reads the declined part (`readAppealHandBacks`).
  *
  * - By card, through the request's recovery row: its unmade part, read as
  *   "Refunds owed" reads it (`openCardRefundOwedByOperation`). The row is
@@ -24,8 +26,8 @@
  *   payment, read exactly as the request's own row is (#4120).
  * - By bank transfer: this request's own hand-back task
  *   (`refundRequestHandBackOccurrenceKey`, `INV-PAY-118`) while OPEN, and once
- *   DISMISSED - that money never went back. The part of it the member declined
- *   (#5740) is named on its own.
+ *   DISMISSED - that money never went back. The part of it declined by the
+ *   person it was owed to (#5740) is named on its own.
  * - Closed as paid another way (`card-refund-paid-another-way.ts`): the row is
  *   SUCCEEDED, so it owes nothing, but a part close's unpaid rest never went
  *   back - read from the close's task, as a dismissed hand-back is (#4120),
@@ -46,7 +48,7 @@ import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/clien
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
-import { DECLINED_HAND_BACK_WHERE, isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import {
   cardRefundPaidAnotherWayClosesWhere,
   closeKeysOf,
@@ -63,7 +65,7 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
 import { buildOrganiserChildAppealRefundKey, buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
-import type { ApprovedAppealOutcome } from "@/lib/refund-request-card-refund-copy";
+import { memberAppealOutcome, type ApprovedAppealOutcome, type MemberAppealOutcome } from "@/lib/refund-request-card-refund-copy";
 
 const NOTHING_OWED: ApprovedAppealOutcome = {
   cardRefundState: "made",
@@ -107,35 +109,6 @@ function isAppealRefundRow(operation: { idempotencyKey: string }, requestId: str
   return key === buildRefundRequestRefundRecoveryIdempotencyKey(requestId) || key === buildOrganiserChildAppealRefundKey(requestId);
 }
 
-/**
- * #5740: what the member declined of each approved appeal, by request id (absent when nothing), for the member's own
- * booking page and appeal list. Read from the task, so putting it back on the queue restores the page by itself.
- */
-export async function readDeclinedAppealCents(
-  db: Pick<PrismaClient, "manualRefundTask">,
-  requests: ReadonlyArray<{ id: string; status: string }>,
-): Promise<Map<string, number>> {
-  const requestIdByKey = new Map(requests.filter((request) => request.status === "APPROVED").map((request) => [refundRequestHandBackOccurrenceKey(request.id), request.id]));
-  const declined = new Map<string, number>();
-  if (requestIdByKey.size === 0) return declined;
-  const tasks = await db.manualRefundTask.findMany({
-    where: { occurrenceKey: { in: [...requestIdByKey.keys()] }, ...DECLINED_HAND_BACK_WHERE },
-    select: { occurrenceKey: true, amountCents: true },
-  });
-  for (const task of tasks) {
-    const requestId = requestIdByKey.get(task.occurrenceKey ?? "");
-    if (requestId) declined.set(requestId, task.amountCents ?? 0);
-  }
-  return declined;
-}
-
-/** #5740: a booking's appeals, newest first, each with what was declined beside its approved amount, which stays as it was approved. */
-export async function readMemberRefundAppeals(db: Pick<PrismaClient, "manualRefundTask" | "refundRequest">, bookingId: string) {
-  const requests = await db.refundRequest.findMany({ where: { bookingId }, orderBy: { createdAt: "desc" } });
-  const declined = await readDeclinedAppealCents(db, requests);
-  return requests.map((request) => ({ ...request, declinedAmountCents: declined.get(request.id) ?? 0 }));
-}
-
 type OutcomeStore = Pick<PrismaClient, "payment" | "auditLog" | "manualRefundTask" | "cardRefundDashboardAnswer">;
 
 /** A row, and every row its debt was carried to, each of which can be carried on in turn. */
@@ -145,11 +118,46 @@ function withStillOwed<T extends { id: string; idempotencyKey: string }>(row: T,
   return rows;
 }
 
+function isApproved(request: { status: string }) {
+  return request.status === "APPROVED";
+}
+
+/**
+ * The bank or cash part of each approved appeal, by request id: still owed, dismissed, and the part of that declined by
+ * the person it was owed to. The officers' list reads it inside `readApprovedAppealOutcomes`; a personal data export reads it alone.
+ */
+export async function readAppealHandBacks(
+  db: Pick<PrismaClient, "manualRefundTask">,
+  requests: ReadonlyArray<{ id: string; status: string }>,
+) {
+  const approved = requests.filter(isApproved);
+  const outcomes = new Map<string, Pick<ApprovedAppealOutcome, "handBackOwedCents" | "handBackDismissedCents" | "handBackDeclinedCents">>();
+  if (!approved.length) return outcomes;
+  const handBacks = await db.manualRefundTask.findMany({
+    where: {
+      occurrenceKey: { in: approved.map((request) => refundRequestHandBackOccurrenceKey(request.id)) },
+      status: { in: ["OPEN", "DISMISSED"] },
+    },
+    select: { occurrenceKey: true, status: true, amountCents: true, dismissalOutcome: true },
+  });
+  for (const request of approved) {
+    const key = refundRequestHandBackOccurrenceKey(request.id);
+    const tasks = handBacks.filter((task) => task.occurrenceKey === key);
+    const cents = (counts: (task: (typeof tasks)[number]) => boolean) => tasks.filter(counts).reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
+    outcomes.set(request.id, {
+      handBackOwedCents: cents((task) => task.status === "OPEN"),
+      handBackDismissedCents: cents((task) => task.status === "DISMISSED"),
+      handBackDeclinedCents: cents(isDeclinedHandBackTask),
+    });
+  }
+  return outcomes;
+}
+
 export async function readApprovedAppealOutcomes(
   db: OutcomeStore,
   requests: ReadonlyArray<{ id: string; status: string; booking: { payment: { id: string } | null } }>,
 ): Promise<Map<string, ApprovedAppealOutcome>> {
-  const approved = requests.filter((request) => request.status === "APPROVED");
+  const approved = requests.filter(isApproved);
   const outcomes = new Map<string, ApprovedAppealOutcome>();
   if (approved.length === 0) return outcomes;
   const paymentIds = [...new Set(approved.flatMap((request) => (request.booking.payment ? [request.booking.payment.id] : [])))];
@@ -176,13 +184,7 @@ export async function readApprovedAppealOutcomes(
       where: { action: "refund-request.approve", entityType: "RefundRequest", entityId: { in: approved.map((request) => request.id) } },
       select: { entityId: true, metadata: true },
     }),
-    db.manualRefundTask.findMany({
-      where: {
-        occurrenceKey: { in: approved.map((request) => refundRequestHandBackOccurrenceKey(request.id)) },
-        status: { in: ["OPEN", "DISMISSED"] },
-      },
-      select: { occurrenceKey: true, status: true, amountCents: true, dismissalOutcome: true },
-    }),
+    readAppealHandBacks(db, approved),
   ]);
 
   const carriedFrom = await readCardRefundCarriedFrom(db, payments.flatMap((payment) => payment.recoveryOperations.map((row) => row.idempotencyKey)));
@@ -250,16 +252,33 @@ export async function readApprovedAppealOutcomes(
     if (unpaidCents > 0) outcomes.set(requestId, { ...outcome, cardRefundClosedUnpaidCents: outcome.cardRefundClosedUnpaidCents + unpaidCents });
   }
 
-  for (const request of approved) {
-    const key = refundRequestHandBackOccurrenceKey(request.id);
-    const tasks = handBacks.filter((task) => task.occurrenceKey === key);
-    const cents = (counts: (task: (typeof tasks)[number]) => boolean) => tasks.filter(counts).reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
-    outcomes.set(request.id, {
-      ...(outcomes.get(request.id) ?? NOTHING_OWED),
-      handBackOwedCents: cents((task) => task.status === "OPEN"),
-      handBackDismissedCents: cents((task) => task.status === "DISMISSED"),
-      handBackDeclinedCents: cents(isDeclinedHandBackTask),
-    });
+  for (const [requestId, handBack] of handBacks) {
+    outcomes.set(requestId, { ...(outcomes.get(requestId) ?? NOTHING_OWED), ...handBack });
   }
   return outcomes;
+}
+
+/**
+ * ALP-1192 (`INV-PAY-118`): what has become of a booking's appeals, by request id, for the member's own screens and the
+ * AI app connection. Pass every appeal on the booking: they share the payment's cap.
+ */
+export async function readMemberAppealOutcomes(
+  db: OutcomeStore,
+  paymentId: string | null,
+  requests: ReadonlyArray<{ id: string; status: string; approvedAmountCents: number | null }>,
+): Promise<Map<string, MemberAppealOutcome>> {
+  const booking = { payment: paymentId === null ? null : { id: paymentId } };
+  const outcomes = await readApprovedAppealOutcomes(db, requests.map(({ id, status }) => ({ id, status, booking })));
+  return new Map(requests.map((request) => [request.id, memberAppealOutcome(request.approvedAmountCents, outcomes.get(request.id) ?? NOTHING_OWED)]));
+}
+
+/** A booking's appeals, newest first, each with what has become of it beside its approved amount, which stays as it was approved. */
+export async function readMemberRefundAppeals(db: OutcomeStore & Pick<PrismaClient, "refundRequest">, bookingId: string) {
+  const rows = await db.refundRequest.findMany({
+    where: { bookingId },
+    orderBy: { createdAt: "desc" },
+    include: { booking: { select: { payment: { select: { id: true } } } } },
+  });
+  const outcomes = await readMemberAppealOutcomes(db, rows[0]?.booking.payment?.id ?? null, rows);
+  return rows.map(({ booking: _booking, ...request }) => ({ ...request, ...outcomes.get(request.id)! }));
 }

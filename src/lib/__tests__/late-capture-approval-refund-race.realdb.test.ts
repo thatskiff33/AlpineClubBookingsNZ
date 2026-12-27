@@ -26,7 +26,7 @@
  * `race-4824-` fixtures. No Stripe call leaves the process: refunds go to the
  * harness's one shared `@/lib/stripe` double (`support/stripe-race-double.ts`).
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
@@ -186,7 +186,7 @@ let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transac
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       webhookClient = separate("race-4824-webhook");
       observerClient = separate("race-4824-observer");

@@ -11,7 +11,7 @@
  * `CONCURRENCY_RACE_DATABASE_URL` (loopback, port 55442+, the
  * `concurrency_race_1881` marker). The race harness imports this file.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
@@ -49,7 +49,7 @@ let reauth: typeof import("@/lib/session-reauth");
       const client = (name: string) => {
         const own = new URL(url.toString());
         own.searchParams.set("application_name", name);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(own.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(own.toString()) }));
       };
       prisma = client("race-4616");
       await prisma.$connect();

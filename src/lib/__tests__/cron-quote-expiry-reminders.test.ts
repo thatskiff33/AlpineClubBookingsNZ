@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => {
   };
   return {
     tx,
+    lodgeLock: vi.fn(),
     prismaMock: {
       $transaction: vi.fn(async (cb: (t: typeof tx) => unknown) => cb(tx)),
       bookingRequest: {
@@ -36,6 +37,7 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prismaMock }));
+vi.mock("@/lib/lodge-capacity-lock", () => ({ acquireLodgeCapacityLock: mocks.lodgeLock }));
 vi.mock("@/lib/bed-allocation-lifecycle", () => ({
   reconcileBedAllocationsForBookingWithGlobalLockHeld: (...args: unknown[]) =>
     mocks.mockReconcile(...args),
@@ -238,7 +240,7 @@ describe("sendQuoteExpiryReminders — expired hold release (issue #1254)", () =
           id: "quote-9",
           version: 2,
           bookingRequestId: "req-9",
-          bookingRequest: { heldBookingId: "held-9" },
+          bookingRequest: { heldBookingId: "held-9", heldBooking: { lodgeId: "quote-lodge" } },
         },
       ],
     });
@@ -253,6 +255,11 @@ describe("sendQuoteExpiryReminders — expired hold release (issue #1254)", () =
     const result = await sendQuoteExpiryReminders();
 
     expect(result.releasedHoldCount).toBe(1);
+    expect(mocks.lodgeLock).toHaveBeenCalledWith(mocks.tx, "quote-lodge");
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledBefore(mocks.lodgeLock);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.bookingRequest.findUnique);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.booking.findUnique);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.booking.updateMany);
     expect(mocks.tx.booking.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "held-9", status: BookingStatus.AWAITING_REVIEW },
@@ -280,7 +287,7 @@ describe("sendQuoteExpiryReminders — expired hold release (issue #1254)", () =
           id: "quote-10",
           version: 1,
           bookingRequestId: "req-10",
-          bookingRequest: { heldBookingId: "held-10" },
+          bookingRequest: { heldBookingId: "held-10", heldBooking: { lodgeId: "quote-lodge" } },
         },
       ],
     });
@@ -303,7 +310,7 @@ describe("sendQuoteExpiryReminders — expired hold release (issue #1254)", () =
           id: "quote-11",
           version: 1,
           bookingRequestId: "req-11",
-          bookingRequest: { heldBookingId: "held-11" },
+          bookingRequest: { heldBookingId: "held-11", heldBooking: { lodgeId: "quote-lodge" } },
         },
       ],
     });
@@ -335,7 +342,7 @@ describe("sendQuoteExpiryReminders — stale MODIFY/QUERY hold release (issue #1
       {
         id: "req-m",
         heldBookingId: "held-m",
-        heldBooking: { createdAt: wayPast() },
+        heldBooking: { createdAt: wayPast(), lodgeId: "modified-lodge" },
         quotes: [{ responseTokenExpiresAt: past() }],
       },
     ] as never);
@@ -352,6 +359,11 @@ describe("sendQuoteExpiryReminders — stale MODIFY/QUERY hold release (issue #1
     const result = await sendQuoteExpiryReminders();
 
     expect(result.releasedHoldCount).toBe(1);
+    expect(mocks.lodgeLock).toHaveBeenCalledWith(mocks.tx, "modified-lodge");
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledBefore(mocks.lodgeLock);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.bookingRequest.findUnique);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.booking.findUnique);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.booking.updateMany);
     expect(mocks.tx.booking.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "held-m", status: BookingStatus.AWAITING_REVIEW },
@@ -377,6 +389,7 @@ describe("sendQuoteExpiryReminders — stale MODIFY/QUERY hold release (issue #1
       {
         id: "req-m2",
         heldBookingId: "held-m2",
+        heldBooking: { createdAt: wayPast(), lodgeId: "modified-lodge" },
         quotes: [{ responseTokenExpiresAt: future() }],
       },
     ] as never);
@@ -393,6 +406,7 @@ describe("sendQuoteExpiryReminders — stale MODIFY/QUERY hold release (issue #1
       {
         id: "req-m3",
         heldBookingId: "held-m3",
+        heldBooking: { createdAt: wayPast(), lodgeId: "modified-lodge" },
         quotes: [{ responseTokenExpiresAt: past() }],
       },
     ] as never);
@@ -415,7 +429,7 @@ describe("sendQuoteExpiryReminders — stale MODIFY/QUERY hold release (issue #1
       {
         id: "req-accepted",
         heldBookingId: "held-accepted",
-        heldBooking: { createdAt: wayPast() },
+        heldBooking: { createdAt: wayPast(), lodgeId: "modified-lodge" },
         quotes: [{ responseTokenExpiresAt: past() }],
       },
     ] as never);
@@ -596,7 +610,7 @@ describe("sendQuoteExpiryReminders — a corrected request's leftover hold (#293
       {
         id: "req-c",
         heldBookingId: "held-c",
-        heldBooking: { createdAt: wayPast() },
+        heldBooking: { createdAt: wayPast(), lodgeId: "modified-lodge" },
         quotes: [{ responseTokenExpiresAt: past() }],
       },
     ] as never);
@@ -647,7 +661,7 @@ describe("sendQuoteExpiryReminders — a corrected request's leftover hold (#293
       {
         id: "req-c2",
         heldBookingId: "held-c2",
-        heldBooking: { createdAt: wayPast() },
+        heldBooking: { createdAt: wayPast(), lodgeId: "modified-lodge" },
         quotes: [],
       },
     ] as never);
@@ -681,7 +695,7 @@ describe("sendQuoteExpiryReminders — a corrected request's leftover hold (#293
       {
         id: "req-c4",
         heldBookingId: "held-c4",
-        heldBooking: { createdAt: wayPast() },
+        heldBooking: { createdAt: wayPast(), lodgeId: "modified-lodge" },
         quotes: [{ responseTokenExpiresAt: past() }],
       },
     ] as never);

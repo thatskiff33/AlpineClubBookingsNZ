@@ -1712,6 +1712,7 @@ describe("public quote response", () => {
       baseRequest({
         status: BookingRequestStatus.QUOTE_SENT,
         heldBookingId: "held-1",
+        heldBooking: { id: "held-1", lodgeId: "quote-lodge" },
         acceptedQuoteId: null,
       }) as never,
     );
@@ -3425,6 +3426,7 @@ describe("respondToBookingRequestQuote CANCEL — retracting the hold's notice (
       baseRequest({
         status: BookingRequestStatus.QUOTE_SENT,
         heldBookingId: "held-1",
+        heldBooking: { id: "held-1", lodgeId: "quote-lodge" },
         acceptedQuoteId: null,
       }) as never,
     );
@@ -3445,6 +3447,9 @@ describe("respondToBookingRequestQuote CANCEL — retracting the hold's notice (
 
     await respondToBookingRequestQuote({ token: "c".repeat(64), action: "CANCEL" });
 
+    expect(mockedAcquireLodgeCapacityLock).toHaveBeenCalledWith(prisma, "quote-lodge");
+    expect(prisma.$executeRaw).toHaveBeenCalledBefore(mockedAcquireLodgeCapacityLock);
+    expect(mockedAcquireLodgeCapacityLock).toHaveBeenCalledBefore(vi.mocked(prisma.bookingRequest.updateMany));
     expect(mocks.sendMemberGuestWithdrawnNotifications).toHaveBeenCalledWith({
       bookingId: "held-1",
       targetMemberIds: ["m-sam"],

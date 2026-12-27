@@ -88,7 +88,7 @@ describe.skipIf(!RUN)("caller-held advisory key checks in PostgreSQL", () => {
     const [{ PrismaClient }, { createPrismaPgAdapter }] = await Promise.all([
       import("@prisma/client"), import("@/lib/prisma-adapter"),
     ]);
-    db = new PrismaClient({ adapter: createPrismaPgAdapter(URL) });
+    db = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(URL) });
     all = await subjects();
   });
   afterAll(async () => { await db?.$disconnect(); });

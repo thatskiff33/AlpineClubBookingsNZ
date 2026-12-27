@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { CLUB_MODULE_SETTINGS_ID } from "@/config/modules";
@@ -13,7 +13,7 @@ describe.skipIf(!RUN)("bed allocation lock preconditions in PostgreSQL", () => {
     const [{ PrismaClient }, { createPrismaPgAdapter }] = await Promise.all([
       import("@prisma/client"), import("@/lib/prisma-adapter"),
     ]);
-    db = new PrismaClient({ adapter: createPrismaPgAdapter(URL) });
+    db = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(URL) });
   });
   afterAll(async () => { await db?.$disconnect(); });
 
