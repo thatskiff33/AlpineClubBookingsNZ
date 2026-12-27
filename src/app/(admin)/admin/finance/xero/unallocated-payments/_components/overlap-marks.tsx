@@ -75,13 +75,21 @@ export function MarkSortedInXero({ row, grants, canEdit, format, onDone, onFaile
   );
 }
 
+/** A mark with the name of the member whose grant it is, as its row shows them. */
+type ListedMark = XeroCashCreditQueueMark & { memberName: string | null };
+
 /** Every mark waiting or in force, once each: a mark counts for its grant on every document the list shows. */
-export function queueOverlapMarks(rows: readonly XeroCashCreditQueueRow[]): XeroCashCreditQueueMark[] {
-  return [...new Map(rows.flatMap((row) => row.overlapMarks).map((mark) => [mark.requestId, mark] as const)).values()];
+export function queueOverlapMarks(rows: readonly XeroCashCreditQueueRow[]): ListedMark[] {
+  return [...new Map(rows.flatMap((row) => row.overlapMarks.map((mark) => (
+    [mark.requestId, { ...mark, memberName: row.member?.id === mark.memberId ? row.member.name : null }] as const)))).values()];
 }
 
+/** The grant a mark names: "$100.00 granted to Kim Jones on 1 Jul 2026". */
+const markedGrantText = (mark: ListedMark, amountCents: number, format: ClubFormat) =>
+  `${formatCents(amountCents, format)} granted${mark.memberName ? ` to ${mark.memberName}` : ""} on ${formatStayDateOrNull(mark.grantedOn, format)}`;
+
 /** The marks finance recorded, each approved one with Withdraw. */
-export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & { marks: readonly XeroCashCreditQueueMark[] }) {
+export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & { marks: readonly ListedMark[] }) {
   return (
     <section aria-labelledby="xero-unallocated-payments-marks" className="space-y-2">
       <h2 id="xero-unallocated-payments-marks" className="text-sm font-medium">Marked as sorted in Xero</h2>
@@ -93,7 +101,7 @@ export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: Ov
           <li key={mark.requestId} className="space-y-2 rounded-md border px-3 py-2 text-sm">
             <p>
               <span className="font-medium">{formatCents(mark.amountCents, format)}</span>
-              {` of ${formatCents(mark.grantAmountCents, format)} granted on ${formatStayDateOrNull(mark.grantedOn, format)}`}
+              {` of ${markedGrantText(mark, mark.grantAmountCents, format)}`}
               {mark.pending ? ": waiting for a different finance officer in Manual Credit Approvals" : ""}
             </p>
             {mark.pending ? null : <WithdrawMark mark={mark} canEdit={canEdit} format={format} onDone={onDone} onFailed={onFailed} />}
@@ -105,7 +113,7 @@ export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: Ov
 }
 
 /** One finance officer withdraws a mark, with a reason: it only brings the warning back. */
-function WithdrawMark({ mark, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & { mark: XeroCashCreditQueueMark }) {
+function WithdrawMark({ mark, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & { mark: ListedMark }) {
   const reasonId = useId();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -145,7 +153,7 @@ function WithdrawMark({ mark, canEdit, format, onDone, onFailed }: OverlapMarkAc
         canEdit={canEdit}
         size="sm"
         variant="outline"
-        aria-label={`Withdraw the mark for ${formatCents(mark.amountCents, format)} granted on ${formatStayDateOrNull(mark.grantedOn, format)}`}
+        aria-label={`Withdraw the mark for ${markedGrantText(mark, mark.amountCents, format)}`}
         onClick={() => {
           setReason("");
           setError(null);

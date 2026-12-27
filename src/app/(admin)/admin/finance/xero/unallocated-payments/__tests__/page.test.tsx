@@ -362,12 +362,14 @@ describe("XeroUnallocatedPaymentsPage", () => {
       expect(marks.queryByRole("button")).not.toBeInTheDocument();
     });
 
-    it("lists a mark once though it counts on every document, and withdraws it with a reason", async () => {
-      serve([{ ...QUEUE.rows[0]!, overlapMarks: [MARK] }, { ...QUEUE.rows[0]!, id: "c", overlapMarks: [MARK] }]);
+    it("lists a mark once though it counts on every document, names its member, and withdraws it with a reason", async () => {
+      const row = { ...QUEUE.rows[0]!, member: { id: "member-9", name: "Kim Grant" }, overlapMarks: [MARK] };
+      serve([row, { ...row, id: "c" }]);
       render(<XeroUnallocatedPaymentsPage />);
       const marks = within(await screen.findByRole("region", { name: "Marked as sorted in Xero" }));
       expect(marks.getAllByRole("listitem")).toHaveLength(1);
-      fireEvent.click(marks.getByRole("button", { name: /^Withdraw the mark for .*60\.00/ }));
+      expect(marks.getByRole("listitem")).toHaveTextContent(/60\.00 of .*100\.00 granted to Kim Grant on .*2026/);
+      fireEvent.click(marks.getByRole("button", { name: /^Withdraw the mark for .*60\.00 granted to Kim Grant on / }));
       const form = within(marks.getByRole("group", { name: "Withdraw this mark" }));
       fireEvent.click(form.getByRole("button", { name: "Withdraw mark" }));
       expect(form.getByRole("alert")).toHaveTextContent("Enter a reason.");
