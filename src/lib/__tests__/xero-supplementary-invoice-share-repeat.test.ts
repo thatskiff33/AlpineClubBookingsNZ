@@ -58,7 +58,7 @@ function lostNinety(request: Stored = {}, over: Stored = {}): Stored {
   const row = {
     ...base, id: "queued", status: "FAILED", queueType: SUPPLEMENTARY_INVOICE_CREATE_WHERE.queueType, ...over,
     requestPayload: { queueType: SUPPLEMENTARY_INVOICE_CREATE_WHERE.queueType, bookingId: "booking-1", priceDiffCents: 9_000, changeFeeCents: 0, bookingModificationId: CHANGE, recordPayment: false, paymentIntentId: null,
-      [CREATE_SENDING_KEY]: stamp(), invoices: BODY, priceLines: null, ...request },
+      [CREATE_SENDING_KEY]: stamp(), invoices: BODY, invoicesStoredAsSent: true, priceLines: null, ...request },
   };
   db.operations.push(row);
   return row;
@@ -70,7 +70,7 @@ function answered(paid: boolean) {
   const finished: Finished = {
     ...base, id: "retry", status: "SUCCEEDED", xeroObjectId: "invoice-90", completedAt: at(61), createdAt: at(60),
     requestPayload: { supplementaryRetry: { sourceId: "queued", cents: 9_000, billedChangeIds: [CHANGE], repeatsUnansweredSend: true }, [CREATE_SENDING_KEY]: stamp({ sentAt: at(60).toISOString() }), invoices: structuredClone(BODY) },
-    responsePayload: { invoice: { invoices: [{ invoiceID: "invoice-90", total: 90 }] }, payment: paid ? { paymentID: "payment-90" } : null, paymentError: null, paymentSkipped: !paid },
+    responsePayload: { invoice: { invoices: [{ invoiceID: "invoice-90", total: 90, status: "AUTHORISED", contact: { contactID: "contact-1" } }] }, payment: paid ? { paymentID: "payment-90" } : null, paymentError: null, paymentSkipped: !paid },
   };
   const link: Stored = { localModel: "BookingModification", localId: CHANGE, xeroObjectType: "INVOICE", xeroObjectId: "invoice-90", role: "SUPPLEMENTARY_INVOICE", active: true, metadata: null };
   const payment: Stored = { ...link, xeroObjectType: "PAYMENT", xeroObjectId: "payment-90", role: "SUPPLEMENTARY_INVOICE_PAYMENT", metadata: { invoiceId: "invoice-90", amountCents: 9_000 } };
@@ -123,8 +123,10 @@ describe("asking Xero once more before a share is billed", () => {
     ["another attempt waits for a card payment", () => (lostNinety(), db.operations.push({ ...base, id: "other", status: "WAITING_PAYMENT", requestPayload: null }))],
     ["an officer resolved it", () => lostNinety({}, { manuallyResolvedAt: at(40) })],
     ["an officer marked it non-replayable", () => lostNinety({}, { replayable: false })],
+    ["the row does not say its body is word for word what was sent", () => lostNinety({ invoicesStoredAsSent: undefined })],
+    ["storing changed the body", () => lostNinety({ invoicesStoredAsSent: false })],
     ["Xero answered every send", () => lostNinety({ [CREATE_SENDING_KEY]: undefined, invoices: undefined }, { responsePayload: { response: { statusCode: 400 } } })],
-    ["no queued request survives", () => db.operations.push({ ...base, id: "old", status: "FAILED", requestPayload: { [CREATE_SENDING_KEY]: stamp(), invoices: BODY } })],
+    ["no queued request survives", () => db.operations.push({ ...base, id: "old", status: "FAILED", requestPayload: { [CREATE_SENDING_KEY]: stamp(), invoices: BODY, invoicesStoredAsSent: true } })],
   ] as Array<[string, () => unknown]>)("asks nothing where %s", async (_why, seed) => {
     seed();
     expect(await settle()).toBe(false);
@@ -163,6 +165,12 @@ describe("what came back is held to what was stored", () => {
     expect(await settle(total, share)).toBe(billed);
   });
 
+  it("an invoice paid meanwhile is still that invoice", async () => {
+    lostNinety();
+    answers(false, (left) => (invoiceIn(left)[0]!.status = "PAID"));
+    expect(await settle()).toBe(true);
+  });
+
   it("a request that records its card payment is matched by that payment", async () => {
     lostNinety({ recordPayment: true, paymentIntentId: "pi_1" });
     answers(true);
@@ -188,6 +196,12 @@ describe("what came back is held to what was stored", () => {
     ["Xero's answer names another invoice", (left) => (invoiceIn(left)[0]!.invoiceID = "invoice-other")],
     ["Xero's total is another", (left) => (invoiceIn(left)[0]!.total = 90.01)],
     ["Xero gave no total", (left) => delete invoiceIn(left)[0]!.total],
+    ["the invoice was voided in Xero, which nothing here has heard of", (left) => (invoiceIn(left)[0]!.status = "VOIDED")],
+    ["the invoice is a draft in Xero", (left) => (invoiceIn(left)[0]!.status = "DRAFT")],
+    ["Xero's answer gives no status", (left) => delete invoiceIn(left)[0]!.status],
+    ["the invoice is on another contact", (left) => (invoiceIn(left)[0]!.contact = { contactID: "contact-2" })],
+    ["Xero's answer names no contact", (left) => delete invoiceIn(left)[0]!.contact],
+    ["the stored request names no contact", (left) => [left.queued, left.finished].forEach((row) => delete (row.requestPayload.invoices as Stored[])[0]!.contact) as never],
     ["the stored lines come to another amount", (left) => [left.queued, left.finished].forEach((row) => (row.requestPayload.invoices = [{ ...BODY[0], lineItems: [{ quantity: 1, unitAmount: 89 }] }]))],
     ["the lost send's stamp holds another amount", (left) => (stampOf(left.queued).cents = 8_900)],
     ["the retry's stamp holds another amount", (left) => (stampOf(left.finished).cents = 8_900)],

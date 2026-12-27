@@ -2077,7 +2077,7 @@ describe("retryXeroSyncOperation", () => {
       const key = buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: "mod_123", priceDiffCents: 3000, changeFeeCents: 0 });
       /** The queued row's own send went at `sentAt` and was never answered. */
       const unanswered = (sentAt: string) => {
-        retriedAndQueued("BookingModification", "mod_123", { invoices: [{ type: "ACCREC" }], createSending: { claimStartedAt: sentAt, sentAt, firstSentAt: sentAt, keyFirstUsedAt: null, earlierSendUnanswered: false, key, cents: 3000, billedChangeIds: ["mod_123"] } });
+        retriedAndQueued("BookingModification", "mod_123", { invoices: [{ type: "ACCREC" }], invoicesStoredAsSent: true, createSending: { claimStartedAt: sentAt, sentAt, firstSentAt: sentAt, keyFirstUsedAt: null, earlierSendUnanswered: false, key, cents: 3000, billedChangeIds: ["mod_123"] } });
         mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
       };
 

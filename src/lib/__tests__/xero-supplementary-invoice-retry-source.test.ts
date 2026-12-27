@@ -418,6 +418,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
     responsePayload: null,
     requestPayload: {
       invoices: [{ type: "ACCREC" }],
+      invoicesStoredAsSent: true,
       createSending: { claimStartedAt: SENT_AT.toISOString(), sentAt: SENT_AT.toISOString(), firstSentAt: SENT_AT.toISOString(), earlierSendUnanswered: false, key: "k", cents, billedChangeIds: [FIRST] },
     } as never,
     ...over,
@@ -483,14 +484,17 @@ describe("a send Xero never answered (ALP-1125)", () => {
   });
 
   it.each([
-    ["is missing", undefined],
-    ["holds no invoice", []],
-    ["holds two", [{ type: "ACCREC" }, { type: "ACCREC" }]],
-    ["had something hidden as it was stored", [{ type: "ACCREC", reference: "Booking [REDACTED]" }]],
-  ])("MUTATION: refuses to repeat a send whose stored body %s (ALP-1179)", async (_which, invoices) => {
+    ["is missing", undefined, true],
+    ["holds no invoice", [], true],
+    ["holds two", [{ type: "ACCREC" }, { type: "ACCREC" }], true],
+    ["is not word for word what was sent", [{ type: "ACCREC", reference: "Room [1]" }], false],
+    ["is not said to be what was sent", [{ type: "ACCREC" }], undefined],
+  ])("MUTATION: refuses to repeat a send whose stored body %s (ALP-1179)", async (_which, invoices, invoicesStoredAsSent) => {
     vi.useFakeTimers({ now: SENT_AT.getTime() + 60_000 });
     queued("queued", FIRST, 5_000);
-    expect(await refusal(sentAfter("sent", 0, invoices))).toContain("operation sent");
+    const sent = sentAfter("sent", 0, invoices);
+    Object.assign(sent.requestPayload as object, { invoicesStoredAsSent });
+    expect(await refusal(sent)).toContain("operation sent");
   });
 
   it("MUTATION: the 5 minutes run from the key's first use, though Xero refused that one (ALP-1179)", async () => {

@@ -1352,6 +1352,20 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), expect.objectContaining({ xeroObjectId: "inv_supp" }));
   });
 
+  it.each([
+    ["is what goes", "HUT", true],
+    ["is put another way with no mark left in it", "HUT [1.0]", false],
+    ["has something hidden", "HUT someone@example.org", false],
+  ])("MUTATION: the row says whether the body it stores is word for word what goes: one that %s (ALP-1179)", async (_which, itemCode, asSent) => {
+    mocks.getResolvedAccountMapping.mockResolvedValue({ code: "200", itemCode, codeExplicitlyConfigured: false });
+    await expect(createXeroSupplementaryInvoice(params)).resolves.toBe("inv_supp");
+    const [{ invoices, invoicesStoredAsSent }] = stored();
+    expect(invoicesStoredAsSent).toBe(asSent);
+    const [, went] = createInvoices.mock.calls[0]!;
+    expect(went.invoices[0].lineItems[0].itemCode).toBe(itemCode);
+    expect(JSON.stringify(invoices) === JSON.stringify(went.invoices)).toBe(asSent);
+  });
+
   it("MUTATION: every create it sends has the time limit its key's clock allows for (ALP-1154)", async () => {
     const { installXeroRequestTimeLimit } = await import("@/lib/xero-request-time-limit");
     const request: { signal?: AbortSignal } = {};
@@ -1442,9 +1456,9 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
   /** The $30.00 as it first went out: another day, another contact and other words than a create built now has. */
   const firstBody = () => ({ type: "ACCREC", contact: { contactID: "contact_then" }, lineItems: [{ description: "As it was first worded", quantity: 1, unitAmount: 30, accountCode: "201", taxType: "OUTPUT2" }], date: "2026-06-30", dueDate: "2026-06-30", reference: "As first sent", status: "AUTHORISED", lineAmountTypes: "Inclusive" });
   /** A queued row put back after a send at `firstSentAt`, under `key`, that Xero never answered. */
-  const sentBefore = (firstSentAt: string, key = KEY_NOW, invoices: unknown[] = [firstBody()]) => {
+  const sentBefore = (firstSentAt: string, key = KEY_NOW, invoices: unknown[] = [firstBody()], invoicesStoredAsSent = true) => {
     const requestPayload = {
-      queueType: "SUPPLEMENTARY_INVOICE", bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false, invoices, priceLines: { mode: "AS_FIRST_SENT" },
+      queueType: "SUPPLEMENTARY_INVOICE", bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false, invoices, invoicesStoredAsSent, priceLines: { mode: "AS_FIRST_SENT" },
       createSending: { claimStartedAt: firstSentAt, sentAt: firstSentAt, firstSentAt, keyFirstUsedAt: null, earlierSendUnanswered: false, key, cents: 3000, billedChangeIds: ["mod_123"] },
     };
     mocks.xeroSyncOperationFindUnique.mockResolvedValue({ requestPayload });
@@ -1500,11 +1514,11 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
   });
 
   it.each([
-    ["part of the stored body was hidden", [{ reference: "[REDACTED]" }]],
-    ["no one invoice is stored", []],
-  ])("MUTATION: where %s, the queued row is stopped before any Xero call (ALP-1179)", async (_which, invoices) => {
+    ["the stored body is not what was sent", [firstBody()], false],
+    ["no one invoice is stored", [], true],
+  ])("MUTATION: where %s, the queued row is stopped before any Xero call (ALP-1179)", async (_which, invoices, storedAsSent) => {
     const { SupplementaryInvoiceSendStoppedError } = await import("@/lib/xero-supplementary-invoice-send-gate");
-    await expect(sentBefore(new Date(Date.now() - 2 * 60_000).toISOString(), KEY_NOW, invoices)).rejects.toThrow(SupplementaryInvoiceSendStoppedError);
+    await expect(sentBefore(new Date(Date.now() - 2 * 60_000).toISOString(), KEY_NOW, invoices, storedAsSent)).rejects.toThrow(SupplementaryInvoiceSendStoppedError);
     expect(mocks.getAuthenticatedXeroClient).not.toHaveBeenCalled();
     expect(stored()).toEqual([]);
   });

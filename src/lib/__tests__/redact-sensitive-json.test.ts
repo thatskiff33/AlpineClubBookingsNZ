@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import {
   formatRedactedJson,
-  holdsRedactionMark,
   redactSensitiveJson,
   redactSensitiveQueryParams,
   redactSensitiveRecord,
@@ -2104,23 +2103,5 @@ describe("redact-sensitive-json", () => {
     ).toBe(
       'failed on {"memberName":"[REDACTED]","passwordHash":"[REDACTED]","question":"[REDACTED]"'
     );
-  });
-
-  it("MUTATION: finds what storing a value hid from it, at any depth, and nothing in one that kept all of it (ALP-1179)", () => {
-    const line = { lineAmount: 90, description: "Extra night [2 guests]" };
-    expect(holdsRedactionMark(redactSensitiveJson([{ lineItems: [line], contact: { contactID: "c1" }, date: "2026-07-01" }]))).toBe(false);
-    for (const hidden of [
-      { password: "hunter2" },
-      { lineItems: [{ ...line, description: "Bearer " + "abc123def456ghi789" }] },
-      { reference: `see https://example.org/reset?token=${"abc123def456"}` },
-      Array.from({ length: 101 }).reduce<object>((inner) => ({ inner }), {}),
-      Object.assign(line, { self: line }),
-    ]) {
-      const stored = redactSensitiveJson([hidden]);
-      expect(stored).not.toEqual([hidden]);
-      expect(holdsRedactionMark(stored)).toBe(true);
-    }
-    for (const mark of ["Booking for <hidden@address.invalid>", "[UNREADABLE]", "[REDACTION_FAILED]"]) expect(holdsRedactionMark([{ reference: mark }])).toBe(true);
-    expect(holdsRedactionMark(null)).toBe(false);
   });
 });

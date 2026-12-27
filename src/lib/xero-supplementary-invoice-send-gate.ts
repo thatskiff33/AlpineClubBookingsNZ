@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import type { Prisma, XeroSyncOperation } from "@prisma/client";
 
 import { organiserExtraWaivedBeforeRaised, ORGANISER_EXTRA_WAIVED_UNRAISED_CODE } from "@/lib/organiser-extra-state";
@@ -22,6 +24,7 @@ import {
   replayedRequestId,
   sentUnderAnotherKey,
   sharesKey,
+  STORED_AS_SENT_KEY,
   storedSendToRepeat,
   unansweredSend,
   unansweredSendTimes,
@@ -68,6 +71,16 @@ export function unsentStamp(
     cents: create.cents,
     billedChangeIds: create.billedChangeIds,
   };
+}
+
+/**
+ * ALP-1179: a create's payload, saying whether the body it stores is word for word
+ * the body that goes. Asked of the store's own output rather than of the marks it
+ * leaves: text written like JSON ("Room [1.0]") is put another way with no mark.
+ */
+export function withInvoicesStoredAsSent<T extends { invoices: unknown }>(payload: T): T & { [STORED_AS_SENT_KEY]: boolean } {
+  const stored = asRecord(sanitizeForJson(payload))?.invoices;
+  return { ...payload, [STORED_AS_SENT_KEY]: isDeepStrictEqual(stored, JSON.parse(JSON.stringify(payload.invoices))) };
 }
 
 type InvoiceSaid = Pick<SupplementaryInvoiceSend, "billedChangeIds" | "recordPayment">;

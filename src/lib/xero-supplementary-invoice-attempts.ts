@@ -1,7 +1,6 @@
 import type { Prisma, XeroSyncOperation } from "@prisma/client";
 
 import { isPrimaryInvoiceGapPayload, readGapBilledChangeIds } from "@/lib/additional-capture-receipt-payload";
-import { holdsRedactionMark } from "@/lib/redact-sensitive-json";
 import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
 import { asRecord, createLeftNothingInXero, readNumber, readString } from "@/lib/xero-json";
@@ -26,6 +25,12 @@ import { isSupplementaryInvoiceCreate, SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } fro
 const SUPPLEMENTARY_RETRY_KEY = "supplementaryRetry";
 /** The key on any create's row saying whether, and when, its invoice went to Xero. */
 export const CREATE_SENDING_KEY = "createSending";
+/**
+ * The key beside a stored body saying whether it is word for word what goes to
+ * Xero (`withInvoicesStoredAsSent`): storing hides what looks private, and can put
+ * text written like JSON another way and leave no mark (ALP-1179).
+ */
+export const STORED_AS_SENT_KEY = "invoicesStoredAsSent";
 
 /**
  * How long after its first send an invoice Xero never answered for may go again
@@ -136,6 +141,7 @@ export function withoutUnsentCreate(row: AttemptRow & Pick<XeroSyncOperation, "q
   const request = { ...asRecord(row.requestPayload) };
   delete request[CREATE_SENDING_KEY];
   delete request.invoices;
+  delete request[STORED_AS_SENT_KEY];
   if (held?.keyFirstUsedAt && held.claimStartedAt !== null) request[CREATE_SENDING_KEY] = { ...held, sentAt: null, firstSentAt: null, earlierSendUnanswered: false } satisfies CreateSendingStamp;
   return request;
 }
@@ -375,8 +381,8 @@ export interface StoredSend {
  * send of that key word for word, never one built again: its date, contact or lines
  * could differ by then. Null where no send is unanswered, so there is nothing to
  * repeat. `unrepeatable` where there is one that must not go again: Xero may have
- * forgotten the key, no body or send time is stored, or something in the body was
- * hidden as it was stored.
+ * forgotten the key, no body or send time is stored, or the row does not say its
+ * body is what was sent (`STORED_AS_SENT_KEY`; the previous version's never does).
  */
 export function storedSendToRepeat(row: AttemptRow, rows: readonly AttemptRow[]): StoredSend | "unrepeatable" | null {
   const sends = rows
@@ -388,7 +394,7 @@ export function storedSendToRepeat(row: AttemptRow, rows: readonly AttemptRow[])
   const first = sends.sort((left, right) => (sentAt(left) < sentAt(right) ? -1 : 1))[0]!;
   const firstUsedAt = [keyFirstUsedAt(first.stamp!.key, rows), first.stamp!.firstSentAt!].filter((at) => at !== null).sort()[0]!;
   const invoices = first.request!.invoices as unknown[];
-  if (!xeroStillKnowsKey(firstUsedAt) || invoices.length !== 1 || holdsRedactionMark(invoices)) return "unrepeatable";
+  if (!xeroStillKnowsKey(firstUsedAt) || invoices.length !== 1 || first.request![STORED_AS_SENT_KEY] !== true) return "unrepeatable";
   const priceLines = first.request!.priceLines ?? null;
   const itemisedShareTaskIds = stringsOf(first.request!.itemisedShareTaskIds) ?? (asRecord(priceLines)?.shareCount ? null : []);
   return { operationId: first.sent.id, invoices, priceLines, itemisedShareTaskIds, firstUsedAt };

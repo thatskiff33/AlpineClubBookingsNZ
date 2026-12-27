@@ -69,7 +69,7 @@ const stamp = (over: Record<string, unknown> = {}) => ({
 });
 /** The claimed row's own stamp before its gate: its key is the one about to go, and nothing of it was sent. */
 const myStamp = (over: Record<string, unknown> = {}) => stamp({ claimStartedAt: STARTED.toISOString(), sentAt: null, firstSentAt: null, key: "op_mine", ...over });
-const body = { invoices: [{ total: 90 }] };
+const body = { invoices: [{ total: 90 }], invoicesStoredAsSent: true };
 
 function row(id: string, over: Record<string, unknown> = {}): Row {
   return {
@@ -307,7 +307,7 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     await expect(storedSendOfQueuedRow("op_mine", asked)).resolves.toBeNull();
     mine().requestPayload = { ...body, ...myStamp({ firstSentAt }) };
     await expect(storedSendOfQueuedRow("op_mine", asked)).resolves.toMatchObject({ operationId: "op_mine", invoices: body.invoices, firstUsedAt: firstSentAt });
-    for (const requestPayload of [myStamp({ firstSentAt }), body]) {
+    for (const requestPayload of [myStamp({ firstSentAt }), body, { ...body, ...myStamp({ firstSentAt }), invoicesStoredAsSent: false }]) {
       mine().requestPayload = requestPayload;
       await expect(storedSendOfQueuedRow("op_mine", asked)).rejects.toThrow(/op_mine.*may already be in Xero/);
     }

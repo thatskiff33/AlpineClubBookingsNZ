@@ -24,7 +24,7 @@ import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { asRecord } from "@/lib/xero-json";
 import { PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { readQueuedOutboxPayload, readQueuedOutboxRequestFor } from "@/lib/xero-operation-outbox-payload";
-import { withoutUnsentCreate } from "@/lib/xero-supplementary-invoice-attempts";
+import { STORED_AS_SENT_KEY, withoutUnsentCreate } from "@/lib/xero-supplementary-invoice-attempts";
 
 type OperationStore = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 
@@ -74,6 +74,7 @@ const EXECUTION_RECORD_KEYS: ReadonlySet<string> = new Set([
   "allocations", // xero-modification-credit-notes.ts (booking note)
   "createSending", // xero-supplementary-invoice-send-gate.ts: whether that invoice reached Xero (`withoutUnsentCreate`)
   "invoices", // booking, group settlement and entrance-fee invoices
+  STORED_AS_SENT_KEY, // xero-supplementary-invoices.ts: whether those invoices are word for word what went, so the two travel together
   "childBookingIds", // group settlement invoices: the joiners billed
   "priceLines", // itemised credit notes and supplementary invoices
   "itemisedShareTaskIds", // xero-supplementary-invoices.ts: the shares those lines itemise, so the two travel together

@@ -24,9 +24,10 @@ import { newestFirst, planSupplementaryInvoiceRetry, readSupplementaryPayload, t
  * once, and only then may bill its own share beside it.
  *
  * WHAT CAME BACK IS HELD TO WHAT WAS STORED. The share is billed only where the
- * finished retry's amount, payment and booking change all match the request the
- * lost send stored, and the invoice cannot already hold the share. Any doubt
- * answers false, and the share is recorded for an officer as before.
+ * finished retry's amount, payment, booking change, contact, body and key all
+ * match the request the lost send stored, Xero answers with an authorised or paid
+ * invoice, and that invoice cannot already hold the share. Any doubt answers
+ * false, and the share is recorded for an officer as before.
  */
 
 /** The request a repeat sends, as read before it was sent. */
@@ -96,6 +97,11 @@ async function mismatchWith(request: RepeatedRequest, retryRowId: string, share:
   const response = asRecord(finished.responsePayload);
   const raised = onlyInvoice(asRecord(response?.invoice)?.invoices);
   if (readString(raised?.invoiceID) !== finished.xeroObjectId) return "Xero's answer names another invoice";
+  // The invoice itself, by what Xero's answer says of it: owed or paid, and on the contact the stored request names.
+  if (raised?.status !== "AUTHORISED" && raised?.status !== "PAID") return "its invoice is not authorised or paid";
+  const contactOf = (invoice: unknown) => readString(asRecord(asRecord(invoice)?.contact)?.contactID);
+  const contactId = contactOf(onlyInvoice(sentInvoices));
+  if (!contactId || contactOf(raised) !== contactId) return "its invoice is on another contact";
   const asked = askedFor(queued);
   const cents = providerAmountToCents(readNumber(raised?.total));
   const storedCents = readStoredInvoiceTotalCents({ requestPayload: { invoices: sentInvoices }, responsePayload: null });

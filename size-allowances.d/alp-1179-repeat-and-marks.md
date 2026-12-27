@@ -1,11 +1,5 @@
 # File-size allowances for ALP-1179 (repeating an unanswered extra invoice)
 
-file: src/lib/redact-sensitive-json.ts
-lines: 1336
-reason: `holdsRedactionMark` lists the marks this module writes, each of them a
-  private constant here. In a module of its own it would need them all exported,
-  and a new mark could be added without it.
-
 file: src/lib/xero-operation-retry.ts
 lines: 2089
 reason: the retry of an extra invoice now hands back the row it ran on and passes

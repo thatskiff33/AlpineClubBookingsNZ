@@ -787,6 +787,40 @@ function latch() {
         expect(await recordedForAnOfficer(bookingId)).toBe(1);
       });
 
+      it("MUTATION: the $90.00 was voided in Xero before the share settles: its answer confirms nothing, and the $30.00 is recorded, not billed (ALP-1179)", async () => {
+        const { bookingId, anchor } = await lostNinety();
+        pass(1);
+        const call = vi.mocked((await import("@/lib/xero-api-client")).callXeroApi);
+        const send = call.getMockImplementation()!;
+        call.mockImplementation((async (...args: Parameters<typeof send>) => {
+          const answer = structuredClone(await send(...args)) as { body: { invoices?: Array<{ status: string }> } };
+          for (const invoice of answer.body.invoices ?? []) invoice.status = "VOIDED";
+          return answer;
+        }) as never);
+
+        const share = await settleShare(bookingId, anchor, 3_000);
+
+        await sendWhatIsQueued(share.taskId);
+        expect(await attemptsOn(anchor)).toHaveLength(2);
+        expect(invoicesCents()).toEqual([9_000]);
+        expect(await recordedForAnOfficer(bookingId)).toBe(1);
+      });
+
+      it("MUTATION: storing put the $90.00's body another way (\"Lodge [1.0]\" is stored \"Lodge [1]\"): it is not repeated, and the $30.00 is recorded (ALP-1179)", async () => {
+        const { findOrCreateXeroContactForInvoicedParty } = await import("@/lib/organisation-xero-contacts");
+        vi.mocked(findOrCreateXeroContactForInvoicedParty).mockResolvedValue("Lodge [1.0]");
+        const { bookingId, anchor, row } = await lostNinety();
+        expect((await readRow(row)).requestPayload).toMatchObject({ invoices: [{ contact: { contactID: "Lodge [1]" } }], invoicesStoredAsSent: false });
+        pass(1);
+
+        const share = await settleShare(bookingId, anchor, 3_000);
+
+        await sendWhatIsQueued(share.taskId);
+        expect(await attemptsOn(anchor)).toHaveLength(1);
+        expect(invoicesCents()).toEqual([9_000]);
+        expect(await recordedForAnOfficer(bookingId)).toBe(1);
+      });
+
       it("MUTATION: two shares settle at once inside five minutes: the $90.00 is asked for once, and no share is billed twice or lost (ALP-1179)", async () => {
         const { bookingId, anchor } = await lostNinety();
         pass(1);

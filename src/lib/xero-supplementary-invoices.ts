@@ -23,7 +23,7 @@ import { asRecord, markXeroErrorAfterUnansweredTry, storedInvoiceRequestLines } 
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, XERO_CREATE_TIME_LIMIT_MS, type CreateSendingStamp } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
-import { sendThroughSupplementaryInvoiceGate, stopIfOwnSendIsTooOld, storedSendOfQueuedRow, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
+import { sendThroughSupplementaryInvoiceGate, stopIfOwnSendIsTooOld, storedSendOfQueuedRow, unsentStamp, withInvoicesStoredAsSent } from "@/lib/xero-supplementary-invoice-send-gate";
 import type { SupplementaryRetryClaim } from "@/lib/xero-supplementary-invoice-retry-claim";
 import { withXeroRequestTimeLimit } from "@/lib/xero-request-time-limit";
 import {
@@ -404,7 +404,7 @@ export async function createXeroSupplementaryInvoice(params: {
   // ALP-1125: what this row bills, and that it is not in Xero yet. Every write
   // of the payload carries both; the send gate alone says when it was sent.
   const createSending = unsentStamp(queuedRequestPayload, { claim: operationClaim, key: invoiceIdempotencyKey, cents: netAmountCents, billedChangeIds });
-  const buildStoredPayload = (resolvedContactId: string) => ({
+  const buildStoredPayload = (resolvedContactId: string) => withInvoicesStoredAsSent({
     ...(queuedRequestPayload ?? {}),
     ...(retryClaim ? supplementaryRetryFields(retryClaim.retry) : {}),
     [CREATE_SENDING_KEY]: createSending,

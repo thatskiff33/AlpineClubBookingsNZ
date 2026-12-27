@@ -1321,16 +1321,3 @@ export function formatRedactedJson(value: unknown): string {
     REDACTION_FAILED
   );
 }
-
-/** Every mark this redactor leaves where it took something out, or could not read it. */
-const REDACTION_MARKS = [REDACTED_SECRET, HIDDEN_ADDRESS, TRUNCATED_BRANCH, CIRCULAR_REFERENCE, UNREADABLE_VALUE, REDACTION_FAILED];
-
-/**
- * Whether a stored record holds one of this redactor's marks anywhere, so it is not
- * word for word what was handed to it (ALP-1179). A request that carries one is
- * never sent again: the mark would go in place of what it stands for.
- */
-export function holdsRedactionMark(value: unknown): boolean {
-  const text = JSON.stringify(value) ?? "";
-  return REDACTION_MARKS.some((mark) => text.includes(mark));
-}

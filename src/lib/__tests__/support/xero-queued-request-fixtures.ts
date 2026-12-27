@@ -52,7 +52,7 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
   const invoices = new Map<string, Record<string, unknown>>();
   const notes = new Map<string, Record<string, unknown>>();
   const handlers: Record<string, (...args: never[]) => unknown> = {
-    createInvoices: async (_tenant: string, body: { invoices: Array<{ lineItems: Lines }> }, _summarizeErrors?: boolean, _unitdp?: number, idempotencyKey?: string) => {
+    createInvoices: async (_tenant: string, body: { invoices: Array<{ lineItems: Lines; contact?: unknown }> }, _summarizeErrors?: boolean, _unitdp?: number, idempotencyKey?: string) => {
       const known = idempotencyKey ? answered.get(idempotencyKey) : undefined;
       if (known && Date.now() - known.at < XERO_KEY_MEMORY_MS) {
         if (known.body !== asSentToXero(body)) throw xeroRefusal("The Idempotency-Key was already used for a different request");
@@ -61,7 +61,7 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
       const cents = linesCents(body.invoices[0]!.lineItems);
       sent.push({ operation: "createInvoices", cents });
       const id = `${prefix}xero-invoice-${++documents}`;
-      const invoice = { invoiceID: id, invoiceNumber: `INV-${id}`, status: "AUTHORISED", total: cents / 100, amountDue: cents / 100, amountPaid: 0 };
+      const invoice = { invoiceID: id, invoiceNumber: `INV-${id}`, status: "AUTHORISED", contact: body.invoices[0]!.contact, total: cents / 100, amountDue: cents / 100, amountPaid: 0 };
       invoices.set(id, invoice);
       const reply = { body: { invoices: [invoice] } };
       if (remembersKeys && idempotencyKey) answered.set(idempotencyKey, { at: Date.now(), body: asSentToXero(body), reply });
