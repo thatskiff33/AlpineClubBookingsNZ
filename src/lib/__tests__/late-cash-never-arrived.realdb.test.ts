@@ -684,6 +684,39 @@ async function putBack(taskId: string): Promise<unknown> {
       await expectBooks({ netCents: 0, receivedCents: 48_000, refundedCents: 0, owedCents: 36_000 });
     });
 
+    it("MUTATION CLOSED A SECOND TIME: a task put back and closed again uncounts its cents after another task took the total's key, so the real 180 dollars are still owed, once", async () => {
+      const second = { id: `${PREFIX}-mistake-2`, cents: 6_000 };
+      const realSecond = { id: `${PREFIX}-real-60`, cents: 6_000 };
+      const closedAt = async (taskId: string, hour: number) => {
+        await close(taskId, "never-arrived");
+        await prisma.manualRefundTask.update({ where: { id: taskId }, data: { completedAt: at(hour) } });
+        await dateEntries(taskId, { dismissReason: "never-arrived" }, at(hour));
+      };
+      const firstId = await mistakeRaised("MEMBER");
+      await closedAt(firstId, 20);
+      await deliverPayments([FIRST, MISTAKE, second]);
+      const secondId = (await newestTask()).id;
+      await closedAt(secondId, 21);
+      await putBack(firstId);
+      await dateEntries(firstId, "reopen", at(22));
+
+      // Both mistakes make way for real transfers of their size: the same 360 dollars, and only the second's 60 is owed beside the first's open task.
+      await deliverPayments([FIRST, REAL, realSecond]);
+      const beside = await newestTask();
+      expect(beside).toMatchObject({ status: "OPEN", amountCents: 6_000, occurrenceKey: `later-cash-hand-back:${PAYMENT_ID}:36000:after:${secondId}` });
+      await prisma.manualRefundTask.update({ where: { id: beside.id }, data: { createdAt: at(23) } });
+
+      await close(firstId, "never-arrived");
+      await deliverPayments([FIRST, REAL, realSecond]);
+      expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 18_000, occurrenceKey: `later-cash-hand-back:${PAYMENT_ID}:36000:changed:${beside.id}` });
+      const raised = await tasksNow();
+      await deliverPayments([FIRST, REAL, realSecond]);
+      expect(await tasksNow()).toEqual(raised);
+      await expect(putBack(firstId)).rejects.toThrow(REOPEN_NEWER_LATE_CASH_TASK_MESSAGE);
+      expect(alertedCents()).toEqual([12_000, 18_000, 6_000, 6_000, 18_000]);
+      await expectBooks({ netCents: 0, receivedCents: 36_000, refundedCents: 0, owedCents: 24_000 });
+    });
+
     it("MUTATION PAID BACK: refused once some of the transfer is recorded as returned, and nothing changes", async () => {
       await mistakeRaised("ORGANISATION");
       const [first, mistake] = await tasksNow();

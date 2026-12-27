@@ -20,8 +20,8 @@ export const LATER_CASH_HAND_BACK_KEY_PREFIX = "later-cash-hand-back:";
 /** What a key says when its task was raised after another was closed because its money never arrived. */
 export const LATE_CASH_AFTER_NEVER_ARRIVED_MARK = ":after:";
 /**
- * What a key says when the task that held this total was raised for other payments than the invoice lists now. A mark
- * of its own: that task still counts, so the newer one never stops it being put back.
+ * What a key says when the task that held this total was raised for other payments than the invoice lists now, or before
+ * the latest close as never arrived. A mark of its own: that task still counts, so the newer one never stops it being put back.
  */
 const LATE_CASH_PAYMENTS_CHANGED_MARK = ":changed:";
 

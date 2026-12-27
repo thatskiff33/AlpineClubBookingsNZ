@@ -80,7 +80,9 @@ no account, so the app puts one hand-back task in **Money to settle** on the
 admin payments page and emails admins. Pay the organisation back by bank
 transfer, then mark the task paid back. If Xero did not say in full how much
 arrived, the task and the email say so: check the bank statement first. If
-nothing arrived, dismiss the task as **The money never arrived**. If a
+nothing arrived, dismiss the task as **The money never arrived**. If the app says
+it can't tell which recorded payment the refund is for, choose **Not now** and ask
+the treasurer to check the booking's payments. If a
 different amount arrived, dismiss the task as **Raised in error** with a note,
 pay back what did arrive, and raise its credit note in Xero by hand. The app will
 not show that refund, so put the amount you paid in the note, and check that note

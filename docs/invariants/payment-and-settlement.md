@@ -1414,26 +1414,27 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **"The money never arrived"** closes one raised for a mistake in Xero. In one
   transaction, after the claim: debt withdrawn, receipt set to 0 (kept
   captured), payment and journal recounted, the invoice's re-read stored if
-  ids were kept. Refused on other tasks, or if that receipt is part paid back or
+  ids kept. Refused on other tasks, or if that receipt is part paid back or
   unknown.
 - **The next full reading** takes the task's cents, or its receipt's if more, off
   the cash while all its payments are listed. Then all is owed, the key gaining
   `:after:` and the task closed last, or that key's holder if never arrived too;
-  `:changed:` and the holder if its payments are not all listed. If only another
+  `:changed:` and the holder if it predates that close or its payments are not
+  all listed. If only another
   recorded payment went, the mistake is owed again.
-- **"Raised in error" stays dealt with for ever**: credit may have been given by
+- **"Raised in error" stays dealt with for ever**: credit may be by
   hand. If its payments changed or are unrecorded, finance editors are told
   once (`ib_late_cash_unproved`); again only for a payment no notice listed or,
   unlisted, a higher total.
 - **Reopening** restores the receipt before free cash is read; refused when
-  another task may hold this one's money (`mayHoldMoneyOf`).
+  another task may hold its money (`mayHoldMoneyOf`).
 - **An older server's writes**: `late-cash-older-server.ts` and the migration's
   `BLUE_GREEN_MIGRATION_SAFETY.tsv` row.
 - **Limits.** No backfill. A clearing note the mistake retired is not resent.
   An overpayment lowered and raised keeps its id. A reading without ids owes a
   listed mistake again or hides a LATER real payment. A receipt larger than
   its task leaves a real payment beside the mistake owed short ($190 as $180)
-  until the mistake leaves Xero.
+  until the mistake goes.
 - Pinned by `late-cash-never-arrived*.test.ts`,
   `late-cash-closed-tasks.test.ts`, `late-cash-older-server.test.ts`,
   `late-cash-reread.test.ts`, `listed-cash-ids.test.ts`.

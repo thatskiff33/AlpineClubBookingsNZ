@@ -69,7 +69,7 @@ export const HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN =
   "The app can't tell which recorded payment this refund is for. Ask the treasurer to check the booking's payments, or choose Not now.";
 /** ...and why one can't be put back on the queue: its money may be the newer task's. */
 export const REOPEN_NEWER_LATE_CASH_TASK_MESSAGE =
-  "A newer refund task already covers this booking's later bank transfer, so this one can't be put back. Work from the newer task.";
+  "A newer refund on this booking may be for the same bank transfer, so this one can't be put back. Work from the newer one. If the bank statement shows more money than the newer one is for, ask the treasurer to work out what is still owed.";
 /** ...and why a newer one can't be marked paid, or given as account credit: an older server put the task before it back and marked the same amount paid (`refuseIfOlderServerSettledSameMoney`). */
 export const MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE =
   "Another refund on this booking for the same amount, closed earlier because its money never arrived, was put back and marked paid while the app was being updated. It may be for the same bank transfer as this one, so this one can't be paid as well. Check the bank statement. If only one bank transfer on it can be what these two refunds are for, close this refund as Raised in error. Otherwise choose Not now and ask the treasurer to check the booking's payments.";
