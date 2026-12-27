@@ -218,6 +218,13 @@ describe("what came back is held to what was stored", () => {
     expect(await settle()).toBe(false);
   });
 
+  it("MUTATION: not billed where the queued request's own figures come to another amount than was sent", async () => {
+    lostNinety({ priceDiffCents: 8_900 });
+    answers();
+    expect(await settle()).toBe(false);
+    expect(db.retry).toHaveBeenCalledTimes(1);
+  });
+
   it("not billed where a sibling request set the invoice unpaid, though the lost send asked to record its payment", async () => {
     lostNinety({ recordPayment: true, paymentIntentId: "pi_1" });
     lostNinety({ [CREATE_SENDING_KEY]: undefined, invoices: undefined }, { id: "sibling", createdAt: at(-10), responsePayload: { response: { statusCode: 400 } } });
