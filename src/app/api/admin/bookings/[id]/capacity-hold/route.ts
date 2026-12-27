@@ -32,6 +32,11 @@ import {
 } from "@/lib/connection-shapes/bookings-bookings";
 import { connectionJson } from "@/lib/mcp-connection-request";
 
+const HOLD_NOT_PLACED = {
+  error: "This booking changed while its beds were being held, so the hold was not placed. Refresh the page to see where it stands.",
+  status: 409,
+} as const;
+
 /**
  * POST /api/admin/bookings/[id]/capacity-hold — Admin Hold (#1764).
  *
@@ -104,6 +109,7 @@ export async function POST(
         };
       }
 
+      if (booking.status === BookingStatus.CANCELLED) return HOLD_NOT_PLACED;
       if (booking.status !== BookingStatus.PAYMENT_PENDING) {
         return {
           error:
@@ -180,13 +186,7 @@ export async function POST(
             : {}),
         },
       });
-      if (claimed.count === 0) {
-        return {
-          error:
-            "This booking changed while its beds were being held, so the hold was not placed. Refresh the page to see where it stands.",
-          status: 409 as const,
-        };
-      }
+      if (claimed.count === 0) return HOLD_NOT_PLACED;
 
       const overbooked = !capacity.available;
       await createAuditLog(

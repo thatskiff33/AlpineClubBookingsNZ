@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   settlementUpdate: vi.fn(),
   settlementUpdateMany: vi.fn(),
   txExecuteRaw: vi.fn(),
+  lodgeLock: vi.fn(),
   transaction: vi.fn(),
   processRefund: vi.fn(),
   // #4103 review C3: the refusals Stripe holds on the intent, read before the replay asks.
@@ -170,6 +171,7 @@ vi.mock("@/lib/payment-link", () => ({
 vi.mock("@/lib/booking-events", () => ({
   recordBookingEvent: mocks.recordBookingEvent,
 }));
+vi.mock("@/lib/lodge-capacity-lock", () => ({ acquireLodgeCapacityLock: mocks.lodgeLock }));
 vi.mock("@/lib/email", () => ({
   sendBookingCancelledEmail: mocks.sendBookingCancelledEmail,
 }));
@@ -330,6 +332,26 @@ describe("settleGroupBookingOnOrganiserCancel", () => {
       where: { id: GROUP_ID },
       data: { status: GroupBookingStatus.CANCELLED },
     });
+  });
+
+  it("locks global then each child's own lodge before claiming the row and releasing beds", async () => {
+    mocks.groupBookingFindUnique.mockResolvedValue({ id: GROUP_ID, paymentMode: GroupBookingPaymentMode.ORGANISER_PAYS, settlement: null });
+    const lodges = ["north", "south"];
+    mocks.bookingFindMany.mockResolvedValue(lodges.map((lodgeId) => child({ id: `child-${lodgeId}`, lodgeId })));
+
+    await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
+
+    for (const [index, lodgeId] of lodges.entries()) {
+      const previous = mocks.reconcileBedAllocations.mock.invocationCallOrder[index - 1] ?? mocks.bookingFindMany.mock.invocationCallOrder[0]!;
+      const lodge = mocks.lodgeLock.mock.invocationCallOrder[index]!;
+      expect(mocks.lodgeLock).toHaveBeenNthCalledWith(index + 1, txClient, lodgeId);
+      expect(mocks.txExecuteRaw.mock.calls.some(([sql], call) => {
+        const order = mocks.txExecuteRaw.mock.invocationCallOrder[call]!;
+        return previous < order && order < lodge && String(sql).includes("pg_advisory_xact_lock(1)");
+      })).toBe(true);
+      expect(lodge).toBeLessThan(mocks.bookingUpdate.mock.invocationCallOrder[index]!);
+      expect(mocks.bookingUpdate.mock.invocationCallOrder[index]!).toBeLessThan(mocks.reconcileBedAllocations.mock.invocationCallOrder[index]!);
+    }
   });
 
   it("ORGANISER_PAYS unpaid: cancels children, releases beds, no refund", async () => {

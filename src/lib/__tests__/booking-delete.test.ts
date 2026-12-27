@@ -34,6 +34,12 @@ const mocks = vi.hoisted(() => ({
   bookingsWithFinancialHistory: vi.fn(),
 }));
 
+const lodgeLock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/lodge-capacity-lock", async (original) => ({
+  ...await original<typeof import("@/lib/lodge-capacity-lock")>(),
+  acquireLodgeCapacityLock: lodgeLock,
+}));
+
 const mockTx = {
   $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
   $executeRaw: vi.fn().mockResolvedValue(1),
@@ -309,7 +315,7 @@ describe("deleteBooking", () => {
 
   it("soft-deletes an eligible cancelled booking with a critical audit event", async () => {
     mocks.bookingFindUnique.mockResolvedValue(
-      makeBooking({ status: "CANCELLED", draftExpiresAt: null })
+      makeBooking({ status: "CANCELLED", draftExpiresAt: null, lodgeId: "cancelled-lodge" })
     );
 
     const result = await deleteBooking({
@@ -318,6 +324,9 @@ describe("deleteBooking", () => {
       reason: "Duplicate test booking",
     });
 
+    expect(lodgeLock).toHaveBeenCalledWith(mockTx, "cancelled-lodge");
+    expect(mockTx.$executeRaw).toHaveBeenCalledBefore(lodgeLock);
+    expect(lodgeLock).toHaveBeenCalledBefore(mocks.bookingUpdate);
     expect(result).toEqual({
       status: 200,
       data: {
