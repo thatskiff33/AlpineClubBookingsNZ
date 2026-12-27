@@ -117,7 +117,8 @@ type Lowering = { taskId: string; closedAt: Date; putBackAt: Date | null; cents:
 
 /**
  * The lowering one entry records, or none: it went back whole, or the entry does not say from when. None either for a
- * task closed because its money never arrived: no request can have paid from money the club was not holding.
+ * task closed because its money never arrived: no request can have paid from money the club was not holding. An older
+ * server's entry does not say so, but leaves the task's figure (`shareLowered`).
  */
 function loweringIn({ entityId, createdAt, metadata }: ReopenEntry): Lowering[] {
   if (putsReceiptBack(metadata)) return [];
@@ -151,13 +152,13 @@ const sumCents = (rows: readonly { cents: number }[]) => rows.reduce((sum, { cen
  * holds none.
  *
  * A request first pays the payment's own tasks that were closed before it and still are: their cents count whole, so
- * only what it has left can be a lowered task's. Cents recorded already pay nothing more. From the rest, `lowered` first, then what an earlier put-back lowered and
- * no entry has named yet: its request may have been paying the task that goes back now. No cent of a request or of a
- * task is named twice.
+ * only what it has left can be a lowered task's. Cents recorded already pay nothing more. From the rest, `lowered`
+ * first, then what an earlier put-back lowered and no entry has named yet: its request may have been paying the task
+ * that goes back now. No cent of a request or of a task is named twice.
  */
 function shareLowered(lowered: Lowering, tasks: readonly LateCashTaskRow[], entries: readonly ReopenEntry[]): RequestTook[] {
   const own = tasks.filter((task) => isCancellationOwnHandBack(task) && !isClosedAsNeverArrived(task));
-  const lowerings = [lowered, ...entries.flatMap(loweringIn).filter(({ taskId }) => own.some((task) => task.id === taskId))];
+  const lowerings = [lowered, ...entries.flatMap(loweringIn).filter(({ taskId }) => own.some((task) => task.id === taskId && task.neverArrivedReceiptCents === null))];
   const recorded = entries.flatMap((entry) => requestTookIn(entry.metadata).map((took) => ({ ...took, putBackAt: entry.createdAt })));
   const named: RequestTook[] = [];
   let paidClosedCents = 0;

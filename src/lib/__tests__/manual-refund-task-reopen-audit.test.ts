@@ -138,6 +138,7 @@ describe("what a put-back for less records", () => {
     ["the first closed as never arrived since", [own("t2", NEVER_ARRIVED), request("r1", 9_000)], [putBack("t2", 4_000)], [item("t1", "r1", 4_000)]],
     ["the first of another kind", [own("t2", { occurrenceKey: cancelCardShortfallOccurrenceKey("booking-1", "bank") }), request("r1", 9_000)], [putBack("t2", 4_000)], [item("t1", "r1", 4_000)]],
     ["the first put back from never arrived: no request took its cents", [own("t2"), request("r1", 9_000)], [putBack("t2", 4_000, [], { receiptPutBackCents: 6_000 })], [item("t1", "r1", 4_000)]],
+    ["the same by an older server, which leaves the figure on the task", [own("t2", { neverArrivedReceiptCents: 6_000 }), request("r1", 9_000)], [putBack("t2", 4_000)], [item("t1", "r1", 4_000)]],
     ["what a request is recorded for pays no closed task as well: the newer one pays that", [own("t2"), closed("t3"), request("r1", 4_000), request("r2", 6_000)], [putBack("t2", 4_000, [item("t2", "r1", 4_000)])], []],
     ["the first put back whole", [own("t2"), request("r1", 9_000)], [entry("t2", undefined, { dismissedAt: CLOSED_ON.toISOString() })], [item("t1", "r1", 4_000)]],
     ["an entry that does not say when it was closed", [own("t2"), request("r1", 9_000)], [putBack("t2", 4_000, [], { dismissedAt: null })], [item("t1", "r1", 4_000)]],
