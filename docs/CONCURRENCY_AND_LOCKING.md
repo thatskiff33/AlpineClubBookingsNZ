@@ -1474,7 +1474,11 @@ inside. No new key and no new raw site.
   `xero-supplementary-invoice-send-gate.ts`): asked by the invoice sender just
   before every `createInvoices`, from the outbox worker or a retry, never with
   the booking's key. It re-reads its own claim, the change's links and its other
-  attempts, and writes the send on its row (`createSending`) or stops. A send
+  attempts, and writes the send on its row (`createSending`) or stops. An
+  officer's mark stops it too, by the rules a Retry's plan uses: marks are written
+  under these keys, so one that lands between a refused send and the cooldown
+  give-back, or beside a queued row, is found here (ALP-1179). The give-back itself
+  is guarded on `MAY_RUN_AGAIN`. A send
   Xero never answered under another key stops it at any age, whatever status its
   row has since (queued again, claimed, or closed for a resolved sibling), and
   so does the row's own earlier send under another key than the one about to go.
@@ -1491,7 +1495,9 @@ inside. No new key and no new raw site.
   Each try is ended on the wire after 30 seconds without an answer
   (`withXeroRequestTimeLimit`, `XERO_CREATE_TIME_LIMIT_MS`), which counts as
   unanswered. That ends our side inside the minute left; bytes already on their
-  way could, rarely, still reach Xero after it forgets the key. A connection that
+  way could, rarely, still reach Xero after it forgets the key. Before every try
+  the run also reads, with no key, that it still owns its row: one that outlived a
+  Mark failed while it waited for our rate limit sends nothing (ALP-1179). A connection that
   never opened used no key and sent nothing. The
   organiser-extra waiver check (#4299 S1) is asked inside it. After every failed
   send, a second such transaction under the same keys (`storeStampAfterFailure`)
@@ -1519,7 +1525,9 @@ and resolve) now go through `markSupplementaryInvoiceAttempt`
 `INV-LOCK-002`, `INV-LOCK-003`). One short READ COMMITTED transaction, opened
 holding nothing, with no `lock(1)` and no Xero call inside:
 
-1. read the attempts and any queued Retry of them, as they stand;
+1. before the transaction, straight after the route reads the clicked row, read
+   the attempts and any queued Retry of them (`readAttemptsBeside`), so a whole
+   Retry that ends before the mark begins is seen too;
 2. take the key of every change the row bills, sorted. Never the booking's: a mark
    records no payment;
 3. write the clicked row, status-guarded, with its audit row where the route

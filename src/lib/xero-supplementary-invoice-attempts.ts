@@ -35,7 +35,7 @@ export const STORED_AS_SENT_KEY = "invoicesStoredAsSent";
 /**
  * How long after its first send an invoice Xero never answered for may go again
  * under the same key (ALP-1154). Xero remembers a key for 6 minutes from the
- * first call: inside them the same request is answered, not raised again, and
+ * first call (https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/): inside them the same request is answered, not raised again, and
  * past them it is a new invoice. A minute less, for the clocks and a try's own
  * time (`XERO_CREATE_TIME_LIMIT_MS`). It is no proof: the last bytes of a request
  * the app ended could, rarely, still reach Xero after the 6.

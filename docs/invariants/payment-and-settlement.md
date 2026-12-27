@@ -1917,38 +1917,35 @@ release).
 
 ## INV-PAY-183
 
-**Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-139`** (one recorder).
+**Related: `INV-PAY-136`, `INV-PAY-139`**.
 
 - **One change, one invoice on its way** (ALP-1125). The enqueue, a Retry and
-  every send read each billed change's attempts and links
-  (`readSupplementaryInvoiceAttempts`), under their keys. Retry rows and
-  combined invoices count.
+  every send read each billed change's attempts, retries and combined invoices
+  included, and links under their keys (`readSupplementaryInvoiceAttempts`).
 - **A share or re-issued ask settling meanwhile** goes to an officer unless a
   live row covers it.
-- **A Retry** bills what the queued row sharing its anchor and key holds
-  (`planSupplementaryInvoiceRetry`). It re-plans and writes RUNNING under the
-  keys before lookups.
-- **A mark or resolve** writes under those keys, then looks: a Retry beside it
-  refuses it (ALP-1179).
-- **The send gate** stops any send where the claim ended, a linked invoice
-  stands, or another attempt is sending or may be in Xero, else stamps
-  `createSending`; a send that raised nothing restores it. An unsent PENDING
-  row keeps no send or body.
+- **A Retry** bills what the queued row sharing its anchor and key holds, claimed
+  under the keys before lookups.
+- **A mark or resolve** writes under those keys; a Retry run since its route's
+  read refuses it (ALP-1179).
+- **The send gate** stops any send where the claim ended (asked again each try),
+  a linked invoice or mark stands, or another is sending or may be in
+  Xero, else stamps `createSending`; a send that raised nothing restores it. An
+  unsent PENDING row keeps no send or body.
 - **May be in Xero:** an unanswered send, in any status. Xero
-  [forgets keys](https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/)
-  6 minutes from first use, so its own may go again for 5, each try ended at
-  30 seconds. A share settling then repeats the stored body once, and is
-  billed only if amount, payment and change match. Nothing else goes for that
-  change, even once resolved: an officer marks every failed attempt
-  non-replayable, checks Xero, bills what is missing, resolves.
+  forgets keys after 6 minutes, so its own may repeat for 5
+  (`XERO_KEY_REPLAY_MINUTES`), 30 seconds a try.
+  A share settling then repeats a body stored as sent, once, on a row naming it,
+  and is billed only if change, amount, payment, contact and status match.
+  Nothing else goes for that change, even once resolved.
 - **A Retry is refused** where any of its changes was billed by hand, its key
-  reached Xero, the request was withdrawn, a larger one stands, or amounts are lost.
-- **Rebuilt from the change** only where no queued row survives and its key
-  matches.
-- **Limits.** An ended try may reach Xero late. A gap
-  invoice naming no changes is seen on its anchor only, an unmarked hand-made
-  one never. Old-version writes pass no guard.
-- Pinned by the `xero-supplementary-invoice-*` tests.
+  reached Xero, the request was withdrawn, a larger one stands, or amounts are
+  lost. It is rebuilt only where no queued row survives and its key matches.
+- **Limits.** A mark stops only its request: after a REFUSED one, a later share
+  bills the change's full total. A finished repeat names no share. A try on the
+  wire may arrive late. A gap invoice naming no changes is seen on
+  its anchor only, an unmarked hand-made one never. Old versions skip guards.
+- Tests: `xero-supplementary-invoice-*`.
 
 ## INV-PAY-140
 
