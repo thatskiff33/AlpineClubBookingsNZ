@@ -148,7 +148,7 @@ const centsOf = (refunds: readonly RecordedCardRefundRow[]) => refunds.reduce((s
  *   No more than the approval leaves after its row and its bank part.
  * - `within` the row: one of its own slices, still reading as unsent. The row's amount has counted that money already.
  *
- * Until #846 Stripe was asked before the claim, and until early July 2026 a failed approval could be approved again. With
+ * Until #846 Stripe was asked before the claim, and for a time after it a failed approval could be approved again. With
  * no row and no parts recorded (audits record them since 6 October 2026, #3827), refunds made while the appeal waited are
  * its own only where together they are exactly what was approved. STATED LIMIT: another refund of exactly that amount made
  * in that time, with no record of what it was for, cannot be told apart from it.
@@ -369,7 +369,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       // What the audit alone records; a refund of it that failed later has a row of its own, which is the rest.
       const unqueuedCents = Math.min(owedCents, auditedCents);
       const refusedCents = Math.min(unqueuedCents, unsentCentsOf((slicesById.get(audited?.id ?? "") ?? []).filter((slice) => slice.stripeKeySuffix)));
-      const inFlight = open.filter(isPaymentRecoveryOperationInFlight);
+      const inFlight = open.filter((row) => isPaymentRecoveryOperationInFlight(row) && unsentOf([row]) > 0);
       outcomes.set(request.id, {
         ...NOTHING_OWED,
         cardRefundState: unqueuedCents ? "not_queued" : inFlight.length ? "retrying" : "dead",

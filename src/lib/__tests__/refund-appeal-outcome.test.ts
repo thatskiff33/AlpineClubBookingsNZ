@@ -253,6 +253,14 @@ describe("what the records support on an approved appeal", () => {
           "6000 of the card refund is still owed, and is not being retried.",
         ]);
       });
+      it("a row with nothing left to send is not what is being retried", async () => {
+        const stopped = operation({ ...failed(refundId("now"), null), amountCents: 6_000, status: "FAILED", attempts: 5, nextRetryAt: null, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 6_000, madeByOperationId: null }] });
+        const sent = { ...rest([{ paymentTransactionId: "txn-new", amountCents: 4_000 }]), status: "PENDING", succeededAt: null };
+        const store = db(approval({ operations: [sent, stopped], refunds: [{ ...parts[0], status: "failed" }, parts[1]], refundedAmountCents: 4_000 }));
+        const outcome = (await readApprovedAppealOutcomes(store as never, [appeal])).get(appeal.id)!;
+        expect(outcome).toMatchObject({ cardRefundState: "dead", cardRefundStoppedCents: 0 });
+        expect(refundAppealOutstandingLines(outcome, String)).toEqual(["6000 of the card refund is still owed, and is not being retried."]);
+      });
       it("what the cap cuts off beyond the part made at once has no refund recorded", async () => {
         const whole = operation({ status: "FAILED", attempts: 5, nextRetryAt: null, createdAt: ANSWERED, amountCents: 10_000, allocationPlan: WHOLE });
         const store = db(approval({ operations: [whole], refunds: [parts[0]], refundedAmountCents: 9_000 }));
