@@ -20,7 +20,8 @@
  * the reconcile re-takes the Payment row it holds.
  */
 import { ManualRefundTaskStatus, PaymentStatus, PaymentTransactionKind, PaymentSource, type Prisma } from "@prisma/client";
-import { isLaterTransfersTask, LATE_CASH_AFTER_NEVER_ARRIVED_MARK, LATER_CASH_HAND_BACK_KEY_PREFIX, listsEveryPaymentOf } from "@/lib/late-cash-task-marks";
+import { mayHoldMoneyOf, raisedByOlderServer, type RaisedLateCashTask, readNeverArrivedHistories } from "@/lib/late-cash-never-arrived-history";
+import { isLaterTransfersTask, LATER_CASH_HAND_BACK_KEY_PREFIX } from "@/lib/late-cash-task-marks";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import {
   HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE,
@@ -154,30 +155,22 @@ export async function putNeverArrivedReceiptBack(
   await recount(tx, journal, paymentId);
 }
 
-/**
- * Whether a newer task may hold the same money as this one, closed as never
- * arrived before it was raised, so the two can't both be owed.
- * One that lists every payment this task recorded was sized with this task's cents
- * taken off, so both can stand. One that does not, or that an older server raised
- * (it records none), may be the real transfer. Its key naming this task counts
- * whatever the two clocks say. An older server's reopen clears `completedAt`: then
- * every task raised after this one is asked.
- */
-export async function newerLateCashTaskMayHoldMoneyOf(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<boolean> {
-  if (task.paymentId === null) return false;
-  const since = await tx.manualRefundTask.findMany({
-    where: {
-      paymentId: task.paymentId,
-      id: { not: task.id },
-      occurrenceKey: { startsWith: LATER_CASH_HAND_BACK_KEY_PREFIX },
-      OR: [{ occurrenceKey: { endsWith: `${LATE_CASH_AFTER_NEVER_ARRIVED_MARK}${task.id}` } }, { createdAt: { gte: task.completedAt ?? task.createdAt } }],
-    },
-    select: { lateCashXeroPaymentIds: true },
-  });
-  return since.some((newer) => !listsEveryPaymentOf(task, newer.lateCashXeroPaymentIds));
-}
+/** The payment's tasks for later transfers, as `mayHoldMoneyOf` asks about them. */
+const LATER_TRANSFERS_TASK_SELECT = { id: true, occurrenceKey: true, createdAt: true, lateCashXeroPaymentIds: true, lateCashReceiptId: true } as const;
 
 type ClosedNeverArrivedTask = { id: string; paymentId: string | null; createdAt: Date; completedAt: Date | null; lateCashXeroPaymentIds: readonly string[] };
+
+/** Whether another task on the payment may hold the money of this one, closed as never arrived, so the two can't both be owed (`mayHoldMoneyOf`). */
+export async function newerLateCashTaskMayHoldMoneyOf(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<boolean> {
+  if (task.paymentId === null) return false;
+  const others = await tx.manualRefundTask.findMany({
+    where: { paymentId: task.paymentId, id: { not: task.id }, occurrenceKey: { startsWith: LATER_CASH_HAND_BACK_KEY_PREFIX } },
+    select: LATER_TRANSFERS_TASK_SELECT,
+  });
+  if (others.length === 0) return false;
+  const history = (await readNeverArrivedHistories(tx, [task])).get(task.id)!;
+  return others.some((other) => mayHoldMoneyOf(task, history, other));
+}
 
 /** The reopen's refusal while a newer task may hold this one's money. */
 export async function refuseIfNewerLateCashTask(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<void> {
@@ -187,20 +180,17 @@ export async function refuseIfNewerLateCashTask(tx: Prisma.TransactionClient, ta
 /**
  * The other side of that refusal, for what an older server did during an upgrade or a rollback: it put a task closed
  * as never arrived back beside this newer one and marked it paid. That task is COMPLETED with `neverArrivedReceiptCents`
- * still set, which no completion here leaves (`CLEARED_FOUR_WAY_STATE`). If this task may hold the same money (the
- * rule above, from its side), paying it too would return one transfer twice, so its completion is refused and the
- * officer is told how to close it. Asked before the claim, under the completion's `lock(1)`.
+ * still set, which no completion here leaves (`CLEARED_FOUR_WAY_STATE`). If this task may hold the same money (the same
+ * rule, from its side), paying it too would return one transfer twice, so its completion is refused and the officer is
+ * told how to close it. One an older server raised is paid: it was sized with the other counted, so it holds none of
+ * that money. Asked before the claim, under the completion's `lock(1)`.
  */
-export async function refuseIfOlderServerPaidSameMoney(
-  tx: Prisma.TransactionClient,
-  task: { id: string; paymentId: string | null; occurrenceKey: string | null; createdAt: Date; lateCashXeroPaymentIds: readonly string[] },
-): Promise<void> {
-  if (task.paymentId === null || !isLaterTransfersTask(task)) return;
+export async function refuseIfOlderServerPaidSameMoney(tx: Prisma.TransactionClient, task: RaisedLateCashTask & { paymentId: string | null }): Promise<void> {
+  if (task.paymentId === null || !isLaterTransfersTask(task) || raisedByOlderServer(task)) return;
   const paid = await tx.manualRefundTask.findMany({
     where: { paymentId: task.paymentId, id: { not: task.id }, status: ManualRefundTaskStatus.COMPLETED, neverArrivedReceiptCents: { not: null } },
-    select: { id: true, createdAt: true, lateCashXeroPaymentIds: true },
+    select: { id: true, createdAt: true, completedAt: true, lateCashXeroPaymentIds: true },
   });
-  const sameMoney = paid.some((older) =>
-    (task.occurrenceKey?.endsWith(`${LATE_CASH_AFTER_NEVER_ARRIVED_MARK}${older.id}`) || task.createdAt >= older.createdAt) && !listsEveryPaymentOf(older, task.lateCashXeroPaymentIds));
-  if (sameMoney) throw new ManualBookingPaymentError(MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, 409);
+  const histories = await readNeverArrivedHistories(tx, paid);
+  if (paid.some((older) => mayHoldMoneyOf(older, histories.get(older.id)!, task))) throw new ManualBookingPaymentError(MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, 409);
 }

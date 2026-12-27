@@ -106,22 +106,12 @@ describe("closed as money that never arrived", () => {
     expect(nextKey([task(18_000, { occurrenceKey: KEY })], ["first", "other"])).toBe(KEY);
   });
 
-  it("MUTATION: a receipt an older server's reopen left at 0 reads as holding its cents, and no other does", () => {
+  it("MUTATION: a receipt an older server left at 0 reads as holding the cents named for it, and no other receipt does", () => {
     const zeroed = { id: "receipt-2", amountCents: 0, reason: "xero_invoice_cash_never_arrived:xero_invoice_later_cash" };
     const other = { id: "receipt-1", amountCents: 12_000, reason: null };
-    const putBack = neverArrived(18_000, { status: "OPEN", dismissalOutcome: null });
-    const restored = [other, { id: "receipt-2", amountCents: 18_000, reason: "xero_invoice_later_cash" }];
-    expect(receiptsAsPutBack([putBack], [other, zeroed], new Set())).toEqual(restored);
-    expect(receiptsAsPutBack([neverArrived(18_000)], [other, zeroed], new Set())).toEqual([other, zeroed]);
-    expect(receiptsAsPutBack([{ ...putBack, lateCashReceiptId: "receipt-1" }], [other, zeroed], new Set())).toEqual([other, zeroed]);
-  });
-
-  it("MUTATION: so does the receipt of a task an older server closed again as raised in error, and of no other closed task", () => {
-    const zeroed = { id: "receipt-2", amountCents: 0, reason: "xero_invoice_cash_never_arrived:xero_invoice_later_cash" };
-    const other = { id: "receipt-1", amountCents: 12_000, reason: null };
-    const restored = [other, { id: "receipt-2", amountCents: 18_000, reason: "xero_invoice_later_cash" }];
-    expect(receiptsAsPutBack([neverArrived(18_000)], [other, zeroed], new Set(["task-1"]))).toEqual(restored);
-    expect(receiptsAsPutBack([neverArrived(18_000)], [other, zeroed], new Set(["task-other"]))).toEqual([other, zeroed]);
+    expect(receiptsAsPutBack([other, zeroed], new Map([["receipt-2", 18_000]]))).toEqual([other, { id: "receipt-2", amountCents: 18_000, reason: "xero_invoice_later_cash" }]);
+    expect(receiptsAsPutBack([other, zeroed], new Map())).toEqual([other, zeroed]);
+    expect(receiptsAsPutBack([other, zeroed], new Map([["receipt-1", 18_000]]))).toEqual([other, zeroed]);
   });
 });
 

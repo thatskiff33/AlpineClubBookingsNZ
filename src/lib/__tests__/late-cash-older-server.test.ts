@@ -4,9 +4,10 @@
  * "OLDER SERVER" in `late-cash-never-arrived.realdb.test.ts`.
  */
 import { describe, expect, it } from "vitest";
+import type { NeverArrivedHistory } from "@/lib/late-cash-never-arrived-history";
 import { IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
 import type { LateCashTaskRow } from "@/lib/xero-inbound/late-cash-closed-tasks";
-import { asLastDismissed, countedByOlderServerCents } from "@/lib/xero-inbound/late-cash-older-server";
+import { asOlderServerLeft, countedByOlderServerCents } from "@/lib/xero-inbound/late-cash-older-server";
 
 const at = (hour: number) => new Date(Date.UTC(2026, 5, 30, hour));
 const LATER_KEY = "later-cash-hand-back:payment-1:";
@@ -57,9 +58,12 @@ describe("the cents an older server counted as dealt with that nobody dealt with
     expect(countedByOlderServerCents([neverArrived("mistake", 18_000, 9), byOlderServer("lowered", 1_000, 8)], [receipt("r-lowered", 19_000, 8)])).toBe(0);
   });
 
-  it("MUTATION: one the app closed again itself, by no officer, was closed before that task whatever its date says now", () => {
+  it("MUTATION: one put back and closed again since was counted from the day its receipt was first emptied, whatever its date says now", () => {
     const reclosed = neverArrived("mistake", 18_000, 20, { completedByMemberId: null });
-    expect(countedByOlderServerCents([reclosed, byOlderServer("real", 1_000, 8)], [MISTAKE_RECEIPT, receipt("r-real", 19_000, 8)])).toBe(18_000);
+    const older = [byOlderServer("real", 1_000, 8)];
+    const receipts = [MISTAKE_RECEIPT, receipt("r-real", 19_000, 8)];
+    expect(countedByOlderServerCents([{ ...reclosed, neverArrivedSince: at(5) }, ...older], receipts)).toBe(18_000);
+    expect(countedByOlderServerCents([{ ...reclosed, neverArrivedSince: at(9) }, ...older], receipts)).toBe(0);
   });
 
   it("MUTATION: each mistake is counted once across two tasks an older server raised, and each task is read with its own receipt", () => {
@@ -82,27 +86,67 @@ describe("the cents an older server counted as dealt with that nobody dealt with
   });
 });
 
-describe("a never-arrived task an older server put back and closed again as raised in error", () => {
-  const reasons = (reason: string | null) => new Map([["mistake", reason]]);
+describe("a never-arrived task an older server put back", () => {
+  type Closes = [from: number, until: number | null][];
+  const history = (lastReason: string | null, ...closes: Closes): NeverArrivedHistory => ({
+    lastReason, closes: closes.map(([from, until]) => ({ from: at(from), until: until === null ? null : at(until) })) as unknown as NeverArrivedHistory["closes"],
+  });
+  const read = (tasks: LateCashTaskRow[], ...histories: [string, NeverArrivedHistory][]) => {
+    const left = asOlderServerLeft(tasks, new Map(histories));
+    return { tasks: left.tasks, putBackCents: Object.fromEntries(left.putBackCents) };
+  };
+  /** As that server left it: put back at 10 and then nothing, or closed another way or paid at 11. */
+  const LEFT: [string, string, Partial<LateCashTaskRow>][] = [
+    ["still open", "never-arrived", { status: "OPEN", dismissalOutcome: null, completedAt: null, completedByMemberId: null }],
+    ["closed again as raised in error", "raised-in-error", { completedAt: at(11) }],
+    ["closed again as kept by the club", "club-keeps", { dismissalOutcome: "CLUB_KEEPS", completedAt: at(11) }],
+    ["marked paid", "never-arrived", { status: "COMPLETED", dismissalOutcome: null, completedAt: at(11) }],
+  ];
+  const PUT_BACK: Closes = [[5, 10]];
+  const newer = (id: string, hour: number, ids: string[], overrides: Partial<LateCashTaskRow> = {}) => task(id, 19_000, { createdAt: at(hour), lateCashXeroPaymentIds: ids, lateCashReceiptId: `receipt-${id}`, ...overrides });
 
-  it("MUTATION: reads as raised in error, as its last close left it, and is named so its receipt reads as put back", () => {
-    const { tasks, raisedInErrorIds } = asLastDismissed([MISTAKE, byOlderServer("real", 1_000, 8)], reasons("raised-in-error"));
-    expect(tasks).toEqual([{ ...MISTAKE, neverArrivedReceiptCents: null }, byOlderServer("real", 1_000, 8)]);
-    expect([...raisedInErrorIds]).toEqual(["mistake"]);
+  it("MUTATION: stands closed as never arrived when nobody put it back, since its receipt was first emptied", () => {
+    expect(read([MISTAKE], ["mistake", history("never-arrived", [5, null])])).toEqual({ tasks: [{ ...MISTAKE, neverArrivedSince: at(5) }], putBackCents: {} });
+    expect(read([MISTAKE], ["mistake", history(null, [5, null])]).tasks).toEqual([{ ...MISTAKE, neverArrivedSince: at(5) }]);
+    // Closed again by the app: counted from the first close, named by its last.
+    expect(read([MISTAKE], ["mistake", history("never-arrived", [3, 4], [5, null])]).tasks).toEqual([{ ...MISTAKE, neverArrivedSince: at(3) }]);
   });
 
-  it.each<[string, Map<string, string | null>]>([
-    ["its newest entry says never arrived", reasons("never-arrived")],
-    ["its newest entry names no reason", reasons(null)],
-    ["it has no entry", new Map()],
-    ["only another task's entry says raised in error", new Map([["real", "raised-in-error"]])],
-  ])("MUTATION: stays never arrived when %s", (_name, newest) => {
-    expect(asLastDismissed([MISTAKE], newest)).toEqual({ tasks: [MISTAKE], raisedInErrorIds: new Set() });
+  it("a task that never closed so reads as its row does", () => {
+    const plain = task("plain", 5_000);
+    expect(read([plain])).toEqual({ tasks: [plain], putBackCents: {} });
   });
 
-  it("MUTATION: only a task that reads as closed never arrived is re-read: one put back and still open keeps its cents", () => {
-    const open = neverArrived("mistake", 18_000, 5, { status: "OPEN", dismissalOutcome: null });
-    const keeps = neverArrived("mistake", 18_000, 5, { dismissalOutcome: "CLUB_KEEPS" });
-    expect(asLastDismissed([open, keeps], reasons("raised-in-error"))).toEqual({ tasks: [open, keeps], raisedInErrorIds: new Set() });
+  it.each(LEFT)("MUTATION: %s, with no other task for its money: it stands as it was left, and its receipt holds its cents", (_name, reason, overrides) => {
+    const left = { ...MISTAKE, ...overrides };
+    expect(read([left], ["mistake", history(reason, ...PUT_BACK)])).toEqual({ tasks: [{ ...left, neverArrivedReceiptCents: null }], putBackCents: { "receipt-mistake": 18_000 } });
+  });
+
+  it.each(LEFT)("MUTATION: %s, beside one this release raised while it was closed so: it counts for nothing still", (_name, reason, overrides) => {
+    const left = { ...MISTAKE, ...overrides };
+    const real = newer("real", 8, ["xero-real"]);
+    expect(read([left, real], ["mistake", history(reason, ...PUT_BACK)])).toEqual({
+      tasks: [{ ...left, status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", completedAt: at(5), neverArrivedSince: at(5) }, real], putBackCents: {},
+    });
+  });
+
+  it.each(LEFT)("MUTATION: %s, beside one an older server raised since: it stands, and that server's receipt holds its cents already", (_name, reason, overrides) => {
+    const left = { ...MISTAKE, ...overrides };
+    for (const hour of [8, 12]) {
+      const real = byOlderServer("real", 1_000, hour);
+      expect(read([left, real], ["mistake", history(reason, ...PUT_BACK)])).toEqual({ tasks: [{ ...left, neverArrivedReceiptCents: null }, real], putBackCents: {} });
+    }
+  });
+
+  it("MUTATION: a newer task that was itself closed as never arrived holds no money, so it changes nothing", () => {
+    const left = { ...MISTAKE, completedAt: at(11) };
+    const second = neverArrived("second", 7_000, 9, { createdAt: at(8) });
+    const both = read([left, second], ["mistake", history("raised-in-error", ...PUT_BACK)], ["second", history("never-arrived", [9, null])]);
+    expect(both).toEqual({ tasks: [{ ...left, neverArrivedReceiptCents: null }, { ...second, neverArrivedSince: at(9) }], putBackCents: { "receipt-mistake": 18_000 } });
+  });
+
+  it("puts nothing back for a task that wrote no receipt", () => {
+    const left = { ...MISTAKE, lateCashReceiptId: null, neverArrivedReceiptCents: 0, completedAt: at(11) };
+    expect(read([left], ["mistake", history("raised-in-error", ...PUT_BACK)]).putBackCents).toEqual({});
   });
 });

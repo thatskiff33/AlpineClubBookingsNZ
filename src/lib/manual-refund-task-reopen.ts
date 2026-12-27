@@ -18,7 +18,7 @@ import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
-import { receiptPutBackMetadata, recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
+import { MANUAL_REFUND_TASK_DISMISS_ACTION, receiptPutBackMetadata, recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
 import { recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
@@ -688,7 +688,7 @@ async function dismissalAgainstCancellation(
   });
   if (laterCancellation !== null) return "counted";
   const dismissal = await tx.auditLog.findFirst({
-    where: { entityType: "ManualRefundTask", entityId: task.id, action: "booking-payment.manual-refund-task.dismiss" },
+    where: { entityType: "ManualRefundTask", entityId: task.id, action: MANUAL_REFUND_TASK_DISMISS_ACTION },
     orderBy: { createdAt: "desc" },
     select: { metadata: true },
   });

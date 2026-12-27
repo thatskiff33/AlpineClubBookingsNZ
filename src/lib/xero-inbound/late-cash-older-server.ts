@@ -10,13 +10,14 @@
  * of it: $120 credited, a mistaken $180, then a real $190 gives a $10 task and a
  * $190 receipt. Those $180 were dealt with by nobody.
  *
- * CLOSED AGAIN AS RAISED IN ERROR. It can put a task closed as never arrived back
- * on the queue and close it again as raised in error: an officer saying the member
- * has that money. It leaves `neverArrivedReceiptCents` set, so the row still reads
- * as never arrived, and the next transfer would be owed a second time. Only the
- * dismissal's own audit entry says which close was the last.
+ * WHAT IT DID TO THE CLOSED TASK ITSELF. It can put a task closed as never arrived
+ * back on the queue, and then leave it open, close it again as raised in error or
+ * as money the club keeps, or mark it paid. It leaves `neverArrivedReceiptCents`
+ * set and the receipt at 0. Only the audit entries say what it did and when
+ * (`late-cash-never-arrived-history.ts`).
  */
-import { isLaterTransfersTask } from "@/lib/late-cash-task-marks";
+import { ManualRefundTaskDismissalOutcome, ManualRefundTaskStatus } from "@prisma/client";
+import { mayHoldMoneyOf, type NeverArrivedHistory, raisedByOlderServer } from "@/lib/late-cash-never-arrived-history";
 import type { HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { IB_LATER_CASH_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
@@ -24,16 +25,14 @@ import { isClosedAsNeverArrived, type LateCashTaskRow, raisedCentsOf } from "@/l
 
 type DatedReceipt = { id: string; reason: string | null; amountCents: number; createdAt: Date };
 
-/** A later transfer's task that recorded neither its payments nor its receipt: a server on the release before raised it. */
-const raisedByOlderServer = (task: LateCashTaskRow) => isLaterTransfersTask(task) && task.lateCashXeroPaymentIds.length === 0 && task.lateCashReceiptId === null;
-
 /**
- * Whether a task closed as never arrived was closed so when `raised` was. One the
- * app closed again itself (`recloseReplacedLateCash`, no officer) was closed
- * before that, whatever its date says now.
+ * Whether an older server had counted the cents of a task that reads as never arrived when it raised `raised`: from the
+ * day its receipt was first emptied, because that server counts the task the same open or closed.
  */
-const closedBefore = (closed: LateCashTaskRow, raised: LateCashTaskRow) =>
-  closed.completedByMemberId === null || (closed.completedAt !== null && closed.completedAt <= raised.createdAt);
+const countedWhenRaised = (closed: LateCashTaskRow, raised: LateCashTaskRow) => {
+  const since = closed.neverArrivedSince ?? closed.completedAt;
+  return since !== null && since <= raised.createdAt;
+};
 
 /** The receipt such a task was raised with: written just before it, after the one before it was raised, and named by no task. */
 function receiptRaisedWith<R extends DatedReceipt>(task: LateCashTaskRow, previous: LateCashTaskRow | undefined, unnamed: readonly R[]): R | undefined {
@@ -56,22 +55,41 @@ export function countedByOlderServerCents(tasks: readonly LateCashTaskRow[], rec
   return raised.reduce((counted, task, index) => {
     const receipt = receiptRaisedWith(task, raised[index - 1], unnamed);
     const shortCents = Math.max(0, (receipt?.amountCents ?? 0) - handBackRaisedCents(task));
-    const uncountedCents = Math.max(0, raisedCentsOf(neverArrived.filter((closed) => closedBefore(closed, task))) - counted);
+    const uncountedCents = Math.max(0, raisedCentsOf(neverArrived.filter((closed) => countedWhenRaised(closed, task))) - counted);
     return counted + Math.min(shortCents, uncountedCents);
   }, 0);
 }
 
 const RAISED_IN_ERROR: HandBackDismissReason = "raised-in-error";
 
+/** Closed as never arrived by this release, an officer's close or the app's own, and by nobody another way since. */
+const standsAsNeverArrived = (task: LateCashTaskRow, history: NeverArrivedHistory | undefined) => isClosedAsNeverArrived(task) && history?.lastReason !== RAISED_IN_ERROR;
+
 /**
- * The tasks as their LAST dismissal left them, and which of them read differently for it. `newestReasons` is what the
- * newest dismissal entry of each task recorded (`newestDismissReasons`). A close as never arrived by this release, an
- * officer's or the app's own, records `never-arrived`; so one that reads as never arrived but was last dismissed as
- * raised in error was closed so by an older server. It is read as that: dealt with for ever, the officers told once
- * when its payments change (`restingOnClosedTasks`), and its receipt as holding its cents again (`receiptsAsPutBack`),
- * which a reopen here puts right in the records. A task with no entry, or any other reason, stands as its row reads.
+ * The payment's tasks as they stand once what an older server did to one closed as never arrived is read for what it is.
+ * `histories` holds every task with `neverArrivedReceiptCents` set (`readNeverArrivedHistories`). One that still stands
+ * closed so reads as its row does. One that server put back:
+ *
+ * - READS AS NEVER ARRIVED STILL while a task this release raised may hold its money: that one was sized with it counting
+ *   for nothing, so counting both would hide the next transfer. A task itself closed as never arrived holds none.
+ * - OTHERWISE STANDS AS THAT SERVER LEFT IT, open, paid, kept or raised in error, and its receipt reads as holding its
+ *   cents again (`putBackCents`). Not where that server has raised a task since: the receipt it wrote is for all the cash
+ *   no receipt held, these cents too.
  */
-export function asLastDismissed(tasks: readonly LateCashTaskRow[], newestReasons: ReadonlyMap<string, string | null>): { tasks: LateCashTaskRow[]; raisedInErrorIds: ReadonlySet<string> } {
-  const raisedInErrorIds = new Set(tasks.filter((task) => isClosedAsNeverArrived(task) && newestReasons.get(task.id) === RAISED_IN_ERROR).map((task) => task.id));
-  return { tasks: tasks.map((task) => (raisedInErrorIds.has(task.id) ? { ...task, neverArrivedReceiptCents: null } : task)), raisedInErrorIds };
+export function asOlderServerLeft(rows: readonly LateCashTaskRow[], histories: ReadonlyMap<string, NeverArrivedHistory>): { tasks: LateCashTaskRow[]; putBackCents: ReadonlyMap<string, number> } {
+  const putBackCents = new Map<string, number>();
+  const tasks = rows.map((row): LateCashTaskRow => {
+    const history = histories.get(row.id);
+    if (row.neverArrivedReceiptCents === null || !history) return row;
+    const neverArrivedSince = history.closes[0].from;
+    if (standsAsNeverArrived(row, history)) return { ...row, neverArrivedSince };
+    const holders = rows.filter((other) => mayHoldMoneyOf(row, history, other));
+    if (holders.some((other) => !raisedByOlderServer(other) && !standsAsNeverArrived(other, histories.get(other.id)))) {
+      const completedAt = history.closes.at(-1)!.from;
+      return { ...row, status: ManualRefundTaskStatus.DISMISSED, dismissalOutcome: ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR, completedAt, neverArrivedSince };
+    }
+    if (row.lateCashReceiptId !== null && !holders.some(raisedByOlderServer)) putBackCents.set(row.lateCashReceiptId, row.neverArrivedReceiptCents);
+    return { ...row, neverArrivedReceiptCents: null };
+  });
+  return { tasks, putBackCents };
 }
