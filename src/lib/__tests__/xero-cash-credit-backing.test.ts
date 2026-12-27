@@ -306,7 +306,7 @@ describe("a grant counts net of what was deducted from its own credit (#5682)", 
 
 describe("readingIsSettled: when a reading of Xero's balance can be judged (#5682, INV-SSOT)", () => {
   const backing = (over: Partial<XeroCashCreditBacking>): XeroCashCreditBacking => ({
-    freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
+    freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], overlapMarks: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
   });
   const settled = (b: XeroCashCreditBacking, readAt = READ_AT) => readingIsSettled(conversionRoom(30_000, b), b, readAt);
 
@@ -321,7 +321,7 @@ describe("readingIsSettled: when a reading of Xero's balance can be judged (#568
 
 describe("duplicateAdvice: the one figure for cents a grant may have credited twice (#5682, INV-SSOT)", () => {
   const converted = (grants: XeroCashCreditBacking["earlierGrants"], over: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-    freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: grants, appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
+    freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: grants, overlapMarks: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
   });
   const advice = (remainingCents: number, b: XeroCashCreditBacking) => duplicateAdvice(conversionRoom(remainingCents, b), b);
 
@@ -357,7 +357,7 @@ describe("duplicateAdvice: the one figure for cents a grant may have credited tw
 
 describe("conversionRoom: the one room-to-convert rule (#5204 review, INV-SSOT)", () => {
   const backing = (over: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-    freeCentsByMember: new Map(), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
+    freeCentsByMember: new Map(), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], overlapMarks: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
   });
 
   it("is the whole balance with nothing converted, and none while any credit is returning", () => {

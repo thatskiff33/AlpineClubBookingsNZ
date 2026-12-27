@@ -3,7 +3,8 @@ import type { Overpayment, Prepayment } from "xero-node";
 import type { XeroCashCreditKind } from "@prisma/client";
 import { earlierGrant, earlierGrants } from "./support/earlier-grants";
 import { matchesWhere } from "./support/prisma-where";
-import type { EarlierGrant } from "@/lib/xero-cash-credit-earlier-grants";
+import { requireCalendarDate } from "@/lib/club-time";
+import type { DocumentOverlapMark, EarlierGrant, GrantOverlapMark } from "@/lib/xero-cash-credit-earlier-grants";
 
 // #5204: the cash-credit refresh and queue with the provider and the database
 // stubbed. The real-database write and race cases are
@@ -15,7 +16,7 @@ const h = vi.hoisted(() => ({
   client: vi.fn(),
   // #5204: what the app's credit says each document backs; proved in `xero-cash-credit-backing.test.ts`.
   backing: vi.fn(async (_db: unknown, ids: readonly string[]) =>
-    new Map(ids.map((id) => [id, { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, overlapMarks: [], earlierGrants: [] as EarlierGrant[] }]))),
+    new Map(ids.map((id) => [id, { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, overlapMarks: [] as DocumentOverlapMark[], earlierGrants: [] as EarlierGrant[] }]))),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroCashCredit: { findMany: h.findMany } } }));
@@ -536,12 +537,12 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
 
   // INV-PAY-186: a mark is on the grant, so it shows beside every document the grant counts against.
   it("lists each mark that an overlap was sorted in Xero, naming its own request and the grant's", async () => {
-    const own = { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000, remainingCents: 6_000 } as const;
+    const own = { kind: "OVERPAYMENT", documentDate: requireCalendarDate("2026-06-01"), totalCents: 30_000, remainingCents: 6_000 } as const;
     const other = { kind: "PREPAYMENT", documentDate: null, totalCents: 2_500, remainingCents: 2_500 } as const;
-    const marks = [{ requestId: "mark-1", amountCents: 4_000, pending: false, document: { id: "row-op-1", ...own } }, { requestId: "mark-2", amountCents: 1_000, pending: true, document: { id: "elsewhere", ...other } }];
+    const marks: GrantOverlapMark[] = [{ requestId: "mark-1", amountCents: 4_000, pending: false, document: { id: "row-op-1", ...own } }, { requestId: "mark-2", amountCents: 1_000, pending: true, document: { id: "elsewhere", ...other } }];
     h.backing.mockResolvedValueOnce(new Map([
       ["row-op-1", { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [earlierGrant(10_000, { marks })], overlapMarks: [
-        { mark: marks[0], grant: earlierGrant(10_000) },
+        { mark: marks[0]!, grant: earlierGrant(10_000) },
         // Recorded here for a member the contact was linked to then: it still counts here, so it is listed to withdraw.
         { mark: { requestId: "mark-3", amountCents: 2_000, pending: false, document: { id: "row-op-1", ...own } }, grant: earlierGrant(5_000, { requestId: "grant-2", memberId: "m2" }) },
       ] }],
