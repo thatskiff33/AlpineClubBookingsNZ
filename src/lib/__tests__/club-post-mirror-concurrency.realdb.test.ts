@@ -40,7 +40,7 @@
  * 11. A share accepted whose stamp retries AND the final record all fail
  *    leaves no request, so a later sweep sends nothing.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { SERVERNZ_EXPECTED_SERVER_VERSION } from "@/lib/servernz-api-version";
@@ -218,7 +218,7 @@ type Latch = ReturnType<typeof latch>;
     const [{ PrismaClient: Client }, { createPrismaPgAdapter }] = await Promise.all([
       import("@prisma/client"), import("@/lib/prisma-adapter"),
     ]);
-    observer = releaseOnDisconnect(new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
+    observer = releaseOnDisconnect(new Client<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
     await observer.$connect();
   });
 

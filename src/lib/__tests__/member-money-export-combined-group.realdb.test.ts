@@ -93,7 +93,7 @@ async function generations(chargeIdentity: string) {
     await scratch.owner.query(`INSERT INTO "Lodge" VALUES ($1)`, [LODGE]);
     const { PrismaClient: Prisma } = await import("@prisma/client");
     const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    appPrisma = new Prisma({ adapter: createPrismaPgAdapter(scratch.appUrl) });
+    appPrisma = new Prisma<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(scratch.appUrl) });
     app = new Client({ connectionString: scratch.appUrl });
     await app.connect();
   }, MEMBER_MONEY_SCRATCH_HOOK_TIMEOUT_MS);

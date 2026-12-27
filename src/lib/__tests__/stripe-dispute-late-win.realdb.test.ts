@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { postHandBackObligation } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
@@ -389,7 +389,7 @@ const liveHandBackDebts = (taskId: string) => db.memberMoneyEvent.count({ where:
   async function hold(sql: (tx: Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0]) => Promise<unknown>) {
     const { PrismaClient: Client } = await import("@prisma/client");
     const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    const blocker = new Client({ adapter: createPrismaPgAdapter(process.env.CONCURRENCY_RACE_DATABASE_URL) });
+    const blocker = new Client<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(process.env.CONCURRENCY_RACE_DATABASE_URL) });
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     let locked!: () => void;

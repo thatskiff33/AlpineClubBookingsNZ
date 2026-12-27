@@ -62,6 +62,7 @@ import { describe, expect, it } from "vitest";
 import { PRISMA_CLIENT_GLOBAL_OMIT } from "@/lib/prisma-global-omit";
 import { blankLiterals, stripComments } from "@/lib/__tests__/support/strip-comments";
 import { balancedBrackets } from "./support/balanced-brackets";
+import { TYPE_ARGUMENTS } from "./support/prisma-client-construction";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 const INVARIANT_ID = "INV-PRIV-022";
@@ -419,7 +420,7 @@ const MERGE_ENGINE_CALLERS: Readonly<Record<string, string>> = {
 
 type Finding = { rule: string; file: string; detail: string };
 
-/** Every `new …PrismaClient(` call, including aliased and namespaced ones. */
+/** Every `new …PrismaClient(` call: aliased, namespaced, or with a type argument (ALP-1209). */
 function prismaConstructorStarts(code: string): number[] {
   if (!code.includes("PrismaClient")) return [];
   // Read over masked text, so a constructor named in a string is not one and
@@ -433,7 +434,7 @@ function prismaConstructorStarts(code: string): number[] {
     .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
     .join("|");
   const pattern = new RegExp(
-    String.raw`\bnew\s+(?:[A-Za-z_$][\w$]*\s*\.\s*)*(?:${alternation})\s*\(`,
+    String.raw`\bnew\s+(?:[A-Za-z_$][\w$]*\s*\.\s*)*(?:${alternation})\s*${TYPE_ARGUMENTS}\(`,
     "g",
   );
   return [...structure.matchAll(pattern)].map((match) => match.index! + match[0].length);
@@ -1040,6 +1041,10 @@ describe(`member dietary access census scanner (${INVARIANT_ID}) — mutation pr
       `const client = new PrismaClient({ adapter: a() });`,
       `import * as P from "@prisma/client";\nconst client = new P.PrismaClient({ adapter: a() });`,
       `import { PrismaClient as Db } from "@prisma/client";\nconst client = new Db({ adapter: a() });`,
+      `const client = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: a() });`,
+      `const client = new PrismaClient<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: a() });`,
+      `const client = new PrismaClient<{ adapter: A; log: L }>({ adapter: a() });`,
+      `const client = new PrismaClient<{ adapter: A; omit: { lodge: { name: true } } }>({ adapter: a() });`,
     ]) {
       expect(rulesOf(source), source).toContain("constructor");
     }

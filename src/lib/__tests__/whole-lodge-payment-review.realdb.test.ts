@@ -5,7 +5,7 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
  * provider transport are doubled; credit/price/settlement posting is real.
  * Opt in through the disposable concurrency harness, never a developer DB.
  */
-import { PrismaClient, Role } from "@prisma/client";
+import { type Prisma, PrismaClient, Role } from "@prisma/client";
 import type { Invoice } from "xero-node";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -135,8 +135,8 @@ async function readBooking() {
     role = declareEnvironmentRoleForSuite("non-production");
     ({ prisma } = await import("@/lib/prisma"));
     const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    observer = releaseOnDisconnect(new PrismaClient({ adapter: createPrismaPgAdapter(URL) }));
-    holder = releaseOnDisconnect(new PrismaClient({ adapter: createPrismaPgAdapter(URL) }));
+    observer = releaseOnDisconnect(new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(URL) }));
+    holder = releaseOnDisconnect(new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(URL) }));
     approval = await import("@/lib/school-booking-request");
     attach = await import("@/lib/card-intent-attach");
     batch = await import("@/lib/booking-batch-modification-service");

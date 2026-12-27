@@ -1434,10 +1434,10 @@ export async function reconcileBedAllocationsForBookingWithLodgeLockHeld({
 }
 
 /**
- * Composition boundary for a transaction that already owns global lock(1)
- * but has not yet acquired the booking's lodge key. It resolves that key under
- * the global lock, acquires the lodge tier, then delegates to the fully-held
- * implementation. Call this before any member-family lock is acquired.
+ * Composition boundary for a transaction that already owns global lock(1): it
+ * takes the booking's lodge key, then delegates. Call it before any member lock.
+ * A caller that writes an existing booking row first must already hold that key
+ * (ALP-1197: lodge-key-only writers wait in the other order); retaking it is safe.
  */
 export async function reconcileBedAllocationsForBookingWithGlobalLockHeld(
   input: ReconcileBedAllocationsForBookingInput & {
