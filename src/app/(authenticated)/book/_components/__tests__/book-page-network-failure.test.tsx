@@ -76,8 +76,9 @@ function jsonResponse(body: unknown, ok = true) {
   return { ok, status: ok ? 200 : 400, json: async () => body } as Response;
 }
 
-/** `createRejects` counts how many create posts lose their reply. */
-function stubFetch(opts: { quoteRejects?: number; createRejects?: number }) {
+/** `createRejects` counts how many create posts lose their reply; `limitFirstStay` answers 429 to the first check for free beds. */
+function stubFetch(opts: { quoteRejects?: number; createRejects?: number; limitFirstStay?: boolean }) {
+  let limited = opts.limitFirstStay;
   let quoteRejects = opts.quoteRejects ?? 0;
   let createRejects = opts.createRejects ?? 0;
   vi.stubGlobal(
@@ -114,6 +115,10 @@ function stubFetch(opts: { quoteRejects?: number; createRejects?: number }) {
         });
       }
       if (u.includes("/api/availability/check")) {
+        if (limited) {
+          limited = false;
+          return Response.json({ error: "Too many requests. Please try again later." }, { status: 429 });
+        }
         return jsonResponse({ minAvailable: 10, nightDetails: [] });
       }
       if (u.includes("/api/booking-policies/check")) return jsonResponse({ valid: true });
@@ -148,6 +153,18 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it("keeps a rate-limited stay on dates and lets the member retry the same stay", async () => {
+  stubFetch({ limitFirstStay: true });
+  render(<BookPage />);
+  fireEvent.click(await screen.findByText("pick test dates"));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/could not check the free beds.*wait a minute, then choose the dates again/i));
+  expect(screen.queryByText("add test guest")).not.toBeInTheDocument();
+  expect(screen.queryByText("Continue to waitlist")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("pick test dates"));
+  expect(await screen.findByText("add test guest")).toBeEnabled();
+  expect(screen.getByRole("alert")).toBeEmptyDOMElement();
 });
 
 describe("the booking wizard after a dropped connection (#4942)", () => {

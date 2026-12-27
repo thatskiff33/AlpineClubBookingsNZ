@@ -11,6 +11,7 @@ import { parseDateOnly } from "@/lib/date-only";
 // the engine's pinned values through unchanged.
 const h = vi.hoisted(() => ({
   auth: vi.fn(),
+  counter: vi.fn(),
   requireActiveSessionUser: vi.fn(),
   isMemberEligibleToBookLodge: vi.fn(),
   getDefaultLodgeId: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("@/lib/capacity", () => ({
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $queryRaw: h.counter,
     lodge: { findUnique: h.lodgeFindUnique },
   },
 }));
@@ -50,11 +52,26 @@ function makeRequest(params: Record<string, string>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.counter.mockImplementation(async (_sql, _key, resetAt) => [{ count: 60, resetAt }]);
   h.auth.mockResolvedValue({ user: { id: "member-1" } });
   h.requireActiveSessionUser.mockResolvedValue(null);
   h.isMemberEligibleToBookLodge.mockResolvedValue(true);
   h.getDefaultLodgeId.mockResolvedValue("lodge-a");
   h.getLodgeCapacity.mockResolvedValue(TEST_LODGE_CAPACITY);
+});
+
+it("refuses the 61st stay check before reading the session or capacity", async () => {
+  h.counter.mockImplementationOnce(async (_sql, _key, resetAt) => [{ count: 61, resetAt }]);
+  h.checkCapacity.mockResolvedValue({ minAvailable: 4, nightDetails: [] });
+  const request = makeRequest({ checkIn: "2026-08-10", checkOut: "2026-08-11" });
+  request.headers.set("x-real-ip", "192.0.2.1");
+  const response = await GET(request);
+  expect(response.status).toBe(429);
+  expect(response.headers.get("Retry-After")).toBe("60");
+  expect(h.counter.mock.calls[0]?.[1]).toBe("stay-availability:192.0.2.1");
+  expect(h.auth).not.toHaveBeenCalled();
+  expect(h.checkCapacity).not.toHaveBeenCalled();
+  expect(h.getLodgeCapacity).not.toHaveBeenCalled();
 });
 
 describe("GET /api/availability/check — held-night occupiedBeds pinning (issue #155)", () => {
