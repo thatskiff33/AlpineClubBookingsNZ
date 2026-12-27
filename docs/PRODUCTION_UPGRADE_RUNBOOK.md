@@ -418,11 +418,11 @@ serving and no schema change has been applied.
 **What you are looking at.** One of two messages, if a migration had started. (If
 the error names no migration, go to the table of two variants below.) Which one
 you get depends on whether the migration file opens its own transaction with
-`BEGIN;`, not on what went wrong. Both were recorded from `prisma migrate deploy` (Prisma 7.10,
-PostgreSQL 16) with another session holding the lock.
+`BEGIN;`, not on what went wrong. Both were recorded from `prisma migrate deploy`
+(Prisma 7.10, PostgreSQL 16) with another session holding the lock.
 
 Message A, from a migration with no `BEGIN;` of its own. It names the lock
-timeout:
+timeout. A long `DbError { … }` line, left out here, repeats the same error:
 
 ```
 Applying migration `20261222125129_add_saved_card_claim_at`
@@ -476,9 +476,10 @@ example, with the container name and the first `STATEMENT` left out:
 - `canceling statement due to lock timeout`: it was a lock timeout. Carry on
   here.
 - `deadlock detected`: it was a deadlock. Carry on here; the recovery is the same.
-- Anything else: it was not a lock problem, and this section does not apply. That
-  line, with any `HINT` under it, is the real error. Clearing the row and
-  deploying again will meet it again until its cause is fixed.
+- Anything else: it was not a lock problem. That line, with any `HINT` under it,
+  is the real error. The only part of this section you need is the command in
+  step 3 below, which clears the failed row. Fix the cause before you run it and
+  deploy again, or the next deploy meets the same error.
 
 A lock timeout is a guard firing, not a broken migration. Since
 [#3377](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3377) the
