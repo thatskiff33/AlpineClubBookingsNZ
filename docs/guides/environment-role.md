@@ -524,8 +524,8 @@ the club's live site it must say **production**, with a green tick.
 
 An installation whose deployment declares **non-production** shows an amber
 **warning** there instead, saying: "If this is the club's live site, members are
-getting no email and Xero contact addresses are being replaced. Set
-APP_ENVIRONMENT_ROLE=production and restart." The checklist cannot know whether
+getting no email, Xero contact addresses are being replaced and the bounce mailbox
+is not being read. Set APP_ENVIRONMENT_ROLE=production and restart." The checklist cannot know whether
 a copy is the right answer, and the likeliest way to reach that state on the
 live site is a `.env` copied from `.env.example`. On a real copy — staging, a
 restore rehearsal, a laptop — press **Acknowledge** on the step. It stays

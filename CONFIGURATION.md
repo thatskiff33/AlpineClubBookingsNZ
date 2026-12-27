@@ -2034,9 +2034,9 @@ resolve `UNKNOWN`. Four things stop that becoming a silent outage:
 4. **Confirm the answer after the deploy.** On `/admin/settings/setup` the **Production
    Or Non-Production** step must read *production*, with a green tick. A
    deployment that declares non-production shows an amber warning there instead
-   (#4980) — "If this is the club's live site, members are getting no email and
-   Xero contact addresses are being replaced." — until an administrator
-   acknowledges it as a real copy. A copy forced by the safer override alone stays
+   (#4980) — "If this is the club's live site, members are getting no email, Xero
+   contact addresses are being replaced and the bounce mailbox is not being
+   read." — until an administrator acknowledges it as a real copy. A copy forced by the safer override alone stays
    complete, because an administrator chose it inside the app.
 
 For a deployment brought up by hand rather than through the deploy script, set
