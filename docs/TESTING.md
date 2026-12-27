@@ -1335,8 +1335,11 @@ the **whole** suite — wrapped invocations included, which is why the canary's
 `faketime -f '${{ matrix.offset }}' pnpm test …` counts — and fails when such a
 job has no `actions/checkout` step with `fetch-depth: 0`. A job that runs only
 **targeted** files (`pnpm exec vitest run <path>`) needs full history only when one of
-those files reads the repository's own history, which is why `migration-drift`
-and `data-migration-verification` are correct checking out shallow.
+those files reads the repository's own history, which is why
+`data-migration-verification` and `advisory-lock-races` are correct checking out
+shallow. The gate reads only the file a step names, not what that file imports,
+so `race-protocol-ci-job.test.ts` fails when a suite the race protocol imports
+runs git (ALP-1228).
 
 The fix when it fails is `fetch-depth: 0` on that job's checkout step. It is
 **not** making the test skip when history is missing: a test that quietly
