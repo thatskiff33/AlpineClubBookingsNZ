@@ -359,6 +359,8 @@ describe("XeroUnallocatedPaymentsPage", () => {
       expect(outOfStep.queryByRole("button", { name: "Mark as sorted in Xero" })).not.toBeInTheDocument();
       const marks = within(screen.getByRole("region", { name: "Marked as sorted in Xero" }));
       expect(marks.getByRole("listitem")).toHaveTextContent(/60\.00 of .*100\.00 granted on .*waiting for a different finance officer/);
+      // True of a part mark and of a waiting one alike.
+      expect(marks.getByText(/Once a mark is approved, this page stops asking for the marked amount to be deducted\. A mark still waiting for approval changes nothing yet\./)).toBeInTheDocument();
       expect(marks.queryByRole("button")).not.toBeInTheDocument();
     });
 

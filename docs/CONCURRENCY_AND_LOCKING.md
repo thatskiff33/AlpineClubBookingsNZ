@@ -109,7 +109,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 | --- | --- |
 | Per-owner hosting coverage | [The key (#2576)](#same-owner-coverage-takes-a-per-owner-key-2576) · [drain and incidents](#same-owner-coverage-the-drain-and-incident-reconciliation) · [across accounts](#same-owner-coverage-across-accounts-the-participant-fence-3039) · [claims and lease](#same-owner-coverage-drain-claims-and-the-owner-notification-lease) |
 | Per-trip hosting coverage | [Group Trip (#3039)](#group-trip-coverage-takes-a-per-trip-key-above-the-owner-key-3039) · [cover-invalidation revision (#5239)](#the-trips-cover-invalidation-revision-rides-the-trip-key-5239) |
-| Per-member credit ledger | [Global, lodge, member credit (#2262)](#three-tier-composition-global--lodge--member-credit-2262) · [credit restoration (#1636)](#credit-restoration-exactly-once-is-now-structural-1636) · [M5c credit writers (#4517)](#m5c-credit-writers-and-member-merges-credit-transfer-4517) |
+| Per-member credit ledger | [Global, lodge, member credit (#2262)](#three-tier-composition-global--lodge--member-credit-2262) · [credit restoration (#1636)](#credit-restoration-exactly-once-is-now-structural-1636) · [M5c credit writers (#4517)](#m5c-credit-writers-and-member-merges-credit-transfer-4517) · [marking an overlap as sorted in Xero (#5682)](#marking-an-overlap-as-sorted-in-xero-the-member-key-then-the-documents-key-5682) |
 | Membership application and applicant | [Approval mapping (E10)](#composition-application-approval-mapping-e10-1936) |
 | Roster date | [Roster writers (#2586)](#composition-roster-date-writers-2586) |
 | Minimum-stay policy set | [Composition (#2363)](#composition-minimum-stay-policy-set-2363) |
@@ -8896,6 +8896,11 @@ changes. Order is member, then document (`INV-LOCK-002`), and no key is new.
 - **A correction completing or cancelling** takes the grant's member key. Only
   completion adds room to convert.
 - **A refresh** takes no member key. Approval uses its own Xero reading.
+- **A member merge** try-locks both members' credit keys before it moves
+  anything and holds them to commit; a busy key fails the attempt. So no grant,
+  mark, deduction or lot moves under an approval or a withdrawal. One that
+  waited on the merged-away member's key then finds the request on the other
+  member and is refused, and the officer reviews it there.
 - **A booking's use of the document, or its return.** The use is stamped on its
   slice without a key. A return is marked on the slice before Xero changes and
   cleared after, each under the credit holder's member key, so Xero's balance
@@ -8907,8 +8912,12 @@ changes. Order is member, then document (`INV-LOCK-002`), and no key is new.
   is not seen, as on the page; the mark can be withdrawn.
 
 Registered in `advisory-lock-guard.test.ts`'s scoped inventory
-(`INV-LOCK-003`). Every case but a booking's use or return is proved against real
-PostgreSQL by `xero-cash-credit-duplicate-warnings.realdb.test.ts`.
+(`INV-LOCK-003`). `xero-cash-credit-duplicate-warnings.realdb.test.ts` races on
+real PostgreSQL a mark against a second approval, another mark, a deduction, a
+correction completing or cancelling, a conversion, another member's approval on
+the same document, and a refresh saved while the approval waits. A booking's use
+or return and a member merge are not raced there: they rest on the checks and
+keys above.
 
 ## A member's own money as a Xero receipt: the owner's key, then the document's key (#5527)
 

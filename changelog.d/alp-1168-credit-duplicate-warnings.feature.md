@@ -6,6 +6,9 @@
   Now the advice clears once the deduction comes off that credit. If finance
   settled it in Xero and the member was not paid it back, use **Mark as sorted in
   Xero**; a second officer approves the mark, and one officer can withdraw it. A
-  mark changes no credit. Two cases can leave the advice showing after the right
-  deduction: it came off another overpayment's credit, or the grant was for more
-  than the overpayment. The guide says what to do.
+  mark changes no credit. The second officer sees what Xero held and how much had left
+  it outside the app. Some cases can leave the advice showing after the right
+  deduction, for example when it came off another overpayment's credit, or off
+  the member's other credit, or when the grant was for more than the
+  overpayment. Convert what the page offers before settling the held-back part in
+  Xero: settled first, the rest can no longer be converted. The guide covers both.

@@ -672,7 +672,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await expect(approve(tooMuch)).rejects.toThrow(/nothing to mark/);
   });
 
-  it.each(["conversion", "mark"] as const)("race: a conversion of the held-back part as a mark is approved, %s first: the mark frees nothing to convert", async (first) => {
+  it.each(["conversion", "mark"] as const)("race: a conversion of the held-back part as a mark is approved, %s first: the mark is made and the conversion refused in either order", async (first) => {
     // Finance settled only $60.00 of the $100.00 held back, so $40.00 Kim already has as the grant is still in Xero.
     const xeroDocumentId = await seedOverpayment(30_000);
     await legacyGrant(10_000);

@@ -826,7 +826,16 @@ whose credit in the app no longer matches Xero:
   cancelled, or the completed correction is undone in Xero and the member gets
   the credit back, the advice returns.
 
-  Five cases to watch:
+  **Convert first, then settle.** Convert what the page offers, and have it
+  approved, before finance settles the held-back part in Xero. For example,
+  $400 was overpaid, $100 of it was granted and $200 converted. The page offers
+  $100 and holds back $100. If the held $100 is settled in Xero first, the
+  $100 left to convert is held back in its place. It then offers
+  nothing, and a mark is not offered either, because nothing asks for a
+  deduction. The member is owed that last $100: finance can only apply it by
+  hand in Xero.
+
+  Eight cases to watch:
 
   - The app cannot tell a deduction that removes the duplicate from one made
     for another reason, such as a fee. If a fee comes off the grant's credit,
@@ -840,6 +849,15 @@ whose credit in the app no longer matches Xero:
     document may then be listed as deducted in the app, and this entry stays.
     Do not deduct again, and do not convert the other document again on the
     strength of it: either would leave the member with the wrong credit.
+  - A deduction can also come off the member's other credit, such as an older
+    goodwill credit with its own credit note, because that is taken first. The
+    member's balance is then right, but the grant and the converted credit are
+    both still whole, so this entry stays. Do not deduct again.
+  - A grant with no Xero receipt or credit note of its own can stay listed when
+    one deduction took both credit-note credit and the grant's credit, was
+    cancelled, and was then made again. The credit the cancellation gave back
+    counts as newer credit, so the second deduction can look as if it came off
+    that. Check the credit history and do not deduct again.
   - A grant for more than the document can stay listed after the right
     deduction. For example, $50 was overpaid and converted, and one $100 grant
     covered it and $50 of other money. Once $50 is deducted the member holds
@@ -853,6 +871,13 @@ whose credit in the app no longer matches Xero:
     or return, and the amount that can be converted can rise or fall with it.
     Check the credit history before deducting or converting on the strength of
     it.
+  - Credit on a credit note that was spent in Xero outside the app, and then
+    came back, is taken to be a deduction undone, because Xero does not say
+    whose cents returned. The advice may return although the deduction stands.
+    The app also sees only the difference between two refreshes. If a
+    correction is undone and the same amount is spent outside the app before
+    the next refresh, it sees no change, and the deduction still counts. Check
+    the credit note's history in Xero before converting.
 
   Only a deduction of converted credit beyond the part is listed as deducted
   in the app, and exactly that much can be converted again.
@@ -871,13 +896,18 @@ also paid back to the member, that is a real duplicate, even if the member has
 spent the grant itself: deduct the credit, and do not mark it.
 
 1. Under the advice, find the grant and click **Mark as sorted in Xero**. The
-   amount starts at the most you can mark: as much of the grant as may have
-   been settled in Xero on this document. That can be more than the page asks
-   to deduct. Mark only what finance settled. Give a reason and click **Send
+   amount starts at the most you can mark. That is the part of the grant beyond
+   what is held back now, as far as money has left the document in Xero outside
+   the app. It is never less than the page asks to deduct, even where nothing
+   has left Xero, so the amount shown is not proof that anything was settled.
+   Check the document in Xero and mark only what finance settled. Give a reason and click **Send
    for approval**.
 2. A different finance officer approves or rejects it under **Manual Credit
    Approvals** or on the member's **Account Credit** card, where it shows as
-   "No credit is added: overlap sorted in Xero". Approval reads the document
+   "No credit is added: overlap sorted in Xero". It also shows what the document
+   held at the last refresh, and how much had left it outside the app and is
+   not covered by an approved mark. Check that against Xero before approving:
+   if less has left than the mark says, reject it. Approval reads the document
    from Xero again. It refuses more than can still be marked, and
    refuses while a deduction of that credit is waiting for approval: decide
    the deduction first. It also refuses while credit from the document is

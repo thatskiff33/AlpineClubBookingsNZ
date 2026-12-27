@@ -6515,10 +6515,16 @@ one positive lot stamped with the document and queues nothing for Xero.
 credit count, and which those are depends on the credit:
 
 - with its own Xero receipt: deductions stamped with that receipt;
-- on a Xero credit note: the correction lines on that note, when the grant's
-  credit is the only one it funds, and no more than the note still shows as
-  written down: a correction undone in Xero gives the member its cents back. A
-  shared note does not say whose cents went, so nothing is counted;
+- on a Xero credit note: the correction lines on that note that still stand,
+  when the grant's credit is the only one it funds. The note's write-down rows
+  are replayed in the order they were written, and a row that gives cents back
+  (a cancelled correction, one undone in Xero, or outside spending that came
+  back) comes off the deductions first, because it does not say whose cents
+  returned. The note's net write-down is not used: outside spending would stand
+  in for a deduction that was undone, and those cents could be converted beside
+  the ones the member got back. The mirror writes only the net change between
+  two readings, so an undo hidden by equal outside spending between them is not
+  seen. A shared note does not say whose cents went, so nothing is counted;
 - with neither: the noteless deductions `freeCreditLots` places on it, up to
   what was deducted since the credit was written.
 
@@ -6540,7 +6546,13 @@ hold-back that left Xero's balance outside the app. That can be more than the
 advice to deduct, which stops at the converted credit. A mark writes no
 credit, journal entry, Xero operation or member notice, only an audit row. An
 approved mark ends the advice to deduct for its cents of that grant on every
-document and never frees room to convert.
+document and never frees room to convert. So where finance settles the
+held-back part before the rest is converted, that room stays lost and no mark
+is offered; the queue tells officers to convert first. While a mark waits, the
+approval screens show the second officer what the document held at the last
+refresh and how much had left it outside the app beyond approved marks
+(`overlapMarkXeroFigures`). That amount is left out when the queue would not
+judge the reading, and showing it makes no Xero call.
 
 **Out of step with the app.** The queue lists, above the table, each document
 whose credit disagrees with Xero (`xero-cash-credit-mismatches.ts`, from the
