@@ -11024,7 +11024,8 @@ lodge key or member key. Order (`INV-LOCK-002`):
    order, then re-reads all links and checks replacements before touching them.
    A newly discovered payment or open follow-up restarts discovery. Payment
    links precede other models, ordered by model, local id and role
-   (`inRestoreOrder`). `recordRetirementUndoneBy` writes the audit row, one for
+   (`inRestoreOrder`). Each bank payment's refunded total is then decided
+   under its row, by the recount's own `decideBankTransferRefundedTotal`. `recordRetirementUndoneBy` writes the audit row, one for
    each booking (officer, reason, organisation, note and each retirement
    lifted), in this transaction,
    and in the resolver's when it lifts the last links, so the markers never go
@@ -11035,6 +11036,19 @@ lodge key or member key. Order (`INV-LOCK-002`):
    leaves `retirementUndone` with `recountOwed`. A lost claim aborts that
    transaction with no side effect. The guard matters most for a refund
    request's note, whose void takes only its link row.
+
+**Total before the commit.** A paid cancel and a refund request's approval take
+`lock(1)`, then the Payment row, then read `refundedAmountCents` to work out
+what is left to refund. A live note beside a total that leaves it out would let
+either pay the note's refund again, while the recount runs or for as long as it
+keeps failing. So step 3 writes the total with the links. It makes no Xero
+call, and it counts the note's own link without needing the payment to have an
+invoice of its own. The recount after the commit still reads the note's
+allocations and sends any alert; a part of the note allocated to another
+payment's invoice comes back only then. Step 1 has no such gap: a follow-up is
+answered only while the payment's records hold the note's whole refund, and the
+refund allocation rebuilds the total from them in the same transaction. Card
+totals never follow a note (`INV-PAY-126`).
 
 **Counterparts.** The nightly follow-up and ordinary answer wait on `lock(1)`
 and re-read: follow-up first means Undo closes its item; Undo first leaves
@@ -11063,7 +11077,8 @@ retirement that names no hand-back is refused only above the payment's whole
 refund detail, since the records stood that way before. Where the records do not hold the note's
 refund beside the others, it also refuses, under the same locks, while a
 hand-back raised since the retirement is open, and while another note's
-follow-up may be for the same refund. A refund request's note is always asked
+follow-up may be for the same refund. A later bank transfer's own hand-back is left
+out (`isLateCashHandBack`): it is worked out from the new cash. A refund request's note is always asked
 about the hand-back; a card payment is never asked, as Stripe's refunds decide
 its total. A refund known only from its note (`knownOnlyFromThisNote`) comes
 back beside others of different amounts, noted before or since, up to what was

@@ -5611,37 +5611,39 @@ deduction).
 
 ## INV-PAY-189
 
-**Related:** **`INV-PAY-172`** (retirement), **`INV-ADDPAY-042`** (follow-up).
+**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**.
 
-- **Finance can undo a mistaken retirement** (#5678, owner decision
-  26 Dec 2026, option C), without a second officer: Finance edit, fresh sign-in,
-  a reason and the connected organisation confirmed.
-- **Read Xero first, outside transactions**, pinned to that organisation: a live
-  AUTHORISED or PAID sales credit note matching the recorded contact, currency,
-  amount and invoices.
+- **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
+  2026, option C), without a second officer: Finance edit, fresh sign-in, a
+  reason and the connected organisation confirmed.
+- **Read Xero first, outside transactions**, pinned to that organisation: a
+  live AUTHORISED or PAID sales credit note matching the recorded contact,
+  currency, amount and invoices.
 - **Refuse** a retirement not standing (`isStandingRetirement`: marker and
   stored DELETED), replacement cover, counted notes naming one hand-back that
   exceed what it paid, a total above what was paid, a create that could still
-  mint, a dismissed follow-up, or, when the records cannot hold its refund too,
-  an open hand-back raised since (always for a refund request's note; never by
-  card) or another note's follow-up that may be the same refund. Newer cover is
-  measured against refunds a refund note answers, older against every refund.
-- **Restore through the existing writers** (`undoRefundNoteRetirement`), never
+  mint, a dismissed follow-up, or, when the records cannot hold its refund, an
+  open hand-back raised since (not a later transfer's; always for a refund
+  request's note; never by card) or another note's follow-up that may be the
+  same refund. Newer cover is measured against refunds a refund note answers,
+  older against all.
+- **Restore through existing writers** (`undoRefundNoteRetirement`), never
   move money or create a note. `resolveManualRefundTask` completes the open
   follow-ups in id order (`retirement-undone`), another note's included when
-  both name one hand-back for one amount: detail, bank line, total, closure and
-  link commit together. Several picks share one note, restored by the last
+  both name one hand-back for one amount; detail, bank line, total, closure
+  and link commit together. The last pick restores a shared note
   (`reopenRetiredNoteForPicks`). An own key becomes `#undone:<taskId>`.
-- **Claim under `lock(1)`, sorted Payment rows, then links** (`INV-LOCK-001`,
-  `INV-LOCK-002`, `INV-LOCK-003`), checks repeated there. A lost claim writes
-  nothing. Finish recount never re-retires an undone link.
-- **Audit in the lifting transaction**
-  (`xero.refund_note.retirement_undone`): actor, reason, organisation, note and
-  each retirement lifted, one row a booking; the route adds the figures.
-- **Recount after commit** (`reconcileHandMadeNoteAfterRecording`); a late void
-  still applies. `retirementUndone.recountOwed` lets a retry finish it, and a
-  retry goes on to payments still retired. Card cash never changes;
-  account-credit notes are excluded.
+- **Claim under `lock(1)`, sorted Payment rows, then links** (`INV-LOCK-001`
+  to `INV-LOCK-003`), checks repeated. A lost claim writes nothing. A bank
+  payment's total is decided there (`decideBankTransferRefundedTotal`), so a
+  waiting cancel cannot pay it twice. Finish recount never re-retires an
+  undone link.
+- **Audit in the lifting transaction** (`xero.refund_note.retirement_undone`):
+  actor, reason, organisation, note, retirements lifted, one row a booking.
+- **Recount after commit** (`reconcileHandMadeNoteAfterRecording`); a late
+  void still applies. `retirementUndone.recountOwed` lets a retry finish it
+  and any payments still retired. Card cash never changes; account-credit
+  notes are excluded.
 - Pinned by `xero-refund-note-undo-retirement.test.ts`,
   `xero-refund-note-undo-retirement.realdb.test.ts` and
   `xero-refund-note-undo-retirement-route.test.ts`.

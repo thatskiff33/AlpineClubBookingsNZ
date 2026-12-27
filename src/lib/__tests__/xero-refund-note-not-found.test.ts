@@ -103,9 +103,12 @@ vi.mock("@/lib/xero-inbound/object-links", async (importOriginal) => ({
 }));
 vi.mock("@/lib/xero-inbound/modification-note-status-write", () => ({
   // The funnel, faked as an upsert: metadata merged where asked, a cancelled reading turning the row off.
-  writeCreditNoteLinks: async (_creditNoteId: string, links: LinkWrite[]) => {
+  // The retirement's guard (#5678) runs for real, before each link, on the fake database.
+  writeCreditNoteLinks: async (_creditNoteId: string, links: LinkWrite[], _alerts: unknown, _unproven: unknown, guard?: { check(tx: unknown, link: LinkWrite): Promise<void> }) => {
+    const { prisma } = await import("@/lib/prisma");
     h.writes.push(structuredClone(links));
     for (const link of links) {
+      await guard?.check(prisma, link);
       const stored = h.db.links.find((row) => linkKey(row) === linkKey(link));
       const metadata = link.mergeMetadata && stored ? { ...stored.metadata, ...link.metadata } : { ...link.metadata };
       const active = link.active ?? (metadata.status === "DELETED" || metadata.status === "VOIDED" ? false : stored?.active ?? true);
@@ -425,6 +428,40 @@ describe("retireRefundNoteXeroCannotFind: refusals change nothing (#5233)", () =
     expect(h.closings).toEqual([]);
     expect(stored(PAYMENT)?.active).toBe(false);
     expect(marker(stored(PAYMENT))).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false, retiredAt: RETIRED_AT });
+  });
+});
+
+describe("a retirement another officer reached first (#5678, INV-PAY-189)", () => {
+  /** The rest of the retirement still to write: a payment that points at the note only after the first link is written. */
+  const lateLinkAfter = (meanwhile: () => void) => {
+    payment({ id: "payment-late", bookingId: "booking-5", refundedAmountCents: 2_500 }, 2_500);
+    h.afterFirstWrite = () => {
+      h.db.payments.get("payment-late")!.xeroRefundCreditNoteId = NOTE;
+      meanwhile();
+    };
+  };
+  const own = () => h.db.links.find((row) => row.localId === PAYMENT)!;
+
+  it("MUTATION: another officer's newer retirement of the same note finishes the work; this one stops before its late link", async () => {
+    lateLinkAfter(() => { own().metadata = { ...own().metadata, retiredNotFoundInXero: { tenantId: TENANT, organisationName: ORGANISATION, actorId: "officer-2", recounted: false, retiredAt: "2026-07-01T00:00:05.000Z" } }; });
+    expect((await refusal()).sync).toEqual({ status: 409, message: expect.stringContaining("has been retired by another officer as well") });
+    expect(stored("payment-late")).toBeUndefined();
+    expect(h.closings).toEqual([]);
+  });
+
+  it("MUTATION: a retirement undone meanwhile is not written again on a late link", async () => {
+    lateLinkAfter(() => { Object.assign(own(), { active: true, metadata: { ...LIVE_METADATA, retirementUndone: { retiredAt: RETIRED_AT, undoneAt: "2026-07-01T00:00:05.000Z", recountOwed: true } } }); });
+    expect((await refusal()).sync).toEqual({ status: 409, message: expect.stringContaining("is not retired here, or its retirement was already undone") });
+    expect(stored("payment-late")).toBeUndefined();
+    expect(marker(own())).toBeNull();
+  });
+
+  it("MUTATION: Finish recount stops at a link an undo stopped part way already brought back", async () => {
+    Object.assign(own(), { active: false, metadata: { ...LIVE_METADATA, status: "DELETED", retiredNotFoundInXero: { tenantId: TENANT, organisationName: ORGANISATION, actorId: "officer-0", recounted: false, retiredAt: RETIRED_AT } } });
+    payment({ id: "payment-other", bookingId: "booking-2", refundedAmountCents: 4_000 }, 4_000);
+    link({ localId: "payment-other", metadata: { ...LIVE_METADATA, retirementUndone: { retiredAt: RETIRED_AT, undoneAt: "2026-07-01T00:00:05.000Z", recountOwed: true } } });
+    expect((await refusal()).sync).toEqual({ status: 409, message: expect.stringContaining("An officer has started to undo this retirement") });
+    expect(stored("payment-other")).toMatchObject({ active: true, metadata: { status: "AUTHORISED" } });
   });
 });
 
