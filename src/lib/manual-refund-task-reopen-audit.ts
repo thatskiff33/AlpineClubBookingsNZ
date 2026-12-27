@@ -118,7 +118,8 @@ type Lowering = { taskId: string; closedAt: Date; putBackAt: Date | null; cents:
 /**
  * The lowering one entry records, or none: it went back whole, or the entry does not say from when. None either for a
  * task closed because its money never arrived: no request can have paid from money the club was not holding. An older
- * server's entry does not say so, but leaves the task's figure (`shareLowered`).
+ * server's entry does not say so, but leaves the task's figure (`shareLowered`) until this release finishes that
+ * put-back. Its money counts as held again then, and a later put-back may name it.
  */
 function loweringIn({ entityId, createdAt, metadata }: ReopenEntry): Lowering[] {
   if (putsReceiptBack(metadata)) return [];
