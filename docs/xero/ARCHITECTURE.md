@@ -6552,9 +6552,10 @@ document and never frees room to convert. So where finance settles the
 held-back part before the rest is converted, that room stays lost and no mark
 is offered; the queue tells officers to convert first. While a mark waits, the
 approval screens show the second officer what the document held at the last
-refresh and how much had left it outside the app beyond approved marks
-(`overlapMarkXeroFigures`). That amount is left out when the queue would not
-judge the reading, and showing it makes no Xero call.
+refresh, how much had left it outside the app beyond approved marks and the
+credit converted from it, and any converted credit Xero no longer holds, which
+no mark settles (`overlapMarkXeroFigures`). Those amounts are left out when the
+queue would not judge the reading, and showing them makes no Xero call.
 
 **Out of step with the app.** The queue lists, above the table, each document
 whose credit disagrees with Xero (`xero-cash-credit-mismatches.ts`, from the

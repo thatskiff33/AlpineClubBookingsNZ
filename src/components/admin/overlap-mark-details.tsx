@@ -15,7 +15,7 @@ export interface OverlapMarkDetailFields {
   overlapGrantRequest?: { amountCents: number; createdAt: string; reviewedAt: string | null } | null;
   overlapXeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT"; documentDate: string | null; totalCents: number } | null;
   /** What Xero held on the document at the last refresh, while the mark waits. */
-  overlapXeroFigures?: { remainingCents: number; readAt: string; leftOutsideAppCents: number | null } | null;
+  overlapXeroFigures?: { remainingCents: number; readAt: string; leftOutsideAppCents: number | null; xeroShortOfCreditCents: number | null } | null;
   overlapWithdrawnAt?: string | null;
   overlapWithdrawnReason?: string | null;
 }
@@ -40,10 +40,13 @@ export function OverlapMarkDetails({ request }: { request: OverlapMarkDetailFiel
   const word = XERO_CASH_CREDIT_KIND_WORD[document.kind];
   const left = figures && (figures.leftOutsideAppCents === null
     ? "What has left it outside the app cannot be judged until any credit being returned to it is back and the list is then refreshed from Xero"
-    : `${formatCents(figures.leftOutsideAppCents, format)} of the ${word}'s ${formatCents(document.totalCents, format)} had left Xero outside the app and is not covered by an approved mark`);
+    : `${formatCents(figures.leftOutsideAppCents, format)} of the ${word}'s ${formatCents(document.totalCents, format)} had left Xero outside the app, beyond the credit converted from it, and is not covered by an approved mark`);
+  const short = figures?.xeroShortOfCreditCents
+    ? ` Xero also holds ${formatCents(figures.xeroShortOfCreditCents, format)} less than the credit converted from this ${word} that is still in the app. This mark does not settle that: find out why before you approve.`
+    : "";
   return (
     <span className="block text-sm">
-      {`Grant of ${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, creditGrantedAt(grant))}, beside the Xero ${xeroCashCreditDocumentText(document, format)}. ${figures ? `When Xero was last read, ${formatPayloadInstantDateTimeOrRaw(clubTime, figures.readAt)}, it held ${formatCents(figures.remainingCents, format)} on this ${word}. ${left}. ` : ""}Approve ${OVERLAP_MARK_WHEN_TEXT}`}
+      {`Grant of ${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, creditGrantedAt(grant))}, beside the Xero ${xeroCashCreditDocumentText(document, format)}. ${figures ? `When Xero was last read, ${formatPayloadInstantDateTimeOrRaw(clubTime, figures.readAt)}, it held ${formatCents(figures.remainingCents, format)} on this ${word}. ${left}.${short} ` : ""}Approve ${OVERLAP_MARK_WHEN_TEXT}`}
     </span>
   );
 }

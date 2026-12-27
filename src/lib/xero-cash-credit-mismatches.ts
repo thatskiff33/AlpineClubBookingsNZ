@@ -27,7 +27,7 @@
  * the document's credit to finish (`conversionRoom`'s RETURNING).
  */
 import type { Prisma, XeroCashCreditKind } from "@prisma/client";
-import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, readingIsSettled, type DuplicateAdvice, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { conversionRoom, duplicateAdvice, readingIsSettled, xeroShortOfCreditCents, type DuplicateAdvice, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 import type { CalendarDate } from "@/lib/club-time";
 import { RECEIPT_DUPLICATE_WINDOW_DAYS, RECEIPT_UNMATCHED_AFTER_DAYS, receiptUnmatched } from "@/lib/own-money-receipt-findings";
@@ -98,7 +98,6 @@ export function xeroCashCreditMismatches(
 ): XeroCashCreditMismatch[] {
   const word = KIND_WORD[document.kind];
   const mismatches: XeroCashCreditMismatch[] = [];
-  const appCents = backedCentsXeroHolds(backing);
   // The one room rule (`INV-SSOT`): what was never converted, and whether credit is on its way back.
   const room = conversionRoom(document.remainingCents, backing);
   // Mid-return, or on a refresh older than the last allocation change, either side may be short only because it moved.
@@ -120,10 +119,11 @@ export function xeroCashCreditMismatches(
         : `Credit from this ${word} was deducted in the app, but Xero still holds the money on the ${word}. Finance needs to refund or use it in Xero, or convert it to credit again.`,
     });
   }
-  if (settled && document.remainingCents < appCents) {
+  const xeroShortCents = settled ? xeroShortOfCreditCents(document.remainingCents, backing) : 0;
+  if (xeroShortCents > 0) {
     mismatches.push({
       kind: "XERO_HOLDS_LESS",
-      cents: appCents - document.remainingCents,
+      cents: xeroShortCents,
       message:
         document.remainingCents === 0
           ? `Xero shows nothing left on this ${word}, but the app still holds credit backed by it. It may have been refunded, voided or applied by hand in Xero; finance needs to check it before the member spends that credit.`
@@ -203,7 +203,7 @@ function earlierGrantMismatch(word: string, heldBack: { approved: number; pendin
   });
   add({
     cents: duplicate?.approvedCents ?? 0,
-    message: `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. First check the member's credit history. If finance already resolved the overlap in Xero and the member was not paid it back, do not deduct: mark it as sorted in Xero, and a second officer approves that. If this amount was already deducted for this ${word}, do not deduct it again: it can stay listed, for example when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit, or when the grant was for more than this ${word}. Otherwise, if the grant was for this ${word}, deduct this amount once (after a re-link or merge, from the member who holds the converted credit). A deduction takes other credit first and converted credit last, oldest first: this clears once it has come off that grant's own credit, or off credit converted from this ${word}. If the grant was for other money, nothing needs changing; this stays listed while the converted credit lasts.`,
+    message: `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. First check the member's credit history. If finance already resolved the overlap in Xero and the member was not paid it back, do not deduct: mark it as sorted in Xero, and a second officer approves that. If this amount, or part of it, was already deducted for this ${word}, do not deduct that again: it can stay listed, for example when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit, or when the grant was for more than this ${word}. Otherwise, if the grant was for this ${word}, deduct this amount, or what is left of it, once (after a re-link or merge, from the member who holds the converted credit). A deduction takes other credit first and converted credit last, oldest first: this clears once it has come off that grant's own credit, or off credit converted from this ${word}. If the grant was for other money, nothing needs changing; this stays listed while the converted credit lasts.`,
     grants: duplicate?.approvedGrants.map(({ grant, cents }) => ({ requestId: grant.requestId, memberId: grant.memberId, grantedOn: grant.grantedOn, amountCents: grant.amountCents, markableCents: cents })),
   });
   add({

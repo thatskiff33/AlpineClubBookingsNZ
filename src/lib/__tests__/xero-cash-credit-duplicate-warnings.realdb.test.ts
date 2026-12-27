@@ -385,7 +385,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   it("shows the second officer what Xero held on the overpayment, and what left it that no approved mark covers", async () => {
     const readAt = new Date("2026-07-01T00:00:00.000Z");
     // $300.00 paid and all converted, then a grant: the advice is there, but nothing has left Xero.
-    await seedOverpayment(30_000);
+    const seeded = await seedOverpayment(30_000);
     await convert(30_000);
     await legacyGrant(10_000);
     const early = await askMark(10_000);
@@ -395,21 +395,26 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(figures[0]).toEqual(figures[1]);
       return figures[0];
     };
-    expect(await shown(early)).toEqual({ remainingCents: 30_000, readAt, leftOutsideAppCents: 0 });
+    expect(await shown(early)).toEqual({ remainingCents: 30_000, readAt, leftOutsideAppCents: 0, xeroShortOfCreditCents: 0 });
     await credit.reviewAdminAdjustmentRequest(KIM, early, "REJECT", APPROVER);
+    // $100.00 then leaves it in Xero by hand. All $300.00 was converted, so that was converted credit and none of the grant's: a mark settles nothing.
+    await resolveInXero(seeded, 10_000);
+    const mistaken = await askMark(10_000);
+    expect(await shown(mistaken)).toEqual({ remainingCents: 20_000, readAt, leftOutsideAppCents: 0, xeroShortOfCreditCents: 10_000 });
+    await credit.reviewAdminAdjustmentRequest(KIM, mistaken, "REJECT", APPROVER);
 
     await clean();
     await overlapSettledInXero({ key: "second" });
     const [first, second] = [await askMark(4_000), await askMark(6_000)];
-    expect(await shown(first)).toEqual({ remainingCents: 20_000, readAt, leftOutsideAppCents: 10_000 });
+    expect(await shown(first)).toEqual({ remainingCents: 20_000, readAt, leftOutsideAppCents: 10_000, xeroShortOfCreditCents: 0 });
     await approve(first);
-    expect(await shown(second)).toEqual({ remainingCents: 20_000, readAt, leftOutsideAppCents: 6_000 });
+    expect(await shown(second)).toEqual({ remainingCents: 20_000, readAt, leftOutsideAppCents: 6_000, xeroShortOfCreditCents: 0 });
     // A decided mark carries no figure: it was judged on Xero as it was then.
     expect((await credit.getAdminAdjustmentRequests("ALL")).find((entry) => entry.id === first)!.overlapXeroFigures).toBeNull();
     // Credit on its way back to the overpayment since that reading: the balance still shows, the difference is not judged.
     const lot = await db.memberCredit.findFirstOrThrow({ where: { memberId: KIM, xeroCashCreditId: DOCUMENT } });
     await db.memberCreditCashAllocation.create({ data: { memberCreditId: lot.id, xeroCashCreditId: DOCUMENT, appliedToBookingId: `${P}-booking`, heldCents: 0, returningCents: 100 } });
-    expect(await shown(second)).toEqual({ remainingCents: 20_000, readAt, leftOutsideAppCents: null });
+    expect(await shown(second)).toEqual({ remainingCents: 20_000, readAt, leftOutsideAppCents: null, xeroShortOfCreditCents: null });
   });
 
   it("a mark a second officer refuses changes nothing, and can be asked for again", async () => {
@@ -878,7 +883,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await balance()).toBe(40_000);
     expect(grant.id).not.toBe(goodwill.id);
     expect(await listed()).toEqual([["EARLIER_OWN_MONEY_GRANT", 10_000, 10_000]]);
-    expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/do not deduct it again: it can stay listed, for example when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit/);
+    expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/do not deduct that again: it can stay listed, for example when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit/);
   });
 
   it("the held part settled in Xero first takes the room the page offered, which the page warns of; converting first does not", async () => {

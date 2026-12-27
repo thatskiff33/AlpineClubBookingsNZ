@@ -255,7 +255,7 @@ describe("MemberCreditCard grant account (#4431)", () => {
         id: "req-mark", amountCents: 10_000, ownMoneyReceiptAccount: null, overlapGrantRequestId: "grant",
         overlapGrantRequest: { amountCents: 10_000, createdAt: "2026-06-19T00:00:00.000Z", reviewedAt: "2026-06-20T00:00:00.000Z" },
         overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01T00:00:00.000Z", totalCents: 30_000 },
-        overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000 },
+        overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000, xeroShortOfCreditCents: 0 },
       })],
     })} />);
     expect(screen.getByRole("cell", { name: "$100.00" })).not.toHaveClass("text-success-11");

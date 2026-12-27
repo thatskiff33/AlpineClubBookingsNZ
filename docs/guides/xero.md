@@ -909,8 +909,11 @@ spent the grant itself: deduct the credit, and do not mark it.
 2. A different finance officer approves or rejects it under **Manual Credit
    Approvals** or on the member's **Account Credit** card, where it shows as
    "No credit is added: overlap sorted in Xero". It also shows what the document
-   held at the last refresh, and how much had left it outside the app and is
-   not covered by an approved mark. Check that against Xero before approving.
+   held at the last refresh, and how much had left it outside the app, beyond
+   the credit converted from it, and is not covered by an approved mark. Check
+   that against Xero before approving. If Xero holds less than the credit
+   converted from the document that is still in the app, it says so: a mark does
+   not settle that, so find out why first.
    If less has left than the mark says, first look for a mistaken mark on the
    same document to withdraw. If there is none, or what left was a booking's
    use the app has still to record, reject it. Approval reads the document

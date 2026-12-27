@@ -405,7 +405,7 @@ const OVERLAP = {
   overlapGrantRequestId: "adj-0",
   overlapGrantRequest: { amountCents: 6_000, createdAt: "2026-05-01T00:00:00.000Z", reviewedAt: "2026-05-02T00:00:00.000Z" },
   overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 5_000 },
-  overlapXeroFigures: { remainingCents: 1_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 4_000 },
+  overlapXeroFigures: { remainingCents: 1_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 4_000, xeroShortOfCreditCents: 0 },
 };
 
 describe("list_credit_adjustment_requests", () => {

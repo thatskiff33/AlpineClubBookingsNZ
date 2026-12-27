@@ -36,7 +36,7 @@ import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
-import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, XeroCashCreditBackingChangedError } from "@/lib/xero-cash-credit-backing";
+import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents } from "@/lib/xero-cash-credit-backing";
 import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
 import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
@@ -68,8 +68,10 @@ export interface OverlapMarkXeroFigures {
   remainingCents: number;
   /** When that refresh read it. */
   readAt: Date;
-  /** What has left the document in Xero outside the app and no approved mark covers, or null while that cannot be judged. */
+  /** What has left the document in Xero outside the app, beyond the credit converted from it, and no approved mark covers; null while that cannot be judged. */
   leftOutsideAppCents: number | null;
+  /** How much less Xero holds than the converted credit the app holds from it, which no mark settles; null while that cannot be judged. */
+  xeroShortOfCreditCents: number | null;
 }
 
 /**
@@ -90,11 +92,13 @@ async function overlapMarkXeroFigures(db: Prisma.TransactionClient, xeroCashCred
   ]);
   return new Map(documents.map((document) => {
     const backing = backings?.get(document.id);
-    const settled = backing && readingIsSettled(conversionRoom(document.remainingCents, backing), backing, document.syncedAt);
+    const room = conversionRoom(document.remainingCents, backing);
+    const settled = backing && readingIsSettled(room, backing, document.syncedAt);
     return [document.id, {
       remainingCents: document.remainingCents,
       readAt: document.syncedAt,
-      leftOutsideAppCents: settled ? Math.max(0, backing.expectedInXeroCents - document.remainingCents) : null,
+      leftOutsideAppCents: settled ? settledOutsideAppCents(room, backing) : null,
+      xeroShortOfCreditCents: settled ? xeroShortOfCreditCents(document.remainingCents, backing) : null,
     }] as const;
   }));
 }

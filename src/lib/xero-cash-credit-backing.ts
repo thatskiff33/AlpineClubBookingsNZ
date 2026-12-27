@@ -68,6 +68,11 @@ export function backedCentsXeroHolds(backing: XeroCashCreditBacking): number {
   return free + backing.unallocatedHeldCents;
 }
 
+/** How much less Xero holds on a document than the converted credit it should still back: the queue's "Xero holds less". */
+export function xeroShortOfCreditCents(remainingCents: number, backing: XeroCashCreditBacking): number {
+  return Math.max(0, backedCentsXeroHolds(backing) - Math.max(0, remainingCents));
+}
+
 /**
  * Why a document cannot all be converted: credit returning to it, credit already converted, an earlier grant,
  * the app's own receipt for a credit (#5527), such a receipt on the contact not yet recorded, or a document that
@@ -127,6 +132,15 @@ export function readingIsSettled(room: ConversionRoom, backing: XeroCashCreditBa
   return fresh && room.limitedBy !== "RETURNING";
 }
 
+/**
+ * What left a document in Xero outside the app and no approved mark covers, beyond the credit converted from it:
+ * converted credit Xero no longer holds is {@link xeroShortOfCreditCents}, a problem of its own that no mark settles.
+ * A mark's cap and the figure its second officer is shown both read it (`INV-SSOT`).
+ */
+export function settledOutsideAppCents(room: ConversionRoom, backing: XeroCashCreditBacking): number {
+  return Math.max(0, backing.expectedInXeroCents - backedCentsXeroHolds(backing) - room.unconvertedCents);
+}
+
 /** A grant whose cents beyond the hold-back may be held twice, and the most of it finance can mark as sorted in Xero. */
 export interface DuplicateGrant {
   grant: EarlierGrant;
@@ -176,8 +190,7 @@ export function duplicateAdvice(room: ConversionRoom, backing: XeroCashCreditBac
   const cents = Math.min(backedCents, beyondHoldBackCents);
   const pendingCents = Math.min(cents, sum(open.filter(({ grant }) => grant.pending)));
   const approvedCents = cents - pendingCents;
-  const settledOutsideAppCents = backing.expectedInXeroCents - backedCents - room.unconvertedCents;
-  const markableCents = Math.max(approvedCents, Math.min(beyondHoldBackCents - pendingCents, settledOutsideAppCents));
+  const markableCents = Math.max(approvedCents, Math.min(beyondHoldBackCents - pendingCents, settledOutsideAppCents(room, backing)));
   const approvedGrants = approvedCents === 0 ? [] : open.filter(({ grant }) => !grant.pending)
     .map((duplicate) => ({ ...duplicate, cents: Math.min(duplicate.cents, markableCents) }));
   return { approvedCents, pendingCents, approvedGrants };

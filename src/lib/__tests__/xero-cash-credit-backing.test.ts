@@ -5,7 +5,7 @@ import { matchesWhere } from "./support/prisma-where";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, XeroCashCreditBackingChangedError, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { unmarkedAdviceCents } from "@/lib/xero-cash-credit-earlier-grants";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 
@@ -345,6 +345,19 @@ describe("duplicateAdvice: the one figure for cents a grant may have credited tw
     // A request that can only be rejected is counted first here too.
     const request = earlierGrant(2_000, { requestId: "request", pending: true });
     expect(advice(5_000, converted([grant, request], over(17_000)))).toMatchObject({ approvedCents: 3_000, pendingCents: 2_000, approvedGrants: [{ grant, cents: 10_000 }] });
+  });
+
+  it("counts converted credit Xero no longer holds as short, never as money a mark could settle", () => {
+    const b = converted([earlierGrant(10_000)], { expectedInXeroCents: 30_000 });
+    const left = (remainingCents: number) => [settledOutsideAppCents(conversionRoom(remainingCents, b), b), xeroShortOfCreditCents(remainingCents, b)];
+    // $300 overpaid and all converted: $100 that leaves by hand is converted credit.
+    expect(left(30_000)).toEqual([0, 0]);
+    expect(left(20_000)).toEqual([0, 10_000]);
+    // $200 converted: the first $100 to leave was never converted, and only what goes after it is short.
+    const part = { ...b, freeCentsByMember: new Map([["m1", 20_000]]) };
+    expect(settledOutsideAppCents(conversionRoom(20_000, part), part)).toBe(10_000);
+    expect(settledOutsideAppCents(conversionRoom(15_000, part), part)).toBe(10_000);
+    expect(xeroShortOfCreditCents(15_000, part)).toBe(5_000);
   });
 
   it("judges nothing while credit is returning, for the app's own receipt, or for a grant confirmed to be different money", () => {

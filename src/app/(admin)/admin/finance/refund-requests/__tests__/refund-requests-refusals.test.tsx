@@ -134,23 +134,29 @@ describe("Refunds & Credits: a mark that an overlap was sorted in Xero", () => {
     ...CREDIT_APPROVAL, grantAccount: null, amountCents: 10_000, description: "Refunded in Xero", overlapGrantRequestId: "grant",
     overlapGrantRequest: { amountCents: 10_000, createdAt: "2026-06-19T00:00:00.000Z", reviewedAt: "2026-06-20T00:00:00.000Z" },
     overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01T00:00:00.000Z", totalCents: 30_000 },
-    overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000 },
+    overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000, xeroShortOfCreditCents: 0 },
   };
 
   it("names the grant and the overpayment, with no plus sign, and can be approved", async () => {
     serve([], [MARK], () => Response.json({}));
     render(<RefundRequestsPage />);
     expect(await screen.findByText(/^Grant of \$100\.00 on .*beside the Xero overpayment of \$300\.00/)).toBeInTheDocument();
-    expect(screen.getByText(/When Xero was last read, [^$]*2026[^$]*, it held \$50\.00 on this overpayment\. \$250\.00 of the overpayment's \$300\.00 had left Xero outside the app and is not covered by an approved mark\. Approve only if/)).toBeInTheDocument();
+    expect(screen.getByText(/When Xero was last read, [^$]*2026[^$]*, it held \$50\.00 on this overpayment\. \$250\.00 of the overpayment's \$300\.00 had left Xero outside the app, beyond the credit converted from it, and is not covered by an approved mark\. Approve only if/)).toBeInTheDocument();
     expect(screen.getByText("$100.00")).not.toHaveClass("text-success-11");
     expect(screen.queryByText("+$100.00")).toBeNull();
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
   });
 
   it("says what left Xero cannot be judged yet, rather than a figure", async () => {
-    serve([], [{ ...MARK, overlapXeroFigures: { ...MARK.overlapXeroFigures, leftOutsideAppCents: null } }], () => Response.json({}));
+    serve([], [{ ...MARK, overlapXeroFigures: { ...MARK.overlapXeroFigures, leftOutsideAppCents: null, xeroShortOfCreditCents: null } }], () => Response.json({}));
     render(<RefundRequestsPage />);
     expect(await screen.findByText(/it held \$50\.00 on this overpayment\. What has left it outside the app cannot be judged until any credit being returned to it is back and the list is then refreshed from Xero\./)).toBeInTheDocument();
+  });
+
+  it("warns where Xero holds less than the converted credit, which a mark does not settle", async () => {
+    serve([], [{ ...MARK, overlapXeroFigures: { ...MARK.overlapXeroFigures, leftOutsideAppCents: 0, xeroShortOfCreditCents: 10_000 } }], () => Response.json({}));
+    render(<RefundRequestsPage />);
+    expect(await screen.findByText(/\$0\.00 of the overpayment's \$300\.00 had left Xero outside the app, .* Xero also holds \$100\.00 less than the credit converted from this overpayment that is still in the app\. This mark does not settle that: find out why before you approve\. Approve only if/)).toBeInTheDocument();
   });
 
   it("says when and why one was withdrawn", async () => {
