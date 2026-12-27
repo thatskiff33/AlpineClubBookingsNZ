@@ -1,7 +1,7 @@
 import type { ManualRefundTaskKind, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
-import { handBackRaisedCents } from "@/lib/manual-refund-task-hand-back-journal";
+import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import { approvedAppeals, closedAt, isClosedAsNeverArrived, isDismissed, LATE_CASH_TASK_SELECT, type LateCashTaskRow, raisedCentsOf } from "@/lib/xero-inbound/late-cash-closed-tasks";
 
@@ -27,8 +27,8 @@ export const MANUAL_REFUND_TASK_REOPEN_ACTION = "booking-payment.manual-refund-t
  * paid of another closed task, which counts whole already (`shareLowered`).
  *
  * What it does not know is owed again, never hidden: a put-back before this key or
- * by an older server, the part of a request paid by card, a request approved before
- * the task was last closed, and an entry pruned at the end of its retention (kept as
+ * by an older server, the part of a request paid by card, a request approved, or last
+ * put back, before the task was last closed, and an entry pruned at the end of its retention (kept as
  * "critical", 7 years at least).
  *
  * Not `server-only`, because the inbound sync also runs from scripts.
@@ -132,10 +132,17 @@ async function readReopenEntries(tx: Prisma.TransactionClient, taskIds: readonly
   });
 }
 
+/** A request with the moment it took its cash as its date: its approval, or its latest put-back, which takes it afresh. */
+function datedByItsCash(request: LateCashTaskRow, entries: readonly ReopenEntry[]): LateCashTaskRow {
+  const createdAt = entries.filter((entry) => entry.entityId === request.id).reduce((latest, entry) => (entry.createdAt > latest ? entry.createdAt : latest), request.createdAt);
+  return { ...request, createdAt };
+}
+
 const sumCents = (rows: readonly { cents: number }[]) => rows.reduce((sum, { cents }) => sum + cents, 0);
 
 /**
- * Who took the lowered cents, over the payment's approved refund requests, oldest first. One closed by now holds no cash.
+ * Who took the lowered cents, over the payment's approved refund requests, by when each took its cash. One closed by now
+ * holds none.
  *
  * A request first pays the payment's own tasks that were closed before it and still are: their cents count whole, so
  * only what it has left can be a lowered task's. From that, `lowered` first, then what an earlier put-back lowered and
@@ -148,7 +155,8 @@ function shareLowered(lowered: Lowering, tasks: readonly LateCashTaskRow[], entr
   const recorded = entries.flatMap((entry) => requestTookIn(entry.metadata).map((took) => ({ ...took, putBackAt: entry.createdAt })));
   const named: RequestTook[] = [];
   let paidClosedCents = 0;
-  for (const request of approvedAppeals(tasks)) {
+  const requests = approvedAppeals(tasks).map((request) => datedByItsCash(request, entries)).sort((a, b) => (olderThan(a, b) ? -1 : 1));
+  for (const request of requests) {
     const closedBefore = own.filter((task) => isDismissed(task) && closedAt(task).createdAt <= request.createdAt);
     const raisedCents = handBackRaisedCents(request);
     const paysClosedCents = Math.min(raisedCents, Math.max(0, raisedCentsOf(closedBefore) - paidClosedCents));
@@ -179,7 +187,7 @@ export async function loweredMetadata(
   const amounts = { dismissedAmountCents: forLess.dismissedCents, reopenedAmountCents: forLess.reopenedCents };
   const { paymentId, completedAt } = task;
   if (!paymentId || !completedAt) return { ...amounts, requestTook: [] };
-  const tasks = await tx.manualRefundTask.findMany({ where: { paymentId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: LATE_CASH_TASK_SELECT });
+  const tasks = await tx.manualRefundTask.findMany({ where: { paymentId }, select: LATE_CASH_TASK_SELECT });
   if (approvedAppeals(tasks).length === 0) return { ...amounts, requestTook: [] };
   const lowered = { taskId: task.id, closedAt: completedAt, putBackAt: null, cents: forLess.dismissedCents - forLess.reopenedCents };
   return { ...amounts, requestTook: shareLowered(lowered, tasks, await readReopenEntries(tx, tasks.map((row) => row.id))) };

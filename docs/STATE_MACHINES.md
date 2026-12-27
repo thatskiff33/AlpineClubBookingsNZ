@@ -2994,8 +2994,9 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      `requestTook`: which approved refund requests took the
                      lowered part, each cent of one recorded once across the
                      payment's tasks, and none that paid another task closed
-                     before it (ALP-1218). Later cash counts it as dealt with,
-                     even once the request is closed (`INV-PAY-188`). It is
+                     before the request was approved, or last put back
+                     (ALP-1218). Later cash counts it as dealt with, even once
+                     the request is closed (`INV-PAY-188`). It is
                      refused only with no cash free, or at the late-win door,
                      which never reopens for less. Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the

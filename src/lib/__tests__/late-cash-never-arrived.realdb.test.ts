@@ -1718,6 +1718,31 @@ async function putBack(taskId: string): Promise<unknown> {
         expect(await newlyOwed(FURTHER, 5_000)).toBe(6_000);
       });
 
+      it("a request closed, then put back after the other task was closed: it pays that one, as if approved then", async () => {
+        await bookInvoicedAndCutTo(30_000);
+        await fixture.queueModificationNote(CORRECTION, 4_000, { noteWording: "invoice-correction" });
+        await chargedOnTheJournal();
+        await cancelledAtPolicy(100);
+        await deliverCash({ cents: 30_000, besideUnreadable: true });
+        await deliverPayments([A, B]);
+        const firstTask = (await newestTask()).id;
+        await close(firstTask, IN_ERROR);
+        const requestId = await approve(6_000);
+        await close(requestId, IN_ERROR);
+        await deliverPayments([A, B, SECOND]);
+        const secondTask = (await tasksNow()).find((task) => ![firstTask, requestId].includes(task.id))!.id;
+        await closeAgain(secondTask, IN_ERROR);
+        await putBack(requestId);
+        expect(await taskNow(requestId)).toMatchObject({ status: "OPEN", amountCents: 6_000 });
+        await prisma.auditLog.updateMany({ where: { entityId: requestId, action: MANUAL_REFUND_TASK_REOPEN_ACTION }, data: { createdAt: at(26) } });
+        await fixture.syncNote(CORRECTION, 4_000);
+        await putBack(firstTask);
+        expect(await taskNow(firstTask)).toMatchObject({ status: "OPEN", amountCents: 2_000 });
+        expect(await recordedTook([firstTask])).toEqual([{ taskId: firstTask, requestTook: [] }]);
+        // 300 + 20 + 60 dollars dealt with, of 430.
+        expect(await newlyOwed(FURTHER, 4_000)).toBe(5_000);
+      });
+
       it("the older of two 40-dollar requests closed: what the newer one gave of the lowered task still counts", async () => {
         const { requestIds } = await twoClosedOnePutBack([4_000, 4_000], 0, 4_000);
         await close(requestIds[0]!, IN_ERROR);

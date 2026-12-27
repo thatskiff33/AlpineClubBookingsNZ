@@ -37,6 +37,9 @@ const entry = (entityId: string, requestTook: unknown, metadata: Record<string, 
 const putBack = (entityId: string, loweredCents: number, requestTook: Took[] = [], metadata: Record<string, unknown> = {}) =>
   entry(entityId, requestTook, { dismissedAt: CLOSED_ON.toISOString(), dismissedAmountCents: loweredCents + 2_000, reopenedAmountCents: 2_000, ...metadata });
 
+/** The entry of a request that went back whole on this day. */
+const back = (entityId: string, date: number) => ({ ...entry(entityId, undefined), createdAt: day(date) });
+
 /** What `t1`, closed on the 20th, records when it goes back `loweredCents` short. */
 const took = async (loweredCents: number, task: Partial<{ id: string; paymentId: string | null; completedAt: Date | null }> = {}) =>
   ((await loweredMetadata(tx, { id: "t1", paymentId: "pay-1", completedAt: CLOSED_ON, ...task }, { dismissedCents: loweredCents + 2_000, reopenedCents: 2_000 })) as { requestTook: unknown }).requestTook;
@@ -52,8 +55,7 @@ describe("what a put-back for less records", () => {
     await expect(loweredMetadata(tx, { id: "t1", paymentId: "pay-1", completedAt: CLOSED_ON }, { dismissedCents: 6_000, reopenedCents: 2_000 })).resolves.toEqual({
       dismissedAmountCents: 6_000, reopenedAmountCents: 2_000, requestTook: [item("t1", "r1", 4_000)],
     });
-    // Oldest first is the database's own order, never one made here.
-    expect(taskFindMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: { paymentId: "pay-1" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }));
+    expect(taskFindMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: { paymentId: "pay-1" } }));
     // Every task of the payment is asked about, whatever its status.
     expect(entryFindMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: { entityType: "ManualRefundTask", entityId: { in: ["t1", "r1"] }, action: MANUAL_REFUND_TASK_REOPEN_ACTION } }));
   });
@@ -72,7 +74,8 @@ describe("what a put-back for less records", () => {
   });
 
   it("one put-back is shared over two requests, the oldest first, and never above what was lowered", async () => {
-    taskFindMany.mockResolvedValue([own("t1"), request("r1", 3_000), request("r2", 3_000)]);
+    // In whatever order they are read, and by id when approved at one moment.
+    taskFindMany.mockResolvedValue([own("t1"), request("r2", 3_000), request("r1", 3_000)]);
     await expect(took(4_000)).resolves.toEqual([item("t1", "r1", 3_000), item("t1", "r2", 1_000)]);
     await expect(took(9_000)).resolves.toEqual([item("t1", "r1", 3_000), item("t1", "r2", 3_000)]);
   });
@@ -108,6 +111,19 @@ describe("what a put-back for less records", () => {
     await expect(took(4_000)).resolves.toEqual(expected);
   });
 
+  /** A request that was closed and went back on the queue took its cash then, not when it was first approved. */
+  it.each<[string, ReturnType<typeof row>[], ReturnType<typeof entry>[], Took[]]>([
+    ["after another task was closed: it pays that one", [closed("t2", day(22)), request("r1", 6_000)], [back("r1", 23)], []],
+    ["twice: the latest counts, in whatever order they are read", [closed("t2", day(23)), request("r1", 6_000)], [back("r1", 24), back("r1", 22)], []],
+    ["after this one was closed, though approved before", [request("r1", 4_000, { createdAt: day(10) })], [back("r1", 21)], [item("t1", "r1", 4_000)]],
+    ["before this one was closed", [request("r1", 4_000, { createdAt: day(10) })], [back("r1", 15)], []],
+    ["after a newer request: that one pays the task closed before it, this one the next", [closed("t2"), closed("t3", day(23)), request("r1", 6_000), request("r2", 6_000, { createdAt: day(22) })], [back("r1", 24)], []],
+  ])("MUTATION: a request put back %s", async (_name, others, entries, expected) => {
+    taskFindMany.mockResolvedValue([own("t1"), ...others]);
+    entryFindMany.mockResolvedValue(entries);
+    await expect(took(4_000)).resolves.toEqual(expected);
+  });
+
   /** `t2` was put back $40 short on the 22nd. Now `t1` goes back $40 short as well. */
   it.each<[string, ReturnType<typeof row>[], ReturnType<typeof entry>[], Took[]]>([
     ["one $40 request, named by the first: nothing is left", [own("t2"), request("r1", 4_000)], [putBack("t2", 4_000, [item("t2", "r1", 4_000)])], []],
@@ -123,6 +139,7 @@ describe("what a put-back for less records", () => {
     ["the first put back whole", [own("t2"), request("r1", 9_000)], [entry("t2", undefined, { dismissedAt: CLOSED_ON.toISOString() })], [item("t1", "r1", 4_000)]],
     ["an entry that does not say when it was closed", [own("t2"), request("r1", 9_000)], [putBack("t2", 4_000, [], { dismissedAt: null })], [item("t1", "r1", 4_000)]],
     ["one that says it badly", [own("t2"), request("r1", 9_000)], [putBack("t2", 4_000, [], { dismissedAt: "then" })], [item("t1", "r1", 4_000)]],
+    ["the request itself put back since: it took none of that", [own("t2"), request("r1", 9_000)], [putBack("t2", 4_000), back("r1", 23)], [item("t1", "r1", 4_000)]],
     ["this one's own put-back before its last close: those cents are not these", [request("r0", 1_000, { createdAt: day(11) }), request("r1", 4_000)], [{ ...putBack("t1", 1_000, [item("t1", "r0", 1_000)], { dismissedAt: day(10).toISOString() }), createdAt: day(12) }], [item("t1", "r1", 4_000)]],
   ])("MUTATION: a second put-back, %s", async (_name, others, entries, expected) => {
     taskFindMany.mockResolvedValue([own("t1"), ...others]);
