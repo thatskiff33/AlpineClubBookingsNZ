@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readApprovedAppealOutcomes, readMemberAppealOutcomes, readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
 import { approvedAppealRefundedCents, memberAppealLines, refundAppealOutstandingLines } from "@/lib/refund-request-card-refund-copy";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { buildCardRefundFailedLaterRecoveryKey, buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 
 const AT = new Date("2026-06-20T00:00:05.000Z");
 const MADE_AT = new Date("2026-06-20T00:00:01.000Z");
@@ -30,6 +31,8 @@ function operation(overrides: Record<string, unknown> = {}) {
 }
 
 function db({
+  source = "STRIPE",
+  refundRequests = [{ id: "rq-1", approvedAmountCents: 10_000 }],
   operations = [operation()],
   refundedAmountCents = 1_500,
   audits = [] as Array<{ entityId: string; metadata: unknown }>,
@@ -44,6 +47,8 @@ function db({
       findMany: vi.fn(async () => [
         {
           id: "p-1",
+          source,
+          booking: { refundRequests },
           status: "PARTIALLY_REFUNDED",
           amountCents: 10_000,
           refundedAmountCents,
@@ -59,7 +64,49 @@ function db({
   };
 }
 
-const approved = { id: "rq-1", status: "APPROVED", booking: { payment: { id: "p-1" } } };
+const approved = { id: "rq-1", status: "APPROVED", approvedAmountCents: 2_500, booking: { payment: { id: "p-1" } } };
+
+describe("what the records support on an approved appeal", () => {
+  const appeal = { ...approved, approvedAmountCents: 10_000 };
+  const read = async (store: ReturnType<typeof db>) => (await readMemberAppealOutcomes(store as never, "p-1", [appeal])).get(appeal.id);
+  const paid = operation({ status: "SUCCEEDED", succeededAt: AT, amountCents: 10_000 });
+  const failed = (id: string, madeByOperationId: string | null) => operation({
+    id, idempotencyKey: buildCardRefundFailedLaterRecoveryKey(id), amountCents: 10_000,
+    allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 10_000, madeByOperationId }],
+  });
+  const retry = failed("retry", paid.id);
+  const repaid = { ...retry, status: "SUCCEEDED", succeededAt: AT };
+  const again = failed("again", repaid.id);
+  it.each([
+    ["failed later", [paid, retry], 0],
+    ["paid again", [paid, repaid], 10_000],
+    ["failed twice", [again, paid, repaid], 0],
+    ["nothing left owed", [paid, repaid, { ...again, status: "SUCCEEDED", succeededAt: AT }], 10_000],
+    ["another debt", [paid, failed("other", "other-row"), failed("unknown", null)], 10_000],
+  ] as const)("%s", async (_state, operations, refundedAmountCents) => {
+    expect(await read(db({ operations: [...operations], refunds: [], refundedAmountCents }))).toMatchObject({ refundedAmountCents, cardPendingAmountCents: 10_000 - refundedAmountCents });
+  });
+  it("a partial payment another way on the retry leaves only the unpaid rest out", async () => {
+    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(repaid.id, { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 7_000, raisedAmountCents: 10_000 }];
+    expect(await read(db({ operations: [paid, repaid], tasks }))).toMatchObject({ refundedAmountCents: 7_000, closedUnpaidAmountCents: 3_000 });
+  });
+  it.each([0, 7_000])("the approval planned %i cents and never arranged the rest", async (cardRefundPlannedCents) => {
+    const audits = [{ entityId: appeal.id, metadata: { cardRefundPlannedCents, bankTransferCents: 0 } }];
+    const store = db({ operations: cardRefundPlannedCents ? [{ ...paid, amountCents: cardRefundPlannedCents }] : [], audits });
+    expect(await read(store)).toMatchObject({ refundedAmountCents: cardRefundPlannedCents, unverifiedAmountCents: 10_000 - cardRefundPlannedCents });
+  });
+  it("an older Internet Banking approval with no task proves no bank refund", async () => {
+    expect(await read(db({ source: "INTERNET_BANKING", operations: [] }))).toMatchObject({ refundedAmountCents: 0, unverifiedAmountCents: 10_000 });
+  });
+  it("an off-page appeal already uses the payment's last $10", async () => {
+    const second = { ...approved, id: "rq-2" };
+    const other = operation({ id: "op-2", idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey(second.id) });
+    const store = db({ operations: [operation(), other], refundedAmountCents: 9_000, refundRequests: [approved, second] });
+    const page = await readApprovedAppealOutcomes(store as never, [second]);
+    expect(page.get(second.id)?.cardRefundOwedCents).toBe(0);
+    expect(page.has(approved.id)).toBe(false);
+  });
+});
 
 async function outcomeOf(store: ReturnType<typeof db>) {
   return (await readApprovedAppealOutcomes(store as never, [approved])).get("rq-1");
@@ -206,6 +253,7 @@ describe("an approved appeal with no recovery row", () => {
       handBackDismissedCents: 0,
       handBackDeclinedCents: 0,
       cardRefundClosedUnpaidCents: 0,
+      unverifiedAmountCents: 0,
     });
   });
 
@@ -310,7 +358,7 @@ describe("#5535: a dashboard refund's match undone after the appeal's card refun
 describe("two appeals on one payment share its cap (#4117)", () => {
   it("together they never read more than the payment can still give back", async () => {
     const second = operation({ id: "op-2", idempotencyKey: "refund_request_refund_rq-2", allocationPlan: [{ paymentTransactionId: "txn-two", amountCents: 1_000 }], amountCents: 1_000 });
-    const store = db({ operations: [operation(), second], refundedAmountCents: 9_000 });
+    const store = db({ operations: [operation(), second], refundedAmountCents: 9_000, refundRequests: [approved, { ...approved, id: "rq-2" }] });
     const outcomes = await readApprovedAppealOutcomes(store as never, [approved, { id: "rq-2", status: "APPROVED", booking: { payment: { id: "p-1" } } }]);
     const total = (outcomes.get("rq-1")?.cardRefundOwedCents ?? 0) + (outcomes.get("rq-2")?.cardRefundOwedCents ?? 0);
     // $10.00 left on the payment, though the two rows owe $20.00 between them.
@@ -335,7 +383,7 @@ describe("the bank-transfer part", () => {
       handBackDeclinedCents: 0, // No recorded reason: dismissed before the app recorded declines.
     });
     expect(store.manualRefundTask.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { occurrenceKey: { in: ["refund-request-hand-back:rq-1"] }, status: { in: ["OPEN", "DISMISSED"] } } }),
+      expect.objectContaining({ where: { occurrenceKey: { in: ["refund-request-hand-back:rq-1"] } } }),
     );
   });
 
@@ -370,7 +418,7 @@ describe("what has become of an approved appeal, as the member's own screens rea
     const outcome = (await readMemberAppealOutcomes(store as never, "p-1", [appeal])).get("rq-1")!;
     return { outcome, ...memberAppealLines(outcome, amount) };
   }
-  const NOTHING_LEFT = { cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0 };
+  const NOTHING_LEFT = { unverifiedAmountCents: 0, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0 };
 
   it.each([
     ["owed", [task({ status: "OPEN" })], { refundedAmountCents: 0, bankOrCashOwedAmountCents: 8_000 }, ["$80 is still to be refunded by bank transfer or in cash."], []],
@@ -469,7 +517,7 @@ describe("what has become of an approved appeal, as the member's own screens rea
   it("the list's appeals share what is left on the payment", async () => {
     const second = operation({ id: "op-2", idempotencyKey: "refund_request_refund_rq-2", allocationPlan: [{ paymentTransactionId: "txn-two", amountCents: 1_000 }], amountCents: 1_000 });
     const row = { id: "rq-1", status: "APPROVED", approvedAmountCents: 2_500, booking: { payment: { id: "p-1" } } };
-    const store = { ...db({ operations: [operation(), second], refundedAmountCents: 9_000 }), refundRequest: { findMany: vi.fn(async () => [row, { ...row, id: "rq-2", approvedAmountCents: 1_000 }]) } };
+    const store = { ...db({ operations: [operation(), second], refundedAmountCents: 9_000, refundRequests: [approved, { ...approved, id: "rq-2" }] }), refundRequest: { findMany: vi.fn(async () => [row, { ...row, id: "rq-2", approvedAmountCents: 1_000 }]) } };
     expect((await readMemberRefundAppeals(store as never, "b-1")).map((appeal) => appeal.cardPendingAmountCents)).toEqual([1_000, 0]);
   });
 });

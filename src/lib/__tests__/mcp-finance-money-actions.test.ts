@@ -774,6 +774,7 @@ describe("list_refund_requests", () => {
     handBackDismissedCents: 0,
     handBackDeclinedCents: 0,
     cardRefundClosedUnpaidCents: 0,
+    unverifiedAmountCents: 0,
   };
 
   it("answers with the appeals, their payment and ceilings, never the requester's email or the Stripe id", async () => {

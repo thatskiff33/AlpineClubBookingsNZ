@@ -322,32 +322,6 @@ export function raisedForSameDebt(rows: readonly Row[], raisedIds: readonly stri
 }
 
 /**
- * #5535: every row raised because a refund of one of these rows failed
- * (`madeByOperationId`), and every row raised for one of those in turn. One debt
- * can have two refunds in Stripe - the app's own, whose reply was lost, and a
- * dashboard refund that answered it. When the second fails, its debt moves to a
- * row of its own, and an officer may pay THAT row by bank before the first fails
- * too. The close is then on the raised row, not on the row that made the refund.
- * Where an Undo moved a maker's own debt is `movedDebt`'s to say, slice by slice:
- * a row an Undo raised names its maker too, but only for the version before this
- * one, and following it would hold another part of that maker's refund that fails.
- * No Undo moves a debt off a raised row: a failed-later row refuses it (`closedMatchUndo`).
- */
-export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<string | null>): string[] {
-  const makers = new Set(makerIds);
-  const raised = new Set<string>();
-  for (let before = -1; before !== raised.size; ) {
-    before = raised.size;
-    for (const row of rows) {
-      if (cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer") continue;
-      const madeBy = (parseRefundAllocationPlan(row.allocationPlan) ?? []).flatMap((slice) => slice.madeByOperationId ?? []);
-      if (madeBy.some((id) => makers.has(id) || raised.has(id))) raised.add(row.id);
-    }
-  }
-  return [...raised];
-}
-
-/**
  * ALP-1129 (`INV-PAY-186`): A PAYMENT'S CARD REFUND DEBTS TAKEN TOGETHER. The refunds that hold this row before the app sends it by
  * itself: they have really gone out, they come to more than the debts they were for still needed, and the money left over falls on
  * this row. None where it is still owed. The caller reads the payment under its row lock, after recording what Stripe lists.

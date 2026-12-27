@@ -381,14 +381,13 @@ describe("list_my_refund_reviews", () => {
       args: { id: "booking-1" },
     });
     // ALP-1192 (`INV-PAY-118`): every field is said, each zero included, beside the approved amount, which is not rewritten.
-    const outcome = { refundedAmountCents: 3000, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...expected };
+    const outcome = { refundedAmountCents: 3000, unverifiedAmountCents: 0, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...expected };
     expect(connection).toMatchObject({ refundReviews: [{ id: "rr-1", status: "APPROVED", approvedAmountCents: 5000, ...outcome }] });
     expect(browser).toEqual([{ ...JSON.parse(JSON.stringify(REVIEW)), ...outcome }]);
     // The summary tells the assistant what each figure means.
     const summary = findMcpAction("list_my_refund_reviews")?.summary ?? "";
     for (const field of Object.keys(outcome)) expect(summary).toContain(`\`${field}\``);
-    // Until ALP-1200, a refund that failed later, was never fully arranged, or has no record is still counted as refunded.
-    expect(summary).toContain("`refundedAmountCents` is what the club's records do not show as outstanding, so it is not proof the money arrived: a card refund that failed later or was never fully arranged, or an older bank refund, can still be counted in it");
+    expect(summary).toContain("`refundedAmountCents` is the amount recorded as refunded; `unverifiedAmountCents` has no refund on record");
     expect(objectKeysAndLeaves(connection).keys.includes("reviewedBy")).toBe(false);
     expect(objectKeysAndLeaves(connection).keys.includes("memberId")).toBe(false);
   });

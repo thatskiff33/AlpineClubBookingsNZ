@@ -228,7 +228,7 @@ describe("what has become of the latest appeal", () => {
     };
     mocks.payments.mockImplementation(async (args: { where?: { id?: { in?: string[] } } }) =>
       args.where?.id?.in?.includes("pay-1")
-        ? [{ id: "pay-1", status: "SUCCEEDED", amountCents: 20000, refundedAmountCents: 0, refunds: [], dashboardRefundAnswers: [], recoveryOperations: [queued] }]
+        ? [{ id: "pay-1", booking: { refundRequests: [appeal("rr-2"), appeal("rr-1")] }, status: "SUCCEEDED", amountCents: 20000, refundedAmountCents: 0, refunds: [], dashboardRefundAnswers: [], recoveryOperations: [queued] }]
         : []);
     const booking = cancelled([appeal("rr-2"), appeal("rr-1")]) as { payment: object };
     booking.payment = { ...booking.payment, id: "pay-1" };

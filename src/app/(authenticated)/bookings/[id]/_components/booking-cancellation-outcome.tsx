@@ -22,10 +22,6 @@ import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
  * the latest appeal still owes is hidden from a linked guest by the same gate;
  * what of it was closed unpaid or declined is shown to everyone.
  *
- * ALP-1192: the appeal says no "Refunded" figure, to anyone. The shared reading
- * still counts a card refund that failed later or was never planned, so the
- * figure could contradict what the page says is owed. ALP-1200 mends that.
- *
  * ALP-1001: the restored-credit line does not wait on a captured payment. A
  * booking paid wholly by account credit took no payment, and its cancellation
  * still gives the credit back.
@@ -192,6 +188,11 @@ export function BookingCancellationOutcome({
                   {latestRefundAppeal.approvedAmountCents ? (
                     <span className="ml-2 text-muted-foreground">
                       Approved {money.cents(latestRefundAppeal.approvedAmountCents)}
+                    </span>
+                  ) : null}
+                  {latestRefundAppeal.approvedAmountCents && showCancellationCreditLines && history.latestAppealOutcome ? (
+                    <span className="ml-2 text-muted-foreground">
+                      Refunded {money.cents(history.latestAppealOutcome.refundedAmountCents)}
                     </span>
                   ) : null}
                   {latestRefundAppeal.approvedAmountCents

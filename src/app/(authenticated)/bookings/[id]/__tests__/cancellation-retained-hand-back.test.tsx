@@ -148,8 +148,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
   });
 
   // ALP-1192 (`INV-PAY-118`): the approved amount stays as approved, and what is owed, closed or declined of it is said
-  // after it, in the appeal list's words. The card says no "Refunded" figure: a card refund that failed later is still
-  // counted in it (ALP-1200). MUTATION: putting the figure back fails every case here that has some refunded.
+  // after it, in the appeal list's words.
   describe("what has become of the latest appeal", () => {
     const booking = { ...cancelledMarkedPaid([]), refundRequests: [{ id: "rr-1", status: "APPROVED", requestedAmountCents: null, approvedAmountCents: 20_000 }] };
     const linesFor = (outcome: Partial<MemberAppealOutcome> | null, viewer: typeof OFFICER = OWNER) => {
@@ -159,7 +158,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           money={money}
           payment={project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, viewer)}
           history={{
-            latestAppealOutcome: outcome && { refundedAmountCents: 0, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...outcome },
+            latestAppealOutcome: outcome && { refundedAmountCents: 0, unverifiedAmountCents: 0, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...outcome },
           }}
         />,
       );
@@ -171,12 +170,15 @@ describe("the cancellation outcome's retained line (#3811)", () => {
 
     it.each([
       ["read as refunded", { refundedAmountCents: 20_000 }, []],
+      ["no record", { refundedAmountCents: 0, unverifiedAmountCents: 20_000 }, ["$200.00 of the approved amount has no refund on record."]],
+      ["failed later", { refundedAmountCents: 0, cardPendingAmountCents: 20_000 }, ["$200.00 of the card refund has not been confirmed as made yet."]],
       ["part owed", { refundedAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, [OWED]],
       ["part raised in error", { refundedAmountCents: 12_000, closedUnpaidAmountCents: 8_000 }, [CLOSED]],
       ["part declined", { refundedAmountCents: 12_000, declinedAmountCents: 8_000 }, [DECLINED]],
     ])("%s, to the booker and officers", (_state, outcome, lines) => {
-      expect(linesFor(outcome)).toEqual(["Approved $200.00", ...lines]);
-      expect(linesFor(outcome, OFFICER)).toEqual(["Approved $200.00", ...lines]);
+      const expected = ["Approved $200.00", `Refunded ${money.cents(outcome.refundedAmountCents)}`, ...lines];
+      expect(linesFor(outcome)).toEqual(expected);
+      expect(linesFor(outcome, OFFICER)).toEqual(expected);
     });
 
     // #3991: money still being handed back is the owner's, as the hand-back note above. What was closed or declined is not.
