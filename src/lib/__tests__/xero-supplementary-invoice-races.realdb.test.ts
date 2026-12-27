@@ -1229,6 +1229,18 @@ function latch() {
         expect(invoicesCents()).toEqual([9_000]);
       });
 
+      it.each(["the combined $90.00", "the other change's $40.00"])("MUTATION: %s is resolved first: a Retry of the other one, which bills the same money, sends nothing", async (resolved) => {
+        const bookingId = await invoicedBooking();
+        const first = await change(bookingId, "first", 5_000);
+        const second = await change(bookingId, "second", 4_000);
+        const forty = await failTheSend((await queueInvoice({ bookingId, anchor: second, cents: 4_000 })).queueOperationId!);
+        const combined = await failTheSend((await queueInvoice({ bookingId, anchor: first, cents: 9_000, bills: [first, second] })).queueOperationId!);
+        const [marked, retried] = resolved === "the combined $90.00" ? [combined, forty] : [forty, combined];
+        expect(await press.Resolve(marked)).toEqual(MARKED);
+        expect(await refusedRetry(retried)).toContain(`already marked as made by hand in Xero (operation ${marked})`);
+        expect(invoicesCents()).toEqual([]);
+      });
+
       it("MUTATION: a combined invoice is resolved as the other change's $40.00 is being claimed: the mark waits for that change's key too, and is refused", async () => {
         const bookingId = await invoicedBooking();
         const first = await change(bookingId, "first", 5_000);

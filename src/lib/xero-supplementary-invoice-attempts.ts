@@ -280,8 +280,8 @@ function keyOf(row: KeyedRow): string | null {
 }
 /** Whether two rows send one Xero request: the same key, which a retry's row shares with the row it replays. */
 export const sharesKey = (row: KeyedRow, other: KeyedRow) => other.id === row.id || (keyOf(row) !== null && keyOf(other) === keyOf(row));
-/** The same, where a row that never said its key may share any other's: its retry's row has one and it has none (ALP-1179). */
-export const mayShareKey = (row: KeyedRow, other: KeyedRow) => keyOf(row) === null || sharesKey(row, other);
+/** The same, where a row that never said its key may share any other's, asked of either: its retry's row has one and it has none (ALP-1179). */
+export const mayShareKey = (row: KeyedRow, other: KeyedRow) => keyOf(row) === null || keyOf(other) === null || sharesKey(row, other);
 
 /** When Xero first heard `key`, on any try any of `rows` wrote down; null where none did. */
 export function keyFirstUsedAt(key: string, rows: readonly Pick<AttemptRow, "requestPayload">[]): string | null {

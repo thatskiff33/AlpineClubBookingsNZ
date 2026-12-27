@@ -14,6 +14,7 @@ import {
 import {
   isActiveAttempt,
   isStandingInvoiceLink,
+  mayShareKey,
   reachedXero,
   readSupplementaryInvoiceAttempts,
   sharesKey,
@@ -250,8 +251,9 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   const onItsWay = attempts.rows.find((row) => row.id !== operation.id && isActiveAttempt(row));
   if (onItsWay) return refused((onItsWay.status === "WAITING_PAYMENT" ? WAITING_FOR_CARD_PAYMENT_REASON : ALREADY_ON_ITS_WAY_REASON)(onItsWay.id));
 
-  const byHand = markedMadeByHand(others, source?.row.id, source?.row.createdAt ?? operation.createdAt);
-  if (byHand) return refused(withCardUnlessUnpaid(MADE_BY_HAND_REASON(byHand.id), [source, requestOf(byHand, rows)]));
+  // On any change this one bills: a combined invoice and one of its changes' own bill the same money (ALP-1179).
+  const byHand = markedMadeByHand(attempts.rows.filter((row) => row.id !== operation.id).sort(newestFirst), source?.row.id, source?.row.createdAt ?? operation.createdAt);
+  if (byHand) return refused(withCardUnlessUnpaid(withOtherChanges(MADE_BY_HAND_REASON(byHand.id), changeIds), [source, requestOf(byHand, attempts.rows)]));
 
   if (attempts.links.some(isStandingInvoiceLink)) return refused(withCardUnlessUnpaid(withOtherChanges(ALREADY_IN_XERO_REASON, changeIds), [source]), true);
 
@@ -267,8 +269,8 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   // Where a larger request stands, its own retry would only send the officer back here; and what may be in Xero is said before any way out by hand.
   const refusedUnlessSent = (reason: string) => (unanswered[0] ? mayBeInXero(unanswered[0]) : refused(reason));
 
-  // ALP-1179: a mark on any attempt under this key says no more of it goes out, whichever one was clicked.
-  if (rows.some((row) => sharesKey(operation, row) && row.replayable === false)) return refusedUnlessSent(withCard(WITHDRAWN_REASON));
+  // ALP-1179: a mark on any attempt under this key says no more of it goes out, whichever one was clicked. A row with no key may be another's first try.
+  if (rows.some((row) => mayShareKey(operation, row) && row.replayable === false)) return refusedUnlessSent(withCard(WITHDRAWN_REASON));
 
   const largerThan = (retryCents: number | null) => (retryCents === null ? [] : largestRequestAbove(retryCents, others));
 

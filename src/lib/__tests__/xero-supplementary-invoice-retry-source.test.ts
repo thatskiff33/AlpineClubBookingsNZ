@@ -206,6 +206,24 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
     await expect(refusal(retried)).resolves.toContain("already marked as made by hand in Xero (operation by-hand)");
   });
 
+  it("MUTATION: once a combined invoice for the change, or one of a combined invoice's own changes, was made by hand (ALP-1179)", async () => {
+    const byHand = { manuallyResolvedAt: new Date("2026-06-25T00:00:00.000Z") };
+    combined(byHand);
+    const forty = queued("other", SECOND, 4_000);
+    await expect(refusal(forty)).resolves.toContain("already marked as made by hand in Xero (operation queued)");
+    db.operations = [];
+    const ninety = combined();
+    queued("other", SECOND, 4_000, byHand);
+    const reason = await refusal(ninety);
+    expect(reason).toContain("already marked as made by hand in Xero (operation other)");
+    expect(reason).toContain("may cover only part of it");
+  });
+
+  it("MUTATION: but not once another change of the booking, which this one does not bill, was (ALP-1179)", async () => {
+    queued("first", FIRST, 5_000, { manuallyResolvedAt: new Date("2026-06-25T00:00:00.000Z") });
+    await expect(replayedCents(queued("other", SECOND, 4_000))).resolves.toBe(4_000);
+  });
+
   it("MUTATION: once the queued row itself was, but not for a hand-made invoice older than this one's request", async () => {
     combined({ manuallyResolvedAt: new Date("2026-06-19T00:00:00.000Z") });
     await expect(refusal(attempt("retried", FIRST, 9_000))).resolves.toContain("(operation queued)");
@@ -499,6 +517,17 @@ describe("a send Xero never answered (ALP-1125)", () => {
     marked.responsePayload = JSON.stringify({ response: { statusCode: 400 } });
     for (const clicked of [asked, third, marked]) expect(await refusal(clicked)).toContain("marked non-replayable, so there is nothing to retry");
     expect(await replayedCents(other)).toBe(4_000);
+  });
+
+  it("MUTATION: a mark on an old attempt with no key stops the later tries of it, and a keyed one's mark stops it (ALP-1179)", async () => {
+    const noKey = row("no-key", FIRST, 5_000, { correlationKey: null });
+    const later = attempt("later", FIRST, 5_000);
+    expect(await planSupplementaryInvoiceRetry(later)).toMatchObject({ kind: "rebuild" });
+    noKey.replayable = false;
+    expect(await refusal(later)).toContain("marked non-replayable, so there is nothing to retry");
+    Object.assign(noKey, { replayable: true });
+    later.replayable = false;
+    expect(await refusal(noKey)).toContain("marked non-replayable, so there is nothing to retry");
   });
 
   it("MUTATION: its own retry is refused at any age where the previous version stored no send time on it (ALP-1154)", async () => {
