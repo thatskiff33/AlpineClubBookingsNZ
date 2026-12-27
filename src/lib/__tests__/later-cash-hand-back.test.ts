@@ -33,7 +33,7 @@ import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-r
 import { IB_LATE_CAPACITY_CANCEL_REASON, IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, neverArrivedReceiptReason, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { type LateCashDelivery, lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, provenReceivedCents, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
-import { handBackOrganisationLateCash, lateCashCents } from "@/lib/xero-inbound/organisation-hand-back";
+import { handBackOrganisationLateCash, lateCashCents, organisationHandBackAlert } from "@/lib/xero-inbound/organisation-hand-back";
 
 type Tasks = Parameters<typeof lateCashHandledCents>[0]["tasks"];
 type Receipts = Parameters<typeof lateCashHandledCents>[0]["receipts"];
@@ -522,6 +522,25 @@ describe("an organisation's late cash that Xero did not give in full (ALP-1136)"
     const { reason } = await raise(arm, mint);
     expect(reason).toMatch(/ Check the bank statement first\. If nothing arrived, dismiss this as "The money never arrived"\. If another amount did, dismiss it as "Raised in error", return that and raise its Xero credit note by hand\.$/);
     expect(reason.length).toBeLessThanOrEqual(MANUAL_REFUND_TASK_REASON_MAX);
+  });
+
+  it.each([
+    ["alreadyCancelled", { cashUnverified: true, cashUnread: false }],
+    ["alreadyCancelled", { cashUnverified: false, cashUnread: true }],
+    ["noBedsLeft", { cashUnverified: true, cashUnread: false }],
+    ["noBedsLeft", { cashUnverified: false, cashUnread: true }],
+  ] as const)("MUTATION: %s with %o and several receipts sends the officer to the treasurer, never to a close that is refused", async (arm, mint) => {
+    const { reason } = await raise(arm, mint, false, ["receipt-1", "receipt-2"]);
+    expect(reason).toMatch(/ If nothing arrived, choose "Not now" and ask the treasurer\. If another amount did, dismiss it as "Raised in error", return that and raise its Xero credit note by hand\.$/);
+    expect(reason).not.toContain("The money never arrived");
+    expect(reason.length).toBeLessThanOrEqual(MANUAL_REFUND_TASK_REASON_MAX);
+  });
+
+  it("MUTATION: the officers' email about it says the same as the task", async () => {
+    const said = (severalReceipts: boolean) => organisationHandBackAlert("alreadyCancelled", { outcome: "task", cents: 30_000, figure: "assumed", severalReceipts, aggregateCapped: false, clearingNoteAlreadyIssued: false }, 30_000, CLUB_FORMAT_TEST)!.errorMessage;
+    expect(said(false)).toContain('dismiss this as "The money never arrived"');
+    expect(said(true)).toContain('choose "Not now" and ask the treasurer');
+    expect(said(true)).not.toContain("The money never arrived");
   });
 
   it("MUTATION: records the payments only from a full reading, and the receipt from any", async () => {

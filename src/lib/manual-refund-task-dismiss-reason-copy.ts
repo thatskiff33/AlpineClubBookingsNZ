@@ -70,9 +70,12 @@ export const HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN =
 /** ...and why one can't be put back on the queue: its money may be the newer task's. */
 export const REOPEN_NEWER_LATE_CASH_TASK_MESSAGE =
   "A newer refund task already covers this booking's later bank transfer, so this one can't be put back. Work from the newer task.";
-/** ...and why a newer one can't be marked paid, or given as account credit: an older server put the task before it back and marked that paid (`refuseIfOlderServerPaidSameMoney`). */
+/** ...and why a newer one can't be marked paid, or given as account credit: an older server put the task before it back and marked the same amount paid (`refuseIfOlderServerSettledSameMoney`). */
 export const MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE =
-  "Another refund on this booking, closed earlier because its money never arrived, was put back and marked paid while the app was being updated. It may be for the same bank transfer as this one, so this one can't be paid as well. Check the bank statement. If the money went back once, close this refund as Raised in error. If both amounts are owed, choose Not now and ask the treasurer to check the booking's payments.";
+  "Another refund on this booking for the same amount, closed earlier because its money never arrived, was put back and marked paid while the app was being updated. It may be for the same bank transfer as this one, so this one can't be paid as well. Check the bank statement. If only one transfer of this amount arrived, close this refund as Raised in error. If two did, choose Not now and ask the treasurer to check the booking's payments.";
+/** ...or it settled that task another way, for another amount, or before a third was raised: only the treasurer can say what is still owed. */
+export const MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE =
+  "Another refund on this booking, closed earlier because its money never arrived, was put back and then paid or closed another way while the app was being updated. It may cover some of the same money as this one, so this one can't be paid from here. Choose Not now and ask the treasurer to check the bank statement, any account credit given by hand and the booking's payments.";
 /** ...or the app closed it so itself beside a newer task (`recloseReplacedLateCash`), or the officer who did is no longer on record. */
 export const REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE =
   "This refund was closed because the money never arrived, and no officer is on record as closing it, so it can't be put back. If the money did arrive, look for a newer refund task on this booking. If there is none, return the money and raise its Xero credit note by hand.";

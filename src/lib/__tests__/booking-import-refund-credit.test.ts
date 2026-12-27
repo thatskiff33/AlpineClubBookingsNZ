@@ -190,7 +190,7 @@ describe("giveImportedRefundAsCredit", () => {
     });
     h.tx.manualRefundTask.findUniqueOrThrow.mockResolvedValueOnce(replacement);
     // Closed as never arrived on the 2nd, before the replacement was raised; put back on the 4th and marked paid by that server.
-    h.tx.manualRefundTask.findMany.mockResolvedValueOnce([{ id: "mistake", createdAt: day(1), completedAt: day(5), lateCashXeroPaymentIds: ["xero-mistake"] }]);
+    h.tx.manualRefundTask.findMany.mockResolvedValueOnce([{ id: "mistake", status: "COMPLETED", dismissalOutcome: null, neverArrivedReceiptCents: 45_000, amountCents: 45_000, raisedAmountCents: 45_000, createdAt: day(1), completedAt: day(5), lateCashXeroPaymentIds: ["xero-mistake"] }]).mockResolvedValueOnce([]);
     h.tx.auditLog.findMany.mockResolvedValueOnce([
       { entityId: "mistake", action: MANUAL_REFUND_TASK_DISMISS_ACTION, createdAt: day(2), metadata: { dismissReason: "never-arrived" } },
       { entityId: "mistake", action: MANUAL_REFUND_TASK_REOPEN_ACTION, createdAt: day(4), metadata: {} },

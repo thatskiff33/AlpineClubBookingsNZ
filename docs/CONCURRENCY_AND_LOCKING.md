@@ -510,8 +510,8 @@ locks in its order: `lock(1)`, the booking row (`lockBookingRowForOwnerRead`),
 the owner's `lockMemberCreditLedger`, then the Payment row. Mark paid back
 (`resolveManualRefundTask`) takes `lock(1)` first for the same task, so the two
 buttons serialise and the second finds the task closed. Like it, this refuses a
-late transfer's task before the claim where an older server paid what may be the
-same money (`refuseIfOlderServerPaidSameMoney`, ALP-1136). The claim is an
+late transfer's task before the claim where an older server settled what may be the
+same money (`refuseIfOlderServerSettledSameMoney`, ALP-1136). The claim is an
 `updateMany` on status OPEN and the amount shown; the allocation, credit,
 journal withdrawal and the Xero note's outbox row follow it in the same
 transaction, on `LOCK1_HOLDER_TRANSACTION_BUDGET`. The registered site is
@@ -10287,8 +10287,8 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   journal, under the Payment row it holds. A lost claim posts and audits
   nothing, and stores no reading. A completion of a late transfer's task, or its
   credit on an imported booking, first
-  reads the payment's other tasks for one an older server marked paid
-  (`refuseIfOlderServerPaidSameMoney`), under `lock(1)` and before its claim, so
+  reads the payment's other tasks for one an older server put back and settled
+  (`refuseIfOlderServerSettledSameMoney`), under `lock(1)` and before its claim, so
   a refusal writes nothing. A completion reads the receipts of the payment's other unpaid tasks,
   open or dismissed, under `lock(1)`, which every close, reopen and raise of one
   holds, and places its refund on them last, the open ones' at the very end.

@@ -60,10 +60,20 @@ export function countedByOlderServerCents(tasks: readonly LateCashTaskRow[], rec
   }, 0);
 }
 
+type ClosedTask = Pick<LateCashTaskRow, "status" | "dismissalOutcome" | "neverArrivedReceiptCents">;
+
 const RAISED_IN_ERROR: HandBackDismissReason = "raised-in-error";
 
 /** Closed as never arrived by this release, an officer's close or the app's own, and by nobody another way since. */
-const standsAsNeverArrived = (task: LateCashTaskRow, history: NeverArrivedHistory | undefined) => isClosedAsNeverArrived(task) && history?.lastReason !== RAISED_IN_ERROR;
+const standsAsNeverArrived = (task: ClosedTask, history: NeverArrivedHistory | undefined) => isClosedAsNeverArrived(task) && history?.lastReason !== RAISED_IN_ERROR;
+
+/**
+ * Whether an older server put a task closed as never arrived back and then dealt with it another way: marked it paid,
+ * or closed it as raised in error or as money the club keeps. No door here leaves a task so, because each clears
+ * `neverArrivedReceiptCents` (`CLEARED_FOUR_WAY_STATE`), so on this release alone it is always false.
+ */
+export const settledByOlderServer = (task: ClosedTask, history: NeverArrivedHistory | undefined): boolean =>
+  task.neverArrivedReceiptCents !== null && task.status !== ManualRefundTaskStatus.OPEN && !standsAsNeverArrived(task, history);
 
 /**
  * The payment's tasks as they stand once what an older server did to one closed as never arrived is read for what it is.

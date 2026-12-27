@@ -12,9 +12,9 @@ vi.mock("@/lib/member-money/doors", () => ({ postBookingReceipts: mocks.postBook
 vi.mock("@/lib/payment-transactions", () => ({ reconcilePaymentAggregates: mocks.reconcilePaymentAggregates }));
 vi.mock("@/lib/xero-inbound/organisation-hand-back-fold", () => ({ foldCorrectionBesideHandBack: mocks.foldCorrectionBesideHandBack }));
 
-import { findNeverArrivedReceipt, newerLateCashTaskMayHoldMoneyOf, putNeverArrivedReceiptBack, receiptsOfOtherUnpaidTasks, refuseIfNewerLateCashTask, refuseIfOlderServerPaidSameMoney, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
+import { findNeverArrivedReceipt, newerLateCashTaskMayHoldMoneyOf, putNeverArrivedReceiptBack, receiptsOfOtherUnpaidTasks, refuseIfNewerLateCashTask, refuseIfOlderServerSettledSameMoney, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
 import { laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
-import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { IB_LATER_CASH_REASON, IB_RECEIPT_KEPT_REASON, isNeverArrivedReceipt, neverArrivedReceiptReason, reasonBeforeNeverArrived } from "@/lib/xero-inbound/ib-receipt-reasons";
 
 const receiptFindMany = vi.fn();
@@ -190,30 +190,58 @@ describe("putting a task back beside a newer one", () => {
   });
 });
 
-describe("marking a task paid beside an older one an older server marked paid", () => {
-  const PAID = { id: "task-1", createdAt: day(10), completedAt: day(21), lateCashXeroPaymentIds: ["first", "mistake"] };
+describe("returning a task's money beside an older one that an older server put back and settled", () => {
+  const RAISED = { amountCents: 18_000, raisedAmountCents: 18_000 };
+  const PAID = { id: "task-1", status: "COMPLETED", dismissalOutcome: null, neverArrivedReceiptCents: 18_000, ...RAISED, createdAt: day(10), completedAt: day(21), lateCashXeroPaymentIds: ["first", "mistake"] };
+  const CLOSED = { ...PAID, status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" };
+  const KEPT = { ...CLOSED, dismissalOutcome: "CLUB_KEEPS" };
+  const AS = (dismissReason: string) => ({ ...CLOSED_THE_12TH, createdAt: day(21), metadata: { dismissReason } });
+  /** The newer task that may hold the older one's money: raised on the 15th, while it stood closed so. */
+  const HOLDER = later(15, { id: "task-holder" });
+  const paying = (createdOn: number, overrides: Record<string, unknown> = {}) => ({ ...later(createdOn, overrides), paymentId: "payment-1", ...RAISED, ...overrides });
+  const SAME = MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE;
+  const UNSURE = MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE;
 
-  it.each<[string, Record<string, unknown>[], ReturnType<typeof later>, boolean]>([
-    ["none marked paid so", [], later(15), false],
-    ["raised while the older one was closed so: it may be the same transfer", [PAID], later(15), true],
-    ["raised after it was put back: sized beside it, so it is owed too", [PAID], later(25), false],
-    ["raised by the older server: sized with the older one counted, so it is owed too", [PAID], later(15, BY_OLDER_SERVER), false],
-  ])("MUTATION: %s", async (_name, paid, task, refused) => {
-    taskFindMany.mockResolvedValue(paid);
-    entryFindMany.mockResolvedValue([CLOSED_THE_12TH, PUT_BACK_THE_20TH]);
-    const asked = refuseIfOlderServerPaidSameMoney(tx, { ...task, paymentId: "payment-1" });
-    await (refused ? expect(asked).rejects.toMatchObject({ status: 409, message: MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE }) : expect(asked).resolves.toBeUndefined());
+  const asked = (settled: Record<string, unknown>[], others: Record<string, unknown>[], task: ReturnType<typeof paying>, last?: Record<string, unknown>) => {
+    taskFindMany.mockResolvedValueOnce(settled).mockResolvedValueOnce(others);
+    const entries = [CLOSED_THE_12TH, PUT_BACK_THE_20TH, ...(last ? [last] : [])];
+    entryFindMany.mockResolvedValue(settled.flatMap(({ id }) => entries.map((entry) => ({ ...entry, entityId: id }))));
+    return refuseIfOlderServerSettledSameMoney(tx, task);
+  };
+
+  it.each<[string, Record<string, unknown>[], Record<string, unknown>[], ReturnType<typeof paying>, Record<string, unknown> | undefined, string | null]>([
+    ["none settled so", [], [], paying(15), undefined, null],
+    ["paid, the same amount, and this one raised while it was closed", [PAID], [], paying(15), undefined, SAME],
+    ["paid, but this one is for more", [PAID], [], paying(15, { amountCents: 28_000, raisedAmountCents: 28_000 }), undefined, UNSURE],
+    ["paid at a lowered amount, and this one is for that", [{ ...PAID, amountCents: 10_000 }], [], paying(15, { amountCents: 10_000, raisedAmountCents: 10_000 }), undefined, UNSURE],
+    ["paid, and two of them", [PAID, { ...PAID, id: "task-0" }], [], paying(15), undefined, UNSURE],
+    ["raised in error, and this one raised while it was closed", [CLOSED], [], paying(15), AS("raised-in-error"), UNSURE],
+    ["kept by the club, and this one raised while it was closed", [KEPT], [], paying(15), AS("club-keeps"), UNSURE],
+    ["paid, and this one raised since a newer task that may hold its money", [PAID], [HOLDER], paying(25), undefined, UNSURE],
+    ["raised in error, and this one raised since such a task", [CLOSED], [HOLDER], paying(25), AS("raised-in-error"), UNSURE],
+    ["raised since such a task, but listing every payment: those cents were taken off", [PAID], [HOLDER], paying(25, { lateCashXeroPaymentIds: ["first", "mistake", "real"] }), undefined, null],
+    ["raised after it was put back, with no such task", [PAID], [], paying(25), undefined, null],
+    ["raised after it was put back, beside a later task only", [PAID], [later(28, { id: "task-late" })], paying(25), undefined, null],
+    ["raised before such a task", [PAID], [HOLDER], paying(11), undefined, null],
+    ["raised since a task of the older server, which was sized with it counted", [PAID], [later(15, { id: "task-short", ...BY_OLDER_SERVER })], paying(25), undefined, null],
+    ["raised by the older server itself", [PAID], [HOLDER], paying(25, BY_OLDER_SERVER), undefined, null],
+    ["still closed as never arrived, by its last entry", [CLOSED], [HOLDER], paying(25), AS("never-arrived"), null],
+  ])("MUTATION: %s", async (_name, settled, others, task, last, message) => {
+    const answer = asked(settled, others, task, last);
+    await (message ? expect(answer).rejects.toMatchObject({ status: 409, message }) : expect(answer).resolves.toBeUndefined());
   });
 
-  it("asks the payment's other tasks that are COMPLETED with the never-arrived cents still set, which only an older server leaves", async () => {
-    await refuseIfOlderServerPaidSameMoney(tx, { ...later(15), paymentId: "payment-1" });
-    expect(taskFindMany.mock.calls[0][0].where).toEqual({ paymentId: "payment-1", id: { not: "task-2" }, status: "COMPLETED", neverArrivedReceiptCents: { not: null } });
+  it("asks only for closed tasks with the never-arrived cents still set, and nothing more when there are none", async () => {
+    taskFindMany.mockResolvedValue([]);
+    await refuseIfOlderServerSettledSameMoney(tx, paying(15));
+    expect(taskFindMany).toHaveBeenCalledTimes(1);
+    expect(taskFindMany.mock.calls[0][0].where).toEqual({ paymentId: "payment-1", id: { not: "task-2" }, status: { not: "OPEN" }, neverArrivedReceiptCents: { not: null } });
     expect(entryFindMany).not.toHaveBeenCalled();
   });
 
   it("asks nothing for a task with no payment, or one that is not a later transfer's", async () => {
-    for (const task of [{ ...later(15), paymentId: null }, { ...later(15, { occurrenceKey: "cancel-hand-back:booking-1" }), paymentId: "payment-1" }, { ...later(15, { occurrenceKey: null }), paymentId: "payment-1" }]) {
-      await expect(refuseIfOlderServerPaidSameMoney(tx, task)).resolves.toBeUndefined();
+    for (const task of [{ ...paying(15), paymentId: null }, paying(15, { occurrenceKey: "cancel-hand-back:booking-1" }), paying(15, { occurrenceKey: null })]) {
+      await expect(refuseIfOlderServerSettledSameMoney(tx, task)).resolves.toBeUndefined();
     }
     expect(taskFindMany).not.toHaveBeenCalled();
   });

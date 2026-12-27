@@ -57,22 +57,34 @@ export type OrganisationHandBack =
       outcome: "task" | "earlierTask" | "nothing";
       cents: number;
       figure: FigureRead;
+      /** The delivery wrote more than one receipt, so the task names none and can't be closed as never arrived. */
+      severalReceipts: boolean;
       aggregateCapped: boolean;
       clearingNoteAlreadyIssued: boolean;
     };
 
-/** What an officer checks before trusting a figure Xero did not give in full: the task and the alert say it alike. */
-const CHECK_THE_FIGURE = ` Check the bank statement first. If nothing arrived, dismiss this as "${HAND_BACK_DISMISS_REASON_COPY["never-arrived"].label}". If another amount did, dismiss it as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}", return that and raise its Xero credit note by hand.`;
+const { "never-arrived": NEVER_ARRIVED, "raised-in-error": RAISED_IN_ERROR, "not-now": NOT_NOW } = HAND_BACK_DISMISS_REASON_COPY;
 
-const FIGURE_CAUTION: Readonly<Record<FigureRead, string>> = {
-  read: "",
-  partlyRead: ` Xero did not say in full how much arrived, so nobody has confirmed the amount.${CHECK_THE_FIGURE}`,
-  assumed: ` Xero did not say how much arrived: the amount is the payment's, less any corrections the app could match to this payment.${CHECK_THE_FIGURE}`,
+const FIGURE_DOUBT: Readonly<Record<Exclude<FigureRead, "read">, string>> = {
+  partlyRead: "Xero did not say in full how much arrived, so nobody has confirmed the amount.",
+  assumed: "Xero did not say how much arrived: the amount is the payment's, less any corrections the app could match to this payment.",
 };
 
-function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: FigureRead): string {
+/**
+ * What an officer checks before trusting a figure Xero did not give in full: the task and the alert say it alike. Where
+ * the delivery wrote several receipts the close as never arrived is refused, so that goes to the treasurer instead.
+ */
+function figureCaution(figure: FigureRead, severalReceipts: boolean): string {
+  if (figure === "read") return "";
+  const nothingArrived = severalReceipts
+    ? `choose "${NOT_NOW.label}" and ask the treasurer`
+    : `dismiss this as "${NEVER_ARRIVED.label}"`;
+  return ` ${FIGURE_DOUBT[figure]} Check the bank statement first. If nothing arrived, ${nothingArrived}. If another amount did, dismiss it as "${RAISED_IN_ERROR.label}", return that and raise its Xero credit note by hand.`;
+}
+
+function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: FigureRead, severalReceipts: boolean): string {
   const what = arm === "alreadyCancelled" ? "was cancelled before its bank transfer arrived" : "was cancelled: its bank transfer arrived when the lodge had no beds left";
-  return `Booking ${storedShortBookingId(bookingId)} ${what}. An organisation has no account to hold credit, so return the money ${ORGANISATION_LATE_CASH_MARK}.${FIGURE_CAUTION[figure]}`.slice(
+  return `Booking ${storedShortBookingId(bookingId)} ${what}. An organisation has no account to hold credit, so return the money ${ORGANISATION_LATE_CASH_MARK}.${figureCaution(figure, severalReceipts)}`.slice(
     0,
     MANUAL_REFUND_TASK_REASON_MAX,
   );
@@ -146,7 +158,7 @@ export async function handBackOrganisationLateCash(
         kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
         // Fixed at creation, like every other hand-back: not amendable at completion.
         raisedAmountCents: cents,
-        reason: taskReason(arm, payment.bookingId, figure),
+        reason: taskReason(arm, payment.bookingId, figure, severalReceipts),
         // Only a full reading's list says which payments this task is for (`late-cash-closed-tasks.ts`).
         // Neither is kept when the delivery captured several receipts: no one of them is this money's, so closing the
         // task as never arrived is refused (`findNeverArrivedReceipt`) rather than leaving the others counted.
@@ -186,6 +198,7 @@ export async function handBackOrganisationLateCash(
     outcome: !owesTask ? "nothing" : alreadyRaised ? "earlierTask" : "task",
     cents,
     figure,
+    severalReceipts,
     aggregateCapped: mint.aggregateCapped,
     // #3535: either note shape, not only the old refund note's field.
     clearingNoteAlreadyIssued: await hasInvoiceClearingNote(tx, payment),
@@ -236,7 +249,7 @@ export function organisationHandBackAlert(
   const amount = formatCents(handBack.cents, format);
   return {
     amountCents: handBack.cents,
-    errorMessage: `${cancelledHere}Internet Banking cash of ${amount} arrived for ${arm === "noBedsLeft" ? "this booking, which" : "an already-cancelled booking that"} belongs to an ORGANISATION. An organisation has no member account, so the money is NOT held as account credit — a manual refund task has been raised on the payments board for that amount and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then refund the organisation directly.${handBack.aggregateCapped ? " Part of this invoice's cash is already credited for other booking(s) on the same invoice, so the task is for what was left." : ""}${clearingNote}${FIGURE_CAUTION[handBack.figure]}`,
+    errorMessage: `${cancelledHere}Internet Banking cash of ${amount} arrived for ${arm === "noBedsLeft" ? "this booking, which" : "an already-cancelled booking that"} belongs to an ORGANISATION. An organisation has no member account, so the money is NOT held as account credit — a manual refund task has been raised on the payments board for that amount and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then refund the organisation directly.${handBack.aggregateCapped ? " Part of this invoice's cash is already credited for other booking(s) on the same invoice, so the task is for what was left." : ""}${clearingNote}${figureCaution(handBack.figure, handBack.severalReceipts)}`,
   };
 }
 

@@ -10,7 +10,7 @@ import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { sendImportedRefundCreditedEmail } from "@/lib/email/imported-refund-credited";
-import { refuseIfOlderServerPaidSameMoney } from "@/lib/late-cash-never-arrived";
+import { refuseIfOlderServerSettledSameMoney } from "@/lib/late-cash-never-arrived";
 import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
@@ -113,7 +113,7 @@ async function giveImportedRefundAsCreditOnce(input: ImportedRefundCreditInput, 
     if (refusal) throw new ManualBookingPaymentError(refusal, 409);
     const amountCents = task.amountCents!;
     if (amountCents !== input.expectedAmountCents) throw new ManualBookingPaymentError(IMPORTED_REFUND_CREDIT_STALE, 409);
-    await refuseIfOlderServerPaidSameMoney(tx, task); // ALP-1136 (`INV-PAY-186`): as Mark paid back asks, before the claim
+    await refuseIfOlderServerSettledSameMoney(tx, task); // ALP-1136 (`INV-PAY-186`): as Mark paid back asks, before the claim
     const paymentId = task.paymentId!;
     const memberId = requireMemberCreditRecipient(bookingOwner(task.booking).memberId);
 

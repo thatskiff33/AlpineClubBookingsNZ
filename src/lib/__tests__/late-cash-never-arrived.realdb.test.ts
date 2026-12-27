@@ -21,7 +21,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE,
+  HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE,
   REOPEN_NEWER_LATE_CASH_TASK_MESSAGE,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
@@ -957,7 +957,6 @@ async function putBack(taskId: string): Promise<unknown> {
       expect(await tasksNow()).toEqual(settled);
       expect(await creditsNow()).toEqual([12_000, 18_000]);
       expect(noticesSent()).toMatchObject([{ invoiceCashCents: 30_000, newMoneyCents: 18_000, closedTask: { count: 1, cents: 18_000, raisedCents: 0 } }]);
-      
     });
 
     it("MUTATION OLDER SERVER, NEWEST CLOSE: a task closed as raised in error, put back and then closed as never arrived is read by its last close", async () => {
@@ -1128,6 +1127,90 @@ async function putBack(taskId: string): Promise<unknown> {
       await markedPaidByOlderServer(mistakeId, 5_000);
       await markPaid(earlierId);
       expect((await tasksNow()).map((task) => task.status)).toEqual(["COMPLETED", "COMPLETED"]);
+    });
+
+    /**
+     * 120 dollars is credited and a mistaken 180 closed as never arrived. While it stands closed `between`, a real
+     * transfer, is owed on a task of this release. Then the older server puts the mistake's task back.
+     */
+    async function putBackBesideNewer(between: ListedPayment): Promise<{ mistakeId: string; newerId: string }> {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await closedTheEveningBefore(mistakeId);
+      await deliverPayments([FIRST, between]);
+      const newerId = (await newestTask()).id;
+      expect(await taskNow(newerId)).toMatchObject({ status: "OPEN", amountCents: between.cents });
+      await prisma.manualRefundTask.update({ where: { id: newerId }, data: { createdAt: at(23) } });
+      await putBackByOlderServer(mistakeId, at(23, 30));
+      return { mistakeId, newerId };
+    }
+
+    const HUNDRED: ListedPayment = { id: `${PREFIX}-hundred`, cents: 10_000 };
+    /** What the older server then did with the task it put back, by the name of the test. */
+    const SETTLED_BY_OLDER_SERVER = {
+      "marked paid": (taskId: string) => markedPaidByOlderServer(taskId),
+      "credited by hand and raised in error": async (taskId: string) => { await creditedByHand(18_000); await closedAsRaisedInErrorByOlderServer(taskId); },
+      "kept by the club": (taskId: string) => keptByOlderServer(taskId),
+    } as const;
+    const HOW = Object.keys(SETTLED_BY_OLDER_SERVER) as (keyof typeof SETTLED_BY_OLDER_SERVER)[];
+
+    it.each(HOW)("MUTATION OLDER SERVER, %s, THEN THE REAL TRANSFER: with a 100 dollar task raised while it was closed, neither that task nor the one raised since is paid by the app", async (how) => {
+      const { mistakeId, newerId } = await putBackBesideNewer(HUNDRED);
+      await SETTLED_BY_OLDER_SERVER[how](mistakeId);
+      const settled = await paymentFigures();
+      // The real 180 came to the older server, which counts 120 + 180 + 100 as dealt with and raises nothing.
+      await deliverPayments([FIRST, HUNDRED, REAL]);
+      const sinceId = (await newestTask()).id;
+      expect(await taskNow(sinceId)).toMatchObject({ status: "OPEN", amountCents: 18_000 });
+      for (const taskId of [sinceId, newerId]) {
+        await expect(markPaid(taskId)).rejects.toThrow(MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE);
+        expect(await taskNow(taskId)).toMatchObject({ status: "OPEN" });
+      }
+      expect((await paymentFigures()).refundedAmountCents).toBe(settled.refundedAmountCents);
+      // The treasurer settles what is owed by hand and closes both: the next reading owes nothing for them, and more money only itself.
+      await close(sinceId, "raised-in-error");
+      await close(newerId, "raised-in-error");
+      await deliverPayments([FIRST, HUNDRED, REAL]);
+      expect(await tasksNow()).toHaveLength(3);
+    });
+
+    it.each(HOW)("CONTROL OLDER SERVER, %s, with the 100 dollar task raised before the mistake's: the real transfer raises no second task, and one for more money is paid", async (how) => {
+      await cancelledUnpaid("MEMBER");
+      await deliverPayments([FIRST]);
+      await deliverPayments([FIRST, HUNDRED]);
+      await prisma.manualRefundTask.update({ where: { id: (await newestTask()).id }, data: { createdAt: at(21) } });
+      await deliverPayments([FIRST, HUNDRED, MISTAKE]);
+      const mistakeId = (await newestTask()).id;
+      await closedTheEveningBefore(mistakeId);
+      await putBackByOlderServer(mistakeId, at(23, 30));
+      await SETTLED_BY_OLDER_SERVER[how](mistakeId);
+      await deliverPayments([FIRST, HUNDRED, REAL]);
+      expect(await tasksNow()).toHaveLength(2);
+      await deliverPayments([FIRST, HUNDRED, REAL, { id: `${PREFIX}-more`, cents: 5_000 }]);
+      const more = await newestTask();
+      expect(more).toMatchObject({ status: "OPEN", amountCents: 5_000 });
+      await markPaid(more.id);
+      expect(await taskNow(more.id)).toMatchObject({ status: "COMPLETED" });
+    });
+
+    it("MUTATION OLDER SERVER, MARKED PAID BESIDE A LARGER TASK: 180 and 100 dollars arrived in one reading, so the 280 is not closed as raised in error but sent to the treasurer", async () => {
+      const { mistakeId, newerId } = await putBackBesideNewer({ ...REAL, cents: 28_000 });
+      await markedPaidByOlderServer(mistakeId);
+      await expect(markPaid(newerId)).rejects.toThrow(MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE);
+      expect(await taskNow(newerId)).toMatchObject({ status: "OPEN", amountCents: 28_000 });
+    });
+
+    it("MUTATION OLDER SERVER, THE NEWER TASK NEVER ARRIVED EITHER: the one raised since still holds the money, so more money is owed in full", async () => {
+      const { mistakeId, newerId } = await putBackBesideNewer(HUNDRED);
+      await SETTLED_BY_OLDER_SERVER["credited by hand and raised in error"](mistakeId);
+      await deliverPayments([FIRST, HUNDRED, REAL]);
+      const sinceId = (await newestTask()).id;
+      expect(await taskNow(sinceId)).toMatchObject({ amountCents: 18_000 });
+      await prisma.manualRefundTask.update({ where: { id: sinceId }, data: { createdAt: at(23, 45) } });
+      await close(newerId, "never-arrived");
+      const more = { id: `${PREFIX}-more`, cents: 5_000 };
+      await deliverPayments([FIRST, REAL, more]);
+      expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 5_000 });
+      await expect(markPaid(sinceId)).rejects.toMatchObject({ status: 409 });
     });
 
     it("MUTATION OLDER SERVER: a reopen from the release before leaves the receipt at 0, and the next door puts it right first", async () => {

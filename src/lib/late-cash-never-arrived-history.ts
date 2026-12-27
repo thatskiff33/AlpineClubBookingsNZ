@@ -75,7 +75,8 @@ export const raisedByOlderServer = (task: RaisedLateCashTask): boolean =>
  * Raised by this release while `closed` stood as never arrived, it was sized with that task counting for nothing, so it
  * may be the real transfer. Not when it lists every payment `closed` recorded: then the mistake was still in Xero and
  * was taken off. Raised before that close or after the task was put back, it was sized beside it, and both stand. Its
- * key naming `closed` says "after that close", whatever two servers' clocks say.
+ * key naming `closed` settles it, whatever the dates say: a key names only a task that counted for nothing just then,
+ * and one an older server put back still does while a newer task may hold its money (`asOlderServerLeft`).
  *
  * An older server's was sized with `closed` counted whichever way it stood, so the task holds none of that money. But
  * the receipt it wrote is for all the cash no receipt held, and `closed`'s receipt has held nothing since that close.
@@ -83,6 +84,5 @@ export const raisedByOlderServer = (task: RaisedLateCashTask): boolean =>
 export function mayHoldMoneyOf(closed: { id: string; lateCashXeroPaymentIds: readonly string[] }, history: NeverArrivedHistory, raised: RaisedLateCashTask): boolean {
   if (raised.id === closed.id || !isLaterTransfersTask(raised) || listsEveryPaymentOf(closed, raised.lateCashXeroPaymentIds)) return false;
   if (raisedByOlderServer(raised)) return raised.createdAt >= history.closes[0].from;
-  const named = namesAsNeverArrived(raised, closed.id);
-  return history.closes.some(({ from, until }) => (named || raised.createdAt >= from) && (until === null || raised.createdAt < until));
+  return namesAsNeverArrived(raised, closed.id) || history.closes.some(({ from, until }) => raised.createdAt >= from && (until === null || raised.createdAt < until));
 }

@@ -2456,8 +2456,9 @@ hand-back task OPEN -> DISMISSED, outcome RAISED_IN_ERROR, neverArrivedReceiptCe
 DISMISSED -> OPEN: receipt back at its cents and reason, column cleared, debt restored
   refused when another task may hold its money (`mayHoldMoneyOf`): one raised while this one stood closed so that does
   not list every payment this one recorded (one that lists them all was sized with the mistake taken off, so both stand)
-OPEN -> COMPLETED (Mark paid) of a late transfer's task: refused when another on the payment is COMPLETED with
-  neverArrivedReceiptCents still set (an older server paid it) and, by the same rule, this one may hold its money
+OPEN -> COMPLETED (Mark paid, or an imported booking's credit) of a late transfer's task: refused when an older server
+  put another on the payment back and settled it (`settledByOlderServer`: COMPLETED, or DISMISSED another way, with
+  neverArrivedReceiptCents still set) and, by the same rule, this one or a task raised before it may hold its money
 ```
 
 A server on the release before does not know this close. What it can leave, and

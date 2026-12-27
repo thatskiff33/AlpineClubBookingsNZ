@@ -1409,35 +1409,34 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 **Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**.
 
 - **A closed late-transfer task stands only for the Xero payments it was raised
-  for** (ALP-1136, `late-cash-closed-tasks.ts`). It keeps their ids, from a full
-  reading only, and its receipt's. None kept means "not recorded".
+  for** (ALP-1136, `late-cash-closed-tasks.ts`). It keeps their ids (full
+  readings only) and its receipt's. None kept: "not recorded".
 - **"The money never arrived"** closes one raised for a mistake in Xero. In one
   transaction, after the claim: debt withdrawn, receipt set to 0 (kept
-  captured), payment and journal recounted, the invoice's re-read stored unless
-  no ids were kept. Refused on other tasks, or when any of that receipt was
-  paid back or it cannot be told.
+  captured), payment and journal recounted, the invoice's re-read stored if
+  ids were kept. Refused on other tasks, or if that receipt is part paid back or
+  unknown.
 - **The next full reading** takes the task's cents, or its receipt's if more, off
   the cash while all its payments are listed. Then all is owed, the key gaining
   `:after:` and the task closed last, or that key's holder if never arrived too;
   `:changed:` and the holder if its payments are not all listed. If only another
   recorded payment went, the mistake is owed again.
 - **"Raised in error" stays dealt with for ever**: credit may have been given by
-  hand. If its payments changed or were not recorded, finance editors are told
+  hand. If its payments changed or are unrecorded, finance editors are told
   once (`ib_late_cash_unproved`); again only for a payment no notice listed or,
   unlisted, a higher total.
-- **Reopening** restores the receipt before free cash is read. It is refused when
+- **Reopening** restores the receipt before free cash is read; refused when
   another task may hold this one's money (`mayHoldMoneyOf`).
-- **An older server's writes are read for what they are**
-  (`late-cash-older-server.ts`); the migration's row in
-  `BLUE_GREEN_MIGRATION_SAFETY.tsv` lists each.
-- **Limits.** No backfill. A clearing note the mistake retired is not sent again.
+- **An older server's writes**: `late-cash-older-server.ts` and the migration's
+  `BLUE_GREEN_MIGRATION_SAFETY.tsv` row.
+- **Limits.** No backfill. A clearing note the mistake retired is not resent.
   An overpayment lowered and raised keeps its id. A reading without ids owes a
-  listed mistake again.
-- Pinned by `late-cash-never-arrived.realdb.test.ts`,
-  `late-cash-never-arrived.test.ts`,
-  `late-cash-never-arrived-history.test.ts`, `late-cash-closed-tasks.test.ts`,
-  `late-cash-older-server.test.ts`, `late-cash-reread.test.ts` and
-  `listed-cash-ids.test.ts`.
+  listed mistake again or hides a LATER real payment. A receipt larger than
+  its task leaves a real payment beside the mistake owed short ($190 as $180)
+  until the mistake leaves Xero.
+- Pinned by `late-cash-never-arrived*.test.ts`,
+  `late-cash-closed-tasks.test.ts`, `late-cash-older-server.test.ts`,
+  `late-cash-reread.test.ts`, `listed-cash-ids.test.ts`.
 
 ## INV-PAY-026
 

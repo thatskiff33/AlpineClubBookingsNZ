@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => ({
   takeNeverArrivedReceiptOut: vi.fn(),
   /** The payment has no other open task, unless a test names their receipts. */
   receiptsOfOtherUnpaidTasks: vi.fn(async (): Promise<string[] | undefined> => undefined),
-  refuseIfOlderServerPaidSameMoney: vi.fn(),
+  refuseIfOlderServerSettledSameMoney: vi.fn(),
   rereadInvoiceOfNeverArrivedTask: vi.fn(),
   queueNeverArrivedReread: vi.fn(),
   createAuditLog: vi.fn(),
@@ -133,7 +133,7 @@ vi.mock("@/lib/late-cash-never-arrived", () => ({
   findNeverArrivedReceipt: mocks.findNeverArrivedReceipt,
   takeNeverArrivedReceiptOut: mocks.takeNeverArrivedReceiptOut,
   receiptsOfOtherUnpaidTasks: mocks.receiptsOfOtherUnpaidTasks,
-  refuseIfOlderServerPaidSameMoney: mocks.refuseIfOlderServerPaidSameMoney,
+  refuseIfOlderServerSettledSameMoney: mocks.refuseIfOlderServerSettledSameMoney,
 }));
 vi.mock("@/lib/late-cash-reread", () => ({ rereadInvoiceOfNeverArrivedTask: mocks.rereadInvoiceOfNeverArrivedTask, queueNeverArrivedReread: mocks.queueNeverArrivedReread }));
 vi.mock("@/lib/refundable-card-intent", () => ({
@@ -1309,15 +1309,15 @@ describe("resolveManualRefundTask", () => {
         expect(mocks.queueNeverArrivedReread).not.toHaveBeenCalled();
         expect(mocks.rereadInvoiceOfNeverArrivedTask).not.toHaveBeenCalled();
         // Closing is the way out of the refusal below, so no close asks it.
-        expect(mocks.refuseIfOlderServerPaidSameMoney).not.toHaveBeenCalled();
+        expect(mocks.refuseIfOlderServerSettledSameMoney).not.toHaveBeenCalled();
       });
 
       it("MUTATION: Mark paid is refused, before its claim, when an older server paid what may be the same transfer", async () => {
         await withFacts(LATE);
-        mocks.refuseIfOlderServerPaidSameMoney.mockRejectedValueOnce(Object.assign(new Error("paid by an older server"), { status: 409 }));
+        mocks.refuseIfOlderServerSettledSameMoney.mockRejectedValueOnce(Object.assign(new Error("paid by an older server"), { status: 409 }));
         const markPaid = () => resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null, direction: null, recordedNightPrices: null }, CLUB_FORMAT_TEST);
         await expect(markPaid()).rejects.toMatchObject({ status: 409, message: "paid by an older server" });
-        expect(mocks.refuseIfOlderServerPaidSameMoney).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ id: "task-1", occurrenceKey: LATE.occurrenceKey, lateCashXeroPaymentIds: ["xero-1"] }));
+        expect(mocks.refuseIfOlderServerSettledSameMoney).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ id: "task-1", occurrenceKey: LATE.occurrenceKey, lateCashXeroPaymentIds: ["xero-1"] }));
         expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
         expect(mocks.applyLocalRefundAllocation).not.toHaveBeenCalled();
       });

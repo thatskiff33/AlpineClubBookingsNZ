@@ -21,10 +21,11 @@
  */
 import { ManualRefundTaskStatus, PaymentStatus, PaymentTransactionKind, PaymentSource, type Prisma } from "@prisma/client";
 import { mayHoldMoneyOf, raisedByOlderServer, type RaisedLateCashTask, readNeverArrivedHistories } from "@/lib/late-cash-never-arrived-history";
-import { isLaterTransfersTask, LATER_CASH_HAND_BACK_KEY_PREFIX } from "@/lib/late-cash-task-marks";
+import { isLaterTransfersTask, LATER_CASH_HAND_BACK_KEY_PREFIX, listsEveryPaymentOf } from "@/lib/late-cash-task-marks";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import {
-  HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE,
+  HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE,
+  REOPEN_NEWER_LATE_CASH_TASK_MESSAGE,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { handBackRaisedCents } from "@/lib/manual-refund-task-hand-back-journal";
 import { postBookingReceipts, type BookingJournalContext } from "@/lib/member-money/doors";
@@ -32,6 +33,7 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { reconcilePaymentAggregates } from "@/lib/payment-transactions";
 import { IB_LATER_CASH_REASON, isNeverArrivedReceipt, neverArrivedReceiptReason, reasonBeforeNeverArrived } from "@/lib/xero-inbound/ib-receipt-reasons";
+import { settledByOlderServer } from "@/lib/xero-inbound/late-cash-older-server";
 import { foldCorrectionBesideHandBack } from "@/lib/xero-inbound/organisation-hand-back-fold";
 
 type LateCashTask = {
@@ -160,6 +162,8 @@ const LATER_TRANSFERS_TASK_SELECT = { id: true, occurrenceKey: true, createdAt: 
 
 type ClosedNeverArrivedTask = { id: string; paymentId: string | null; createdAt: Date; completedAt: Date | null; lateCashXeroPaymentIds: readonly string[] };
 
+type PayableLateCashTask = RaisedLateCashTask & { paymentId: string | null; amountCents: number | null; raisedAmountCents: number | null };
+
 /** Whether another task on the payment may hold the money of this one, closed as never arrived, so the two can't both be owed (`mayHoldMoneyOf`). */
 export async function newerLateCashTaskMayHoldMoneyOf(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<boolean> {
   if (task.paymentId === null) return false;
@@ -178,19 +182,37 @@ export async function refuseIfNewerLateCashTask(tx: Prisma.TransactionClient, ta
 }
 
 /**
- * The other side of that refusal, for what an older server did during an upgrade or a rollback: it put a task closed
- * as never arrived back beside this newer one and marked it paid. That task is COMPLETED with `neverArrivedReceiptCents`
- * still set, which no completion here leaves (`CLEARED_FOUR_WAY_STATE`). If this task may hold the same money (the same
- * rule, from its side), paying it too would return one transfer twice, so its completion, marked paid or given as
- * account credit, is refused and the officer is told how to close it. One an older server raised is paid: it was sized
- * with the other counted, so it holds none of that money. Asked before the claim, under the completion's `lock(1)`.
+ * The other side of that refusal, for what an older server did during an upgrade or a rollback: it put a task closed as
+ * never arrived back and then settled it another way (`settledByOlderServer`). FAIL SAFE. Where a newer task of this
+ * release may hold that one's money, the app does not return it a second time, marked paid or given as account credit:
+ *
+ * - not on that newer task (the same rule, from its side);
+ * - nor on any task raised since. The settled one counted for nothing when it was sized (`asOlderServerLeft`), so it may
+ *   be for the same transfer. One that lists every payment the settled one did had those cents taken off, and is paid.
+ *
+ * So one raised since for money that is plainly owed is refused too: nothing on it tells the two apart. One an older
+ * server raised was sized with the settled one counted, holds none of its money, and is paid. Asked before the claim,
+ * under the completion's `lock(1)`.
  */
-export async function refuseIfOlderServerPaidSameMoney(tx: Prisma.TransactionClient, task: RaisedLateCashTask & { paymentId: string | null }): Promise<void> {
-  if (task.paymentId === null || !isLaterTransfersTask(task) || raisedByOlderServer(task)) return;
-  const paid = await tx.manualRefundTask.findMany({
-    where: { paymentId: task.paymentId, id: { not: task.id }, status: ManualRefundTaskStatus.COMPLETED, neverArrivedReceiptCents: { not: null } },
-    select: { id: true, createdAt: true, completedAt: true, lateCashXeroPaymentIds: true },
+export async function refuseIfOlderServerSettledSameMoney(tx: Prisma.TransactionClient, task: PayableLateCashTask): Promise<void> {
+  const { paymentId } = task;
+  if (paymentId === null || !isLaterTransfersTask(task) || raisedByOlderServer(task)) return;
+  const others = { paymentId, id: { not: task.id } };
+  const closed = await tx.manualRefundTask.findMany({
+    where: { ...others, status: { not: ManualRefundTaskStatus.OPEN }, neverArrivedReceiptCents: { not: null } },
+    select: { id: true, status: true, dismissalOutcome: true, neverArrivedReceiptCents: true, amountCents: true, raisedAmountCents: true, createdAt: true, completedAt: true, lateCashXeroPaymentIds: true },
   });
-  const histories = await readNeverArrivedHistories(tx, paid);
-  if (paid.some((older) => mayHoldMoneyOf(older, histories.get(older.id)!, task))) throw new ManualBookingPaymentError(MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, 409);
+  const histories = await readNeverArrivedHistories(tx, closed);
+  const settled = closed.filter((older) => settledByOlderServer(older, histories.get(older.id)));
+  if (settled.length === 0) return;
+  const newer = await tx.manualRefundTask.findMany({ where: { ...others, occurrenceKey: { startsWith: LATER_CASH_HAND_BACK_KEY_PREFIX } }, select: LATER_TRANSFERS_TASK_SELECT });
+  const mayHold = (older: (typeof settled)[number], raised: RaisedLateCashTask) => !raisedByOlderServer(raised) && mayHoldMoneyOf(older, histories.get(older.id)!, raised);
+  const raisedSinceAHolder = (older: (typeof settled)[number]) =>
+    !listsEveryPaymentOf(older, task.lateCashXeroPaymentIds) && newer.some((other) => other.createdAt <= task.createdAt && mayHold(older, other));
+  const [first, ...rest] = settled.filter((older) => mayHold(older, task) || raisedSinceAHolder(older));
+  if (!first) return;
+  // The officer can settle it from the bank statement only where each side is one refund of one amount.
+  const sameAmountPaid = rest.length === 0 && first.status === ManualRefundTaskStatus.COMPLETED && !raisedSinceAHolder(first)
+    && first.amountCents === task.amountCents && handBackRaisedCents(first) === handBackRaisedCents(task);
+  throw new ManualBookingPaymentError(sameAmountPaid ? MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE : MARK_PAID_OLDER_LATE_CASH_TASK_UNSURE_MESSAGE, 409);
 }
