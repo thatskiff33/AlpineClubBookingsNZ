@@ -7802,7 +7802,10 @@ and a hold moves that time in its own statement. A hold saved first makes the ca
 match nothing: the joiner keeps their place, and nothing is recorded, emailed or
 counted for them. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`: one
 cancelled between its read and its write answers 409 and is not audited, and one that
-reads the booking already cancelled is refused there. A release
+reads the booking already cancelled is refused there. Releasing a hold takes no
+advisory lock, because freeing beds cannot overbook. Its `updateMany` requires the
+status and hold it read on a booking not deleted, so a payment or settle that saves
+first makes it answer 409, with no audit row (ALP-1195). A settlement release
 clears no hold and acts on CONFIRMED children, whom the hold route refuses. Both
 orders run in `group-clean-up-capacity-hold-race.realdb.test.ts`. Two
 settlement writes take no `lock(1)`: the refund flips in
