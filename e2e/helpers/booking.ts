@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import {
   type BookingCreateIsolation,
   withBookingCreateClientIp,
@@ -161,6 +161,15 @@ export async function selectCalendarDay(page: Page, dateOnly: string): Promise<v
     .click({ timeout: CALENDAR_CLICK_TIMEOUT_MS });
 }
 
+// The heading of the /book wizard's first step, for every spec that waits for
+// the wizard to be ready. By role, never by text: /book streams behind a
+// loading.tsx, and until React reveals the page its content also sits in a
+// `hidden` container, which a text search matches and a role search does not
+// (docs/E2E_PLAYWRIGHT.md, flake invariant 2).
+export function datesStepHeading(page: Page): Locator {
+  return page.getByRole("heading", { name: "Select Your Dates" });
+}
+
 // Drives the /book wizard through dates → guests (booking the signed-in member
 // themselves) → review, stopping on the review step.
 export async function bookSelfToReviewStep(
@@ -171,9 +180,7 @@ export async function bookSelfToReviewStep(
   await page.goto("/book");
   await completeMemberDetailsGateIfShown(page);
 
-  await expect(
-    page.getByRole("heading", { name: "Select Your Dates" }),
-  ).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await selectCalendarDay(page, window.checkIn);
   await selectCalendarDay(page, window.checkOut);
 

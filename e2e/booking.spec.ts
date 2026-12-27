@@ -5,6 +5,7 @@ import {
   bookSelfToReviewStep,
   confirmBookingToPaymentStep,
   fetchOccupiedBeds,
+  datesStepHeading,
   selectCalendarDay,
 } from "./helpers/booking";
 import { E2E_ADMIN } from "./helpers/fixtures";
@@ -103,7 +104,7 @@ test("the same member cannot hold the same lodge night twice", async ({
 }) => {
   await page.goto("/book");
 
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   // Re-select the window already booked in the previous test.
   await selectCalendarDay(page, window.checkIn);
   await selectCalendarDay(page, window.checkOut);
@@ -155,7 +156,7 @@ test("the booker can remove themselves and continue with another guest", async (
   // seed-once guard must not re-add self after the explicit removal.
   await page.goto("/book");
 
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await selectCalendarDay(page, window.checkIn);
   await selectCalendarDay(page, window.checkOut);
 

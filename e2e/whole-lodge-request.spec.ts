@@ -916,7 +916,9 @@ test("the owner sees their approved request under My requests", async () => {
   ).toBeVisible();
   // The bounded-history statement is part of the contract with the member, not
   // decoration: declined and withdrawn rows really are purged at 90 days.
-  await expect(page.getByText(/removed after 90 days/i)).toBeVisible();
+  await expect(
+    page.getByText(/removed after 90 days/i).filter({ visible: true }),
+  ).toBeVisible();
   await page.close();
 });
 
