@@ -44,10 +44,10 @@ export type CardRefundSenderRow = Pick<PaymentRecoveryOperation, "id" | "type" |
 type SentSlice = { row: CardRefundSenderRow; slice: RefundAllocationSlice };
 type DebtSenders = { sent: readonly SentSlice[]; unproved: string[] };
 
-const sliceKeyOf = (refund: Stripe.Refund | undefined) => refund?.metadata?.[REFUND_SLICE_KEY_METADATA];
+const sliceKeyOf = (refund: Pick<Stripe.Refund, "metadata"> | undefined) => refund?.metadata?.[REFUND_SLICE_KEY_METADATA];
 
 /** Not the app's: no app door's metadata (`cardRefundDoorOf`), and no slice key, which only the app stamps. */
-export const madeOutsideApp = (refund: Stripe.Refund) => sliceKeyOf(refund) === undefined && cardRefundDoorOf(refund.metadata) === "outside-app";
+export const madeOutsideApp = (refund: Pick<Stripe.Refund, "metadata">) => sliceKeyOf(refund) === undefined && cardRefundDoorOf(refund.metadata) === "outside-app";
 
 const buildsKey = ({ row, slice }: SentSlice, key: string) => isRefundSliceKeyOfAnyGeneration(key, cardRefundOperationStripeKeyPrefix(row), slice);
 

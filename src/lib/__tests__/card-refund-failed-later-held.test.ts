@@ -11,7 +11,7 @@ vi.mock("server-only", () => ({}));
 import type { FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { failedLaterLastError, heldRowRefundFailedLastError, stillHeldLastError } from "@/lib/card-refund-failed-later-copy";
 import { type FailureDecided, paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised } from "@/lib/card-refund-failed-later-held";
-import { APP_REFUND_HOLD_REASON, heldOnAppRefund, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, heldOnAppRefund, heldOnRefundsBeyondDebts, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
 import { tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
@@ -67,6 +67,22 @@ describe("the refund a held row was held for fails too", () => {
   it("MUTATION: finds the row by the refund its hold names, where the amounts say the debt is on another one", async () => {
     expect(await tell(heldTx([held()]), [{ stripeRefundId: "re_own", owedOn: [] }])).toEqual([ON_HELD]);
     expect(await tell(heldTx([held()]), [{ stripeRefundId: "re_other", owedOn: [] }])).toEqual([]);
+  });
+
+  it("MUTATION: tells of a row held on the payment's debts taken together whichever refund on it fails, and of no other hold (INV-PAY-186)", async () => {
+    const failed = [{ stripeRefundId: "re_dash", owedOn: [] }];
+    const before = { failedRefundIds: ["re_dash"], payment: { ...(await heldTx([held()]).payment.findUniqueOrThrow()), refunds: [] } } as unknown as Awaited<ReturnType<typeof paymentBeforeFailures>>;
+    const beyond = held({ lastError: `${refundsToCheckSentence(["re_own"])} ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}` });
+    const elsewhere = [refund("re_own", "succeeded", 5), refund("re_dash", "failed", 6)].map((each) => ({ ...each, paymentTransactionId: "txn-2" }));
+    const tx = heldTx([beyond], elsewhere);
+    expect(await tell(tx, failed, [], before)).toEqual([debt("owed-on-held-row", { stripeRefundId: "re_dash" })]);
+    const text = String(words(tx)[0]?.lastError);
+    expect(refundsToCheckIn(text)).toEqual(["re_own", "re_dash"]);
+    expect(text).toContain("Stripe has since reported re_dash failed, so no money went back by it. Check each of the others in Stripe");
+    expect(heldOnRefundsBeyondDebts(text)).toBe(true);
+    // A redelivery is the first to see nothing.
+    expect(await tell(heldTx([beyond], elsewhere), failed, [], null)).toEqual([]);
+    expect(await tell(heldTx([held()], elsewhere), failed, [], before)).toEqual([]);
   });
 
   it("MUTATION: finds the row that owes the debt, where its hold names another refund or none", async () => {
@@ -277,6 +293,17 @@ describe("what the held row says then", () => {
     expect(lastErrorSuggestsStripeMayHaveRefunded(text)).toBe(false);
     expect(text).toContain("Check each of the others in Stripe: one that shows failed there paid nothing either.");
     expect(said(["re_own"], ["re_own"])).not.toContain("Check each of the others");
+  });
+
+  it("MUTATION: keeps the reason of a hold for the payment's debts taken together, once however often it is written (INV-PAY-186)", () => {
+    const covered = `${refundsToCheckSentence(["re_own"])} ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}`;
+    const once = said(["re_own"], ["re_own"], covered);
+    for (const text of [once, said(["re_own"], ["re_own"], once), stillHeldLastError(failedLaterLastError("re_own", "re-planned-may-be-paid"), covered, ["re_paid"])]) {
+      expect(text.split(REFUNDS_BEYOND_DEBTS_HOLD_REASON)).toHaveLength(2);
+      expect([heldOnRefundsBeyondDebts(text), heldOnAppRefund(text)]).toEqual([true, false]);
+    }
+    expect([heldOnRefundsBeyondDebts(said(["re_own"], ["re_own"])), heldOnRefundsBeyondDebts(null)]).toEqual([false, false]);
+    expect(saysWaitingWillNotHelp(covered)).toBe(true);
   });
 
   it("MUTATION: says it may have been paid already, and what to add up before paying", () => {

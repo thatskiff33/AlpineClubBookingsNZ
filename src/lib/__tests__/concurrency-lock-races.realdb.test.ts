@@ -437,6 +437,11 @@ import "./card-refund-dashboard-answer-journal.realdb.test";
 // again or taking money another debt already used. Skipped unless
 // RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-1085-` fixtures.
 import "./card-refund-earlier-key.realdb.test";
+// ALP-1129 reuses it to prove a card refund is held, not sent, when the payment's
+// other refunds already come to more than the debts they were for, and is sent
+// when nothing has paid it, each writer it can race waiting on the payment row.
+// Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-1129-` fixtures.
+import "./card-refund-debts-covered.realdb.test";
 // #4147 reuses it to prove the booking-ledger census reads a capacity race's
 // cancel by its own refund rows: through the REAL capacity race, back-post and
 // recovery runner, a refund still being sent is IN_FLIGHT_REFUND (the back-post

@@ -23,6 +23,9 @@ export const LIVE_DASHBOARD_ANSWERS_READ = {
   select: { stripeRefundId: true, answered: true, source: true, paymentRecoveryOperationId: true },
 } as const;
 
+/** An officer's answer that the refund paid none of the debts. */
+export const answeredPaidNone = (answer: CardRefundLiveAnswerRow) => answer.answered && answer.paymentRecoveryOperationId === null;
+
 /**
  * The refunds that fill no exact slice by amount and time: answered "paid none of these", or an open question an
  * officer's Undo left. A mark still places one (`madeRefundId`). A question the app raised itself is not here: nobody
@@ -31,7 +34,7 @@ export const LIVE_DASHBOARD_ANSWERS_READ = {
 export function refundsPlacedByMarkOnly(answers: readonly CardRefundLiveAnswerRow[]): ReadonlySet<string> {
   return new Set(
     answers
-      .filter((answer) => (answer.answered ? answer.paymentRecoveryOperationId === null : answer.source === "undo"))
+      .filter((answer) => answeredPaidNone(answer) || (!answer.answered && answer.source === "undo"))
       .map((answer) => answer.stripeRefundId),
   );
 }
