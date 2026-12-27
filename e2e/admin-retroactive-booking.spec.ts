@@ -10,7 +10,7 @@ import {
   postBookingCreate,
   withBookingCreateClientIp,
 } from "./helpers/booking-create-client-ip";
-import { completeMemberDetailsGateIfShown } from "./helpers/booking";
+import { completeMemberDetailsGateIfShown, datesStepHeading } from "./helpers/booking";
 import { personas } from "./helpers/personas";
 import {
   DEMO_BOOKING_WINDOWS,
@@ -274,7 +274,7 @@ test("a member's own /book calendar keeps past days disabled", async () => {
   // its own — which is exactly how it is run while working on it — and the gate is
   // still outstanding.
   await completeMemberDetailsGateIfShown(page);
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
 
   // Step back to a month whose every day is in the past, and which must therefore
   // be entirely disabled for a member (no retroactive flag on the member
