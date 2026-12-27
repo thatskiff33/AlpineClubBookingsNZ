@@ -39,6 +39,7 @@ import { formatCents } from "@/lib/utils";
 import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents, type DuplicateAdvice, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
 import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
+import { markLimitMessage } from "@/lib/xero-cash-credit-duplicate-limits";
 import { DEDUCTION_NOT_CANCELLED_WHERE } from "@/lib/xero-cash-credit-grant-deductions";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 
@@ -234,16 +235,18 @@ async function assertOverlapMarkFits(tx: Prisma.TransactionClient, mark: Overlap
   }
   const judged = await overlapAdvice(tx, document);
   const duplicate = judged?.advice.approvedGrants.find(({ grant }) => grant.requestId === mark.grantRequestId && grant.memberId === mark.memberId);
-  if (!duplicate) {
+  if (!judged || !duplicate) {
     throw new MemberCreditValidationError(
       `There is nothing to mark: this grant does not read as credited twice beside this ${document.word} now. If Xero still holds the money, settle it there first; if the page looks different, refresh the list from Xero.`,
     );
   }
-  if (mark.amountCents > duplicate.cents) {
-    throw new MemberCreditValidationError(
-      `This mark can be for at most ${formatCents(duplicate.cents, format)}: that is as much of this grant as may have been sorted in Xero on this ${document.word}.`,
-    );
+  if (mark.amountCents <= duplicate.markableCents) return;
+  if (judged.advice.markLimited && mark.amountCents <= duplicate.cents) {
+    throw new MemberCreditValidationError(`${duplicate.markableCents > 0 ? `This mark can be for at most ${formatCents(duplicate.markableCents, format)}. ` : ""}${markLimitMessage(document.word)}`);
   }
+  throw new MemberCreditValidationError(
+    `This mark can be for at most ${formatCents(duplicate.markableCents, format)}: that is as much of this grant as may have been sorted in Xero on this ${document.word}.`,
+  );
 }
 
 /** At request time, inside the request's transaction and its member key: the last refresh must show the overlap, as the page does. */

@@ -2482,11 +2482,13 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const credit = read("src/lib/member-credit.ts");
     inOrder(credit.slice(credit.indexOf("export async function createAdminAdjustmentRequest(")), [
       "await namedGrantMemberId(prisma,", "prisma.$transaction(", "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",
-      "await assertNamedDeductionRequestable(tx,", "tx.adminCreditAdjustmentRequest.create(",
+      // So is the request's own key, which makes a copy sent at the same time a replay.
+      "await findAdminAdjustmentRequestByIdempotencyKey(adminId, idempotencyKey, tx)", "await assertNamedDeductionRequestable(tx,", "tx.adminCreditAdjustmentRequest.create(",
     ]);
     inOrder(credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest(")), [
       "await namedGrantMemberIdOfRequest(prisma,", "prisma.$transaction(", "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",
-      "await assertNamedDeductionApprovable(tx,", "tx.adminCreditAdjustmentRequest.updateMany(", "await reserveNotedCreditDeduction(",
+      // The request is read again under the keys: whether it still waits, and what it names.
+      "await tx.adminCreditAdjustmentRequest.findUnique(", "await assertNamedDeductionApprovable(tx,", "tx.adminCreditAdjustmentRequest.updateMany(", "await reserveNotedCreditDeduction(",
     ]);
     const text = read("src/lib/xero-cash-credit-named-deduction.ts");
     expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);

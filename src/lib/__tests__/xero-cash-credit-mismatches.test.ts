@@ -18,7 +18,8 @@ const backing = (overrides: Partial<XeroCashCreditBacking> = {}): XeroCashCredit
 });
 /** The approved grant a duplicate part names, so finance can deduct it, or mark it as sorted in Xero (#5682). */
 const duplicateFrom = (amountCents: number, markableCents = amountCents) => ({
-  requestId: "grant", memberId: "m1", grantedOn: "2026-06-20", amountCents, markableCents, deductible: { memberId: "m1", cents: markableCents }, waitingDeductionCents: 0,
+  requestId: "grant", memberId: "m1", grantedOn: "2026-06-20", amountCents, duplicateCents: markableCents, markableCents, markLimitReason: null,
+  deductible: { memberId: "m1", cents: markableCents }, deductionLimitReason: null, waitingDeductionCents: 0,
 });
 const grantedCents = (b: XeroCashCreditBacking) => b.earlierGrants.reduce((sum, grant) => sum + grant.amountCents, 0);
 const contacts = new Map([["m1", "contact-1"], ["m2", "contact-2"]]);
@@ -303,7 +304,7 @@ describe("xeroCashCreditMismatches", () => {
     expect(kinds(document(30_000), converted(30_000, netOf(10_000)))).toEqual([]);
     // With $200 converted, the grant's deduction frees exactly $100 to convert.
     expect(conversionRoom(30_000, converted(20_000, netOf(0))).cents).toBe(0);
-    expect(conversionRoom(30_000, converted(20_000, netOf(10_000)))).toEqual({ cents: 10_000, limitedBy: "ALREADY_CREDIT", unconvertedCents: 10_000 });
+    expect(conversionRoom(30_000, converted(20_000, netOf(10_000)))).toEqual({ cents: 10_000, limitedBy: "ALREADY_CREDIT", balanceCents: 30_000, unconvertedCents: 10_000 });
     // A deduction whose Xero correction is still queued ends the advice, and frees no room until it completes.
     expect(kinds(document(30_000), converted(30_000, netOf(0, 10_000)))).toEqual([]);
     expect(conversionRoom(30_000, converted(20_000, netOf(0, 10_000))).cents).toBe(0);

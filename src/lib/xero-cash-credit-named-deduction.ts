@@ -21,7 +21,8 @@
  * deduction that may be for the same duplicate, waits for approval: whichever
  * was decided second would answer the same cents again. Two that block each
  * other arise through a merge, or when two holders ask at once: each is refused
- * until one is rejected.
+ * until one is rejected. Never while an approved mark on the document names
+ * money Xero still holds: the page would then ask for the same money twice.
  *
  * LOCKS. The credit-ledger keys of the member the credit is taken from and of
  * the grant's member, who differ after a re-link, sorted; then the document's.
@@ -37,6 +38,7 @@ import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { formatCents } from "@/lib/utils";
 import { namedDeductionCapCents } from "@/lib/xero-cash-credit-backing";
 import { NAMED_DEDUCTION_READ_FAILED_MESSAGE, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
+import { namedDeductionLimitMessage } from "@/lib/xero-cash-credit-duplicate-limits";
 import { duplicateDeductionWaits, lockedOverlapDocument, overlapAdvice, overlapDocumentAtLastRefresh, type OverlapDocument } from "@/lib/xero-cash-credit-overlap-mark";
 
 export const NAMED_DEDUCTION_GRANT_MOVED_MESSAGE =
@@ -111,6 +113,10 @@ async function assertNamedDeductionFits(tx: Prisma.TransactionClient, deduction:
   const freeCents = judged.backing.freeCentsByMember.get(deduction.memberId) ?? 0;
   const capCents = namedDeductionCapCents(judged.advice, duplicate, freeCents);
   if (-deduction.amountCents <= capCents) return;
+  const { deductionLimit } = judged.advice;
+  if (deductionLimit && capCents === judged.advice.deductibleCents) {
+    throw new MemberCreditValidationError(`${capCents > 0 ? `This deduction can be for at most ${formatCents(capCents, format)} now. ` : ""}${namedDeductionLimitMessage(deductionLimit, document.word)}`);
+  }
   throw new MemberCreditValidationError(capCents === freeCents
     ? creditShortMessage(freeCents, document.word, format)
     : `This deduction can be for at most ${formatCents(capCents, format)}: that is as much of this grant as reads as credited twice beside this ${document.word}.`);

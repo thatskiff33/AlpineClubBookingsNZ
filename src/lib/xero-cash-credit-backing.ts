@@ -95,6 +95,8 @@ export interface ConversionRoom {
   cents: number;
   /** What took the most recent cents off, or null when the whole balance can be converted. */
   limitedBy: ConversionLimit | null;
+  /** Xero's balance on the document. */
+  balanceCents: number;
   /** Xero's balance beyond the converted credit Xero still holds: what was never converted. */
   unconvertedCents: number;
 }
@@ -109,15 +111,15 @@ export interface ConversionRoom {
  */
 export function conversionRoom(remainingCents: number, backing: XeroCashCreditBacking | undefined): ConversionRoom {
   const balance = Math.max(0, remainingCents);
-  if (!backing) return { cents: balance, limitedBy: null, unconvertedCents: balance };
+  if (!backing) return { cents: balance, limitedBy: null, balanceCents: balance, unconvertedCents: balance };
   const unconvertedCents = Math.max(0, balance - backedCentsXeroHolds(backing));
-  if (backing.appReceipt) return { cents: 0, limitedBy: "APP_RECEIPT", unconvertedCents };
-  if (backing.returningCents > 0) return { cents: 0, limitedBy: "RETURNING", unconvertedCents };
-  if (backing.receiptPendingOnContact) return { cents: 0, limitedBy: "RECEIPT_PENDING", unconvertedCents };
-  if (backing.possibleReceiptDuplicate) return { cents: 0, limitedBy: "POSSIBLE_RECEIPT_DUPLICATE", unconvertedCents };
+  if (backing.appReceipt) return { cents: 0, limitedBy: "APP_RECEIPT", balanceCents: balance, unconvertedCents };
+  if (backing.returningCents > 0) return { cents: 0, limitedBy: "RETURNING", balanceCents: balance, unconvertedCents };
+  if (backing.receiptPendingOnContact) return { cents: 0, limitedBy: "RECEIPT_PENDING", balanceCents: balance, unconvertedCents };
+  if (backing.possibleReceiptDuplicate) return { cents: 0, limitedBy: "POSSIBLE_RECEIPT_DUPLICATE", balanceCents: balance, unconvertedCents };
   const cents = Math.max(0, unconvertedCents - backing.earlierGrants.reduce((sum, grant) => sum + grant.roomCents, 0));
-  if (cents < unconvertedCents) return { cents, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents };
-  return { cents, limitedBy: cents < balance ? "ALREADY_CREDIT" : null, unconvertedCents };
+  if (cents < unconvertedCents) return { cents, limitedBy: "EARLIER_OWN_MONEY_GRANT", balanceCents: balance, unconvertedCents };
+  return { cents, limitedBy: cents < balance ? "ALREADY_CREDIT" : null, balanceCents: balance, unconvertedCents };
 }
 
 /**
@@ -150,11 +152,26 @@ export function settledOutsideAppCents(room: ConversionRoom, backing: XeroCashCr
   return Math.max(0, leftXeroCents(room, backing) - namedHereCents(backing));
 }
 
-/** A grant whose cents beyond the hold-back may be held twice, and the most of it finance can mark as sorted in Xero. */
+/**
+ * The approved marks' cents that have not left Xero: a mark made because an ordinary deduction took the duplicate off
+ * other credit, or by mistake. Xero's balance less what it would hold had the marked cents gone. A booking's use the
+ * app has not recorded may already be out of that balance, and must not pass for marked money, so it is added back.
+ */
+export function marksStillInXeroCents(room: ConversionRoom, backing: XeroCashCreditBacking): number {
+  return Math.min(approvedMarkCents(backing.overlapMarks.map(({ mark }) => mark)), Math.max(0, room.balanceCents + backing.unallocatedHeldCents - backing.expectedInXeroCents));
+}
+
+/** A grant whose cents beyond the hold-back may be held twice. */
 export interface DuplicateGrant {
   grant: EarlierGrant;
+  /** The most of it that may be the same money. */
   cents: number;
+  /** The most of it finance can mark as sorted in Xero: less than `cents` only while {@link DuplicateAdvice.markLimited}. */
+  markableCents: number;
 }
+
+/** Why a deduction of a duplicate can take less than the advice, or nothing, on a document now ({@link duplicateAdvice}). */
+export type NamedDeductionLimit = "MARK_STILL_IN_XERO" | "BOOKING_USE_UNRECORDED";
 
 /** What a document's earlier grants may have credited a second time ({@link duplicateAdvice}). */
 export interface DuplicateAdvice {
@@ -162,8 +179,14 @@ export interface DuplicateAdvice {
   approvedCents: number;
   /** From requests still pending, which can only be rejected. */
   pendingCents: number;
-  /** The approved grants those cents may come from, each with the most a mark may name. Those can add up to more than `approvedCents`. */
+  /** The approved grants those cents may come from. Theirs can add up to more than `approvedCents`. */
   approvedGrants: readonly DuplicateGrant[];
+  /** ALP-1205: the cents of `approvedCents` that deductions naming those grants may take now, together. */
+  deductibleCents: number;
+  /** ALP-1205: what keeps `deductibleCents` under `approvedCents`, or null. */
+  deductionLimit: NamedDeductionLimit | null;
+  /** ALP-1205: a deduction already names a grant on this document, so only money seen to leave Xero beyond it can be marked. */
+  markLimited: boolean;
   /** ALP-1205: cents already deducted by naming their grant that Xero still holds on the document: finance only resolves them there. */
   namedHeldCents: number;
 }
@@ -193,34 +216,52 @@ export interface DuplicateAdvice {
  * finance resolves them there. What leaves Xero is taken to be those cents
  * first. They are that grant's, already answered, so they never stand in as
  * the hold-back of another grant, whose own duplicate would then go unasked.
+ *
+ * WHAT LEFT XERO ANSWERS ONE THING. A mark takes its cents off what Xero is
+ * expected to hold, and a named deduction expects its own to leave. A mark for
+ * money still in Xero, beside a named deduction, would read finance resolving
+ * that deduction as the marked money going, and ask for both again. So once
+ * there is a named deduction the approved marks never exceed what left Xero
+ * beyond it: none is made while a marked cent is still in Xero, and after one
+ * a mark names only what was seen to leave (`markLimited`).
+ *
+ * A booking's use of the document that the app has not recorded in Xero may
+ * already be out of Xero's balance, which reads as the grant's money gone and
+ * the advice too high by that much. So neither of the two counts those cents.
  */
 export function duplicateAdvice(room: ConversionRoom, backing: XeroCashCreditBacking): DuplicateAdvice {
-  if (room.limitedBy === "RETURNING" || room.limitedBy === "APP_RECEIPT") return { approvedCents: 0, pendingCents: 0, approvedGrants: [], namedHeldCents: 0 };
+  if (room.limitedBy === "RETURNING" || room.limitedBy === "APP_RECEIPT") return { approvedCents: 0, pendingCents: 0, approvedGrants: [], deductibleCents: 0, deductionLimit: null, markLimited: false, namedHeldCents: 0 };
   const open = backing.earlierGrants.flatMap((grant) => {
     const cents = grant.confirmedDifferent ? 0 : unmarkedAdviceCents(grant);
     return cents > 0 ? [{ grant, cents }] : [];
   });
-  const sum = (grants: readonly DuplicateGrant[]) => grants.reduce((total, { cents }) => total + cents, 0);
+  const sum = (grants: ReadonlyArray<{ cents: number }>) => grants.reduce((total, { cents }) => total + cents, 0);
   const backedCents = backedCentsXeroHolds(backing);
   const namedHeldCents = Math.min(room.unconvertedCents, Math.max(0, namedHereCents(backing) - leftXeroCents(room, backing)));
   const beyondHoldBackCents = Math.max(0, sum(open) - (room.unconvertedCents - namedHeldCents));
   const cents = Math.min(backedCents, beyondHoldBackCents);
   const pendingCents = Math.min(cents, sum(open.filter(({ grant }) => grant.pending)));
   const approvedCents = cents - pendingCents;
-  const markableCents = Math.max(approvedCents, Math.min(beyondHoldBackCents - pendingCents, settledOutsideAppCents(room, backing)));
+  const settledCents = Math.min(beyondHoldBackCents - pendingCents, settledOutsideAppCents(room, backing));
+  const duplicateCents = Math.max(approvedCents, settledCents);
+  const markLimited = namedHereCents(backing) > 0;
+  const markableCents = markLimited ? Math.max(0, settledCents - backing.unallocatedHeldCents) : duplicateCents;
   const approvedGrants = approvedCents === 0 ? [] : open.filter(({ grant }) => !grant.pending)
-    .map((duplicate) => ({ ...duplicate, cents: Math.min(duplicate.cents, markableCents) }));
-  return { approvedCents, pendingCents, approvedGrants, namedHeldCents };
+    .map(({ grant, cents: openCents }) => ({ grant, cents: Math.min(openCents, duplicateCents), markableCents: Math.min(openCents, markableCents) }));
+  const markStillInXero = marksStillInXeroCents(room, backing) > 0;
+  const deductibleCents = markStillInXero ? 0 : Math.max(0, approvedCents - backing.unallocatedHeldCents);
+  const deductionLimit = deductibleCents === approvedCents ? null : markStillInXero ? "MARK_STILL_IN_XERO" : "BOOKING_USE_UNRECORDED";
+  return { approvedCents, pendingCents, approvedGrants, deductibleCents, deductionLimit, markLimited, namedHeldCents };
 }
 
 /**
  * THE MOST A DEDUCTION NAMING `duplicate` CAN TAKE (`INV-PAY-187`): no more than the grant still has unanswered, than
- * the document's own advice, or than the free credit from the document the member holds. The advice and not the wider
- * figure a mark may name: a deduction answers only what reads as credited twice. The approval and the page's button both
- * read it (`INV-SSOT`).
+ * the document lets such deductions take now (`deductibleCents`), or than the free credit from the document the member
+ * holds. The advice and not the wider figure a mark may name: a deduction answers only what reads as credited twice. The
+ * approval and the page's button both read it (`INV-SSOT`).
  */
 export function namedDeductionCapCents(advice: DuplicateAdvice, duplicate: DuplicateGrant, freeCents: number): number {
-  return Math.max(0, Math.min(duplicate.cents, advice.approvedCents, freeCents));
+  return Math.max(0, Math.min(duplicate.cents, advice.deductibleCents, freeCents));
 }
 
 /** The document's slices kept changing while the backing was read; the caller tries again later. */

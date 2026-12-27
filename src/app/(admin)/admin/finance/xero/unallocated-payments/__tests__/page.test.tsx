@@ -307,8 +307,8 @@ describe("XeroUnallocatedPaymentsPage", () => {
 
   // #5682 (`INV-PAY-187`): beside the advice to deduct, finance can say the overlap was already sorted in Xero.
   describe("marking an overlap as sorted in Xero", () => {
-    const GRANT = { requestId: "grant-1", memberId: "member-9", grantedOn: "2026-06-22", amountCents: 10_000, markableCents: 6_000,
-      deductible: { memberId: "member-1", cents: 4_000 }, waitingDeductionCents: 0 };
+    const GRANT = { requestId: "grant-1", memberId: "member-9", grantedOn: "2026-06-22", amountCents: 10_000, duplicateCents: 6_000, markableCents: 6_000, markLimitReason: null,
+      deductible: { memberId: "member-1", cents: 4_000 }, deductionLimitReason: null, waitingDeductionCents: 0 };
     const MARK = { requestId: "mark-1", grantRequestId: "grant-1", memberId: "member-9", amountCents: 6_000, pending: false, grantedOn: "2026-06-22", grantAmountCents: 10_000,
       document: { kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000, remainingCents: 6_000 } };
     const flagged = (overlapMarks: unknown[] = [], grants: unknown[] = [GRANT]) => ({
@@ -406,6 +406,25 @@ describe("XeroUnallocatedPaymentsPage", () => {
       const outOfStep = within(await screen.findByRole("region", { name: "Out of step with the app" }));
       expect(outOfStep.getByText("The member holds no unspent credit converted from this overpayment, so there is nothing to deduct here now.")).toBeInTheDocument();
       expect(outOfStep.getAllByRole("button").map((button) => button.textContent)).toEqual(["Mark as sorted in Xero"]);
+    });
+
+    it("shows why a duplicate cannot be marked or deducted now, in place of the button", async () => {
+      const limited = (over: object) => serve([flagged([], [{ ...GRANT, ...over }])]);
+      limited({ deductible: null, deductionLimitReason: "A mark says it was sorted; withdraw it." });
+      const { unmount } = render(<XeroUnallocatedPaymentsPage />);
+      const outOfStep = async () => within(await screen.findByRole("region", { name: "Out of step with the app" }));
+      let region = await outOfStep();
+      expect(region.getByText("A mark says it was sorted; withdraw it.")).toBeInTheDocument();
+      expect(region.queryByText(/holds no unspent credit/)).not.toBeInTheDocument();
+      expect(region.getAllByRole("button").map((button) => button.textContent)).toEqual(["Mark as sorted in Xero"]);
+      unmount();
+
+      limited({ markableCents: 0, markLimitReason: "Do not mark it: put it back." });
+      render(<XeroUnallocatedPaymentsPage />);
+      region = await outOfStep();
+      expect(region.getByText(/up to .*60\.00 of it may be the same money/)).toBeInTheDocument();
+      expect(region.getByText("Do not mark it: put it back.")).toBeInTheDocument();
+      expect(region.getAllByRole("button").map((button) => button.textContent)).toEqual(["Deduct the duplicate"]);
     });
 
     it("lists a mark once though it counts on every document, names its member, and withdraws it with a reason", async () => {

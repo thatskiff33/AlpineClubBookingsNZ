@@ -31,7 +31,8 @@ interface OverlapMarkActionProps {
  * credit converted from this document only. "Mark as sorted in Xero" says
  * finance already settled the overlap there, and changes no credit. Both ask
  * for the same two-person approval as a credit, and while one waits neither is
- * offered, because the second would answer the same money again.
+ * offered, because the second would answer the same money again. A button that would be
+ * refused is left out, with the reason and what to do instead in its place.
  */
 export function DuplicateGrantActions({ row, grants, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & {
   row: XeroCashCreditQueueRow;
@@ -47,14 +48,16 @@ export function DuplicateGrantActions({ row, grants, canEdit, format, onDone, on
         const waitingMarkCents = row.overlapMarks.reduce((sum, mark) => sum + (mark.pending && mark.grantRequestId === grant.requestId ? mark.amountCents : 0), 0);
         return (
           <li key={grant.requestId} className="space-y-1">
-            <p>{grantText}, up to {formatCents(grant.markableCents, format)} of it may be the same money.</p>
+            <p>{grantText}, up to {formatCents(grant.duplicateCents, format)} of it may be the same money.</p>
             {waitingMarkCents > 0 ? (
               <p>A mark for {formatCents(waitingMarkCents, format)} is waiting for a different finance officer in Manual Credit Approvals.</p>
             ) : grant.waitingDeductionCents > 0 ? (
               <p>A deduction of {formatCents(grant.waitingDeductionCents, format)} for this duplicate is waiting for a different finance officer in Manual Credit Approvals.</p>
             ) : (
               <>
-                {grant.deductible ? null : <p>The member holds no unspent credit converted from this {word}, so there is nothing to deduct here now.</p>}
+                {grant.deductionLimitReason ? <p className="max-w-prose">{grant.deductionLimitReason}</p>
+                  : grant.deductible ? null : <p>The member holds no unspent credit converted from this {word}, so there is nothing to deduct here now.</p>}
+                {grant.markLimitReason ? <p className="max-w-prose">{grant.markLimitReason}</p> : null}
                 <div className="flex flex-wrap items-start gap-2">
                   {grant.deductible ? (
                     <CreditRequestForm
@@ -78,26 +81,28 @@ export function DuplicateGrantActions({ row, grants, canEdit, format, onDone, on
                       </p>
                     </CreditRequestForm>
                   ) : null}
-                  <CreditRequestForm
-                    openLabel="Mark as sorted in Xero"
-                    groupLabel={`Mark the overlap with ${grantText} as sorted in Xero`}
-                    memberId={grant.memberId}
-                    source={{ sortedInXero: names }}
-                    maxCents={grant.markableCents}
-                    overMaxMessage={`At most ${formatCents(grant.markableCents, format)} of this grant can be marked.`}
-                    initialReason={`Sorted in Xero on the ${documentText}`}
-                    refusalFallback="Could not send the mark for approval."
-                    sentWhat="the mark was sent for approval"
-                    sentMessage={(cents) => `Mark that ${formatCents(cents, format)} was sorted in Xero sent for approval. A different finance officer approves it in Manual Credit Approvals.`}
-                    canEdit={canEdit}
-                    format={format}
-                    onRequested={onDone}
-                    onFailed={onFailed}
-                  >
-                    <p className="max-w-prose text-xs">
-                      {`Mark it ${OVERLAP_MARK_WHEN_TEXT} A different finance officer must approve it. No credit is added or deducted, and nothing more can be converted.`}
-                    </p>
-                  </CreditRequestForm>
+                  {grant.markableCents > 0 ? (
+                    <CreditRequestForm
+                      openLabel="Mark as sorted in Xero"
+                      groupLabel={`Mark the overlap with ${grantText} as sorted in Xero`}
+                      memberId={grant.memberId}
+                      source={{ sortedInXero: names }}
+                      maxCents={grant.markableCents}
+                      overMaxMessage={`At most ${formatCents(grant.markableCents, format)} of this grant can be marked.`}
+                      initialReason={`Sorted in Xero on the ${documentText}`}
+                      refusalFallback="Could not send the mark for approval."
+                      sentWhat="the mark was sent for approval"
+                      sentMessage={(cents) => `Mark that ${formatCents(cents, format)} was sorted in Xero sent for approval. A different finance officer approves it in Manual Credit Approvals.`}
+                      canEdit={canEdit}
+                      format={format}
+                      onRequested={onDone}
+                      onFailed={onFailed}
+                    >
+                      <p className="max-w-prose text-xs">
+                        {`Mark it ${OVERLAP_MARK_WHEN_TEXT} A different finance officer must approve it. No credit is added or deducted, and nothing more can be converted.`}
+                      </p>
+                    </CreditRequestForm>
+                  ) : null}
                 </div>
               </>
             )}

@@ -29,6 +29,7 @@
 import type { Prisma, XeroCashCreditKind } from "@prisma/client";
 import { conversionRoom, duplicateAdvice, namedDeductionCapCents, readingIsSettled, xeroShortOfCreditCents, type DuplicateAdvice, type DuplicateGrant, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { markLimitMessage, namedDeductionLimitMessage } from "@/lib/xero-cash-credit-duplicate-limits";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 import type { CalendarDate } from "@/lib/club-time";
 import { RECEIPT_DUPLICATE_WINDOW_DAYS, RECEIPT_UNMATCHED_AFTER_DAYS, receiptUnmatched } from "@/lib/own-money-receipt-findings";
@@ -68,10 +69,16 @@ export interface XeroCashCreditDuplicateGrant {
   memberId: string;
   grantedOn: CalendarDate;
   amountCents: number;
-  /** The most of it a mark may name now ({@link duplicateAdvice}). */
+  /** The most of it that may be the same money ({@link duplicateAdvice}). */
+  duplicateCents: number;
+  /** The most of it a mark may name now, which a deduction already naming the document can lower. */
   markableCents: number;
-  /** ALP-1205: who a deduction of the duplicate is asked for on, and the most it can take ({@link namedDeductionCapCents}); null while none of the converted credit is free. */
+  /** ALP-1205: why less than `duplicateCents` can be marked, and what to do instead; null when all of it can. */
+  markLimitReason: string | null;
+  /** ALP-1205: who a deduction of the duplicate is asked for on, and the most it can take ({@link namedDeductionCapCents}); null while none of the converted credit is free, or a limit leaves nothing. */
   deductible: { memberId: string; cents: number } | null;
+  /** ALP-1205: why a deduction of the duplicate can take less than the page's advice, or nothing, now, and what to do instead. */
+  deductionLimitReason: string | null;
   /** The cents of deductions already asked for that name this grant. While one waits, another is refused. */
   waitingDeductionCents: number;
 }
@@ -192,13 +199,15 @@ function receiptMismatches(document: XeroCashCreditMismatchDocument, backing: Xe
 }
 
 /** A grant the advice may come from, with what finance can do about it now. */
-function duplicateGrantOf(backing: XeroCashCreditBacking, duplicate: DuplicateAdvice, entry: DuplicateGrant): XeroCashCreditDuplicateGrant {
-  const { grant, cents } = entry;
+function duplicateGrantOf(word: string, backing: XeroCashCreditBacking, duplicate: DuplicateAdvice, entry: DuplicateGrant): XeroCashCreditDuplicateGrant {
+  const { grant, cents, markableCents } = entry;
   // More than one member can hold the document's credit after a merge or re-link: the one with the most free can answer the most of it.
   const [holder] = [...backing.freeCentsByMember].filter(([, freeCents]) => freeCents > 0).sort(([a, aCents], [b, bCents]) => bCents - aCents || compareOrdinal(a, b));
   return {
-    requestId: grant.requestId, memberId: grant.memberId, grantedOn: grant.grantedOn, amountCents: grant.amountCents, markableCents: cents,
-    deductible: holder ? { memberId: holder[0], cents: namedDeductionCapCents(duplicate, entry, holder[1]) } : null,
+    requestId: grant.requestId, memberId: grant.memberId, grantedOn: grant.grantedOn, amountCents: grant.amountCents, duplicateCents: cents, markableCents,
+    markLimitReason: markableCents < cents ? markLimitMessage(word) : null,
+    deductible: holder && duplicate.deductibleCents > 0 ? { memberId: holder[0], cents: namedDeductionCapCents(duplicate, entry, holder[1]) } : null,
+    deductionLimitReason: duplicate.deductionLimit ? namedDeductionLimitMessage(duplicate.deductionLimit, word) : null,
     waitingDeductionCents: grant.namedDeductions.reduce((sum, deduction) => sum + (deduction.pending ? deduction.amountCents : 0), 0),
   };
 }
@@ -227,8 +236,10 @@ function earlierGrantMismatch(word: string, heldBack: { approved: number; pendin
   });
   add({
     cents: duplicate?.approvedCents ?? 0,
-    message: `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. First check the member's credit history. If finance already resolved the overlap in Xero and the member does not have the money twice, do not deduct: mark it as sorted in Xero, and a second officer approves that. If an ordinary deduction already took it off, do not deduct it again either: mark it as sorted in Xero, giving that deduction as the reason, and if it came off another overpayment or prepayment, resolve the amount on that one in Xero, without paying it to the member or using it for something they owe. Otherwise, if the grant was for this ${word}, use "Deduct the duplicate" once: it takes only credit converted from this ${word}, never the member's other credit, and a second officer approves it. Finance then resolves the same amount in Xero, without paying it to the member. If the grant was for other money, nothing needs changing; this stays listed while the converted credit lasts.`,
-    grants: duplicate?.approvedGrants.map((entry) => duplicateGrantOf(backing, duplicate, entry)),
+    message: `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. First check the member's credit history. If finance already resolved the overlap in Xero and the member does not have the money twice, do not deduct: mark it as sorted in Xero, and a second officer approves that. ${duplicate?.markLimited
+      ? "If an ordinary deduction already took it off, do not deduct it again as it stands: read the reason beside the grant first."
+      : "If an ordinary deduction already took it off, do not deduct it again either: mark it as sorted in Xero, giving that deduction as the reason, and if it came off another overpayment or prepayment, resolve the amount on that one in Xero, without paying it to the member or using it for something they owe."} Otherwise, if the grant was for this ${word}, use "Deduct the duplicate" once: it takes only credit converted from this ${word}, never the member's other credit, and a second officer approves it. Finance then resolves the same amount in Xero, without paying it to the member. If the grant was for other money, nothing needs changing; this stays listed while the converted credit lasts.`,
+    grants: duplicate?.approvedGrants.map((entry) => duplicateGrantOf(word, backing, duplicate, entry)),
   });
   add({
     cents: duplicate?.pendingCents ?? 0,
