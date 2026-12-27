@@ -145,6 +145,16 @@ describe("a never-arrived task an older server put back", () => {
     expect(both).toEqual({ tasks: [{ ...left, neverArrivedReceiptCents: null }, { ...second, neverArrivedSince: at(9) }], putBackCents: { "receipt-mistake": 18_000 } });
   });
 
+  it("MUTATION: one raised since beside that newer task still holds its money once the newer one is closed as never arrived too, whichever task its key names", () => {
+    const left = { ...MISTAKE, completedAt: at(11) };
+    const second = neverArrived("second", 10_000, 14, { createdAt: at(8) });
+    const since = newer("since", 12, ["xero-since"], { occurrenceKey: `${LATER_KEY}since:after:another` });
+    const histories: [string, NeverArrivedHistory][] = [["mistake", history("raised-in-error", ...PUT_BACK)], ["second", history("never-arrived", [14, null])]];
+    expect(read([left, second, since], ...histories).tasks[0]).toMatchObject({ status: "DISMISSED", neverArrivedReceiptCents: 18_000, completedAt: at(5) });
+    // Raised after the newer one was closed so, it was sized with this one counted, and both stand.
+    expect(read([left, second, { ...since, createdAt: at(15) }], ...histories).tasks[0]).toMatchObject({ neverArrivedReceiptCents: null });
+  });
+
   it("puts nothing back for a task that wrote no receipt", () => {
     const left = { ...MISTAKE, lateCashReceiptId: null, neverArrivedReceiptCents: 0, completedAt: at(11) };
     expect(read([left], ["mistake", history("raised-in-error", ...PUT_BACK)]).putBackCents).toEqual({});

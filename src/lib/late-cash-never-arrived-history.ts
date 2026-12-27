@@ -86,3 +86,29 @@ export function mayHoldMoneyOf(closed: { id: string; lateCashXeroPaymentIds: rea
   if (raisedByOlderServer(raised)) return raised.createdAt >= history.closes[0].from;
   return namesAsNeverArrived(raised, closed.id) || history.closes.some(({ from, until }) => raised.createdAt >= from && (until === null || raised.createdAt < until));
 }
+
+const oldestFirst = (a: RaisedLateCashTask, b: RaisedLateCashTask) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1);
+
+const stoodAsNeverArrived = (history: NeverArrivedHistory | undefined, at: Date) =>
+  history?.closes.some(({ from, until }) => at >= from && (until === null || at < until)) ?? false;
+
+/**
+ * Every one of the payment's tasks that may hold the money of `closed`, oldest first, for the settle and for Mark paid.
+ * `histories` holds every task with `neverArrivedReceiptCents` set.
+ *
+ * Besides those `mayHoldMoneyOf` finds alone: one this release raised after an older server put `closed` back, while one
+ * of these was standing. `closed` still counted for nothing then (`asOlderServerLeft`), so it may be for the same
+ * transfer, whichever task its key names. Not once that other one was itself closed as never arrived: `closed` counted
+ * again. Nor when it lists every payment `closed` recorded, whose cents were then taken off. The first is always one
+ * `mayHoldMoneyOf` finds, so asking whether there is any needs only that.
+ */
+export function tasksThatMayHoldMoneyOf<Task extends RaisedLateCashTask>(closed: { id: string; lateCashXeroPaymentIds: readonly string[] }, histories: ReadonlyMap<string, NeverArrivedHistory>, tasks: readonly Task[]): Task[] {
+  const history = histories.get(closed.id);
+  if (!history) return [];
+  return [...tasks].sort(oldestFirst).reduce<Task[]>((holders, raised) => {
+    const raisedBesideOne = () =>
+      raised.id !== closed.id && isLaterTransfersTask(raised) && !raisedByOlderServer(raised) && !listsEveryPaymentOf(closed, raised.lateCashXeroPaymentIds)
+      && holders.some((holder) => !raisedByOlderServer(holder) && !stoodAsNeverArrived(histories.get(holder.id), raised.createdAt));
+    return mayHoldMoneyOf(closed, history, raised) || raisedBesideOne() ? [...holders, raised] : holders;
+  }, []);
+}

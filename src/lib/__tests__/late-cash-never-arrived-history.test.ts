@@ -4,7 +4,7 @@
  * `late-cash-never-arrived.realdb.test.ts`.
  */
 import { describe, expect, it, vi } from "vitest";
-import { mayHoldMoneyOf, type NeverArrivedHistory, neverArrivedHistoryOf, raisedByOlderServer, type RaisedLateCashTask, readNeverArrivedHistories } from "@/lib/late-cash-never-arrived-history";
+import { mayHoldMoneyOf, type NeverArrivedHistory, neverArrivedHistoryOf, raisedByOlderServer, type RaisedLateCashTask, readNeverArrivedHistories, tasksThatMayHoldMoneyOf } from "@/lib/late-cash-never-arrived-history";
 
 const at = (hour: number) => new Date(Date.UTC(2026, 5, 30, hour));
 const DISMISS = "booking-payment.manual-refund-task.dismiss";
@@ -83,6 +83,29 @@ describe("whether a newer task may hold the same money", () => {
     ["an older server's, raised before the close", PUT_BACK, raised(4, NONE), false],
   ])("MUTATION: %s", (_name, history, other, expected) => {
     expect(mayHoldMoneyOf(closed, history, other)).toBe(expected);
+  });
+
+  /** The 180's own task was put back at 10. `HOLDER` was raised at 7, while it was closed; `SINCE` at 12, its key naming another. */
+  const HOLDER = raised(7, { id: "holder" });
+  const SINCE = raised(12, { id: "since", occurrenceKey: `${KEY}:after:other` });
+  it.each<[string, RaisedLateCashTask[], Record<string, NeverArrivedHistory>, string[]]>([
+    ["one raised while it was closed, and one raised since beside that one", [SINCE, HOLDER], {}, ["holder", "since"]],
+    ["the first was itself closed as never arrived later: the second was sized before that", [HOLDER, SINCE], { holder: closes([13, null]) }, ["holder", "since"]],
+    ["the first was closed so before the second was raised: the settled one counted again", [HOLDER, SINCE], { holder: closes([8, null]) }, ["holder"]],
+    ["the same, but that one had been put back by then", [HOLDER, SINCE], { holder: closes([8, 11]) }, ["holder", "since"]],
+    ["a third, beside the second alone", [HOLDER, SINCE, raised(15, { id: "third" })], { holder: closes([13, null]) }, ["holder", "since", "third"]],
+    ["one raised since that lists every payment", [HOLDER, { ...SINCE, lateCashXeroPaymentIds: ["first", "mistake", "real"] }], {}, ["holder"]],
+    ["beside an older server's only, which was sized with it counted", [{ ...HOLDER, ...NONE }, SINCE], {}, ["holder"]],
+    ["raised since, with none before it", [SINCE], {}, []],
+    ["raised before the only one that may", [raised(4, { id: "early" }), HOLDER], {}, ["holder"]],
+    ["another kind of task, beside one that may", [HOLDER, { ...SINCE, occurrenceKey: "cancel-hand-back:booking-1" }], {}, ["holder"]],
+    ["the task itself, among the rows", [HOLDER, raised(12, { id: "mistake" })], {}, ["holder"]],
+  ])("MUTATION: all that may hold it, oldest first: %s", (_name, tasks, histories, expected) => {
+    expect(tasksThatMayHoldMoneyOf(closed, new Map([["mistake", PUT_BACK], ...Object.entries(histories)]), tasks).map((task) => task.id)).toEqual(expected);
+  });
+
+  it("none for a task that never stood closed so", () => {
+    expect(tasksThatMayHoldMoneyOf(closed, new Map(), [HOLDER])).toEqual([]);
   });
 
   it("MUTATION: one with no payments recorded can't tell, so any raised while it was closed so may hold its money", () => {

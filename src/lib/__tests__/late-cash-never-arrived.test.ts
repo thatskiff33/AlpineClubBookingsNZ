@@ -231,11 +231,22 @@ describe("returning a task's money beside an older one that an older server put 
     await (message ? expect(answer).rejects.toMatchObject({ status: 409, message }) : expect(answer).resolves.toBeUndefined());
   });
 
-  it("asks only for closed tasks with the never-arrived cents still set, and nothing more when there are none", async () => {
+  it("MUTATION: raised since such a task was itself closed as never arrived: it was sized with the settled one counted, so it is paid", async () => {
+    const holder = { ...CLOSED, id: "task-holder", createdAt: day(15), completedAt: day(22) };
+    const entries = [CLOSED_THE_12TH, PUT_BACK_THE_20TH, { ...CLOSED_THE_12TH, entityId: "task-holder", createdAt: day(22) }];
+    for (const [createdOn, refused] of [[21, true], [25, false]] as const) {
+      taskFindMany.mockResolvedValueOnce([PAID, holder]).mockResolvedValueOnce([HOLDER]);
+      entryFindMany.mockResolvedValue(entries);
+      const answer = refuseIfOlderServerSettledSameMoney(tx, paying(createdOn));
+      await (refused ? expect(answer).rejects.toMatchObject({ status: 409, message: UNSURE }) : expect(answer).resolves.toBeUndefined());
+    }
+  });
+
+  it("asks only for tasks with the never-arrived cents still set, and nothing more when none was settled so", async () => {
     taskFindMany.mockResolvedValue([]);
     await refuseIfOlderServerSettledSameMoney(tx, paying(15));
     expect(taskFindMany).toHaveBeenCalledTimes(1);
-    expect(taskFindMany.mock.calls[0][0].where).toEqual({ paymentId: "payment-1", id: { not: "task-2" }, status: { not: "OPEN" }, neverArrivedReceiptCents: { not: null } });
+    expect(taskFindMany.mock.calls[0][0].where).toEqual({ paymentId: "payment-1", id: { not: "task-2" }, neverArrivedReceiptCents: { not: null } });
     expect(entryFindMany).not.toHaveBeenCalled();
   });
 

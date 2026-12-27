@@ -17,7 +17,7 @@
  * (`late-cash-never-arrived-history.ts`).
  */
 import { ManualRefundTaskDismissalOutcome, ManualRefundTaskStatus } from "@prisma/client";
-import { mayHoldMoneyOf, type NeverArrivedHistory, raisedByOlderServer } from "@/lib/late-cash-never-arrived-history";
+import { type NeverArrivedHistory, raisedByOlderServer, tasksThatMayHoldMoneyOf } from "@/lib/late-cash-never-arrived-history";
 import type { HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { IB_LATER_CASH_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
@@ -69,8 +69,9 @@ const standsAsNeverArrived = (task: ClosedTask, history: NeverArrivedHistory | u
 
 /**
  * Whether an older server put a task closed as never arrived back and then dealt with it another way: marked it paid,
- * or closed it as raised in error or as money the club keeps. No door here leaves a task so, because each clears
- * `neverArrivedReceiptCents` (`CLEARED_FOUR_WAY_STATE`), so on this release alone it is always false.
+ * or closed it as raised in error or as money the club keeps. No door here leaves a task so, and on this release alone
+ * it is always false: a put-back clears `neverArrivedReceiptCents` (`CLEARED_FOUR_WAY_STATE`), and Mark paid, Dismiss and
+ * the imported booking's credit refuse an open task that still holds it (`assertNoUnfinishedReopen`).
  */
 export const settledByOlderServer = (task: ClosedTask, history: NeverArrivedHistory | undefined): boolean =>
   task.neverArrivedReceiptCents !== null && task.status !== ManualRefundTaskStatus.OPEN && !standsAsNeverArrived(task, history);
@@ -93,7 +94,7 @@ export function asOlderServerLeft(rows: readonly LateCashTaskRow[], histories: R
     if (row.neverArrivedReceiptCents === null || !history) return row;
     const neverArrivedSince = history.closes[0].from;
     if (standsAsNeverArrived(row, history)) return { ...row, neverArrivedSince };
-    const holders = rows.filter((other) => mayHoldMoneyOf(row, history, other));
+    const holders = tasksThatMayHoldMoneyOf(row, histories, rows);
     if (holders.some((other) => !raisedByOlderServer(other) && !standsAsNeverArrived(other, histories.get(other.id)))) {
       const completedAt = history.closes.at(-1)!.from;
       return { ...row, status: ManualRefundTaskStatus.DISMISSED, dismissalOutcome: ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR, completedAt, neverArrivedSince };
