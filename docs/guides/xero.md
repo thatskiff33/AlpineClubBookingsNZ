@@ -712,8 +712,7 @@ exactly that much to convert (#5682).
   if it was for other money, ask for it again choosing where it arrived.
 - If the grant was for other money, the app cannot release the hold: apply
   the document by hand in Xero, as before. Do not, if an ordinary deduction of
-  a duplicate left the amount here
-  ([Cases to watch](#marking-an-overlap-as-sorted-in-xero)).
+  a duplicate left the amount here (see "Cases to watch", below).
 
 **A member's own money is now a receipt the app records** (#5527). Since
 #5527 an officer who credits a member's own money (an overpayment, or a
@@ -796,7 +795,7 @@ whose credit in the app no longer matches Xero:
     [mark them as sorted in Xero](#marking-an-overlap-as-sorted-in-xero).
     For other money, apply that part by hand in Xero, unless an ordinary
     deduction of a duplicate left it here
-    ([Cases to watch](#marking-an-overlap-as-sorted-in-xero)). A request **still
+    (see "Cases to watch", below). A request **still
     waiting for approval** is not their money yet and can no longer be
     approved: reject it; if it was for this document, convert what the page
     then offers; if it was for other money, ask for it again choosing where it
