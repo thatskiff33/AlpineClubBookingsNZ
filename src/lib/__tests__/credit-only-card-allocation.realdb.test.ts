@@ -22,7 +22,7 @@
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
  *   pnpm exec vitest run src/lib/__tests__/credit-only-card-allocation.realdb.test.ts
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 
@@ -384,7 +384,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = separate("race-3836-lock-holder");
       observerClient = separate("race-3836-observer");

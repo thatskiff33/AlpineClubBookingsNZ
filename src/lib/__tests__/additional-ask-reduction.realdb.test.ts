@@ -44,7 +44,7 @@
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
  *   pnpm exec vitest run src/lib/__tests__/additional-ask-reduction.realdb.test.ts
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 
@@ -407,7 +407,7 @@ let webhookClient: PrismaClient;
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("connection_limit", "1");
       url.searchParams.set("application_name", "race-3954-webhook");
-      webhookClient = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+      webhookClient = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       await webhookClient.$connect();
     }, 60_000);
 

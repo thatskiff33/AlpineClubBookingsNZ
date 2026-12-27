@@ -316,7 +316,7 @@ async function resentTwice(debt: Debt) {
     const separate = new URL(url);
     separate.searchParams.set("connection_limit", "1");
     separate.searchParams.set("application_name", "race-1085-holder");
-    holder = releaseOnDisconnect(new SeparateClient({ adapter: createPrismaPgAdapter(separate.toString()) }));
+    holder = releaseOnDisconnect(new SeparateClient<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(separate.toString()) }));
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
     if (rows.length !== 2 || rows.some((row) => row.finished_at === null)) {
@@ -1055,12 +1055,13 @@ async function resentTwice(debt: Debt) {
         const provider = stripe(debt, { lostReplies: 1 });
         expect(await run(first.id)).toBe("failed");
         const own = provider.made[0]!;
+        // The second debt goes before the first is paid twice: after that, the app holds it (`INV-PAY-186`).
+        expect(await run((await owedEdit(debt, "second", 60)).id)).toBe("succeeded");
         const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 5 });
         const refundedInTheDashboard = async () => { provider.elsewhere.push(dashboard); await webhook(debt, [dashboard]); };
         if (onTheDashboardOne) await refundedInTheDashboard();
         expect(await run(first.id)).toBe("succeeded");
         await webhook(debt, [own, ...provider.elsewhere]);
-        expect(await run((await owedEdit(debt, "second", 60)).id)).toBe("succeeded");
         if (!onTheDashboardOne) await refundedInTheDashboard();
         const second = provider.made[1]!;
         await webhook(debt, [own, dashboard, second]);

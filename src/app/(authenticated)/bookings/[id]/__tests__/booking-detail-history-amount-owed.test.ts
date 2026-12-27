@@ -28,12 +28,13 @@ const mocks = vi.hoisted(() => ({
   // #4069 stage 2: the booking the snapshot reads, and the cash cover read in it.
   bookingRow: vi.fn(),
   cashCover: vi.fn(),
+  appealAudits: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", async () => ({
   prisma: (await import("@/lib/__tests__/support/narrative-snapshot-double")).servesItsOwnSnapshot({
     booking: { findUnique: mocks.bookingRow },
-    auditLog: { findMany: vi.fn().mockResolvedValue([]) },
+    auditLog: { findMany: mocks.appealAudits },
     bookingEvent: { findMany: mocks.bookingEvents },
     memberCredit: { aggregate: mocks.memberCreditAggregate },
     // #4097, #4125: a cancelled booking's shortfall tasks and card refund rows; #4145, #4516: a row's
@@ -41,6 +42,7 @@ vi.mock("@/lib/prisma", async () => ({
     manualRefundTask: { findMany: mocks.record, count: vi.fn().mockResolvedValue(0), findFirst: mocks.closeRecord },
     paymentRecoveryOperation: { findUnique: mocks.recoveryRow, findMany: mocks.recoveryRows },
     payment: { findMany: mocks.payments },
+    cardRefundDashboardAnswer: { findMany: vi.fn().mockResolvedValue([]) },
   }),
 }));
 vi.mock("@/lib/booking-cash-evidence", async (importOriginal) => ({
@@ -141,6 +143,7 @@ beforeEach(() => {
   mocks.closeRecord.mockResolvedValue(null);
   mocks.record.mockResolvedValue([]);
   mocks.payments.mockResolvedValue([]);
+  mocks.appealAudits.mockResolvedValue([]);
   mocks.cashCover.mockImplementation(fixtureCashCover);
 });
 
@@ -197,21 +200,49 @@ describe("booking page history narrative reads a cancelled card refund's row (#4
   });
 });
 
-// #5740 (`INV-PAY-118`): read in the page's snapshot, so a refund put back on the queue restores the page by itself.
-describe("what the member declined of the latest appeal (#5740)", () => {
+// ALP-1192 (`INV-PAY-118`): read in the page's snapshot, so a refund paid, or put back on the queue, shows by itself.
+describe("what has become of the latest appeal", () => {
   const cancelled = (refundRequests: object[]) =>
     ({ ...(bookingWith({ changeFeeCents: null, capturedCents: 20000 }) as object), status: "CANCELLED", refundRequests }) as never;
-  const declined = (requestId: string) =>
-    mocks.record.mockImplementation(async (args: { where?: { dismissalOutcome?: string; occurrenceKey?: { in?: string[] } } }) =>
-      args.where?.dismissalOutcome === "CLUB_KEEPS" && args.where.occurrenceKey?.in?.includes(`refund-request-hand-back:${requestId}`)
-        ? [{ occurrenceKey: `refund-request-hand-back:${requestId}`, amountCents: 8000 }]
+  const appeal = (id: string, status = "APPROVED") => ({ id, status, approvedAmountCents: 8000 });
+  const handBack = (requestId: string, row: object) =>
+    mocks.record.mockImplementation(async (args: { where?: { occurrenceKey?: { in?: string[] } } }) =>
+      args.where?.occurrenceKey?.in?.includes(`refund-request-hand-back:${requestId}`)
+        ? [{ occurrenceKey: `refund-request-hand-back:${requestId}`, amountCents: 8000, dismissalOutcome: null, ...row }]
         : []);
 
-  it("is the latest approved appeal's own, and nothing for an older one or a booking with none", async () => {
-    declined("rr-2");
-    expect((await historyFor(cancelled([{ id: "rr-2", status: "APPROVED" }, { id: "rr-1", status: "APPROVED" }]))).declinedAppealCents).toBe(8000);
-    expect((await historyFor(cancelled([{ id: "rr-3", status: "PENDING" }, { id: "rr-2", status: "APPROVED" }]))).declinedAppealCents).toBe(0);
-    expect((await historyFor(cancelled([]))).declinedAppealCents).toBe(0);
+  it.each([
+    ["owed", { status: "OPEN" }, { refundedAmountCents: 0, bankOrCashOwedAmountCents: 8000 }],
+    ["declined", { status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" }, { refundedAmountCents: 0, declinedAmountCents: 8000 }],
+    ["raised in error", { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }, { refundedAmountCents: 0, closedUnpaidAmountCents: 8000 }],
+  ])("%s: the officers' reading of the latest approved appeal", async (_state, row, expected) => {
+    handBack("rr-2", row);
+    expect((await historyFor(cancelled([appeal("rr-2"), appeal("rr-1")]))).latestAppealOutcome).toMatchObject(expected);
+  });
+
+  it("reads the card part from the booking's own payment, with its other appeals beside it", async () => {
+    const at = new Date("2026-06-20T00:00:05.000Z");
+    const queued = {
+      id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 0, nextRetryAt: at, idempotencyKey: "refund_request_refund_rr-2",
+      amountCents: 8000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8000 }], paymentTransactionId: null, createdAt: at, succeededAt: null,
+    };
+    mocks.payments.mockImplementation(async (args: { where?: { id?: { in?: string[] } } }) =>
+      args.where?.id?.in?.includes("pay-1")
+        ? [{ id: "pay-1", status: "SUCCEEDED", amountCents: 20000, refundedAmountCents: 0, refunds: [], dashboardRefundAnswers: [], recoveryOperations: [queued] }]
+        : []);
+    const booking = cancelled([appeal("rr-2"), appeal("rr-1")]) as { payment: object };
+    booking.payment = { ...booking.payment, id: "pay-1" };
+
+    expect((await historyFor(booking as never)).latestAppealOutcome).toMatchObject({ refundedAmountCents: 0, cardPendingAmountCents: 8000 });
+    expect(mocks.appealAudits).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ action: "refund-request.approve", entityId: { in: ["rr-2", "rr-1"] } }) }),
+    );
+  });
+
+  it("is never an older appeal's, and is null with no appeal", async () => {
+    handBack("rr-2", { status: "OPEN" });
+    expect((await historyFor(cancelled([appeal("rr-3"), appeal("rr-2")]))).latestAppealOutcome).toMatchObject({ refundedAmountCents: 8000, bankOrCashOwedAmountCents: 0 });
+    expect((await historyFor(cancelled([]))).latestAppealOutcome).toBeNull();
   });
 });
 

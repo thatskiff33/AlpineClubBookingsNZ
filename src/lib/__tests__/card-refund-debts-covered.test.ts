@@ -1,0 +1,342 @@
+/**
+ * ALP-1129 (`INV-PAY-186`): which refunds hold a card refund before the app sends it by itself, by the payment's debts taken
+ * together (`refundsBeyondDebtsOn`). Every debt is 40.00 unless a case says otherwise. The real-PostgreSQL proof, with the
+ * dollars that leave, is `card-refund-debts-covered.realdb.test.ts`; what the preflight gives the rule and says of its answer
+ * is `card-refund-resend-preflight.test.ts`.
+ */
+import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
+import { closedAfterHold, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
+import { recoveryRowSlices } from "@/lib/member-money/doors";
+import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+
+const at = (minute: number) => new Date(Date.UTC(2026, 5, 20, 0, minute));
+const OWED = 4_000;
+const DEBT = { paymentTransactionId: "txn-1", amountCents: OWED };
+
+type Rule = Parameters<typeof refundsBeyondDebtsOn>[0];
+type Refund = Rule["payment"]["refunds"][number];
+const slice = (madeRefundId?: string, over: object = {}) => ({ ...DEBT, ...(madeRefundId ? { madeRefundId } : {}), ...over });
+const row = (id: string, minute: number, over: Partial<PaymentRecoveryOperation> = {}) => ({
+  id, type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", attempts: 1, nextRetryAt: at(30), idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(id), stripeKeyPrefix: `modify_dates_refund_${id}`,
+  amountCents: OWED, allocationPlan: [slice()], bookingId: "b-1", paymentId: "pay-1", paymentTransactionId: null, paymentIntentId: "pi_1",
+  createdAt: at(minute), succeededAt: null, lastError: null, ...over,
+}) as PaymentRecoveryOperation;
+const closed = (id: string, minute: number, closedMinute: number, madeRefundId?: string, over: Partial<PaymentRecoveryOperation> = {}) =>
+  row(id, minute, { status: "SUCCEEDED", succeededAt: at(closedMinute), allocationPlan: [slice(madeRefundId)], ...over });
+const refund = (stripeRefundId: string, minute: number, over: Partial<Refund> = {}): Refund => ({ stripeRefundId, ...DEBT, status: "succeeded", createdAt: at(minute), stripeCreatedAt: at(minute), ...over }) as Refund;
+const paidNone = (stripeRefundId: string) => ({ stripeRefundId, answered: true, paymentRecoveryOperationId: null }) as unknown as CardRefundLiveAnswerRow;
+/** A bank transfer that closed the row, and what it paid. */
+const byBankAt = (id: string, closedMinute: number, paidCents = OWED): Rule["bankCloses"] => new Map([[id, { closedAt: at(closedMinute), paidCents }]]);
+/** What Stripe keeps on a refund the app made for the first slice of a row. */
+const sentFor = (of: PaymentRecoveryOperation) => ({ ...cardRefundOperationRefundMetadata(of), refundSliceKey: recoveryRowSlices(of).slices[0]!.attemptKey });
+const slicesOf = (of: PaymentRecoveryOperation) => of.allocationPlan as unknown as Rule["plan"];
+
+/** The refunds that hold the row being sent: the last of `rows`, unless `sending` names another. */
+function holding(
+  rows: PaymentRecoveryOperation[],
+  refunds: Refund[],
+  over: { sending?: string; answers?: CardRefundLiveAnswerRow[]; unlisted?: string[]; made?: Record<string, Record<string, string>>; planless?: boolean } & Partial<Pick<Rule, "carriedTo" | "bankCloses" | "keptAtClose" | "unsentOnLedger" | "keptNothingAt" | "plan">> = {},
+) {
+  const sending = rows.find((each) => each.id === over.sending) ?? rows.at(-1)!;
+  return refundsBeyondDebtsOn({
+    payment: { status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: rows.map((each) => (each.id === sending.id ? { ...each, status: "PROCESSING" } : each)), refunds, dashboardRefundAnswers: over.answers ?? [] } as Rule["payment"],
+    operationId: sending.id,
+    plan: over.planless ? null : (over.plan ?? slicesOf(sending)),
+    listed: new Map(refunds.filter((each) => !over.unlisted?.includes(each.stripeRefundId)).map((each) => [each.stripeRefundId, { metadata: over.made?.[each.stripeRefundId] ?? {} }])),
+    carriedTo: over.carriedTo ?? new Map(),
+    bankCloses: over.bankCloses ?? new Map(),
+    keptAtClose: over.keptAtClose ?? new Map(),
+    unsentOnLedger: over.unsentOnLedger ?? new Map(),
+    keptNothingAt: over.keptNothingAt ?? null,
+  });
+}
+
+/** A closed on X after Y had paid it too, then B raised: 80.00 out for A's 40.00, and what is left over is B's 40.00. */
+const A = closed("A", 0, 4, "re_x");
+const B = row("B", 9);
+const X = refund("re_x", 3);
+const Y = refund("re_y", 2);
+
+describe("which refunds hold a debt that others of the payment already cover", () => {
+  it("MUTATION: a second refund of a debt already marked paid holds the next debt", () => {
+    expect(holding([A, B], [X, Y])).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: one refund for two debts holds nothing", () => {
+    expect(holding([A, B], [X])).toEqual([]);
+  });
+
+  it.each(["failed", "canceled"])("MUTATION: a refund that %s holds nothing, whichever of the two it is", (status) => {
+    expect(holding([A, B], [X, { ...Y, status }])).toEqual([]);
+    // X failed: A's debt is owed again, on the row raised for it or on nothing, and Y pays it.
+    expect(holding([A, row("A2", 8, { idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_x") }), B], [{ ...X, status }, Y])).toEqual([]);
+    expect(holding([A, B], [{ ...X, status }, Y])).toEqual([]);
+  });
+
+  it("MUTATION: a refund Stripe does not list in this run holds nothing", () => {
+    expect(holding([A, B], [X, Y], { unlisted: ["re_y"] })).toEqual([]);
+  });
+
+  it("MUTATION: a refund an officer said paid none of the debts holds nothing", () => {
+    expect(holding([A, B], [X, Y], { answers: [paidNone("re_y")] })).toEqual([]);
+  });
+
+  it("MUTATION: an answer that names a debt, or one an officer undid, is not that answer: the refund still holds", () => {
+    const named = { stripeRefundId: "re_y", answered: true, source: "officer", paymentRecoveryOperationId: "A" } as unknown as CardRefundLiveAnswerRow;
+    expect(holding([A, B], [X, Y], { answers: [named] })).toEqual(["re_y"]);
+    expect(holding([A, B], [X, Y], { answers: [{ ...named, answered: false, source: "undo", paymentRecoveryOperationId: null } as CardRefundLiveAnswerRow] })).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a refund marked on a debt is that debt's, and a refund the amounts place on another open debt is held on there", () => {
+    expect(holding([A, closed("C", 0, 4, "re_y"), B], [X, Y])).toEqual([]);
+    // The app made Y for A after C was raised, so the amounts place it on C. C's own run asks, and is held.
+    const C = row("C", 1);
+    const made = { re_y: sentFor(A) };
+    expect(holding([A, C, B], [X, Y], { made })).toEqual([]);
+    expect(holding([A, C, B], [X, Y], { made, sending: "C" })).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a refund that fits no debt is goodwill: another amount, another charge, or made before any debt was raised", () => {
+    for (const goodwill of [refund("re_y", 2, { amountCents: 1_000 }), refund("re_y", 2, { paymentTransactionId: "txn-2" }), refund("re_y", 2, { stripeCreatedAt: at(-1) })]) {
+      expect(holding([A, B], [X, goodwill])).toEqual([]);
+    }
+  });
+
+  it("MUTATION: a debt owed again on a later row dates from when it was first raised, and a refund from before that was not for it", () => {
+    const again = (since: number) => closed("A", 5, 8, "re_x", { allocationPlan: [slice("re_x", { owedSince: at(since).toISOString() })] as unknown as Prisma.JsonArray });
+    expect(holding([again(1), B], [X, Y])).toEqual(["re_y"]);
+    expect(holding([again(3), B], [X, Y])).toEqual([]);
+  });
+
+  it("MUTATION: the debt that names a refund as its own is the one it was made for, whenever that was raised", () => {
+    const named = closed("A", 5, 8, "re_x", { allocationPlan: [slice("re_x", { ownRefundIds: ["re_y"] })] as unknown as Prisma.JsonArray });
+    expect(holding([named, B], [X, Y])).toEqual(["re_y"]);
+    expect(holding([closed("A", 5, 8, "re_x"), B], [X, Y])).toEqual([]);
+  });
+
+  it("MUTATION: the app's own refund was made for the debt whose key or request it carries, and for none where no row sent it", () => {
+    const D = closed("D", 0, 1);
+    // D closed with nothing to show what paid it. Read by the request alone Y may have been D's, which is unpaid, and takes it.
+    expect(holding([D, A, B], [X, Y], { made: { re_y: cardRefundOperationRefundMetadata(A) } })).toEqual([]);
+    expect(holding([D, A, B], [X, Y], { made: { re_y: sentFor(A) } })).toEqual(["re_y"]);
+    expect(holding([A, B], [X, Y], { made: { re_y: { bookingId: "b-1", reason: "another_door" } } })).toEqual([]);
+  });
+
+  it("a superseded charge's row keeps no plan, so a refund its request made is its progress, not cover", () => {
+    const superseded = closed("S", 0, 4, undefined, { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1" });
+    expect(holding([superseded, B], [X, Y], { made: { re_x: cardRefundOperationRefundMetadata(superseded), re_y: cardRefundOperationRefundMetadata(superseded) } })).toEqual([]);
+  });
+});
+
+describe("where the debt a refund was for stands now", () => {
+  it("MUTATION: closed with nothing to show what paid it, it is unpaid and takes the refund's cents first", () => {
+    expect(holding([closed("A", 0, 1), B], [Y])).toEqual([]);
+  });
+
+  it("MUTATION: closed on a refund by its amount alone, it is paid by that one", () => {
+    // Y was recorded first, so the amounts put it on A; X is what is left over.
+    expect(holding([closed("A", 0, 4), B], [X, Y])).toEqual(["re_x"]);
+  });
+
+  it("MUTATION: open, it takes its own cents: 40.00 recorded under its own lost reply is not what is left over", () => {
+    expect(holding([row("A", 0), B], [Y], { made: { re_y: sentFor(A) } })).toEqual([]);
+  });
+
+  it("MUTATION: each unpaid debt takes its cents once, whatever number of refunds could have been for it", () => {
+    const D = closed("D", 0, 1);
+    expect(holding([D, A, B], [X, Y])).toEqual([]);
+    expect(holding([D, A, B], [X, Y, refund("re_z", 5)])).toHaveLength(1);
+  });
+
+  it("MUTATION: closed as paid by bank, a refund made for it is what is left over", () => {
+    const bank = { bankCloses: byBankAt("A", 5) };
+    const byBank = closed("A", 0, 5);
+    // Recorded after the close: its reply had been lost.
+    expect(holding([byBank, B], [refund("re_y", 7, { stripeCreatedAt: at(2) })], bank)).toEqual(["re_y"]);
+    // Recorded before it: what the officer paid by bank was worked out with it.
+    expect(holding([byBank, B], [Y], bank)).toEqual([]);
+  });
+
+  it("MUTATION: marked on the refund after the bank had paid it, the bank still paid it: the refund is what is left over", () => {
+    const late = refund("re_y", 7, { stripeCreatedAt: at(2) });
+    // First recorded after the close: the mark came with it.
+    expect(holding([closed("A", 0, 5, "re_y"), B], [late], { bankCloses: byBankAt("A", 5) })).toEqual(["re_y"]);
+    // Recorded before the close and marked since: the bank paid 40.00, which was still unmarked then.
+    expect(holding([closed("A", 0, 5, "re_y"), B], [Y], { bankCloses: byBankAt("A", 5) })).toEqual(["re_y"]);
+    // The bank paid 10.00 and 30.00 is open on R: that takes 30.00 of the refund, and 10.00 is left over, for B or for the row held on it already.
+    const R = row("R", 5, { idempotencyKey: buildCardRefundStillOwedRecoveryKey("record-1"), allocationPlan: [slice(undefined, { amountCents: 3_000 })] as unknown as Prisma.JsonArray });
+    const part = { bankCloses: byBankAt("A", 5, 1_000), carriedTo: new Map([["A", [R]]]) };
+    const heldOnIt = row("D", 8, { attempts: 5, nextRetryAt: null, amountCents: 1_000, allocationPlan: [slice(undefined, { amountCents: 1_000 })] as unknown as Prisma.JsonArray, lastError: `${refundsToCheckSentence(["re_y"])} Held.` });
+    expect(holding([closed("A", 0, 5, "re_y"), R, B], [late], part)).toEqual(["re_y"]);
+    expect(holding([closed("A", 0, 5, "re_y"), R, heldOnIt, B], [late], part)).toEqual([]);
+    // The bank paid 40.00 of 80.00 and what is left owed is on the other charge: only when the refund was recorded says the bank paid this slice.
+    const other = slice(undefined, { paymentTransactionId: "txn-2" });
+    const R2 = row("R", 5, { idempotencyKey: buildCardRefundStillOwedRecoveryKey("record-1"), allocationPlan: [other] as unknown as Prisma.JsonArray });
+    const twoCharges = closed("A", 0, 5, undefined, { amountCents: 8_000, allocationPlan: [slice("re_y"), other] as unknown as Prisma.JsonArray });
+    expect(holding([twoCharges, R2, B], [late], { bankCloses: byBankAt("A", 5), carriedTo: new Map([["A", [R2]]]) })).toEqual(["re_y"]);
+    // Marked before the close: the bank paid only the other slice, and this one was paid by its refund.
+    const two = closed("A", 0, 5, undefined, { amountCents: 5_000, allocationPlan: [slice("re_y"), slice(undefined, { amountCents: 1_000 })] as unknown as Prisma.JsonArray });
+    expect(holding([two, B], [Y], { bankCloses: byBankAt("A", 5, 1_000) })).toEqual([]);
+    // A mark by a refund that failed pays nothing: the bank paid that slice too, and the good mark stands.
+    const failedMark = closed("A", 0, 5, undefined, { amountCents: 8_000, allocationPlan: [slice("re_y"), slice("re_f")] as unknown as Prisma.JsonArray });
+    expect(holding([failedMark, B], [Y, refund("re_f", 3, { status: "failed" })], { bankCloses: byBankAt("A", 5) })).toEqual([]);
+    // re_x paid the first slice before the close, the bank paid the second, and re_y was marked on that one since: only re_y is left over.
+    const lateSecond = closed("A", 0, 5, undefined, { amountCents: 9_000, allocationPlan: [slice("re_x"), slice("re_y", { amountCents: 5_000 })] as unknown as Prisma.JsonArray });
+    const held = holding([lateSecond, B], [X, { ...late, amountCents: 5_000 }], { bankCloses: byBankAt("A", 5, 5_000) });
+    expect(held).toEqual(["re_y"]);
+    // Not closed by bank at all: an ordinary mark.
+    expect(holding([closed("A", 0, 5, "re_y"), B], [late])).toEqual([]);
+  });
+
+  it("MUTATION: closed in part by bank, it is what the row for the rest says; a charge with no rest was paid in full", () => {
+    const rest = (over: Partial<PaymentRecoveryOperation> = {}) => row("R", 5, { idempotencyKey: buildCardRefundStillOwedRecoveryKey("record-1"), allocationPlan: [slice(undefined, { amountCents: 1_000 })] as unknown as Prisma.JsonArray, ...over });
+    const late = refund("re_y", 7, { stripeCreatedAt: at(2) });
+    const links = (to: PaymentRecoveryOperation) => ({ bankCloses: byBankAt("A", 5), carriedTo: new Map([["A", [to]]]) });
+    const byBank = closed("A", 0, 5);
+    // 10.00 of the 40.00 pays the rest, and 30.00 is left over: it covers part of B, which is held whole.
+    expect(holding([byBank, rest(), B], [late], links(rest()))).toEqual(["re_y"]);
+    const other = rest({ allocationPlan: [slice(undefined, { paymentTransactionId: "txn-2", amountCents: 1_000 })] as unknown as Prisma.JsonArray });
+    expect(holding([byBank, other, B], [late], links(other))).toEqual(["re_y"]);
+    // The rest is the whole 40.00 here: nothing is left over.
+    const whole = rest({ allocationPlan: [slice()] as unknown as Prisma.JsonArray });
+    expect(holding([byBank, whole, B], [late], links(whole))).toEqual([]);
+  });
+
+  it("MUTATION: paid by a refund that failed, it is the row raised for that one, and what paid that row", () => {
+    const failedX = { ...X, status: "failed" };
+    const raised = (over: Partial<PaymentRecoveryOperation> = {}) => row("A2", 6, { idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_x"), ...over });
+    expect(holding([A, raised(), B], [failedX, Y])).toEqual([]);
+    const paidAgain = raised({ status: "SUCCEEDED", succeededAt: at(8), allocationPlan: [slice("re_z")] as unknown as Prisma.JsonArray });
+    expect(holding([A, paidAgain, B], [failedX, Y, refund("re_z", 7)])).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: an undone match moved the debt to its new row; one whose new row is gone cannot be told, so its refund holds", () => {
+    const undone = closed("A", 0, 4, undefined, { allocationPlan: [slice(undefined, { owedAgain: true, undoneRefundId: "re_x" })] as unknown as Prisma.JsonArray });
+    const next = row("A2", 6, { idempotencyKey: buildCardRefundOwedAfterUndoRecoveryKey("answer-1") });
+    expect(holding([undone, next, B], [Y], { carriedTo: new Map([["A", [next]]]) })).toEqual([]);
+    expect(holding([undone, B], [Y])).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: links that come back on themselves end, and hold", () => {
+    const loop = (id: string, over: object) => closed(id, 0, 4, undefined, { idempotencyKey: buildCardRefundOwedAfterUndoRecoveryKey(id), allocationPlan: [slice(undefined, { owedAgain: true, ...over })] as unknown as Prisma.JsonArray });
+    const one = loop("L1", {});
+    const two = loop("L2", {});
+    expect(holding([one, two, B], [Y], { carriedTo: new Map([["L1", [two]], ["L2", [one]]]) })).toEqual(["re_y"]);
+  });
+});
+
+describe("what a cancellation that kept nothing had counted", () => {
+  const cancelled = at(20);
+  const later = row("B", 21);
+  it("MUTATION: exempts a refund recorded, with the debt's other payment, before it; and neither recorded after", () => {
+    expect(holding([A, later], [X, Y], { keptNothingAt: cancelled })).toEqual([]);
+    expect(holding([A, later], [X, Y])).toEqual(["re_y"]);
+    expect(holding([A, later], [X, refund("re_y", 22, { stripeCreatedAt: at(2) })], { keptNothingAt: cancelled })).toEqual(["re_y"]);
+    // Exactly as it happened is not before it.
+    expect(holding([A, later], [X, refund("re_y", 20, { stripeCreatedAt: at(2) })], { keptNothingAt: cancelled })).toEqual(["re_y"]);
+    // The other payment of its debt came after: the cancellation had counted one payment, not two.
+    expect(holding([A, later], [refund("re_x", 22, { stripeCreatedAt: at(3) }), Y], { keptNothingAt: cancelled })).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a debt nobody can tell the standing of is not exempt", () => {
+    const undone = closed("A", 0, 4, undefined, { allocationPlan: [slice(undefined, { owedAgain: true })] as unknown as Prisma.JsonArray });
+    expect(holding([undone, later], [Y], { keptNothingAt: cancelled })).toEqual(["re_y"]);
+  });
+
+  it("a debt paid by bank before it is exempt too", () => {
+    const late = refund("re_y", 7, { stripeCreatedAt: at(2) });
+    expect(holding([closed("A", 0, 5), later], [late], { bankCloses: byBankAt("A", 5), keptNothingAt: cancelled })).toEqual([]);
+    expect(holding([closed("A", 0, 5), later], [late], { bankCloses: byBankAt("A", 25), keptNothingAt: cancelled })).toEqual(["re_y"]);
+  });
+});
+
+describe("whose debt what is left over falls on", () => {
+  const C = row("C", 12);
+  const sizes = (amountCents: number) => ({ amountCents, allocationPlan: [slice(undefined, { amountCents })] as unknown as Prisma.JsonArray });
+
+  it("MUTATION: the one being sent, whichever it is: another may be sent, or given up on, without asking", () => {
+    for (const over of [{}, { status: "PENDING", attempts: 0 }, { status: "PROCESSING", attempts: 1 }, { attempts: 5, nextRetryAt: null }, sizes(13_000)] as const) {
+      expect(holding([A, B, row("C", 12, over)], [X, Y], { sending: "B" })).toEqual(["re_y"]);
+      expect(holding([A, row("B", 9, over), C], [X, Y])).toEqual(["re_y"]);
+    }
+  });
+
+  it("MUTATION: a debt it covers only in part is held whole", () => {
+    expect(holding([A, row("B", 9, sizes(13_000))], [X, Y])).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a superseded charge with nothing left to refund sends nothing, so it is not held", () => {
+    const planless = row("C", 12, { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-2" });
+    expect(holding([A, planless], [X, Y], { planless: true })).toEqual(["re_y"]);
+    expect(holding([A, planless], [X, Y], { planless: true, unsentOnLedger: new Map([["C", 1_000]]) })).toEqual(["re_y"]);
+    expect(holding([A, planless], [X, Y], { planless: true, unsentOnLedger: new Map([["C", 0]]) })).toEqual([]);
+  });
+
+  /** The words a held row stores, and its attempts spent. */
+  const held = (id: string, minute: number, on: string[], over: Partial<PaymentRecoveryOperation> = {}) => row(id, minute, { attempts: 5, nextRetryAt: null, lastError: `${refundsToCheckSentence(on)} Held.`, ...over });
+
+  it("MUTATION: a debt already held on it keeps it, so one raised since is sent, equal or not", () => {
+    expect(holding([A, held("B", 9, ["re_y"]), C], [X, Y])).toEqual([]);
+    expect(holding([A, held("B", 9, ["re_y"], sizes(13_000)), C], [X, Y])).toEqual([]);
+    // Held on another refund, it takes none of this one.
+    expect(holding([A, held("B", 9, ["re_other"]), C], [X, Y])).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a held debt uses only what it needs, and a second refund left over holds the next", () => {
+    expect(holding([A, held("B", 9, ["re_y"], sizes(1_000)), C], [X, Y])).toEqual(["re_y"]);
+    expect(holding([A, held("B", 9, ["re_y", "re_z"]), C], [X, Y, refund("re_z", 4)])).toEqual(["re_z"]);
+  });
+
+  it("MUTATION: a held debt needs only what is still unsent of it, by its slices, its charge's ledger or a refund that pays it", () => {
+    const names = (over: Partial<PaymentRecoveryOperation>) => holding([A, held("B", 9, ["re_y"], over), C], [X, Y]);
+    expect(names({ ...sizes(5_000), allocationPlan: [slice(undefined, { amountCents: 1_000 }), slice("re_b"), slice(undefined, { owedAgain: true })] as unknown as Prisma.JsonArray })).toEqual(["re_y"]);
+    const planless = held("B", 9, ["re_y"], { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-2" });
+    expect(holding([A, planless, C], [X, Y])).toEqual([]);
+    expect(holding([A, planless, C], [X, Y], { unsentOnLedger: new Map([["B", 1_000]]) })).toEqual(["re_y"]);
+    // B's own refund was recorded and its reply lost: it is held still, and nothing of it is unsent.
+    expect(holding([A, held("B", 9, ["re_y"]), C], [X, Y, refund("re_b", 10)], { made: { re_b: sentFor(B) } })).toEqual(["re_y"]);
+    // 20.00 of A was paid by bank and 20.00 left on R, held on the 40.00 that then turned up: that pays R once, and its other 20.00 is left over.
+    const rest = held("R", 5, ["re_y"], { idempotencyKey: buildCardRefundStillOwedRecoveryKey("record-1"), ...sizes(2_000) });
+    const late = refund("re_y", 7, { stripeCreatedAt: at(2) });
+    expect(holding([closed("A", 0, 5), rest, C], [late], { bankCloses: byBankAt("A", 5), carriedTo: new Map([["A", [rest]]]) })).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a held debt keeps the refund the amounts place on the one being sent", () => {
+    expect(holding([A, row("B", 1), held("D", 9, ["re_y"])], [X, Y], { sending: "B", made: { re_y: sentFor(A) } })).toEqual([]);
+  });
+
+  it("MUTATION: once an officer closed the held debt as paid in part, what the club kept is what the refund paid", () => {
+    const words = closedAfterHold(held("B", 9, ["re_y"]).lastError, "Closed.");
+    const byBank = closed("B", 9, 11, undefined, { ...sizes(5_000), lastError: words });
+    const bank = { bankCloses: byBankAt("B", 11) };
+    expect(holding([A, byBank, C], [X, Y], { ...bank, keptAtClose: new Map([["B", OWED]]) })).toEqual([]);
+    // Paid by bank in full: the officer found the refund was not for it.
+    expect(holding([A, byBank, C], [X, Y], { ...bank, keptAtClose: new Map([["B", 0]]) })).toEqual(["re_y"]);
+    // Closed for another reason than this refund: what the club kept says nothing of it.
+    expect(holding([A, { ...byBank, lastError: closedAfterHold("card_declined", "Closed.") }, C], [X, Y], { ...bank, keptAtClose: new Map([["B", OWED]]) })).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a debt a door may be sending does not keep a refund the amounts place on it, until it is held on it", () => {
+    const made = { re_y: sentFor(A) };
+    expect(holding([A, row("C", 1, { status: "PENDING", attempts: 0 }), B], [X, Y], { made })).toEqual(["re_y"]);
+    expect(holding([A, row("C", 1, { attempts: 5, nextRetryAt: null }), B], [X, Y], { made })).toEqual([]);
+    expect(holding([A, row("C", 1, { status: "PROCESSING", attempts: 1 }), B], [X, Y], { made })).toEqual(["re_y"]);
+    expect(holding([A, held("C", 1, ["re_y"]), B], [X, Y], { made })).toEqual([]);
+  });
+
+  it("MUTATION: slices of the plan being sent that are already made take none of it, and the plan is this run's, not the stored one", () => {
+    const two = row("B", 9, { amountCents: 8_000, allocationPlan: [slice("re_b"), slice()] as unknown as Prisma.JsonArray });
+    expect(holding([A, two], [X, Y, refund("re_b", 10)])).toEqual(["re_y"]);
+    // The refund a made slice is marked with paid that slice, and is not left over.
+    const part = row("B", 9, { amountCents: 5_000, allocationPlan: [slice("re_b", { amountCents: 1_000 }), slice()] as unknown as Prisma.JsonArray });
+    expect(holding([A, part], [X, refund("re_b", 10, { amountCents: 1_000 })])).toEqual([]);
+    // This run has just found the second slice's refund too: nothing is left to send, so nothing to hold.
+    expect(holding([A, two], [X, Y, refund("re_b", 10), refund("re_b2", 11)], { plan: [slice("re_b"), slice("re_b2")] as Rule["plan"] })).toEqual([]);
+  });
+});

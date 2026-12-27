@@ -6,6 +6,7 @@ import {
 import { issueActionToken } from "@/lib/action-tokens";
 import { logAudit } from "@/lib/audit";
 import { reconcileBedAllocationsForBookingWithGlobalLockHeld } from "@/lib/bed-allocation-lifecycle";
+import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 import {
   getBookingRequestSettings,
   parseBookingRequestGuests,
@@ -206,10 +207,11 @@ export async function sendQuoteExpiryReminders(): Promise<{
  * under the GLOBAL booking advisory lock (`pg_advisory_xact_lock(1)`) — the
  * same lock requester acceptance takes, and that officer approval takes FIRST
  * under the two-tier protocol (#1881; booking-request.ts, before its per-lodge
- * lock) — re-verifies under it, and status-guards the CANCELLED flip. So a race
- * with a late accept (request and quote → ACCEPTED, hold kept AWAITING_REVIEW
- * for officer review, #3415), an approval's conversion (held row → PENDING) or
- * a requester cancel is a no-op rather than cancelling a booking still wanted.
+ * lock). It then takes the held booking's lodge key, re-verifies under both, and
+ * status-guards the CANCELLED flip. So a race with a late accept (request and
+ * quote → ACCEPTED, hold kept AWAITING_REVIEW for officer review, #3415), an
+ * approval's conversion (held row → PENDING) or a requester cancel is a no-op
+ * rather than cancelling a booking still wanted.
  */
 async function releaseExpiredQuoteHolds(now: Date): Promise<number> {
   const expiredHeldQuotes = await prisma.bookingRequestQuote.findMany({
@@ -222,7 +224,7 @@ async function releaseExpiredQuoteHolds(now: Date): Promise<number> {
       id: true,
       version: true,
       bookingRequestId: true,
-      bookingRequest: { select: { heldBookingId: true } },
+      bookingRequest: { select: { heldBookingId: true, heldBooking: { select: { lodgeId: true } } } },
     },
   });
 
@@ -230,11 +232,13 @@ async function releaseExpiredQuoteHolds(now: Date): Promise<number> {
 
   for (const quote of expiredHeldQuotes) {
     const heldBookingId = quote.bookingRequest.heldBookingId;
-    if (!heldBookingId) continue;
+    const heldBooking = quote.bookingRequest.heldBooking;
+    if (!heldBookingId || !heldBooking) continue;
 
     try {
       const released = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await acquireLodgeCapacityLock(tx, heldBooking.lodgeId);
 
         // Re-read under the lock: only act while the request still points at
         // this exact hold and the hold is still an unaccepted AWAITING_REVIEW
@@ -363,7 +367,8 @@ const SWEEPABLE_HELD_STATUSES = [
  *
  * Idempotent and concurrency-safe: each release runs under the GLOBAL booking
  * advisory lock (`pg_advisory_xact_lock(1)`) — the same lock officer approval's
- * conversion takes FIRST under the two-tier protocol (#1881) — re-verifies the request is
+ * conversion takes FIRST under the two-tier protocol (#1881). It then takes the
+ * held booking's lodge key, re-verifies the request is
  * still in a modify/query state with no SENT quote and a live AWAITING_REVIEW
  * hold, and status-guards the CANCELLED flip, so a race with a re-quote or an
  * accept is a no-op rather than cancelling a live booking.
@@ -382,7 +387,7 @@ async function releaseStaleModificationHolds(now: Date): Promise<number> {
       heldBookingId: true,
       // The hold's own age gates release: a re-hold that post-dates the lapsed
       // window is kept (#1296).
-      heldBooking: { select: { createdAt: true } },
+      heldBooking: { select: { createdAt: true, lodgeId: true } },
       quotes: { select: { responseTokenExpiresAt: true } },
     },
   });
@@ -390,8 +395,8 @@ async function releaseStaleModificationHolds(now: Date): Promise<number> {
   let releasedHoldCount = 0;
 
   for (const request of candidates) {
-    const heldBookingId = request.heldBookingId;
-    if (!heldBookingId) continue;
+    const { heldBookingId, heldBooking } = request;
+    if (!heldBookingId || !heldBooking) continue;
 
     // Deadline = the latest response window ever offered on this request. If a
     // quote was never sent (no window) or the newest window is still open, keep
@@ -411,7 +416,7 @@ async function releaseStaleModificationHolds(now: Date): Promise<number> {
     // on or before the deadline; releasing a fresh re-hold on the next tick would
     // defeat the admin's intent (#1296). The under-lock re-read re-confirms this
     // defensively.
-    if (request.heldBooking && request.heldBooking.createdAt > deadline) {
+    if (heldBooking.createdAt > deadline) {
       continue;
     }
 
@@ -420,6 +425,7 @@ async function releaseStaleModificationHolds(now: Date): Promise<number> {
       // three states and the audit row records which one this was.
       const releasedStatus = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await acquireLodgeCapacityLock(tx, heldBooking.lodgeId);
 
         // Re-read under the lock. Bail unless the request still points at this
         // exact hold, is still in a sweepable state, still has no SENT quote,

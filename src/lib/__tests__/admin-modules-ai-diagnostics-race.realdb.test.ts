@@ -22,7 +22,7 @@
  * guard), owns its `race-5317-` actor's audit rows, and puts the
  * ClubModuleSettings singleton back as it found it.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ModuleSettingsValues } from "@/config/modules";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -92,7 +92,7 @@ let originalRow: { settings: ModuleSettingsValues; updatedByMemberId: string | n
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) });
       };
       holderClient = createSeparateClient("race-5317-holder");
       observerClient = createSeparateClient("race-5317-observer");

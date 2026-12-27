@@ -3,15 +3,16 @@ import "server-only";
 import type { BounceMailboxSettings, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
-import { getEnvironmentRole } from "@/lib/environment-role";
 import { readIntegrationCredentialRow } from "@/lib/integration-credentials";
 import logger from "@/lib/logger";
+import { whyNotTheLiveSite } from "./bounce-mailbox-live-site";
 import { revokeGoogleGrant, type ProviderFetch } from "./bounce-mailbox-oauth";
 import { GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY } from "./bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_PROVIDER,
   BOUNCE_MAILBOX_REFRESH_TOKEN_KEY,
   BOUNCE_MAILBOX_SETTINGS_ID,
+  NOT_THE_LIVE_SITE,
 } from "./bounce-mailbox-settings-shared";
 
 /**
@@ -88,8 +89,8 @@ async function askGoogle(
   fetchImpl?: ProviderFetch,
 ): Promise<{ access: keyof typeof AUDITED; reason: string }> {
   // Asked first, so a copy that cannot read the token does not send anyone to Google to remove the live site's access.
-  if ((await getEnvironmentRole()) !== "PRODUCTION") {
-    return { access: "not-live-site", reason: "not asked: this site is not confirmed as the club's live site" };
+  if ((await whyNotTheLiveSite()) !== null) {
+    return { access: "not-live-site", reason: `not asked: ${NOT_THE_LIVE_SITE}` };
   }
   if (refreshToken === null) return { access: "not-confirmed", reason: "not asked: the saved access could not be read" };
   return (await revokeGoogleGrant(refreshToken, fetchImpl))

@@ -49,7 +49,8 @@ import {
 import { readPlanlessRowCardPlanHeldBack } from "@/lib/card-plan-held-back";
 // #3372: the one plan parser, shared with the "Refunds owed" net-out.
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
-import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
+import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, RefundsBeyondDebtsBeforeResendError, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
+import { auditHeldCardRefund, holdRowUnderPaymentLock } from "@/lib/card-refund-row-hold";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { refundPlanOrRetryRefusals, settledDoorCloseWon } from "@/lib/refused-card-refund-retry";
@@ -1590,7 +1591,10 @@ async function failPaymentRecoveryOperation(
     ? error.message
     : await unretryableRecoveryCause(operation, error);
   const terminal = cause !== null || operation.attempts >= MAX_PAYMENT_RECOVERY_ATTEMPTS;
-  const outcome = await markPaymentRecoveryOperationFailed({
+  // `INV-PAY-186`: the reading that throws this one has failed the row already (`holdRowUnderPaymentLock`).
+  const held = error instanceof RefundsBeyondDebtsBeforeResendError;
+  if (held) await alertExhaustedPaymentRecoveryOperation(operation, error.message, format);
+  const outcome = held ? "failed" : await markPaymentRecoveryOperationFailed({
     operation,
     format,
     message: cause ?? errorMessage(error),
@@ -1605,21 +1609,7 @@ async function failPaymentRecoveryOperation(
   });
 
   if (outcome === "failed" && error instanceof UnattributedCardRefundBeforeResendError) {
-    // The hold has committed and the officer alert has gone. A failed audit
-    // write must not abandon the rest of the recovery batch.
-    await createAuditLog({
-      category: "payment",
-      action: "booking-payment.card-refund.resend-held",
-      targetId: operation.bookingId,
-      entityType: "PaymentRecoveryOperation",
-      entityId: operation.id,
-      severity: "important",
-      outcome: "failure",
-      summary: error.message,
-      metadata: { stripeRefundIds: error.stripeRefundIds, paymentId: operation.paymentId },
-    }).catch((auditError: unknown) => {
-      logger.error({ err: auditError, operationId: operation.id }, "Failed to write the card refund re-send hold audit");
-    });
+    await auditHeldCardRefund(operation, error.message, error.stripeRefundIds);
   }
 
   /**
@@ -2010,11 +2000,17 @@ async function processRefundSupersededPaymentOperation(
 
   const refreshedTransaction = await readSupersededRefundCharge(operation.paymentTransactionId);
   const persistedPlan = parseRefundAllocationPlan(operation.allocationPlan);
+  // `INV-PAY-186`: the payment's other charges, whose refunds the preflight lists and counts with this one's.
+  const otherCharges = await prisma.paymentTransaction.findMany({
+    where: { paymentId: operation.paymentId, id: { not: refreshedTransaction.id } },
+    orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
+  });
   const { plan: preflightPlan, listedByTransaction } = await preflightCardRefundResend({
     operation,
     stripeKeyPrefix: operation.idempotencyKey,
     plan: persistedPlan ?? [{ paymentTransactionId: refreshedTransaction.id, amountCents: operation.amountCents }],
-    transactions: [refreshedTransaction],
+    transactions: [refreshedTransaction, ...otherCharges],
+    holdRow: holdRowUnderPaymentLock(operation, format),
   });
 
   // #4699: sized on the ledger AFTER the preflight records what Stripe lists. Another door's refund
@@ -2218,6 +2214,7 @@ async function processBookingModificationRefundOperation(
         .filter((row) => row.amountCents - row.refundedAmountCents > 0)
         .map((row) => ({ paymentTransactionId: row.id, amountCents: row.amountCents })),
     transactions: payment.transactions,
+    holdRow: holdRowUnderPaymentLock(operation, format),
   });
   if (plan) plan = preflightPlan;
 

@@ -105,7 +105,7 @@ let refundCreatedSeconds = 0;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", name);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<import("@prisma/client").Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       holderClient = separate("race-5535-holder");
       observerClient = separate("race-5535-observer");
@@ -296,8 +296,9 @@ let refundCreatedSeconds = 0;
         preflightCardRefundResend({
           operation: claimed,
           plan: PLAN,
-          transactions: [{ id: TRANSACTION_ID, stripePaymentIntentId: INTENT }],
+          transactions: [{ id: TRANSACTION_ID, stripePaymentIntentId: INTENT, source: "STRIPE", status: "SUCCEEDED" }],
           stripeKeyPrefix: "refund_race_5535",
+          holdRow: async () => false,
         }),
       ).rejects.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
     });

@@ -6,6 +6,7 @@ import { getMemberCreditBalance } from "@/lib/member-credit";
 import { toMyWholeLodgeRequestStatus } from "@/lib/member-whole-lodge-requests";
 import { calendarDateOfDateOnlyInstant } from "@/lib/club-time";
 import { prisma } from "@/lib/prisma";
+import { readAppealHandBacks } from "@/lib/refund-appeal-outcome";
 import { readAdditionalSubjectRecords } from "@/lib/subject-access-export-additional";
 
 /**
@@ -219,7 +220,7 @@ async function readMemberSections(memberId: string) {
     prisma.refundRequest.findMany({
       where: { memberId },
       select: {
-        bookingId: true, reason: true, requestedAmountCents: true, approvedAmountCents: true,
+        id: true, bookingId: true, reason: true, requestedAmountCents: true, approvedAmountCents: true,
         status: true, reviewedAt: true, createdAt: true,
       },
     }),
@@ -278,6 +279,7 @@ async function readMemberSections(memberId: string) {
     }),
     readAdditionalSubjectRecords(memberId),
   ]);
+  const handBacks = await readAppealHandBacks(prisma, refundRequests);
 
   return {
     accessRoles: accessRoles.map((row) => ({
@@ -300,7 +302,10 @@ async function readMemberSections(memberId: string) {
         createdAt: link.createdAt,
       };
     }),
-    refundRequests,
+    refundRequests: refundRequests.map(({ id, ...request }) => ({
+      ...request,
+      declinedAmountCents: handBacks.get(id)?.handBackDeclinedCents ?? 0,
+    })),
     cancellationRequests,
     changeRequests,
     inductions,

@@ -17,7 +17,7 @@ import { parseDecimalDollarsToCents } from "@/lib/money-input"
 import { formatCents } from "@/lib/utils"
 import { useClubFormat } from "@/components/club-format-provider"
 import { ORGANISER_CARD_APPEAL_CEILING_NOTE } from "@/lib/group-organiser-paid"
-import { appealCardRefundOwedMemberNote, declinedAppealRefundLine, memberAppealRefundedCents } from "@/lib/refund-request-card-refund-copy"
+import { appealCardRefundOwedMemberNote, memberAppealLines, type MemberAppealOutcome } from "@/lib/refund-request-card-refund-copy"
 
 /** The page tells its reader to look here for an appeal, so a list that did not load must not read as none. */
 const APPEALS_NOT_LOADED =
@@ -38,14 +38,13 @@ interface RefundAppealButtonProps {
   cardRefundOwedCents?: number
 }
 
-interface RefundRequestData {
+/** The outcome figures are absent on a request just sent, whose answer does not carry them. */
+interface RefundRequestData extends Partial<MemberAppealOutcome> {
   id: string
   status: "PENDING" | "APPROVED" | "REJECTED"
   reason: string
   requestedAmountCents: number | null
   approvedAmountCents: number | null
-  /** #5740: what of it was declined. Absent on a request just sent, whose answer does not carry it. */
-  declinedAmountCents?: number
   adminNotes: string | null
   createdAt: string
   reviewedAt: string | null
@@ -188,19 +187,16 @@ export function RefundAppealButton({
                   </span>
                 </div>
                 <p className="text-muted-foreground">{req.reason}</p>
-                {req.approvedAmountCents != null && req.approvedAmountCents > 0 && (
+                {/* ALP-1192: what has gone back, never what was approved. */}
+                {req.approvedAmountCents != null && req.approvedAmountCents > 0 && req.refundedAmountCents !== undefined && (
                   <p>
                     Refunded:{" "}
-                    <strong>
-                      {formatCents(memberAppealRefundedCents(req.approvedAmountCents, req.declinedAmountCents), format)}
-                    </strong>
+                    <strong>{formatCents(req.refundedAmountCents, format)}</strong>
                   </p>
                 )}
-                {req.declinedAmountCents ? (
-                  <p className="text-muted-foreground">
-                    {declinedAppealRefundLine(req.declinedAmountCents, (cents) => formatCents(cents, format))}
-                  </p>
-                ) : null}
+                {Object.values(memberAppealLines(req, (cents) => formatCents(cents, format))).flat().map((line) => (
+                  <p key={line} className="text-muted-foreground">{line}</p>
+                ))}
                 {req.adminNotes && (
                   <p className="text-muted-foreground italic">{req.adminNotes}</p>
                 )}

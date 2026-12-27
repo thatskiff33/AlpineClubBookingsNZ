@@ -101,7 +101,7 @@ import {
   DEMO_MEMBER_NIGHTLY_CENTS,
 } from "./demo-seed-writers";
 
-const prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
+const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter() });
 
 const DEMO_DOMAIN = DEMO_SEED_DOMAIN;
 let PWHASH: string;

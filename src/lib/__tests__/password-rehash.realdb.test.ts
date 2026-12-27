@@ -21,7 +21,7 @@
  * `CONCURRENCY_RACE_DATABASE_URL` (loopback, port 55442+, the
  * `concurrency_race_1881` marker). The race harness imports this file.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
@@ -67,7 +67,7 @@ let changedHash: string;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", name);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       prisma = client("race-5261-observer");
       holderClient = client("race-5261-holder");

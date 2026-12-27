@@ -25,6 +25,7 @@ import { ApiRefusalError } from "@/lib/api-error-message";
 import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_LIMITS,
+  BOUNCE_MAILBOX_NOT_READ,
   BOUNCE_MAILBOX_STANDARD_PORT,
   BOUNCE_MAILBOX_TLS_LABEL,
   type BounceMailboxStatus,
@@ -291,7 +292,7 @@ export function BounceMailboxSection() {
         throw new ApiRefusalError(SAVED_NOT_READ);
       });
     },
-    successMessage: "Bounce mailbox saved. It is read within 30 minutes.",
+    successMessage: "Bounce mailbox saved.",
     loadErrorFallback: LOAD_FALLBACK,
     saveErrorFallback: SAVE_FALLBACK,
     isDirty: (draft, saved) =>
@@ -424,8 +425,8 @@ export function BounceMailboxSection() {
             <CardTitle headingLevel={2} {...section.titleProps}>Bounce mailbox</CardTitle>
             <CardDescription>
               If your mail server sends &ldquo;delivery failed&rdquo; messages back to a mailbox, name it here. Every 30
-              minutes the site reads it and stops emailing an address that bounces (at once for a permanent failure,
-              from the second for a temporary one). It marks each bounce report it has handled as read and changes
+              minutes the club&rsquo;s live site reads it and stops emailing an address that bounces (at once for a
+              permanent failure, from the second for a temporary one). It marks each bounce report it has handled as read and changes
               nothing else: other mail there is left as it was, and only counted. A Google Workspace or Gmail, or
               Microsoft 365 or Outlook, mailbox signs in through your club&rsquo;s own app with that provider instead
               of a password. Clubs sending through Amazon SES get bounces from SES and do not need this. Spam
@@ -446,6 +447,12 @@ export function BounceMailboxSection() {
           )}
         </CardHeader>
         <CardContent className="space-y-4">
+          {/* Not on an unused card: a club without a bounce mailbox has nothing to be told. */}
+          {status?.notReadBecause && (draft.configured || editing) ? (
+            <p className="rounded-md border border-warning-6 bg-warning-3 px-3 py-2 text-sm text-warning-11">
+              {BOUNCE_MAILBOX_NOT_READ[status.notReadBecause]}
+            </p>
+          ) : null}
           {!draft.configured && !editing ? (
             <div className="space-y-1 text-sm text-muted-foreground">
               <p>No bounce mailbox is set up, so bounces are not read.</p>

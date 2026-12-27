@@ -34,7 +34,7 @@
  * (#1881), which imports this file so CI reaches it; it cleans its own
  * uniquely-namespaced `race-3980-` fixtures.
  */
-import { Role, type PrismaClient } from "@prisma/client";
+import { type Prisma, Role, type PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
@@ -363,7 +363,7 @@ async function reviewTasks() {
     const observerUrl = new URL(RACE_DB_URL);
     observerUrl.searchParams.set("connection_limit", "1");
     observerUrl.searchParams.set("application_name", "race-3980-observer");
-    observerClient = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(observerUrl.toString()) }));
+    observerClient = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(observerUrl.toString()) }));
     await observerClient.$connect();
 
     await clean();

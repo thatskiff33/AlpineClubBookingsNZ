@@ -82,6 +82,7 @@ import {
   loadCancellationPolicy,
 } from "./cancellation";
 import { reconcileBedAllocationsForBookingWithGlobalLockHeld } from "./bed-allocation-lifecycle";
+import { acquireLodgeCapacityLock } from "./lodge-capacity-lock";
 import { bookingOwner } from "@/lib/booking-owner";
 import { cancelRefundableBaseCents, hasCapturedPayment } from "@/lib/booking-payment-state";
 import { readCardPlanHeldBack, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
@@ -614,6 +615,7 @@ export async function settleGroupBookingOnOrganiserCancel(
       queuedCreditNoteOperationId = await prisma.$transaction(async (tx) => {
         let queuedOperationId: string | null = null;
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await acquireLodgeCapacityLock(tx, child.lodgeId);
         const cancelled = await tx.booking.updateMany({
           where: { id: child.id, status: { in: [...ACTIVE_CHILD_STATUSES] } },
           data: {

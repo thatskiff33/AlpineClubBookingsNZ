@@ -55,7 +55,7 @@
  * clean-up's waits alone, and a claim, a give-back, an officer's approval or hold, or
  * a free place's first charge restarts them, by the trigger that stamps `groupPlaceSince`, which only a real database runs.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FROZEN_TEST_CLOCK_BASE_ISO, realElapsedMs } from "@/lib/__tests__/helpers/clock";
@@ -365,7 +365,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = createSeparateClient("race-3642-lock-holder");
       observerClient = createSeparateClient("race-3642-observer");

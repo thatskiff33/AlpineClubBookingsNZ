@@ -16,7 +16,7 @@
  * nothing: only an officer does that.
  */
 
-import { operationWindowTakes, sliceTakes } from "@/lib/open-card-refund-owed";
+import { madeSince, madeSinceSliceOwed, sliceTakes } from "@/lib/open-card-refund-owed";
 
 export type DashboardRefundView = {
   id: string;
@@ -66,8 +66,13 @@ export type DashboardRefundCandidate = { operationId: string; sliceIndex: number
  * by Stripe no earlier than the debt was raised, floored to its second.
  */
 export function debtRaisedByRefund(raisedAtMs: number, refundCreatedSeconds: number): boolean {
+  return madeSince(new Date(raisedAtMs), madeAtSeconds(refundCreatedSeconds));
+}
+
+/** A refund as Stripe dates it, for the shared window. */
+function madeAtSeconds(refundCreatedSeconds: number) {
   const madeAt = new Date(refundCreatedSeconds * 1000);
-  return operationWindowTakes({ createdAt: new Date(raisedAtMs), status: "PENDING", succeededAt: null }, { createdAt: madeAt, stripeCreatedAt: madeAt });
+  return { createdAt: madeAt, stripeCreatedAt: madeAt };
 }
 
 /**
@@ -80,8 +85,8 @@ function sliceRaisedByRefund(
   slice: Pick<DashboardDebtSlice, "owedSinceMs" | "amountCents">,
   refund: Pick<DashboardRefundView, "createdSeconds" | "amountCents">,
 ): boolean {
-  if (debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) return true;
-  return slice.owedSinceMs !== undefined && slice.amountCents === refund.amountCents && debtRaisedByRefund(slice.owedSinceMs, refund.createdSeconds);
+  const owedSince = slice.owedSinceMs !== undefined && slice.amountCents === refund.amountCents ? new Date(slice.owedSinceMs) : undefined;
+  return madeSinceSliceOwed(new Date(debt.raisedAtMs), owedSince, madeAtSeconds(refund.createdSeconds));
 }
 
 /** Whether a refund could be a debt's at all: the one test every reader below asks. */

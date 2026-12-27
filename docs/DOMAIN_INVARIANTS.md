@@ -418,6 +418,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-180` | A note that stops counting puts excess bank-transfer money to an officer |
 | `INV-PAY-182` | One press of a create button makes at most one booking |
 | `INV-PAY-185` | A card debt refunded twice is owed once, or held |
+| `INV-PAY-186` | A card refund the payment's other refunds already cover is held |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
@@ -1045,6 +1046,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-054` | A reversal resolved by hand says whether its invoice was made |
 | `INV-INT-055` | An unrecorded reversal invoice is named on its row, never retried |
 | `INV-INT-056` | A dropped Google bounce mailbox grant is revoked, never the same account's |
+| `INV-INT-057` | Only the declared live site reads the bounce mailbox |
 
 ## Operations
 
