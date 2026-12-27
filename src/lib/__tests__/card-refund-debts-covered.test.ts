@@ -44,7 +44,7 @@ function holding(
   over: { sending?: string; answers?: CardRefundLiveAnswerRow[]; unlisted?: string[]; made?: Record<string, Record<string, string>>; planless?: boolean } & Partial<Pick<Rule, "carriedTo" | "bankCloses" | "keptAtClose" | "unsentOnLedger" | "keptNothingAt" | "plan">> = {},
 ) {
   const sending = rows.find((each) => each.id === over.sending) ?? rows.at(-1)!;
-  return refundsBeyondDebtsOn({
+  return [...refundsBeyondDebtsOn({
     payment: { status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: rows.map((each) => (each.id === sending.id ? { ...each, status: "PROCESSING" } : each)), refunds, dashboardRefundAnswers: over.answers ?? [] } as Rule["payment"],
     operationId: sending.id,
     plan: over.planless ? null : (over.plan ?? slicesOf(sending)),
@@ -54,7 +54,7 @@ function holding(
     keptAtClose: over.keptAtClose ?? new Map(),
     unsentOnLedger: over.unsentOnLedger ?? new Map(),
     keptNothingAt: over.keptNothingAt ?? null,
-  });
+  }).keys()];
 }
 
 /** A closed on X after Y had paid it too, then B raised: 80.00 out for A's 40.00, and what is left over is B's 40.00. */

@@ -446,7 +446,8 @@ export const madeSinceSliceOwed = (rowRaisedAt: Date, owedSince: Date | undefine
  * recorded refund with exactly that Stripe id, whenever Stripe made it - a
  * pre-persisted door marks it after its inline attempt - and that refund then
  * leaves the pool, so it can fill nothing else (an older row's slice of the
- * same transaction and amount included). A marked slice whose refund is not
+ * same transaction and amount included) but another slice marked with it, up to
+ * its own cents (ALP-1203). A marked slice whose refund is not
  * recorded as made stays unfilled, and owed. Each other row fills at most one slice, and goes to the operation raised MOST
  * RECENTLY before it with a slice it fits - so a later operation's own refund,
  * open or closed, is never taken as an older open one's progress. A tie on
@@ -462,7 +463,8 @@ export const madeSinceSliceOwed = (rowRaisedAt: Date, owedSince: Date | undefine
  * succeeded first time) is taken as that slice: for a refund the treasurer made
  * in the dashboard to settle a dead operation, that is the truth. Unless an
  * officer has said otherwise (#5535, `refundsPlacedByMarkOnly`): a refund whose
- * match was undone, or that paid none of the debts, fills no exact slice here.
+ * match was undone, that paid none of the debts, or that they named a debt for,
+ * fills no exact slice here but by its mark.
  */
 export function cardRefundSlicesByOperation(
   payment: CardRefundOwedPaymentRow,
@@ -503,6 +505,9 @@ export function attributeRecordedRefunds(
   const lateCentsByOperation = new Map<string, number>();
   const recorded = payment.refunds.filter(isCountedCardRefund);
   const claimed = new Set<RecordedCardRefundRow>();
+  // ALP-1203: one refund made by hand can have repaid slices of several debts (`card-refund-part-repaid.ts`), so each
+  // slice marked with it takes its own cents and the next what is left.
+  const leftOfMarked = new Map<RecordedCardRefundRow, number>();
   // #4104: a refund Stripe failed later whose debt was handed to a row of its
   // own (`card_refund_failed_later_<refund>`) is that row's to owe, never this one's.
   const handedOver = new Set(
@@ -518,11 +523,14 @@ export function attributeRecordedRefunds(
         continue;
       }
       const refund = slice.madeRefundId
-        ? recorded.find((each) => each.stripeRefundId === slice.madeRefundId && !claimed.has(each))
+        ? recorded.find((each) => each.stripeRefundId === slice.madeRefundId)
         : undefined;
       if (!refund) continue;
+      const left = leftOfMarked.get(refund) ?? Math.max(0, refund.amountCents);
+      if (claimed.has(refund) && left <= 0) continue;
       claimed.add(refund);
-      slice.filledCents = Math.min(slice.amountCents, Math.max(0, refund.amountCents));
+      slice.filledCents = Math.min(slice.amountCents, left);
+      leftOfMarked.set(refund, left - slice.filledCents);
       onFill?.(refund, operation, sliceIndex, slice.filledCents);
       if (recordedAfterClose(operation, refund.createdAt)) {
         lateCentsByOperation.set(operation.id, (lateCentsByOperation.get(operation.id) ?? 0) + slice.filledCents);

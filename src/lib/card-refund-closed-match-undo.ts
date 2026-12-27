@@ -60,7 +60,7 @@ function onceUndone(
   stripeRefundId: string,
   recoveryOperations: DeadCardRefundPayment["recoveryOperations"],
 ): DeadCardRefundPayment {
-  return withAnswer({ ...payment, recoveryOperations }, { stripeRefundId, answered: false, source: "undo", paymentRecoveryOperationId: null });
+  return withAnswer({ ...payment, recoveryOperations }, { stripeRefundId, answered: false, source: "undo", paymentRecoveryOperationId: null, sliceIndex: null });
 }
 
 /** The payment's rows with one row's plan replaced. */
@@ -185,7 +185,7 @@ export function openMatchUndoRefusal(payment: DeadCardRefundPayment, match: { op
 
 /** Why a refund can't be recorded as paying none of the debts, or null: the debt it counts on by its amount is lost the same way. */
 export function paysNoneRefusal(payment: DeadCardRefundPayment, stripeRefundId: string): string | null {
-  const answered = withAnswer(payment, { stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: null });
+  const answered = withAnswer(payment, { stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: null, sliceIndex: null });
   return openDebtLeavesTheList(payment, answered) ? tooLittleHeld(payment) : null;
 }
 

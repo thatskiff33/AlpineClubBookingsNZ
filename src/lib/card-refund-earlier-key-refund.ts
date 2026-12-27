@@ -33,6 +33,7 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import type { FormerRefundRequest } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 
 export type CardRefundSenderRow = Pick<PaymentRecoveryOperation, "id" | "type" | "idempotencyKey" | "stripeKeyPrefix" | "bookingId" | "allocationPlan">;
@@ -121,6 +122,15 @@ function rowsThatSentSlice(
 }
 
 /**
+ * ALP-1203 (`INV-PAY-190`): whether the app made this refund by a request the row sent before its slice was cut: under that request's
+ * key, or with the row's own metadata, no slice key and exactly those cents. It paid the whole debt, so the rest is not owed.
+ */
+export const madeUnderFormerRequest = (row: CardRefundSenderRow, former: FormerRefundRequest, refund: Pick<Stripe.Refund, "metadata" | "amount">): boolean => {
+  const key = sliceKeyOf(refund);
+  return key === undefined ? refund.amount === former.amountCents && isOwnUnstampedCardRefund(row, refund.metadata) : key === former.stripeKey || buildsKey({ row, slice: former }, key);
+};
+
+/**
  * The refunds on one charge that hold this row: each counted refund that may
  * have paid an unmade slice of the plan before the debt moved to its present
  * key. For each such slice:
@@ -132,7 +142,9 @@ function rowsThatSentSlice(
  * - and, where a move of the debt is not proved, one of the slice's cents marked
  *   on no slice whose key no known row explains. A row explains a key it builds
  *   unless it may itself have made the refund that moved the debt: then its debt
- *   may be this one.
+ *   may be this one;
+ * - and one made under a request the slice was cut from (`cutFrom`, ALP-1203): the whole amount, sent before an officer
+ *   recorded that a hand-made refund had paid part of it (`madeUnderFormerRequest`).
  */
 export function earlierKeyRefundsToHold({
   operationId,
@@ -165,6 +177,7 @@ export function earlierKeyRefundsToHold({
   const marked = refundIdsMarkedOnRows(rows);
   const listedById = new Map(listed.map((refund) => [refund.id, refund]));
   const hold = new Set<string>();
+  const itself = byId.get(operationId);
   for (const slice of unmade) {
     const senders = rowsThatSentSlice(operationId, slice, byId, carriedFrom, listedById);
     // The row itself sent the slice before only once a failure moved it on.
@@ -176,6 +189,10 @@ export function earlierKeyRefundsToHold({
       });
     for (const refund of candidates) {
       const key = sliceKeyOf(refund);
+      if (itself && (slice.cutFrom ?? []).some((former) => madeUnderFormerRequest(itself, former, refund) && (key !== undefined || !marked.has(refund.id)))) {
+        hold.add(refund.id);
+        continue;
+      }
       if (key !== undefined && senders.sent.some((sender) => buildsKey(sender, key))) {
         hold.add(refund.id);
         continue;

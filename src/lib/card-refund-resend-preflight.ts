@@ -2,19 +2,15 @@
 import { Prisma, type PaymentRecoveryOperation, type PaymentTransaction } from "@prisma/client";
 import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { parseCancelledEventSnapshot } from "@/lib/booking-ledger-projection-census-store";
-import { foreignRefundsSizingSupersededRow, isSizedOnLedger, reArmWouldSendCents } from "@/lib/card-refund-dead-row";
+import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
+import { readDebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
 import { APP_REFUND_HOLD_REASON, COUNT_EVERYTHING_BEFORE_PAYING, HELD_ROW_NO_BANK_CLOSE_ADVICE, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
-import { LIVE_DASHBOARD_ANSWERS_READ } from "@/lib/card-refund-live-answers";
 import { HELD_ROW_ALREADY_PAID_ADVICE } from "@/lib/card-refund-repair-copy";
 import { OtherCardChargeUnreadError } from "@/lib/card-refund-other-charge-unread";
-import { cardRefundCarriedTo, readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
+import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
-import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
-import { cardRefundPaidAnotherWayClosesWhere, paidAnotherWayUnpaidCents, paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
-import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import {
   capturedStripeTransactions,
   lockPaymentForRefundedTotal,
@@ -31,7 +27,7 @@ import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { liveAnsweredRefundIds, settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
-import { CARD_REFUND_OPERATION_WHERE, parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
+import { parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 
@@ -282,37 +278,9 @@ async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["op
   if (!listed.some((refund) => isRecordedRefundStatus(refund.status ?? "unknown"))) return;
   const held = await prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, operation.paymentId);
-    const payment = await tx.payment.findUnique({
-      where: { id: operation.paymentId },
-      // One order of rows (#4284): which of two equal debts a refund is counted on first never turns on how PostgreSQL returns them.
-      include: { recoveryOperations: { where: CARD_REFUND_OPERATION_WHERE, orderBy: CARD_REFUND_OPERATION_ORDER_BY, include: { paymentTransaction: true } }, refunds: true, dashboardRefundAnswers: LIVE_DASHBOARD_ANSWERS_READ },
-    });
-    if (!payment) throw new Error("Refund preflight could not read the payment (INV-PAY-186)");
-    const closes = await tx.manualRefundTask.findMany({
-      where: cardRefundPaidAnotherWayClosesWhere(payment.recoveryOperations.map((row) => row.id)),
-      select: { kind: true, occurrenceKey: true, createdAt: true, amountCents: true, raisedAmountCents: true },
-    });
-    const closedByBank = closes.flatMap((close) => {
-      const operationId = paymentRecoveryOperationIdOfPaidAnotherWay(close);
-      return operationId ? [{ ...close, operationId }] : [];
-    });
-    const cancelled = await tx.bookingEvent.findFirst({
-      where: { bookingId: operation.bookingId, type: "CANCELLED", ...NOT_A_SETTLEMENT_MARKER_WHERE },
-      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-      select: { occurredAt: true, snapshot: true },
-    });
-    const holding = refundsBeyondDebtsOn({
-      payment,
-      operationId: operation.id,
-      plan,
-      listed: new Map(listed.map((refund) => [refund.id, refund])),
-      carriedTo: await cardRefundCarriedTo(tx, payment.recoveryOperations),
-      bankCloses: new Map(closedByBank.map((close) => [close.operationId, { closedAt: close.createdAt, paidCents: close.amountCents ?? 0 }])),
-      // A close whose rest is still owed records only what it paid, so nothing reads as kept.
-      keptAtClose: new Map(closedByBank.map((close) => [close.operationId, paidAnotherWayUnpaidCents(close)])),
-      unsentOnLedger: new Map(payment.recoveryOperations.filter(isSizedOnLedger).map((row) => [row.id, reArmWouldSendCents(row) ?? row.amountCents])),
-      keptNothingAt: cancelled && parseCancelledEventSnapshot(cancelled.snapshot)?.policyKeptCents === 0 ? cancelled.occurredAt : null,
-    });
+    const debts = await readDebtsTakenTogether(tx, operation);
+    if (!debts) throw new Error("Refund preflight could not read the payment (INV-PAY-186)");
+    const holding = [...refundsBeyondDebtsOn({ ...debts, operationId: operation.id, plan, listed: new Map(listed.map((refund) => [refund.id, refund])) }).keys()];
     if (holding.length === 0) return null;
     const hold = new RefundsBeyondDebtsBeforeResendError(holding, listed.filter((refund) => holding.includes(refund.id) && madeOutsideApp(refund)).map((refund) => refund.id));
     if (!(await holdRow(tx, hold.message))) throw new Error(CLAIM_CHANGED);
