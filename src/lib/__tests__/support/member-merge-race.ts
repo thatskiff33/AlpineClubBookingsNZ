@@ -37,7 +37,8 @@ type Settled = PromiseSettledResult<unknown>;
 type PauseHook = (pid: number) => Promise<void>;
 type RawTx = Parameters<typeof backendPid>[0];
 
-function gate() {
+/** A promise a case opens by hand. */
+export function gate() {
   let open!: () => void;
   const opened = new Promise<void>((resolve) => { open = resolve; });
   return { open, opened };
@@ -137,7 +138,7 @@ export async function firstStandWhilePaused(
  * longest budget any copy had (1,200 polls); a shorter one only fails a slow
  * runner, it never proves more.
  */
-async function settledOrBlockedBy(
+export async function settledOrBlockedBy(
   prisma: PrismaClient,
   pending: Promise<unknown>,
   writerPid: number,
@@ -159,6 +160,24 @@ export function keyShareOnMember(memberId: string) {
     tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${memberId} FOR KEY SHARE`;
 }
 
+/** Another session of the case that takes the locks `take` names and keeps them until `release`. A refused lock fails here. */
+export async function holdInAnotherSession(
+  prisma: PrismaClient,
+  take: (tx: Prisma.TransactionClient) => Promise<unknown>,
+): Promise<{ pid: number; release: () => Promise<void> }> {
+  const held = gate();
+  const letGo = gate();
+  let pid = 0;
+  const done = prisma.$transaction(async (tx) => {
+    await take(tx);
+    pid = await backendPid(tx);
+    held.open();
+    await letGo.opened;
+  }, RACE_TRANSACTION_BUDGET);
+  await Promise.race([held.opened, done]);
+  return { pid, release: async () => { letGo.open(); await done; } };
+}
+
 /**
  * Park `merge` behind `park`, a row lock a session of the case holds, start
  * `writer` once the merge waits on it, and wait until the writer queues behind
@@ -176,33 +195,23 @@ export async function writerArrivingWhileMergeIsParked(
   writer: () => Promise<unknown>,
   options: { writer: "queues" | "queuesOrFinishes" } = { writer: "queues" },
 ): Promise<{ merged: Settled; written: Settled; writerFirst?: "settled" | "waiting" }> {
-  const held = gate();
-  const release = gate();
-  let blockerPid = 0;
-  const parking = prisma.$transaction(async (tx) => {
-    await park(tx);
-    blockerPid = await backendPid(tx);
-    held.open();
-    await release.opened;
-  }, RACE_TRANSACTION_BUDGET);
-  await held.opened;
+  const parked = await holdInAnotherSession(prisma, park);
   let merging: Promise<unknown> = Promise.resolve();
   let writing: Promise<unknown> = Promise.resolve();
   let writerFirst: "settled" | "waiting" | undefined;
   try {
     merging = merge();
-    const [mergePid] = await untilBlockedChain(prisma, blockerPid, 1);
+    const [mergePid] = await untilBlockedChain(prisma, parked.pid, 1);
     writing = writer();
     if (options.writer === "queues") {
       // The writer queues behind the merge, which is still waiting on the parked lock.
-      await untilBlockedChain(prisma, blockerPid, 2);
+      await untilBlockedChain(prisma, parked.pid, 2);
     } else {
       writerFirst = await settledOrBlockedBy(prisma, writing, mergePid, "the writer");
     }
   } finally {
-    release.open();
+    await parked.release();
   }
-  await parking;
   const [merged, written] = await Promise.allSettled([merging, writing]);
   return writerFirst === undefined ? { merged, written } : { merged, written, writerFirst };
 }
