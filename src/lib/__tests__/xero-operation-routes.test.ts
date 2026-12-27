@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   getXeroApiErrorInfo: vi.fn(),
   transaction: vi.fn(),
   markSupplementaryInvoiceAttempt: vi.fn(),
+  readAttemptsBeside: vi.fn(),
   // Records every write made on the bare client rather than a transaction
   // client (#3462), so a rollback test can prove its write was inside the
   // transaction: one on the bare client would commit on its own in Postgres.
@@ -117,7 +118,10 @@ vi.mock("@/lib/xero-refund-credit-note-gap", () => ({ readRefundCreditNoteGap: m
 // the stale-reset error code from it — does not arrive `undefined` and turn the
 // route 500 with nothing in the assertion to say why.
 // ALP-1179: the keys and the looks are its own suite's, and are raced in `xero-supplementary-invoice-races.realdb.test.ts`.
-vi.mock("@/lib/xero-supplementary-invoice-mark", () => ({ markSupplementaryInvoiceAttempt: mocks.markSupplementaryInvoiceAttempt }));
+vi.mock("@/lib/xero-supplementary-invoice-mark", () => ({
+  markSupplementaryInvoiceAttempt: mocks.markSupplementaryInvoiceAttempt,
+  readAttemptsBeside: mocks.readAttemptsBeside,
+}));
 
 vi.mock("@/lib/xero-stale-operations", async (importOriginal) => ({
   // The cast sits OUTSIDE the call, not in a type argument: Semgrep cannot
@@ -670,16 +674,20 @@ describe("Xero operation admin retry routes", () => {
       route(new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Fixed by hand" }) }), { params: Promise.resolve({ id: "op_attempt" }) });
     const beside = (over: Record<string, unknown> = {}) => ({ id: "op_beside", status: "RUNNING", startedAt: new Date(), completedAt: null, ...over });
 
+    /** What the route read beside the row, straight after it. */
+    const BESIDE = [beside({ id: "op_sibling", status: "FAILED" })];
+
     beforeEach(() => {
       mocks.xeroOperationFindUnique.mockResolvedValue(attempt());
       mocks.xeroOperationUpdateMany.mockResolvedValue({ count: 1 });
+      mocks.readAttemptsBeside.mockResolvedValue(BESIDE);
       // The module runs what the route gave it on its own transaction.
-      mocks.markSupplementaryInvoiceAttempt.mockImplementation(async (_operation: unknown, mark: { write: (tx: typeof txClient) => Promise<boolean> }) => ({ outcome: (await mark.write(txClient)) ? "marked" : "lost" }));
+      mocks.markSupplementaryInvoiceAttempt.mockImplementation(async (_operation: unknown, _beside: unknown, mark: { write: (tx: typeof txClient) => Promise<boolean> }) => ({ outcome: (await mark.write(txClient)) ? "marked" : "lost" }));
     });
 
     it("MUTATION: Mark non-replayable writes the row and its audit in the transaction that holds the keys", async () => {
       expect((await press(markNonReplayableOperation)).status).toBe(200);
-      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), { says: "one-request", write: expect.any(Function) });
+      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), BESIDE, { says: "one-request", write: expect.any(Function) });
       expect(mocks.transaction).not.toHaveBeenCalled();
       expect(mocks.bareClientWrite).not.toHaveBeenCalled();
       expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: "xero.operation.marked_non_replayable" }), txClient);
@@ -717,7 +725,7 @@ describe("Xero operation admin retry routes", () => {
 
     it("MUTATION: Resolve writes in the transaction that holds the keys, and looks for no retry after it", async () => {
       expect((await press(resolveOperation)).status).toBe(200);
-      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), { says: "made-by-hand", write: expect.any(Function) });
+      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), BESIDE, { says: "made-by-hand", write: expect.any(Function) });
       expect(mocks.bareClientWrite).not.toHaveBeenCalled();
       expect(mocks.xeroOperationUpdateMany).toHaveBeenCalledTimes(1);
     });

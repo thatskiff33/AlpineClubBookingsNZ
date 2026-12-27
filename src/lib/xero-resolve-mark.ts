@@ -9,7 +9,7 @@ import {
   retryRunningRefusal,
   withdrawResolvedInXeroMark,
 } from "@/lib/xero-operation-resolve-guards";
-import { markSupplementaryInvoiceAttempt } from "@/lib/xero-supplementary-invoice-mark";
+import { markSupplementaryInvoiceAttempt, type readAttemptsBeside } from "@/lib/xero-supplementary-invoice-mark";
 import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 
 /**
@@ -19,7 +19,7 @@ import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
  *
  * ALP-1179: a supplementary invoice's is written under the keys a retry claims
  * its row under, and rolled back where anything that could bill the same
- * changes is found beside it.
+ * changes is found beside it, or has run since the route read `beside`.
  *
  * #3635 decision 3, every other row: a queued retry that the drain has claimed
  * runs while the operation row still reads FAILED. Checked AFTER the mark is
@@ -31,9 +31,10 @@ import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 export async function markResolvedInXero(
   operation: XeroSyncOperation,
   mark: Parameters<typeof claimResolvedInXeroMark>[0],
+  beside: Awaited<ReturnType<typeof readAttemptsBeside>>,
 ): Promise<{ claimed: boolean } | { refused: string }> {
   if (isRetriedCreate(operation)) {
-    const marked = await markSupplementaryInvoiceAttempt(operation, { says: "made-by-hand", write: (tx) => claimResolvedInXeroMark(mark, tx) });
+    const marked = await markSupplementaryInvoiceAttempt(operation, beside, { says: "made-by-hand", write: (tx) => claimResolvedInXeroMark(mark, tx) });
     return marked.outcome === "overtaken" ? { refused: overtakenMarkRefusal(marked.beside, "resolve") } : { claimed: marked.outcome === "marked" };
   }
   if (!(await claimResolvedInXeroMark(mark))) return { claimed: false };

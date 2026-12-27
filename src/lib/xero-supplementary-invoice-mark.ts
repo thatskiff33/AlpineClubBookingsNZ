@@ -8,6 +8,7 @@ import type { ConflictingRetry } from "@/lib/xero-operation-resolve-guards";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-operation-queue";
 import { isActiveAttempt, mayShareKey, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
+import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 
 /**
  * ALP-1179 (`INV-PAY-183`): AN OFFICER'S MARK AND AN OFFICER'S RETRY OF ONE EXTRA
@@ -43,48 +44,62 @@ class MarkOvertakenError extends Error {
   }
 }
 
+/** Every attempt at the booking changes `operation` bills, and the queued Retries of them. */
+async function attemptsBilling(tx: Prisma.TransactionClient, operation: XeroSyncOperation, billedChangeIds: readonly string[], counts: (row: XeroSyncOperation) => boolean): Promise<Attempt[]> {
+  const localModel = operation.localModel as XeroSupplementaryInvoiceAnchorModel;
+  const attempts = (await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds: billedChangeIds })).rows.filter(counts);
+  const queuedRetries = await tx.xeroSyncOperation.findMany({
+    where: { operationType: XERO_REQUEUE_OPERATION_TYPE, correlationKey: { in: attempts.map((row) => buildXeroOperationRequeueCorrelationKey(row.id)) } },
+    select: { id: true, status: true, startedAt: true, completedAt: true },
+  });
+  return [...attempts, ...queuedRetries];
+}
+
+async function changesBilledBy(tx: Prisma.TransactionClient, operation: XeroSyncOperation): Promise<string[]> {
+  const localModel = operation.localModel as XeroSupplementaryInvoiceAnchorModel;
+  return (await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds: [operation.localId!] })).billedChangeIds(operation);
+}
+
+/**
+ * What stands beside `operation` as its route read it, for the mark to compare
+ * with. Read straight after the row itself: one that starts and ends between the
+ * route's read and its mark is found by what it changed. Nothing for a row that
+ * is no supplementary invoice's.
+ */
+export async function readAttemptsBeside(operation: XeroSyncOperation): Promise<readonly Attempt[]> {
+  return isRetriedCreate(operation) ? attemptsBilling(prisma, operation, await changesBilledBy(prisma, operation), () => true) : [];
+}
+
 const ranSince = (before: Attempt | undefined, now: Attempt) =>
   !before || before.status !== now.status || before.startedAt?.getTime() !== now.startedAt?.getTime() || before.completedAt?.getTime() !== now.completedAt?.getTime();
 
 /**
- * Marks the failed attempt `operation`, as the route read it, in one short
- * transaction with no Xero call. `overtaken` names an attempt, or a queued Retry
- * of one, that is still going or has run since; `lost` means the clicked row had
- * moved. Neither wrote anything. Another officer's mark is not a run, so it stops
- * nothing. One waiting for a card payment stops only `made-by-hand`: that wait
- * can last 14 days.
+ * Marks the failed attempt `operation`, as the route read it with what stood
+ * `beside` it, in one short transaction with no Xero call. `overtaken` names an
+ * attempt, or a queued Retry of one, that is still going or has run since;
+ * `lost` means the clicked row had moved. Neither wrote anything. Another
+ * officer's mark is not a run, so it stops nothing. One waiting for a card
+ * payment stops only `made-by-hand`: that wait can last 14 days.
  */
 export async function markSupplementaryInvoiceAttempt(
   operation: XeroSyncOperation,
+  beside: Awaited<ReturnType<typeof readAttemptsBeside>>,
   mark: Mark,
 ): Promise<{ outcome: "marked" } | { outcome: "lost" } | { outcome: "overtaken"; beside: ConflictingRetry }> {
-  const localModel = operation.localModel as XeroSupplementaryInvoiceAnchorModel;
+  const asRead = new Map([...beside, operation].map((attempt) => [attempt.id, attempt]));
   const { lockSupplementaryInvoiceAnchors } = await import("@/lib/xero-supplementary-invoice-enqueue");
   return prisma
     .$transaction(async (tx) => {
-      const billing = (changeIds: readonly string[]) => readSupplementaryInvoiceAttempts(tx, { localModel, changeIds });
-      const onAnchor = await billing([operation.localId!]);
-      const billedChangeIds = onAnchor.billedChangeIds(operation);
-
-      const look = async (): Promise<Attempt[]> => {
-        const attempts = (await billing(billedChangeIds)).rows.filter((row) => mark.says === "made-by-hand" || mayShareKey(operation, row));
-        const queuedRetries = await tx.xeroSyncOperation.findMany({
-          where: { operationType: XERO_REQUEUE_OPERATION_TYPE, correlationKey: { in: attempts.map((row) => buildXeroOperationRequeueCorrelationKey(row.id)) } },
-          select: { id: true, status: true, startedAt: true, completedAt: true },
-        });
-        return [...attempts, ...queuedRetries];
-      };
-
-      const before = new Map([...(await look()), operation].map((attempt) => [attempt.id, attempt]));
+      const billedChangeIds = await changesBilledBy(tx, operation);
       // The mark records no payment, so it never needs the booking's key.
       await lockSupplementaryInvoiceAnchors(tx, { bookingId: "", billedChangeIds, mayRecordUnnamedCapture: false });
       if (!(await mark.write(tx))) return { outcome: "lost" as const };
 
       // LAST: whatever committed before the keys were free, or claimed a queued Retry while the mark was written, is seen here.
-      const now = await look();
+      const now = await attemptsBilling(tx, operation, billedChangeIds, (row) => mark.says === "made-by-hand" || mayShareKey(operation, row));
       const mayGo = (attempt: Attempt) => isActiveAttempt(attempt) && (mark.says === "made-by-hand" || attempt.status !== "WAITING_PAYMENT");
-      const beside = now.find(mayGo) ?? now.find((attempt) => ranSince(before.get(attempt.id), attempt));
-      if (beside) throw new MarkOvertakenError(beside);
+      const overtaking = now.find(mayGo) ?? now.find((attempt) => ranSince(asRead.get(attempt.id), attempt));
+      if (overtaking) throw new MarkOvertakenError(overtaking);
       return { outcome: "marked" as const };
     })
     .catch((error: unknown) => {

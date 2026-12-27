@@ -108,6 +108,8 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: mocks.xeroSyncOperationFindUnique,
       // ALP-1179: no other attempt under a queued row's key unless a test says so.
       findMany: async (...a: unknown[]) => (await mocks.xeroSyncOperationFindMany(...a)) ?? [],
+      // ALP-1179: a try's run still owns its row.
+      findFirst: async () => ({ id: "op_own" }),
     },
   },
 }));

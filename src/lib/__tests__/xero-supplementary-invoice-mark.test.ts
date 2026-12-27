@@ -20,7 +20,7 @@ vi.mock("@/lib/prisma", () => {
         world.requeues.filter((row) => row.operationType === where.operationType && where.correlationKey.in.includes(row.correlationKey as string)).map((row) => ({ ...row })),
     },
   };
-  return { prisma: { $transaction: async (run: (client: typeof tx) => Promise<unknown>) => { const answer = await run(tx); world.committed(); return answer; } } };
+  return { prisma: { ...tx, $transaction: async (run: (client: typeof tx) => Promise<unknown>) => { const answer = await run(tx); world.committed(); return answer; } } };
 });
 vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({ lockSupplementaryInvoiceAnchors: world.lock }));
 vi.mock("@/lib/xero-supplementary-invoice-attempts", async (importOriginal) => {
@@ -37,11 +37,11 @@ vi.mock("@/lib/xero-supplementary-invoice-attempts", async (importOriginal) => {
 
 import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-operation-queue";
-import { markSupplementaryInvoiceAttempt } from "@/lib/xero-supplementary-invoice-mark";
+import { markSupplementaryInvoiceAttempt, readAttemptsBeside } from "@/lib/xero-supplementary-invoice-mark";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 5, 30, 0, minute));
 const attempt = (id: string, over: Partial<XeroSyncOperation> = {}) => {
-  const row = { id, status: "FAILED", localModel: "BookingModification", localId: "edit-1", correlationKey: "ninety", requestPayload: {}, startedAt: at(0), completedAt: at(1), ...over } as XeroSyncOperation;
+  const row = { id, direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", status: "FAILED", localModel: "BookingModification", localId: "edit-1", correlationKey: "ninety", requestPayload: {}, startedAt: at(0), completedAt: at(1), ...over } as XeroSyncOperation;
   world.attempts.push(row as never);
   return row;
 };
@@ -51,7 +51,11 @@ const requeueOf = (id: string, over: Record<string, unknown> = {}) =>
 type Says = "one-request" | "made-by-hand";
 const both = ["one-request", "made-by-hand"] as const;
 const write = vi.fn(async () => true);
-const mark = (operation: XeroSyncOperation, says: Says) => markSupplementaryInvoiceAttempt(operation, { says, write });
+const mark = async (operation: XeroSyncOperation, says: Says, beforeItBegins = () => {}) => {
+  const beside = await readAttemptsBeside(operation);
+  beforeItBegins();
+  return markSupplementaryInvoiceAttempt(operation, beside, { says, write });
+};
 /** What another writer commits while the mark waits for the keys. */
 const whileItWaits = (change: () => void) => world.lock.mockImplementation(async () => { world.steps.push("keys"); change(); });
 
@@ -64,7 +68,7 @@ beforeEach(() => {
   write.mockReset().mockImplementation(async () => { world.steps.push("write"); return true; });
 });
 
-it.each(both)("MUTATION: %s looks, takes the keys of every change the invoice bills, writes, and looks last", async (says) => {
+it.each(both)("MUTATION: %s takes the keys of every change the invoice bills, writes, and looks last", async (says) => {
   const row = attempt("combined", { requestPayload: primaryInvoiceGapPayload({ coveredCaptures: [], billedChangeIds: ["edit-1", "edit-2"] }) as never });
   await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
   expect(world.lock).toHaveBeenCalledWith(expect.anything(), { bookingId: "", billedChangeIds: ["edit-1", "edit-2"], mayRecordUnnamedCapture: false });
@@ -139,6 +143,19 @@ describe("what changed while the mark waited", () => {
     await expect(mark(row, says)).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "began-and-ended" } });
     whileItWaits(() => { if (world.requeues.length === 0) requeueOf("clicked", { status: "FAILED", startedAt: at(5), completedAt: at(6) }); });
     await expect(mark(row, says)).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "requeue-clicked" } });
+  });
+
+  it.each(both)("MUTATION: %s is refused for a sibling, or a queued Retry, that ran whole after the route's read and before the mark began", async (says) => {
+    const row = attempt("clicked");
+    attempt("sibling");
+    await expect(mark(row, says, () => Object.assign(world.attempts[1]!, { startedAt: at(5), completedAt: at(6) }))).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "sibling" } });
+    await expect(mark(row, says, () => { attempt("its-retry", { startedAt: at(7), completedAt: at(8) }); })).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "its-retry" } });
+    await expect(mark(row, says, () => { requeueOf("sibling", { status: "SUCCEEDED", startedAt: at(9), completedAt: at(9) }); })).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "requeue-sibling" } });
+  });
+
+  it("reads nothing beside a row that is no supplementary invoice's", async () => {
+    await expect(readAttemptsBeside(attempt("note", { entityType: "CREDIT_NOTE" }))).resolves.toEqual([]);
+    expect(world.steps).toEqual([]);
   });
 
   it.each(both)("MUTATION: %s is held to the row as the route read it: one repaired and failed again since is refused", async (says) => {

@@ -13,6 +13,10 @@ const store = vi.hoisted(() => ({
   whileWaiting: null as null | (() => void),
   /** Thrown once the transaction's work is done, as a commit whose answer was lost. */
   atCommit: null as null | Error,
+  /** Runs once, as a transaction has committed. */
+  afterWork: null as null | (() => void),
+  /** The next read of one row outside a transaction fails. */
+  unreadable: false,
 }));
 
 vi.mock("@/lib/prisma", () => {
@@ -21,6 +25,8 @@ vi.mock("@/lib/prisma", () => {
     $transaction: async (run: (tx: unknown) => unknown) => {
       const answer = await run(prisma);
       if (store.atCommit) throw store.atCommit;
+      store.afterWork?.();
+      store.afterWork = null;
       return answer;
     },
     $executeRaw: async (_sql: unknown, _namespace: string, key: string) => {
@@ -32,7 +38,13 @@ vi.mock("@/lib/prisma", () => {
     xeroObjectLink: { findMany: async ({ where }: { where: Record<string, unknown> }) => match(store.links, where) },
     xeroSyncOperation: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => match(store.operations, where),
-      findFirst: async ({ where }: { where: Record<string, unknown> }) => match(store.operations, where)[0] ?? null,
+      findFirst: async ({ where }: { where: Record<string, unknown> }) => {
+        if (store.unreadable) {
+          store.unreadable = false;
+          throw new Error("The connection was lost");
+        }
+        return match(store.operations, where)[0] ?? null;
+      },
       updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
         const rows = match(store.operations, where);
         rows.forEach((row) => Object.assign(row, data));
@@ -472,6 +484,64 @@ describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
     vi.useRealTimers();
   });
 
+  /** One create of several tries, minutes apart, on a row that stopped being this run's meanwhile. */
+  describe("a try asks again whether the run still owns its row (ALP-1179)", () => {
+    const ended = () => Object.assign(mine(), { status: "FAILED", lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE });
+    const tries = (...answers: Array<{ throws?: unknown; then?: () => unknown }>) => {
+      const attempt = vi.fn(async () => {
+        const answer = answers.shift() ?? {};
+        answer.then?.();
+        if (answer.throws) throw answer.throws;
+        return "raised";
+      });
+      const sent = sendThroughSupplementaryInvoiceGate(
+        { claim, key: "k", bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null },
+        { unsent, create: async (eachTry) => eachTry(attempt).catch((error: unknown) => {
+          // As `callXeroApi`: a stop is no answer of Xero's, so it is never tried again.
+          if (error instanceof SupplementaryInvoiceSendStoppedError) throw error;
+          return eachTry(attempt);
+        }) },
+      );
+      return { attempt, sent };
+    };
+
+    it("MUTATION: ended after the gate and before the first try: nothing is sent, and the row says so", async () => {
+      store.afterWork = ended;
+      const { attempt, sent } = tries();
+      await expect(sent).rejects.toThrow(CLAIM_ENDED_REASON);
+      expect(attempt).not.toHaveBeenCalled();
+      expect(readCreateSendingStamp(mine().requestPayload)).toEqual(unsent);
+      expect(unsent).toMatchObject({ sentAt: null, firstSentAt: null, earlierSendUnanswered: false });
+    });
+
+    it("MUTATION: ended while a refused try waits to go again: the second is not sent, and the row still says nothing went", async () => {
+      const { attempt, sent } = tries({ throws: refusal, then: ended });
+      await expect(sent).rejects.toThrow(CLAIM_ENDED_REASON);
+      expect(attempt).toHaveBeenCalledTimes(1);
+      expect(readCreateSendingStamp(mine().requestPayload)).toMatchObject({ sentAt: null, firstSentAt: null, keyFirstUsedAt: expect.any(String) });
+    });
+
+    it("MUTATION: ended after a try Xero never answered: the row still says that one may be there", async () => {
+      const { attempt, sent } = tries({ throws: new Error("socket hang up"), then: ended });
+      await expect(sent).rejects.toThrow(CLAIM_ENDED_REASON);
+      expect(attempt).toHaveBeenCalledTimes(1);
+      expect(readCreateSendingStamp(mine().requestPayload)).toMatchObject({ sentAt: expect.any(String), firstSentAt: expect.any(String), earlierSendUnanswered: true });
+    });
+
+    it("MUTATION: a row that cannot be read lets nothing go", async () => {
+      store.afterWork = () => { store.unreadable = true; };
+      const { attempt, sent } = tries();
+      await expect(sent).rejects.toThrow(GATE_NOT_PASSED_REASON);
+      expect(attempt).not.toHaveBeenCalled();
+    });
+
+    it("a run that still owns its row goes on", async () => {
+      const { attempt, sent } = tries({ throws: refusal });
+      await expect(sent).resolves.toBe("raised");
+      expect(attempt).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe("when Xero first heard the key (ALP-1154, item 6)", () => {
     const neverOpened = '{"response":{"statusCode":0,"body":"connect ECONNREFUSED 127.0.0.1:443"}}';
     const through = (error: unknown) =>
@@ -604,10 +674,10 @@ describe("onlyWhileXeroKnowsKey, under the real retries (ALP-1154)", () => {
     const clock = { ...GO };
     const eachTry = onlyWhileXeroKnowsKey(clock, () => TOO_OLD);
     await expect(eachTry(async () => { throw reply(429); })).rejects.toThrow("429");
-    expect(clock).toEqual({ firstUsedAt: STARTED.toISOString(), unanswered: false });
+    expect(clock).toMatchObject({ firstUsedAt: STARTED.toISOString(), unanswered: false });
     vi.setSystemTime(STARTED.getTime() + 100_000);
     await expect(eachTry(async () => { throw reply(503); })).rejects.toThrow("503");
-    expect(clock).toEqual(again(STARTED.toISOString()));
+    expect(clock).toMatchObject(again(STARTED.toISOString()));
     // 4:59 after the 429 the same request may still go; at 5:00 it may not, though the lost try began only 3:20 before.
     vi.setSystemTime(STARTED.getTime() + 299_000);
     await expect(eachTry(async () => "raised")).resolves.toBe("raised");
@@ -626,7 +696,7 @@ describe("onlyWhileXeroKnowsKey, under the real retries (ALP-1154)", () => {
     await expect(onlyWhileXeroKnowsKey(clock, () => TOO_OLD)(async () => { throw neverOpened; })).rejects.toBe(neverOpened);
     expect(clock).toEqual(GO);
     await expect(onlyWhileXeroKnowsKey(clock, () => TOO_OLD)(async () => { throw new Error("socket hang up"); })).rejects.toThrow("socket hang up");
-    expect(clock).toEqual({ firstUsedAt: STARTED.toISOString(), unanswered: true });
+    expect(clock).toMatchObject({ firstUsedAt: STARTED.toISOString(), unanswered: true });
   });
 
   it("MUTATION: an earlier send's own time counts from the first try", async () => {

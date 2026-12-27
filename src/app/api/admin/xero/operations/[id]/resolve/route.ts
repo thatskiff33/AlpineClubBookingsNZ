@@ -25,6 +25,7 @@ import {
   retryRunningRefusal,
 } from "@/lib/xero-operation-resolve-guards";
 import { markResolvedInXero } from "@/lib/xero-resolve-mark";
+import { readAttemptsBeside } from "@/lib/xero-supplementary-invoice-mark";
 
 export async function POST(
   request: NextRequest,
@@ -106,6 +107,7 @@ export async function POST(
     if (!operation) {
       return NextResponse.json({ error: "Xero operation not found." }, { status: 404 });
     }
+    const beside = await readAttemptsBeside(operation);
 
     // ALP-1102 (`INV-INT-054`): a failed card refund's reversal asks whether its invoice was made.
     const reversal = await answerReversalResolve({ operation, offered: parsed.data, readAt, reason: parsed.data.reason, resolvedById: session.user.id }, { audit, auditFailure });
@@ -158,7 +160,7 @@ export async function POST(
         resolvedAt = result.resolvedAt;
       }
     } else {
-      const marked = await markResolvedInXero(operation, { id, resolvedAt, reason: parsed.data.reason, resolvedById: session.user.id });
+      const marked = await markResolvedInXero(operation, { id, resolvedAt, reason: parsed.data.reason, resolvedById: session.user.id }, beside);
       if ("refused" in marked) return refuse(409, marked.refused);
       claimed = marked.claimed;
     }

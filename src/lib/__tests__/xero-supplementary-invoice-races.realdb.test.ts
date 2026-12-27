@@ -52,6 +52,7 @@ function latch() {
     const refuse = new Map<string, () => Error>();
     /** Run once, as the next create is sent: the request is out, Xero has not answered. */
     let atXero: (() => Promise<void>) | null = null;
+    let onTheWire: (() => Promise<void>) | null = null;
     /** Run once, as the next run looks its Xero contact up: its row is claimed, nothing is sent. */
     let atLookup: (() => Promise<void>) | null = null;
     /** Run once, as the next run connects to Xero: the same, and the only stop before the gate for a stored body, which looks nothing up (ALP-1179). */
@@ -73,6 +74,7 @@ function latch() {
       sent.length = 0;
       refuse.clear();
       atXero = null;
+      onTheWire = null;
       atLookup = null;
       atConnect = null;
       loseTheReply = false;
@@ -104,6 +106,14 @@ function latch() {
       });
       const client = vi.mocked(apiClient.getAuthenticatedXeroClient);
       const connect = client.getMockImplementation()!;
+      const { accountingApi } = (await connect()).xero;
+      const raise = accountingApi.createInvoices;
+      accountingApi.createInvoices = async (...args) => {
+        const hold = onTheWire;
+        onTheWire = null;
+        await hold?.();
+        return raise(...args);
+      };
       client.mockImplementation(async (...args) => {
         const hold = atConnect;
         atConnect = null;
@@ -142,7 +152,10 @@ function latch() {
       set(point.wait);
       return point;
     }
+    /** Let through its gate, and waiting for its first try, as one does for our own rate limit. */
     const holdAtXero = () => held((wait) => (atXero = wait));
+    /** On its way to Xero: nothing here can stop it any more. */
+    const holdOnTheWire = () => held((wait) => (onTheWire = wait));
     const holdAtLookup = () => held((wait) => (atLookup = wait));
     const holdAtConnect = () => held((wait) => (atConnect = wait));
 
@@ -441,9 +454,9 @@ function latch() {
 
     describe("stale reset during a slow send", () => {
       /** A retry of the $90.00 held at `point`, 16 minutes gone, its row marked failed as stale. */
-      async function resetWhileHeld(point: "lookup" | "Xero") {
+      async function resetWhileHeld(point: "lookup" | "Xero" | "the wire") {
         const { bookingId, anchor, row } = await refusedNinety();
-        const hold = point === "lookup" ? holdAtLookup() : holdAtXero();
+        const hold = point === "lookup" ? holdAtLookup() : point === "Xero" ? holdAtXero() : holdOnTheWire();
         const running = retry(row);
         await hold.arrived;
         const slow = (await attemptsOn(anchor)).find((each) => each.status === "RUNNING")!;
@@ -480,7 +493,7 @@ function latch() {
       });
 
       it("MUTATION: reset after the gate: no retry and no larger share is sent beside it, and the $90.00 lands once", async () => {
-        const { bookingId, anchor, row, slow, hold, running } = await resetWhileHeld("Xero");
+        const { bookingId, anchor, row, slow, hold, running } = await resetWhileHeld("the wire");
         await prisma.xeroSyncOperation.updateMany({ where: { correlationKey: { contains: row }, status: "RUNNING" }, data: { status: "FAILED" } });
 
         expect(await refusedRetry(row)).toContain(slow);
@@ -492,6 +505,18 @@ function latch() {
         await running;
         expect(invoicesCents()).toEqual([9_000]);
         expect(await recordedForAnOfficer(bookingId)).toBe(1);
+      });
+
+      it("MUTATION: reset while its try still waits to go, then raised by hand: the try sends nothing, and the row says nothing went (ALP-1179)", async () => {
+        const { anchor, row, slow, hold, running } = await resetWhileHeld("Xero");
+        await prisma.xeroSyncOperation.updateMany({ where: { id: { in: [row, slow] } }, data: { replayable: false } });
+
+        hold.open();
+        await running;
+        expect(invoicesCents()).toEqual([]);
+        const attempts = await attemptsOn(anchor);
+        const { unansweredSend } = await import("@/lib/xero-supplementary-invoice-attempts");
+        expect(attempts.map((each) => [each.status, unansweredSend(each, attempts)])).toEqual([["FAILED", "none"], ["FAILED", "none"]]);
       });
 
       it("MUTATION: reset after the gate and then a late timeout: nothing is sent beside what Xero may hold", async () => {
@@ -1145,6 +1170,26 @@ function latch() {
         expect(await markOn(sibling)).toEqual({ marked: false, audits: 0 });
         expect(invoicesCents()).toEqual(bills ? [9_000] : []);
         // Nothing runs now, so where nothing was billed the officer can mark it.
+        if (!bills) expect(await press[button](sibling)).toEqual(MARKED);
+      });
+
+      it.each(buttons.flatMap((button) => [true, false].map((bills) => [button, bills] as const)))("MUTATION: a sibling's whole Retry runs after %s has read the row and before its mark begins (it bills: %s): the mark is refused", async (button, bills) => {
+        const { row, sibling } = await twiceRefusedNinety();
+        const transaction = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+        const ran = vi.fn(async () => {
+          if (!bills) refuse.set("createInvoices", () => xeroRefusal("Xero refused the invoice"));
+          expect(await retry(row)).toMatchObject({ succeeded: bills ? 1 : 0 });
+        });
+        vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (...args: unknown[]) => {
+          await ran();
+          return transaction(...args);
+        }) as never);
+
+        expect((await press[button](sibling)).status).toBe(409);
+
+        expect(ran).toHaveBeenCalledTimes(1);
+        expect(await markOn(sibling)).toEqual({ marked: false, audits: 0 });
+        expect(invoicesCents()).toEqual(bills ? [9_000] : []);
         if (!bills) expect(await press[button](sibling)).toEqual(MARKED);
       });
 
