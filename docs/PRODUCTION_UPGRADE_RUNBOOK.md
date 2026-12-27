@@ -647,7 +647,9 @@ hand, then record it:
    ```
 
    It must print `Script executed successfully.` If it stops on a lock timeout
-   again, nothing in the file was applied, and it is safe to run it again.
+   again, nothing in the file was applied, and it is safe to run it again. For a
+   `CREATE INDEX CONCURRENTLY` run on its own, do the invalid-index check again
+   first.
 4. Only then record the migration as applied. `--applied` is true here because
    every statement in the file has now run:
 
