@@ -8,7 +8,7 @@ Before or during the deploy, if the club's bounces are read from a mailbox, chec
 
 ## How to check it worked
 
-Allow 30 minutes after the deploy has finished, then check both of these on the live site. The website and the scheduled jobs run separately and each reads the setting for itself, so one can be right while the other is not.
+Allow 35 minutes after the deploy has finished (the job runs every 30, and a run can take a few), then check both of these on the live site. The website and the scheduled jobs run separately and each reads the setting for itself, so one can be right while the other is not.
 
 - At Admin → Help & system → Background Jobs, the Bounce mailbox job has a run that started after the deploy finished and was a success. A failed run says why, and a run skipped with the reason `not-live-site` means the jobs take this site for a copy.
 - At Admin → Help & system → Email Deliverability, the Bounce mailbox card shows no warning that this site does not read the mailbox, and its last check is later than the end of the deploy. An earlier time is the old release's check and proves nothing.

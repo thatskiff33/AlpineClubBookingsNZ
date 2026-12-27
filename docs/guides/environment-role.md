@@ -367,7 +367,8 @@ happens before the first call.
 A copy restored from the live database can hold the live site's
 [bounce mailbox](email-deliverability.md#read-bounces-from-your-mailbox) and the
 password or access to open it. Reading a mailbox changes it: each bounce report
-handled is marked as read. So only the club's live site reads it.
+handled is marked as read. So only the club's live site reads it. Where a
+mailbox is named:
 
 - **On a copy**, the job connects to nothing, asks Google or Microsoft for
   nothing, and records each run as **Skipped**. Nothing needs doing.
@@ -377,8 +378,10 @@ handled is marked as read. So only the club's live site reads it.
   the role is declared, the next run starts on those from the last 30 days, up
   to 200 messages a run.
 
-Either way the **Bounce mailbox** card says so. Naming a mailbox, signing in and
-turning it off still work on a copy.
+Either way the **Bounce mailbox** card says so. With no mailbox named there is
+nothing to read: every site's runs are **Skipped**, and the card gives no warning
+until someone starts to set one up. Naming a mailbox, signing in and turning it
+off still work on a copy.
 
 ## Letting a copy send into a capture mailbox
 

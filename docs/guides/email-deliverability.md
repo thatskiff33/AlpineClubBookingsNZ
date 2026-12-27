@@ -360,8 +360,8 @@ Known limits:
 
 Only the club's live site reads the mailbox, because reading marks each bounce
 report as read there. Which site this is comes from
-[Environment Safety](environment-role.md), never from a guess. Where a site
-does not read the mailbox, the **Bounce mailbox** card says so and why:
+[Environment Safety](environment-role.md), never from a guess. Where a mailbox
+is named and a site does not read it, the **Bounce mailbox** card says so and why:
 
 - **A copy** (a test site, or a restored backup) connects to nothing and asks
   Google or Microsoft for nothing. Its runs are recorded as **Skipped** and
