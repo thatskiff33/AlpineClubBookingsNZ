@@ -390,7 +390,7 @@ export const rateLimiters = {
   /** Booking quote / month availability / promo validate: 60 per minute */
   bookingQuery: { id: "booking-query", limit: 60, windowSeconds: 60 } as RateLimitConfig,
   /** One stay's free beds: 60 per minute per address. Apart from `bookingQuery` because one quick booking spends about
-   * 20 of that and 6 of these: on one budget, the third person booking at once from one office or lodge is refused. */
+   * 20 of that and 6 of these: on one budget, two people booking at once from one office or lodge nearly spend it. */
   stayAvailability: { id: "stay-availability", limit: 60, windowSeconds: 60 } as RateLimitConfig,
   /** Public address autocomplete proxy: 90 requests per minute */
   addressAutocomplete: { id: "address-autocomplete", limit: 90, windowSeconds: 60 } as RateLimitConfig,
