@@ -39,8 +39,8 @@ vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => ({
   claimRetiredRefundNoteLink: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`claim ${link.id}`); }),
   reopenRetiredNoteForPicks: vi.fn(async (_tx: unknown, link: { id: string }) => { h.calls.push(`reopen ${link.id} for picks`); }),
   recordRetirementUndoneBy: vi.fn(async (_tx: unknown, _by: unknown, _note: unknown, lifted: { id: string }[]) => { h.calls.push(`record who undid ${lifted.map((link) => link.id).join(", ")}`); }),
-  restoreRetiredRefundNoteLinks: vi.fn(async (_tx: unknown, links: { id: string }[], given: { amountCents: number }, _format: unknown, completingTaskId?: string) => {
-    if (links.length > 0) h.calls.push(`restore ${links.map((link) => link.id).join(", ")} for ${given.amountCents} closing ${completingTaskId}`);
+  restoreRetiredRefundNoteLinks: vi.fn(async (_tx: unknown, links: { id: string }[], given: { amountCents: number }, format: unknown, completingTaskId?: string) => {
+    if (links.length > 0) h.calls.push(`restore ${links.map((link) => link.id).join(", ")} for ${given.amountCents} closing ${completingTaskId}${format ? "" : " with no format"}`);
   }),
 }));
 // The refunded total, decided again once every link of the note is live.
@@ -59,6 +59,7 @@ vi.mock("@/lib/xero-sync", async (importOriginal) => ({
 }));
 
 const { recordBankRefundVoidAnswerInTransaction } = await import("@/lib/bank-refund-void-answer");
+const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
 const { ManualBookingPaymentError } = await import("@/lib/manual-booking-payment-error");
 
 const PAYMENT = "pay-1";
@@ -89,7 +90,7 @@ const task = (occurrenceKey = `bank-refund-void:${PAYMENT}:${NOTE_ID}`) => ({
 const route = (over: Record<string, unknown> = {}) => ({ kind: "local-allocation", paymentId: PAYMENT, refundCents: 12_000, ...over });
 const undo = (tx: never, over: { route?: ReturnType<typeof route> | null; task?: ReturnType<typeof task> } = {}) =>
   recordBankRefundVoidAnswerInTransaction({
-    task: over.task ?? task(), route: over.route === undefined ? route() : over.route, answer: { answer: "retirement-undone", note, by }, actingMemberId: "officer-2", store: tx,
+    task: over.task ?? task(), route: over.route === undefined ? route() : over.route, answer: { answer: "retirement-undone", note, by }, actingMemberId: "officer-2", format: CLUB_FORMAT_TEST, store: tx,
   });
 async function refusal(run: Promise<void>) {
   const error = await run.then(() => { throw new Error("expected the undo to be refused"); }, (thrown: unknown) => thrown);

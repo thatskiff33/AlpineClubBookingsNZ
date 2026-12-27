@@ -493,7 +493,7 @@ describe("the follow-up's copy (#4162)", () => {
       metadata: { status: "DELETED", retiredNotFoundInXero: { tenantId: "tenant", actorId: "officer-1" } } };
     const refusal = async (input: { task: ReturnType<typeof task>; answer?: null | { answer: "fresh-note"; amountCents: number }; links?: unknown[] }) => {
       const store = { xeroObjectLink: { findMany: async () => input.links ?? [] } };
-      const error = await recordBankRefundVoidAnswerInTransaction({ task: input.task, route: null, answer: (input.answer ?? null) as never, actingMemberId: "officer-1", store: store as never })
+      const error = await recordBankRefundVoidAnswerInTransaction({ task: input.task, route: null, answer: (input.answer ?? null) as never, actingMemberId: "officer-1", format: CLUB_FORMAT_TEST, store: store as never })
         .then(() => null, (thrown: { message: string; status: number }) => thrown);
       return error && { message: error.message, status: error.status };
     };

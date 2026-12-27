@@ -206,7 +206,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   }
 
   /** Alex's $120 refund, noted in the club's Xero. */
-  async function alexsRefund({ cents = REFUND, paidCents = PAID, handedBackCents = cents } = {}) {
+  async function alexsRefund({ cents = REFUND, paidCents = PAID, handedBackCents = cents }: { cents?: number; paidCents?: number; handedBackCents?: number } = {}) {
     if (paidCents !== PAID) invoiceId = club.createInvoice(`${P}invoice-${paidCents}`, contactId, paidCents).invoiceID;
     await paid({ cents: paidCents });
     const noteId = await clubNote("alex", cents);
