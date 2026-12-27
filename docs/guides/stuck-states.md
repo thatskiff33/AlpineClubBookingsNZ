@@ -838,7 +838,10 @@ organisation, give a reason and confirm; a fresh sign-in may be required.
 Finance edit is needed; view-only officers see the button disabled. Undo checks
 the original note live, restores its links and closes its open **Refund to
 re-confirm** items itself, without another payout or credit note. A replaced
-note or a replacement still being made is refused. If the club kept the
+note or a replacement still being made is refused, and so is an undo while a
+hand-back worked out since is still open: the message says what to settle first.
+A retired note later voided in Xero is a voided note: its row offers the
+ordinary answers, not Undo. If the club kept the
 refund, put its item back on the queue first. See the
 [recovery procedure](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336).
 

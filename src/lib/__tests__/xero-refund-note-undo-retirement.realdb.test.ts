@@ -241,17 +241,17 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     return { message: original.message, status: original.status, audit: caught.audit };
   }
 
-  /** What the app says of the payment, in cents, with every credit note and follow-up named. */
+  /** What the app says of the payment, in cents, with every credit note and follow-up named. Statuses are sorted: on the frozen clock two items share one `createdAt`. */
   async function books(paymentId = PAYMENT_ID, bookingId = BOOKING_ID) {
     const payment = await db.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { refundedAmountCents: true, status: true } });
     const detail = await db.paymentTransaction.aggregate({ where: { paymentId }, _sum: { refundedAmountCents: true } });
     const lines = await db.bookingLedgerLine.aggregate({ where: { bookingId, kind: "BANK_REFUND" }, _sum: { amountCents: true } });
-    const tasks = await db.manualRefundTask.findMany({ where: { bookingId, occurrenceKey: { startsWith: "bank-refund-void:" } }, orderBy: { createdAt: "asc" }, select: { status: true } });
+    const tasks = await db.manualRefundTask.findMany({ where: { bookingId, occurrenceKey: { startsWith: "bank-refund-void:" } }, select: { status: true } });
     const links = await db.xeroObjectLink.findMany({ where: { localId: paymentId, xeroObjectType: "CREDIT_NOTE", active: true }, orderBy: { xeroObjectId: "asc" }, select: { xeroObjectId: true } });
     return {
       refunded: payment.refundedAmountCents, status: payment.status, detail: detail._sum.refundedAmountCents ?? 0, bankLines: lines._sum.amountCents ?? 0,
       noted: await fences.sumRefundCreditNoteCoverageCents(paymentId, await fences.readResolvedRefundCreditNoteCoverage(paymentId)),
-      liveNotes: links.map((link) => link.xeroObjectId), followUps: tasks.map((task) => task.status),
+      liveNotes: links.map((link) => link.xeroObjectId), followUps: tasks.map((task) => task.status).sort(),
     };
   }
 

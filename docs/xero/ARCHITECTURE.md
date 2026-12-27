@@ -2017,7 +2017,9 @@ organisation, through the same contact, currency, amount and allocation checks
 as `verifyHandMadeRefundNote`. Require AUTHORISED or PAID and ACCRECCREDIT.
 Refuse never-retired, already-undone, missing, voided or replaced notes and
 replacement creates that could still mint; a dismissed follow-up must first
-return to the queue. An unfinished retirement recount does not prevent Undo.
+return to the queue. Refuse too while a hand-back raised since the retirement is
+open, or while another note's follow-up may be for the same refund and the
+records cannot hold both. An unfinished retirement recount does not prevent Undo.
 
 Undo completes open follow-ups in id order through `resolveManualRefundTask`
 with internal answer `retirement-undone` (never a public answer schema value).
@@ -2034,14 +2036,17 @@ shared note is live.
 
 Remaining marked links use one transaction: `lock(1)`, Payment rows in sorted
 id order, re-read and replacement checks, then guarded claims and the link
-funnel. No lodge or member key is added. A partial undo can be finished by
-retrying. After any committed change, `reconcileHandMadeNoteAfterRecording`
+funnel. No lodge or member key is added. The transaction that lifts the markers
+also writes the audit row and leaves `retirementUndone.recountOwed` on each link,
+cleared once the recount finishes. A partial undo can be finished by retrying
+from any payment of the note, the recount alone included. After any committed change, `reconcileHandMadeNoteAfterRecording`
 recounts through the inbound sync's path, including payments of the note's
 previously active allocations; a late real void wins normally. A failed closing
 check tells the officer to use Sync from Xero now. No money moves and no Xero
 note is created. Card cash stays refunded and regains note cover; account-credit
 notes are excluded. Audit action `xero.refund_note.retirement_undone` records
-attempts, actor, time, reason, organisation, figures and closed items. See the
+the restored records in their own transaction, then each attempt with actor,
+time, reason, organisation, figures and closed items. See the
 [locking declaration](../CONCURRENCY_AND_LOCKING.md#undoing-a-refund-note-retirement-5678)
 and [operator recovery procedure](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336).
 

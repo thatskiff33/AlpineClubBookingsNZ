@@ -1240,7 +1240,10 @@ Check the organisation in the confirmation, give a reason and sign in again
 if asked. A Finance editor can do this alone; view-only officers see the button
 disabled. The app reads the original note live and checks its status, contact,
 currency, amount and invoices. Missing or replaced notes, a changed connection
-and unfinished replacement jobs are refused. Put an item dismissed as **the club
+and unfinished replacement jobs are refused. So is an undo while a hand-back
+worked out after the retirement is still open, or while a **Refund to
+re-confirm** item for another note may be the same refund: the message names
+the item and what to do with it. Put an item dismissed as **the club
 keeps it** back on the queue first. Undo closes open re-confirmation items,
 restores the links and recounts every payment reached: no second payout or
 credit note. If interrupted, refresh and retry; if only the closing Xero check

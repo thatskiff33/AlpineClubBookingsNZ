@@ -3052,7 +3052,10 @@ previous app version completes it as an ordinary hand-back.
 **#5678: Undo retirement completes it with its original note** (`INV-PAY-186`).
 Finance confirms the organisation and a reason after a fresh sign-in; the
 original note must pass the live status, contact, currency, amount and invoice
-checks and have no replacement. Internal answer `retirement-undone` uses the
+checks and have no replacement. A follow-up another note's void raised closes
+with it only when both notes name one hand-back for one amount; one that may be
+the same refund stops the undo if the records cannot hold both. So does a
+hand-back raised since the retirement and still open. Internal answer `retirement-undone` uses the
 same OPEN -> COMPLETED resolver under `lock(1)`, Payment row, then links.
 Refund detail, bank line, total and closure commit together. Several picks
 complete in order, the last restoring their shared note; until then each
@@ -3060,8 +3063,9 @@ earlier one takes off the note's "picked in full" marker, so if the undo stops
 there its refund is offered to pick again (`partly-picked`). Each completed task's
 key gains `#undone:<taskId>`, permitting a later retirement to raise a new item.
 The remaining retired links are claimed only while marked and DELETED, then
-written live; the existing recount follows outside the transaction. Retry can
-finish partial progress. A dismissed item must be returned to the queue first.
+written live, with the audit row in that transaction; the existing recount
+follows outside it, owed on the link until it finishes (`recountOwed`). Retry can
+finish partial progress, the recount included. A dismissed item must be returned to the queue first.
 Card cash stays refunded; Undo restores note cover, never pays again or creates
 a note. A real void can apply afterwards. Report-only bank follow-up does not
 disable this explicit Undo.
@@ -5934,7 +5938,9 @@ card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   officer". Held in part, it raises the rest and ends as usual
 retired refund-note link, marked DELETED -> live only through explicit Undo
   retirement (#5678, `INV-PAY-186`), never an ordinary live sync. Requires the
-  original live note, no replacement, and the guarded retirement claim;
+  original live note, no replacement, and the guarded retirement claim. Once a
+  real void is recorded (stored VOIDED) the link is voided, not retired: no
+  Undo, and the ordinary voided-note answers apply;
   account-credit notes are excluded. A real Xero void still applies afterwards.
 voided or retired card refund note, unanswered -> answered `fresh-note`,
   `recorded-in-xero` or `none-needed` by one officer, once (#6010,

@@ -4026,19 +4026,36 @@ The live check requires an approved or paid sales credit note matching the
 recorded contact, currency, amount and invoices. A missing, voided, deleted,
 never-retired or already-undone note is refused. So is a retirement overtaken
 by replacement cover or another note still waiting to be made: settle that
-operation and check the records before trying again. An item dismissed as
-**the club keeps it** must first go back on the queue. Do not bypass these
-refusals with another credit note.
+operation and check the records before trying again. Two refusals name an item
+on the refund list to settle first:
+
+- **A hand-back worked out after the note was retired.** It was priced without
+  the note's refund, so paying it as well would refund the member twice.
+  Dismiss it as **Raised in error**, undo the retirement, then put it back on
+  the queue if the member is still owed it.
+- **A Refund to re-confirm item raised for another credit note**, where the app
+  cannot tell whether it is the same refund. If it is, void the retired note
+  in Xero and answer that item with a new credit note. If it is not, have the
+  payment's records checked first.
+
+An item dismissed as **the club keeps it** must first go back on the queue. Do
+not raise another credit note to get past a refusal, except where the message
+itself tells you to.
 
 An unfinished retirement recount does not prevent Undo. If Undo stops part
-way, refresh and retry to finish the marked links and open items left behind.
+way, refresh and retry from any payment the note is on: it finishes the marked
+links and open items left behind, or only the recount if that is all that is
+owed.
 A note that recorded several refunds may then show some items closed and one
 open. If that last item is answered another way instead, the refunds already
 put back are listed on **Stuck States** to pick again.
 If the records were restored but the closing Xero check failed, use **Sync
 from Xero now** as the result instructs. A real void received meanwhile still
-applies. Audit action `xero.refund_note.retirement_undone` records who, when,
-why, the organisation and the figures. Card cash stays refunded; Undo restores
+applies: the note is then voided, not retired, so Undo is no longer offered and
+its refund is asked about as for any voided note. Audit action
+`xero.refund_note.retirement_undone` is written with the restored records (who,
+when, why, the organisation and which retirements), and again with the final
+figures. Card cash stays refunded; Undo restores
 its note cover. Account-credit notes are outside retirement and Undo.
 
 The ordinary **I already recorded it in Xero myself** and **Resolve by hand**
