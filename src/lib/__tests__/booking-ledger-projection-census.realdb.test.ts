@@ -457,8 +457,12 @@ const NOTHING = { disagreements: [], coverage: [], integrity: [], classes: [] };
       expect.objectContaining({ identity: "PRICE", cents: -4_000 }),
     ]);
 
-    // Approved for a different amount than the ledger shows: still a disagreement.
     await prisma.refundRequest.update({ where: { id: request.id }, data: { approvedAmountCents: 5_001 } });
+    expect((await census()).classes.REFUND_APPEAL_PAID.instances.filter((instance) => instance.bookingId === APPEAL)).toEqual([
+      expect.objectContaining({ identity: "PRICE", cents: -4_000 }),
+    ]);
+
+    await prisma.refundRequest.update({ where: { id: request.id }, data: { approvedAmountCents: 4_999 } });
     expect(about(await census(), APPEAL).disagreements.map((row) => [row.identity, row.deltaCents])).toEqual([["PRICE", -4_000]]);
 
     // Declined: no approved appeal stands behind the refund, so it disagrees too - even with an

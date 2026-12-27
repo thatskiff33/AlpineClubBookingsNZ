@@ -3,7 +3,7 @@ import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { auth } from "@/lib/auth";
 import logger from "@/lib/logger";
 import { requireActiveSessionUser } from "@/lib/session-guards";
-import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
+import { isMemberEligibleToBookLodge, LODGE_BOOKING_REFUSED_MESSAGE } from "@/lib/lodge-access";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
 import {
@@ -238,7 +238,7 @@ export async function POST(request: NextRequest) {
     !(await isMemberEligibleToBookLodge(prisma, effectiveMemberId, quoteLodgeId))
   ) {
     return NextResponse.json(
-      { error: "This member cannot book the selected lodge." },
+      { error: LODGE_BOOKING_REFUSED_MESSAGE },
       { status: 403 }
     );
   }

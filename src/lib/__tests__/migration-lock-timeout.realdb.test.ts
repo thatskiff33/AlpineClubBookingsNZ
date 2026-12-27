@@ -46,7 +46,9 @@
  * `migrate deploy` case was measured by hand when the guard was built and
  * recorded in `docs/CONCURRENCY_AND_LOCKING.md`: Prisma `P3018`, SQLSTATE
  * `55P03`, `applied_steps_count = 0`, recovered with
- * `prisma migrate resolve --rolled-back`.
+ * `prisma migrate resolve --rolled-back`. A migration with its own `BEGIN`
+ * prints only "current transaction is aborted" and neither code; that was
+ * measured by hand too, and is recorded in the same place.
  *
  * ## Safety envelope — the same as its sibling harnesses
  *

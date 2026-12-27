@@ -90,18 +90,45 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    out and a line under it says it was declined (#5740). See
    [Payments](payments.md#pay-back-a-refund-for-a-cash-booking).
 
-   **What the member sees.** Their booking page and any connected AI app follow
-   the same tasks (ALP-1192). "Refunded" in their appeal list is this screen's
-   figure, so a card refund that failed later can still be counted in both. The
-   Cancellation Outcome card leaves that figure off for now. Lines say what is
+   **What counts as refunded.** The appeal list, Cancellation Outcome card and
+   connected AI apps use the same figure as this screen. If a card refund fails
+   later, the part owed again drops out of **Refunded** until it is paid. A part
+   already closed as **Paid another way** stays in, for the amount that close
+   says was paid, even if a late card refund for the same money then fails.
+   Closing a card refund does not by itself count it as refunded. One closed as
+   **Nothing left owed**, or by a developer because the payment had nothing left
+   to give, counts only the refunds recorded for it. If the refund behind a closed
+   debt later fails, that amount comes out of **Refunded** too. Where an older
+   closed refund's records do not say what paid it, the app keeps counting it.
+   Appeals share the payment's remaining balance, newest first, even across pages.
+   An older card appeal counts the card refunds made as it was approved, where the
+   records show they were its own. Approvals before 6 October 2026 did not record
+   their card and bank parts. For those the app can also count another refund of
+   exactly the approved amount, if it was made while the appeal waited and nothing
+   records what it was for. A line gives any amount with **no refund recorded
+   against this appeal**: the card plan fell short, another refund used
+   up the payment's balance (so a **Paid another way** close may cover less than
+   was approved), the refund behind a closed debt later failed, or an older
+   appeal has no task or matching refund.
+   It may have been refunded another way, so check Stripe, Xero and the bank
+   records with the treasurer before paying it. No button in the app clears the
+   line, and closing the card refund as **Paid another way** leaves it there. It
+   stays after the amount is paid by bank or cash, so note the payment in your
+   records. Stripe's own records can still change it: a later refund of exactly
+   the missing amount clears it where the app can match it to this card refund.
+   A short card plan creates no task for the difference.
+
+   **What the member sees.** Lines say what has no refund recorded, what is
    still to be refunded by bank transfer or in cash, how much of a card refund
    has not been confirmed as made, what was declined, and what is not being
    paid under this appeal because the club closed it: raised in error,
    dismissed before reasons were kept, or the rest of a card refund closed as
    paid another way for less. Where a card refund could not be queued for retry,
-   the member is told, as you are, that a refund made another way does not show.
+   or an amount has no refund recorded, the member is told, as you are, that a
+   refund made another way does not show.
    The member is not emailed when these change. A guest viewing the booking is
-   told what was declined or closed, but not what is still to be paid.
+   told what was declined or closed, but not what was refunded, what is still to
+   be paid or what has no refund recorded.
 
    **Money already returned another way is not offered again.** The most you
    can approve also leaves out any refund task still open on the booking's

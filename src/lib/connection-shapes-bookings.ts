@@ -219,6 +219,7 @@ export const REFUND_APPEAL_LIST_CONNECTION_SHAPE: ConnectionShape = {
     ...completeConnectionShapeFor<MemberAppealOutcome>({
       refundedAmountCents: true,
       cardPendingAmountCents: true,
+      unverifiedAmountCents: true,
       cardUntrackedAmountCents: true,
       bankOrCashOwedAmountCents: true,
       closedUnpaidAmountCents: true,

@@ -640,7 +640,9 @@ cancel: it returns more than the cancel kept and no charge line says so. It is
 sized from each approved appeal's own outcome as the refund-requests screen
 reads it (`readApprovedAppealOutcomes`, `approvedAppealRefundedCents`), by
 card (its own, or the group organiser's, #3956) or by its own completed
-hand-back, and never from the lines. An appeal's hand-back is never the
+hand-back, and never from the lines. A closed card refund counts only for what
+stands behind it, so a by-hand refund that is not the appeal's stays a
+disagreement (`INV-PAY-118`). An appeal's hand-back is never the
 cancel's in-flight or dismissed one, nor is its card refund still retrying the
 cancel's in-flight refund, because the cancel never netted either. A hand-back
 dismissed as raised in error (#5355) may duplicate one another task or line
@@ -651,12 +653,15 @@ different amount than the ledger shows. The class checks a booking's total
 against its appeals' outcomes, not which ledger lines are the appeal's. An
 appeal's card refund closed as paid another way counts only what was paid
 back: a part close's unpaid rest is read from the close's task as not refunded
-(`cardRefundClosedUnpaidCents`). One case it cannot classify, left a
-disagreement for an officer to look at: a card payment whose refund plan
-covers less than the approved amount refunds only the planned part; once that
-refund succeeds (or when nothing could be planned) no record holds the rest,
-so the outcome reads the whole approved amount and PRICE disagrees by the
-unplanned part — the drift `INV-PAY-118` logs at approval. A refund is in flight while the recovery runner will still make it — pending,
+(`cardRefundClosedUnpaidCents`). Such a close counts what it paid even where a
+late card refund for the same money then fails (`INV-PAY-142`). A later failure
+follows any other debt back to the appeal. A short plan excludes what its
+refund row never planned (`INV-PAY-118`): if $70 of $100 went back, only $70
+explains PRICE. An approval before ALP-921 also counts the refunds Stripe made
+as it was approved that its card refund row does not hold
+(`inlineCardRefunds`). Where no record links a refund to an old approval, or
+the payment's shared cap cuts an appeal's debt, that part explains nothing. A
+refund is in flight while the recovery runner will still make it: pending,
 processing, or failed with a retry scheduled and attempts left
 (`isPaymentRecoveryOperationInFlight`, #3854 K1); an exhausted one is not, and
 the money it owes back is a disagreement.

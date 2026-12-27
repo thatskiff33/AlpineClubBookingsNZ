@@ -228,20 +228,20 @@ describe("what has become of the latest appeal", () => {
     };
     mocks.payments.mockImplementation(async (args: { where?: { id?: { in?: string[] } } }) =>
       args.where?.id?.in?.includes("pay-1")
-        ? [{ id: "pay-1", status: "SUCCEEDED", amountCents: 20000, refundedAmountCents: 0, refunds: [], dashboardRefundAnswers: [], recoveryOperations: [queued] }]
+        ? [{ id: "pay-1", booking: { refundRequests: [appeal("rr-2"), appeal("rr-1")] }, status: "SUCCEEDED", amountCents: 20000, refundedAmountCents: 0, refunds: [], dashboardRefundAnswers: [], recoveryOperations: [queued] }]
         : []);
     const booking = cancelled([appeal("rr-2"), appeal("rr-1")]) as { payment: object };
     booking.payment = { ...booking.payment, id: "pay-1" };
 
     expect((await historyFor(booking as never)).latestAppealOutcome).toMatchObject({ refundedAmountCents: 0, cardPendingAmountCents: 8000 });
     expect(mocks.appealAudits).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ action: "refund-request.approve", entityId: { in: ["rr-2", "rr-1"] } }) }),
+      expect.objectContaining({ where: expect.objectContaining({ action: "refund-request.approve", targetId: { in: ["rr-2", "rr-1"] } }) }),
     );
   });
 
   it("is never an older appeal's, and is null with no appeal", async () => {
     handBack("rr-2", { status: "OPEN" });
-    expect((await historyFor(cancelled([appeal("rr-3"), appeal("rr-2")]))).latestAppealOutcome).toMatchObject({ refundedAmountCents: 8000, bankOrCashOwedAmountCents: 0 });
+    expect((await historyFor(cancelled([appeal("rr-3"), appeal("rr-2")]))).latestAppealOutcome).toMatchObject({ refundedAmountCents: 0, unverifiedAmountCents: 8000, bankOrCashOwedAmountCents: 0 });
     expect((await historyFor(cancelled([]))).latestAppealOutcome).toBeNull();
   });
 });
