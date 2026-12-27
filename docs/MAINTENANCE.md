@@ -4058,9 +4058,10 @@ Four things to know about those hand-backs:
   if that is the amount owed. For example, $400 was paid, $120 refunded, and the
   cancellation gives back half. While the note was retired the app worked out
   $200. With the refund counted, half of the $280 left is $140, but the item
-  would come back at $200. Leave it dismissed, and make and approve a
-  [refund request](guides/refund-requests.md) for $140 on the booking. Where the
-  payment was marked paid by hand, a refund request cannot be approved: have the
+  would come back at $200. Leave it dismissed. The member, or a Full Admin for
+  them, uses **Request Refund Appeal** on the booking's page for $140, and it is
+  approved under [**Refunds & Credits**](guides/refund-requests.md). Where the
+  payment was marked paid by hand, an appeal cannot be approved: have the
   treasurer settle the $140.
 - Only a cancellation's hand-back comes back on the queue for less than before. A
   refund from a booking change or a refund request cannot go back unless the

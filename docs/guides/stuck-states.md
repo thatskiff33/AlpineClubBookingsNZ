@@ -933,7 +933,7 @@ Finance edit is needed; view-only officers see the button disabled. Undo checks
 the original note live, restores its links and closes its open **Refund to
 re-confirm** items itself, without another payout or credit note. A replaced
 note or a replacement still being made is refused, and so is an undo while a
-hand-back raised since may leave out its refund, or while a refund from a change
+hand-back raised, or put back on the queue, since may leave out its refund, or while a refund from a change
 to the booking would, with the note, pass what was paid: the message says what to
 settle first.
 A retired note later voided in Xero is a voided note: its row offers the

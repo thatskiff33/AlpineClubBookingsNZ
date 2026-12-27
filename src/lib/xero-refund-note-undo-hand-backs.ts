@@ -107,8 +107,9 @@ function describe({ payment, format }: UndoHandBackQuestion, item: OpenItem): st
 /**
  * What to do about the item. Only a cancellation's own goes back on the queue for less than it was dismissed at, and only
  * down to what the payment still holds. Where the cancellation gives back part of what was paid that can still be more than
- * is owed, so the treasurer works the amount out first. A smaller one goes back by a refund request, which the approval
- * refuses on a payment marked paid by hand (`refund-requests/[id]/route.ts`): the app has no way to pay that one.
+ * is owed, so the treasurer works the amount out first. A smaller one goes back by a refund appeal, which only the member
+ * or a Full Admin can raise, and which the approval refuses on a payment marked paid by hand
+ * (`refund-requests/[id]/route.ts`): the app has no way to pay that one.
  */
 function wayOn(item: OpenItem, { payment }: UndoHandBackQuestion): string {
   if (cannotBeDismissed(item)) {
@@ -120,8 +121,8 @@ function wayOn(item: OpenItem, { payment }: UndoHandBackQuestion): string {
   }
   if (item.amountCents === null) return `${dismiss} Then put the item back on the queue if it still needs checking.`;
   const smaller = payment.manuallyMarkedPaidAt
-    ? "have the treasurer settle it, because a refund request cannot be approved on a payment marked paid by hand."
-    : "make a refund request on the booking for the amount owed and approve it.";
+    ? "have the treasurer settle it, because a refund appeal cannot be approved on a payment marked paid by hand."
+    : "have the member, or a Full Admin for them, use Request Refund Appeal on the booking for the amount owed, then approve it.";
   return `${dismiss} Then have the treasurer work out what is owed now that the note's refund counts. Put back on the queue, the item returns at its old amount, or at what the payment still holds if that is less, so put it back only if that is the amount owed. If less is owed, leave it dismissed and ${smaller}`;
 }
 

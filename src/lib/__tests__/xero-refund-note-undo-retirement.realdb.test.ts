@@ -1545,6 +1545,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       afterEach(async () => {
         vi.restoreAllMocks();
         await db.booking.update({ where: { id: BOOKING_ID }, data: { totalPriceCents: PAID, finalPriceCents: PAID, organiserSettled: false, parentBookingId: null } });
+        await db.member.update({ where: { id: MEMBER_ID }, data: { canLogin: false } });
       });
 
       /** The $400 payment with its note retired, or counted again first; then the booking cancelled. */
@@ -1558,11 +1559,13 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       }
       const own = () => db.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING_ID, occurrenceKey: null }, select: { id: true, status: true, amountCents: true } });
       const sentByHand = async () => (await db.manualRefundTask.aggregate({ where: { bookingId: BOOKING_ID, status: "COMPLETED" }, _sum: { amountCents: true } }))._sum.amountCents ?? 0;
-      /** An officer makes the refund request on the booking page, and finance approves it. */
+      /** The member asks for the amount on the booking's page, as the message says, and finance approves it. */
       async function requestAndApprove(cents: number) {
         const { NextRequest } = await import("next/server");
         const { POST } = await import("@/app/api/bookings/[id]/refund-request/route");
-        await asOfficer();
+        await db.member.update({ where: { id: MEMBER_ID }, data: { canLogin: true } });
+        vi.spyOn(await import("@/lib/email"), "sendEmail").mockResolvedValue(undefined as never);
+        raceSession.current = { user: { id: MEMBER_ID, email: `${MEMBER_ID}@example.invalid`, role: "USER", accessRoles: [{ role: "USER" }], active: true } };
         const made = await POST(new NextRequest(`http://localhost/api/bookings/${BOOKING_ID}/refund-request`, {
           method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "Half of what was left", requestedAmountCents: cents }),
         }), { params: Promise.resolve({ id: BOOKING_ID }) });
@@ -1598,12 +1601,12 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
         const approved = await requestAndApprove(HALF_OF_LEFT);
         if (kind === BY_HAND) {
           // The stated limit: the app has no way to pay a smaller amount here, so the treasurer settles it.
-          expect(message).toContain("If less is owed, leave it dismissed and have the treasurer settle it, because a refund request cannot be approved on a payment marked paid by hand.");
+          expect(message).toContain("If less is owed, leave it dismissed and have the treasurer settle it, because a refund appeal cannot be approved on a payment marked paid by hand.");
           expect(approved.status).toBe(409);
           expect(await sentByHand()).toBe(0);
           return;
         }
-        expect(message).toContain("If less is owed, leave it dismissed and make a refund request on the booking for the amount owed and approve it.");
+        expect(message).toContain("If less is owed, leave it dismissed and have the member, or a Full Admin for them, use Request Refund Appeal on the booking for the amount owed, then approve it.");
         expect(approved.status).toBe(200);
         const request = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING_ID, status: "OPEN" }, select: { id: true, occurrenceKey: true, amountCents: true } });
         expect(request).toMatchObject({ occurrenceKey: expect.stringMatching(/^refund-request-hand-back:/), amountCents: HALF_OF_LEFT });

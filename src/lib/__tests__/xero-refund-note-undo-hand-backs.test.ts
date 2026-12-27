@@ -141,8 +141,8 @@ describe("openHandBackRefusal", () => {
     const WORK_OUT = "Then have the treasurer work out what is owed now that the note's refund counts. Put back on the queue, the item returns at its old amount, or at what the payment still holds if that is less, so put it back only if that is the amount owed.";
 
     it.each([
-      ["a refund request", false, "If less is owed, leave it dismissed and make a refund request on the booking for the amount owed and approve it."],
-      ["the treasurer, where the payment was marked paid by hand", true, "If less is owed, leave it dismissed and have the treasurer settle it, because a refund request cannot be approved on a payment marked paid by hand."],
+      ["a refund appeal", false, "If less is owed, leave it dismissed and have the member, or a Full Admin for them, use Request Refund Appeal on the booking for the amount owed, then approve it."],
+      ["the treasurer, where the payment was marked paid by hand", true, "If less is owed, leave it dismissed and have the treasurer settle it, because a refund appeal cannot be approved on a payment marked paid by hand."],
     ] as const)("MUTATION: sends a smaller amount owed on a cancellation's to %s", async (_name, markedPaid, smaller) => {
       // Too much, and one that fits but was worked out without the refund: the same advice.
       for (const cents of [28_001, 20_000]) await expect(refusal([{ key: null, cents, at: JUNE_25 }], { markedPaid })).resolves.toContain(`${DISMISS} ${WORK_OUT} ${smaller} Nothing was changed.`);
