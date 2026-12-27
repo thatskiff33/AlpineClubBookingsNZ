@@ -9784,7 +9784,9 @@ runner claims and holds it, and its close takes no Payment row: the row is then
 paid by its own request, the refund it was held on is spare again, and another
 debt sent meanwhile on the strength of that hold has gone (ALP-1196). And a
 failure recorded between a live run's two writes, the reason and then the failed
-row, leaves the words it wrote first, and nobody is told.
+row, leaves the words it wrote first, and nobody is told. Last, on a row of
+several slices closed only in part by bank, a dashboard refund recorded before the
+close and marked on the row after it can be missed.
 
 Counterparts reconciled for ALP-1129: #6088, #6049, #6047, #6045, #6027, #5949,
 #5918, #5906, #5887 and #5799, and by file also #6022, #5981 and #5939. None of
