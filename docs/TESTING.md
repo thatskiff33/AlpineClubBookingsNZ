@@ -1347,7 +1347,7 @@ The gate reads only the files a step names, not what they import or start.
 (ALP-1232) go further for the two jobs that check out one commit: they fail when
 a step runs git, or when a suite, a test file it imports, or a script under
 `scripts/` or `prisma/` that it starts calls git. Neither follows the
-application code a suite imports, nor a shell script.
+application code a suite imports, a script a step runs, or a shell script.
 
 The fix when it fails is `fetch-depth: 0` on that job's checkout step. It is
 **not** making the test skip when history is missing: a test that quietly

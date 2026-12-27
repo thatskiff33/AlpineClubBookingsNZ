@@ -251,8 +251,9 @@ describe("classifying a `run:` script", () => {
     expect(classifyRunScript(REALDB_SHARD_RUN.join("\n")).map(({ kind }) => kind)).toEqual(["realdb-shard"]);
   });
 
-  // MUTATION (ALP-1232): `runsRealdbShard` returning true for any "${files[@]}" fails every
-  // case but the last three; without its positional check those three fail too.
+  // MUTATION (ALP-1232): `runsRealdbShard` returning true for any "${files[@]}" fails the
+  // first eight, and dropping its positional check fails "beside another path", each with
+  // "expected [ 'realdb-shard' ] to deeply equal [ 'full-suite' ]".
   it.each([
     ["never filled", (lines) => lines.toSpliced(1, 2)],
     ["filled from another command", (lines) => lines.with(1, "files_text=$(git ls-files)")],
