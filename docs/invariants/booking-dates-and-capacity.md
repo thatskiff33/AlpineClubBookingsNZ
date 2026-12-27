@@ -1693,8 +1693,8 @@ capacity or double-booking violation.
 
 ### INV-CAP-041
 
-- **A waitlist position is derived on read from the offer order, and nothing
-  stores it** (#5402, owner decision 22 Nov 2026). `src/lib/waitlist-queue.ts`
+- **Waitlist positions are derived on read from offer order, never stored**
+  (#5402, owner decision 22 Nov 2026). `src/lib/waitlist-queue.ts`
   owns the queue: the candidate filter (`WAITLISTED`, active lodge, "No
   emails" off, half-open overlap), the join order `(createdAt, id)`, and the
   own-lodge versus cross-lodge ordering `processWaitlistForDates` walks. Every
