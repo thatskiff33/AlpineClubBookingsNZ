@@ -247,6 +247,28 @@ export function stripSqlComments(sql: string): string {
   return out;
 }
 
+/**
+ * The statements in `sql` with their comments blanked, and whether the first is
+ * `BEGIN;` and the last is `COMMIT;`: the file's own outer transaction. The pair
+ * is left out of `inner`, so any transaction control still in there is a second
+ * one. The `BEGIN` of a `DO $$ BEGIN ... END $$` block is inside a statement,
+ * never one itself.
+ *
+ * For reading only: `inner` has lost its comments, so never execute it.
+ */
+export function readOuterTransaction(sql: string): {
+  enveloped: boolean;
+  inner: string[];
+} {
+  const statements = splitSqlStatements(sql).map((statement) =>
+    stripSqlComments(statement).trim(),
+  );
+  const enveloped =
+    /^BEGIN\s*;$/i.test(statements[0] ?? "") &&
+    /^COMMIT\s*;$/i.test(statements.at(-1) ?? "");
+  return { enveloped, inner: enveloped ? statements.slice(1, -1) : statements };
+}
+
 /** True when a chunk holds something other than whitespace and comments. */
 function hasExecutableText(statement: string): boolean {
   let index = 0;
