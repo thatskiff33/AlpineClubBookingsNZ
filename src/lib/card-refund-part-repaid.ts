@@ -1,0 +1,195 @@
+/**
+ * ALP-1203 (INV-PAY-190): THE PLAN OF A CARD REFUND PART OF WHICH A HAND-MADE STRIPE REFUND PAID.
+ *
+ * An officer says which debt such a refund repaid. Where its cents cover part of a slice, the slice is cut in two: the piece the
+ * refund paid, marked with it on the refund's own charge, and the rest, which the app still owes on the slice's charge. Both
+ * remember the request the slice stood for (`cutFrom`), so an Undo puts it back and a refund made under it is still found.
+ *
+ * THE KEYS. The rest is sent under the key its own cents build (`<prefix>_<charge>_<cents>`), so asking twice makes one refund.
+ * Two pieces of one plan never share a key: the hand-paid piece, which nothing sends, takes the next suffix where it would clash
+ * with the rest, and the rest takes one only where a request of the row's own already stands on that key.
+ *
+ * THE ORDER OF THE SLICES. The rest keeps the slice's place and each hand-paid piece goes to the end, so the slice any other answer
+ * names stays where that answer says it is. Pure: the settlement and the Undo read and write under the Payment row's lock.
+ */
+import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
+import { nextRefusedRefundKeySuffix, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { parseRefundAllocationPlan, type FormerRefundRequest, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+
+/** A card refund row as its plan is cut: what its keys are built from, and what it owes. */
+export interface CutRow {
+  id: string;
+  type: string;
+  idempotencyKey: string;
+  stripeKeyPrefix: string | null;
+  bookingId: string;
+  amountCents: number;
+  allocationPlan: unknown;
+  paymentTransactionId: string | null;
+}
+
+/** Cents of one hand-made refund that fall on a row. */
+export interface RepaidCents {
+  stripeRefundId: string;
+  /** The charge the refund was made on. */
+  paymentTransactionId: string;
+  cents: number;
+}
+
+/**
+ * The slices a row would send. A superseded payment's refund that keeps no plan sends one request, for its whole amount on its own
+ * charge, under the row's bare key (`bare`). Null for any other row with no plan: nothing says what it would send.
+ */
+export function planToCut(row: CutRow): { plan: RefundAllocationSlice[]; bare: boolean } | null {
+  const plan = parseRefundAllocationPlan(row.allocationPlan);
+  if (plan) return { plan, bare: false };
+  if (row.type !== "REFUND_SUPERSEDED_PAYMENT" || !row.paymentTransactionId) return null;
+  return { plan: [{ paymentTransactionId: row.paymentTransactionId, amountCents: row.amountCents }], bare: true };
+}
+
+const unpaid = (slice: RefundAllocationSlice) => !slice.madeRefundId && !slice.owedAgain;
+const without = (slice: RefundAllocationSlice, ...fields: (keyof RefundAllocationSlice)[]): RefundAllocationSlice =>
+  Object.fromEntries(Object.entries(slice).filter(([field]) => !fields.includes(field as keyof RefundAllocationSlice))) as unknown as RefundAllocationSlice;
+
+/** The slice on the first key of its cents that nothing else stands on. */
+function onFreeKey(prefix: string, slice: RefundAllocationSlice, taken: ReadonlySet<string>): RefundAllocationSlice {
+  let next = without(slice, "stripeKeySuffix");
+  while (taken.has(refundSliceStripeIdempotencyKey(prefix, next))) next = { ...next, stripeKeySuffix: nextRefusedRefundKeySuffix(next.stripeKeySuffix) };
+  return next;
+}
+
+/** Marks the slice with the refund, of whose cents it takes `cents`: whole where that is all of it, cut in two where it is part. */
+function payFromSlice(prefix: string, plan: readonly RefundAllocationSlice[], bare: boolean, index: number, refund: RepaidCents, cents: number): RefundAllocationSlice[] {
+  const slice = plan[index]!;
+  const whole = cents === slice.amountCents;
+  // Stripe made this very request by another hand: the mark alone says so, as for every exact match.
+  if (whole && !bare && slice.paymentTransactionId === refund.paymentTransactionId) {
+    return plan.map((each, at) => (at === index ? { ...each, madeRefundId: refund.stripeRefundId } : each));
+  }
+  const former: FormerRefundRequest = {
+    paymentTransactionId: slice.paymentTransactionId,
+    amountCents: slice.amountCents,
+    stripeKey: bare ? prefix : refundSliceStripeIdempotencyKey(prefix, slice),
+  };
+  const cutFrom = [...(slice.cutFrom ?? []), former];
+  const taken = new Set([...plan.flatMap((each, at) => (at === index ? [] : [refundSliceStripeIdempotencyKey(prefix, each)])), ...cutFrom.map((each) => each.stripeKey)]);
+  const paid = { paymentTransactionId: refund.paymentTransactionId, amountCents: cents, madeRefundId: refund.stripeRefundId, cutFrom };
+  if (whole) return plan.map((each, at) => (at === index ? { ...onFreeKey(prefix, { ...each, ...paid }, taken) } : each));
+  const rest = onFreeKey(prefix, { ...slice, amountCents: slice.amountCents - cents, cutFrom }, taken);
+  const piece = onFreeKey(prefix, paid, new Set([...taken, refundSliceStripeIdempotencyKey(prefix, rest)]));
+  return [...plan.map((each, at) => (at === index ? rest : each)), piece];
+}
+
+/** The unpaid slices these cents land on, each with what it takes: the refund's own slice first, then whole ones, then part of one. */
+function landingSlices(plan: readonly RefundAllocationSlice[], refund: RepaidCents): { index: number; cents: number }[] {
+  const open = plan.flatMap((slice, index) => (unpaid(slice) ? [{ slice, index }] : []));
+  const own = open.find(({ slice }) => slice.paymentTransactionId === refund.paymentTransactionId && slice.amountCents === refund.cents);
+  if (own) return [{ index: own.index, cents: refund.cents }];
+  const lands: { index: number; cents: number }[] = [];
+  let left = refund.cents;
+  for (const { slice, index } of open) {
+    if (left < slice.amountCents) continue;
+    lands.push({ index, cents: slice.amountCents });
+    left -= slice.amountCents;
+  }
+  const part = left > 0 ? open.find(({ index }) => !lands.some((each) => each.index === index)) : undefined;
+  return part ? [...lands, { index: part.index, cents: left }] : lands;
+}
+
+/** Whether these cents would land on a slice this rejects (`sliceResendsAFailure`): its money is another refund's story. */
+export function landsOn(row: CutRow, refunds: readonly RepaidCents[], rejects: (slice: RefundAllocationSlice) => boolean): boolean {
+  const from = planToCut(row);
+  if (!from) return false;
+  let { plan } = from;
+  for (const refund of refunds) {
+    if (landingSlices(plan, refund).some(({ index }) => rejects(plan[index]!))) return true;
+    plan = planPaidBy({ ...row, allocationPlan: plan }, [refund]) ?? plan;
+  }
+  return false;
+}
+
+/** The row's plan with these refunds' cents paid off it, whole slices first. Null where the row has no plan to cut. */
+export function planPaidBy(row: CutRow, refunds: readonly RepaidCents[]): RefundAllocationSlice[] | null {
+  const from = planToCut(row);
+  if (!from) return null;
+  const prefix = cardRefundOperationStripeKeyPrefix(row);
+  let { plan, bare } = from;
+  for (const refund of refunds) {
+    for (const { index, cents } of landingSlices(plan, refund)) {
+      plan = payFromSlice(prefix, plan, bare, index, refund, cents);
+      bare = false;
+    }
+  }
+  return plan;
+}
+
+/** The suffix a former request's key carries after its first generation's. */
+const suffixOf = (prefix: string, former: FormerRefundRequest) => {
+  const first = refundSliceStripeIdempotencyKey(prefix, former);
+  return former.stripeKey === first ? {} : { stripeKeySuffix: former.stripeKey.slice(first.length + 1) };
+};
+
+/** A slice as it stood for this request, with its former ones before it. */
+const requestAgain = (prefix: string, slice: RefundAllocationSlice, former: FormerRefundRequest, before: readonly FormerRefundRequest[]): RefundAllocationSlice => ({
+  ...without(slice, "stripeKeySuffix", "madeRefundId", "cutFrom"),
+  paymentTransactionId: former.paymentTransactionId,
+  amountCents: former.amountCents,
+  ...suffixOf(prefix, former),
+  ...(before.length > 0 ? { cutFrom: [...before] } : {}),
+});
+
+/**
+ * The plan with this refund's cents owed again: its mark off a slice it paid whole, and each piece cut for it folded back. Where no
+ * other refund paid a piece of the same slice, the slice and its key are as they were; otherwise the rest grows by those cents.
+ * `plan` is null where the row stored none before it was cut.
+ */
+export function planWithoutRefund(row: CutRow, refundId: string): { plan: RefundAllocationSlice[] | null } {
+  const prefix = cardRefundOperationStripeKeyPrefix(row);
+  let plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
+  for (;;) {
+    const at = plan.findIndex((slice) => slice.madeRefundId === refundId);
+    if (at < 0) return { plan };
+    const piece = plan[at]!;
+    const whole = piece.cutFrom?.[0];
+    if (!whole) {
+      plan = plan.map((slice, index) => (index === at ? without(slice, "madeRefundId", "ownRefundIds") : slice));
+      continue;
+    }
+    const family = plan.flatMap((slice, index) => (slice.cutFrom?.[0]?.stripeKey === whole.stripeKey ? [index] : []));
+    const first = family[0]!;
+    if (family.every((index) => unpaid(plan[index]!) || plan[index]!.madeRefundId === refundId)) {
+      if (whole.stripeKey === prefix) return { plan: null };
+      const restored = requestAgain(prefix, plan[first]!, whole, []);
+      plan = plan.flatMap((slice, index) => (index === first ? [restored] : family.includes(index) ? [] : [slice]));
+      continue;
+    }
+    const rest = family.find((index) => unpaid(plan[index]!));
+    const amountCents = piece.amountCents + (rest === undefined ? 0 : plan[rest]!.amountCents);
+    const formers = (rest === undefined ? piece : plan[rest]!).cutFrom!;
+    // The cents one of its earlier requests asked for: that request is put back.
+    const again = formers.findIndex((former) => former.amountCents === amountCents && former.paymentTransactionId === whole.paymentTransactionId);
+    const keeps = rest === undefined ? at : Math.min(at, rest);
+    const others = plan.flatMap((slice, index) => (index === at || index === rest ? [] : [refundSliceStripeIdempotencyKey(prefix, slice)]));
+    const grown = again > 0
+      ? requestAgain(prefix, plan[keeps]!, formers[again]!, formers.slice(0, again))
+      : onFreeKey(prefix, { ...without(plan[keeps]!, "madeRefundId"), paymentTransactionId: whole.paymentTransactionId, amountCents, cutFrom: formers }, new Set([...others, ...formers.map((each) => each.stripeKey)]));
+    plan = plan.flatMap((slice, index) => (index === keeps ? [grown] : index === at || index === rest ? [] : [slice]));
+  }
+}
+
+/** The slices of a row marked with this refund. */
+export function slicesPaidBy(allocationPlan: unknown, refundId: string): { slice: RefundAllocationSlice; sliceIndex: number }[] {
+  return (parseRefundAllocationPlan(allocationPlan) ?? []).flatMap((slice, sliceIndex) => (slice.madeRefundId === refundId ? [{ slice, sliceIndex }] : []));
+}
+
+/** `INV-SSOT`: the charge a slice's debt is owed on: a hand-paid piece stands on that refund's charge, not on its own debt's. */
+export const chargeOwedOn = (slice: RefundAllocationSlice): string => slice.cutFrom?.[0]?.paymentTransactionId ?? slice.paymentTransactionId;
+
+/**
+ * `INV-SSOT`: what the app itself sends of a row: its amount less the slices paid by refunds an officer said were made by hand. What
+ * the member is told, the booking's history and the notes to Xero all read it, so none says the app sent what a person did.
+ */
+export function appSentCents(row: { amountCents: number; allocationPlan: unknown }, madeByHand: ReadonlySet<string>): number {
+  const byHand = (parseRefundAllocationPlan(row.allocationPlan) ?? []).filter((slice) => slice.madeRefundId && madeByHand.has(slice.madeRefundId));
+  return Math.max(0, row.amountCents - byHand.reduce((sum, slice) => sum + slice.amountCents, 0));
+}
