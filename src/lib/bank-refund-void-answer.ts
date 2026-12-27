@@ -346,7 +346,7 @@ async function recordRetirementUndoneInTransaction(
       },
     });
     const others = links.filter((row) => row.id !== link.id && isStandingRetirement(row) && (row.localModel !== "Payment" || row.localId === paymentId));
-    await restoreRetiredRefundNoteLinks(tx, others, note);
+    await restoreRetiredRefundNoteLinks(tx, others, note, taskId);
   }
   await tx.manualRefundTask.update({ where: { id: taskId }, data: { occurrenceKey: bankRefundVoidUndoneOccurrenceKey(paymentId, note.creditNoteId, taskId) } });
 }

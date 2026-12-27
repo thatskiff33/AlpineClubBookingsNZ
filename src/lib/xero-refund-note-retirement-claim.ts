@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { PaymentSource, type Prisma } from "@prisma/client";
 
 import { BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE, bankRefundVoidFollowUpOccurrenceKey, bankRefundVoidPickKeyPrefix } from "@/lib/bank-refund-void-follow-up-key";
 import {
@@ -14,11 +14,14 @@ import {
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
+import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { readRefundRequestIdFromPayload, REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { rerunnableOperationWhere } from "@/lib/xero-active-operation-statuses";
 import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { asRecord } from "@/lib/xero-json";
 import { readRetiredNotFoundInXero, RETIRED_NOT_FOUND_IN_XERO_KEY } from "@/lib/xero-missing-refund-note";
+import { XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
 import {
   isRefundCreditNoteLinkCancelledInXero,
@@ -33,6 +36,7 @@ import {
   xeroCreditNoteSnapshotMetadata,
 } from "@/lib/xero-refund-note-status";
 import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
+import { linkReviewTaskId, queuedReviewTaskId } from "@/lib/xero-review-task-key";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
 /**
@@ -45,7 +49,7 @@ import { upsertXeroObjectLink } from "@/lib/xero-sync";
 /** A note's link as the retirement and its undo read it. */
 const STORED_REFUND_NOTE_LINK_SELECT = {
   id: true, localModel: true, localId: true, xeroObjectType: true, xeroObjectId: true, xeroObjectNumber: true,
-  role: true, active: true, metadata: true, createdAt: true, updatedAt: true,
+  role: true, active: true, metadata: true, createdAt: true,
 } as const satisfies Prisma.XeroObjectLinkSelect;
 
 export type StoredRefundNoteLink = Prisma.XeroObjectLinkGetPayload<{ select: typeof STORED_REFUND_NOTE_LINK_SELECT }>;
@@ -83,6 +87,11 @@ export function changedWhileUndoingMessage(number: string | null): string {
   return `${retiredNoteName(number)} changed while its retirement was being undone, so nothing was changed. Refresh the page and try again.`;
 }
 
+/** The refusal while a create queued, running or failed and retryable could make a second note for the refund. */
+function noteWaitingMessage(where: string, number: string | null): string {
+  return `Another credit note for ${where} is waiting to be made in Xero, or its attempt failed and can be retried. Let it finish, or settle it on the Xero operations page, then undo the retirement of ${number ?? "this credit note"}. Nothing was changed.`;
+}
+
 /** What each answer already recorded on a retired note's link says replaced it; an answer absent here replaced nothing. */
 const REPLACED_BY_ANSWER: Partial<Record<BankRefundVoidMarkerOutcome, string>> = {
   "fresh-note": "an officer had a new credit note made for its refund",
@@ -117,6 +126,47 @@ export async function retiredLinkFigureCents(
 }
 
 /**
+ * What a booking change's note was replaced by, if anything: `"recorded"`, a newer note on the change, or `"waiting"`, a
+ * create that could still make one. An edit's own note and a review task's share stand side by side on one change
+ * (#3791), so only a note of the SAME scope replaces it. A queued retry needs no look of its own: the create it retries
+ * is still failed and retryable, so it is found here, and that row is the one that names the scope.
+ */
+async function bookingChangeNoteReplacement(db: Db, link: StoredRefundNoteLink, since: Date): Promise<"recorded" | "waiting" | null> {
+  const { localModel, localId, xeroObjectType, xeroObjectId, role } = link;
+  const scope = linkReviewTaskId(link);
+  const newer = await db.xeroObjectLink.findMany({
+    where: { localModel, localId, xeroObjectType, role, active: true, xeroObjectId: { not: xeroObjectId }, createdAt: { gte: since } },
+    select: { metadata: true },
+  });
+  if (newer.some((other) => linkReviewTaskId(other) === scope)) return "recorded";
+  const creates = await db.xeroSyncOperation.findMany({
+    where: {
+      direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel, localId,
+      AND: [rerunnableOperationWhere(), { OR: [{ xeroObjectId: null }, { xeroObjectId: { not: xeroObjectId } }] }],
+    },
+    select: { queueType: true, requestPayload: true },
+  });
+  // The change's account-credit note shares the anchor and records no refund.
+  return creates.some((row) => row.queueType !== XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE && queuedReviewTaskId(row) === scope) ? "waiting" : null;
+}
+
+/** Whether a live note, or one an officer resolved by hand, was recorded on the payment since the retirement. */
+async function newerPaymentNote(db: Db, paymentId: string, since: Date): Promise<boolean> {
+  const live = (await refundNoteIdSets(paymentId, db)).live;
+  const newerLink = await db.xeroObjectLink.findFirst({
+    where: { id: { in: (await readRefundNoteLinks(paymentId, db)).filter((other) => live.has(other.xeroObjectId)).map((other) => other.id) }, createdAt: { gte: since } }, select: { id: true },
+  });
+  if (newerLink) return true;
+  return (await db.xeroSyncOperation.findFirst({ where: { ...paymentRefundNoteCreateRowsWhere(paymentId), manuallyResolvedAt: { gte: since } }, select: { id: true } })) !== null;
+}
+
+/** On a card payment, the refunds a refund note may answer; null for a bank payment, whose refund detail is that figure. */
+async function cardCashCents(db: Db, paymentId: string): Promise<number | null> {
+  const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true, source: true } });
+  return payment?.source === PaymentSource.STRIPE ? (await resolveRefundNoteEligibleCash(payment, db)).eligibleCashCents : null;
+}
+
+/**
  * Refuses an undo of a note that was REPLACED since it was retired, or whose refund someone has settled another way:
  * counting it again would record one refund twice. Read by both writers under their locks, and unlocked beforehand so an
  * officer hears it before anything moves. `completingTaskId` is the follow-up the caller is closing in this transaction.
@@ -133,11 +183,9 @@ export async function refuseReplacedRetiredNote(
   const since = retiredAt ? new Date(retiredAt) : link.createdAt;
 
   if (link.localModel !== "Payment") {
-    const newer = await db.xeroObjectLink.findFirst({
-      where: { localModel: link.localModel, localId: link.localId, xeroObjectType: link.xeroObjectType, role: link.role, active: true, xeroObjectId: { not: link.xeroObjectId }, createdAt: { gte: since } },
-      select: { id: true },
-    });
-    if (newer) replaced("another credit note was recorded for the same booking change");
+    const replacement = await bookingChangeNoteReplacement(db, link, since);
+    if (replacement === "recorded") replaced("another credit note was recorded for the same booking change");
+    if (replacement === "waiting") refuse(noteWaitingMessage("this booking change", link.xeroObjectNumber));
     return;
   }
 
@@ -156,7 +204,7 @@ export async function refuseReplacedRetiredNote(
   // A create still queued, running or replayable could raise a second note for the refund. A cancelled note cannot be raised again.
   const cancelledNoteIds = [...new Set([link.xeroObjectId, ...(await refundNoteIdSets(paymentId, db)).cancelled])];
   if (await findBlockingRefundCreditNoteOperationId(paymentId, db, { ignoreXeroObjectIds: cancelledNoteIds })) {
-    refuse(`Another credit note for this payment is waiting to be made in Xero, or its attempt failed and can be retried. Let it finish, or settle it on the Xero operations page, then undo the retirement of ${link.xeroObjectNumber ?? "this credit note"}. Nothing was changed.`);
+    refuse(noteWaitingMessage("this payment", link.xeroObjectNumber));
   }
 
   if (link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE) {
@@ -172,16 +220,15 @@ export async function refuseReplacedRetiredNote(
   const cashCents = Math.max(0, detail._sum.refundedAmountCents ?? 0) + followUps.reduce((sum, task) => sum + Math.max(0, task.amountCents ?? 0), 0);
   if (cashCents > 0) {
     const coveredElsewhereCents = await sumRefundCreditNoteCoverageCents(paymentId, resolved, db);
-    if (coveredElsewhereCents + input.amountCents > cashCents) replaced("with it, this payment's credit notes would come to more than was refunded");
-    return;
+    const withThisCents = coveredElsewhereCents + input.amountCents;
+    if (withThisCents > cashCents) replaced("with it, this payment's credit notes would come to more than was refunded");
+    // A card payment's refund detail also holds what went back as account credit, which no refund note answers. Above the
+    // cash alone, a note recorded since the retirement replaced this one; with none, the cover stood that way before it.
+    const cardCents = await cardCashCents(db, paymentId);
+    if (cardCents === null || withThisCents <= cardCents) return;
   }
-  // No refund on the payment's own records to measure against (a refund known only from its note): any later note replaced it.
-  const live = (await refundNoteIdSets(paymentId, db)).live;
-  const newerLink = await db.xeroObjectLink.findFirst({
-    where: { id: { in: (await readRefundNoteLinks(paymentId, db)).filter((other) => live.has(other.xeroObjectId)).map((other) => other.id) }, createdAt: { gte: since } }, select: { id: true },
-  });
-  const newerResolved = await db.xeroSyncOperation.findFirst({ where: { ...paymentRefundNoteCreateRowsWhere(paymentId), manuallyResolvedAt: { gte: since } }, select: { id: true } });
-  if (newerLink || newerResolved) replaced("another credit note was recorded for this payment");
+  // Or no refund on the payment's own records to measure against (one known only from its note): any later note replaced it.
+  if (await newerPaymentNote(db, paymentId, since)) replaced("another credit note was recorded for this payment");
 }
 
 /** What the retirement, and the void follow-ups that read it as one, wrote on a link: all of it goes with the retirement. */
@@ -247,8 +294,13 @@ export async function restoreRetiredRefundNoteLink(tx: Db, link: StoredRefundNot
   }
 }
 
-/** Restore the retired links no follow-up is named on, together: every one is asked whether it was replaced before any is written. */
-export async function restoreRetiredRefundNoteLinks(tx: Db, links: readonly StoredRefundNoteLink[], note: LiveRefundNoteReading & { amountCents: number }): Promise<void> {
-  for (const link of links) await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents });
+/**
+ * Restore the retired links no follow-up is named on, together: every one is asked whether it was replaced before any is
+ * written. `completingTaskId` is the follow-up the caller is closing beside them, which replaced nothing.
+ */
+export async function restoreRetiredRefundNoteLinks(
+  tx: Db, links: readonly StoredRefundNoteLink[], note: LiveRefundNoteReading & { amountCents: number }, completingTaskId?: string,
+): Promise<void> {
+  for (const link of links) await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents, completingTaskId });
   for (const link of inRestoreOrder(links)) await restoreRetiredRefundNoteLink(tx, link, note);
 }
