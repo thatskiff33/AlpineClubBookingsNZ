@@ -15,6 +15,8 @@ export interface OverlapMarkDetailFields {
   overlapGrantRequestId?: string | null;
   overlapGrantRequest?: { amountCents: number; createdAt: string; reviewedAt: string | null } | null;
   overlapXeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT"; documentDate: string | null; totalCents: number } | null;
+  /** What Xero held on the document at the last refresh, while the mark waits. */
+  overlapXeroFigures?: { remainingCents: number; readAt: string; leftOutsideAppCents: number | null } | null;
   overlapWithdrawnAt?: string | null;
   overlapWithdrawnReason?: string | null;
 }
@@ -34,12 +36,16 @@ export function AdjustmentRequestAmount({ request }: { request: OverlapMarkDetai
 export function OverlapMarkDetails({ request }: { request: OverlapMarkDetailFields }) {
   const format = useClubFormat();
   const clubTime = useClubTime();
-  const { overlapGrantRequest: grant, overlapXeroCashCredit: document } = request;
+  const { overlapGrantRequest: grant, overlapXeroCashCredit: document, overlapXeroFigures: figures } = request;
   if (!adjustmentIsOverlapMark(request) || !grant || !document) return null;
   const date = formatStayDateOrNull(document.documentDate, format);
+  const word = XERO_CASH_CREDIT_KIND_WORD[document.kind];
+  const left = figures && (figures.leftOutsideAppCents === null
+    ? "What has left it outside the app cannot be judged until the list is refreshed from Xero"
+    : `${formatCents(figures.leftOutsideAppCents, format)} of it had left Xero outside the app and is not covered by an approved mark`);
   return (
     <span className="block text-sm">
-      {`Grant of ${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, grant.reviewedAt ?? grant.createdAt)}, beside the Xero ${XERO_CASH_CREDIT_KIND_WORD[document.kind]} of ${formatCents(document.totalCents, format)}${date ? ` dated ${date}` : ""}. Approve ${OVERLAP_MARK_WHEN_TEXT}`}
+      {`Grant of ${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, grant.reviewedAt ?? grant.createdAt)}, beside the Xero ${word} of ${formatCents(document.totalCents, format)}${date ? ` dated ${date}` : ""}. ${figures ? `When Xero was last read, ${formatPayloadInstantDateTimeOrRaw(clubTime, figures.readAt)}, it held ${formatCents(figures.remainingCents, format)} on this ${word}. ${left}. ` : ""}Approve ${OVERLAP_MARK_WHEN_TEXT}`}
     </span>
   );
 }

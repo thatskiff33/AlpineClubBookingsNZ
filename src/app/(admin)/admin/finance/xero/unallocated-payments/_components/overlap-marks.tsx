@@ -94,7 +94,7 @@ export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: Ov
     <section aria-labelledby="xero-unallocated-payments-marks" className="space-y-2">
       <h2 id="xero-unallocated-payments-marks" className="text-sm font-medium">Marked as sorted in Xero</h2>
       <p className="text-sm text-muted-foreground">
-        Finance said an earlier grant was already dealt with in Xero, so this page does not ask for it to be deducted. Withdraw a mark made by mistake.
+        Finance said some or all of an earlier grant was already dealt with in Xero. Once a mark is approved, this page stops asking for the marked amount to be deducted. A mark still waiting for approval changes nothing yet. Withdraw a mark made by mistake.
       </p>
       <ul className="space-y-2">
         {marks.map((mark) => (

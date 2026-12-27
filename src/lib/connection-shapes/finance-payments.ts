@@ -16,6 +16,7 @@ import type {
   toAutoRefundedManualRefundTaskPayload,
 } from "@/lib/manual-refund-task-queue-payload";
 import type { AdminAdjustmentRequestListItem } from "@/lib/member-credit";
+import type { OverlapMarkXeroFigures } from "@/lib/xero-cash-credit-overlap-mark";
 import type { SettlementKind } from "@/lib/admin-operational-state";
 import type { OwnMoneyDocumentNotice, OwnMoneyReceiptAccountCodes } from "@/lib/admin-credit-grant-account";
 
@@ -175,6 +176,7 @@ export const CREDIT_APPROVALS_CONNECTION_SHAPE = connectionShapeFor<{ requests: 
     overlapGrantRequestId: true,
     overlapGrantRequest: { amountCents: true, createdAt: true, reviewedAt: true },
     overlapXeroCashCredit: { kind: true, documentDate: true, totalCents: true },
+    overlapXeroFigures: { remainingCents: true, readAt: true, leftOutsideAppCents: true },
     overlapWithdrawnAt: true,
     status: true,
     requestedById: true,
@@ -227,6 +229,8 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     overlapGrantRequestId: string | null;
     overlapGrantRequest: { amountCents: number; createdAt: Date; reviewedAt: Date | null } | null;
     overlapXeroCashCredit: { kind: string; documentDate: Date | null; totalCents: number } | null;
+    /** #5682: what Xero held on a mark's document at the last refresh. */
+    overlapXeroFigures: OverlapMarkXeroFigures | null;
     status: string;
     requestedById: string;
     createdAt: Date;
@@ -258,6 +262,7 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     overlapGrantRequestId: true,
     overlapGrantRequest: { amountCents: true, createdAt: true, reviewedAt: true },
     overlapXeroCashCredit: { kind: true, documentDate: true, totalCents: true },
+    overlapXeroFigures: { remainingCents: true, readAt: true, leftOutsideAppCents: true },
     status: true,
     requestedById: true,
     createdAt: true,

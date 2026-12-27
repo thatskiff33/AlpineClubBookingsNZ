@@ -255,10 +255,11 @@ describe("MemberCreditCard grant account (#4431)", () => {
         id: "req-mark", amountCents: 10_000, ownMoneyReceiptAccount: null, overlapGrantRequestId: "grant",
         overlapGrantRequest: { amountCents: 10_000, createdAt: "2026-06-19T00:00:00.000Z", reviewedAt: "2026-06-20T00:00:00.000Z" },
         overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01T00:00:00.000Z", totalCents: 30_000 },
+        overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000 },
       })],
     })} />);
     expect(screen.getByRole("cell", { name: "$100.00" })).not.toHaveClass("text-success-11");
-    expect(screen.getByText(/^Grant of \$100\.00 on .*beside the Xero overpayment of \$300\.00 dated/)).toBeInTheDocument();
+    expect(screen.getByText(/^Grant of \$100\.00 on .*beside the Xero overpayment of \$300\.00 dated/)).toHaveTextContent(/it held \$50\.00 on this overpayment\. \$250\.00 of it had left Xero outside the app/);
     expect(screen.queryByText(GRANT_ACCOUNT_MISSING_MESSAGE)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(onReviewAdjustment).toHaveBeenCalledWith("req-mark", "APPROVE");

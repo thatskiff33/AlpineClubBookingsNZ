@@ -36,7 +36,7 @@ import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
-import { conversionRoom, duplicateAdvice, readingIsSettled } from "@/lib/xero-cash-credit-backing";
+import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, XeroCashCreditBackingChangedError } from "@/lib/xero-cash-credit-backing";
 import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
 import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
@@ -60,6 +60,43 @@ export const OVERLAP_MARK_NOT_IN_FORCE_MESSAGE = "This mark is not in force, so 
 interface OverlapMark extends OverlapMarkNames {
   memberId: string;
   amountCents: number;
+}
+
+/** What the second officer checks a waiting mark against: the document as the last refresh read it from Xero. */
+export interface OverlapMarkXeroFigures {
+  /** Xero's balance on the document at that refresh. */
+  remainingCents: number;
+  /** When that refresh read it. */
+  readAt: Date;
+  /** What has left the document in Xero outside the app and no approved mark covers, or null while that cannot be judged. */
+  leftOutsideAppCents: number | null;
+}
+
+/**
+ * Per document id, the figures shown beside a waiting mark. They are the last
+ * refresh's: nothing here calls Xero, and the approval reads it fresh. What
+ * left outside the app is judged only on a reading the queue itself would
+ * judge (`readingIsSettled`), as the mark's cap is (`INV-SSOT`).
+ */
+export async function overlapMarkXeroFigures(db: Prisma.TransactionClient, xeroCashCreditIds: readonly string[]): Promise<Map<string, OverlapMarkXeroFigures>> {
+  const ids = [...new Set(xeroCashCreditIds)];
+  if (ids.length === 0) return new Map();
+  const [documents, backings] = await Promise.all([
+    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, remainingCents: true, syncedAt: true } }),
+    loadXeroCashCreditBacking(db, ids).catch((error: unknown) => {
+      if (error instanceof XeroCashCreditBackingChangedError) return null;
+      throw error;
+    }),
+  ]);
+  return new Map(documents.map((document) => {
+    const backing = backings?.get(document.id);
+    const settled = backing && readingIsSettled(conversionRoom(document.remainingCents, backing), backing, document.syncedAt);
+    return [document.id, {
+      remainingCents: document.remainingCents,
+      readAt: document.syncedAt,
+      leftOutsideAppCents: settled ? Math.max(0, backing.expectedInXeroCents - document.remainingCents) : null,
+    }] as const;
+  }));
 }
 
 /** Refuse a mark for more than the queue offers to mark for its grant, at this balance. */
