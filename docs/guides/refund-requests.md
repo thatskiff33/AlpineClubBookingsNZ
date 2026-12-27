@@ -228,8 +228,8 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    deducted since the grant without naming a duplicate (counting any since
    undone in Xero), and what left the document in Xero outside the app. If
    either already settled the duplicate, reject it. Money paid back to the
-   member does not settle it while they still have it twice. It cannot be
-   withdrawn once approved.
+   member, or used by hand in Xero for something they owe, does not settle it
+   while they still have it twice. It cannot be withdrawn once approved.
 
 ### Deducting credit that has a Xero note
 

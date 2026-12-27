@@ -8,11 +8,12 @@ import type { NamedDeductionLimit } from "@/lib/xero-cash-credit-backing";
 
 /**
  * What an officer puts back once ordinary and named deductions have both been made for one duplicate. One sum, however
- * much the member has spent. What a grant still holds back on the other document, and an app receipt, never convert
+ * much the member has spent. Money finance paid back, or used for what the member owes, reached them once more, so it is
+ * added before the total comes off: only what a grant covered of it is a duplicate. What a grant still holds back on the other document, and an app receipt, never convert
  * again, so that much is Goodwill credit: an own-money grant would be counted as one more duplicate.
  */
 export const putBackMessage = (word: string): string =>
-  `add up every deduction for this duplicate. Take off the duplicate itself, any of this ${word} paid back to the member, and anything already put back. What is left was taken twice, so put it back. The duplicate is the approved grants for this money plus what was converted from this ${word}, less its total, and never more than was converted. Put it back as Goodwill credit on the member's Account Credit card. But first, if an ordinary deduction took credit from another overpayment or prepayment, convert again there what this page offers, up to what it took from there and never more than goes back. Wait if the page says to convert once something finishes. Finance resolves on that one in Xero what went back as Goodwill credit instead, without paying it to the member.`;
+  `add up every deduction for this duplicate. Take off the duplicate itself and anything already put back. What is left was taken twice, so put it back. The duplicate is the approved grants for this money, plus what was converted from this ${word}, plus any of it paid back to the member or used by hand in Xero for something they owe, less this ${word}'s total. It is never more than the converted, paid back and used amounts together. Put what was taken twice back as Goodwill credit on the member's Account Credit card. But first, if an ordinary deduction took credit from another overpayment or prepayment, convert again there what this page offers, up to what it took from there and never more than goes back. Wait if the page says to convert once something finishes. Finance resolves on that one in Xero what went back as Goodwill credit instead, without paying it to the member.`;
 
 /** What clears an entry an ordinary deduction left listed, once a mark cannot. By name first: until then the grant holds the other document's room back too. */
 const deductByNameThenPutBack = (word: string): string => `use "Deduct the duplicate" for what this page asks. Once it is approved, ${putBackMessage(word)}`;

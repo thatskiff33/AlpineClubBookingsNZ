@@ -264,7 +264,8 @@ function follow(paid: Overpayment, log: string[]) {
     if (duplicate) {
       paid.deductByName(duplicate.grant, duplicate.deductible);
       log.push(`follow: named ${duplicate.deductible}`);
-      const beyond = paid.takenCents - paid.duplicateCents - paid.paidBack;
+      const duplicateCents = paid.duplicateCents + paid.paidBack;
+      const beyond = paid.takenCents - duplicateCents;
       if (beyond > 0) {
         paid.putBack(beyond);
         expect(paid.excess, `put back too much: ${log.join("; ")}`).toBe(0);

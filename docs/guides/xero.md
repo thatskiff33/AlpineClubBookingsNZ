@@ -938,7 +938,8 @@ $500 and $200.
 1. Check the member's credit history. The app cannot tell whether an ordinary
    deduction, or money settled in Xero, already dealt with the duplicate. If
    one did, do not deduct again: mark it as sorted. Money paid back to the
-   member does not deal with it while they still have it twice.
+   member, or used by hand in Xero for something they owe, does not deal with it
+   while they still have it twice.
 2. Under the advice, find the grant and click **Deduct the duplicate**. The
    amount starts at the most it can take. That is the least of what still reads
    as credited twice for that grant, the page's advice to deduct, and what the
@@ -952,8 +953,8 @@ $500 and $200.
    those already settled the duplicate. If it says Xero holds less than the
    converted credit still in the app, find out why first: this deduction may not
    explain that, yet once it is approved the page may stop listing it. If that
-   money was paid back to the member, deduct that much as well, with an ordinary
-   deduction on their **Account Credit** card. Approval reads the document from
+   money was paid back to the member, or used by hand in Xero for something they
+   owe, deduct that much as well, with an ordinary deduction on their **Account Credit** card. Approval reads the document from
    Xero again.
 4. The document then lists the amount as **already deducted in the app as a
    duplicate**. First convert anything the page still offers for the document and
@@ -1011,10 +1012,10 @@ To finish, answer the rest by name, then put back what was taken twice:
 2. Click **Deduct the duplicate** for what the page asks, and have it approved.
 3. Work out what to put back. Add up every deduction for this duplicate: the
    ordinary one and each one by name. Then take off:
-   - the duplicate itself: the approved grants for this money plus what was
-     converted from this document, less the document's total, and never more than
-     was converted
-   - any of this document's money paid back to the member
+   - the duplicate itself: the approved grants for this money, plus what was
+     converted from this document, plus any of it paid back to the member or used
+     by hand in Xero for something they owe, less the document's total. It is
+     never more than the converted, paid back and used amounts together
    - anything already put back.
 
    What is left was taken twice. If nothing is left, put nothing back.
@@ -1056,11 +1057,11 @@ Finance then settles the last $100 in Xero. The page asks for $100 to be
 deducted, but the member rightly holds $300. Mark it instead (#5682).
 
 Mark it only if the member no longer has the money twice, counting anything
-paid back to them. That is so when finance settled it in Xero, or when an
-ordinary deduction already took the duplicate off. If the $100 above was paid
-back to the member, they have it twice, even if they have
-spent the grant itself: [deduct the duplicate](#deducting-a-duplicate-by-name),
-and do not mark it.
+paid back to them or used by hand in Xero for something they owe. That is so
+when finance settled it in Xero in any other way, or when an ordinary deduction
+already took the duplicate off. If the $100 above was paid back to the member,
+they have it twice, even if they have spent the grant itself:
+[deduct the duplicate](#deducting-a-duplicate-by-name), and do not mark it.
 
 1. Under the advice, find the grant and click **Mark as sorted in Xero**. The
    amount starts at the most you can mark. That is the part of the grant beyond
