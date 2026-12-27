@@ -32,7 +32,7 @@ type Answer = () => Response | Promise<Response>;
 const QUEUE = {
   refreshedAt: "2026-06-30T14:00:00.000Z",
   rows: [
-    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "6f1e2c4a-9b3d-4e8f-a1c2-7d5b9e0f3a61", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], convertibleCents: 10_000, convertLimitedBy: null },
+    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "6f1e2c4a-9b3d-4e8f-a1c2-7d5b9e0f3a61", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], overlapMarks: [], convertibleCents: 10_000, convertLimitedBy: null },
   ],
 };
 

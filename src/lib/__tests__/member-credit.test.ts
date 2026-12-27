@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { adjustmentIsOverlapMark, NAMED_DEDUCTION_UNSUPPORTED_MESSAGE, OVERLAP_MARK_WHERE } from "@/lib/admin-credit-grant-account";
 import type { CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { matchesWhere } from "./support/prisma-where";
@@ -37,7 +38,8 @@ const prismaMock = {
   },
   adminCreditAdjustmentRequest: {
     create: vi.fn(),
-    findMany: vi.fn(),
+    findFirst: vi.fn(),
+    findMany: vi.fn<(args?: any) => Promise<any[]>>(async () => []),
     findUnique: vi.fn(),
     updateMany: vi.fn(),
   },
@@ -168,6 +170,8 @@ type PendingAdjustmentRequest = {
   grantAccount: "MEMBER_OWN_MONEY" | "GOODWILL" | null;
   xeroCashCreditId: string | null;
   ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" | "STRIPE_BANK" | null;
+  overlapGrantRequestId: string | null;
+  overlapXeroCashCreditId: string | null;
   reviewedById?: string;
   reviewedAt?: Date;
 };
@@ -186,6 +190,8 @@ function pendingRequest(
     grantAccount: "GOODWILL",
     xeroCashCreditId: null,
     ownMoneyReceiptAccount: null,
+    overlapGrantRequestId: null,
+    overlapXeroCashCreditId: null,
     ...overrides,
   };
 }
@@ -2236,7 +2242,7 @@ describe("converting a Xero overpayment into credit", () => {
     prismaMock.xeroCashCredit.findMany.mockResolvedValue([{ id: "cash-row", xeroContactId: "contact-1", documentDate: new Date("2026-06-10T00:00:00.000Z") }] as never);
     prismaMock.member.findMany.mockResolvedValue([{ id: "member-1", xeroContactId: "contact-1" }] as never);
     prismaMock.adminCreditAdjustmentRequest.findMany.mockResolvedValue([
-      { memberId: "member-1", amountCents: 2_500, reviewedAt: new Date("2026-06-12T00:00:00.000Z"), createdAt: new Date("2026-06-11T00:00:00.000Z") },
+      { memberId: "member-1", amountCents: 2_500, reviewedAt: new Date("2026-06-12T00:00:00.000Z"), createdAt: new Date("2026-06-11T00:00:00.000Z"), overlapMarks: [] },
     ] as never);
     try {
       const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
@@ -2300,6 +2306,150 @@ describe("converting a Xero overpayment into credit", () => {
     prismaMock.member.findUnique.mockResolvedValue({ xeroContactId: "contact-1" });
     await expect(createAdminAdjustmentRequest("member-1", 5_001, "Overpaid", "admin-1", "7d2f3c1e-8d2a-4c11-9f0e-2a3b4c5d6e7f", { xeroCashCreditId: "cash-row" }))
       .rejects.toThrow(/Only \$50\.00/);
+  });
+});
+
+// INV-PAY-187 (#5682): a mark that an overlap was sorted in Xero goes through the same two-person approval, and moves no
+// money. Its cap, races and withdrawal are proved in `xero-cash-credit-duplicate-warnings.realdb.test.ts`.
+describe("a mark that a grant's overlap was sorted in Xero", () => {
+  const SYNCED_AT = new Date("2026-06-30T00:00:00.000Z");
+  const CASH_ROW = { id: "cash-row", kind: "OVERPAYMENT", xeroDocumentId: "overpayment-1", xeroContactId: "contact-1", currencyCode: CLUB_FORMAT_TEST.currencyCode, remainingCents: 2_500, syncedAt: SYNCED_AT };
+  const names = { grantRequestId: "grant-1", xeroCashCreditId: "cash-row" };
+  const mark = pendingRequest({ description: "Refunded in Xero", grantAccount: null, overlapGrantRequestId: "grant-1", overlapXeroCashCreditId: "cash-row" });
+  const audited = () => prismaMock.auditLog.create.mock.calls.map((call) => (call[0] as { data: Record<string, string> }).data);
+
+  beforeEach(() => {
+    // $25 converted and a $25 grant, while Xero holds $25: the grant reads as credited twice.
+    vi.clearAllMocks();
+    prismaMock.memberCredit.groupBy.mockResolvedValue([]);
+    prismaMock.memberCredit.aggregate.mockResolvedValue(aggregateResult(5_000));
+    prismaMock.memberCredit.findMany.mockImplementation(async (args: any) => {
+      if (args?.distinct) return [{ memberId: "member-1" }];
+      return args?.where?.memberId?.in && !args.where.amountCents?.lt
+        ? [{ id: "lot-1", memberId: "member-1", amountCents: 2_500, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, openingCreditBatchId: null, xeroCashCreditId: "cash-row" }] : [];
+    });
+    prismaMock.xeroCashCredit.findUnique.mockResolvedValue(CASH_ROW);
+    prismaMock.xeroCashCredit.findMany.mockResolvedValue([{ id: "cash-row", xeroContactId: "contact-1", documentDate: null, totalCents: 5_000 }] as never);
+    prismaMock.member.findMany.mockResolvedValue([{ id: "member-1", xeroContactId: "contact-1" }] as never);
+    prismaMock.adminCreditAdjustmentRequest.findFirst.mockResolvedValue(null);
+    prismaMock.adminCreditAdjustmentRequest.findMany.mockResolvedValue([
+      { id: "grant-1", memberId: "member-1", amountCents: 2_500, status: "APPROVED", reviewedAt: new Date("2026-06-12T00:00:00.000Z"), createdAt: new Date("2026-06-11T00:00:00.000Z"), approvedCredit: null, overlapMarks: [] },
+    ] as never);
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue(mark);
+    prismaMock.adminCreditAdjustmentRequest.updateMany.mockResolvedValue({ count: 1 });
+    mockReadXeroCashCreditDocument.mockResolvedValue({ ...CASH_ROW, totalCents: 5_000, documentDate: null });
+  });
+  afterEach(() => {
+    prismaMock.xeroCashCredit.findMany.mockResolvedValue([] as never);
+    prismaMock.member.findMany.mockResolvedValue([] as never);
+    prismaMock.adminCreditAdjustmentRequest.findMany.mockReset();
+    prismaMock.memberCreditCashAllocation.findMany.mockResolvedValue([] as never);
+  });
+  /** A booking's use of the document, as the backing reads it. */
+  const sliceOf = (updatedAt: Date, returningCents = 0) => prismaMock.memberCreditCashAllocation.findMany.mockResolvedValue([
+    { id: "slice-1", xeroCashCreditId: "cash-row", heldCents: 0, returningCents, generation: 1, xeroAllocationId: "allocation-1", updatedAt },
+  ] as never);
+  const askForMark = async () => {
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue(null);
+    const { createAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    return createAdminAdjustmentRequest("member-1", 2_500, "Refunded in Xero", "admin-requester", "mark-key", { sortedInXero: names });
+  };
+
+  it("stores the grant and the document it names, with no account, and audits it as a mark", async () => {
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue(null);
+    prismaMock.adminCreditAdjustmentRequest.create.mockImplementation(async ({ data }: any) => ({ id: "req-1", status: "PENDING", ...data }));
+    const { createAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    await createAdminAdjustmentRequest("member-1", 2_500, "Refunded in Xero", "admin-requester", "mark-key", { sortedInXero: names });
+    expect(prismaMock.adminCreditAdjustmentRequest.create.mock.calls[0]![0].data).toMatchObject({
+      amountCents: 2_500, grantAccount: null, xeroCashCreditId: null, ownMoneyReceiptAccount: null, overlapGrantRequestId: "grant-1", overlapXeroCashCreditId: "cash-row",
+    });
+    expect(audited()).toEqual([expect.objectContaining({ action: "member.credit.overlap_mark.request", details: expect.stringMatching(/^Asked for a mark .*No credit is added/) })]);
+  });
+
+  it("approved or rejected, writes no credit and no Xero work: only the officers' audit row", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    for (const [decision, action] of [["APPROVE", "member.credit.overlap_mark.approve"], ["REJECT", "member.credit.overlap_mark.reject"]] as const) {
+      prismaMock.auditLog.create.mockClear();
+      expect(await reviewAdminAdjustmentRequest("member-1", "req-1", decision, "admin-approver")).toMatchObject({ decision, credit: null, correctionId: null });
+      expect(audited().map((row) => row.action)).toEqual([action]);
+    }
+    expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+    expect(mockStartXeroSyncOperation).not.toHaveBeenCalled();
+    expect(mockReserveNotedCreditDeduction).not.toHaveBeenCalled();
+  });
+
+  it("refuses the officer who asked for it, a mark for more than the overlap, and one beside a waiting deduction", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-requester")).rejects.toThrow("A different admin must approve this adjustment");
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue({ ...mark, amountCents: 2_501 });
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(/at most \$25\.00/);
+    prismaMock.adminCreditAdjustmentRequest.findFirst.mockResolvedValue({ id: "deduction" });
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(/deduction of this credit is waiting/);
+    expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses to approve a mark Xero no longer supports, or when Xero could not be read", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    const approve = () => reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver");
+    // Xero holds the grant's $25 again: it is held back from conversion, so nothing reads as credited twice.
+    mockReadXeroCashCreditDocument.mockResolvedValue({ ...CASH_ROW, remainingCents: 5_000, totalCents: 5_000, documentDate: null });
+    await expect(approve()).rejects.toThrow(/nothing to mark/);
+    // The request could not be found when Xero was to be read, before the transaction, so there is no reading to judge by.
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValueOnce(null);
+    await expect(approve()).rejects.toThrow(/could not be read/);
+    expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("claims only a request still pending, and a lost claim leaves no audit row", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    prismaMock.adminCreditAdjustmentRequest.updateMany.mockImplementation(async ({ where }: any) => ({ count: where.status === "PENDING" ? 0 : 1 }));
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow("already been reviewed");
+    expect(audited()).toEqual([]);
+  });
+
+  it("is one test, in code and as a query filter", () => {
+    for (const row of [
+      { overlapGrantRequestId: "grant-1", amountCents: 2_500 },
+      { overlapGrantRequestId: "grant-1", amountCents: 0 },
+      { overlapGrantRequestId: "grant-1", amountCents: -2_500 },
+      { overlapGrantRequestId: null, amountCents: 2_500 },
+    ]) expect(matchesWhere(row, OVERLAP_MARK_WHERE)).toBe(adjustmentIsOverlapMark(row));
+    expect(adjustmentIsOverlapMark({ overlapGrantRequestId: "grant-1", amountCents: 2_500 })).toBe(true);
+  });
+
+  // The queue's own test (`readingIsSettled`): a reading it would not judge cannot carry a mark either.
+  it("is not asked for or approved on a reading a booking's use has changed since, or while credit is returning", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    const approve = () => reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver");
+    // Asked for against the last refresh; approved against Xero read now, which the frozen clock puts a day later.
+    sliceOf(SYNCED_AT);
+    await expect(askForMark()).rejects.toThrow(/moved on a booking after Xero was last read/);
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue(mark);
+    await expect(approve()).resolves.toMatchObject({ decision: "APPROVE" });
+
+    prismaMock.adminCreditAdjustmentRequest.updateMany.mockClear();
+    for (const [updatedAt, returningCents] of [[new Date(), 0], [new Date(SYNCED_AT.getTime() - 1), 1_000]] as const) {
+      sliceOf(updatedAt, returningCents);
+      await expect(askForMark()).rejects.toThrow(/still being returned to it\. Nothing was changed/);
+      prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue(mark);
+      await expect(approve()).rejects.toThrow(/moved on a booking after Xero was last read/);
+    }
+    expect(prismaMock.adminCreditAdjustmentRequest.create).not.toHaveBeenCalled();
+    expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  // The next release's deduction that names its grant (#5682 case 3). This one never stores one, and must not approve
+  // one a newer instance stored during a rolling deploy: it would come off the oldest credit, not the grant.
+  it("will not approve a deduction that names a grant, and rejects one as any other request", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue({ ...mark, amountCents: -2_500 });
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(NAMED_DEDUCTION_UNSUPPORTED_MESSAGE);
+    expect(mockReadXeroCashCreditDocument).not.toHaveBeenCalled();
+    expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "REJECT", "admin-approver")).resolves.toMatchObject({ decision: "REJECT", credit: null });
+    expect(audited().map((row) => row.action)).toEqual(["member.credit.adjustment.reject"]);
   });
 });
 

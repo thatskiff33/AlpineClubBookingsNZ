@@ -775,7 +775,7 @@ logged as important. Only `run_finance_sync` and
 | `list_payments` | One page of booking payments with the filtered totals | read | `GET /api/admin/payments` |
 | `list_credit_adjustment_requests` | Manual credit adjustments waiting for, or given, a second officer's decision | read | `GET /api/admin/credit-approvals` |
 | `get_member_credits` | One member's credit balance, ledger and pending requests | read | `GET /api/admin/members/[id]/credits` |
-| `request_credit_adjustment` | Asks for a manual credit change in cents; nothing changes until another officer approves, and the requester cannot withdraw it | destructive | `POST /api/admin/members/[id]/credits` |
+| `request_credit_adjustment` | Asks for a manual credit change in cents, or for a mark that an overlap was sorted in Xero; nothing changes until another officer approves, and the requester cannot withdraw a waiting request | destructive | `POST /api/admin/members/[id]/credits` |
 | `review_credit_adjustment` | Approves or rejects one; the requester cannot decide their own | destructive | `PATCH /api/admin/members/[id]/credits/[requestId]` |
 | `list_opening_credit_batches` | The opening-credit batches posted so far | read | `GET /api/admin/opening-credits` |
 | `generate_payment_invoice` | Raises the missing Xero invoice for a payment | destructive | `POST /api/admin/payments/[id]/generate-invoice` |

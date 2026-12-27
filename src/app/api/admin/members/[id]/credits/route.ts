@@ -91,11 +91,14 @@ export async function POST(
     const grantAccount = parsed.data.grantAccount ?? null;
     // #5204: a conversion names its Xero overpayment or prepayment instead of an account.
     // #5527: a member's own money names the account it arrived in; the server checks that account is mapped.
-    const source = parsed.data.xeroCashCreditId
-      ? { xeroCashCreditId: parsed.data.xeroCashCreditId }
-      : parsed.data.ownMoneyReceiptAccount
-        ? { ownMoneyReceiptAccount: parsed.data.ownMoneyReceiptAccount }
-        : grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null;
+    // #5682: a mark that an overlap was sorted in Xero names the grant and the document, and adds no credit.
+    const source = parsed.data.sortedInXero
+      ? { sortedInXero: parsed.data.sortedInXero }
+      : parsed.data.xeroCashCreditId
+        ? { xeroCashCreditId: parsed.data.xeroCashCreditId }
+        : parsed.data.ownMoneyReceiptAccount
+          ? { ownMoneyReceiptAccount: parsed.data.ownMoneyReceiptAccount }
+          : grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null;
     const result = await createAdminAdjustmentRequest(
       id,
       parsed.data.amountCents,
@@ -113,7 +116,9 @@ export async function POST(
         requestId: result.request.id,
         requestStatus: result.request.status,
         replayed: result.replayed,
-        message: `Adjustment of ${parsed.data.amountCents > 0 ? "+" : ""}${formatCentsPlain(parsed.data.amountCents)} submitted for approval`,
+        message: parsed.data.sortedInXero
+          ? `Mark that ${formatCentsPlain(parsed.data.amountCents)} was sorted in Xero submitted for approval`
+          : `Adjustment of ${parsed.data.amountCents > 0 ? "+" : ""}${formatCentsPlain(parsed.data.amountCents)} submitted for approval`,
       },
       CREDIT_ADJUSTMENT_REQUESTED_CONNECTION_SHAPE,
     );

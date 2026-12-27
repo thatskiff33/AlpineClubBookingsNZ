@@ -385,6 +385,9 @@ describe("member credit policy properties", () => {
       xeroCashCreditId: fc.constantFrom("overpayment-row", null),
       // #5527: the account a member's own money arrived in is part of the request.
       ownMoneyReceiptAccount: fc.constantFrom("MEMBER_RECEIPTS_BANK" as const, "STRIPE_BANK" as const, null),
+      // #5682: so are the grant and the Xero document a mark names.
+      overlapGrantRequestId: fc.constantFrom("grant-1", null),
+      overlapXeroCashCreditId: fc.constantFrom("overpayment-row", null),
     });
     fc.assert(
       fc.property(requestArb, requestArb, (request, expected) => {
@@ -395,7 +398,9 @@ describe("member credit policy properties", () => {
           request.requestedById === expected.requestedById &&
           request.grantAccount === expected.grantAccount &&
           request.xeroCashCreditId === expected.xeroCashCreditId &&
-          request.ownMoneyReceiptAccount === expected.ownMoneyReceiptAccount;
+          request.ownMoneyReceiptAccount === expected.ownMoneyReceiptAccount &&
+          request.overlapGrantRequestId === expected.overlapGrantRequestId &&
+          request.overlapXeroCashCreditId === expected.overlapXeroCashCreditId;
         const call = () =>
           assertMatchingIdempotentAdjustmentRequest(request, expected);
         if (identical) {

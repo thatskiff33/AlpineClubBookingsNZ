@@ -996,6 +996,15 @@ may have been voided on purpose: find out why before you bill it again. Only onc
 everything owed for that change is billed, mark every failed operation for it
 resolved in **Xero Operations**.
 
+**An overlap marked as sorted in Xero (#5682).** When finance says an earlier
+grant's overlap with a Xero overpayment was already settled in Xero, each step
+writes an entry, category `payment`:
+`member.credit.overlap_mark.request`, `.approve`, `.reject` and `.withdraw`. It
+names the grant's request, the Xero record, the amount, who asked and the
+reason; a withdrawal adds why. No credit moves, so the amount has no sign and
+the member is not told
+([how marks work](xero.md#marking-an-overlap-as-sorted-in-xero)).
+
 **A refund of card money the booking's Xero invoice never received (#4322).**
 Some card payments never reach the booking's Xero invoice: a second payment
 for a booking that was already paid (refunded automatically, or kept for an

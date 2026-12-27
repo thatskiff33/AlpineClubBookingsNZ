@@ -10,6 +10,7 @@ import {
   type OwnMoneyGrantConfirmation,
 } from "@/lib/admin-credit-grant-account";
 import { formatCents } from "@/lib/utils";
+import { xeroCashCreditKindLabel } from "@/lib/xero-cash-credit-kind-words";
 
 export function OwnMoneyGrantDocuments({ notice, confirmation, onConfirm, disabled }: {
   notice: OwnMoneyDocumentNotice | null | undefined;
@@ -42,7 +43,7 @@ function DocumentList({ documents }: { documents: readonly OwnMoneyExistingDocum
     <ul className="space-y-1">
       {documents.map((document) => (
         <li key={document.id}>
-          {document.kind === "OVERPAYMENT" ? "Overpayment" : "Prepayment"} {document.xeroDocumentId}, {document.documentDate ?? "date unknown"}: {formatCents(document.totalCents, { ...format, currencyCode: document.currencyCode })} total; {formatCents(document.remainingCents, { ...format, currencyCode: document.currencyCode })} open; {formatCents(document.convertedCents, { ...format, currencyCode: document.currencyCode })} converted to account credit.
+          {xeroCashCreditKindLabel(document.kind)} {document.xeroDocumentId}, {document.documentDate ?? "date unknown"}: {formatCents(document.totalCents, { ...format, currencyCode: document.currencyCode })} total; {formatCents(document.remainingCents, { ...format, currencyCode: document.currencyCode })} open; {formatCents(document.convertedCents, { ...format, currencyCode: document.currencyCode })} converted to account credit.
         </li>
       ))}
     </ul>

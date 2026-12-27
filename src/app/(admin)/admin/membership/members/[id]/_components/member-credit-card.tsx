@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { OwnMoneyGrantDocuments } from "@/components/admin/own-money-grant-documents"
+import { AdjustmentRequestAmount, OverlapMarkDetails } from "@/components/admin/overlap-mark-details"
 import type { OwnMoneyDocumentNotice, OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account"
 import { useSession } from "next-auth/react"
 import { formatStayDateOrNull } from "@/lib/club-time"
@@ -203,7 +204,7 @@ export function MemberCreditCard({
                 <div className="mb-3">
                   <p className="text-sm font-medium text-warning-11">Pending manual adjustments</p>
                   <p className="text-xs text-warning-11">
-                    Each request needs approval from a different admin before it becomes account credit.
+                    Each request needs approval from a different admin before it takes effect.
                   </p>
                 </div>
                 <Table>
@@ -226,14 +227,11 @@ export function MemberCreditCard({
                       return (
                         <TableRow key={item.id}>
                           <TableCell className="text-sm">{formatPayloadInstantDate(clubTime, item.createdAt)}</TableCell>
-                          <TableCell
-                            className={`font-medium ${
-                              item.amountCents > 0 ? "text-success-11" : "text-danger-11"
-                            }`}
-                          >{formatSignedCents(item.amountCents, format)}</TableCell>
+                          <TableCell><AdjustmentRequestAmount request={item} /></TableCell>
                           <TableCell className="text-sm text-muted-foreground max-w-[260px] truncate">{item.description}</TableCell>
                           <TableCell className="text-sm max-w-[220px]">
                             {adjustmentSourceLabel(item) ?? "—"}
+                            <OverlapMarkDetails request={item} />
                             {approvalBlock && approvalBlock !== adjustmentSourceLabel(item) ? (
                               <span className="block text-xs text-warning-11">{approvalBlock}</span>
                             ) : null}

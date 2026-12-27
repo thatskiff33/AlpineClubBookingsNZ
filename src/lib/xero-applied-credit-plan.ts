@@ -218,6 +218,14 @@ interface CreditLotRow {
   xeroCashCreditId: string | null;
 }
 
+/** Each lot's free credit, and where the member's noteless deductions were placed. */
+export interface FreeCreditLots {
+  /** The lots with credit still free, in the order given. */
+  lots: AppliedCreditLot[];
+  /** Per lot id, the noteless-deduction cents taken off it, including a lot left with nothing free. */
+  notelessCentsByLotId: Map<string, number>;
+}
+
 /**
  * THE FREE CREDIT OF EACH LOT, in the order given (the loader's
  * {@link CREDIT_LOT_USE_ORDER}): the lot's amount, less the slices already drawn
@@ -239,6 +247,10 @@ interface CreditLotRow {
  * the booking's committed slice.
  * The one loader, `loadFreeCreditLots`, works it out here for the allocation
  * engine and for the early warning's replay of its draw (#4220, `INV-SSOT`).
+ *
+ * #5682: it also returns which lots the noteless deductions were placed on, so
+ * the earlier-grant count (`xero-cash-credit-grant-deductions.ts`) reads this
+ * placement and never works out one of its own.
  */
 export function freeCreditLots(
   lots: readonly CreditLotRow[],
@@ -249,7 +261,7 @@ export function freeCreditLots(
     notelessDeductedCents?: number;
     setAsideByLotId?: ReadonlyMap<string, number>;
   } = {},
-): AppliedCreditLot[] {
+): FreeCreditLots {
   const writtenDown = new Map(writtenDownByNote);
   const deducted = new Map(deductions.deductedByCashCredit ?? []);
   const setAsideByLotId = deductions.setAsideByLotId ?? new Map<string, number>();
@@ -263,6 +275,7 @@ export function freeCreditLots(
     return cents;
   };
   const free: AppliedCreditLot[] = [];
+  const notelessCentsByLotId = new Map<string, number>();
   for (const lot of lots) {
     const unallocated = lot.amountCents - (allocatedByLotId.get(lot.id) ?? 0);
     const noteDownCents = takeDown(writtenDown, lot.xeroCreditNoteId, unallocated);
@@ -270,6 +283,7 @@ export function freeCreditLots(
     const cashDownCents = takeDown(deducted, lot.xeroCashCreditId, placeable);
     const unbacked = !lot.xeroCreditNoteId && !lot.xeroCashCreditId;
     const notelessDownCents = takeDown(notelessDeducted, unbacked ? UNBACKED : null, placeable);
+    if (notelessDownCents > 0) notelessCentsByLotId.set(lot.id, notelessDownCents);
     const remainingCents = unallocated - noteDownCents - cashDownCents - notelessDownCents;
     if (remainingCents <= 0) {
       continue;
@@ -283,7 +297,7 @@ export function freeCreditLots(
       remainingCents,
     });
   }
-  return free;
+  return { lots: free, notelessCentsByLotId };
 }
 
 // ---------------------------------------------------------------------------

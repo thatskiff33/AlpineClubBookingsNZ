@@ -46,12 +46,12 @@ import { utcDateOnlyString } from "@/lib/club-time/intl";
 import { memberDisplayName } from "@/lib/member-serialization";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { listXeroCashCreditProblems, type XeroCashCreditProblem } from "@/lib/xero-cash-credit-problems";
-import { BACKING_UNREAD, conversionRoom, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError, type ConversionLimit } from "@/lib/xero-cash-credit-backing";
+import { BACKING_UNREAD, conversionRoom, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError, type ConversionLimit, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { loadBackingMemberContacts, xeroCashCreditMismatches, type XeroCashCreditMismatch } from "@/lib/xero-cash-credit-mismatches";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { xeroCalendarDateAsDateOnly } from "@/lib/xero-provider-dates";
 import { DEFAULT_XERO_SYNC_SCOPE as CURSOR_SCOPE } from "@/lib/xero-sync-cursors";
-import { clubToday } from "@/lib/club-time";
+import { clubToday, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneThrough } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 
@@ -465,6 +465,29 @@ export interface XeroCashCreditQueueRow {
    * until the page is loaded again.
    */
   convertLimitedBy: ConversionLimit | typeof BACKING_UNREAD | null;
+  /**
+   * Marks that an earlier grant's overlap was sorted in Xero (`INV-PAY-187`),
+   * waiting or in force, on every document the grant counts against and on
+   * the one it was recorded on, whoever its contact is linked to now.
+   */
+  overlapMarks: XeroCashCreditQueueMark[];
+}
+
+/** A mark that an overlap was sorted in Xero, as the queue shows it beside the grant it names. */
+export interface XeroCashCreditQueueMark {
+  /** The mark's own request: what an approval or a withdrawal names. */
+  requestId: string;
+  /** The grant's request. */
+  grantRequestId: string;
+  memberId: string;
+  amountCents: number;
+  /** Waiting for a second officer: it changes nothing yet. */
+  pending: boolean;
+  /** The grant it names, as finance knows it: when it was granted, and for how much. */
+  grantedOn: CalendarDate;
+  grantAmountCents: number;
+  /** The document it was recorded on, which is not always the row's own; its balance tells two alike apart. */
+  document: { kind: XeroCashCreditKind; documentDate: CalendarDate | null; totalCents: number; remainingCents: number };
 }
 
 export interface XeroCashCreditQueue {
@@ -490,11 +513,20 @@ function convertibleOf(remainingCents: number, backing: Parameters<typeof conver
   return { convertibleCents: room.cents, convertLimitedBy: room.limitedBy };
 }
 
+/** The marks on the grants that count against a document, and those recorded against it for any other member, once each. */
+function queueMarksOf(backing: XeroCashCreditBacking | undefined): XeroCashCreditQueueMark[] {
+  const listed = [...(backing?.earlierGrants ?? []).flatMap((grant) => grant.marks.map((mark) => ({ mark, grant }))), ...(backing?.overlapMarks ?? [])];
+  return [...new Map(listed.map(({ mark: { requestId, amountCents, pending, document: { kind, documentDate, totalCents, remainingCents } }, grant }) => [requestId,
+    { requestId, grantRequestId: grant.requestId, memberId: grant.memberId, amountCents, pending, grantedOn: grant.grantedOn, grantAmountCents: grant.amountCents, document: { kind, documentDate, totalCents, remainingCents } }] as const)).values()];
+}
+
 /**
  * The open documents, oldest first, each with the member whose contact it is.
  * A document with a problem or a mismatch is listed even when Xero shows it
  * fully used: a failed return is exactly a document whose balance has not come
- * back, and credit backed by a used-up document is exactly a mismatch.
+ * back, and credit backed by a used-up document is exactly a mismatch. One
+ * used up with no credit left on it is not listed for a mark alone: that mark
+ * has no advice left to end, and is shown again if the document is.
  */
 export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promise<XeroCashCreditQueue> {
   const problems = await listXeroCashCreditProblems(db);
@@ -560,6 +592,7 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
         problems: queueProblemsOf(problems.filter((problem) => problem.xeroCashCreditId === document.id)),
         mismatches: mismatchesById.get(document.id) ?? [],
         ...(backings ? convertibleOf(document.remainingCents, backings.get(document.id)) : { convertibleCents: 0, convertLimitedBy: BACKING_UNREAD }),
+        overlapMarks: queueMarksOf(backings?.get(document.id)),
       };
     }),
   };

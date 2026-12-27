@@ -539,6 +539,8 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
       ["src/app/api/admin/xero/connect/route.ts", "GET", "club-setup"],
       // #5527, a lane choice: recovering a stuck own-money receipt rests on finance reading Xero.
       ["src/app/api/admin/xero/operations/[id]/receipt-recovery/route.ts", "POST", "reads-xero-first"],
+      // #5682, a lane choice: withdrawing a mark that an overlap was sorted in Xero rests on the same reading.
+      ["src/app/api/admin/members/[id]/credits/[requestId]/withdraw-mark/route.ts", "POST", "reads-xero-first"],
     ];
     for (const [file, method, reason] of ownerDecided) {
       expect(classifyMcpRoute(file, method), `${method} ${file}`).toEqual({ kind: "excluded", reason });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { requireAdmin } from "@/lib/session-guards";
 import { adminCreditAdjustmentReviewSchema } from "@/lib/admin-credit-adjustment-schemas";
+import { adjustmentIsOverlapMark } from "@/lib/admin-credit-grant-account";
 import {
   CREDIT_ADJUSTMENT_REVIEWED_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes/finance-payments";
@@ -54,8 +55,11 @@ export async function PATCH(
     );
 
     const balanceCents = await getMemberCreditBalance(id);
-    const message =
-      result.decision === "APPROVE"
+    const message = adjustmentIsOverlapMark(result.request)
+      ? result.decision === "APPROVE"
+        ? "Marked as sorted in Xero; no credit was changed"
+        : "Mark rejected"
+      : result.decision === "APPROVE"
         ? result.correctionId
           ? "Adjustment approved; Xero correction queued"
           : "Adjustment approved and applied"
