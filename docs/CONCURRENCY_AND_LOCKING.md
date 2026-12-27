@@ -8897,8 +8897,10 @@ changes. Order is member, then document (`INV-LOCK-002`), and no key is new.
   completion adds room to convert.
 - **A refresh** takes no member key. Approval uses its own Xero reading.
 - **A member merge** try-locks both members' credit keys before it moves
-  anything and holds them to commit; a busy key fails the attempt. So no grant,
-  mark, deduction or lot moves under an approval or a withdrawal. One that
+  anything and holds them to commit; a busy key fails the attempt. So nothing of
+  the grant's own member moves under an approval or a withdrawal. Another holder
+  of the document's credit can be merged meanwhile, so one statement finds the
+  holders and their pending deductions. An approval that
   waited on the merged-away member's key then finds the request on the other
   member and is refused, and the officer reviews it there.
 - **A booking's use of the document, or its return.** The use is stamped on its

@@ -41,8 +41,8 @@ export function OverlapMarkDetails({ request }: { request: OverlapMarkDetailFiel
   const date = formatStayDateOrNull(document.documentDate, format);
   const word = XERO_CASH_CREDIT_KIND_WORD[document.kind];
   const left = figures && (figures.leftOutsideAppCents === null
-    ? "What has left it outside the app cannot be judged until the list is refreshed from Xero"
-    : `${formatCents(figures.leftOutsideAppCents, format)} of it had left Xero outside the app and is not covered by an approved mark`);
+    ? "What has left it outside the app cannot be judged until any credit being returned to it is back and the list is then refreshed from Xero"
+    : `${formatCents(figures.leftOutsideAppCents, format)} of the ${word}'s ${formatCents(document.totalCents, format)} had left Xero outside the app and is not covered by an approved mark`);
   return (
     <span className="block text-sm">
       {`Grant of ${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, grant.reviewedAt ?? grant.createdAt)}, beside the Xero ${word} of ${formatCents(document.totalCents, format)}${date ? ` dated ${date}` : ""}. ${figures ? `When Xero was last read, ${formatPayloadInstantDateTimeOrRaw(clubTime, figures.readAt)}, it held ${formatCents(figures.remainingCents, format)} on this ${word}. ${left}. ` : ""}Approve ${OVERLAP_MARK_WHEN_TEXT}`}

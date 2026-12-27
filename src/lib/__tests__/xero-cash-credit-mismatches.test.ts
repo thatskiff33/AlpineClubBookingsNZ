@@ -252,7 +252,7 @@ describe("xeroCashCreditMismatches", () => {
   it("says a deduction takes other credit first, when the entry clears, and not to deduct twice off another payment's credit", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierGrants: earlierGrants(10_000) }), contacts);
     expect(flag!.parts![0]!.message).toMatch(/A deduction takes other credit first and converted credit last, oldest first: this clears once it has come off that grant's own credit, or off credit converted from this overpayment\./);
-    expect(flag!.parts![0]!.message).toMatch(/If this amount was already deducted for this overpayment, do not deduct it again: it can stay listed when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit, or when the grant was for more than this overpayment\./);
+    expect(flag!.parts![0]!.message).toMatch(/If this amount was already deducted for this overpayment, do not deduct it again: it can stay listed, for example when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit, or when the grant was for more than this overpayment\./);
   });
 
   it("counts a grant net of what was deducted from its own credit, which clears the advice and frees exactly that room (#5682)", () => {

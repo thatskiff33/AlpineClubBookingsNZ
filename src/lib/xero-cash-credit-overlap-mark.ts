@@ -108,14 +108,13 @@ async function assertOverlapMarkFits(
 ): Promise<void> {
   // The duplicate may already be on its way out: a mark beside that deduction would settle the same cents twice. It is
   // looked for before the backing is read, so a deduction approved in between is in that reading: after a re-link or
-  // merge it is made from another member's converted credit, whose ledger key this transaction does not hold.
-  const holders = await tx.memberCredit.findMany({
-    where: { ...CONVERTED_LOT_WHERE, xeroCashCreditId: mark.xeroCashCreditId },
-    distinct: ["memberId"],
-    select: { memberId: true },
-  });
+  // merge it is made from another member's converted credit, whose ledger key this transaction does not hold. One
+  // statement finds the holders and their deductions, so a merge of a holder cannot commit between the two.
   const deduction = await tx.adminCreditAdjustmentRequest.findFirst({
-    where: { status: "PENDING", amountCents: { lt: 0 }, memberId: { in: [mark.memberId, ...holders.map((holder) => holder.memberId)] } },
+    where: { status: "PENDING", amountCents: { lt: 0 }, OR: [
+      { memberId: mark.memberId },
+      { member: { credits: { some: { ...CONVERTED_LOT_WHERE, xeroCashCreditId: mark.xeroCashCreditId } } } },
+    ] },
     select: { id: true },
   });
   if (deduction) {

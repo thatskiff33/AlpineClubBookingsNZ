@@ -11,7 +11,8 @@
 -- snapshot refresh can hold it for some time. Either is simply waited for, with
 -- the requests still readable. Taking the requests first deadlocked with the
 -- withdrawal on a scratch PostgreSQL 17. Reads of XeroCashCredit are never
--- blocked; new writes to it queue behind this, for up to the lock timeout.
+-- blocked. New writes to it queue behind both waits and this DDL: for up to two
+-- lock timeouts, plus the DDL.
 --
 -- Adding columns then needs the whole requests table, so this waits for every
 -- transaction that has read or written a request. None of those goes on to write

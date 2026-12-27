@@ -5510,22 +5510,23 @@ deduction).
   advice but frees no room; one undone does neither.
 - **A mark** names an approved grant, a document and an amount, through
   `INV-PAY-173`'s two-person approval. Its cap (`duplicateAdvice`) is the
-  grant's cents that may have left Xero outside the app, at least the
+  grant's cents that may have left Xero outside the app, together at least the
   advice, at a fresh reading (`readingIsSettled`). It is refused while a
   deduction for the member, or a holder of the document's converted credit,
   waits.
 - **A mark moves no money**: no credit, journal entry, Xero operation or member
   notice; an audit row each step. It ends advice for that grant on every
   document, never frees room.
-- **One finance officer withdraws a mark**, with a reason. A deduction naming
+- **One finance officer withdraws a mark**, with a reason; that only brings
+  advice back. A deduction naming
   a grant is never stored or approved.
 - **Limits.** A deduction for another reason frees the same room. The advice
   can stay after a deduction off another document's converted credit or the
   member's other credit, for a grant larger than the document, or when a
   noteless grant's mixed deduction was cancelled and redone; other credit can
-  move a noteless grant's deductions. Outside spending that comes back counts
-  against a note's deductions; an undo hidden by equal outside spending between
-  readings is missed. Held cents settled in Xero before the rest is
+  move a noteless grant's deductions. Returned outside spending counts against a
+  note's deductions; an undo offset by unmirrored outside spending is
+  missed. Held cents settled before the rest is
   converted lose that room, unmarkable: convert first. An unstamped booking use
   reads the advice high.
 - Pinned by `xero-cash-credit-duplicate-warnings.realdb.test.ts`,

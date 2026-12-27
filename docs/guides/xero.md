@@ -835,7 +835,7 @@ whose credit in the app no longer matches Xero:
   deduction. The member is owed that last $100: finance can only apply it by
   hand in Xero.
 
-  Eight cases to watch:
+  Cases to watch:
 
   - The app cannot tell a deduction that removes the duplicate from one made
     for another reason, such as a fee. If a fee comes off the grant's credit,
@@ -874,10 +874,12 @@ whose credit in the app no longer matches Xero:
   - Credit on a credit note that was spent in Xero outside the app, and then
     came back, is taken to be a deduction undone, because Xero does not say
     whose cents returned. The advice may return although the deduction stands.
-    The app also sees only the difference between two refreshes. If a
-    correction is undone and the same amount is spent outside the app before
-    the next refresh, it sees no change, and the deduction still counts. Check
-    the credit note's history in Xero before converting.
+    The app also records only the net change between two readings of the note,
+    and cannot record outside spending of credit a booking already holds. If a
+    correction is undone and other credit on the note is spent outside the app
+    that way, the deduction still counts by the amount spent, and that much can
+    be converted twice. **Refresh from Xero** on this page does not read credit
+    notes, so check the credit note's history in Xero before converting.
 
   Only a deduction of converted credit beyond the part is listed as deducted
   in the app, and exactly that much can be converted again.
@@ -898,8 +900,8 @@ spent the grant itself: deduct the credit, and do not mark it.
 1. Under the advice, find the grant and click **Mark as sorted in Xero**. The
    amount starts at the most you can mark. That is the part of the grant beyond
    what is held back now, as far as money has left the document in Xero outside
-   the app. It is never less than the page asks to deduct, even where nothing
-   has left Xero, so the amount shown is not proof that anything was settled.
+   the app. Even where nothing has left Xero, the grants listed can together be
+   marked for as much as the page asks to deduct, so the amount shown is not proof that anything was settled.
    Check the document in Xero and mark only what finance settled. Give a reason and click **Send
    for approval**.
 2. A different finance officer approves or rejects it under **Manual Credit
@@ -907,7 +909,8 @@ spent the grant itself: deduct the credit, and do not mark it.
    "No credit is added: overlap sorted in Xero". It also shows what the document
    held at the last refresh, and how much had left it outside the app and is
    not covered by an approved mark. Check that against Xero before approving:
-   if less has left than the mark says, reject it. Approval reads the document
+   if less has left than the mark says, or what left was a booking's use the
+   app has still to record, reject it. Approval reads the document
    from Xero again. It refuses more than can still be marked, and
    refuses while a deduction of that credit is waiting for approval: decide
    the deduction first. It also refuses while credit from the document is

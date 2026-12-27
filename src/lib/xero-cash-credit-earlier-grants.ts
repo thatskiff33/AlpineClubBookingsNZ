@@ -99,6 +99,20 @@ export interface EarlierGrant {
   marks: readonly GrantOverlapMark[];
 }
 
+/**
+ * The cents of approved marks recorded against each document, whoever its contact is linked to now: finance settled
+ * them on that document in Xero, and a later re-link does not change that.
+ */
+export async function approvedMarkCentsByDocument(db: Pick<Prisma.TransactionClient, "adminCreditAdjustmentRequest">, documentIds: readonly string[]): Promise<Map<string, number>> {
+  const marks = await db.adminCreditAdjustmentRequest.findMany({
+    where: { ...LIVE_OVERLAP_MARK_WHERE, status: "APPROVED", overlapXeroCashCreditId: { in: [...documentIds] } },
+    select: { overlapXeroCashCreditId: true, amountCents: true },
+  });
+  const byDocument = new Map<string, number>();
+  for (const { overlapXeroCashCreditId: id, amountCents } of marks) if (id) byDocument.set(id, (byDocument.get(id) ?? 0) + amountCents);
+  return byDocument;
+}
+
 /** The cents of a grant that may still need deducting, once finance's approved marks are taken off. */
 export function unmarkedAdviceCents(grant: Pick<EarlierGrant, "adviceCents" | "marks">): number {
   return Math.max(0, grant.adviceCents - grant.marks.reduce((sum, mark) => sum + (mark.pending ? 0 : mark.amountCents), 0));

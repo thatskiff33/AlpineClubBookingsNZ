@@ -39,7 +39,7 @@ const prismaMock = {
   adminCreditAdjustmentRequest: {
     create: vi.fn(),
     findFirst: vi.fn(),
-    findMany: vi.fn(),
+    findMany: vi.fn<(args?: any) => Promise<any[]>>(async () => []),
     findUnique: vi.fn(),
     updateMany: vi.fn(),
   },

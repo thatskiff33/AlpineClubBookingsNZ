@@ -141,7 +141,7 @@ describe("Refunds & Credits: a mark that an overlap was sorted in Xero", () => {
     serve([], [MARK], () => Response.json({}));
     render(<RefundRequestsPage />);
     expect(await screen.findByText(/^Grant of \$100\.00 on .*beside the Xero overpayment of \$300\.00/)).toBeInTheDocument();
-    expect(screen.getByText(/When Xero was last read, [^$]*2026[^$]*, it held \$50\.00 on this overpayment\. \$250\.00 of it had left Xero outside the app and is not covered by an approved mark\. Approve only if/)).toBeInTheDocument();
+    expect(screen.getByText(/When Xero was last read, [^$]*2026[^$]*, it held \$50\.00 on this overpayment\. \$250\.00 of the overpayment's \$300\.00 had left Xero outside the app and is not covered by an approved mark\. Approve only if/)).toBeInTheDocument();
     expect(screen.getByText("$100.00")).not.toHaveClass("text-success-11");
     expect(screen.queryByText("+$100.00")).toBeNull();
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
@@ -150,7 +150,7 @@ describe("Refunds & Credits: a mark that an overlap was sorted in Xero", () => {
   it("says what left Xero cannot be judged yet, rather than a figure", async () => {
     serve([], [{ ...MARK, overlapXeroFigures: { ...MARK.overlapXeroFigures, leftOutsideAppCents: null } }], () => Response.json({}));
     render(<RefundRequestsPage />);
-    expect(await screen.findByText(/it held \$50\.00 on this overpayment\. What has left it outside the app cannot be judged until the list is refreshed from Xero\./)).toBeInTheDocument();
+    expect(await screen.findByText(/it held \$50\.00 on this overpayment\. What has left it outside the app cannot be judged until any credit being returned to it is back and the list is then refreshed from Xero\./)).toBeInTheDocument();
   });
 
   it("says when and why one was withdrawn", async () => {

@@ -70,11 +70,16 @@ interface NoteWriteDownRow {
  * write-down rows in the order they were written. A row that gives cents back
  * says how much, not whose: a cancelled correction's, one undone in Xero, or
  * credit spent outside the app that came back. So it is taken off the
- * deductions first. That is exact for a cancelled one, and can never count a
- * deduction that is gone: it errs toward holding back when outside spending
- * comes back beside a deduction that stands. The note's net write-down is not
+ * deductions first: exact for a cancelled one, and toward holding back when
+ * outside spending comes back beside a deduction that stands. The note's net write-down is not
  * enough: outside spending would stand in for a deduction that was undone, and
  * those cents could then be converted beside the ones the member got back.
+ *
+ * LIMIT: it knows only what the mirror wrote, which is the net change since its
+ * last row. Outside spending with no row of its own, because it falls between
+ * two readings or the credit was already drawn on a booking or gone from the
+ * member's balance, makes the row for an undone correction smaller, or none. A
+ * deduction that is gone then still counts by that much.
  */
 function standingCorrections(rows: readonly NoteWriteDownRow[]): GrantOwnDeductions {
   let standingCents = 0;
@@ -128,7 +133,8 @@ export async function grantOwnDeductions(
       db.memberCredit.findMany({
         where: creditNoteWriteDownWhere({ in: [...new Set(notedGrants.map(([grant]) => grant.memberId))] }, noteIds),
         select: { memberId: true, xeroCreditNoteId: true, amountCents: true, deductionCorrectionLine: { select: { correction: { select: { status: true } } } } },
-        // The marker is stamped under the member's credit-ledger key, so its order is the order they happened in.
+        // The marker is the app's clock, stamped under the member's credit-ledger key: the order they happened in, unless
+        // that clock steps back by more than the time between two of them.
         orderBy: [{ outsideSpendConvergedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
       }),
     ]);

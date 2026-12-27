@@ -259,7 +259,7 @@ describe("MemberCreditCard grant account (#4431)", () => {
       })],
     })} />);
     expect(screen.getByRole("cell", { name: "$100.00" })).not.toHaveClass("text-success-11");
-    expect(screen.getByText(/^Grant of \$100\.00 on .*beside the Xero overpayment of \$300\.00 dated/)).toHaveTextContent(/it held \$50\.00 on this overpayment\. \$250\.00 of it had left Xero outside the app/);
+    expect(screen.getByText(/^Grant of \$100\.00 on .*beside the Xero overpayment of \$300\.00 dated/)).toHaveTextContent(/it held \$50\.00 on this overpayment\. \$250\.00 of the overpayment's \$300\.00 had left Xero outside the app/);
     expect(screen.queryByText(GRANT_ACCOUNT_MISSING_MESSAGE)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(onReviewAdjustment).toHaveBeenCalledWith("req-mark", "APPROVE");

@@ -765,6 +765,18 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect([await balance(), await credit.getMemberCreditBalance(PAT, db as never)]).toEqual([30_000, 10_000]);
     });
 
+    it("an approved mark still counts as settled on the overpayment once its member is linked to another contact", async () => {
+      await overlapSettledInXero();
+      await mark(4_000);
+      await legacyGrant(10_000, { id: `${P}-pat-grant`, memberId: PAT });
+      await db.member.update({ where: { id: KIM }, data: { xeroContactId: null } });
+      await db.member.update({ where: { id: PAT }, data: { xeroContactId: contactId } });
+      const requestId = await askMark(6_000, { memberId: PAT, grantRequestId: `${P}-pat-grant` });
+      const waiting = (await credit.getAdminAdjustmentRequests()).find((entry) => entry.id === requestId)!;
+      // $100.00 left Xero, and Kim's mark covers $40.00 of it.
+      expect(waiting.overlapXeroFigures).toMatchObject({ leftOutsideAppCents: 6_000 });
+    });
+
     it("waits for a deduction of the converted credit asked for under its other holder", async () => {
       await relinkedToPat();
       const requestId = await askPat();
@@ -857,7 +869,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await balance()).toBe(40_000);
     expect(grant.id).not.toBe(goodwill.id);
     expect(await listed()).toEqual([["EARLIER_OWN_MONEY_GRANT", 10_000, 10_000]]);
-    expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/do not deduct it again: it can stay listed when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit/);
+    expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/do not deduct it again: it can stay listed, for example when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit/);
   });
 
   it("the held part settled in Xero first takes the room the page offered, which the page warns of; converting first does not", async () => {

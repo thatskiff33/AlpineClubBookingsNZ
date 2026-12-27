@@ -42,6 +42,7 @@ function inOrder(rows: Row[], orderBy: Record<string, "asc">[] | undefined): Row
 
 function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
   let sliceReads = 0;
+  const requests = (options.grants ?? []).map((row) => ({ xeroCashCreditId: null, overlapGrantRequestId: null, overlapXeroCashCreditId: null, overlapWithdrawnAt: null, ...row }));
   const pick = (rows: Row[], where: unknown) => rows.filter((row) => matchesWhere(row, where as Record<string, unknown>));
   const sum = (rows: Row[], by: string[], field: string) => {
     const groups = new Map<string, Row[]>();
@@ -67,7 +68,7 @@ function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
     memberCreditCashReturn: { groupBy: async () => [] },
     xeroCashCredit: { findMany: async ({ where }: { where: unknown }) => pick(DOCUMENTS, where) },
     member: { findMany: async ({ where }: { where: unknown }) => pick(options.members ?? [], where) },
-    adminCreditAdjustmentRequest: { findMany: async ({ where }: { where: unknown }) => pick(options.grants ?? [], where) },
+    adminCreditAdjustmentRequest: { findMany: async ({ where }: { where: unknown }) => pick(requests, where) },
     // The club's calendar: grants approved before New Zealand's midnight fall on the day before in UTC.
     clubTimeSettings: { findUnique: async () => ({ timeZone: "Pacific/Auckland" }) },
   } as unknown as Prisma.TransactionClient;
@@ -105,10 +106,11 @@ describe("loadXeroCashCreditBacking", () => {
     const marks = [
       { id: "approved", status: "APPROVED", amountCents: 600, overlapXeroCashCreditId: "P" },
       { id: "waiting", status: "PENDING", amountCents: 50, overlapXeroCashCreditId: "P" },
+      { id: "withdrawn", status: "APPROVED", amountCents: 3, overlapXeroCashCreditId: "P", overlapWithdrawnAt: READ_AT },
       { id: "elsewhere", status: "APPROVED", amountCents: 7, overlapXeroCashCreditId: "Q" },
-    ];
-    const grant = { id: "grant", memberId: "m1", amountCents: 5_000, status: "APPROVED", xeroCashCreditId: null, overlapGrantRequestId: null, overlapMarks: marks, approvedCredit: null, grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: null, reviewedAt: READ_AT, createdAt: READ_AT };
-    const db = stub(credits, slices, { members: [{ id: "m1", xeroContactId: "contact-1" }], grants: [grant] });
+      // On a grant of "m2", whom the document's contact is not linked to: what finance settled on it still left it.
+    ].map((mark) => ({ overlapWithdrawnAt: null, overlapGrantRequestId: "grant", memberId: "m2", ...mark }));
+    const db = stub(credits, slices, { members: [{ id: "m1", xeroContactId: "contact-1" }], grants: marks });
     // 9,000 - 1,000 allocated - 600 marked. The 700 held but not allocated is still in Xero.
     expect((await loadXeroCashCreditBacking(db, ["P"])).get("P")!.expectedInXeroCents).toBe(7_400);
   });

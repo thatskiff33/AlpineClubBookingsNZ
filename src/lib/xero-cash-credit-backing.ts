@@ -32,7 +32,7 @@ import type { Prisma } from "@prisma/client";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { CASH_CREDIT_DEDUCTION_WHERE, CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
-import { earlierOwnMoneyGrantsByDocument, unmarkedAdviceCents, type EarlierGrant } from "@/lib/xero-cash-credit-earlier-grants";
+import { approvedMarkCentsByDocument, earlierOwnMoneyGrantsByDocument, unmarkedAdviceCents, type EarlierGrant } from "@/lib/xero-cash-credit-earlier-grants";
 import { PENDING_RECEIPT_LOT_WHERE } from "@/lib/own-money-receipt";
 import { possibleReceiptDuplicateIds } from "@/lib/own-money-receipt-findings";
 
@@ -259,12 +259,13 @@ export async function loadXeroCashCreditBacking(
   }
   if (!read) throw new XeroCashCreditBackingChangedError("Credit from this Xero overpayment or prepayment kept changing while it was read. Try again shortly.");
   const { slices, lots } = read;
-  const [deductions, documents] = await Promise.all([
+  const [deductions, markedCents, documents] = await Promise.all([
     db.memberCredit.groupBy({
       by: ["xeroCashCreditId"],
       where: { ...CASH_CREDIT_DEDUCTION_WHERE, xeroCashCreditId: { in: ids } },
       _sum: { amountCents: true },
     }),
+    approvedMarkCentsByDocument(db, ids),
     db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true, totalCents: true, appReceiptMemberCreditId: true } }),
   ]);
   const pendingContacts = await contactsWithPendingReceipts(db, documents.map((document) => document.xeroContactId));
@@ -272,18 +273,14 @@ export async function loadXeroCashCreditBacking(
   for (const document of documents) {
     const backing = byDocument.get(document.id);
     if (!backing) continue;
-    backing.expectedInXeroCents = document.totalCents;
+    backing.expectedInXeroCents = document.totalCents - (markedCents.get(document.id) ?? 0);
     backing.appReceipt = Boolean(document.appReceiptMemberCreditId);
     backing.receiptPendingOnContact = pendingContacts.has(document.xeroContactId);
     backing.possibleReceiptDuplicate = duplicates.has(document.id);
   }
   for (const [id, earlierGrants] of await earlierOwnMoneyGrantsByDocument(db, documents)) {
     const backing = byDocument.get(id);
-    if (!backing) continue;
-    backing.earlierGrants = earlierGrants;
-    for (const mark of earlierGrants.flatMap((grant) => grant.marks)) {
-      if (!mark.pending && mark.xeroCashCreditId === id) backing.expectedInXeroCents -= mark.amountCents;
-    }
+    if (backing) backing.earlierGrants = earlierGrants;
   }
   for (const [memberId, { lots: free }] of lots) {
     for (const lot of free) {
