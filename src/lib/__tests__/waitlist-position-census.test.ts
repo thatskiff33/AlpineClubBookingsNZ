@@ -37,6 +37,7 @@ function productionScriptFiles(dir = "scripts"): string[] {
  */
 const POSITION_PAYLOAD_RECEIVERS: Record<string, string[]> = {
   // the admin waitlist API's entries
+  "src/app/(admin)/admin/booking-desk/waitlist/page.tsx": ["entry"],
   "src/app/(admin)/admin/booking-desk/waitlist/waiting-wording.ts": ["entry"],
   // the member record preview's waitlist records
   "src/app/(admin)/admin/membership/members/[id]/_components/member-seasonal-membership-card.tsx": ["booking"],
