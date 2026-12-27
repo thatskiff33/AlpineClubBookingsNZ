@@ -147,7 +147,7 @@ const CONTROLS: Array<{
     draw: (viewer) => (
       <BookingPaymentCards
         booking={booking}
-        waitlistPosition={null}
+        waitlistPlace={{ position: null, pausedReason: null }}
         club={{} as never}
         money={bindClubFormat(CLUB_FORMAT_TEST)}
         viewer={viewer}

@@ -318,7 +318,7 @@ const ONE_BOOKING_TOOLS: readonly McpAction[] = [
     id: "return_booking_to_waitlist",
     title: "Return a stranded free booking to the waitlist",
     summary:
-      "Officer: repair a free booking left payment pending by a failed waitlist confirmation, putting it back on the waitlist in its old place and releasing any holds on it. Refused for any other booking. Emails the member that their place is restored. Answers with the new status and the place shown (null while No emails is on). Cannot be undone.",
+      "Officer: repair a free booking left payment pending by a failed waitlist confirmation, putting it back on the waitlist in its old place and releasing any holds on it. Refused for any other booking. Emails the member that their place is restored. Answers with the new status and the place shown (null while No emails is on or its lodge is deactivated). A closed lodge gets no new offers. The member may still get offers at other open lodges they chose, unless No emails is on or the entry has a promo code or working-bee discount. Cannot be undone.",
     method: "POST",
     path: "/api/admin/bookings/[id]/return-to-waitlist",
     params: bookingIdParamsSchema,

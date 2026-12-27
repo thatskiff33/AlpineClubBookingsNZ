@@ -1693,46 +1693,48 @@ capacity or double-booking violation.
 
 ### INV-CAP-041
 
-- **A waitlist position is derived on read from the offer order, and nothing
-  stores it** (#5402, owner decision 22 Nov 2026). `src/lib/waitlist-queue.ts`
-  owns the queue: the candidate filter (`WAITLISTED`, "No emails" off,
-  half-open overlap), the join order `(createdAt, id)`, and the own-lodge
-  versus cross-lodge ordering `processWaitlistForDates` walks. Every screen,
-  API field, email and audit row that shows a position reads it through
-  `getWaitlistPositions` (one booking: `getWaitlistPositionOf`) or
+- **Waitlist positions are derived on read from offer order, never stored**
+  (#5402, owner decision 22 Nov 2026). `src/lib/waitlist-queue.ts`
+  owns the queue: the candidate filter (`WAITLISTED`, at least one open
+  destination, "No emails" off, half-open overlap), join order `(createdAt, id)` and
+  own-lodge versus cross-lodge ordering `processWaitlistForDates` walks. Every
+  screen, API field, email and audit row that shows a position reads it
+  through `getWaitlistPositions` (one booking: `getWaitlistPositionOf`) or
   `getDisplayedWaitlistPositions`.
 - **The number:** one plus the opportunities the offer pass would consider
   before the entry's own if a bed freed at its lodge on all its nights. Under
-  `MERGED` that includes older entries from other lodges that named this lodge;
-  under `OWN_LODGE_FIRST` it does not. An offered or silenced entry shows none
-  (`INV-LOCKOUT-060`). It is an upper bound, not a promise: a smaller party
-  behind can be offered first. A lapsed offer changes no number: the reordering
-  in `INV-CAP-042` is applied only by the pass that re-offers that place.
+  `MERGED` that includes older entries from other lodges that named this
+  lodge; under `OWN_LODGE_FIRST` it does not. Offered, silenced
+  (`INV-LOCKOUT-060`) and inactive-lodge entries show none. `pausedReason`
+  distinguishes a full pause from possible offers elsewhere: none for an entry
+  with a promo code (`canOfferAtAnotherLodge`). Closing a lodge stops
+  offers there only. Its entries keep their join time and count at open
+  alternatives as above. Emails and audit rows at a closed lodge quote the
+  place if that lodge alone reopened. It is an upper bound: a smaller party
+  behind can be offered first. A lapsed offer changes no number: `INV-CAP-042`
+  reorders only the pass re-offering that place.
 - **`Booking.waitlistPosition` is retired.** No path writes a non-null value
   and none reads it; exits keep writing `null` until the column is dropped.
 - **Reads take no lock.** A writer passes its own `tx` after its locks; a
-  screen passes `prisma`. No advisory key, order or transaction changed. A
-  quoted figure can be one place out when an unexcluded change commits at the
-  same moment (a "No emails" flip, another lodge's opt-in under `MERGED`, two
-  same-lodge creates); screens correct on the next read and nothing branches on
+  screen passes `prisma`. A quoted figure can be one place out when an
+  unexcluded change commits at the same moment (a "No emails" flip, another lodge's opt-in under `MERGED`, two
+  same-lodge creates); screens correct on the next read, nothing branches on
   it (`docs/CONCURRENCY_AND_LOCKING.md`).
-- Guards: `waitlist-queue.test.ts` (the order against the old inline code, the
-  reader against the offer pass's walk), `waitlist-position-census.test.ts`,
+- Guards: `waitlist-queue.test.ts`, `waitlist-position-census.test.ts`,
   `waitlist-queue-position.realdb.test.ts`.
 
 ### INV-CAP-042
 
 - **A lapsed offer's place goes on down the queue** (#5410, owner decisions
-  22 Nov 2026). `expireStaleOffers` makes one offer pass per lapsed offer, in
-  join order, handing it that lapse and every other lapse of the same run. The
-  pass walks `orderWaitlistOffers`: the `INV-CAP-041` order, started just after
-  the lapsed opportunity and wrapped to the front, then any opportunity of
-  another booking that lapsed in the run, then the lapsed opportunity, so two
-  members who lapse together cannot pass the places between them. A queue of
-  one is re-offered.
-- **Only the opportunity at the offered lodge moves.** Under `OWN_LODGE_FIRST`
-  each part rotates separately, but the lapses go after both: a member who just
-  lapsed is behind every opt-in too (owner decision, 23 Nov 2026).
+  22 Nov 2026). `expireStaleOffers` passes all lapses to `orderWaitlistOffers`
+  once per lapse, in join order. Each pass starts after that opportunity's
+  join place in `INV-CAP-041` order, even after silencing or closure, then
+  wraps. Other bookings that lapsed this run follow, then the lapsed
+  opportunity itself. A queue of one is re-offered only at an open destination.
+  A closed home does not prevent rotation or re-offer at an open alternate.
+- **Only the opportunity at the offered lodge moves.** Under `OWN_LODGE_FIRST`,
+  only the part that held the lapsed offer rotates. The other keeps its order.
+  Lapses follow both parts (owner decision, 23 Nov 2026).
 - **Nothing is stored.** Every other caller of `processWaitlistForDates` walks
   the plain order. The lapsed booking keeps its join time and number.
 - **Limits.** Offers hold no capacity (`INV-CAP-011`), so: a later, unrelated
