@@ -274,8 +274,8 @@ const CLAIM_CHANGED = "Refund preflight plan or claim changed (INV-PAY-147)";
  * way", a cancellation and the failed-later writer all hold that row, so each has committed and is read here, or waits. It writes one
  * thing, on this run's claim: the row is held, for this reason (`holdRow`). So another worker's reading under the same lock finds the
  * refund already used and does not hold its own row on it too, and a refund that fails next finds a held row to tell of. The email and
- * the audit entry follow the commit. STATED LIMITS: a process that stops between that commit and the email leaves the row on Stuck States
- * with nobody emailed, as after any failure. What commits between this and Stripe's reply is not seen, as for every reading above, nor
+ * the audit entry follow the commit. STATED LIMITS: a process that stops between that commit and the email, or loses the commit's reply,
+ * leaves the row on Stuck States with nobody emailed, as after any failure. What commits between this and Stripe's reply is not seen, as for every reading above, nor
  * is a send that never asks here (`INV-PAY-186`).
  */
 async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["operation"], plan: RefundAllocationSlice[] | null, listed: readonly Stripe.Refund[], holdRow: PreflightInput["holdRow"]): Promise<void> {

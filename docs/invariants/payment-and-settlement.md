@@ -5503,8 +5503,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 **Related: `INV-PAY-145`**, **`INV-PAY-147`**, **`INV-PAY-185`**.
 
-- **Before the recovery runner sends a card refund, it asks whether the
-  payment's debts, taken together, are already covered** (ALP-1129,
+- **Before the runner sends a card refund, it asks whether the payment's debts,
+  taken together, are already covered** (ALP-1129,
   `refundsBeyondDebtsOn`).
 - **A refund counts for a debt only on the debt's own charge and for its exact
   amount.** Anything else reads as goodwill and covers none (ALP-1203).
@@ -5516,10 +5516,10 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **This hold puts no cent of a refund on two rows**: a held row keeps what it
   owes, or once closed what the club kept. `INV-PAY-147`'s
   separate hold can name the same refund.
-- **When any refund on the payment fails, a row held here and still showing money
-  owed says so, and officers are told**.
-- The preflight first records the payment's other charges. One it cannot list
-  sends nothing; a missing one stops the row.
+- **When any refund on the payment fails, a row held here that shows money owed
+  says so, and officers are told**.
+- The preflight first records the payment's other captured charges. One it cannot
+  list sends nothing; a missing one stops the row.
 - It decides and holds in one commit, under the Payment row (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
@@ -5528,8 +5528,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   - A door can close a row just held, after a debt was sent on that hold.
   - What commits between this reading and Stripe's reply goes unseen.
   - A goodwill refund of an earlier debt's amount on its charge, or a second
-    payment marked Resolved, holds every later debt. An unanswered one on another
-    charge holds too.
+    payment marked Resolved, holds every later debt in turn. An unanswered one on
+    another charge does too.
   - A held row can read as owed when nothing is.
 - Pinned by `card-refund-debts-covered.test.ts`,
   `card-refund-debts-covered.realdb.test.ts` and

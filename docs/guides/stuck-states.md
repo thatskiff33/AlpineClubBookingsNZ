@@ -660,6 +660,10 @@ The row may then not offer **Paid another way** or **Try the card again**: see "
 this row does not offer Paid another way" under
 [Close a card refund Stripe gave up on](#close-a-card-refund-stripe-gave-up-on).
 
+A refund can also give up before this check finishes, say when Stripe or the app's
+database does not answer. Its row then names no refund to check, even where an
+earlier try had named one. Count what the member has had before you pay it.
+
 The app asks this only when it retries a card refund, or when you use **Try the
 card again**. A refund it sends at once, as part of a booking change or a
 cancellation, goes without the check. So does a refund out of a group
@@ -686,8 +690,9 @@ another one was for:
   same way.
 - **A second payment already put right.** Marking it **Resolved** is a note, and the
   app can't tell whether the member gave the money back or it was set against the
-  next refund. It still stops later refunds of that amount. If the member gave it
-  back, pay what is owed and use **Paid another way**.
+  next refund. It still stops the next refund the payment owes, whatever its
+  amount, and every one after it. If the member gave it back, pay what is owed and
+  use **Paid another way**.
 - **A dashboard refund of any amount on another card charge of the same booking**,
   made after this debt arose, with nobody having said what it paid. Record that it
   paid none of these debts, then use **Try the card again**.

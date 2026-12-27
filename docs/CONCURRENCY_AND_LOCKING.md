@@ -9723,10 +9723,10 @@ writer inside it, an automatic or an officer's dashboard answer and its Undo,
 "Paid another way", "Nothing left owed" and a cancellation. Each has committed
 and is read, or waits. Two kinds do not take it. The first writes only the row it
 has claimed or raised, on a status guard, and raises no debt: the runner's claim
-(which clears `lastError`), its close, its failure write, the stale sweep, the
-plan writers that move a refused slice to a fresh key or record a re-send, and a
-door closing, re-planning or noting an error on the row it raised itself. The
-second is the hand-off of a superseded payment that was taken after all
+(which clears `lastError`), its close, its failure write (but for this hold, which
+is written under the Payment row), the stale sweep, the plan writers that move a
+refused slice to a fresh key or record a re-send, and a door closing, re-planning or
+noting an error on the row it raised itself. The second is the hand-off of a superseded payment that was taken after all
 (`handoffSucceededSupersededIntentToRefund`), which raises its refund row after
 its own transaction: a debt raised just after the reading takes nothing from the
 answer already given, and asks for itself when it runs.
@@ -9774,7 +9774,10 @@ paid by its own request, the refund it was held on is spare again, and another
 debt sent meanwhile on the strength of that hold has gone (ALP-1196). A
 process that stops after the hold commits and before the email, or loses the
 commit's reply, leaves the row on Stuck States with nobody emailed, as after any
-terminal failure. Last, on a row of
+terminal failure. A refund that fails between that commit and the email has the
+failure's email sent first, and the hold's older words after it; the row keeps the
+right ones. Where this reading's own transaction fails on the last attempt, the row
+is dead and names no refund, as for any read here that fails. Last, on a row of
 several slices closed only in part by bank, a dashboard refund recorded before the
 close and marked on the row after it can be missed.
 
