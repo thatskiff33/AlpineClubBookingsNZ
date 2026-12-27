@@ -47,6 +47,26 @@ export const CASH_CREDIT_RETURNING_DEDUCTION_MESSAGE =
 export const MIXED_NOTED_AND_CASH_DEDUCTION_MESSAGE =
   "This deduction would take both credit raised as a Xero credit note and credit backed by a Xero overpayment or prepayment. Deduct the credit-note credit first, then the rest as a separate deduction.";
 
+export const NAMED_CREDIT_SHORT_MESSAGE =
+  "The member does not hold enough unspent credit converted from the overpayment or prepayment this deduction names, and it takes no other credit.";
+
+/**
+ * ALP-1205 (`INV-PAY-187`): a deduction that names its document takes free
+ * credit converted from that document and nothing else, whatever other credit
+ * the member holds. It is refused, never topped up, when that is too little:
+ * cents from elsewhere would leave the duplicate standing. The approval's own
+ * cap (`xero-cash-credit-named-deduction.ts`) refuses it first, naming the
+ * figure; this is the rule itself.
+ */
+export function planNamedCreditDeduction(cents: number, xeroCashCreditId: string, lots: readonly CashDeductionLot[]): CashDeductionLine {
+  if (!Number.isSafeInteger(cents) || cents <= 0) {
+    throw new MemberCreditValidationError("A deduction must be a positive whole number of cents.");
+  }
+  const freeCents = lots.reduce((sum, lot) => sum + (lot.xeroCashCreditId === xeroCashCreditId ? lot.remainingCents : 0), 0);
+  if (cents > freeCents) throw new MemberCreditValidationError(NAMED_CREDIT_SHORT_MESSAGE);
+  return { xeroCashCreditId, amountCents: cents };
+}
+
 /**
  * Net balance, rather than positive noteless lots, proves unbacked availability:
  * those lots still include credit promised to bookings. (Earlier noteless

@@ -132,13 +132,22 @@ export function readingIsSettled(room: ConversionRoom, backing: XeroCashCreditBa
   return fresh && room.limitedBy !== "RETURNING";
 }
 
+/** What left a document in Xero outside the app and no approved mark covers, beyond the credit converted from it. */
+const leftXeroCents = (room: ConversionRoom, backing: XeroCashCreditBacking): number =>
+  Math.max(0, backing.expectedInXeroCents - backedCentsXeroHolds(backing) - room.unconvertedCents);
+
+/** ALP-1205: the grants' cents that deductions naming them took from this document's credit, for finance to resolve in Xero. */
+const namedHereCents = (backing: XeroCashCreditBacking): number =>
+  backing.earlierGrants.reduce((sum, grant) => sum + grant.namedHereCents, 0);
+
 /**
- * What left a document in Xero outside the app and no approved mark covers, beyond the credit converted from it:
- * converted credit Xero no longer holds is {@link xeroShortOfCreditCents}, a problem of its own that no mark settles.
- * A mark's cap and the figure its second officer is shown both read it (`INV-SSOT`).
+ * What left a document in Xero outside the app that neither an approved mark nor a deduction naming its grant
+ * accounts for, beyond the credit converted from it: finance resolving a named deduction there is expected, never
+ * money to mark. Converted credit Xero no longer holds is {@link xeroShortOfCreditCents}, a problem of its own that
+ * no mark settles. A mark's cap and the figure its second officer is shown both read it (`INV-SSOT`).
  */
 export function settledOutsideAppCents(room: ConversionRoom, backing: XeroCashCreditBacking): number {
-  return Math.max(0, backing.expectedInXeroCents - backedCentsXeroHolds(backing) - room.unconvertedCents);
+  return Math.max(0, leftXeroCents(room, backing) - namedHereCents(backing));
 }
 
 /** A grant whose cents beyond the hold-back may be held twice, and the most of it finance can mark as sorted in Xero. */
@@ -155,6 +164,8 @@ export interface DuplicateAdvice {
   pendingCents: number;
   /** The approved grants those cents may come from, each with the most a mark may name. Those can add up to more than `approvedCents`. */
   approvedGrants: readonly DuplicateGrant[];
+  /** ALP-1205: cents already deducted by naming their grant that Xero still holds on the document: finance only resolves them there. */
+  namedHeldCents: number;
 }
 
 /**
@@ -177,23 +188,39 @@ export interface DuplicateAdvice {
  * at the converted credit: of $150 overpaid, $100 granted and $50 converted,
  * finance settles $100 in Xero and all of it was the grant's. So it may cover
  * every cent past the hold-back that left Xero's balance outside the app.
+ *
+ * A deduction that names its grant leaves its cents in Xero's balance until
+ * finance resolves them there. What leaves Xero is taken to be those cents
+ * first. They are that grant's, already answered, so they never stand in as
+ * the hold-back of another grant, whose own duplicate would then go unasked.
  */
 export function duplicateAdvice(room: ConversionRoom, backing: XeroCashCreditBacking): DuplicateAdvice {
-  if (room.limitedBy === "RETURNING" || room.limitedBy === "APP_RECEIPT") return { approvedCents: 0, pendingCents: 0, approvedGrants: [] };
+  if (room.limitedBy === "RETURNING" || room.limitedBy === "APP_RECEIPT") return { approvedCents: 0, pendingCents: 0, approvedGrants: [], namedHeldCents: 0 };
   const open = backing.earlierGrants.flatMap((grant) => {
     const cents = grant.confirmedDifferent ? 0 : unmarkedAdviceCents(grant);
     return cents > 0 ? [{ grant, cents }] : [];
   });
   const sum = (grants: readonly DuplicateGrant[]) => grants.reduce((total, { cents }) => total + cents, 0);
   const backedCents = backedCentsXeroHolds(backing);
-  const beyondHoldBackCents = Math.max(0, sum(open) - room.unconvertedCents);
+  const namedHeldCents = Math.min(room.unconvertedCents, Math.max(0, namedHereCents(backing) - leftXeroCents(room, backing)));
+  const beyondHoldBackCents = Math.max(0, sum(open) - (room.unconvertedCents - namedHeldCents));
   const cents = Math.min(backedCents, beyondHoldBackCents);
   const pendingCents = Math.min(cents, sum(open.filter(({ grant }) => grant.pending)));
   const approvedCents = cents - pendingCents;
   const markableCents = Math.max(approvedCents, Math.min(beyondHoldBackCents - pendingCents, settledOutsideAppCents(room, backing)));
   const approvedGrants = approvedCents === 0 ? [] : open.filter(({ grant }) => !grant.pending)
     .map((duplicate) => ({ ...duplicate, cents: Math.min(duplicate.cents, markableCents) }));
-  return { approvedCents, pendingCents, approvedGrants };
+  return { approvedCents, pendingCents, approvedGrants, namedHeldCents };
+}
+
+/**
+ * THE MOST A DEDUCTION NAMING `duplicate` CAN TAKE (`INV-PAY-187`): no more than the grant still has unanswered, than
+ * the document's own advice, or than the free credit from the document the member holds. The advice and not the wider
+ * figure a mark may name: a deduction answers only what reads as credited twice. The approval and the page's button both
+ * read it (`INV-SSOT`).
+ */
+export function namedDeductionCapCents(advice: DuplicateAdvice, duplicate: DuplicateGrant, freeCents: number): number {
+  return Math.max(0, Math.min(duplicate.cents, advice.approvedCents, freeCents));
 }
 
 /** The document's slices kept changing while the backing was read; the caller tries again later. */

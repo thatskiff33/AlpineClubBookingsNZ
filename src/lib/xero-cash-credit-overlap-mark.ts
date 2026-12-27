@@ -28,7 +28,7 @@
  * again by itself, because a mark never touches the hold-back.
  */
 import type { AdminCreditAdjustmentRequestStatus, Prisma } from "@prisma/client";
-import { adjustmentIsOverlapMark, OVERLAP_MARK_WHERE } from "@/lib/admin-credit-grant-account";
+import { adjustmentIsOverlapMark, creditGrantedAt, NAMED_DEDUCTION_WHERE, OVERLAP_MARK_WHERE, type OverlapNames } from "@/lib/admin-credit-grant-account";
 import { createAuditLog } from "@/lib/audit";
 import type { ClubFormat } from "@/lib/club-format";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -36,19 +36,13 @@ import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
-import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents } from "@/lib/xero-cash-credit-backing";
+import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents, type DuplicateAdvice, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
 import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 
-/** The grant's request and the document a mark names. */
-export interface OverlapMarkNames {
-  grantRequestId: string;
-  xeroCashCreditId: string;
-}
-
 /** A stored request's mark, or null when it is any other kind of request (`adjustmentIsOverlapMark`, the one test). */
-export function overlapMarkOf(request: { amountCents: number; overlapGrantRequestId: string | null; overlapXeroCashCreditId: string | null }): OverlapMarkNames | null {
+export function overlapMarkOf(request: { amountCents: number; overlapGrantRequestId: string | null; overlapXeroCashCreditId: string | null }): OverlapNames | null {
   return adjustmentIsOverlapMark(request) && request.overlapGrantRequestId && request.overlapXeroCashCreditId
     ? { grantRequestId: request.overlapGrantRequestId, xeroCashCreditId: request.overlapXeroCashCreditId }
     : null;
@@ -57,30 +51,36 @@ export function overlapMarkOf(request: { amountCents: number; overlapGrantReques
 export const OVERLAP_MARK_NOT_FOUND_MESSAGE = "That mark was not found.";
 export const OVERLAP_MARK_NOT_IN_FORCE_MESSAGE = "This mark is not in force, so there is nothing to withdraw. Only an approved mark that was not already withdrawn can be withdrawn.";
 
-interface OverlapMark extends OverlapMarkNames {
+interface OverlapMark extends OverlapNames {
   memberId: string;
   amountCents: number;
 }
 
-/** What the second officer checks a waiting mark against: the document as the last refresh read it from Xero. */
+/** What the second officer checks a waiting mark, or a deduction of a duplicate, against: the document as the last refresh read it from Xero. */
 export interface OverlapMarkXeroFigures {
   /** Xero's balance on the document at that refresh. */
   remainingCents: number;
   /** When that refresh read it. */
   readAt: Date;
-  /** What has left the document in Xero outside the app, beyond the credit converted from it, and no approved mark covers; null while that cannot be judged. */
+  /** What has left the document in Xero outside the app, beyond the credit converted from it, that no approved mark or named deduction accounts for; null while that cannot be judged. */
   leftOutsideAppCents: number | null;
   /** How much less Xero holds than the converted credit the app holds from it, which no mark settles; null while that cannot be judged. */
   xeroShortOfCreditCents: number | null;
+  /**
+   * ALP-1205: beside a waiting deduction of a duplicate, what officers have deducted since the grant from its member and
+   * from this one without naming a grant. One of those may have been for this duplicate already, and only the approver
+   * can say. Null beside a mark.
+   */
+  unnamedDeductionsSinceGrantCents: number | null;
 }
 
 /**
- * Per document id, the figures shown beside a waiting mark. They are the last
+ * Per document id, the figures shown beside a waiting request that names it. They are the last
  * refresh's: nothing here calls Xero, and the approval reads it fresh. What
  * left outside the app is judged only on a reading the queue itself would
  * judge (`readingIsSettled`), as the mark's cap is (`INV-SSOT`).
  */
-async function overlapMarkXeroFigures(db: Prisma.TransactionClient, xeroCashCreditIds: readonly string[]): Promise<Map<string, OverlapMarkXeroFigures>> {
+async function overlapMarkXeroFigures(db: Prisma.TransactionClient, xeroCashCreditIds: readonly string[]): Promise<Map<string, Omit<OverlapMarkXeroFigures, "unnamedDeductionsSinceGrantCents">>> {
   const ids = [...new Set(xeroCashCreditIds)];
   if (ids.length === 0) return new Map();
   const [documents, backings] = await Promise.all([
@@ -103,55 +103,136 @@ async function overlapMarkXeroFigures(db: Prisma.TransactionClient, xeroCashCred
   }));
 }
 
-/** A listed request with the figures the officer deciding it needs: null unless it is a waiting mark. */
+/** Per waiting deduction that names its grant, {@link OverlapMarkXeroFigures.unnamedDeductionsSinceGrantCents}. */
+async function unnamedDeductionsSinceGrant(db: Prisma.TransactionClient, requestIds: readonly string[]): Promise<Map<string, number>> {
+  const byRequest = new Map<string, number>();
+  if (requestIds.length === 0) return byRequest;
+  const named = await db.adminCreditAdjustmentRequest.findMany({
+    where: { ...NAMED_DEDUCTION_WHERE, id: { in: [...requestIds] } },
+    select: { id: true, memberId: true, overlapGrantRequest: { select: { memberId: true, reviewedAt: true, createdAt: true } } },
+  });
+  for (const { id, memberId, overlapGrantRequest: grant } of named) {
+    if (!grant) continue;
+    const { _sum } = await db.adminCreditAdjustmentRequest.aggregate({
+      where: {
+        status: "APPROVED", amountCents: { lt: 0 }, overlapGrantRequestId: null,
+        memberId: { in: [...new Set([memberId, grant.memberId])] },
+        reviewedAt: { gte: creditGrantedAt(grant) },
+        OR: [{ deductionCorrection: { is: null } }, { deductionCorrection: { is: { status: { not: "CANCELLED" } } } }],
+      },
+      _sum: { amountCents: true },
+    });
+    byRequest.set(id, Math.max(0, -(_sum.amountCents ?? 0)));
+  }
+  return byRequest;
+}
+
+/** A listed request with the figures the officer deciding it needs: null unless it is waiting and names a grant and its document. */
 export interface WithOverlapXeroFigures {
   overlapXeroFigures: OverlapMarkXeroFigures | null;
 }
 
-/** Each waiting mark with what Xero held on its document at the last refresh. */
-export async function withOverlapXeroFigures<T extends { status: AdminCreditAdjustmentRequestStatus; overlapXeroCashCredit: { id: string } | null }>(
+/** Each waiting mark or named deduction with what Xero held on its document at the last refresh. */
+export async function withOverlapXeroFigures<T extends { id: string; status: AdminCreditAdjustmentRequestStatus; overlapXeroCashCredit: { id: string } | null }>(
   db: Prisma.TransactionClient,
   requests: readonly T[],
 ): Promise<Array<T & WithOverlapXeroFigures>> {
   const documentIdOf = (request: T) => request.status === "PENDING" ? request.overlapXeroCashCredit?.id : undefined;
-  const figures = await overlapMarkXeroFigures(db, requests.flatMap((request) => documentIdOf(request) ?? []));
-  return requests.map((request) => ({ ...request, overlapXeroFigures: figures.get(documentIdOf(request) ?? "") ?? null }));
+  const waiting = requests.filter((request) => documentIdOf(request) !== undefined);
+  const figures = await overlapMarkXeroFigures(db, waiting.flatMap((request) => documentIdOf(request) ?? []));
+  const unnamed = await unnamedDeductionsSinceGrant(db, waiting.map((request) => request.id));
+  return requests.map((request) => {
+    const document = figures.get(documentIdOf(request) ?? "");
+    return { ...request, overlapXeroFigures: document ? { ...document, unnamedDeductionsSinceGrantCents: unnamed.get(request.id) ?? null } : null };
+  });
 }
 
-/** Refuse a mark for more than the queue offers to mark for its grant, at this balance. */
-async function assertOverlapMarkFits(
+/** The document an officer's request names, as it is judged: at the last refresh, or as the approval read it from Xero. */
+export interface OverlapDocument {
+  id: string;
+  word: string;
+  remainingCents: number;
+  readAt: Date;
+}
+
+/** For a request: the document as the last refresh read it, which is what the page showed. */
+export async function overlapDocumentAtLastRefresh(tx: Prisma.TransactionClient, xeroCashCreditId: string): Promise<OverlapDocument> {
+  const row = await xeroCashCreditRow(tx, xeroCashCreditId);
+  return { id: row.id, word: KIND_WORD[row.kind], remainingCents: row.remainingCents, readAt: row.syncedAt };
+}
+
+/**
+ * For an approval, after its member keys: take the document's key and give the
+ * document as Xero was read just before the transaction. One Xero no longer
+ * holds open has no balance left, as the queue reads it.
+ */
+export async function lockedOverlapDocument(
   tx: Prisma.TransactionClient,
-  mark: OverlapMark,
-  document: { word: string; remainingCents: number; readAt: Date },
-  format: ClubFormat,
-): Promise<void> {
-  // The duplicate may already be on its way out: a mark beside that deduction would settle the same cents twice. It is
-  // looked for before the backing is read, so a deduction approved in between is in that reading: after a re-link or
-  // merge it is made from another member's converted credit, whose ledger key this transaction does not hold. One
-  // statement finds the holders and their deductions, so a merge of a holder cannot commit between the two.
-  const deduction = await tx.adminCreditAdjustmentRequest.findFirst({
-    where: { status: "PENDING", amountCents: { lt: 0 }, OR: [
-      { memberId: mark.memberId },
-      { member: { credits: { some: { ...CONVERTED_LOT_WHERE, xeroCashCreditId: mark.xeroCashCreditId } } } },
+  xeroCashCreditId: string,
+  reading: ConversionReading | null,
+  readFailedMessage: string,
+): Promise<OverlapDocument> {
+  if (!reading || reading.xeroCashCreditId !== xeroCashCreditId) throw new MemberCreditValidationError(readFailedMessage);
+  await lockXeroCashCreditDocument(tx, xeroCashCreditId);
+  const row = await xeroCashCreditRow(tx, xeroCashCreditId);
+  const word = KIND_WORD[row.kind];
+  // Grants are matched to a document by the snapshot's contact, so a contact changed in Xero is refreshed first.
+  if (reading.document && reading.document.xeroContactId !== row.xeroContactId) {
+    throw new MemberCreditValidationError(`This ${word} now belongs to another contact in Xero. Refresh the list from Xero, then check it again.`);
+  }
+  return { id: row.id, word, remainingCents: reading.document?.remainingCents ?? 0, readAt: reading.readStartedAt };
+}
+
+/**
+ * Whether a deduction that may be for the same duplicate waits for approval: one from the grant's or the request's
+ * member, from any holder of the document's converted credit, or one that names the grant. It is looked for before the
+ * backing is read, so a deduction approved in between is in that reading: after a re-link or merge it is made from
+ * another member's converted credit, whose ledger key this transaction may not hold. One statement finds the holders
+ * and their deductions, so a merge of a holder cannot commit between the two.
+ */
+export async function duplicateDeductionWaits(
+  tx: Prisma.TransactionClient,
+  names: OverlapNames & { memberIds: readonly string[]; exceptRequestId?: string },
+): Promise<boolean> {
+  const waiting = await tx.adminCreditAdjustmentRequest.findFirst({
+    where: { status: "PENDING", amountCents: { lt: 0 }, ...(names.exceptRequestId ? { id: { not: names.exceptRequestId } } : {}), OR: [
+      { memberId: { in: [...names.memberIds] } },
+      { member: { credits: { some: { ...CONVERTED_LOT_WHERE, xeroCashCreditId: names.xeroCashCreditId } } } },
+      { overlapGrantRequestId: names.grantRequestId },
     ] },
     select: { id: true },
   });
-  if (deduction) {
-    throw new MemberCreditValidationError(
-      "A deduction of this credit is waiting for approval, and it may be for the same duplicate. Approve or reject the deduction first.",
-    );
-  }
-  const backing = await documentBackingForOfficer(tx, mark.xeroCashCreditId);
+  return waiting !== null;
+}
+
+/**
+ * What the page advises for a document now, which caps both a mark and a
+ * deduction of the duplicate (`INV-SSOT`), or null for one no credit names.
+ */
+export async function overlapAdvice(tx: Prisma.TransactionClient, document: OverlapDocument): Promise<{ backing: XeroCashCreditBacking; advice: DuplicateAdvice } | null> {
+  const backing = await documentBackingForOfficer(tx, document.id);
+  if (!backing) return null;
   const room = conversionRoom(document.remainingCents, backing);
   // The queue's own test (`INV-SSOT`). A booking's use of the document stamped since the reading may or may not be in
   // its balance, and counting it either way could read the duplicate high: so nothing is judged, as on the page.
-  if (backing && !readingIsSettled(room, backing, document.readAt)) {
+  if (!readingIsSettled(room, backing, document.readAt)) {
     throw new MemberCreditValidationError(
       `Credit from this ${document.word} moved on a booking after Xero was last read, or is still being returned to it. Nothing was changed. Refresh the list from Xero, then try again.`,
     );
   }
-  const advice = backing ? duplicateAdvice(room, backing) : null;
-  const duplicate = advice?.approvedGrants.find(({ grant }) => grant.requestId === mark.grantRequestId && grant.memberId === mark.memberId);
+  return { backing, advice: duplicateAdvice(room, backing) };
+}
+
+/** Refuse a mark for more than the queue offers to mark for its grant, at this balance. */
+async function assertOverlapMarkFits(tx: Prisma.TransactionClient, mark: OverlapMark, document: OverlapDocument, format: ClubFormat): Promise<void> {
+  // The duplicate may already be on its way out: a mark beside that deduction would settle the same cents twice.
+  if (await duplicateDeductionWaits(tx, { ...mark, memberIds: [mark.memberId] })) {
+    throw new MemberCreditValidationError(
+      "A deduction of this credit is waiting for approval, and it may be for the same duplicate. Approve or reject the deduction first.",
+    );
+  }
+  const judged = await overlapAdvice(tx, document);
+  const duplicate = judged?.advice.approvedGrants.find(({ grant }) => grant.requestId === mark.grantRequestId && grant.memberId === mark.memberId);
   if (!duplicate) {
     throw new MemberCreditValidationError(
       `There is nothing to mark: this grant does not read as credited twice beside this ${document.word} now. If Xero still holds the money, settle it there first; if the page looks different, refresh the list from Xero.`,
@@ -166,15 +247,13 @@ async function assertOverlapMarkFits(
 
 /** At request time, inside the request's transaction and its member key: the last refresh must show the overlap, as the page does. */
 export async function assertOverlapMarkRequestable(tx: Prisma.TransactionClient, mark: OverlapMark, format: ClubFormat): Promise<void> {
-  const row = await xeroCashCreditRow(tx, mark.xeroCashCreditId);
-  await assertOverlapMarkFits(tx, mark, { word: KIND_WORD[row.kind], remainingCents: row.remainingCents, readAt: row.syncedAt }, format);
+  await assertOverlapMarkFits(tx, mark, await overlapDocumentAtLastRefresh(tx, mark.xeroCashCreditId), format);
 }
 
 /**
  * Inside the approval's transaction, after its member key and the request's
- * status checks, before the PENDING -> APPROVED claim: take the document's key
- * and refuse a mark Xero's balance no longer supports. A document Xero no
- * longer holds open has no balance left, as the queue reads it.
+ * status checks, before the PENDING -> APPROVED claim: refuse a mark Xero's
+ * balance no longer supports ({@link lockedOverlapDocument}).
  */
 export async function assertOverlapMarkApprovable(
   tx: Prisma.TransactionClient,
@@ -182,15 +261,7 @@ export async function assertOverlapMarkApprovable(
   reading: ConversionReading | null,
   format: ClubFormat,
 ): Promise<void> {
-  if (!reading || reading.xeroCashCreditId !== mark.xeroCashCreditId) throw new MemberCreditValidationError(OVERLAP_MARK_READ_FAILED_MESSAGE);
-  await lockXeroCashCreditDocument(tx, mark.xeroCashCreditId);
-  const row = await xeroCashCreditRow(tx, mark.xeroCashCreditId);
-  const word = KIND_WORD[row.kind];
-  // Grants are matched to a document by the snapshot's contact, so a contact changed in Xero is refreshed first.
-  if (reading.document && reading.document.xeroContactId !== row.xeroContactId) {
-    throw new MemberCreditValidationError(`This ${word} now belongs to another contact in Xero. Refresh the list from Xero, then check it again.`);
-  }
-  await assertOverlapMarkFits(tx, mark, { word, remainingCents: reading.document?.remainingCents ?? 0, readAt: reading.readStartedAt }, format);
+  await assertOverlapMarkFits(tx, mark, await lockedOverlapDocument(tx, mark.xeroCashCreditId, reading, OVERLAP_MARK_READ_FAILED_MESSAGE), format);
 }
 
 /** The audit action of each step of a mark. */

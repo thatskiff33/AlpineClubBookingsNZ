@@ -31,13 +31,21 @@
  * on every document, because one grant is one payment's money; it never frees
  * room to convert.
  *
+ * An approved deduction can name its grant and its document too (`INV-PAY-187`,
+ * `xero-cash-credit-named-deduction.ts`). It ends the advice for its cents of
+ * that grant on every document, as a mark does. Unlike a mark it moved credit
+ * off one document, whose balance in Xero still holds the money until finance
+ * resolves it: so the grant goes on holding those cents back there, whoever
+ * the document's contact is linked to now, and no longer holds them back on
+ * its other documents, which would hold the same cents twice.
+ *
  * A grant with its own Xero receipt still counts against older documents on
  * the contact. Its own receipt is protected separately by APP_RECEIPT.
  */
 import type { AdminCreditGrantAccount, Prisma, XeroCashCreditKind } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, clubCalendarDateOf, compareCalendarDates, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneThrough, type ClubTimeSettingsDelegate } from "@/lib/club-time-zone-runtime";
-import { creditGrantedAt, OVERLAP_MARK_WHERE, ownMoneyConfirmedDocumentIds } from "@/lib/admin-credit-grant-account";
+import { creditGrantedAt, NAMED_DEDUCTION_WHERE, OVERLAP_MARK_WHERE, ownMoneyConfirmedDocumentIds } from "@/lib/admin-credit-grant-account";
 import { GRANT_OWN_CREDIT_SELECT, grantOwnDeductions } from "@/lib/xero-cash-credit-grant-deductions";
 
 /** A document as the earlier-grant count reads it: its contact and its date in Xero. */
@@ -60,12 +68,14 @@ export const EARLIER_OWN_MONEY_GRANT_WHERE = {
   OR: [{ grantAccount: OWN_MONEY_ACCOUNT }, { grantAccount: null }],
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 
-/** The marks that count: approved and never withdrawn, or still waiting for a second officer. */
-const LIVE_OVERLAP_MARK_WHERE = {
-  ...OVERLAP_MARK_WHERE,
+/** The requests naming a grant that count: approved and never withdrawn, or still waiting for a second officer. */
+const LIVE_NAMING_REQUEST_WHERE = {
   status: { in: ["PENDING", "APPROVED"] },
   overlapWithdrawnAt: null,
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
+
+/** Those of them that are marks. */
+const LIVE_OVERLAP_MARK_WHERE = { ...OVERLAP_MARK_WHERE, ...LIVE_NAMING_REQUEST_WHERE } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 
 const LIVE_MARK_SELECT = {
   id: true, amountCents: true, status: true, overlapXeroCashCredit: { select: { id: true, kind: true, documentDate: true, totalCents: true, remainingCents: true } },
@@ -101,12 +111,16 @@ export interface EarlierGrant {
   pending: boolean;
   /** #5527: its approver confirmed, on the record, it was different money from this document. */
   confirmedDifferent: boolean;
-  /** What it holds back from conversion: the grant, less deductions of its own credit nothing can cancel. */
+  /** What it holds back from conversion: the grant, less deductions of its own credit nothing can cancel, and less what deductions naming it already hold back on another document. */
   roomCents: number;
-  /** What may still need deducting: that, less its deductions whose Xero correction is still queued. */
+  /** What may still need deducting: the grant, less every deduction of its own credit that may stand, and less the approved deductions naming it. */
   adviceCents: number;
+  /** ALP-1205: its cents that approved deductions naming it took from this document's credit. Xero holds them on the document until finance resolves them there. */
+  namedHereCents: number;
   /** #5682: finance's marks on it. The approved ones come off `adviceCents` ({@link unmarkedAdviceCents}), never off `roomCents`. */
   marks: readonly GrantOverlapMark[];
+  /** ALP-1205: the deductions naming it, on any document, their cents positive. A waiting one changes no figure here. */
+  namedDeductions: readonly GrantOverlapMark[];
 }
 
 /** A mark recorded against a document, with the grant it names. */
@@ -140,7 +154,7 @@ export async function overlapMarksByDocument(db: EarlierGrantDb, documentIds: re
   return byDocument;
 }
 
-/** The cents of the marks in force: a waiting one changes nothing yet. */
+/** The cents of the marks, or deductions naming a grant, in force: a waiting one changes nothing yet. */
 export const approvedMarkCents = (marks: readonly GrantOverlapMark[]): number => marks.reduce((sum, mark) => sum + (mark.pending ? 0 : mark.amountCents), 0);
 
 /** The cents of a grant that may still need deducting, once finance's approved marks are taken off. */
@@ -157,12 +171,17 @@ export async function earlierOwnMoneyGrantsByDocument(
   const contactIds = [...new Set(documents.map((document) => document.xeroContactId))];
   if (contactIds.length === 0) return byDocument;
   const members = await db.member.findMany({ where: { xeroContactId: { in: contactIds } }, select: { id: true, xeroContactId: true } });
-  if (members.length === 0) return byDocument;
+  const documentIds = documents.map((document) => document.id);
   const grants = await db.adminCreditAdjustmentRequest.findMany({
-    where: { ...EARLIER_OWN_MONEY_GRANT_WHERE, memberId: { in: members.map((member) => member.id) } },
+    // The linked members' grants, and those a deduction from one of these documents names: a re-link does not undo it.
+    where: { ...EARLIER_OWN_MONEY_GRANT_WHERE, AND: [{ OR: [
+      { memberId: { in: members.map((member) => member.id) } },
+      { overlapMarks: { some: { ...NAMED_DEDUCTION_WHERE, status: "APPROVED", overlapXeroCashCreditId: { in: documentIds } } } },
+    ] }] },
     select: { ...GRANT_OWN_CREDIT_SELECT, status: true, reviewedAt: true, createdAt: true, ownMoneyGrantConfirmation: true,
+      // Marks and deductions both name the grant through this relation; the sign says which (`adjustmentIsOverlapMark`).
       overlapMarks: {
-        where: LIVE_OVERLAP_MARK_WHERE,
+        where: LIVE_NAMING_REQUEST_WHERE,
         select: LIVE_MARK_SELECT,
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       } },
@@ -177,9 +196,19 @@ export async function earlierOwnMoneyGrantsByDocument(
     const grantedOn = clubCalendarDateOf(creditGrantedAt(grant), zone);
     const confirmedDifferentFrom = new Set(ownMoneyConfirmedDocumentIds(grant.ownMoneyGrantConfirmation));
     const deducted = deductions.get(grant.id);
+    const naming = grant.overlapMarks.flatMap(liveMark);
+    const marks = naming.filter(({ amountCents }) => amountCents > 0);
+    const namedDeductions = naming.flatMap((row) => row.amountCents < 0 ? [{ ...row, amountCents: -row.amountCents }] : []);
+    const namedCents = approvedMarkCents(namedDeductions);
+    // What is left of the grant's own credit to answer for: for the hold-back, and for the advice.
+    const openRoomCents = grant.amountCents - (deducted?.settledCents ?? 0);
+    const openAdviceCents = grant.amountCents - (deducted?.withReservedCents ?? 0);
     for (const document of documents) {
-      if (contactByMember.get(grant.memberId) !== document.xeroContactId) continue;
-      if (document.documentDate && compareCalendarDates(grantedOn, calendarDateOfDateOnlyInstant(document.documentDate)) < 0) continue;
+      const matches = contactByMember.get(grant.memberId) === document.xeroContactId
+        && !(document.documentDate && compareCalendarDates(grantedOn, calendarDateOfDateOnlyInstant(document.documentDate)) < 0);
+      const namedOnDocumentCents = approvedMarkCents(namedDeductions.filter((deduction) => deduction.document.id === document.id));
+      if (!matches && namedOnDocumentCents === 0) continue;
+      const heldHereCents = Math.min(openRoomCents, namedOnDocumentCents);
       byDocument.get(document.id)?.push({
         requestId: grant.id,
         memberId: grant.memberId,
@@ -187,9 +216,11 @@ export async function earlierOwnMoneyGrantsByDocument(
         grantedOn,
         pending: grant.status === "PENDING",
         confirmedDifferent: confirmedDifferentFrom.has(document.id),
-        roomCents: grant.amountCents - (deducted?.settledCents ?? 0),
-        adviceCents: grant.amountCents - (deducted?.withReservedCents ?? 0),
-        marks: grant.overlapMarks.flatMap(liveMark),
+        roomCents: matches ? Math.max(0, openRoomCents - (namedCents - namedOnDocumentCents), heldHereCents) : heldHereCents,
+        adviceCents: matches ? Math.max(0, openAdviceCents - namedCents) : 0,
+        namedHereCents: Math.min(openAdviceCents, namedOnDocumentCents),
+        marks,
+        namedDeductions,
       });
     }
   }
