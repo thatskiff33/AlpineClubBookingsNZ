@@ -2452,7 +2452,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
     const at = (name: string) => text.indexOf(`async function ${name}(`);
     inOrder(text.slice(at("assertOverlapMarkFits"), at("assertOverlapMarkRequestable")), [
-      "tx.adminCreditAdjustmentRequest.findFirst(", "await loadXeroCashCreditBacking(tx,",
+      "tx.adminCreditAdjustmentRequest.findFirst(", "await documentBackingForOfficer(tx,",
     ]);
     inOrder(text.slice(at("assertOverlapMarkApprovable"), at("recordOverlapMark")), [
       "await lockXeroCashCreditDocument(tx, mark.xeroCashCreditId);", "await assertOverlapMarkFits(tx,",
