@@ -607,7 +607,7 @@ describe("reopening a cancellation's own dismissed hand-back (ALP-907, INV-PAY-1
       summary: "Dismissed booking money task put back on the queue for less: only that much of its payment's cash is still free",
       metadata: expect.objectContaining({
         amountCents: 1500, raisedAmountCents: 1500, dismissedAmountCents: 2250, reopenedAmountCents: 1500, dismissalOutcome: "RAISED_IN_ERROR",
-        requestTook: [{ requestTaskId: "appeal-task", cents: 750 }],
+        requestTook: [{ taskId: "task-1", requestTaskId: "appeal-task", cents: 750 }],
       }),
     }), tx);
   });

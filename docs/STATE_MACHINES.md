@@ -2426,8 +2426,7 @@ payment settled, no part-payment review
 cash = the invoice's cash, less each task closed as never arrived whose recorded payments are all still listed
 already dealt with = what was credited or handed back as late, or, when an earlier payment was
   settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
-  + what a refund request took from a task put back for less (`requestTook`), less what that request paid of other
-    tasks closed before it (ALP-1218)
+  + what a refund request took from a task put back for less (`requestTook`, ALP-1218)
   PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
@@ -2994,10 +2993,9 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      `dismissedAmountCents`, `reopenedAmountCents` and
                      `requestTook`: which approved refund requests took the
                      lowered part, each cent of one recorded once across the
-                     payment's tasks (ALP-1218). Later cash counts it as dealt
-                     with, even once the request is closed, but for what the
-                     request paid of the payment's other tasks closed before it
-                     (`requestTookCentsOf`, `INV-PAY-188`). It is
+                     payment's tasks, and none that paid another task closed
+                     before it (ALP-1218). Later cash counts it as dealt with,
+                     even once the request is closed (`INV-PAY-188`). It is
                      refused only with no cash free, or at the late-win door,
                      which never reopens for less. Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the

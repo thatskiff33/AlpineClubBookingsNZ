@@ -47,7 +47,7 @@ import { retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence"
 import { readNeverArrivedHistories } from "@/lib/late-cash-never-arrived-history";
 import { isLateCashTask } from "@/lib/late-cash-task-marks";
 import logger from "@/lib/logger";
-import { readRequestTook } from "@/lib/manual-refund-task-reopen-audit";
+import { readRequestTookCents } from "@/lib/manual-refund-task-reopen-audit";
 import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
@@ -233,14 +233,14 @@ async function heldBeforeDelivery(
 const RECEIPT_SELECT = { id: true, kind: true, source: true, status: true, reason: true, amountCents: true, createdAt: true } as const;
 
 /**
- * The payment's tasks, oldest first, each with what refund requests took from it (`LateCashTaskRow.requestTook`). Its put-backs'
+ * The payment's tasks, each with what refund requests took from it (`LateCashTaskRow.requestTookCents`). Its put-backs'
  * audit entries are read only where the payment has a refund request's task: without one, none can have taken anything.
  */
 async function readLateCashTasks(tx: Prisma.TransactionClient, payment: { id: string; bookingId: string }): Promise<LateCashTaskRow[]> {
-  const rows = await tx.manualRefundTask.findMany({ where: { bookingId: payment.bookingId, paymentId: payment.id }, select: LATE_CASH_TASK_SELECT, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  const rows = await tx.manualRefundTask.findMany({ where: { bookingId: payment.bookingId, paymentId: payment.id }, select: LATE_CASH_TASK_SELECT });
   if (!rows.some(isRefundRequestHandBackTask)) return rows;
-  const took = await readRequestTook(tx, rows.filter(isCancellationOwnHandBack).map((row) => row.id));
-  return rows.map((row) => ({ ...row, requestTook: took.filter(({ taskId }) => taskId === row.id) }));
+  const took = await readRequestTookCents(tx, rows.filter(isCancellationOwnHandBack).map((row) => row.id));
+  return rows.map((row) => ({ ...row, requestTookCents: took.get(row.id) }));
 }
 
 /**

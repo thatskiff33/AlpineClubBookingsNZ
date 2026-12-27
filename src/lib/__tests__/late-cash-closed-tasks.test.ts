@@ -11,7 +11,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 import { laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
 import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, neverArrivedReceiptReason } from "@/lib/xero-inbound/ib-receipt-reasons";
-import { isClosedAsNeverArrived, type LateCashTaskRow, mistakeStillListedCents, nextLaterCashOccurrenceKey, receiptsAsPutBack, requestTookCentsOf, restingOnClosedTasks, restingStillToTell, toldPaymentGone } from "@/lib/xero-inbound/late-cash-closed-tasks";
+import { isClosedAsNeverArrived, type LateCashTaskRow, mistakeStillListedCents, nextLaterCashOccurrenceKey, receiptsAsPutBack, restingOnClosedTasks, restingStillToTell, toldPaymentGone } from "@/lib/xero-inbound/late-cash-closed-tasks";
 
 const task = (cents: number, overrides: Partial<LateCashTaskRow> = {}): LateCashTaskRow => ({
   id: "task-1",
@@ -139,47 +139,11 @@ describe("closed as money that never arrived", () => {
   });
 });
 
-describe("what refund requests took from tasks put back for less (ALP-1218)", () => {
-  const day = (date: number) => new Date(Date.UTC(2026, 5, date));
-  /** Raised on the 1st; put back for $20 after giving up what `took` says. */
-  const lowered = (took: Record<string, number>, overrides: Partial<LateCashTaskRow> = {}) =>
-    task(2_000, { id: "lowered", status: "OPEN", dismissalOutcome: null, completedAt: null, requestTook: Object.entries(took).map(([requestTaskId, cents]) => ({ requestTaskId, cents })), ...overrides });
-  const closedOn = (date: number, cents = 6_000, overrides: Partial<LateCashTaskRow> = {}) => task(cents, { id: `closed-${date}`, completedAt: day(date), ...overrides });
-  /** Raised on the 10th. */
-  const request = (id: string, cents: number, overrides: Partial<LateCashTaskRow> = {}) =>
-    task(cents, { id, status: "OPEN", dismissalOutcome: null, completedAt: null, createdAt: day(10), occurrenceKey: refundRequestHandBackOccurrenceKey(id), ...overrides });
-  const DISMISSED = { status: "DISMISSED", completedAt: day(25) } as const;
-
-  it.each<[string, LateCashTaskRow[], number]>([
-    ["no request, nothing recorded", [lowered({}), closedOn(5)], 0],
-    ["one lowered task", [lowered({ r1: 4_000 }), request("r1", 4_000)], 4_000],
-    ["the same with the request closed since", [lowered({ r1: 4_000 }), request("r1", 4_000, DISMISSED)], 4_000],
-    ["the lowered task closed again since: an answer for its own money", [closedOn(20, 2_000, { requestTook: [{ requestTaskId: "r1", cents: 4_000 }] }), request("r1", 4_000)], 4_000],
-    ["the lowered task closed as never arrived", [closedOn(20, 2_000, { neverArrivedReceiptCents: 6_000, requestTook: [{ requestTaskId: "r1", cents: 4_000 }] }), request("r1", 4_000)], 0],
-    ["another closed task the request came after, as large as it: it paid that one", [lowered({ r1: 4_000 }), closedOn(5), request("r1", 6_000)], 0],
-    ["the same closed at that very moment", [lowered({ r1: 4_000 }), closedOn(10), request("r1", 6_000)], 0],
-    ["the same with no close on record: when it was raised", [lowered({ r1: 4_000 }), closedOn(5, 6_000, { completedAt: null }), request("r1", 6_000)], 0],
-    ["the same with the request closed since", [lowered({ r1: 4_000 }), closedOn(5), request("r1", 6_000, DISMISSED)], 0],
-    ["a larger request: only what that one left", [lowered({ r1: 4_000 }), closedOn(5), request("r1", 9_000)], 3_000],
-    ["another task closed only after the request: it answers for its own money", [lowered({ r1: 4_000 }), closedOn(11), request("r1", 4_000)], 4_000],
-    ["another closed before it as never arrived: there was nothing to pay", [lowered({ r1: 4_000 }), closedOn(5, 6_000, { neverArrivedReceiptCents: 6_000 }), request("r1", 4_000)], 4_000],
-    ["another still open", [lowered({ r1: 4_000 }), closedOn(5, 6_000, { status: "OPEN" }), request("r1", 4_000)], 4_000],
-    ["another kind of refund task closed before it", [lowered({ r1: 4_000 }), closedOn(5, 6_000, { occurrenceKey: cancelCardShortfallOccurrenceKey("booking-1", "bank") }), request("r1", 4_000)], 4_000],
-    ["an older request paid the closed one, so this one is whole", [lowered({ r2: 4_000 }), closedOn(5), request("r1", 6_000), request("r2", 4_000, { createdAt: day(12) })], 4_000],
-    ["an older request, closed having taken nothing, paid none of it", [lowered({ r2: 4_000 }), closedOn(5), request("r1", 6_000, DISMISSED), request("r2", 6_000, { createdAt: day(12) })], 0],
-    ["a task closed between two requests is the newer one's to pay", [lowered({ r1: 4_000 }), closedOn(11), request("r1", 4_000), request("r2", 6_000, { createdAt: day(12) })], 4_000],
-    ["a request that is not on the payment", [lowered({ gone: 4_000 }), request("r1", 4_000)], 0],
-  ])("MUTATION: %s", (_name, tasks, expected) => {
-    expect(requestTookCentsOf(tasks)).toBe(expected);
-  });
-});
-
 describe("cash that rests on a task closed as raised in error", () => {
-  const day = (date: number) => new Date(Date.UTC(2026, 5, date));
   const SWAPPED = ["first", "real"];
   const rests = (tasks: LateCashTaskRow[], cashCents: number, handledCents: number, listedIds: string[] | null = SWAPPED) =>
     restingOnClosedTasks({ tasks, cash: cash(cashCents, listedIds), cashCents, handledCents })?.restingCents ?? 0;
-  const appeal = (cents: number, status: LateCashTaskRow["status"] = "OPEN", overrides: Partial<LateCashTaskRow> = {}) => task(cents, { id: "appeal", status, dismissalOutcome: null, occurrenceKey: refundRequestHandBackOccurrenceKey("request-1"), ...overrides });
+  const appeal = (cents: number, status: LateCashTaskRow["status"] = "OPEN") => task(cents, { id: "appeal", status, dismissalOutcome: null, occurrenceKey: refundRequestHandBackOccurrenceKey("request-1") });
 
   it("names the task, its cents, what rests on it and the payments listed now", () => {
     expect(restingOnClosedTasks({ tasks: [task(18_000)], cash: cash(30_000, SWAPPED), cashCents: 30_000, handledCents: 30_000 }))
@@ -196,8 +160,8 @@ describe("cash that rests on a task closed as raised in error", () => {
     ["an approved request that paid it", [task(18_000), appeal(18_000)], 30_000, 30_000, SWAPPED, 0],
     ["an approved request that paid part of it", [task(18_000), appeal(10_000)], 30_000, 30_000, SWAPPED, 8_000],
     ["a request itself dismissed", [task(18_000), appeal(18_000, "DISMISSED")], 30_000, 30_000, SWAPPED, 18_000],
-    ["one put back for less beside a request still open, then closed again (ALP-1218): the request covers what it took first", [task(8_000, { requestTook: [{ requestTaskId: "appeal", cents: 10_000 }] }), appeal(10_000, "OPEN", { createdAt: day(4) })], 30_000, 30_000, SWAPPED, 8_000],
-    ["the same with the request closed since", [task(8_000, { requestTook: [{ requestTaskId: "appeal", cents: 10_000 }] }), appeal(10_000, "DISMISSED", { createdAt: day(4) })], 30_000, 30_000, SWAPPED, 8_000],
+    ["one put back for less beside a request still open, then closed again (ALP-1218): the request covers what it took first", [task(8_000, { requestTookCents: 10_000 }), appeal(10_000)], 30_000, 30_000, SWAPPED, 8_000],
+    ["the same with the request closed since", [task(8_000, { requestTookCents: 10_000 }), appeal(10_000, "DISMISSED")], 30_000, 30_000, SWAPPED, 8_000],
     ["the same lowered with no request behind it", [task(8_000)], 20_000, 20_000, SWAPPED, 8_000],
     ["one the club kept", [task(18_000, { dismissalOutcome: "CLUB_KEEPS" })], 30_000, 30_000, SWAPPED, 0],
     ["one closed before outcomes were recorded", [task(18_000, { dismissalOutcome: null })], 30_000, 30_000, SWAPPED, 0],

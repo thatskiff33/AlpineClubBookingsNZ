@@ -46,9 +46,6 @@ export const LATE_CASH_TASK_SELECT = {
   neverArrivedReceiptCents: true,
 } as const;
 
-/** The cents of a lowered task that one refund request took. A list on its audit entry, not a map: audit redaction matches key names. */
-export type RequestTook = { requestTaskId: string; cents: number };
-
 export type LateCashTaskRow = {
   id: string;
   kind: ManualRefundTaskKind | null;
@@ -66,8 +63,8 @@ export type LateCashTaskRow = {
   neverArrivedReceiptCents: number | null;
   /** Read from its audit entries, not a column: since when its receipt has held nothing (`asOlderServerLeft`). */
   neverArrivedSince?: Date;
-  /** Read from its audit entries too: the cents its put-backs took off it that refund requests had taken (`readRequestTook`). */
-  requestTook?: RequestTook[];
+  /** Read from audit entries too: the cents put-backs took off it that a refund request had taken (`readRequestTookCents`). */
+  requestTookCents?: number;
 };
 
 type ReceiptRow = Parameters<typeof neverArrivedReceiptCountedCorrections>[0] & { id: string };
@@ -85,31 +82,14 @@ export const isClosedAsNeverArrived = (task: Pick<LateCashTaskRow, "status" | "d
   isDismissed(task) && task.dismissalOutcome === ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR && task.neverArrivedReceiptCents !== null;
 
 /** The approved refund requests on the payment: one pays a dismissed hand-back's money after all. */
-export const approvedAppeals = <T extends Pick<LateCashTaskRow, "kind" | "status" | "occurrenceKey">>(tasks: readonly T[]) => tasks.filter((task) => isRefundRequestHandBackTask(task) && !isDismissed(task));
+export const approvedAppeals = (tasks: readonly LateCashTaskRow[]) => tasks.filter((task) => isRefundRequestHandBackTask(task) && !isDismissed(task));
 
 /**
  * What refund requests took from the cancellation's own tasks that went back for less (ALP-1218): dealt with, whatever
- * became of the request. Not of a task closed as never arrived, which dealt with no money. `tasks` are oldest first.
- *
- * A request pays first the closed tasks it came after: their cents count whole already, so only what it has left can be
- * money of its own. A task closed since the request answers for its own money, and takes nothing from this. A request
- * closed now, that took nothing, pays none of them.
+ * became of the request. Not of a task closed as never arrived, which dealt with no money.
  */
-export function requestTookCentsOf(tasks: readonly LateCashTaskRow[]): number {
-  const own = tasks.filter((task) => isCancellationOwnHandBack(task) && !isClosedAsNeverArrived(task));
-  const took = own.flatMap((task) => task.requestTook ?? []);
-  let tookCents = 0;
-  let paidClosedCents = 0;
-  for (const request of tasks.filter(isRefundRequestHandBackTask)) {
-    const ofRequest = took.filter((row) => row.requestTaskId === request.id);
-    if (isDismissed(request) && ofRequest.length === 0) continue;
-    const closedBeforeCents = raisedCentsOf(own.filter((task) => isDismissed(task) && closedAt(task).createdAt <= request.createdAt));
-    const paysClosedCents = Math.min(handBackRaisedCents(request), Math.max(0, closedBeforeCents - paidClosedCents));
-    paidClosedCents += paysClosedCents;
-    tookCents += Math.min(ofRequest.reduce((sum, { cents }) => sum + cents, 0), handBackRaisedCents(request) - paysClosedCents);
-  }
-  return tookCents;
-}
+export const requestTookCentsOf = (tasks: readonly LateCashTaskRow[]) =>
+  tasks.filter((task) => isCancellationOwnHandBack(task) && !isClosedAsNeverArrived(task)).reduce((sum, task) => sum + (task.requestTookCents ?? 0), 0);
 
 /** Whether the invoice still lists every payment it did when the task was raised. False when either list is unknown. */
 function stillListed(task: LateCashTaskRow, listedIds: readonly string[] | null): boolean {
@@ -137,7 +117,8 @@ export function mistakeStillListedCents(input: { tasks: readonly LateCashTaskRow
     .reduce((sum, task) => sum + mistakeCents(task, receipts, listedCorrectionCents), 0);
 }
 
-const closedAt = (task: LateCashTaskRow) => ({ id: task.id, createdAt: task.completedAt ?? task.createdAt });
+/** When a closed task was closed: one with no close on record, when it was raised. */
+export const closedAt = (task: LateCashTaskRow) => ({ id: task.id, createdAt: task.completedAt ?? task.createdAt });
 
 /**
  * The task closed as never arrived LAST, whichever was raised first, is named in the next task's key: that close is

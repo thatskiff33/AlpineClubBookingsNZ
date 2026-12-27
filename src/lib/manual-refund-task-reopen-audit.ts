@@ -2,7 +2,8 @@ import type { ManualRefundTaskKind, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { handBackRaisedCents } from "@/lib/manual-refund-task-hand-back-journal";
-import { approvedAppeals, type RequestTook } from "@/lib/xero-inbound/late-cash-closed-tasks";
+import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
+import { approvedAppeals, closedAt, isClosedAsNeverArrived, isDismissed, LATE_CASH_TASK_SELECT, type LateCashTaskRow, raisedCentsOf } from "@/lib/xero-inbound/late-cash-closed-tasks";
 
 /** A reopen's entry, as every reader of one asks for it. */
 export const MANUAL_REFUND_TASK_REOPEN_ACTION = "booking-payment.manual-refund-task.reopen";
@@ -21,14 +22,14 @@ export const MANUAL_REFUND_TASK_REOPEN_ACTION = "booking-payment.manual-refund-t
  * refund request took that cash, those cents are dealt with, even once the request
  * is closed. Where an invoice correction took it, nobody gave them back. The
  * entry says which: `requestTook`, the cents each request took, for the reading of
- * later cash (`later-cash-hand-back.ts`). Each cent of a request is recorded once
- * across the payment's tasks (`loweredMetadata`). Its reader leaves out what the
- * request paid of the payment's other closed tasks (`requestTookCentsOf`).
+ * later cash (`later-cash-hand-back.ts`), which only adds them up. Each cent of a
+ * request is recorded once across the payment's tasks, and never one the request
+ * paid of another closed task, which counts whole already (`shareLowered`).
  *
  * What it does not know is owed again, never hidden: a put-back before this key or
  * by an older server, the part of a request paid by card, a request approved before
- * the task was closed that was closed and put back since, and an entry pruned at the
- * end of its retention (kept as "critical", 7 years at least).
+ * the task was last closed, and an entry pruned at the end of its retention (kept as
+ * "critical", 7 years at least).
  *
  * Not `server-only`, because the inbound sync also runs from scripts.
  */
@@ -96,56 +97,96 @@ export async function recordManualRefundTaskReopenAudit({
   );
 }
 
+/** The cents of one lowered task that one refund request took. A list, not a map: audit redaction matches key names. */
+type RequestTook = { taskId: string; requestTaskId: string; cents: number };
+
 /** What one entry records, for the writer and the reader alike. An item of any other shape counts for nothing. */
 function requestTookIn(metadata: unknown): RequestTook[] {
   const items = (metadata as { requestTook?: unknown } | null)?.requestTook;
   if (!Array.isArray(items)) return [];
   return (items as Array<Partial<RequestTook> | null>).flatMap((item) => {
-    const { requestTaskId, cents } = item ?? {};
-    return typeof requestTaskId === "string" && Number.isSafeInteger(cents) && cents! > 0 ? [{ requestTaskId, cents: cents! }] : [];
+    const { taskId, requestTaskId, cents } = item ?? {};
+    return typeof taskId === "string" && typeof requestTaskId === "string" && Number.isSafeInteger(cents) && cents! > 0 ? [{ taskId, requestTaskId, cents: cents! }] : [];
   });
 }
 
-/** What refund requests took from these tasks, over all their put-backs. A read of committed rows under the caller's locks. */
-export async function readRequestTook(tx: Prisma.TransactionClient, taskIds: readonly string[]): Promise<Array<RequestTook & { taskId: string | null }>> {
+/** A close of a task that was put back for less: the requests that took its cents were approved between the two. */
+type Lowering = { taskId: string; closedAt: Date; putBackAt: Date | null; cents: number };
+
+/** The lowering one entry records, or none: it went back whole, or the entry does not say from when. */
+function loweringIn({ entityId, createdAt, metadata }: ReopenEntry): Lowering[] {
+  const { dismissedAt, dismissedAmountCents, reopenedAmountCents } = (metadata ?? {}) as Record<string, unknown>;
+  const closed = typeof dismissedAt === "string" ? new Date(dismissedAt) : null;
+  const cents = Number(dismissedAmountCents) - Number(reopenedAmountCents);
+  return entityId !== null && closed && !Number.isNaN(closed.getTime()) && cents > 0 ? [{ taskId: entityId, closedAt: closed, putBackAt: createdAt, cents }] : [];
+}
+
+type ReopenEntry = { entityId: string | null; createdAt: Date; metadata: Prisma.JsonValue };
+
+/** Every put-back of these tasks. A read of committed rows under the caller's locks. */
+async function readReopenEntries(tx: Prisma.TransactionClient, taskIds: readonly string[]): Promise<ReopenEntry[]> {
   if (taskIds.length === 0) return [];
-  const entries = await tx.auditLog.findMany({
+  return tx.auditLog.findMany({
     where: { entityType: "ManualRefundTask", entityId: { in: [...taskIds] }, action: MANUAL_REFUND_TASK_REOPEN_ACTION },
-    select: { entityId: true, metadata: true },
+    select: { entityId: true, createdAt: true, metadata: true },
   });
-  return entries.flatMap(({ entityId, metadata }) => requestTookIn(metadata).map((took) => ({ taskId: entityId, ...took })));
+}
+
+const sumCents = (rows: readonly { cents: number }[]) => rows.reduce((sum, { cents }) => sum + cents, 0);
+
+/**
+ * Who took the lowered cents, over the payment's approved refund requests, oldest first. One closed by now holds no cash.
+ *
+ * A request first pays the payment's own tasks that were closed before it and still are: their cents count whole, so
+ * only what it has left can be a lowered task's. From that, `lowered` first, then what an earlier put-back lowered and
+ * no entry has named yet: its request may have been paying the task that goes back now. No cent of a request or of a
+ * task is named twice.
+ */
+function shareLowered(lowered: Lowering, tasks: readonly LateCashTaskRow[], entries: readonly ReopenEntry[]): RequestTook[] {
+  const own = tasks.filter((task) => isCancellationOwnHandBack(task) && !isClosedAsNeverArrived(task));
+  const lowerings = [lowered, ...entries.flatMap(loweringIn).filter(({ taskId }) => own.some((task) => task.id === taskId))];
+  const recorded = entries.flatMap((entry) => requestTookIn(entry.metadata).map((took) => ({ ...took, putBackAt: entry.createdAt })));
+  const named: RequestTook[] = [];
+  let paidClosedCents = 0;
+  for (const request of approvedAppeals(tasks)) {
+    const closedBefore = own.filter((task) => isDismissed(task) && closedAt(task).createdAt <= request.createdAt);
+    const raisedCents = handBackRaisedCents(request);
+    const paysClosedCents = Math.min(raisedCents, Math.max(0, raisedCentsOf(closedBefore) - paidClosedCents));
+    paidClosedCents += paysClosedCents;
+    let leftCents = raisedCents - paysClosedCents - sumCents(recorded.filter((row) => row.requestTaskId === request.id));
+    for (const { taskId, closedAt: closed, putBackAt, cents } of lowerings) {
+      if (request.createdAt < closed || (putBackAt !== null && request.createdAt > putBackAt)) continue;
+      const namedCents = sumCents(recorded.filter((row) => row.taskId === taskId && row.putBackAt >= closed)) + sumCents(named.filter((row) => row.taskId === taskId));
+      const tookCents = Math.min(leftCents, cents - namedCents);
+      if (tookCents <= 0) continue;
+      named.push({ taskId, requestTaskId: request.id, cents: tookCents });
+      leftCents -= tookCents;
+    }
+  }
+  return named;
 }
 
 /**
- * What a put-back for less records beside its own amounts, or nothing for a task that went back whole. The lowered cents
- * are shared over the payment's refund requests approved since the task was closed, oldest first. One closed by now
- * holds no cash. From each, at most what no put-back of ANY of the payment's tasks has recorded for that same request:
- * two tasks lowered beside one request may not both count its cents. The caller holds `lock(1)`, as every writer of
- * these entries does.
+ * What a put-back for less records beside its own amounts, or nothing for a task that went back whole. The caller holds
+ * `lock(1)`, as every writer of these entries does, and has put the task back already.
  */
 export async function loweredMetadata(
   tx: Prisma.TransactionClient,
-  task: { paymentId: string | null; completedAt: Date | null },
+  task: { id: string; paymentId: string | null; completedAt: Date | null },
   forLess: { dismissedCents: number; reopenedCents: number } | null,
 ): Promise<{ dismissedAmountCents: number; reopenedAmountCents: number; requestTook: RequestTook[] } | Record<string, never>> {
   if (!forLess) return {};
-  const requestTook: RequestTook[] = [];
+  const amounts = { dismissedAmountCents: forLess.dismissedCents, reopenedAmountCents: forLess.reopenedCents };
   const { paymentId, completedAt } = task;
-  if (paymentId && completedAt) {
-    const tasks = await tx.manualRefundTask.findMany({
-      where: { paymentId },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { id: true, kind: true, status: true, occurrenceKey: true, amountCents: true, raisedAmountCents: true, createdAt: true },
-    });
-    const requests = approvedAppeals(tasks).filter((row) => row.createdAt >= completedAt);
-    const recorded = requests.length > 0 ? await readRequestTook(tx, tasks.map((row) => row.id)) : [];
-    let leftCents = forLess.dismissedCents - forLess.reopenedCents;
-    for (const request of requests) {
-      const unrecordedCents = recorded.filter((row) => row.requestTaskId === request.id).reduce((left, row) => left - row.cents, handBackRaisedCents(request));
-      const cents = Math.min(leftCents, Math.max(0, unrecordedCents));
-      if (cents > 0) requestTook.push({ requestTaskId: request.id, cents });
-      leftCents -= cents;
-    }
-  }
-  return { dismissedAmountCents: forLess.dismissedCents, reopenedAmountCents: forLess.reopenedCents, requestTook };
+  if (!paymentId || !completedAt) return { ...amounts, requestTook: [] };
+  const tasks = await tx.manualRefundTask.findMany({ where: { paymentId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: LATE_CASH_TASK_SELECT });
+  if (approvedAppeals(tasks).length === 0) return { ...amounts, requestTook: [] };
+  const lowered = { taskId: task.id, closedAt: completedAt, putBackAt: null, cents: forLess.dismissedCents - forLess.reopenedCents };
+  return { ...amounts, requestTook: shareLowered(lowered, tasks, await readReopenEntries(tx, tasks.map((row) => row.id))) };
+}
+
+/** The cents refund requests took from each of these tasks, by all their put-backs. */
+export async function readRequestTookCents(tx: Prisma.TransactionClient, taskIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
+  const recorded = (await readReopenEntries(tx, taskIds)).flatMap(({ metadata }) => requestTookIn(metadata));
+  return new Map(taskIds.map((id) => [id, sumCents(recorded.filter((row) => row.taskId === id))]));
 }

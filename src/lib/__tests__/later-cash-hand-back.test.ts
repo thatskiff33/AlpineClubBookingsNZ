@@ -368,12 +368,10 @@ describe("owing a later transfer back (ALP-1117)", () => {
   });
 
   describe("a task put back for less because an approved request took the rest (ALP-1218)", () => {
-    const day = (date: number) => new Date(Date.UTC(2026, 5, date));
-    /** Raised on the 1st. One closed again now was closed again on the 20th, after the request of the 15th. */
-    const own = (cents: number, overrides: Record<string, unknown> = {}) => task(cents, { id: "task-own", completedAt: overrides.status === "DISMISSED" ? day(20) : null, occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 36_000, null), reason: "More money.", ...overrides });
-    const request = (id: string, cents: number, status: string) => task(cents, { id, createdAt: day(15), occurrenceKey: refundRequestHandBackOccurrenceKey(id), reason: "Appeal", status, dismissalOutcome: status === "DISMISSED" ? "CLUB_KEEPS" : null });
+    const own = (cents: number, overrides: Record<string, unknown> = {}) => task(cents, { id: "task-own", occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 36_000, null), reason: "More money.", ...overrides });
+    const request = (id: string, cents: number, status: string) => task(cents, { id, occurrenceKey: refundRequestHandBackOccurrenceKey(id), reason: "Appeal", status, dismissalOutcome: status === "DISMISSED" ? "CLUB_KEEPS" : null });
     /** One put-back's entry, as the reopen writes it. */
-    const putBack = (entityId: string, ...requestTook: Array<{ requestTaskId: string; cents: number }>) => ({ ...entry("reopen", { requestTook }), entityId });
+    const putBack = (entityId: string, ...requestTook: Array<{ taskId?: string; requestTaskId: string; cents: number }>) => ({ ...entry("reopen", { requestTook: requestTook.map((row) => ({ taskId: entityId, ...row })) }), entityId });
     const took = (cents: number, requestTaskId = "request-1") => ({ requestTaskId, cents });
 
     beforeEach(() => {
@@ -406,22 +404,12 @@ describe("owing a later transfer back (ALP-1117)", () => {
     it.each([
       ["one request, which only the first put-back recorded", [putBack("task-own", took(4_000)), putBack("task-other")], [request("request-1", 4_000, "DISMISSED")], 38_000],
       ["a request each", [putBack("task-own", took(4_000)), putBack("task-other", took(4_000, "request-2"))], [request("request-1", 4_000, "DISMISSED"), request("request-2", 4_000, "DISMISSED")], 42_000],
+      ["the second put-back naming what the first had lowered too", [putBack("task-own"), putBack("task-other", { taskId: "task-own", ...took(1_000) }, took(3_000))], [request("request-1", 4_000, "DISMISSED")], 38_000],
       ["one of them put back twice", [putBack("task-own", took(1_000)), putBack("task-own", took(3_000)), putBack("task-other", took(4_000, "request-2"))], [request("request-1", 4_000, "DISMISSED"), request("request-2", 4_000, "OPEN")], 42_000],
     ])("two tasks put back for 20 dollars each: %s", async (_name, entries, requests, handledCents) => {
       taskFindMany.mockResolvedValue([own(2_000), own(2_000, { id: "task-other", occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 42_000, null) }), ...requests]);
       entryFindMany.mockResolvedValue(entries);
       await expect(owe(50_000)).resolves.toMatchObject({ alreadyHandledCents: handledCents });
-    });
-
-    it.each([
-      ["OPEN", 38_000],
-      ["DISMISSED", 38_000],
-    ])("MUTATION: a 60-dollar request, %s, that paid another 60-dollar task closed before it: the 40 dollars an invoice correction took is still owed", async (status, handledCents) => {
-      const other = own(6_000, { id: "task-other", occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 42_000, null), status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", completedAt: day(10) });
-      taskFindMany.mockResolvedValue([own(2_000), other, request("request-1", 6_000, status)]);
-      await expect(owe(43_000)).resolves.toMatchObject({ cents: 5_000, alreadyHandledCents: handledCents });
-      // Oldest first is the database's own order: which request paid a closed task depends on it.
-      expect(taskFindMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: [{ createdAt: "asc" }, { id: "asc" }] }));
     });
 
     it("asks for the entries of the cancellation's own tasks, and for none where the payment has no request", async () => {
