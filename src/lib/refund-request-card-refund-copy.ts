@@ -22,7 +22,7 @@ export interface ApprovedAppealOutcome {
   /** ALP-1200: approved, but no record against this appeal shows it refunded, owed or closed. */
   unverifiedAmountCents: number
   cardRefundState: AppealCardRefundState
-  /** Not yet given back by card. */
+  /** Not yet given back by card. When not queued, what is neither refused nor unanswered failed later and has a row of its own. */
   cardRefundOwedCents: number
   /** When not queued: of that, refused by Stripe (certainly not made) and unanswered (it may have been made). */
   cardRefundRefusedCents: number
@@ -107,12 +107,10 @@ export function refundAppealOutstandingLines(
   if (owed > 0 && outcome.cardRefundState === "retrying") lines.push(`${formatAmount(owed)} of the card refund is queued for retry.`)
   if (owed > 0 && outcome.cardRefundState === "dead") lines.push(`${formatAmount(owed)} of the card refund is still owed, and is not being retried.`)
   if (owed > 0 && outcome.cardRefundState === "not_queued") {
-    lines.push(
-      `${cardRefundNotQueuedMessage(
-        { refusedCents: outcome.cardRefundRefusedCents ?? 0, unansweredCents: outcome.cardRefundUnansweredCents ?? 0 },
-        formatAmount,
-      )} ${REFUND_ANOTHER_WAY_NOT_SHOWN}: check and record it.`,
-    )
+    const unmade = { refusedCents: outcome.cardRefundRefusedCents ?? 0, unansweredCents: outcome.cardRefundUnansweredCents ?? 0 }
+    lines.push(`${cardRefundNotQueuedMessage(unmade, formatAmount)} ${REFUND_ANOTHER_WAY_NOT_SHOWN}: check and record it.`)
+    const failedLaterCents = owed - unmade.refusedCents - unmade.unansweredCents
+    if (failedLaterCents > 0) lines.push(`${formatAmount(failedLaterCents)} of the card refund failed after Stripe accepted it, and counts in Refunds owed.`)
   }
   if ((outcome.handBackOwedCents ?? 0) > 0) lines.push(`${formatAmount(outcome.handBackOwedCents ?? 0)} is still to be refunded by bank transfer.`)
   if ((outcome.cardRefundClosedUnpaidCents ?? 0) > 0) {
@@ -152,12 +150,12 @@ export interface MemberAppealOutcome {
 export function memberAppealOutcome(approvedAmountCents: number | null, outcome: Partial<ApprovedAppealOutcome>): MemberAppealOutcome {
   const declinedAmountCents = outcome.handBackDeclinedCents ?? 0
   const cardOwedCents = outcome.cardRefundOwedCents ?? 0
-  const untracked = outcome.cardRefundState === "not_queued"
+  const untrackedCents = (outcome.cardRefundRefusedCents ?? 0) + (outcome.cardRefundUnansweredCents ?? 0)
   return {
     refundedAmountCents: approvedAppealRefundedCents(approvedAmountCents ?? 0, outcome),
     unverifiedAmountCents: outcome.unverifiedAmountCents ?? 0,
-    cardPendingAmountCents: untracked ? 0 : cardOwedCents,
-    cardUntrackedAmountCents: untracked ? cardOwedCents : 0,
+    cardPendingAmountCents: cardOwedCents - untrackedCents,
+    cardUntrackedAmountCents: untrackedCents,
     bankOrCashOwedAmountCents: outcome.handBackOwedCents ?? 0,
     closedUnpaidAmountCents: (outcome.handBackDismissedCents ?? 0) - declinedAmountCents + (outcome.cardRefundClosedUnpaidCents ?? 0),
     declinedAmountCents,

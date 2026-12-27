@@ -109,7 +109,8 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    paid under this appeal because the club closed it: raised in error,
    dismissed before reasons were kept, or the rest of a card refund closed as
    paid another way for less. Where a card refund could not be queued for retry,
-   the member is told, as you are, that a refund made another way does not show.
+   or an amount has no refund recorded, the member is told, as you are, that a
+   refund made another way does not show.
    The member is not emailed when these change. A guest viewing the booking is
    told what was declined or closed, but not what is still to be paid.
 
