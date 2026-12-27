@@ -1,6 +1,7 @@
 import type { ManualRefundTaskKind, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import { putsReceiptBack } from "@/lib/manual-refund-task-audit";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import { approvedAppeals, closedAt, isClosedAsNeverArrived, isDismissed, LATE_CASH_TASK_SELECT, type LateCashTaskRow, raisedCentsOf } from "@/lib/xero-inbound/late-cash-closed-tasks";
@@ -27,9 +28,10 @@ export const MANUAL_REFUND_TASK_REOPEN_ACTION = "booking-payment.manual-refund-t
  * paid of another closed task, which counts whole already (`shareLowered`).
  *
  * What it does not know is owed again, never hidden: a put-back before this key or
- * by an older server, the part of a request paid by card, a request approved, or last
- * put back, before the task was last closed, and an entry pruned at the end of its retention (kept as
- * "critical", 7 years at least).
+ * by an older server, one of a task closed as never arrived, the part of a request
+ * paid by card, a request approved, or last put back, before the task was last
+ * closed, and an entry pruned at the end of its retention (kept as "critical", 7
+ * years at least).
  *
  * Not `server-only`, because the inbound sync also runs from scripts.
  */
@@ -113,8 +115,12 @@ function requestTookIn(metadata: unknown): RequestTook[] {
 /** A close of a task that was put back for less: the requests that took its cents were approved between the two. */
 type Lowering = { taskId: string; closedAt: Date; putBackAt: Date | null; cents: number };
 
-/** The lowering one entry records, or none: it went back whole, or the entry does not say from when. */
+/**
+ * The lowering one entry records, or none: it went back whole, or the entry does not say from when. None either for a
+ * task closed because its money never arrived: no request can have paid from money the club was not holding.
+ */
 function loweringIn({ entityId, createdAt, metadata }: ReopenEntry): Lowering[] {
+  if (putsReceiptBack(metadata)) return [];
   const { dismissedAt, dismissedAmountCents, reopenedAmountCents } = (metadata ?? {}) as Record<string, unknown>;
   const closed = typeof dismissedAt === "string" ? new Date(dismissedAt) : null;
   const cents = Number(dismissedAmountCents) - Number(reopenedAmountCents);
@@ -145,7 +151,7 @@ const sumCents = (rows: readonly { cents: number }[]) => rows.reduce((sum, { cen
  * holds none.
  *
  * A request first pays the payment's own tasks that were closed before it and still are: their cents count whole, so
- * only what it has left can be a lowered task's. From that, `lowered` first, then what an earlier put-back lowered and
+ * only what it has left can be a lowered task's. Cents recorded already pay nothing more. From the rest, `lowered` first, then what an earlier put-back lowered and
  * no entry has named yet: its request may have been paying the task that goes back now. No cent of a request or of a
  * task is named twice.
  */
@@ -158,10 +164,10 @@ function shareLowered(lowered: Lowering, tasks: readonly LateCashTaskRow[], entr
   const requests = approvedAppeals(tasks).map((request) => datedByItsCash(request, entries)).sort((a, b) => (olderThan(a, b) ? -1 : 1));
   for (const request of requests) {
     const closedBefore = own.filter((task) => isDismissed(task) && closedAt(task).createdAt <= request.createdAt);
-    const raisedCents = handBackRaisedCents(request);
-    const paysClosedCents = Math.min(raisedCents, Math.max(0, raisedCentsOf(closedBefore) - paidClosedCents));
+    const unrecordedCents = Math.max(0, handBackRaisedCents(request) - sumCents(recorded.filter((row) => row.requestTaskId === request.id)));
+    const paysClosedCents = Math.min(unrecordedCents, Math.max(0, raisedCentsOf(closedBefore) - paidClosedCents));
     paidClosedCents += paysClosedCents;
-    let leftCents = raisedCents - paysClosedCents - sumCents(recorded.filter((row) => row.requestTaskId === request.id));
+    let leftCents = unrecordedCents - paysClosedCents;
     for (const { taskId, closedAt: closed, putBackAt, cents } of lowerings) {
       if (request.createdAt < closed || (putBackAt !== null && request.createdAt > putBackAt)) continue;
       const namedCents = sumCents(recorded.filter((row) => row.taskId === taskId && row.putBackAt >= closed)) + sumCents(named.filter((row) => row.taskId === taskId));
@@ -180,13 +186,13 @@ function shareLowered(lowered: Lowering, tasks: readonly LateCashTaskRow[], entr
  */
 export async function loweredMetadata(
   tx: Prisma.TransactionClient,
-  task: { id: string; paymentId: string | null; completedAt: Date | null },
+  task: { id: string; paymentId: string | null; completedAt: Date | null; neverArrivedReceiptCents: number | null },
   forLess: { dismissedCents: number; reopenedCents: number } | null,
 ): Promise<{ dismissedAmountCents: number; reopenedAmountCents: number; requestTook: RequestTook[] } | Record<string, never>> {
   if (!forLess) return {};
   const amounts = { dismissedAmountCents: forLess.dismissedCents, reopenedAmountCents: forLess.reopenedCents };
   const { paymentId, completedAt } = task;
-  if (!paymentId || !completedAt) return { ...amounts, requestTook: [] };
+  if (!paymentId || !completedAt || task.neverArrivedReceiptCents != null) return { ...amounts, requestTook: [] };
   const tasks = await tx.manualRefundTask.findMany({ where: { paymentId }, select: LATE_CASH_TASK_SELECT });
   if (approvedAppeals(tasks).length === 0) return { ...amounts, requestTook: [] };
   const lowered = { taskId: task.id, closedAt: completedAt, putBackAt: null, cents: forLess.dismissedCents - forLess.reopenedCents };

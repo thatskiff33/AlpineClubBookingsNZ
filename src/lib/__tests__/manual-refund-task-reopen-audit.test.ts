@@ -41,8 +41,8 @@ const putBack = (entityId: string, loweredCents: number, requestTook: Took[] = [
 const back = (entityId: string, date: number) => ({ ...entry(entityId, undefined), createdAt: day(date) });
 
 /** What `t1`, closed on the 20th, records when it goes back `loweredCents` short. */
-const took = async (loweredCents: number, task: Partial<{ id: string; paymentId: string | null; completedAt: Date | null }> = {}) =>
-  ((await loweredMetadata(tx, { id: "t1", paymentId: "pay-1", completedAt: CLOSED_ON, ...task }, { dismissedCents: loweredCents + 2_000, reopenedCents: 2_000 })) as { requestTook: unknown }).requestTook;
+const took = async (loweredCents: number, task: Partial<{ id: string; paymentId: string | null; completedAt: Date | null; neverArrivedReceiptCents: number | null }> = {}) =>
+  ((await loweredMetadata(tx, { id: "t1", paymentId: "pay-1", completedAt: CLOSED_ON, neverArrivedReceiptCents: null, ...task }, { dismissedCents: loweredCents + 2_000, reopenedCents: 2_000 })) as { requestTook: unknown }).requestTook;
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -52,7 +52,7 @@ beforeEach(() => {
 describe("what a put-back for less records", () => {
   it("is both amounts and what the request took", async () => {
     taskFindMany.mockResolvedValue([own("t1"), request("r1", 4_000)]);
-    await expect(loweredMetadata(tx, { id: "t1", paymentId: "pay-1", completedAt: CLOSED_ON }, { dismissedCents: 6_000, reopenedCents: 2_000 })).resolves.toEqual({
+    await expect(loweredMetadata(tx, { id: "t1", paymentId: "pay-1", completedAt: CLOSED_ON, neverArrivedReceiptCents: null }, { dismissedCents: 6_000, reopenedCents: 2_000 })).resolves.toEqual({
       dismissedAmountCents: 6_000, reopenedAmountCents: 2_000, requestTook: [item("t1", "r1", 4_000)],
     });
     expect(taskFindMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: { paymentId: "pay-1" } }));
@@ -61,14 +61,15 @@ describe("what a put-back for less records", () => {
   });
 
   it("is nothing, and reads nothing, for a task that went back whole", async () => {
-    await expect(loweredMetadata(tx, { id: "t1", paymentId: "pay-1", completedAt: CLOSED_ON }, null)).resolves.toEqual({});
+    await expect(loweredMetadata(tx, { id: "t1", paymentId: "pay-1", completedAt: CLOSED_ON, neverArrivedReceiptCents: null }, null)).resolves.toEqual({});
     expect(taskFindMany).not.toHaveBeenCalled();
   });
 
   it.each([
     ["no payment", { paymentId: null }],
     ["no close on record", { completedAt: null }],
-  ])("names no request for a task with %s", async (_name, task) => {
+    ["money that never arrived until now: no request can have paid from it", { neverArrivedReceiptCents: 6_000 }],
+  ])("MUTATION: names no request for a task with %s", async (_name, task) => {
     await expect(took(4_000, task)).resolves.toEqual([]);
     expect(taskFindMany).not.toHaveBeenCalled();
   });
@@ -136,6 +137,8 @@ describe("what a put-back for less records", () => {
     ["the first closed after the request: it took none of that either", [own("t2"), request("r1", 9_000)], [putBack("t2", 4_000, [], { dismissedAt: day(22).toISOString() })], [item("t1", "r1", 4_000)]],
     ["the first closed as never arrived since", [own("t2", NEVER_ARRIVED), request("r1", 9_000)], [putBack("t2", 4_000)], [item("t1", "r1", 4_000)]],
     ["the first of another kind", [own("t2", { occurrenceKey: cancelCardShortfallOccurrenceKey("booking-1", "bank") }), request("r1", 9_000)], [putBack("t2", 4_000)], [item("t1", "r1", 4_000)]],
+    ["the first put back from never arrived: no request took its cents", [own("t2"), request("r1", 9_000)], [putBack("t2", 4_000, [], { receiptPutBackCents: 6_000 })], [item("t1", "r1", 4_000)]],
+    ["what a request is recorded for pays no closed task as well: the newer one pays that", [own("t2"), closed("t3"), request("r1", 4_000), request("r2", 6_000)], [putBack("t2", 4_000, [item("t2", "r1", 4_000)])], []],
     ["the first put back whole", [own("t2"), request("r1", 9_000)], [entry("t2", undefined, { dismissedAt: CLOSED_ON.toISOString() })], [item("t1", "r1", 4_000)]],
     ["an entry that does not say when it was closed", [own("t2"), request("r1", 9_000)], [putBack("t2", 4_000, [], { dismissedAt: null })], [item("t1", "r1", 4_000)]],
     ["one that says it badly", [own("t2"), request("r1", 9_000)], [putBack("t2", 4_000, [], { dismissedAt: "then" })], [item("t1", "r1", 4_000)]],
