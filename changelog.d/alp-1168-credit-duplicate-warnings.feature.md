@@ -4,7 +4,7 @@
   deduction after finance had already made it, and asked for one when finance had
   settled the money in Xero instead. Following it took credit the member was owed.
   Now the advice clears once the deduction comes off that credit. If finance
-  settled it in Xero and the member was not paid it back, use **Mark as sorted in
+  settled it in Xero and the member does not have it twice, use **Mark as sorted in
   Xero**; a second officer approves the mark, and one officer can withdraw it. A
   mark changes no credit. The second officer sees what Xero held, how much had
   left it outside the app, and whether Xero holds less than the credit

@@ -169,7 +169,7 @@ describe("Refunds & Credits: a mark that an overlap was sorted in Xero", () => {
     it("names the grant and the overpayment, and what was deducted or left Xero since, and can be approved", async () => {
       serve([], [DEDUCTION], () => Response.json({}));
       render(<RefundRequestsPage />);
-      expect(await screen.findByText(/^Takes \$100\.00 only from credit converted from the Xero overpayment of \$300\.00 dated .*, as the duplicate of the grant of \$100\.00 on .*2026\. When Xero was last read, [^$]*2026[^$]*, it held \$300\.00 on this overpayment\. Since the grant, \$40\.00 was deducted without naming a duplicate\. \$0\.00 of the overpayment's \$300\.00 had left Xero outside the app, .*\. If a deduction or money that left Xero already settled this duplicate, reject this\.$/)).toBeInTheDocument();
+      expect(await screen.findByText(/^Takes \$100\.00 only from credit converted from the Xero overpayment of \$300\.00 dated .*, as the duplicate of the grant of \$100\.00 on .*2026\. When Xero was last read, [^$]*2026[^$]*, it held \$300\.00 on this overpayment\. Since the grant, \$40\.00 was deducted without naming a duplicate, counting any since undone in Xero\. \$0\.00 of the overpayment's \$300\.00 had left Xero outside the app, .*\. If one of those deductions, or money that left Xero, already settled this duplicate, reject this\. Money paid back to the member does not settle it while they still have it twice\.$/)).toBeInTheDocument();
       expect(screen.getByText("-$100.00")).toHaveClass("text-danger-11");
       expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
     });

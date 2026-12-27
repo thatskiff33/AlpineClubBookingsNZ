@@ -5,7 +5,7 @@ import { matchesWhere } from "./support/prisma-where";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, namedDeductionCapCents, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { unmarkedAdviceCents } from "@/lib/xero-cash-credit-earlier-grants";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 
@@ -470,6 +470,19 @@ describe("a deduction naming the duplicate it is for (INV-PAY-187)", () => {
     expect(await shown([unlinked], credits, [grant("g", 10_000, [naming("g", unlinked, 10_000)])])).toMatchObject([{ offers: 0, named: 10_000 }]);
     // A grant of m1's that names nothing here is still not this contact's.
     expect(await shown([moved], [lot("b", "m1", 30_000, "newer")], [grant("g", 10_000)])).toMatchObject([{ grants: [], offers: 0, deduct: 0 }]);
+  });
+});
+
+describe("namedDeductionCapCents: the most a named deduction takes (INV-PAY-187)", () => {
+  it("is the least of the grant's open cents, the document's advice and the free credit, and never below nothing", () => {
+    const cap = (grantCents: number, approvedCents: number, freeCents: number) =>
+      namedDeductionCapCents({ approvedCents, pendingCents: 0, approvedGrants: [], namedHeldCents: 0 }, { grant: earlierGrant(grantCents), cents: grantCents }, freeCents);
+    // Two duplicates on one document: the advice and the free credit cover both, the grant only itself.
+    expect(cap(5_000, 15_000, 30_000)).toBe(5_000);
+    // A mark may name more of the grant than reads as credited twice; a deduction may not.
+    expect(cap(30_000, 4_000, 10_000)).toBe(4_000);
+    expect(cap(10_000, 10_000, 6_000)).toBe(6_000);
+    expect(cap(10_000, 10_000, -1)).toBe(0);
   });
 });
 

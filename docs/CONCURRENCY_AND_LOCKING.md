@@ -8925,7 +8925,7 @@ be approved beside a deduction of the same duplicate.
 | Writer | Locks and claims |
 | --- | --- |
 | Request (`createAdminAdjustmentRequest`) | `lockMemberCreditLedger(memberId)` first, as every adjustment; checked against the last refresh |
-| Approval (`reviewAdminAdjustmentRequest`) | Xero is read before the transaction, no lock held; the member key first; the request re-read; `lockXeroCashCreditDocument(id)` last; no pending deduction for the member or for any holder of the document's converted credit; a reading the queue would judge (`readingIsSettled`); no more than `duplicateAdvice` lets a mark name at the fresh balance; then the guarded PENDING -> APPROVED `updateMany` and the audit row |
+| Approval (`reviewAdminAdjustmentRequest`) | Xero is read before the transaction, no lock held; the member key first; the request re-read; `lockXeroCashCreditDocument(id)` last; no pending deduction for the member or for any holder of the document's converted credit, or that names the grant; a reading the queue would judge (`readingIsSettled`); no more than `duplicateAdvice` lets a mark name at the fresh balance; then the guarded PENDING -> APPROVED `updateMany` and the audit row |
 | Withdrawal (`withdrawOverlapMark`) | the member key, then an `updateMany` guarded on APPROVED and not withdrawn, and the audit row. No document key: it frees nothing to convert |
 
 No global or lodge key (`INV-LOCK-001`): no booking or settlement money
@@ -8980,7 +8980,7 @@ when the document's contact was linked to somebody else after it was converted.
 
 | Writer | Locks and claims |
 | --- | --- |
-| Request (`createAdminAdjustmentRequest`) | the grant's member is read before the transaction; `lockMemberCreditLedgers` takes that key and the request's member's, sorted, first; then the checks below against the last refresh |
+| Request (`createAdminAdjustmentRequest`) | the grant's member is read before the transaction; `lockMemberCreditLedgers` takes that key and the request's member's, sorted, first; the request's own key is looked up again, so a copy sent at the same time is a replay; then the checks below against the last refresh |
 | Approval (`reviewAdminAdjustmentRequest`) | Xero and the grant's member are read before the transaction, no lock held; both member keys, sorted, first; the request re-read; `lockXeroCashCreditDocument(id)` last; the checks below at the fresh balance; then the guarded PENDING -> APPROVED `updateMany`, one backed deduction row, its journal entry and the audit row |
 
 The checks (`assertNamedDeductionFits`): the grant is still on the member whose
@@ -9003,13 +9003,23 @@ then document (`INV-LOCK-002`), and no key is new.
   commit. An approval that waited finds the grant or the request on another
   member and is refused; the officer reviews it there.
 - **No deadlock of waiting requests.** An ordinary deduction is never refused
-  for a waiting named one, and any waiting request can be rejected.
+  for a waiting named one, and any waiting request can be rejected. Two named
+  ones can wait together after a merge, or when two holders ask at once: each
+  is refused for the other until one is rejected.
+- **What it cannot see.** A deduction another holder of the credit asks for
+  after the check is not seen; its own approver decides it with this one on
+  record. A booking's use of the document that Xero shows but the app has not
+  stamped yet reads as money gone, so the advice, and this, can be too high by
+  that much. A named deduction cannot be withdrawn: the remedy is a new credit
+  adjustment.
 
 Registered in `advisory-lock-guard.test.ts`'s scoped inventory
 (`INV-LOCK-003`). `xero-cash-credit-duplicate-warnings.realdb.test.ts` races it
-on real PostgreSQL against a second approval, a second request, a mark, a
-conversion and an ordinary deduction, holds each key in turn, and moves the
-grant to another member while a request waits.
+on real PostgreSQL against a second approval, a second request, its own request
+sent twice, a mark, a conversion and an ordinary deduction, holds each key in
+turn, and moves the grant to another member while an approval waits. A
+booking's spend and a whole member merge are not raced against it; they hold
+the same member key.
 
 ## A member's own money as a Xero receipt: the owner's key, then the document's key (#5527)
 

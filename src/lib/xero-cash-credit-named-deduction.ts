@@ -19,7 +19,9 @@
  * judge: the last refresh when it is asked for, Xero read fresh before the
  * transaction when it is approved. Never while a mark on the grant, or a
  * deduction that may be for the same duplicate, waits for approval: whichever
- * was decided second would answer the same cents again.
+ * was decided second would answer the same cents again. Two of these can come
+ * to wait together only through a merge, or when two holders ask at once: each
+ * is then refused until one is rejected.
  *
  * LOCKS. The credit-ledger keys of the member the credit is taken from and of
  * the grant's member, who differ after a re-link, sorted; then the document's.
@@ -42,7 +44,7 @@ export const NAMED_DEDUCTION_GRANT_MOVED_MESSAGE =
 export const NAMED_DEDUCTION_MARK_WAITS_MESSAGE =
   "A mark that this grant was sorted in Xero is waiting for approval, and it may be for the same duplicate. Approve or reject the mark first.";
 export const NAMED_DEDUCTION_DEDUCTION_WAITS_MESSAGE =
-  "Another deduction is waiting for approval, and it may be for the same duplicate. Approve or reject that one first.";
+  "Another deduction is waiting for approval, and it may be for the same duplicate. Approve or reject that one first. If each is refused because of the other, reject one and ask for it again afterwards.";
 
 interface NamedDeduction extends OverlapNames {
   /** The member the credit is taken from. */

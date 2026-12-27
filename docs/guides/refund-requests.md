@@ -177,9 +177,11 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    ([how conversions work](xero.md#unallocated-payments)). Approving it reads
    the document from Xero and refuses more than Xero still holds.
    A mark that an overlap was **sorted in Xero** changes no credit: approve it
-   only if finance already settled that money in Xero and the member does not
-   hold it twice ([how](xero.md#marking-an-overlap-as-sorted-in-xero)). If the
-   member was paid it back, reject the mark and
+   only if the member no longer has that money twice, counting anything paid
+   back to them ([how](xero.md#marking-an-overlap-as-sorted-in-xero)): finance
+   settled it in Xero, or an ordinary deduction already took the duplicate off,
+   which you can check in the member's credit history. If they still have it
+   twice, reject the mark and
    [deduct the duplicate](xero.md#deducting-a-duplicate-by-name) instead, even
    if the grant itself was spent.
 4. Credit converted from an overpayment is deducted last, after the member's
@@ -194,9 +196,11 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    ([how](xero.md#deducting-a-duplicate-by-name)). It takes only credit
    converted from that document. Before approving, check that the grant and the
    document are the same money, and compare the two figures shown: what was
-   deducted since the grant without naming a duplicate, and what left the
-   document in Xero outside the app. If either already settled the duplicate,
-   reject it. It cannot be withdrawn once approved.
+   deducted since the grant without naming a duplicate (counting any since
+   undone in Xero), and what left the document in Xero outside the app. If
+   either already settled the duplicate, reject it. Money paid back to the
+   member does not settle it while they still have it twice. It cannot be
+   withdrawn once approved.
 
 ### Deducting credit that has a Xero note
 

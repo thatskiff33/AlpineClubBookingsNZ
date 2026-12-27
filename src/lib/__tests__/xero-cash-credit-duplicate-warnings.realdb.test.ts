@@ -1032,7 +1032,28 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         .toEqual([{ sourceMemberCreditId: goodwill.id, amountCents: 10_000 }]);
       expect(await balance()).toBe(40_000);
       expect(await asks()).toEqual([["deduct", 10_000]]);
-      expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/If an ordinary deduction already took it off, do not deduct it again/);
+      expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/If an ordinary deduction already took it off, do not deduct it again either: mark it as sorted in Xero, giving that deduction as the reason/);
+      // Marked for that reason, as the page says: $300.00 paid and $100.00 goodwill, and nothing more is asked or offered.
+      await correctInXero(correctionId!);
+      await mark(10_000);
+      expect(await balance()).toBe(40_000);
+      expect(await row()).toMatchObject(nothingLeft);
+    });
+
+    it("part refunded before the rest was converted: once finance settles the rest, the member has what they paid, so the entry is marked and not deducted", async () => {
+      // $400.00 overpaid: $100.00 granted, $200.00 converted and $100.00 refunded in Xero, before the last $100.00 was converted.
+      const xeroDocumentId = await seedOverpayment(40_000);
+      await legacyGrant(10_000);
+      await convert(20_000);
+      await resolveInXero(xeroDocumentId, 10_000);
+      expect([await balance(), await asks()]).toEqual([30_000, [["held back", 10_000]]]);
+      expect(await row()).toMatchObject({ convertibleCents: 0 });
+      // Finance applies the last $100.00 elsewhere in Xero, and the entry turns to advice to deduct.
+      await resolveInXero(xeroDocumentId, 10_000);
+      expect(await asks()).toEqual([["deduct", 10_000]]);
+      await mark(10_000);
+      expect(await balance()).toBe(30_000);
+      expect(await row()).toMatchObject(nothingLeft);
     });
 
     it("two duplicate grants on one overpayment: naming one still asks for the other", async () => {
@@ -1164,11 +1185,15 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await expect(withdraw(requestId)).rejects.toThrow(/mark was not found/);
     });
 
-    it("shows the approver what an ordinary deduction since the grant already took", async () => {
+    it("shows the approver what an ordinary deduction since the grant already took, whichever holder of the converted credit it came off", async () => {
       await caseThree();
+      // Pat holds some of the converted credit too, as after a re-link, and is neither the grant's member nor this request's.
+      await db.memberCredit.create({ data: { memberId: PAT, amountCents: 5_000, type: "ADMIN_ADJUSTMENT", description: "Converted", xeroCashCreditId: DOCUMENT } });
+      const { request: pats } = await credit.createAdminAdjustmentRequest(PAT, -2_000, "Credited twice", REQUESTER, `${P}-key-${++sequence}`, null);
+      await approve(pats.id, PAT);
       await deduct(10_000);
       const requestId = await askNamed(10_000);
-      expect((await credit.getAdminAdjustmentRequests()).find((entry) => entry.id === requestId)!.overlapXeroFigures).toMatchObject({ unnamedDeductionsSinceGrantCents: 10_000 });
+      expect((await credit.getAdminAdjustmentRequests()).find((entry) => entry.id === requestId)!.overlapXeroFigures).toMatchObject({ unnamedDeductionsSinceGrantCents: 12_000 });
       await credit.reviewAdminAdjustmentRequest(KIM, requestId, "REJECT", APPROVER);
       expect(await balance()).toBe(70_000);
     });
@@ -1306,6 +1331,18 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect([await balance(), await convertedFrom()]).toEqual([30_000, 20_000]);
     });
 
+    it("race: the same request sent twice at once is one request, and the second copy is its replay", async () => {
+      await convertedTwice();
+      const names = { grantRequestId: GRANT, xeroCashCreditId: DOCUMENT };
+      const send = (cents = -10_000) => credit.createAdminAdjustmentRequest(KIM, cents, "Credited twice", REQUESTER, `${P}-same-key`, { duplicateDeduction: names });
+      const [first, second, other] = await inKeyOrder([() => send(), () => send(), () => send(-9_999)]);
+      expect(first).toMatchObject({ status: "fulfilled", value: { replayed: false } });
+      const { request } = (first as PromiseFulfilledResult<Awaited<ReturnType<typeof send>>>).value;
+      expect(second).toMatchObject({ status: "fulfilled", value: { replayed: true, request: { id: request.id } } });
+      expect(other).toMatchObject(refusedWith(/already used/));
+      expect(await db.adminCreditAdjustmentRequest.count({ where: { overlapGrantRequestId: GRANT } })).toBe(1);
+    });
+
     it("race: two asked for at once, and one asked for as another is approved: the grant is answered once", async () => {
       await convertedTwice();
       expect(await inKeyOrder([() => askNamed(10_000), () => askNamed(10_000)])).toMatchObject([{ status: "fulfilled" }, refusedWith(/Another deduction is waiting/)]);
@@ -1358,17 +1395,20 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect([await balance(), await convertedFrom(), await asks()]).toEqual([30_000, 30_000, []]);
     });
 
-    it("race: it waits for the document's key, which a conversion under another member's key holds", async () => {
+    it("race: it waits for the document's key, and judges what the transaction that held it committed", async () => {
       await convertedTwice();
       const requestId = await askNamed(10_000);
       let run: Promise<unknown> = Promise.resolve();
       await db.$transaction(async (tx) => {
         await conversions.lockXeroCashCreditDocument(tx, DOCUMENT);
-        run = approve(requestId);
+        run = Promise.allSettled([approve(requestId)]);
         await waitersOn(tx, "xero-cash-credit-document", DOCUMENT, 1);
+        // What the holder commits is what the approval judges: $240.00 of the credit goes onto a booking.
+        const lot = await tx.memberCredit.findFirstOrThrow({ where: { memberId: KIM, xeroCashCreditId: DOCUMENT } });
+        await tx.memberCreditCashAllocation.create({ data: { memberCreditId: lot.id, xeroCashCreditId: DOCUMENT, appliedToBookingId: `${P}-booking`, heldCents: 24_000, updatedAt: new Date("2026-06-30T00:00:00.000Z") } });
       }, { timeout: 20_000 });
-      await run;
-      expect(await balance()).toBe(30_000);
+      expect(await run).toMatchObject([refusedWith(/Only \$60\.00/)]);
+      expect([(await stored(requestId)).status, await balance()]).toEqual(["PENDING", 40_000]);
     });
 
     it("race: it takes the grant's member's key too, so a mark on that grant waits behind it", async () => {
@@ -1391,7 +1431,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await balance()).toBe(10_000);
     });
 
-    it("race: the two members' keys are taken in one order whoever holds which, so two approvals cannot deadlock", async () => {
+    it("race: the two members' keys are taken in one order whoever holds which: the first is waited for with the second untaken", async () => {
       // Pat holds the converted credit and Kim the grant: Kim's key sorts first, so it is taken first though the request is Pat's.
       await convertedTwice();
       await db.memberCredit.updateMany({ where: { memberId: KIM, xeroCashCreditId: DOCUMENT }, data: { memberId: PAT } });

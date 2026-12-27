@@ -377,7 +377,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
       const form = within(outOfStep.getByRole("group", { name: /Deduct the duplicate of .*100\.00 granted on / }));
       const amount = form.getByRole("textbox", { name: "Amount (NZD)" });
       expect(amount).toHaveValue("40.00");
-      expect(form.getByText(/^Takes credit only from this overpayment, never the member's other credit\. Do not use it if this duplicate was already deducted or settled in Xero\./)).toBeInTheDocument();
+      expect(form.getByText(/^Takes credit only from this overpayment, never the member's other credit\. Do not use it if this duplicate was already deducted, or was settled in Xero and the member does not have it twice\./)).toBeInTheDocument();
       fireEvent.change(amount, { target: { value: "40.01" } });
       fireEvent.click(form.getByRole("button", { name: "Send for approval" }));
       expect(await form.findByRole("alert")).toHaveTextContent(/At most .*40\.00 of the credit converted from this overpayment/);

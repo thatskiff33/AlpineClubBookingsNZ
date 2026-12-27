@@ -15,9 +15,9 @@ credit history. If an ordinary deduction already took the duplicate off, do not
 deduct again: choose **Mark as sorted in Xero**. If it is still to be deducted,
 choose **Deduct the duplicate**. Convert what the page offers before settling
 the held-back part in Xero. Where finance settled the money in Xero instead and
-the member was not paid it back, choose **Mark as sorted in Xero** and have a
-second officer approve it. If the member was paid it back, choose **Deduct the
-duplicate**.
+the member does not have it twice, choose **Mark as sorted in Xero** and have a
+second officer approve it. If they were paid it back and so have it twice,
+choose **Deduct the duplicate**.
 
 ## How to check it worked
 

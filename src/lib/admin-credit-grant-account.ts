@@ -227,11 +227,11 @@ export const OVERLAP_MARK_SOURCE_LABEL = "No credit is added: overlap sorted in 
 
 /**
  * #5682: when a mark is right, on every screen that asks for or approves one
- * (`INV-PAY-187`): it follows "Mark it" or "Approve". Money paid back to a
- * member as well as credited is a real duplicate, which is deducted.
+ * (`INV-PAY-187`): it follows "Mark it" or "Approve". The app cannot see an
+ * unnamed deduction's reason or who a Xero refund went to, so the officer says.
  */
 export const OVERLAP_MARK_WHEN_TEXT =
-  "only if finance already settled this money in Xero and the member does not hold it twice. If the member was paid it back, deduct the credit instead, even if the grant itself was spent.";
+  "only if the member no longer has this money twice, counting anything paid back to them: finance settled it in Xero, or an ordinary deduction already took the duplicate off. If they still have it twice, deduct the credit instead, even if the grant itself was spent.";
 
 /**
  * Whether a request is such a mark: it names a grant's request, for a positive
@@ -264,12 +264,21 @@ export interface OverlapNames {
   xeroCashCreditId: string;
 }
 
-/** What a stored request that is a named deduction names, or null when it is any other kind of request. */
-export function namedDeductionOf(request: { amountCents: number; overlapGrantRequestId?: string | null; overlapXeroCashCreditId?: string | null }): OverlapNames | null {
-  return adjustmentIsNamedDeduction(request) && request.overlapGrantRequestId && request.overlapXeroCashCreditId
-    ? { grantRequestId: request.overlapGrantRequestId, xeroCashCreditId: request.overlapXeroCashCreditId }
-    : null;
+/** A stored request as {@link overlapMarkOf} and {@link namedDeductionOf} read its two names. */
+interface StoredOverlapNames {
+  amountCents: number;
+  overlapGrantRequestId?: string | null;
+  overlapXeroCashCreditId?: string | null;
 }
+
+const storedNames = ({ overlapGrantRequestId, overlapXeroCashCreditId }: StoredOverlapNames): OverlapNames | null =>
+  overlapGrantRequestId && overlapXeroCashCreditId ? { grantRequestId: overlapGrantRequestId, xeroCashCreditId: overlapXeroCashCreditId } : null;
+
+/** What a stored request that is a mark names, or null when it is any other kind of request. */
+export const overlapMarkOf = (request: StoredOverlapNames): OverlapNames | null => adjustmentIsOverlapMark(request) ? storedNames(request) : null;
+
+/** What a stored request that is a named deduction names, or null when it is any other kind of request. */
+export const namedDeductionOf = (request: StoredOverlapNames): OverlapNames | null => adjustmentIsNamedDeduction(request) ? storedNames(request) : null;
 
 /** What the approval screens show as the account of such a deduction. */
 export const NAMED_DEDUCTION_SOURCE_LABEL = "Deducts a duplicate, only from the Xero overpayment or prepayment it names";

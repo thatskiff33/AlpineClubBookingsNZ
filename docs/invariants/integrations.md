@@ -671,7 +671,7 @@ to the cent. It never raises a second credit note.
   (`reserveNotedCreditDeduction`) and queues one
   `ADMIN_CREDIT_DEDUCTION_CORRECTION`. Noteless credit goes first; one
   naming a duplicate takes no note (`INV-PAY-187`). A queued grant note refuses
-  it.
+  others.
 - **Void or bill back, one line per note.** A note is voided only when it funds
   one lot, wholly unused and taken whole. Otherwise the app raises an unemailed
   invoice for only the cents taken back, with the note's contact, account and

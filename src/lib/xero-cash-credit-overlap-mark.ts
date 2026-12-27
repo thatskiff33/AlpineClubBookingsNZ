@@ -28,7 +28,7 @@
  * again by itself, because a mark never touches the hold-back.
  */
 import type { AdminCreditAdjustmentRequestStatus, Prisma } from "@prisma/client";
-import { adjustmentIsOverlapMark, creditGrantedAt, NAMED_DEDUCTION_WHERE, OVERLAP_MARK_WHERE, type OverlapNames } from "@/lib/admin-credit-grant-account";
+import { creditGrantedAt, NAMED_DEDUCTION_WHERE, overlapMarkOf, OVERLAP_MARK_WHERE, type OverlapNames } from "@/lib/admin-credit-grant-account";
 import { createAuditLog } from "@/lib/audit";
 import type { ClubFormat } from "@/lib/club-format";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -40,13 +40,6 @@ import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSe
 import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
 import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
-
-/** A stored request's mark, or null when it is any other kind of request (`adjustmentIsOverlapMark`, the one test). */
-export function overlapMarkOf(request: { amountCents: number; overlapGrantRequestId: string | null; overlapXeroCashCreditId: string | null }): OverlapNames | null {
-  return adjustmentIsOverlapMark(request) && request.overlapGrantRequestId && request.overlapXeroCashCreditId
-    ? { grantRequestId: request.overlapGrantRequestId, xeroCashCreditId: request.overlapXeroCashCreditId }
-    : null;
-}
 
 export const OVERLAP_MARK_NOT_FOUND_MESSAGE = "That mark was not found.";
 export const OVERLAP_MARK_NOT_IN_FORCE_MESSAGE = "This mark is not in force, so there is nothing to withdraw. Only an approved mark that was not already withdrawn can be withdrawn.";
@@ -67,9 +60,9 @@ export interface OverlapMarkXeroFigures {
   /** How much less Xero holds than the converted credit the app holds from it, which no mark settles; null while that cannot be judged. */
   xeroShortOfCreditCents: number | null;
   /**
-   * ALP-1205: beside a waiting deduction of a duplicate, what officers have deducted since the grant from its member and
-   * from this one without naming a grant. One of those may have been for this duplicate already, and only the approver
-   * can say. Null beside a mark.
+   * ALP-1205: beside a waiting deduction of a duplicate, what officers have deducted since the grant, without naming one, from its member,
+   * from this one and from any other holder of the document's converted credit. One of those may have been for this
+   * duplicate already, and only the approver can say. A deduction undone in Xero since still counts. Null beside a mark.
    */
   unnamedDeductionsSinceGrantCents: number | null;
 }
@@ -103,22 +96,30 @@ async function overlapMarkXeroFigures(db: Prisma.TransactionClient, xeroCashCred
   }));
 }
 
+/** The members whose deductions may be for a duplicate on this document: these, and every holder of credit converted from it. */
+const deductionReachesDuplicate = (memberIds: readonly string[], xeroCashCreditId: string) => [
+  { memberId: { in: [...new Set(memberIds)] } },
+  { member: { credits: { some: { ...CONVERTED_LOT_WHERE, xeroCashCreditId } } } },
+] satisfies Prisma.AdminCreditAdjustmentRequestWhereInput[];
+
 /** Per waiting deduction that names its grant, {@link OverlapMarkXeroFigures.unnamedDeductionsSinceGrantCents}. */
 async function unnamedDeductionsSinceGrant(db: Prisma.TransactionClient, requestIds: readonly string[]): Promise<Map<string, number>> {
   const byRequest = new Map<string, number>();
   if (requestIds.length === 0) return byRequest;
   const named = await db.adminCreditAdjustmentRequest.findMany({
     where: { ...NAMED_DEDUCTION_WHERE, id: { in: [...requestIds] } },
-    select: { id: true, memberId: true, overlapGrantRequest: { select: { memberId: true, reviewedAt: true, createdAt: true } } },
+    select: { id: true, memberId: true, overlapXeroCashCreditId: true, overlapGrantRequest: { select: { memberId: true, reviewedAt: true, createdAt: true } } },
   });
-  for (const { id, memberId, overlapGrantRequest: grant } of named) {
-    if (!grant) continue;
+  for (const { id, memberId, overlapXeroCashCreditId, overlapGrantRequest: grant } of named) {
+    if (!grant || !overlapXeroCashCreditId) continue;
     const { _sum } = await db.adminCreditAdjustmentRequest.aggregate({
       where: {
         status: "APPROVED", amountCents: { lt: 0 }, overlapGrantRequestId: null,
-        memberId: { in: [...new Set([memberId, grant.memberId])] },
         reviewedAt: { gte: creditGrantedAt(grant) },
-        OR: [{ deductionCorrection: { is: null } }, { deductionCorrection: { is: { status: { not: "CANCELLED" } } } }],
+        AND: [
+          { OR: deductionReachesDuplicate([memberId, grant.memberId], overlapXeroCashCreditId) },
+          { OR: [{ deductionCorrection: { is: null } }, { deductionCorrection: { is: { status: { not: "CANCELLED" } } } }] },
+        ],
       },
       _sum: { amountCents: true },
     });
@@ -196,8 +197,7 @@ export async function duplicateDeductionWaits(
 ): Promise<boolean> {
   const waiting = await tx.adminCreditAdjustmentRequest.findFirst({
     where: { status: "PENDING", amountCents: { lt: 0 }, ...(names.exceptRequestId ? { id: { not: names.exceptRequestId } } : {}), OR: [
-      { memberId: { in: [...names.memberIds] } },
-      { member: { credits: { some: { ...CONVERTED_LOT_WHERE, xeroCashCreditId: names.xeroCashCreditId } } } },
+      ...deductionReachesDuplicate(names.memberIds, names.xeroCashCreditId),
       { overlapGrantRequestId: names.grantRequestId },
     ] },
     select: { id: true },

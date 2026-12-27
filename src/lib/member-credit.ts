@@ -32,12 +32,12 @@ import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { clubFormatValues } from "@/lib/club-format-server";
 import type { ClubFormat } from "@/lib/club-format";
-import { adjustmentApprovalBlock, adminCreditGrantAuditClause, namedDeductionOf, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
+import { adjustmentApprovalBlock, adminCreditGrantAuditClause, namedDeductionOf, overlapMarkOf, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import { assertNoIdenticalPendingReceiptRequest, confirmOwnMoneyGrant, enqueueOwnMoneyOverpayment, ownMoneyGrantDocumentNotice, ownMoneyReceiptStatuses, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
 import { OWN_MONEY_RECEIPT_AUDIT_ACTION, OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
-import { assertOverlapMarkApprovable, assertOverlapMarkRequestable, overlapMarkOf, recordOverlapMark, withOverlapXeroFigures, type WithOverlapXeroFigures } from "@/lib/xero-cash-credit-overlap-mark";
+import { assertOverlapMarkApprovable, assertOverlapMarkRequestable, recordOverlapMark, withOverlapXeroFigures, type WithOverlapXeroFigures } from "@/lib/xero-cash-credit-overlap-mark";
 import { assertNamedDeductionApprovable, assertNamedDeductionRequestable, lockAdjustmentLedgers, namedDeductionAuditClause, namedGrantMemberId, namedGrantMemberIdOfRequest } from "@/lib/xero-cash-credit-named-deduction";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -1010,9 +1010,10 @@ export async function reverseOpeningCreditRows(
 
 async function findAdminAdjustmentRequestByIdempotencyKey(
   requestedById: string,
-  idempotencyKey: string
+  idempotencyKey: string,
+  db: Pick<Prisma.TransactionClient, "adminCreditAdjustmentRequest"> = prisma,
 ): Promise<AdminAdjustmentRequestRecord | null> {
-  return prisma.adminCreditAdjustmentRequest.findUnique({
+  return db.adminCreditAdjustmentRequest.findUnique({
     where: {
       requestedById_idempotencyKey: {
         requestedById,
@@ -1048,25 +1049,13 @@ export async function createAdminAdjustmentRequest(
     idempotencyKey
   );
 
-  if (existingRequest) {
-    assertMatchingIdempotentAdjustmentRequest(existingRequest, asked);
+  const replay = (request: AdminAdjustmentRequestRecord, message: string) => {
+    assertMatchingIdempotentAdjustmentRequest(request, asked);
+    logger.info({ memberId, amountCents, adminId, requestId: request.id, idempotencyKey }, message);
+    return { request, replayed: true };
+  };
 
-    logger.info(
-      {
-        memberId,
-        amountCents,
-        adminId,
-        requestId: existingRequest.id,
-        idempotencyKey,
-      },
-      "Admin credit adjustment request replayed"
-    );
-
-    return {
-      request: existingRequest,
-      replayed: true,
-    };
-  }
+  if (existingRequest) return replay(existingRequest, "Admin credit adjustment request replayed");
 
   // Resolved BEFORE the transaction opens (#3565): a settings read has no
   // business inside it, and the balance check and the audit line below both
@@ -1077,8 +1066,12 @@ export async function createAdminAdjustmentRequest(
   const grantMemberId = await namedGrantMemberId(prisma, named);
 
   try {
-    const request = await prisma.$transaction(async (tx) => {
+    const { request, sentAgain } = await prisma.$transaction(async (tx) => {
       await lockAdjustmentLedgers(tx, memberId, grantMemberId);
+
+      // The same named deduction sent twice at once: the first now waits, and would refuse its own replay below.
+      const sent = named && await findAdminAdjustmentRequestByIdempotencyKey(adminId, idempotencyKey, tx);
+      if (sent) return { request: sent, sentAgain: true };
 
       // #5682: before the insert, whose keys would refuse an unknown grant or document without saying why.
       if (mark) await assertOverlapMarkRequestable(tx, { ...mark, memberId, amountCents }, format);
@@ -1108,8 +1101,9 @@ export async function createAdminAdjustmentRequest(
         tx
       );
 
-      return createdRequest;
+      return { request: createdRequest, sentAgain: false };
     });
+    if (sentAgain) return replay(request, "Admin credit adjustment request replayed after its first copy was saved");
 
     logger.info(
       { memberId, amountCents, adminId, requestId: request.id, idempotencyKey },
@@ -1128,23 +1122,7 @@ export async function createAdminAdjustmentRequest(
       );
 
       if (replayedRequest) {
-        assertMatchingIdempotentAdjustmentRequest(replayedRequest, asked);
-
-        logger.info(
-          {
-            memberId,
-            amountCents,
-            adminId,
-            requestId: replayedRequest.id,
-            idempotencyKey,
-          },
-          "Admin credit adjustment request replayed after unique conflict"
-        );
-
-        return {
-          request: replayedRequest,
-          replayed: true,
-        };
+        return replay(replayedRequest, "Admin credit adjustment request replayed after unique conflict");
       }
     }
 

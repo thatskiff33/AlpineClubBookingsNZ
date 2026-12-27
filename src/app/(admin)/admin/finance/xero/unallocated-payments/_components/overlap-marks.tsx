@@ -74,7 +74,7 @@ export function DuplicateGrantActions({ row, grants, canEdit, format, onDone, on
                       onFailed={onFailed}
                     >
                       <p className="max-w-prose text-xs">
-                        {`Takes credit only from this ${word}, never the member's other credit. Do not use it if this duplicate was already deducted or settled in Xero. A different finance officer must approve it. Afterwards finance resolves the same amount in Xero.`}
+                        {`Takes credit only from this ${word}, never the member's other credit. Do not use it if this duplicate was already deducted, or was settled in Xero and the member does not have it twice. A different finance officer must approve it. Afterwards finance resolves the same amount in Xero, without paying it to the member.`}
                       </p>
                     </CreditRequestForm>
                   ) : null}
@@ -128,7 +128,7 @@ export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: Ov
     <section aria-labelledby="xero-unallocated-payments-marks" className="space-y-2">
       <h2 id="xero-unallocated-payments-marks" className="text-sm font-medium">Marked as sorted in Xero</h2>
       <p className="text-sm text-muted-foreground">
-        Finance said some or all of an earlier grant was already dealt with in Xero. Once a mark is approved, this page stops asking for the marked amount to be deducted. A mark still waiting for approval changes nothing yet. Withdraw a mark made by mistake.
+        Finance said some or all of an earlier grant was already dealt with, in Xero or by an ordinary deduction. Once a mark is approved, this page stops asking for the marked amount to be deducted. A mark still waiting for approval changes nothing yet. Withdraw a mark made by mistake.
       </p>
       <ul className="space-y-2">
         {marks.map((mark) => (

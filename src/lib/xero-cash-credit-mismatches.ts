@@ -215,11 +215,11 @@ function earlierGrantMismatch(word: string, heldBack: { approved: number; pendin
   };
   add({
     cents: duplicate?.namedHeldCents ?? 0,
-    message: `Already deducted in the app as a duplicate. Do not convert it or deduct it again. Finance only has to resolve this amount of the ${word} in Xero, before any other part held back here; this then clears at the next refresh.`,
+    message: `Already deducted in the app as a duplicate. Do not convert it or deduct it again, and do not pay it to the member, who still has it as the grant. Finance only has to resolve this amount of the ${word} in Xero, before any other part held back here; this then clears at the next refresh.`,
   });
   add({
     cents: heldBack.approved,
-    message: `Held back from conversion to cover an approved grant. First convert anything the page still offers for this ${word} and have it approved: once the held part is resolved in Xero, the app holds back that much of the rest instead. Then, if the grant was for this ${word}, the member already has this money: do not convert it, and resolve this part of the ${word} in Xero. Once it is resolved there, this entry may ask for a deduction instead: unless the member was paid it back, do not deduct for it, mark it as sorted in Xero. If the grant was for other money, apply this part of the ${word} by hand in Xero; the app cannot convert it.`,
+    message: `Held back from conversion to cover an approved grant. First convert anything the page still offers for this ${word} and have it approved: once the held part is resolved in Xero, the app holds back that much of the rest instead. Then, if the grant was for this ${word}, the member already has this money: do not convert it or pay it to them as well, and resolve this part of the ${word} in Xero. Once it is resolved there, this entry may ask for a deduction instead: unless the member now has the money twice, do not deduct for it, mark it as sorted in Xero. If the grant was for other money, apply this part of the ${word} by hand in Xero; the app cannot convert it.`,
   });
   add({
     cents: heldBack.pending,
@@ -227,7 +227,7 @@ function earlierGrantMismatch(word: string, heldBack: { approved: number; pendin
   });
   add({
     cents: duplicate?.approvedCents ?? 0,
-    message: `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. First check the member's credit history. If finance already resolved the overlap in Xero and the member was not paid it back, do not deduct: mark it as sorted in Xero, and a second officer approves that. If an ordinary deduction already took it off, do not deduct it again: resolve it in Xero, then mark it as sorted there. Otherwise, if the grant was for this ${word}, use "Deduct the duplicate" once: it takes only credit converted from this ${word}, never the member's other credit, and a second officer approves it. Finance then resolves the same amount in Xero. If the grant was for other money, nothing needs changing; this stays listed while the converted credit lasts.`,
+    message: `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. First check the member's credit history. If finance already resolved the overlap in Xero and the member does not have the money twice, do not deduct: mark it as sorted in Xero, and a second officer approves that. If an ordinary deduction already took it off, do not deduct it again either: mark it as sorted in Xero, giving that deduction as the reason, and if it came off another overpayment or prepayment, resolve the amount on that one in Xero. Otherwise, if the grant was for this ${word}, use "Deduct the duplicate" once: it takes only credit converted from this ${word}, never the member's other credit, and a second officer approves it. Finance then resolves the same amount in Xero, without paying it to the member. If the grant was for other money, nothing needs changing; this stays listed while the converted credit lasts.`,
     grants: duplicate?.approvedGrants.map((entry) => duplicateGrantOf(backing, duplicate, entry)),
   });
   add({
