@@ -437,3 +437,19 @@ export async function getDisplayedWaitlistPositions(
   );
   return new Map(rows.map((row) => [row.id, positions.get(row.id) ?? null]));
 }
+
+/**
+ * Both forms of the place an entry holds as a writer puts it back on the
+ * waitlist: `quoted` for the member's email and the audit row, `shown` for the
+ * officer's screen (`null` when silenced or at a deactivated lodge).
+ */
+export async function getReturnedWaitlistPosition(
+  db: WaitlistPositionDb,
+  key: WaitlistPositionKey & { noEmails: boolean },
+): Promise<{ quoted: number; shown: number | null }> {
+  const quoted = await getWaitlistPositionOf(db, key);
+  const shown = await getDisplayedWaitlistPositions(db, [
+    { ...key, status: BookingStatus.WAITLISTED },
+  ]);
+  return { quoted, shown: shown.get(key.id) ?? null };
+}

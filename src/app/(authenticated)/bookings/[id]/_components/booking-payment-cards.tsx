@@ -38,6 +38,9 @@ type BookingPaymentCardsProps = {
   messages: BookingDetailMessages;
 };
 
+const WAITLIST_PAUSED_COPY =
+  "Offers are paused. When they resume, the queue will use the original date and time this booking joined the waitlist.";
+
 /**
  * THE PAY DOORS (#2958): the draft confirm and complete-booking cards, the
  * waitlist position and offer cards, the internet-banking instructions, the
@@ -167,9 +170,7 @@ export function BookingPaymentCards({
               </p>
             )}
             <p className="text-sm text-cat1-11">
-              {waitlistPosition === null ? (
-                "Offers are paused. When they resume, the queue will use the original date and time this booking joined the waitlist."
-              ) : nonOwnerAdminViewer ? (
+              {waitlistPosition === null ? WAITLIST_PAUSED_COPY : nonOwnerAdminViewer ? (
                 <>
                   We&apos;ll email the member when a spot opens up. They&apos;ll
                   have {WAITLIST_OFFER_HOURS} hours to confirm the booking.
