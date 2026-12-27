@@ -1932,7 +1932,7 @@ describe("payment recovery worker", () => {
         const updateMany = vi.fn().mockResolvedValue({ count: 1 });
         const tx = { paymentRecoveryOperation: { updateMany } } as unknown as Parameters<ReturnType<typeof holdRowUnderPaymentLock>>[0];
         mockPaymentRecoveryUpdateMany.mockClear();
-        expect(await holdRowUnderPaymentLock(paidTwice(REFUNDS), CLUB_FORMAT_TEST)(tx, "held")).toBe(true);
+        expect(await holdRowUnderPaymentLock(paidTwice(REFUNDS) as never, CLUB_FORMAT_TEST)(tx, "held")).toBe(true);
         expect([updateMany.mock.calls.length, mockPaymentRecoveryUpdateMany.mock.calls.length]).toEqual([1, 0]);
       });
 
