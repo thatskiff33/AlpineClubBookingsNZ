@@ -9800,7 +9800,7 @@ entry, as after any terminal failure. A refund that fails between that commit an
 failure's email sent first, and the hold's older words after it; the row keeps the
 right ones. Where this reading's own transaction fails on the last attempt, the row
 is dead and names no refund, as for any read here that fails. Last, on a row of
-several slices closed only in part by bank, a dashboard refund recorded before the
+several slices where the bank paid only some of them, a refund recorded before the
 close and marked on the row after it can be missed, or put the row's other marked
 refunds in doubt with it.
 
