@@ -38,7 +38,7 @@ const REVIEWED_WRITERS = [
   "prisma/demo-seed.ts|promoRedemption|deleteMany||1",
   "prisma/demo-seed.ts|promoRedemptionAllocation|deleteMany||1",
   "prisma/migrations/20260928020000_booking_owner_optional_member/migration.sql|promoRedemptionAllocation|rawSql|discountCents|1",
-  "src/app/api/admin/bookings/[id]/capacity-hold/route.ts|booking|opaquePayload||1",
+  "src/app/api/admin/bookings/[id]/capacity-hold/route.ts|booking|opaquePayload||2",
   "src/app/api/admin/bookings/[id]/confirm-pending-guests/route.ts|booking|opaquePayload||2",
   "src/app/api/admin/bookings/[id]/force-confirm/route.ts|booking|opaquePayload||1",
   "src/app/api/admin/bookings/[id]/return-to-waitlist/route.ts|booking|opaquePayload||1",
@@ -120,10 +120,10 @@ const REVIEWED_NON_MONEY_OPAQUE_WRITERS = new Map<
   }
 >([
   [
-    "src/app/api/admin/bookings/[id]/capacity-hold/route.ts|booking|opaquePayload||1",
+    "src/app/api/admin/bookings/[id]/capacity-hold/route.ts|booking|opaquePayload||2",
     {
       reason: "capacity-hold metadata only",
-      sourceShape: /data:\s*\{[\s\S]*?adminCapacityHoldAt:/,
+      sourceShape: /data:\s*\{\s*adminCapacityHoldAt:[\s\S]*?data:\s*RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,/,
     },
   ],
   [

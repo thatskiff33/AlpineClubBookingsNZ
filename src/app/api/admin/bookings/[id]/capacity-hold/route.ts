@@ -20,7 +20,10 @@ import {
   wholeLodgeBlockedNights,
 } from "@/lib/over-capacity-confirmation";
 import { getDefaultLodgeId } from "@/lib/lodges";
-import { bookingHoldsCapacity } from "@/lib/booking-status";
+import {
+  bookingHoldsCapacity,
+  RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
+} from "@/lib/booking-status";
 import { createAuditLog, getAuditRequestContext } from "@/lib/audit";
 import logger from "@/lib/logger";
 import { adminCapacityHoldBodySchema } from "@/lib/admin-bookings-schemas/bookings";
@@ -34,6 +37,11 @@ import { connectionJson } from "@/lib/mcp-connection-request";
 
 const HOLD_NOT_PLACED = {
   error: "This booking changed while its beds were being held, so the hold was not placed. Refresh the page to see where it stands.",
+  status: 409,
+} as const;
+
+const HOLD_NOT_RELEASED = {
+  error: "This booking changed at the same moment, so the hold was not released. Refresh the page to see where it stands.",
   status: 409,
 } as const;
 
@@ -322,13 +330,20 @@ export async function DELETE(
         };
       }
 
-      await tx.booking.update({
-        where: { id: booking.id },
-        data: {
-          adminCapacityHoldAt: null,
-          adminCapacityHoldByMemberId: null,
+      // Claimed on what was read above (ALP-1195): with no lock, a payment or a
+      // group settle can confirm the booking after that read. A lost claim
+      // leaves the hold in place and is not audited.
+      const released = await tx.booking.updateMany({
+        where: {
+          id: booking.id,
+          deletedAt: null,
+          status: booking.status,
+          adminCapacityHoldAt: booking.adminCapacityHoldAt,
+          adminCapacityHoldByMemberId: booking.adminCapacityHoldByMemberId,
         },
+        data: RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
       });
+      if (released.count === 0) return HOLD_NOT_RELEASED;
 
       await createAuditLog(
         {
