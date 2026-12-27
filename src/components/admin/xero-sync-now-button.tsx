@@ -8,6 +8,8 @@ import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedb
 import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { Button } from "@/components/ui/button";
 import { RetireMissingRefundNoteDialog } from "@/components/admin/retire-missing-refund-note-dialog";
+import { UndoRetiredRefundNoteDialog } from "@/components/admin/undo-retired-refund-note-dialog";
+import type { RetiredRefundNote } from "@/lib/xero-sync-now";
 import type { MissingRefundNote } from "@/lib/xero-missing-refund-note";
 
 const SYNC_FALLBACK = "Sync could not finish. It is safe to retry.";
@@ -22,6 +24,8 @@ export function XeroSyncNowButton({ target, onSynced, renderViewOnlyBanner = tru
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [missing, setMissing] = useState<MissingRefundNote[]>([]);
+  const [retired, setRetired] = useState<RetiredRefundNote[]>([]);
+  const [undoing, setUndoing] = useState<RetiredRefundNote | null>(null);
   const [retiring, setRetiring] = useState<MissingRefundNote | null>(null);
   async function sync() {
     if (canEdit !== true || busy) return;
@@ -33,6 +37,7 @@ export function XeroSyncNowButton({ target, onSynced, renderViewOnlyBanner = tru
       if (!response.ok) throw await saveRefusalFromResponse(response, SYNC_FALLBACK);
       const result = await response.json();
       setMissing(result.missingRefundNotes ?? []);
+      setRetired(result.retiredRefundNotes ?? []);
       setSuccess(result.message);
       await onSynced?.();
       router.refresh();
@@ -48,11 +53,24 @@ export function XeroSyncNowButton({ target, onSynced, renderViewOnlyBanner = tru
       {busy ? "Syncing from Xero…" : target.scope === "club" ? "Sync everything from Xero now" : "Sync from Xero now"}
     </ViewOnlyActionButton>
     {target.scope === "booking" && missing.length > 0 && <ul className="space-y-2">
-      {missing.map((note) => <li key={`${note.paymentId}:${note.creditNoteId}:${note.role}`} className="flex items-center gap-3 text-sm">
+      {missing.map((note) => <li key={`${note.paymentId}:${note.creditNoteId}:${note.role}`} className="flex flex-wrap items-center gap-3 text-sm">
         <span>{note.number ?? note.creditNoteId}: {note.recountOwed ? "retired, but its recount did not finish." : "Xero has no such note."}</span>
         {canEdit === true && <Button variant="outline" disabled={busy} onClick={() => setRetiring(note)}>{note.recountOwed ? "Finish recount" : "Retire"}</Button>}
       </li>)}
     </ul>}
+    {target.scope === "booking" && retired.length > 0 && <ul className="space-y-2" aria-label="Retired refund notes">
+      {retired.map((note) => <li key={note.linkId} className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="min-w-0 break-words">{note.number ?? "Refund note with no number"}: retired here. Undo checks the connected Xero organisation.</span>
+        <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" disabled={busy} onClick={() => setUndoing(note)}>Undo retirement</ViewOnlyActionButton>
+      </li>)}
+    </ul>}
+    {undoing && <UndoRetiredRefundNoteDialog key={undoing.linkId} target={{ linkId: undoing.linkId }} number={undoing.number} amountCents={undoing.countedCents}
+      onClose={() => setUndoing(null)} onUndone={(message) => {
+        setRetired((notes) => notes.filter((note) => note.linkId !== undoing.linkId));
+        setMissing((notes) => notes.filter((note) => note.creditNoteId !== undoing.creditNoteId));
+        setUndoing(null); setSuccess(message); router.refresh();
+        void Promise.resolve(onSynced?.()).catch(() => setError("The retirement was undone. Refresh the page to see the updated totals."));
+      }} />}
     {target.scope === "booking" && retiring && canEdit === true && <RetireMissingRefundNoteDialog
       key={`${retiring.creditNoteId}:${retiring.role}`} bookingId={target.id} note={retiring} onClose={() => setRetiring(null)}
       onRetired={(message) => {

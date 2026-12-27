@@ -825,9 +825,13 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote()] } });
     addLink({
       localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", role: "REFUND_CREDIT_NOTE",
-      active: false, metadata: { retiredNotFoundInXero: { tenantId: "tenant", actorId: "officer" } },
+      active: false, metadata: { status: "DELETED", retiredNotFoundInXero: { tenantId: "tenant", actorId: "officer" } },
     });
-    await expect(record(await reportThenAction())).rejects.toThrow(/cannot record this refund/);
+    // Named as retired, with the way back, never as recorded against another booking.
+    await expect(record(await reportThenAction())).rejects.toThrow(
+      'so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero for this refund: a second note would record the one refund twice. '
+      + 'Leave this refund out of the command and use Undo retirement instead, on the note\'s row under "Voided or retired card refund notes to answer" on Stuck States, or on the booking\'s Sync from Xero now list. The app checks the note against Xero first.',
+    );
     expect(operations.rows).toHaveLength(0);
   });
 

@@ -2010,11 +2010,56 @@ allocations are turned off, pointers released and every payment recounted
 exactly as after a void. A refund request's note
 (`REFUND_REQUEST_CREDIT_NOTE`) recounts no payment, as its void does not. Every
 link it writes carries `retiredNotFoundInXero`, which the #4162 follow-up reads
-to word its audit ("retired", not "voided"). It is final: a later live reading
-cannot revive the refund-note link (`judgeRefundNoteWrite`) or a marked
-modification link (`keepRetiredModificationNote`), and a later sync passes
-over the retired note (or offers to finish a recount that did not finish).
-`INV-PAY-172`.
+to word its audit ("retired", not "voided"). A later live reading cannot
+revive the refund-note link (`judgeRefundNoteWrite`) or a marked modification
+link (`keepRetiredModificationNote`): only the explicit Undo below can lift
+the retirement. A later sync lists it with Undo retirement, or Finish recount
+if still owed (`INV-PAY-172`). The closing retirement recount is guarded on
+its marker still standing, so it cannot re-retire a link Undo restored.
+
+**Undo a mistaken retirement (#5678, `INV-PAY-189`).** Finance edit, fresh
+sign-in, the confirmed organisation and a reason gate
+`POST /api/admin/xero/refund-notes/undo-retirement`. The server resolves the
+note from `{ taskId }` or `{ linkId }`; no client-supplied note is trusted.
+`undoRefundNoteRetirement` reads it live outside transactions, pinned to that
+organisation, through the same contact, currency, amount and allocation checks
+as `verifyHandMadeRefundNote`. Require AUTHORISED or PAID and ACCRECCREDIT.
+Refuse never-retired, already-undone, missing, voided or replaced notes and
+replacement creates that could still mint; a dismissed follow-up must first
+return to the queue. Refuse while the open hand-backs, with the note, would pass
+what was paid. Where the records do not hold the note's refund beside the others,
+refuse too while a hand-back raised, or put back on the queue, since the retirement is open (always for a
+refund request's note; never a booking edit's or a later transfer's own), or while
+another note's follow-up may be for the same refund. An unfinished retirement recount does not prevent Undo.
+
+Undo completes open follow-ups in id order through `resolveManualRefundTask`
+with internal answer `retirement-undone` (never a public answer schema value).
+Each transaction takes `lock(1)`, then its Payment row, then links: the refund
+allocation, `BANK_REFUND` line, total, closure and restored note commit together.
+A guarded link claim requires `retiredNotFoundInXero` and stored DELETED;
+`upsertXeroObjectLink` writes the live reading after removing the retirement
+and void-answer markers. Multiple picks are completed in turn; the last
+restores their shared link with no single `handBackTaskId`, and each earlier one
+reopens the retired note for picking (`reopenRetiredNoteForPicks`). Each completed
+follow-up frees its key as `<key>#undone:<taskId>`, so another retirement can
+ask again. The cash reader still counts these completed items while their
+shared note is live.
+
+Remaining marked links use one transaction: `lock(1)`, Payment rows in sorted
+id order, re-read and replacement checks, then guarded claims and the link
+funnel. No lodge or member key is added. The transaction that lifts the markers
+also writes the audit row, one a booking, and leaves `retirementUndone.recountOwed` on each link,
+cleared once the recount finishes. A partial undo can be finished by retrying
+from any payment of the note, the recount alone included. After any committed change, `reconcileHandMadeNoteAfterRecording`
+recounts through the inbound sync's path, including payments of the note's
+previously active allocations; a late real void wins normally. A failed closing
+check tells the officer to use Sync from Xero now. No money moves and no Xero
+note is created. Card cash stays refunded and regains note cover; account-credit
+notes are excluded. Audit action `xero.refund_note.retirement_undone` records
+the restored records in their own transaction, then each attempt with actor,
+time, reason, organisation, figures and closed items. See the
+[locking declaration](../CONCURRENCY_AND_LOCKING.md#undoing-a-refund-note-retirement-5678)
+and [operator recovery procedure](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336).
 
 A link write that names no Xero status (a retry recording the note as its
 cover, the enqueue's existing-note branch, a repair) can race the void: it
@@ -3823,8 +3868,9 @@ notes (create rows naming the task, or a hand-made link) still record any of it
 is never matched: an undo takes back the whole line.
 
 **Report-only by default.** Until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`
-the job classifies and logs, and writes nothing; a person's pick or answer is
-refused (409) and the panel is read-only. Each night a note is classified
+the job classifies and logs, and writes nothing; a person's pick or ordinary
+answer is refused (409). Explicit **Undo retirement** remains available: it
+restores the original note rather than answering a void with a replacement. Each night a note is classified
 unlocked first; only a spare or an undo takes the locks, and handled notes are
 left out of the scan in SQL.
 
@@ -3834,7 +3880,7 @@ in the completion's transaction, keyed and sized on the follow-up (the
 `payment:<id>:refund-credit-note:paid-another-way:<task>:<own cover>:v3`), dated
 today. "Already in Xero" reads the hand-made note by number before the
 transaction (`getCreditNotes`, and the payment's invoice for its contact,
-`bank-refund-void-answer.ts`; one retry, 5s wait, "Xero is busy" on a rate
+`bank-refund-void-answer.ts`, checked by `xero-refund-note-check.ts`; one retry, 5s wait, "Xero is busy" on a rate
 limit, "try again tomorrow" on the daily limit), checks it is an `ACCRECCREDIT` that is AUTHORISED or PAID, for the
 amount, in the refund's currency (ALP-1123, above), for the invoice's contact (else the owner's), allocated to no other
 invoice, tracked by nothing else here (this payment's own inactive,
@@ -3955,7 +4001,8 @@ outcome (`fresh-note`, `recorded-in-xero`, `none-needed`), and is the claim: a
 second press, or a second officer, gets a 409 and queues nothing. The answer is
 also refused unless the note still holds the amount the officer was shown.
 **Make a new credit note** is refused for a note retired because Xero does not
-hold it, for a refund with no Xero invoice or receipt to credit, and while
+hold it (use **Undo retirement** if the connected organisation now holds the
+original), for a refund with no Xero invoice or receipt to credit, and while
 another note for the payment is on its way in its place. **I've already made
 one** reads the officer's note from Xero first (`verifyHandMadeRefundNote`):
 authorised or paid, for the invoice's contact, in its currency, for exactly the held amount and
@@ -4257,7 +4304,8 @@ What it counts as paid back, each answered by a refund note when all is well:
 - **Less every bank refund the nightly follow-up undid and nobody has
   re-confirmed** (`undoneCents`: an open or dismissed follow-up), so a void the
   follow-up has handled is not listed for ever. A re-confirmed one stays
-  counted, against its fresh note.
+  counted, against its fresh note, or the original after **Undo retirement**
+  (`INV-PAY-189`).
 - **Card refunds Stripe made** (`cardRefundsCents`).
 
 Stated limits, all listing a payment rather than missing one: a link written

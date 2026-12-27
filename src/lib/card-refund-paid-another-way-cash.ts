@@ -9,7 +9,7 @@ import {
   paidAnotherWayCloseXeroNote,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { CARD_REFUND_BANK_RECORD_TASK_WHERE } from "@/lib/card-refund-bank-record";
-import { BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE, isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
+import { BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE, isBankRefundVoidFollowUpTask, undoneFollowUpCreditNoteId } from "@/lib/bank-refund-void-follow-up-key";
 import { BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY } from "@/lib/bank-refund-void-follow-up-copy";
 import { sumRefundCreditNoteCoverageOfRowsCents } from "@/lib/xero-resolved-in-xero-fences";
 import { sumCoveredRefundCreditNoteCents } from "@/lib/xero-sync";
@@ -178,13 +178,16 @@ function isOwnRecordBankHandBack(task: { kind: string | null; occurrenceKey: str
  * names the follow-up and no create row raised it. #6010 (`INV-ADDPAY-069`): on
  * a card payment, "I've already made one" about any bank record's voided note
  * leaves the same, its link naming the record as a note's create row does
- * (`paidAnotherWayTaskId`).
+ * (`paidAnotherWayTaskId`). #5678 (`INV-PAY-189`): several follow-ups an undo
+ * closed may share the one note put back, which can name none of them, so
+ * their freed keys name it instead (`undoneFollowUpCreditNoteId`).
  */
 async function handMadeNoteIdsOf(
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
   paymentId: string,
-  taskId: string,
+  task: { id: string; occurrenceKey: string | null },
 ): Promise<string[]> {
+  const undoneNoteId = undoneFollowUpCreditNoteId(task.occurrenceKey, paymentId);
   const links = await db.xeroObjectLink.findMany({
     where: {
       localModel: "Payment",
@@ -192,7 +195,13 @@ async function handMadeNoteIdsOf(
       xeroObjectType: "CREDIT_NOTE",
       role: "REFUND_CREDIT_NOTE",
       AND: [
-        { OR: [{ metadata: { path: ["handBackTaskId"], equals: taskId } }, { metadata: { path: ["paidAnotherWayTaskId"], equals: taskId } }] },
+        {
+          OR: [
+            { metadata: { path: ["handBackTaskId"], equals: task.id } },
+            { metadata: { path: ["paidAnotherWayTaskId"], equals: task.id } },
+            ...(undoneNoteId ? [{ xeroObjectId: undoneNoteId }] : []),
+          ],
+        },
         { metadata: { path: ["recordedByHand"], equals: true } },
       ],
     },
@@ -204,7 +213,7 @@ async function handMadeNoteIdsOf(
 /** Whether a bank hand-back's own note exists: a create row naming it, or (a follow-up) a hand-made note linked to it. */
 async function notedOnOwnRecord(db: CashStore, paymentId: string, task: { id: string; kind: string | null; occurrenceKey: string | null }): Promise<boolean> {
   if ((await db.xeroSyncOperation.count({ where: paidAnotherWayCloseNoteRowsWhere(paymentId, task.id) })) > 0) return true;
-  return isBankRefundVoidFollowUpTask(task) && (await handMadeNoteIdsOf(db, paymentId, task.id)).length > 0;
+  return isBankRefundVoidFollowUpTask(task) && (await handMadeNoteIdsOf(db, paymentId, task)).length > 0;
 }
 
 /**
@@ -402,7 +411,7 @@ export async function readPaidAnotherWayCloseShare(
   // `coveredCents` stays the close's own notes: it keys the close's note.
   const cardNoteCoversCents = readPaidAnotherWayCardNoteCoverCents(record.reviewContext);
   // #4315 item 2, #6010: a note made by hand for this record covers it too, though no create row raised it.
-  const handMadeIds = await handMadeNoteIdsOf(db, paymentId, closeId);
+  const handMadeIds = await handMadeNoteIdsOf(db, paymentId, record);
   const handMadeNoteCoversCents = handMadeIds.length > 0 ? await sumCoveredRefundCreditNoteCents(paymentId, db, handMadeIds) : 0;
   return {
     amountCents,

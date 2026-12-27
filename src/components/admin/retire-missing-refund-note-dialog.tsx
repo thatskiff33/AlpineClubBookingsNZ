@@ -61,7 +61,7 @@ export function RetireMissingRefundNoteDialog({ bookingId, note, onClose, onReti
           {" "}Counted amount: {note.countedCents === null ? "not recorded" : formatCents(note.countedCents, format)}.
           {note.recountOwed
             ? " This link is already retired, but its recount did not finish. Confirming reads the note from Xero once more and finishes the recount."
-            : " This permanently retires the app's link and recounts the refunded total and refund-note cover as for a voided note. A later sync cannot restore the link."}
+            : " This retires the app's link and recounts the refunded total and refund-note cover as for a voided note. A later sync cannot restore the link. If the connected organisation holds the note after all, Finance can use Undo retirement."}
         </DialogDescription>
       </DialogHeader>
       <div role="alert" className="text-sm text-destructive">{error}</div>

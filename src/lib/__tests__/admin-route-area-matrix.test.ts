@@ -593,6 +593,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/xero/organisation": "finance",
   "/api/admin/xero/records/[localModel]/[localId]": "finance",
   "/api/admin/xero/refund-notes/retire-not-found": "finance",
+  "/api/admin/xero/refund-notes/undo-retirement": "finance",
   "/api/admin/xero/search-contacts": "finance",
   "/api/admin/xero/status": "finance",
   // #4997 PR 2b: the Stripe fee and payout posting settings; finance:view reads

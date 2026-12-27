@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   allocationRepair: vi.fn(),
   recount: vi.fn(),
   getCreditNote: vi.fn(),
+  findActiveLinks: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -52,7 +53,10 @@ vi.mock("@/lib/xero-inbound/object-links", () => ({
   dedupeResolvedXeroObjectLinks: (links: unknown[]) => links,
   dedupeXeroObjectLinks: (links: unknown[]) => links,
   // The payment's account-credit link the earlier reading wrote.
-  findActiveXeroObjectLinks: async () => [{ localModel: "Payment", localId: "pay_1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: NOTE, role: "ACCOUNT_CREDIT_NOTE" }],
+  findActiveXeroObjectLinks: async (...args: unknown[]) => {
+    mocks.findActiveLinks(...args);
+    return [{ localModel: "Payment", localId: "pay_1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: NOTE, role: "ACCOUNT_CREDIT_NOTE" }];
+  },
   findPaymentIdsWithCancelledRefundNoteMirror: async () => [],
   getDerivedInboundAllocationRole: () => "CREDIT_NOTE_ALLOCATION",
   isDeletedXeroPaymentStatus: () => false,
@@ -117,6 +121,14 @@ describe("the inbound reconcile's credit stamp and outside-spend mirror act only
     expect(mocks.mirror).not.toHaveBeenCalled();
     // The allocation repair is handed the reading, to re-judge under the member's credit lock.
     expect(mocks.allocationRepair).toHaveBeenCalledWith(NOTE, [], expect.objectContaining({ status: "AUTHORISED", providerUpdatedAt: EARLY }));
+  });
+
+  // #5678 (`INV-PAY-189`): a void reaches a retired note's rows, so an undo then refuses; a live reading leaves the retirement for an officer to undo.
+  it.each([["AUTHORISED", false], ["PAID", false], ["VOIDED", true], ["DELETED", true]])("MUTATION: a %s reading includes the note's retired links: %s", async (status, included) => {
+    storedAccountRow = { status: "AUTHORISED", total: 100, providerUpdatedAt: EARLY };
+    mocks.getCreditNote.mockResolvedValue({ body: { creditNotes: [{ ...OLDER_AUTHORISED, status }] } });
+    await reconcileXeroCreditNote(NOTE);
+    expect(mocks.findActiveLinks).toHaveBeenCalledExactlyOnceWith("CREDIT_NOTE", NOTE, included);
   });
 
   it("a current reading stamps the credit and mirrors the note, as before #4347", async () => {
