@@ -257,6 +257,8 @@ describe("sendQuoteExpiryReminders — expired hold release (issue #1254)", () =
     expect(result.releasedHoldCount).toBe(1);
     expect(mocks.lodgeLock).toHaveBeenCalledWith(mocks.tx, "quote-lodge");
     expect(mocks.tx.$executeRaw).toHaveBeenCalledBefore(mocks.lodgeLock);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.bookingRequest.findUnique);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.booking.findUnique);
     expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.booking.updateMany);
     expect(mocks.tx.booking.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -359,6 +361,8 @@ describe("sendQuoteExpiryReminders — stale MODIFY/QUERY hold release (issue #1
     expect(result.releasedHoldCount).toBe(1);
     expect(mocks.lodgeLock).toHaveBeenCalledWith(mocks.tx, "modified-lodge");
     expect(mocks.tx.$executeRaw).toHaveBeenCalledBefore(mocks.lodgeLock);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.bookingRequest.findUnique);
+    expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.booking.findUnique);
     expect(mocks.lodgeLock).toHaveBeenCalledBefore(mocks.tx.booking.updateMany);
     expect(mocks.tx.booking.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -20,6 +20,7 @@ import {
   HOSTING_COVERAGE_RETRY_MESSAGE,
   HostingCoverageParticipantRetryError,
 } from "@/lib/adult-member-hosting-queue-participants";
+import { waitlistCandidateWhere } from "@/lib/waitlist-queue";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 // Pay the module-graph transform cost once, outside any single test's 5s
@@ -1960,6 +1961,33 @@ describe("expireStaleOffers", () => {
         where: { id: "cand-b" },
         data: expect.objectContaining({ status: "WAITLIST_OFFERED" }),
       })
+    );
+  });
+});
+
+describe("the lodges an offer pass locks (ALP-1197)", () => {
+  it("locks every active lodge, every lodge with an entry it may offer, and the freed lodge, in order, before it reads an entry", async () => {
+    const { processWaitlistForDates } = await import("@/lib/waitlist");
+    const { acquireLodgeCapacityLock } = await import("@/lib/capacity");
+    const range = { checkIn: new Date("2026-07-10"), checkOut: new Date("2026-07-12") };
+    mockTx.lodge.findMany.mockResolvedValue([{ id: "lodge-x" }, { id: "lodge-c" }]);
+    mockTxBookingFindMany.mockResolvedValue([]);
+    vi.mocked(acquireLodgeCapacityLock).mockClear();
+    mockTxBookingFindMany.mockClear();
+
+    await processWaitlistForDates({ ...range, lodgeId: "lodge-freed" }, CLUB_FORMAT_TEST);
+
+    // Not only the active ones: an officer can switch a lodge off with entries waiting.
+    expect(mockTx.lodge.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { OR: [{ active: true }, { bookings: { some: waitlistCandidateWhere(range) } }] },
+      }),
+    );
+    const locked = vi.mocked(acquireLodgeCapacityLock).mock.calls.map(([, lodgeId]) => lodgeId);
+    expect(locked).toEqual([...locked].sort());
+    expect(locked).toEqual(expect.arrayContaining(["lodge-c", "lodge-freed", "lodge-x"]));
+    expect(vi.mocked(acquireLodgeCapacityLock).mock.invocationCallOrder.at(-1)!).toBeLessThan(
+      mockTxBookingFindMany.mock.invocationCallOrder[0]!,
     );
   });
 });

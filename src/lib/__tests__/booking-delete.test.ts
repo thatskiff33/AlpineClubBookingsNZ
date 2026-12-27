@@ -326,6 +326,8 @@ describe("deleteBooking", () => {
 
     expect(lodgeLock).toHaveBeenCalledWith(mockTx, "cancelled-lodge");
     expect(mockTx.$executeRaw).toHaveBeenCalledBefore(lodgeLock);
+    // The second read, the first inside the transaction, decides: it comes after the wait for the lodge.
+    expect(lodgeLock.mock.invocationCallOrder[0]).toBeLessThan(mocks.bookingFindUnique.mock.invocationCallOrder[1]!);
     expect(lodgeLock).toHaveBeenCalledBefore(mocks.bookingUpdate);
     expect(result).toEqual({
       status: 200,

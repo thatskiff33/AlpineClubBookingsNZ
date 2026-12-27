@@ -40,7 +40,10 @@
 import { NextRequest } from "next/server";
 import type { BookingStatus, PrismaClient, WaitlistCrossLodgeOrder } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { backendPid, RACE_TRANSACTION_BUDGET, untilBlockedChain } from "./support/race-lock-waits";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 vi.mock("@/lib/email", async (importOriginal) => {
@@ -374,6 +377,31 @@ async function deleteCrossLodgeSeason() {
         expect.objectContaining({ position: 1, offerEmail: "sent" }),
       );
       await expectEverywhere(three, [null, 1, 2]);
+    });
+
+    it("an offer at a switched-off lodge waits for that lodge's key before it writes the booking (ALP-1197)", async () => {
+      const id = `${PREFIX}off`;
+      await seed({ id, lodgeId: LODGE_B, checkIn: "2031-08-04", checkOut: "2031-08-06", createdAt: joined(1) });
+      await setCapacity(LODGE_B, 2);
+      await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
+      try {
+        let pass: ReturnType<typeof waitlist.processWaitlistForDates> | undefined;
+        // What a member merge does in this order: the lodge's key, then who created the booking.
+        await prisma.$transaction(async (tx) => {
+          await acquireLodgeCapacityLock(tx, LODGE_B);
+          const holderPid = await backendPid(tx);
+          pass = waitlist.processWaitlistForDates(
+            { checkIn: day("2031-08-04"), checkOut: day("2031-08-06"), lodgeId: LODGE_A },
+            CLUB_FORMAT_TEST,
+          );
+          await untilBlockedChain(prisma, holderPid, 1);
+          await tx.booking.update({ where: { id }, data: { createdById: `${id}m` } });
+        }, RACE_TRANSACTION_BUDGET);
+        expect(await pass).toMatchObject({ offeredBookingId: id });
+        expect(await status(id)).toBe("WAITLIST_OFFERED");
+      } finally {
+        await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
+      }
     });
 
     it("an expired offer with no bed free takes its original place back", async () => {

@@ -405,9 +405,9 @@ export async function processWaitlistForDates(freedDates: {
       const defaultLodgeId = await getDefaultLodgeId(tx);
       const freedLodgeId = freedDates.lodgeId ?? defaultLodgeId;
       // Own-lodge checks span every candidate's lodge and the cross-lodge
-      // pass offers at the freed lodge, so hold every active lodge's
-      // capacity lock. Sorted order keeps concurrent processors
-      // deadlock-free; the club has a handful of lodges at most.
+      // pass offers at the freed lodge, so hold both and every active lodge's
+      // capacity lock, sorted, before any booking row (ALP-1197). A candidate's
+      // lodge can be inactive: an officer can switch one off with entries waiting.
       //
       // Accepted trade-off (#1565, owner-decided 2026-07-08): this
       // serializes the whole waitlist path club-wide, partly negating the
@@ -417,13 +417,13 @@ export async function processWaitlistForDates(freedDates: {
       // the lock set to {freed lodge} ∪ {eligible candidates' alternate
       // lodges} only if real-world contention is ever observed, and only
       // with careful re-validation under lock to stay double-offer-safe.
-      const activeLodges = await tx.lodge.findMany({
-        where: { active: true },
+      const lodgesToLock = await tx.lodge.findMany({
+        where: { OR: [{ active: true }, { bookings: { some: waitlistCandidateWhere(freedDates) } }] },
         select: { id: true },
         orderBy: { id: "asc" },
       });
       const lockLodgeIds = Array.from(
-        new Set([...activeLodges.map((lodge) => lodge.id), defaultLodgeId]),
+        new Set([...lodgesToLock.map((lodge) => lodge.id), defaultLodgeId, freedLodgeId]),
       ).sort();
       for (const lockLodgeId of lockLodgeIds) {
         await acquireLodgeCapacityLock(tx, lockLodgeId);

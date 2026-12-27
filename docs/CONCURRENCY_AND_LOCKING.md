@@ -290,8 +290,9 @@ on the number. No writer's key, order, participant or transaction changed.
 under each offer's own lodge key, then, after that commit, runs the offer pass
 once per lapsed offer, in join order, where it used to run once per distinct
 range. Each pass is the same `processWaitlistForDates` transaction as before:
-`lock(1)`, then every active lodge's capacity key in sorted order, inside
-`LOCK1_HOLDER_TRANSACTION_BUDGET`. The lapse it is handed only reorders the
+`lock(1)`, then in sorted order the capacity key of every active lodge, of every
+lodge with an entry it may offer, active or not (ALP-1197), and of the freed
+lodge, inside `LOCK1_HOLDER_TRANSACTION_BUDGET`. The lapse it is handed only reorders the
 candidates it has already read under those locks (`orderWaitlistOffers` is
 pure), and the offer write is unchanged. A sweep can now run more passes, each
 its own short transaction, so none holds a lock for longer. No key, tier,
