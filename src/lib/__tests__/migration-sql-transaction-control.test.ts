@@ -2,8 +2,10 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+
 import {
-  splitSqlStatements,
+  readOuterTransaction,
   stripSqlComments,
 } from "../../../prisma/migration-verification/split-statements";
 
@@ -29,31 +31,63 @@ function migrationNames(): string[] {
  * `BEGIN;`/`COMMIT;` envelope, if it has one.
  *
  * COMMENT-AWARE, AND THAT IS THE WHOLE POINT (#3369). The original matcher
- * anchored `BEGIN;` at the first byte of the file. Every `migration.sql` here
- * opens with `BEGIN;`, so every one of them was read correctly — and every
- * `rollback.sql` opens with its operator header, a block of `--` comments, so
- * not one of them matched. Each was therefore treated as having no envelope at
- * all, and its `BEGIN;`/`COMMIT;` counted as loose transaction control that
- * nothing was looking at.
- *
- * `stripSqlComments` blanks comments to spaces and keeps every newline, so its
- * result is the same LENGTH as the source and offsets found in it index
- * straight back into the verbatim bytes. That is what lets this find the
- * envelope without ever producing a re-rendered copy of the SQL — this function
- * returns findings, never SQL, so nothing can execute what it derives.
+ * anchored `BEGIN;` at the first byte of the file, so it missed the envelope of
+ * every `rollback.sql`: each opens with its operator header, a block of `--`
+ * comments. Each was treated as having no envelope at all, and its
+ * `BEGIN;`/`COMMIT;` counted as loose transaction control that nothing was
+ * looking at.
  */
 function transactionControlBeyondOuterEnvelope(sql: string): string[] {
-  const bare = stripSqlComments(sql);
-  const open = bare.match(/^\s*BEGIN\s*;/i);
-  const close = bare.match(/\bCOMMIT\s*;\s*$/i);
-  const inner =
-    open && close ? sql.slice(open[0].length, bare.length - close[0].length) : sql;
-  return splitSqlStatements(inner)
-    .map((statement) => stripSqlComments(statement).trim())
-    .filter((statement) => TRANSACTION_CONTROL.test(statement));
+  return readOuterTransaction(sql).inner.filter((statement) =>
+    TRANSACTION_CONTROL.test(statement),
+  );
 }
 
-describe("committed migration SQL steers no transaction but its own (#3369)", () => {
+/**
+ * The newest migration on `main` when the rule below arrived (ALP-1227). It and
+ * everything before it is exempt: 317 of them break the rule, and a merged
+ * migration is never edited. Do not move this forward to let a new file through:
+ * docs/BLUE_GREEN_MIGRATION_POLICY.md ("One transaction per migration") says when
+ * it may move.
+ */
+const ENVELOPE_RULE_CUT_OFF =
+  "20270115080000_manual_refund_task_late_cash_payments";
+
+/** How a migration states, in its own header, why it cannot have an envelope. */
+const ENVELOPE_EXCEPTION_MARKER = "NO OUTER TRANSACTION:";
+const ENVELOPE_EXCEPTION_MIN_REASON = 40;
+
+/**
+ * The exception counts only in the comments above the first statement, so the
+ * same words in a string or a function body never do. `stripSqlComments` keeps
+ * every offset, so the first character it leaves is where the header ends.
+ */
+function statesEnvelopeException(sql: string): boolean {
+  const firstStatement = stripSqlComments(sql).search(/\S/);
+  const header = firstStatement === -1 ? sql : sql.slice(0, firstStatement);
+  return header.split(/\r?\n/).some((line) => {
+    const [before, reason] = line.split(ENVELOPE_EXCEPTION_MARKER, 2);
+    return (
+      before?.trim() === "--" &&
+      (reason?.trim().length ?? 0) >= ENVELOPE_EXCEPTION_MIN_REASON
+    );
+  });
+}
+
+/** Migrations after the cut-off that could be left part applied (ALP-1227). */
+function migrationsMissingEnvelope(
+  migrations: { name: string; sql: string }[],
+): string[] {
+  return migrations
+    .filter(({ name }) => name > ENVELOPE_RULE_CUT_OFF)
+    .filter(({ sql }) => {
+      const { enveloped, inner } = readOuterTransaction(sql);
+      return !enveloped && inner.length > 1 && !statesEnvelopeException(sql);
+    })
+    .map(({ name }) => name);
+}
+
+describe("committed migration SQL steers no transaction but its own (#3369)", { timeout: CENSUS_TIMEOUT_MS }, () => {
   /*
     WHY THIS IS A SEPARATE FILE, AND A STATIC ONE.
 
@@ -111,6 +145,15 @@ describe("committed migration SQL steers no transaction but its own (#3369)", ()
     ).toEqual([]);
   });
 
+  it("does not let a nested block comment hide an early commit", () => {
+    const header = "/* outer /* inner */ still outer */";
+    expect.soft(
+      readOuterTransaction(`${header} BEGIN; SELECT 1; COMMIT;`).enveloped,
+    ).toBe(true);
+    const sql = `BEGIN; SELECT 1; ${header} COMMIT; SELECT 2; COMMIT;`;
+    expect(transactionControlBeyondOuterEnvelope(sql)).toEqual(["COMMIT;"]);
+  });
+
   it("reads through the operator header a rollback script opens with", () => {
     // The mutation that matters, pinned as a test rather than left to a comment:
     // an envelope behind a comment block must still be recognised AS an
@@ -151,5 +194,102 @@ describe("committed migration SQL steers no transaction but its own (#3369)", ()
       "",
     ].join("\n");
     expect(transactionControlBeyondOuterEnvelope(savepoint)).toEqual([]);
+  });
+});
+
+describe("a new migration with several statements carries its own transaction (ALP-1227)", { timeout: CENSUS_TIMEOUT_MS }, () => {
+  /** A name that sorts after the cut-off, so the rule applies to it. */
+  const NEW = "20991231000000_example";
+  const missing = (...lines: string[]) =>
+    migrationsMissingEnvelope([{ name: NEW, sql: `${lines.join("\n")}\n` }])
+      .length === 1;
+
+  const ADD_COLUMN = 'ALTER TABLE "Member" ADD COLUMN "example" TEXT;';
+  const ADD_INDEX = 'CREATE INDEX "Member_example_idx" ON "Member"("example");';
+  const REASON =
+    "the new BookingStatus value is written by the UPDATE in this same file";
+
+  it("finds no new migration that a failure could leave part applied", () => {
+    const offenders = migrationsMissingEnvelope(
+      migrationNames().map((name) => ({
+        name,
+        // The repo's own migrations directory, as above.
+        sql: readFileSync(
+          path.join(MIGRATIONS_DIR, name, "migration.sql"),
+          "utf8",
+        ),
+      })),
+    );
+    expect(
+      offenders,
+      `These migrations hold more than one statement and no transaction of their own. Prisma commits the statements of most such files one at a time, so a lock timeout on a later one can leave the earlier ones in the database:\n\n${offenders.join(
+        "\n",
+      )}\n\nMake \`BEGIN;\` the first statement of migration.sql and \`COMMIT;\` the last. Only if PostgreSQL does not allow that, and the file cannot be split, put this line above the first statement, with a reason of at least ${ENVELOPE_EXCEPTION_MIN_REASON} characters on the same line:\n\n-- ${ENVELOPE_EXCEPTION_MARKER} <why PostgreSQL refuses it>\n\nSee docs/BLUE_GREEN_MIGRATION_POLICY.md, "One transaction per migration".`,
+    ).toEqual([]);
+  });
+
+  it("exempts the cut-off and older migrations, and nothing newer", () => {
+    // A cut-off naming no migration would be a typo that moves the line.
+    expect(migrationNames()).toContain(ENVELOPE_RULE_CUT_OFF);
+    const sql = `${ADD_COLUMN}\n${ADD_INDEX}\n`;
+    expect(
+      migrationsMissingEnvelope([
+        { name: "20260101000000_older", sql },
+        { name: ENVELOPE_RULE_CUT_OFF, sql },
+        { name: NEW, sql },
+      ]),
+    ).toEqual([NEW]);
+  });
+
+  it("accepts an envelope, with or without a header, and a single statement", () => {
+    expect(missing("BEGIN;", ADD_COLUMN, ADD_INDEX, "COMMIT;")).toBe(false);
+    expect(
+      missing("-- Why.", "BEGIN;", ADD_COLUMN, ADD_INDEX, "COMMIT;", "-- End."),
+    ).toBe(false);
+    expect(missing("-- AddColumn; one statement.", ADD_COLUMN)).toBe(false);
+    expect(
+      missing('DO $$ BEGIN PERFORM 1; PERFORM 2; END $$;'),
+    ).toBe(false);
+  });
+
+  it("refuses several statements with no envelope, or with half of one", () => {
+    expect(missing(ADD_COLUMN, ADD_INDEX)).toBe(true);
+    expect(missing("BEGIN;", ADD_COLUMN, ADD_INDEX)).toBe(true);
+    expect(missing(ADD_COLUMN, ADD_INDEX, "COMMIT;")).toBe(true);
+    expect(missing(ADD_COLUMN, "BEGIN;", ADD_INDEX, "COMMIT;")).toBe(true);
+  });
+
+  it("does not take the words in a comment, a string or a DO block for an envelope", () => {
+    expect(missing("-- BEGIN;", ADD_COLUMN, ADD_INDEX, "-- COMMIT;")).toBe(true);
+    expect(missing("/* BEGIN; */", ADD_COLUMN, ADD_INDEX, "/* COMMIT; */")).toBe(
+      true,
+    );
+    expect(missing("SELECT 'BEGIN;';", ADD_COLUMN, "SELECT 'x COMMIT;';")).toBe(
+      true,
+    );
+    expect(missing("DO $$ BEGIN PERFORM 1; END $$;", ADD_COLUMN)).toBe(true);
+    expect(missing("DO $$", "BEGIN;", "COMMIT;", "END $$;", ADD_COLUMN)).toBe(
+      true,
+    );
+  });
+
+  it("accepts an exception stated in the header with its reason, and nothing less", () => {
+    const stated = `-- ${ENVELOPE_EXCEPTION_MARKER} ${REASON}`;
+    expect(missing("-- Header.", stated, "", ADD_COLUMN, ADD_INDEX)).toBe(false);
+
+    expect(
+      missing(`-- ${ENVELOPE_EXCEPTION_MARKER}`, ADD_COLUMN, ADD_INDEX),
+    ).toBe(true);
+    // The line the failure message prints, pasted without a reason.
+    expect(
+      missing(
+        `-- ${ENVELOPE_EXCEPTION_MARKER} <why PostgreSQL refuses it>`,
+        ADD_COLUMN,
+        ADD_INDEX,
+      ),
+    ).toBe(true);
+    // Below the first statement, or in a string, it is not in the header.
+    expect(missing(ADD_COLUMN, stated, ADD_INDEX)).toBe(true);
+    expect(missing(`SELECT '`, stated, `';`, ADD_COLUMN)).toBe(true);
   });
 });

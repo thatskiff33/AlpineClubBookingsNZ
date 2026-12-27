@@ -3034,13 +3034,15 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
   });
 });
 
+/** Each marker is in `body`, and they come in this order. */
+const inOrder = (body: string, markers: readonly string[], label: string) => {
+  const at = markers.map((marker) => body.indexOf(marker));
+  markers.forEach((marker, i) => expect(at[i], `${label}: ${marker} is missing`).toBeGreaterThanOrEqual(0));
+  for (let i = 1; i < at.length; i += 1) expect(at[i], `${label}: ${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]!);
+};
+
 describe("M5c credit writers keep the member credit key before rows, payments and journal posts (#4517)", () => {
-  const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
-  const inOrder = (body: string, markers: readonly string[], label: string) => {
-    const at = markers.map((marker) => body.indexOf(marker));
-    markers.forEach((marker, i) => expect(at[i], `${label}: ${marker} is missing`).toBeGreaterThanOrEqual(0));
-    for (let i = 1; i < at.length; i += 1) expect(at[i], `${label}: ${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]!);
-  };
+  const source = (file: string) => stripComments(readFileSync(path.join(process.cwd(), file), "utf8"));
 
   it("tries both merge members' credit keys first in each participant attempt, after the lodge keys, and transfers credit after the receivables", () => {
     const merge = source("src/lib/member-merge.ts");
@@ -3070,7 +3072,8 @@ describe("M5c credit writers keep the member credit key before rows, payments an
       "await postMemberCreditOutsideSpend(tx, journal,", "await postMemberCreditOutsideSpendUndo(tx, journal,"], "credit-note mirror");
     const cancel = source("src/lib/admin-credit-deduction-cancel.ts");
     inOrder(cancel, ["assertXeroCreditNoteCorrectionUntouched(", "await resolveBookingMoneyPostingContext()", "prisma.$transaction(",
-      "await lockMemberCreditLedger(input.memberId, tx);", "postMemberCreditWriteDownReversal(tx, journal,"], "deduction cancel");
+      "await lockMemberCreditLedger(input.memberId, tx);", "if (held?.memberId !== input.memberId) throw", "tx.xeroSyncOperation.updateMany(",
+      "tx.adminCreditDeductionCorrection.updateMany(", "postMemberCreditWriteDownReversal(tx, journal,"], "deduction cancel");
     const credit = source("src/lib/member-credit.ts");
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
     inOrder(review, ["await resolveAdjustmentReviewJournal(decision)", "prisma.$transaction(", "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",
@@ -3080,6 +3083,18 @@ describe("M5c credit writers keep the member credit key before rows, payments an
     const recovery = recoverySource.slice(recoverySource.indexOf("await assertNoLiveOwnMoneyReceipts(payload);"));
     inOrder(recovery, ["await resolveBookingMoneyPostingContext()", "prisma.$transaction(", "await lockMemberCreditLedger(owner.memberId, tx);",
       "await writeNotelessCreditDeduction(tx,", "await postMemberCreditGrantReversal(tx, journal,", "await createAuditLog("], "own-money withdrawal");
+  });
+});
+
+describe("the credit-deduction correction worker locks the credit's current holder (ALP-1206)", () => {
+  it("opens every transaction through the one helper that takes the key and reads the holder again", () => {
+    const worker = stripComments(readFileSync(path.join(process.cwd(), "src/lib/xero-admin-credit-deduction-correction.ts"), "utf8"));
+    // A transaction opened beside the helper would lock whoever held the credit before the Xero calls.
+    expect(worker.match(/\$transaction\(/g)).toHaveLength(1);
+    expect(worker.match(/\blockMemberCreditLedger\(/g)).toHaveLength(1);
+    const helper = worker.slice(worker.indexOf("async function underCorrectionOwner<T>("), worker.indexOf("export async function completeAdminCreditDeductionCorrection("));
+    inOrder(helper, ["prisma.$transaction(", "await lockMemberCreditLedger(owner.memberId, tx);", "await tx.adminCreditDeductionCorrection.findUnique(",
+      "if (current.memberId !== owner.memberId) return", "await work(tx)"], "deduction correction worker");
   });
 });
 

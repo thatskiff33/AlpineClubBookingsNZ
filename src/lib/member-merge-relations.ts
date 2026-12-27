@@ -256,7 +256,8 @@ export const MEMBER_MERGE_RELATION_SPECS: readonly MemberMergeRelationSpec[] = [
   spec("AdminCreditAdjustmentRequest", "overlapWithdrawnBy", "overlapWithdrawnById", "move"),
   // #5241: a deduction's Xero correction follows its request and credit rows
   // onto the surviving member; the worker and cancel read `memberId` from the
-  // row, so a RESERVED correction keeps working after the merge.
+  // row, and again under that member's credit key, so a RESERVED correction keeps
+  // working after the merge and through one that lands between the Xero calls.
   spec("AdminCreditDeductionCorrection", "member", "memberId", "move"),
   spec("AdminCreditDeductionCorrection", "cancelledBy", "cancelledById", "move"),
   // #4988: who posted and who reversed an opening-credit batch. Nullable

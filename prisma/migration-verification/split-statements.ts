@@ -11,7 +11,7 @@
  * newline inside a dollar-quoted HTML payload is part of the value, and turning
  * it into a space would store bytes production never stores.
  *
- * So this one preserves the source verbatim and is used only to execute. The two
+ * So this one preserves the source verbatim, which makes it safe to execute. The two
  * cannot drift apart unnoticed: `data-migration-verification-gate.test.ts` runs
  * both over every committed migration and fails if they disagree about how many
  * statements a file holds or what each one starts with.
@@ -59,6 +59,23 @@ function isEscapeString(value: string, index: number): boolean {
   return beforeThat === undefined || !/[A-Za-z0-9_]/.test(beforeThat);
 }
 
+function blockCommentEnd(sql: string, start: number): number {
+  let depth = 1;
+  let index = start + 2;
+  while (index < sql.length && depth > 0) {
+    if (sql.startsWith("/*", index)) {
+      depth += 1;
+      index += 2;
+    } else if (sql.startsWith("*/", index)) {
+      depth -= 1;
+      index += 2;
+    } else {
+      index += 1;
+    }
+  }
+  return index;
+}
+
 /**
  * Every statement in `sql`, verbatim, in order. Statements that hold nothing but
  * whitespace and comments are dropped: PostgreSQL has nothing to run for them,
@@ -79,21 +96,7 @@ export function splitSqlStatements(sql: string): string[] {
     }
 
     if (char === "/" && sql[index + 1] === "*") {
-      let depth = 1;
-      index += 2;
-      while (index < sql.length && depth > 0) {
-        if (sql[index] === "/" && sql[index + 1] === "*") {
-          depth += 1;
-          index += 2;
-          continue;
-        }
-        if (sql[index] === "*" && sql[index + 1] === "/") {
-          depth -= 1;
-          index += 2;
-          continue;
-        }
-        index += 1;
-      }
+      index = blockCommentEnd(sql, index);
       continue;
     }
 
@@ -174,9 +177,7 @@ export function splitSqlStatements(sql: string): string[] {
  * discusses `UPDATE "AuditLog"` in its header comment as well as performing it,
  * so a scan that did not strip comments would over-count exactly the way a
  * docblock false positive does. Single-quoted literals are respected, so a `--`
- * inside a string stays. Block comments do not nest here (the splitter above
- * nests them; no committed migration nests one inside a literal-bearing
- * statement, and a nested opener inside a comment is still inside a comment).
+ * inside a string stays. Block comments nest as they do in the splitter.
  *
  * ONE HOME (`INV-SSOT`): the census (`scripts/audit/audit-writer-census.ts`) and
  * the backfill contract tests both strip comments before reading a migration,
@@ -186,7 +187,6 @@ export function stripSqlComments(sql: string): string {
   let out = "";
   let index = 0;
   let inLine = false;
-  let inBlock = false;
   let inString = false;
 
   while (index < sql.length) {
@@ -200,17 +200,6 @@ export function stripSqlComments(sql: string): string {
       } else {
         out += " ";
       }
-      index += 1;
-      continue;
-    }
-    if (inBlock) {
-      if (char === "*" && next === "/") {
-        inBlock = false;
-        out += "  ";
-        index += 2;
-        continue;
-      }
-      out += char === "\n" ? "\n" : " ";
       index += 1;
       continue;
     }
@@ -235,9 +224,9 @@ export function stripSqlComments(sql: string): string {
       continue;
     }
     if (char === "/" && next === "*") {
-      inBlock = true;
-      out += "  ";
-      index += 2;
+      const end = blockCommentEnd(sql, index);
+      out += sql.slice(index, end).replace(/[^\n]/g, " ");
+      index = end;
       continue;
     }
     out += char;
@@ -245,6 +234,28 @@ export function stripSqlComments(sql: string): string {
   }
 
   return out;
+}
+
+/**
+ * The statements in `sql` with their comments blanked, and whether the first is
+ * `BEGIN;` and the last is `COMMIT;`: the file's own outer transaction. The pair
+ * is left out of `inner`, so any transaction control still in there is a second
+ * one. The `BEGIN` of a `DO $$ BEGIN ... END $$` block is inside a statement,
+ * never one itself.
+ *
+ * For reading only: `inner` has lost its comments, so never execute it.
+ */
+export function readOuterTransaction(sql: string): {
+  enveloped: boolean;
+  inner: string[];
+} {
+  const statements = splitSqlStatements(sql).map((statement) =>
+    stripSqlComments(statement).trim(),
+  );
+  const enveloped =
+    /^BEGIN\s*;$/i.test(statements[0] ?? "") &&
+    /^COMMIT\s*;$/i.test(statements.at(-1) ?? "");
+  return { enveloped, inner: enveloped ? statements.slice(1, -1) : statements };
 }
 
 /** True when a chunk holds something other than whitespace and comments. */
@@ -264,21 +275,7 @@ function hasExecutableText(statement: string): boolean {
       continue;
     }
     if (char === "/" && statement[index + 1] === "*") {
-      let depth = 1;
-      index += 2;
-      while (index < statement.length && depth > 0) {
-        if (statement[index] === "/" && statement[index + 1] === "*") {
-          depth += 1;
-          index += 2;
-          continue;
-        }
-        if (statement[index] === "*" && statement[index + 1] === "/") {
-          depth -= 1;
-          index += 2;
-          continue;
-        }
-        index += 1;
-      }
+      index = blockCommentEnd(statement, index);
       continue;
     }
     if (char === ";") {
