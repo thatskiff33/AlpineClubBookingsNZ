@@ -267,16 +267,25 @@ async function refundNoteHandBackTasks(db: Reader, paymentId: string): Promise<M
 /**
  * #5678 (`INV-PAY-186`): what of a bank payment's refund detail NO `REFUND_CREDIT_NOTE` answers, positive cents: its
  * booking edits', refund requests' and reviews' refunds, whose notes have another role, and what went back as account
- * credit. Left in, they make false room for a refund note that was replaced.
+ * credit. Left in, they make false room for a refund note that was replaced. Account credit no refund record holds (some
+ * paths write only the credit) was never in the detail, so no more is left out than the bank lines leave unexplained.
  */
-export async function bankRefundsOfOtherNotesCents(db: Reader, payment: { id: string; bookingId: string }): Promise<number> {
+export async function bankRefundsOfOtherNotesCents(db: Reader, payment: { id: string; bookingId: string }, detailCents: number): Promise<number> {
+  const bankLines = liveLines(await findPostedSettlementLines(db, payment.bookingId, { kind: "BANK_REFUND" }));
   const others = (await completedRefundTasks(db, payment.id)).filter((task) => task.notedAs === "another-role");
   const reviews = new Set(others.filter((task) => task.review).map((task) => task.id));
-  const reviewLines = reviews.size === 0 ? [] : liveLines(await findPostedSettlementLines(db, payment.bookingId, { kind: "BANK_REFUND" }))
-    .filter((line) => line.anchorKind === "REVIEW_TASK" && reviews.has(line.anchorId));
+  const reviewLines = bankLines.filter((line) => line.anchorKind === "REVIEW_TASK" && reviews.has(line.anchorId));
+  const notBankedCents = Math.max(0, detailCents - bankLines.reduce((sum, line) => sum + lineCents(line), 0));
   return others.filter((task) => !task.review).reduce((sum, task) => sum + Math.max(0, task.amountCents ?? 0), 0)
     + reviewLines.reduce((sum, line) => sum + lineCents(line), 0)
-    + (await accountCreditDispositionCents(db, payment.bookingId));
+    + Math.min(notBankedCents, await accountCreditDispositionCents(db, payment.bookingId));
+}
+
+/** #5678: each refund the payment's own records hold, positive cents: its completed refund tasks' amounts and its booking's live bank refund lines'. */
+export async function recordedBankRefundsCents(db: Reader, payment: { id: string; bookingId: string }): Promise<number[]> {
+  const tasks = await completedRefundTasks(db, payment.id);
+  const lines = liveLines(await findPostedSettlementLines(db, payment.bookingId, { kind: "BANK_REFUND" }));
+  return [...tasks.flatMap((task) => (task.amountCents === null ? [] : [task.amountCents])), ...lines.map(lineCents)];
 }
 
 /** #4312: the reasons a voided note has no bank refund for a person to pick - it recorded card money. */

@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   recordedCents: vi.fn(), idSets: vi.fn(), requestNotes: vi.fn(), noteLinks: vi.fn(), blocking: vi.fn(), coverage: vi.fn(), coveredElsewhere: vi.fn(), eligible: vi.fn(), upsert: vi.fn(),
-  otherRoleRefunds: vi.fn(), handBackOf: vi.fn(), audit: vi.fn(),
+  otherRoleRefunds: vi.fn(), recordedRefunds: vi.fn(), handBackOf: vi.fn(), audit: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -32,14 +32,14 @@ vi.mock("@/lib/xero-sync", async (importOriginal) => ({
 }));
 
 vi.mock("@/lib/bank-refund-void-scan", async (importOriginal) => ({
-  ...((await importOriginal()) as typeof import("@/lib/bank-refund-void-scan")), bankRefundsOfOtherNotesCents: h.otherRoleRefunds, noteHandBackTaskId: h.handBackOf,
+  ...((await importOriginal()) as typeof import("@/lib/bank-refund-void-scan")), bankRefundsOfOtherNotesCents: h.otherRoleRefunds, recordedBankRefundsCents: h.recordedRefunds, noteHandBackTaskId: h.handBackOf,
 }));
 vi.mock("@/lib/audit", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/audit")), createAuditLog: h.audit }));
 
 const claim = await import("@/lib/xero-refund-note-retirement-claim");
 const { isStandingRetirement } = await import("@/lib/xero-missing-refund-note");
 const { bankRefundVoidFollowUpReviewContext } = await import("@/lib/bank-refund-void-follow-up-copy");
-const { bankRefundVoidUndoneOccurrenceKey, isBankRefundVoidFollowUpTask, undoneFollowUpCreditNoteId } = await import("@/lib/bank-refund-void-follow-up-key");
+const { bankRefundVoidUndoneOccurrenceKey, isBankRefundVoidFollowUpTask, isBankRefundVoidKeyOfNote, undoneFollowUpCreditNoteId } = await import("@/lib/bank-refund-void-follow-up-key");
 const { rerunnableOperationWhere } = await import("@/lib/xero-active-operation-statuses");
 const { paymentRefundNoteCreateRowsWhere } = await import("@/lib/xero-resolved-in-xero-fences");
 
@@ -72,8 +72,10 @@ function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[
     xeroSyncOperation: { findFirst: vi.fn(async () => (state.newerResolved ? { id: "op-newer" } : null)), findMany: vi.fn(async () => state.changeCreates ?? []) },
     payment: {
       findUnique: vi.fn(async () => (state.payment === undefined ? { source: "STRIPE", xeroRefundCreditNoteId: null } : state.payment)),
+      findMany: vi.fn(async (): Promise<Array<{ id: string; bookingId: string }>> => []),
       findUniqueOrThrow: vi.fn(async () => ({ id: "pay-1", bookingId: "booking-1", refundedAmountCents: 12_000, source: state.payment?.source ?? "STRIPE" })),
     },
+    bookingModification: { findMany: vi.fn(async (): Promise<Array<{ id: string; bookingId: string }>> => []) },
     $executeRaw: vi.fn(async () => state.claimed ?? 1),
   };
   return db;
@@ -85,16 +87,21 @@ const ask = (db: ReturnType<typeof fakeDb>, input: { link?: Link; amountCents?: 
 const refused = (run: Promise<unknown>) => run.then(() => null, (error: { message: string; status: number }) => ({ message: error.message, status: error.status }));
 const REPLACED = (because: string) => ({ status: 409, message: `Credit note CN-0120 was replaced after it was retired: ${because}. Counting it again would record one refund twice, so nothing was changed.` });
 
+const ALREADY_COVERED = "this payment's other credit notes already cover the refunds its records show";
+const TOO_MUCH = "with it, this payment's credit notes would come to more than was refunded";
+const CANNOT_COUNT = (because: string) => ({ status: 409, message: `Credit note CN-0120 cannot be counted again: ${because}, so it could record one refund twice. Nothing was changed. If it records a refund of its own, have the payment's records checked first.` });
+
 beforeEach(() => {
   vi.resetAllMocks();
   h.idSets.mockResolvedValue({ live: new Set<string>(), cancelled: new Set<string>() });
   h.blocking.mockResolvedValue(null);
-  h.coverage.mockResolvedValue({ unreadableOperationIds: [] });
+  h.coverage.mockResolvedValue({ unreadableOperationIds: [], countedRows: [] });
   h.coveredElsewhere.mockResolvedValue(0);
   h.eligible.mockResolvedValue({ eligibleCashCents: 12_000 });
   h.requestNotes.mockResolvedValue({ live: false });
   h.noteLinks.mockResolvedValue([]);
   h.otherRoleRefunds.mockResolvedValue(0);
+  h.recordedRefunds.mockResolvedValue([]);
   h.handBackOf.mockResolvedValue(null);
   h.recordedCents.mockResolvedValue(12_000);
 });
@@ -143,6 +150,12 @@ describe("which links are a standing retirement", () => {
     expect(undoneFollowUpCreditNoteId(null, "pay-1")).toBeNull();
   });
 
+  it("MUTATION: tells the note's own keys on a payment, picks included, from another note's, another payment's and a freed one", () => {
+    const own = "bank-refund-void:pay-1:cn-1";
+    for (const key of [own, `${own}:line-1`]) expect(isBankRefundVoidKeyOfNote(key, "pay-1", "cn-1")).toBe(true);
+    for (const key of [null, `${own}0`, "bank-refund-void:pay-2:cn-1", bankRefundVoidUndoneOccurrenceKey("pay-1", "cn-1", "task-1")]) expect(isBankRefundVoidKeyOfNote(key, "pay-1", "cn-1")).toBe(false);
+  });
+
   it("reads the refund a link records: the raising row's for a payment's own note, else the link's stored figure, else its total in dollars", async () => {
     const db = fakeDb();
     h.recordedCents.mockResolvedValueOnce(12_000);
@@ -175,13 +188,12 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
   ])("MUTATION: refuses once the retired note's follow-up was answered %s", async (outcome, because) => {
     const db = fakeDb();
     expect(await refused(ask(db, { link: withMetadata({ bankRefundVoid: { outcome, at: "2026-06-30T01:00:00.000Z" } }) }))).toEqual(REPLACED(because));
-    expect(db.manualRefundTask.findMany).not.toHaveBeenCalled();
   });
 
   it("MUTATION: a note marked spare is refused while the notes that covered its refund still do, and not after", async () => {
     const spare = () => withMetadata({ bankRefundVoid: { outcome: "spare", at: "2026-06-30T01:00:00.000Z" } });
     h.coveredElsewhere.mockResolvedValue(12_000);
-    expect(await refused(ask(fakeDb(), { link: spare() }))).toEqual(REPLACED("this payment's other credit notes already cover its refunds"));
+    expect(await refused(ask(fakeDb(), { link: spare() }))).toEqual(CANNOT_COUNT(ALREADY_COVERED));
     h.coveredElsewhere.mockResolvedValue(0);
     await expect(ask(fakeDb(), { link: spare() })).resolves.toBeUndefined();
   });
@@ -237,23 +249,25 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
   it("MUTATION: refuses when, with it, the payment's credit notes would come to more than was refunded", async () => {
     // $120 refunded, and a $120 note already covers it: this $120 note would make $240 of notes.
     h.coveredElsewhere.mockResolvedValue(12_000);
-    expect(await refused(ask(fakeDb()))).toEqual(REPLACED("with it, this payment's credit notes would come to more than was refunded"));
+    expect(await refused(ask(fakeDb()))).toEqual(CANNOT_COUNT(ALREADY_COVERED));
     // $200 refunded in two parts, an $80 note covers one: the $120 note fits exactly.
     h.coveredElsewhere.mockResolvedValue(8_000);
     await expect(ask(fakeDb({ refundedCents: 20_000 }))).resolves.toBeUndefined();
     // One cent over does not.
-    expect(await refused(ask(fakeDb({ refundedCents: 20_000 }), { amountCents: 12_001 }))).toEqual(REPLACED("with it, this payment's credit notes would come to more than was refunded"));
+    expect(await refused(ask(fakeDb({ refundedCents: 20_000 }), { amountCents: 12_001 }))).toEqual(CANNOT_COUNT(TOO_MUCH));
   });
 
   it("counts the refund its own open follow-up took back out of the records, which the undo puts back", async () => {
     // The nightly follow-up reversed the $120 bank refund: the detail shows $0 refunded until the item is completed.
     const open = [{ id: "task-1", status: "OPEN", amountCents: 12_000 }];
-    await expect(ask(fakeDb({ followUps: open, refundedCents: 0 }), { completingTaskId: "task-other" })).resolves.toBeUndefined();
+    const bank = { followUps: open, refundedCents: 0, payment: { source: "INTERNET_BANKING", xeroRefundCreditNoteId: null } };
+    await expect(ask(fakeDb(bank), { completingTaskId: "task-other" })).resolves.toBeUndefined();
     h.coveredElsewhere.mockResolvedValue(1);
-    expect(await refused(ask(fakeDb({ followUps: open, refundedCents: 0 })))).toEqual(REPLACED("with it, this payment's credit notes would come to more than was refunded"));
+    expect(await refused(ask(fakeDb(bank)))).toEqual(CANNOT_COUNT(TOO_MUCH));
   });
 
   it("MUTATION: with no refund on the payment's own records, refuses on any note recorded since the retirement", async () => {
+    h.eligible.mockResolvedValue({ eligibleCashCents: 0 });
     h.idSets.mockResolvedValue({ live: new Set(["cn-new"]), cancelled: new Set<string>() });
     h.noteLinks.mockResolvedValue([{ id: "link-new", xeroObjectId: "cn-new" }, { id: "link-dead", xeroObjectId: "cn-dead" }]);
     const quiet = fakeDb({ refundedCents: null });
@@ -267,6 +281,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
   });
 
   it("measures 'since' from the link's creation for a note retired before retirements recorded when", async () => {
+    h.eligible.mockResolvedValue({ eligibleCashCents: 0 });
     const old = link({ metadata: { status: "DELETED", total: 120, retiredNotFoundInXero: { ...RETIRED, retiredAt: undefined } } });
     const db = fakeDb({ refundedCents: null });
     h.idSets.mockResolvedValue({ live: new Set(["cn-new"]), cancelled: new Set<string>() });
@@ -307,19 +322,77 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     });
 
     it("MUTATION: when it cannot be proved the same refund and the records do not hold both, refuses, names it and says what to do", async () => {
+      h.eligible.mockResolvedValue({ eligibleCashCents: 0 });
       expect(await refused(ask(fakeDb({ otherFollowUps: [other()], refundedCents: 0 })))).toEqual({ status: 409, message: 'The app cannot tell whether the "Refund to re-confirm" item raised for credit note CN-0121, which is open, is for the same refund as Credit note CN-0120, and the payment\'s records do not hold both, so nothing was changed. If it is the same refund, void CN-0120 in Xero, then answer that item with a new credit note. If they are different refunds, have the payment\'s records checked before undoing.' });
       expect((await refused(ask(fakeDb({ otherFollowUps: [other({ status: "DISMISSED" })], refundedCents: 0 }))))?.message).toContain("which was answered that the club keeps the refund, is for the same refund");
       // The records hold this note's refund beside it: another refund, so no refusal.
+      h.eligible.mockResolvedValue({ eligibleCashCents: 12_000 });
       await expect(ask(fakeDb({ otherFollowUps: [other()] }))).resolves.toBeUndefined();
+    });
+
+    it("MUTATION: when that other note is only retired here, sends the officer to undo its retirement, never to a new note", async () => {
+      h.eligible.mockResolvedValue({ eligibleCashCents: 0 });
+      const told = async (row: Link) => (await refused(ask(fakeDb({ otherFollowUps: [other()], refundedCents: 0, changeNotes: [row] }))))?.message;
+      const otherNote = { id: "link-2", xeroObjectId: "cn-2", xeroObjectNumber: "CN-0121" };
+      const retired = await told(link(otherNote));
+      expect(retired).toContain("If it is the same refund, undo the retirement of CN-0121 instead, and void CN-0120 in Xero if it is a duplicate.");
+      expect(retired).not.toContain("new credit note");
+      // Voided in Xero, or retired on another payment alone: undoing it is no way on here.
+      for (const row of [link({ ...otherNote, metadata: { status: "VOIDED", retiredNotFoundInXero: RETIRED } }), link({ ...otherNote, localId: "pay-2" })]) {
+        expect(await told(row)).toContain("void CN-0120 in Xero, then answer that item with a new credit note.");
+      }
+    });
+
+    it("MUTATION: where the note that answered for this one has since been voided, the refusal names that note's open item and the way on", async () => {
+      const answered = withMetadata({ bankRefundVoid: { outcome: "recorded-in-xero", at: "2026-06-30T01:00:00.000Z" } });
+      const WAY_ON = ' The "Refund to re-confirm" item raised for credit note CN-0121 is open. If it is for the same refund, void CN-0120 in Xero, then answer that item with a new credit note.';
+      const because = REPLACED("an officer recorded another credit note for its refund");
+      expect(await refused(ask(fakeDb({ otherFollowUps: [other()] }), { link: answered }))).toEqual({ ...because, message: because.message + WAY_ON });
+      expect(await refused(ask(fakeDb({ otherFollowUps: [other({ status: "DISMISSED" })] }), { link: answered }))).toEqual(because);
+      const completed = REPLACED("its refund was re-confirmed with another credit note");
+      expect(await refused(ask(fakeDb({ followUps: [{ id: "task-1", status: "COMPLETED", amountCents: 12_000 }], otherFollowUps: [other()] })))).toEqual({ ...completed, message: completed.message + WAY_ON });
     });
   });
 
   it("MUTATION: refuses while a hand-back worked out after the retirement is open, and says how to go on", async () => {
-    const db = fakeDb({ handBackSince: true });
+    // Nothing on record but the note itself.
+    const db = fakeDb({ handBackSince: true, refundedCents: 0 });
+    h.eligible.mockResolvedValue({ eligibleCashCents: 0 });
     const answer = await refused(ask(db));
     expect(answer?.status).toBe(409);
-    expect(answer?.message).toMatch(/^A hand-back for booking \S+ was worked out after Credit note CN-0120 was retired, .*Dismiss that item on the refund list \(if it asks why, as "Raised in error"\), undo the retirement, then put the item back on the queue if the member is still owed it\. Nothing was changed\.$/);
+    expect(answer?.message).toMatch(/^A hand-back for booking \S+ was raised after Credit note CN-0120 was retired and is still open, so it may leave out its refund: .*Dismiss that item on the refund list \(if it asks why, as "Raised in error"\), undo the retirement, then put the item back on the queue if the member is still owed it\. Nothing was changed\.$/);
     expect(db.manualRefundTask.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "OPEN", createdAt: { gte: new Date(RETIRED_AT) } }) }));
+    // The records hold this note's refund: whatever is left to refund was worked out with it counted.
+    h.eligible.mockResolvedValue({ eligibleCashCents: 12_000 });
+    await expect(ask(fakeDb({ handBackSince: true }))).resolves.toBeUndefined();
+    // A refund request's own note has no such measure, so it is always asked about.
+    expect((await refused(ask(fakeDb({ handBackSince: true }), { link: link({ role: "REFUND_REQUEST_CREDIT_NOTE" }) })))?.message).toContain("may leave out its refund");
+  });
+
+  describe("a bank refund the app knew only from this note, beside a $50 refund with its own note", () => {
+    const beside = (state: Parameters<typeof fakeDb>[0] = {}) => {
+      h.coveredElsewhere.mockResolvedValue(5_000);
+      h.recordedRefunds.mockResolvedValue([5_000]);
+      return fakeDb({ refundedCents: 5_000, payment: { source: "INTERNET_BANKING", xeroRefundCreditNoteId: null }, ...state });
+    };
+    it("comes back", async () => {
+      await expect(ask(beside())).resolves.toBeUndefined();
+    });
+    it.each<[string, () => ReturnType<typeof fakeDb>, string]>([
+      ["it names a hand-back", () => { h.handBackOf.mockResolvedValue("task-refund"); return beside(); }, ALREADY_COVERED],
+      ["a refund on record is for its amount", () => { const db = beside(); h.recordedRefunds.mockResolvedValue([5_000, 12_000]); return db; }, ALREADY_COVERED],
+      ["another live note is for its amount", () => { h.idSets.mockResolvedValue({ live: new Set(["cn-live"]), cancelled: new Set() }); h.noteLinks.mockResolvedValue([{ id: "link-live", xeroObjectId: "cn-live" }]); return beside(); }, ALREADY_COVERED],
+      ["a note recorded by hand is for its amount", () => { h.coverage.mockResolvedValue({ unreadableOperationIds: [], countedRows: [{ amountCents: 12_000 }] }); return beside(); }, ALREADY_COVERED],
+      ["the payment's refunds come to its amount", () => { const db = beside({ refundedCents: 12_000 }); h.coveredElsewhere.mockResolvedValue(12_000); return db; }, ALREADY_COVERED],
+      ["the other notes leave part of a refund on record without a note", () => { const db = beside(); h.coveredElsewhere.mockResolvedValue(4_000); return db; }, TOO_MUCH],
+      ["it was paid by card, whose refunds Stripe lists", () => { const db = beside({ payment: undefined }); h.eligible.mockResolvedValue({ eligibleCashCents: 5_000 }); return db; }, ALREADY_COVERED],
+      ["its own item is still open", () => beside({ followUps: [{ id: "task-1", status: "OPEN", amountCents: null }] }), ALREADY_COVERED],
+    ])("MUTATION: not when %s", async (_name, state, because) => {
+      expect(await refused(ask(state()))).toEqual(CANNOT_COUNT(because));
+    });
+    it("MUTATION: nor while a hand-back raised since is open", async () => {
+      expect((await refused(ask(beside({ handBackSince: true }))))?.message).toContain("may leave out its refund");
+    });
   });
 
   describe("a bank payment that also refunded $60 with a note of another role", () => {
@@ -437,15 +510,13 @@ describe("claimRetiredRefundNoteLink: the one statement that lifts a retirement"
 
 describe("the recount an undo owes", () => {
   const undone = (recountOwed: boolean, undoneAt: string) => ({ metadata: { status: "AUTHORISED", retirementUndone: { retiredAt: RETIRED_AT, undoneAt, recountOwed } } });
-  it("names the undos still owed one, and clears only those", async () => {
-    expect(claim.undoMarksOwedRecount([undone(true, "u-1"), undone(false, "u-2"), { metadata: { status: "AUTHORISED" } }])).toEqual(["u-1"]);
+  it("MUTATION: clears only the links whose undo still owes one, each by its own statement and its own undo", async () => {
     const db = fakeDb();
-    await claim.clearRecountOwed(asTx(db), "cn-1", []);
-    expect(db.$executeRaw).not.toHaveBeenCalled();
-    await claim.clearRecountOwed(asTx(db), "cn-1", ["u-1"]);
-    const [template, ...values] = db.$executeRaw.mock.calls[0]! as unknown as [TemplateStringsArray, ...unknown[]];
-    expect(template.join("?").replace(/\s+/g, " ")).toContain(`->> 'undoneAt' = ANY(?::text[])`);
-    expect(values).toContainEqual(["u-1"]);
+    await claim.clearRecountOwed(asTx(db), [{ id: "link-1", ...undone(true, "u-1") }, { id: "link-2", ...undone(false, "u-2") }, { id: "link-3", metadata: { status: "AUTHORISED" } }, { id: "link-4", ...undone(true, "u-4") }]);
+    const calls = db.$executeRaw.mock.calls as unknown as Array<[TemplateStringsArray, ...unknown[]]>;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]![0].join("?").replace(/\s+/g, " ")).toContain(`WHERE "id" = ? AND "metadata" -> ?::text ->> 'undoneAt' = ?`);
+    expect(calls.map(([, ...values]) => [values[1], values[3]])).toEqual([["link-1", "u-1"], ["link-4", "u-4"]]);
   });
 });
 
@@ -458,6 +529,16 @@ describe("recordRetirementUndoneBy: who undid it, with the links", () => {
       action: "xero.refund_note.retirement_undone", memberId: "officer-2", targetId: "booking-1",
       metadata: { reason: "Wrong organisation", organisationName: "Example Club", tenantId: "tenant-club", creditNoteId: "cn-1", number: "CN-0120", amountCents: 12_000, retirements: [{ linkId: "link-1", localModel: "Payment", localId: "pay-1", role: "REFUND_CREDIT_NOTE", ...RETIRED }] },
     }), db);
+  });
+
+  it("MUTATION: writes one row on each booking, a booking change's with its own booking", async () => {
+    const db = fakeDb();
+    db.payment.findMany.mockResolvedValue([{ id: "pay-1", bookingId: "booking-1" }, { id: "pay-2", bookingId: "booking-2" }]);
+    db.bookingModification.findMany.mockResolvedValue([{ id: "mod-1", bookingId: "booking-2" }]);
+    const by = { actorId: "officer-2", reason: "Wrong organisation", bookingId: "booking-1", organisationName: "Example Club", tenantId: "tenant-club" };
+    const lifted = [link(), link({ id: "link-2", localId: "pay-2" }), link({ id: "link-3", localModel: "BookingModification", localId: "mod-1", role: "MODIFICATION_CREDIT_NOTE" })];
+    await claim.recordRetirementUndoneBy(asTx(db), by, { creditNoteId: "cn-1", creditNoteNumber: "CN-0120", amountCents: 12_000, status: "AUTHORISED", total: 120, updatedDateUTC: null }, lifted);
+    expect(h.audit.mock.calls.map(([row]) => [row.targetId, row.metadata.retirements.map((one: { linkId: string }) => one.linkId)])).toEqual([["booking-1", ["link-1"]], ["booking-2", ["link-2", "link-3"]]]);
   });
 });
 

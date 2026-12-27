@@ -25,8 +25,8 @@ const h = vi.hoisted(() => ({
   db: { payments: new Map<string, PaymentRow>(), links: [] as LinkRow[], coverage: new Map<string, number>(), unreadable: new Set<string>() },
   /** Every `writeCreditNoteLinks` call's links, as passed. */
   writes: [] as LinkWrite[][],
-  /** Every guarded closing update (`markRecounted`, #5678): the note and the retirement it may flag. */
-  closings: [] as { creditNoteId: string; retiredAt: string | null; flagged: string[] }[],
+  /** Every guarded closing update (`markRecounted`, #5678), one for each link: the retirement it may flag, and the link where it did. */
+  closings: [] as { retiredAt: string | null; flagged: string | null }[],
   /** Run once after the first link write: a concurrent writer acting between the two link passes. */
   afterFirstWrite: null as null | (() => void),
   connection: vi.fn(), organisation: vi.fn(), requireConnection: vi.fn(), readNote: vi.fn(), readerDeps: [] as unknown[],
@@ -47,19 +47,15 @@ function matches(row: PaymentRow, where: Where): boolean {
 }
 
 vi.mock("@/lib/prisma", () => ({ prisma: {
-  // `markRecounted`'s one guarded statement (#5678): only a row whose marker still owes its recount, and is the
-  // retirement being finished, is flagged. Values in the statement's own order.
-  $executeRaw: async (_sql: TemplateStringsArray, markerKey: string, creditNoteId: string, accountCreditRole: string, _k1: string, _k2: string, retiredAt: string | null) => {
-    const flagged: string[] = [];
-    for (const row of h.db.links) {
-      const marker = row.metadata[markerKey] as { recounted?: boolean; retiredAt?: string | null } | undefined;
-      if (row.xeroObjectType !== "CREDIT_NOTE" || row.xeroObjectId !== creditNoteId || row.role === accountCreditRole) continue;
-      if (!marker || marker.recounted !== false || (marker.retiredAt ?? null) !== retiredAt) continue;
-      row.metadata = { ...row.metadata, [markerKey]: { ...marker, recounted: true } };
-      flagged.push(`${row.localId}:${row.role}`);
-    }
-    h.closings.push({ creditNoteId, retiredAt, flagged });
-    return flagged.length;
+  // `markRecounted`'s guarded statement (#5678): the row is flagged only while its marker still owes its recount, and is
+  // the retirement being finished. Values in the statement's own order; a fake row's id is its key.
+  $executeRaw: async (_sql: TemplateStringsArray, markerKey: string, linkId: string, _k1: string, _k2: string, retiredAt: string | null) => {
+    const row = h.db.links.find((link) => linkKey(link) === linkId);
+    const marker = row?.metadata[markerKey] as { recounted?: boolean; retiredAt?: string | null } | undefined;
+    const flags = marker !== undefined && marker.recounted === false && (marker.retiredAt ?? null) === retiredAt;
+    if (row && flags) row.metadata = { ...row.metadata, [markerKey]: { ...marker, recounted: true } };
+    h.closings.push({ retiredAt, flagged: row && flags ? `${row.localId}:${row.role}` : null });
+    return flags ? 1 : 0;
   },
   payment: {
     findFirst: async ({ where }: { where: Where }) => [...h.db.payments.values()].find((row) => matches(row, where)) ?? null,
@@ -77,7 +73,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
     },
     // `storedNoteLinks`: every row of the note bar the account-credit role.
     findMany: async ({ where }: { where: { xeroObjectId: string; role: { not: string } } }) =>
-      h.db.links.filter((link) => link.xeroObjectId === where.xeroObjectId && link.role !== where.role.not).map((link) => structuredClone(link)),
+      h.db.links.filter((link) => link.xeroObjectId === where.xeroObjectId && link.role !== where.role.not).map((link) => ({ id: linkKey(link), ...structuredClone(link) })),
   },
 } }));
 vi.mock("@/lib/xero-connection", async (importOriginal) => ({
@@ -267,10 +263,10 @@ describe("retireRefundNoteXeroCannotFind: a definite not found (#5233)", () => {
     });
     // The snapshots read before any write, so the removal judges against the note as it stood.
     expect(recount.priorSnapshots).toEqual([LIVE_METADATA]);
-    // Closing update: one guarded statement naming this retirement, flagging the row recounted so no sync offers to
+    // Closing update: a guarded statement for the link, naming this retirement, flagging it recounted so no sync offers to
     // finish it. It is not a link write, so a retirement undone meanwhile is not written back (#5678).
     expect(h.writes).toHaveLength(1);
-    expect(h.closings).toEqual([{ creditNoteId: NOTE, retiredAt: RETIRED_AT, flagged: [`${PAYMENT}:REFUND_CREDIT_NOTE`] }]);
+    expect(h.closings).toEqual([{ retiredAt: RETIRED_AT, flagged: `${PAYMENT}:REFUND_CREDIT_NOTE` }]);
     expect(stored(PAYMENT)).toMatchObject({ active: false, metadata: { status: "DELETED", total: 200 } });
     expect(marker(stored(PAYMENT))).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: true, retiredAt: RETIRED_AT });
   });
@@ -310,8 +306,8 @@ describe("retireRefundNoteXeroCannotFind: a definite not found (#5233)", () => {
     for (const row of first) expect(marker(row)).toEqual({ tenantId: TENANT, organisationName: ORGANISATION, actorId: OFFICER, recounted: false, retiredAt: RETIRED_AT });
     expect(stored("payment-credit", "ACCOUNT_CREDIT_NOTE")).toMatchObject({ active: true, metadata: LIVE_METADATA });
     expect(h.recount.mock.calls[0][0]).toMatchObject({ isModificationNote: true, linkedPaymentIds: [PAYMENT, "payment-pointer"] });
-    // The closing update flags every row the retirement marked, and only those.
-    expect(h.closings).toEqual([{ creditNoteId: NOTE, retiredAt: RETIRED_AT, flagged: [`${PAYMENT}:REFUND_CREDIT_NOTE`, "payment-other:MODIFICATION_CREDIT_NOTE", "payment-pointer:REFUND_CREDIT_NOTE"] }]);
+    // The closing updates flag every row the retirement marked, one statement each, and only those.
+    expect(h.closings).toEqual([`${PAYMENT}:REFUND_CREDIT_NOTE`, "payment-other:MODIFICATION_CREDIT_NOTE", "payment-pointer:REFUND_CREDIT_NOTE"].map((flagged) => ({ retiredAt: RETIRED_AT, flagged })));
     expect(h.writes).toHaveLength(1);
   });
 

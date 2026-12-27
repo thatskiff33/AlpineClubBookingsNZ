@@ -41,7 +41,6 @@ import {
   retiredNoteName,
   retirementNotStandingMessage,
   storedRefundNoteLinks,
-  undoMarksOwedRecount,
   type RetirementUndoneBy,
   type StoredRefundNoteLink,
 } from "@/lib/xero-refund-note-retirement-claim";
@@ -86,6 +85,8 @@ interface UndoRetirementAudit {
   closedTaskIds: string[];
   /** False when the records are back but the closing re-read of the note did not finish. */
   recounted: boolean;
+  /** True when an earlier undo had put the note back and this press had only its recount to finish. */
+  recountOnly: boolean;
 }
 
 /** Carries only operator-safe facts, including those available before a refusal. */
@@ -94,6 +95,12 @@ export class UndoRetirementError extends Error {
     super("Undoing a refund-note retirement did not finish", { cause: original });
   }
 }
+
+type PaymentLink = Parameters<typeof isRefundNoteLinkOf>[0];
+const isPaymentRefundNoteLink = (link: PaymentLink) => REFUND_NOTE_LINK_ROLES.some((role) => isRefundNoteLinkOf(link, role));
+/** A payment's note an earlier undo put back, live, whose totals were never checked afterwards. */
+const owesRecount = (link: StoredRefundNoteLink) =>
+  isPaymentRefundNoteLink(link) && readRetirementUndone(link.metadata)?.recountOwed === true && !isRefundCreditNoteLinkCancelledInXero(link.metadata);
 
 /** The payment and note the officer's button named, read fresh. */
 async function readTarget(target: UndoRetirementTarget): Promise<{ paymentId: string; creditNoteId: string; linkId: string | null }> {
@@ -104,7 +111,7 @@ async function readTarget(target: UndoRetirementTarget): Promise<{ paymentId: st
     return { paymentId: task.paymentId, creditNoteId: context.voidedCreditNoteId, linkId: null };
   }
   const link = await prisma.xeroObjectLink.findUnique({ where: { id: target.linkId }, select: { localModel: true, localId: true, xeroObjectType: true, xeroObjectId: true, role: true } });
-  if (!link || !REFUND_NOTE_LINK_ROLES.some((role) => isRefundNoteLinkOf(link, role))) throw new XeroSyncNowError("Refund-note link not found.", 404);
+  if (!link || !isPaymentRefundNoteLink(link)) throw new XeroSyncNowError("Refund-note link not found.", 404);
   return { paymentId: link.localId, creditNoteId: link.xeroObjectId, linkId: target.linkId };
 }
 
@@ -136,23 +143,27 @@ async function invoicesRecordedForNote(paymentId: string, link: StoredRefundNote
 
 /**
  * The live reading, checked: the connected organisation holds the note, approved or paid, and it is this payment's
- * refund (`checkRefundNoteAgainstPayment`). No transaction is open.
+ * refund (`checkRefundNoteAgainstPayment`). No transaction is open. A press with only a recount to finish has no
+ * retirement left standing, so its refusals send the officer to the sync that does the same recount.
  */
-async function readLiveNote(input: { link: StoredRefundNoteLink; retired: readonly StoredRefundNoteLink[]; tenantId: string; organisationName: string; format: ClubFormat }): Promise<VerifiedHandMadeRefundNote> {
+async function readLiveNote(input: { link: StoredRefundNoteLink; retired: readonly StoredRefundNoteLink[]; recountOnly: boolean; tenantId: string; organisationName: string; format: ClubFormat }): Promise<VerifiedHandMadeRefundNote> {
   const { link, format } = input;
   const name = retiredNoteName(link.xeroObjectNumber);
+  const outcome = (first = "") => input.recountOnly
+    ? `so its totals could not be checked. ${first ? `${first}, then open` : "Open"} the booking and use Sync from Xero now. Nothing was changed.`
+    : "so its retirement stands. Nothing was changed.";
   const reader = createPinnedXeroReader({ expectedTenantId: input.tenantId, workflow: UNDO_READ_WORKFLOW });
   const note = await readPinnedToTenant(() => reader.creditNote(link.xeroObjectId), UNDO_READ_FOR);
-  if (!note) throw new XeroSyncNowError(`${name} is not in ${input.organisationName}, the Xero organisation connected now, so its retirement stands. Nothing was changed.`, 409);
+  if (!note) throw new XeroSyncNowError(`${name} is not in ${input.organisationName}, the Xero organisation connected now, ${outcome("Connect the organisation that holds it")}`, 409);
   const status = String(note.status ?? "").trim().toUpperCase();
   if (!LIVE_XERO_DOCUMENT_STATUSES.includes(status)) {
-    throw new XeroSyncNowError(`${notLiveInXero(name, status)}, so its retirement stands. Nothing was changed.`, 409);
+    throw new XeroSyncNowError(`${notLiveInXero(name, status)}, ${outcome()}`, 409);
   }
   const number = readString(note.creditNoteNumber) ?? link.xeroObjectNumber;
-  if (!number) throw new XeroSyncNowError("Xero gives no number for this credit note, so its retirement stands. Nothing was changed.", 409);
+  if (!number) throw new XeroSyncNowError(`Xero gives no number for this credit note, ${outcome()}`, 409);
 
   const recordedCents = await retiredLinkFigureCents(prisma, link);
-  if (recordedCents === null) throw new XeroSyncNowError(`The app has no amount on record for this credit note to check against Xero, so its retirement stands. Nothing was changed.`, 409);
+  if (recordedCents === null) throw new XeroSyncNowError(`The app has no amount on record for this credit note to check against Xero, ${outcome()}`, 409);
   const expected = await readPaymentHandMadeNoteExpectation(link.localId);
   if (!expected) throw new XeroSyncNowError("Payment not found.", 404);
   const invoice = expected.xeroInvoiceId ? await readPinnedToTenant(() => reader.invoice(expected.xeroInvoiceId!), UNDO_READ_FOR) : null;
@@ -242,7 +253,7 @@ async function undoStandingRetirement(input: { note: VerifiedHandMadeRefundNote;
 export async function undoRefundNoteRetirement(input: { target: UndoRetirementTarget; confirmedTenantId: string; reason: string; actorId: string; format: ClubFormat }) {
   const audit: UndoRetirementAudit = {
     paymentId: null, bookingId: null, creditNoteId: null, number: null, amountCents: null, organisationName: null, tenantId: input.confirmedTenantId,
-    before: null, after: null, otherPayments: [], closedTaskIds: [], recounted: false,
+    before: null, after: null, otherPayments: [], closedTaskIds: [], recounted: false, recountOnly: false,
   };
   try {
     await requireConnection();
@@ -251,22 +262,25 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
     const links = await storedRefundNoteLinks(creditNoteId, prisma);
     const retired = links.filter(isStandingRetirement);
     const named = links.find((row) => (linkId ? row.id === linkId : row.localId === namedPaymentId && isRefundNoteLinkOf(row)));
-    // An undo stopped part way: this payment's note is back, and another payment's is still retired. Go on to that one.
-    const link = named && !isStandingRetirement(named) ? (retired.find((row) => REFUND_NOTE_LINK_ROLES.some((role) => isRefundNoteLinkOf(row, role))) ?? named) : named;
+    // An undo stopped part way: this payment's note is back, and another payment's is still retired, or back with its
+    // recount owed. Go on to that one.
+    const goesOn = named !== undefined && !isStandingRetirement(named) && !(retired.length === 0 && owesRecount(named));
+    const link = goesOn ? (retired.find(isPaymentRefundNoteLink) ?? links.find(owesRecount) ?? named) : named;
     const paymentId = link?.localId ?? namedPaymentId;
     audit.paymentId = paymentId;
     audit.creditNoteId = creditNoteId;
     audit.bookingId = (await prisma.payment.findUnique({ where: { id: paymentId }, select: { bookingId: true } }))?.bookingId ?? null;
     audit.number = link?.xeroObjectNumber ?? null;
     // Or every link is back and only the recount is owed, which is all this press then does.
-    const recountOnly = link !== undefined && retired.length === 0 && readRetirementUndone(link.metadata)?.recountOwed === true && !isRefundCreditNoteLinkCancelledInXero(link.metadata);
+    const recountOnly = link !== undefined && retired.length === 0 && owesRecount(link);
+    audit.recountOnly = recountOnly;
     if (!link || (!isStandingRetirement(link) && !recountOnly)) throw new XeroSyncNowError(retirementNotStandingMessage(link ?? null), 409);
     await refuseIfReplaced(retired, (await retiredLinkFigureCents(prisma, link)) ?? 0);
 
     const organisation = await missingRefundNoteOrganisation();
     audit.organisationName = organisation.organisationName;
     if (organisation.tenantId !== input.confirmedTenantId) throw new XeroSyncNowError(XERO_CONNECTION_CHANGED_MESSAGE, 409);
-    const note = await readLiveNote({ link, retired, tenantId: input.confirmedTenantId, organisationName: organisation.organisationName, format: input.format });
+    const note = await readLiveNote({ link, retired, recountOnly, tenantId: input.confirmedTenantId, organisationName: organisation.organisationName, format: input.format });
     audit.number = note.creditNoteNumber;
     audit.amountCents = note.amountCents;
     await assertTenant(input.confirmedTenantId);
@@ -279,11 +293,11 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
     let changed = false;
     // The recount an answer's note gets, outside any transaction: a void that landed meanwhile is marked at once.
     const recountAndRecord = async () => {
-      const owed = undoMarksOwedRecount(await storedRefundNoteLinks(creditNoteId, prisma));
+      const undone = await storedRefundNoteLinks(creditNoteId, prisma);
       audit.recounted = await reconcileHandMadeNoteAfterRecording(note, {
         alertKey: "xero-refund-note-undo-retirement", opening: `The retirement of Xero credit note ${note.creditNoteNumber} was undone`,
       });
-      if (audit.recounted) await clearRecountOwed(prisma, creditNoteId, owed);
+      if (audit.recounted) await clearRecountOwed(prisma, undone);
       const after = await totals(paymentId);
       audit.after = after;
       audit.otherPayments = changedOtherPayments(othersBefore, await otherTotals([...othersBefore.keys()]));

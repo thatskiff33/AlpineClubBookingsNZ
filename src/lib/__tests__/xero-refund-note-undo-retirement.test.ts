@@ -64,6 +64,7 @@ vi.mock("@/lib/xero-refund-note-not-found", async (importOriginal) => ({
 }));
 vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/xero-refund-note-retirement-claim");
+  const { readRetirementUndone } = await import("@/lib/xero-missing-refund-note");
   return {
     ...real,
     // The set's restore as the real one runs it: every link asked, then each written in the one order.
@@ -77,7 +78,7 @@ vi.mock("@/lib/xero-refund-note-retirement-claim", async (importOriginal) => {
       .sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ id, status, amountCents }) => ({ id, status, amountCents })),
     recordRetirementUndoneBy: async (_tx: unknown, by: unknown, _note: unknown, lifted: Link[]) => {
       if (h.recordFails) throw new Error("audit log unavailable"); h.recordedBy.push(by); h.calls.push(`record who undid ${lifted.map((link) => link.id).join(", ")}`); },
-    clearRecountOwed: async (_db: unknown, creditNoteId: string, undoneAt: string[]) => { if (undoneAt.length > 0) h.cleared.push([creditNoteId, undoneAt]); },
+    clearRecountOwed: async (_db: unknown, links: Link[]) => { h.cleared.push(...links.flatMap(({ id, metadata }) => { const undone = readRetirementUndone(metadata); return undone?.recountOwed ? [[id, undone.undoneAt]] : []; })); },
     refuseReplacedRetiredNote: h.refuseReplaced, retiredLinkFigureCents: h.figure,
   };
 });
@@ -322,7 +323,7 @@ describe("an undo that stopped part way (#5678)", () => {
     const result = await undo();
     expect(result).toMatchObject({ recounted: true, closedTaskIds: [], after: { refundedAmountCents: 12_000 } });
     expect(result.message).toBe("Credit note CN-0120 counts again, for $120.00 refunded. The payment shows $120.00 refunded.");
-    expect(h.cleared).toEqual([["cn-1", ["u-1"]]]);
+    expect(h.cleared).toEqual([["link-1", "u-1"]]);
     expect(h.calls).toEqual([]);
     // The live note is read and checked again, though nothing is lifted.
     expect(h.note).toHaveBeenCalledTimes(2);
@@ -343,7 +344,23 @@ describe("an undo that stopped part way (#5678)", () => {
     expect(h.calls).toEqual(["complete task-2"]);
     expect(result).toMatchObject({ paymentId: "pay-2", bookingId: "booking-2", closedTaskIds: ["task-2"] });
     expect(result.message).toContain("It was already back on the booking you chose, so this finished the undo on booking ");
-    expect(h.cleared).toEqual([["cn-1", ["u-1"]]]);
+    expect(h.cleared).toEqual([["link-1", "u-1"]]);
+  });
+
+  it("MUTATION: with this payment's recount done and another payment's still owed, a second press finishes that one", async () => {
+    h.links = [link({ active: true, metadata: undone(false) }), link({ id: "link-2", localId: "pay-2", active: true, metadata: undone(true) })];
+    const result = await undo();
+    expect(result).toMatchObject({ paymentId: "pay-2", bookingId: "booking-2", recounted: true, recountOnly: true });
+    expect(h.calls).toEqual([]);
+    expect(h.cleared).toEqual([["link-2", "u-1"]]);
+  });
+
+  it("MUTATION: with only the recount left and the note not in this organisation, the officer is told the totals were not checked, not that a retirement stands", async () => {
+    h.links = [link({ active: true, metadata: undone(true) })];
+    h.note.mockResolvedValue(null);
+    const { message } = await refusal(undo());
+    expect(message).toContain("so its totals could not be checked. Connect the organisation that holds it, then open the booking and use Sync from Xero now. Nothing was changed.");
+    expect(message).not.toContain("retirement stands");
   });
 });
 

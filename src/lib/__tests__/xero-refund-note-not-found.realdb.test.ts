@@ -39,6 +39,22 @@ vi.mock("@/lib/xero-inbound/modification-note-status-write", async (importOrigin
   };
 });
 
+/** Runs once after the recount, just before the retirement's closing write. */
+const beforeClosingWrite = vi.hoisted(() => ({ once: null as null | (() => Promise<void>) }));
+vi.mock("@/lib/xero-inbound/credit-note-reading-recount", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/xero-inbound/credit-note-reading-recount");
+  return {
+    ...real,
+    recountAfterCreditNoteReading: async (...args: Parameters<typeof real.recountAfterCreditNoteReading>) => {
+      const result = await real.recountAfterCreditNoteReading(...args);
+      const hook = beforeClosingWrite.once;
+      beforeClosingWrite.once = null;
+      if (hook) await hook();
+      return result;
+    },
+  };
+});
+
 /** Set to make the shared Xero client answer as after a lost connection. */
 const lostConnection = vi.hoisted(() => ({ now: false }));
 vi.mock("@/lib/xero-api-client", async (importOriginal) => {
@@ -217,6 +233,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   afterEach(() => {
     afterStatusWrite.once = null;
     beforeStatusWrite.once = null;
+    beforeClosingWrite.once = null;
     override.resetXeroClientForTests();
   });
 
@@ -609,9 +626,9 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
 
   // #5678 (`INV-PAY-186`): the closing write that flags a retirement recounted touches only the marker it wrote.
   it.each([
-    ["undone", null],
-    ["undone and retired again", { tenantId: "tenant-later", organisationName: "Later", actorId: OFFICER_ID, recounted: false, retiredAt: "2026-07-02T00:00:00.000Z" }],
-  ] as const)("MUTATION: a note %s while its retirement was still recounting keeps what that later step wrote", async (_name, later) => {
+    ["a note undone (no marker is left to write on)", null],
+    ["MUTATION: a note undone and retired again", { tenantId: "tenant-later", organisationName: "Later", actorId: OFFICER_ID, recounted: false, retiredAt: "2026-07-02T00:00:00.000Z" }],
+  ] as const)("%s while its retirement was still recounting keeps what that later step wrote", async (_name, later) => {
     await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
     const row = () => db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: MISSING_ID }, select: { id: true, metadata: true } });
     afterStatusWrite.once = async () => {
@@ -652,6 +669,45 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       beforeStatusWrite.once = async () => { await undoOn(await linkRow()); undone = await linkRow(); };
       expect(await refusal(retire("REFUND_CREDIT_NOTE"))).toEqual({ message: expect.stringContaining("its retirement was already undone"), status: 409 });
       expect(await linkRow()).toEqual(undone);
+    });
+
+    it("MUTATION (retired by another officer): the loser of two retirements is told so, never that Xero voided the note", async () => {
+      await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+      await retire("REFUND_CREDIT_NOTE");
+      await recountStillOwed();
+      beforeStatusWrite.once = async () => {
+        const { id, metadata } = await linkRow();
+        const marked = metadata as Record<string, Marker>;
+        await db.xeroObjectLink.update({ where: { id }, data: { metadata: { ...marked, retiredNotFoundInXero: { ...marked.retiredNotFoundInXero, retiredAt: "2026-07-02T00:00:00.000Z" } } as object } });
+      };
+      expect(await refusal(retire("REFUND_CREDIT_NOTE"))).toEqual({ message: `Credit note CN-${MISSING_ID} has been retired by another officer as well, so this attempt stopped before changing anything more. Refresh the page.`, status: 409 });
+    });
+
+    it("MUTATION (one link at a time): the closing write never holds one link while it waits for another", async () => {
+      await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+      await db.xeroObjectLink.create({ data: {
+        localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: MISSING_ID, xeroObjectNumber: `CN-${MISSING_ID}`,
+        role: "MODIFICATION_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: MISSING_CENTS / 100 },
+      } });
+      let rival: Promise<void> | undefined;
+      beforeClosingWrite.once = () => new Promise<void>((holding, failed) => {
+        rival = db.$transaction(async (tx) => {
+          // It holds the link one statement over both would reach second, so that statement would hold the first.
+          const [{ id: held }, { id: then }] = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "XeroObjectLink" WHERE "xeroObjectId" = ${MISSING_ID} ORDER BY ctid DESC`;
+          await tx.$executeRaw`SELECT "id" FROM "XeroObjectLink" WHERE "id" = ${held} FOR UPDATE`;
+          holding();
+          await vi.waitFor(async () => {
+            const [{ waiting }] = await db.$queryRaw<[{ waiting: bigint }]>`SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+            expect(Number(waiting)).toBeGreaterThan(0);
+          }, { timeout: 20_000, interval: 50 });
+          await tx.$executeRaw`SELECT "id" FROM "XeroObjectLink" WHERE "id" = ${then} FOR UPDATE`;
+        }, { timeout: 40_000 });
+        rival.catch(failed);
+      });
+      await retire("REFUND_CREDIT_NOTE");
+      expect(rival).toBeDefined();
+      await rival;
+      for (const row of [await linkRow(), await linkRow("MODIFICATION_CREDIT_NOTE", MODIFICATION_ID)]) expect(row.metadata).toMatchObject({ retiredNotFoundInXero: { recounted: true } });
     });
 
     it("MUTATION (Payment row): an undo still open on the Payment row holds it, then stands", async () => {

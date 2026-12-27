@@ -18,7 +18,7 @@ import {
 } from "@/lib/bank-refund-void-follow-up-copy";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
-import { bankRefundVoidFollowUpOccurrenceKey, bankRefundVoidUndoneOccurrenceKey, isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
+import { bankRefundVoidUndoneOccurrenceKey, isBankRefundVoidFollowUpTask, isBankRefundVoidKeyOfNote } from "@/lib/bank-refund-void-follow-up-key";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
@@ -353,8 +353,7 @@ async function recordRetirementUndoneInTransaction(
     await restoreRetiredRefundNoteLinks(tx, others, note, taskId);
     await recordRetirementUndoneBy(tx, input.by, note, [link, ...others]);
   }
-  const ownKey = bankRefundVoidFollowUpOccurrenceKey(paymentId, note.creditNoteId);
-  if (input.task.occurrenceKey !== ownKey && !input.task.occurrenceKey?.startsWith(`${ownKey}:`)) return;
+  if (!isBankRefundVoidKeyOfNote(input.task.occurrenceKey, paymentId, note.creditNoteId)) return;
   await tx.manualRefundTask.update({ where: { id: taskId }, data: { occurrenceKey: bankRefundVoidUndoneOccurrenceKey(paymentId, note.creditNoteId, taskId) } });
 }
 

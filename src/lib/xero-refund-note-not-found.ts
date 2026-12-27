@@ -18,8 +18,8 @@ import { creditNoteReadingLinks, refundLinksForUncoveredPayments, refundPayments
 import { readStoredCreditNoteSnapshots } from "@/lib/xero-inbound/retire-unlisted-credit-note-allocations";
 import { recountAfterCreditNoteReading } from "@/lib/xero-inbound/credit-note-reading-recount";
 import type { BankTransferFloorAlert } from "@/lib/xero-inbound/credit-note-bank-transfer-floor";
-import { retirementNotStandingMessage, storedRefundNoteLinks } from "@/lib/xero-refund-note-retirement-claim";
-import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
+import { retiredByAnotherOfficerMessage, retirementNotStandingMessage, storedRefundNoteLinks } from "@/lib/xero-refund-note-retirement-claim";
+import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
 import { asRecord } from "@/lib/xero-json";
 import { isStandingRetirement, readRetirementUndone, RETIRED_NOT_FOUND_IN_XERO_KEY, readRetiredNotFoundInXero, type RefundNoteLinkRole, type RetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
@@ -172,9 +172,8 @@ function stillThisRetirement(own: { creditNoteId: string; paymentId: string; rol
       if (isOwn(link) && !earlier) return;
       const rows = await storedRefundNoteLinks(own.creditNoteId, tx);
       const ownRow = rows.find(isOwn) ?? null;
-      if (!ownRow || !isStandingRetirement(ownRow) || readRetiredNotFoundInXero(ownRow.metadata)?.retiredAt !== retired.retiredAt) {
-        throw new XeroSyncNowError(retirementNotStandingMessage(ownRow), 409);
-      }
+      if (!ownRow || !isStandingRetirement(ownRow)) throw new XeroSyncNowError(retirementNotStandingMessage(ownRow), 409);
+      if (readRetiredNotFoundInXero(ownRow.metadata)?.retiredAt !== retired.retiredAt) throw new XeroSyncNowError(retiredByAnotherOfficerMessage(ownRow.xeroObjectNumber), 409);
       const row = rows.find((candidate) => linkKey(candidate) === linkKey(link));
       const undone = row && !isStandingRetirement(row) ? readRetirementUndone(row.metadata) : null;
       if (undone && undone.retiredAt === retired.retiredAt) {
@@ -186,16 +185,20 @@ function stillThisRetirement(own: { creditNoteId: string; paymentId: string; rol
 
 /**
  * The closing write once the recount finished: every row THIS retirement marked, flagged recounted, so no sync offers
- * to finish it. One guarded update that needs the marker still there (#5678): an officer who undid the retirement
- * after its recount committed keeps their undo, and a row retired again since keeps its own recount owed.
+ * to finish it. Each is guarded by the marker still there (#5678): an officer who undid the retirement after its
+ * recount committed keeps their undo, and a row retired again since keeps its own recount owed. One statement for each
+ * link, so it never holds one while it waits for another: an undo takes them in an order of its own (`INV-LOCK-002`).
  */
 async function markRecounted(creditNoteId: string, retired: RetiredNotFoundInXero) {
-  await prisma.$executeRaw`
-    UPDATE "XeroObjectLink"
-    SET "metadata" = jsonb_set("metadata", ARRAY[${RETIRED_NOT_FOUND_IN_XERO_KEY}, 'recounted']::text[], 'true'::jsonb)
-    WHERE "xeroObjectType" = 'CREDIT_NOTE' AND "xeroObjectId" = ${creditNoteId} AND "role" <> ${ACCOUNT_CREDIT_NOTE_ROLE}
-      AND "metadata" -> ${RETIRED_NOT_FOUND_IN_XERO_KEY}::text ->> 'recounted' = 'false'
-      AND "metadata" -> ${RETIRED_NOT_FOUND_IN_XERO_KEY}::text ->> 'retiredAt' IS NOT DISTINCT FROM ${retired.retiredAt}::text`;
+  for (const link of await storedRefundNoteLinks(creditNoteId, prisma)) {
+    if (readRetiredNotFoundInXero(link.metadata)?.retiredAt !== retired.retiredAt) continue;
+    await prisma.$executeRaw`
+      UPDATE "XeroObjectLink"
+      SET "metadata" = jsonb_set("metadata", ARRAY[${RETIRED_NOT_FOUND_IN_XERO_KEY}, 'recounted']::text[], 'true'::jsonb)
+      WHERE "id" = ${link.id}
+        AND "metadata" -> ${RETIRED_NOT_FOUND_IN_XERO_KEY}::text ->> 'recounted' = 'false'
+        AND "metadata" -> ${RETIRED_NOT_FOUND_IN_XERO_KEY}::text ->> 'retiredAt' IS NOT DISTINCT FROM ${retired.retiredAt}::text`;
+  }
 }
 
 /** Explicit operator retirement; never called by an automatic sync or a report. */

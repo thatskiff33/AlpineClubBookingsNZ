@@ -39,6 +39,12 @@ export function bankRefundVoidPickOccurrenceKey(paymentId: string, creditNoteId:
   return `${bankRefundVoidPickKeyPrefix(paymentId, creditNoteId)}${lineId}`;
 }
 
+/** Whether a follow-up's key is one the note's own void or retirement claimed on the payment, a pick's included. An undone one's is not (#5678). */
+export function isBankRefundVoidKeyOfNote(occurrenceKey: string | null, paymentId: string, creditNoteId: string): boolean {
+  if (occurrenceKey === null) return false;
+  return occurrenceKey === bankRefundVoidFollowUpOccurrenceKey(paymentId, creditNoteId) || occurrenceKey.startsWith(bankRefundVoidPickKeyPrefix(paymentId, creditNoteId));
+}
+
 /** What marks a follow-up whose note's retirement was undone (#5678), after the note's own key. */
 const UNDONE_KEY_MARK = "#undone:";
 
