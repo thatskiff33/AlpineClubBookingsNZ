@@ -219,6 +219,9 @@ export interface AdjustmentSourceFields {
   overlapGrantRequestId?: string | null;
 }
 
+/** When a grant became credit: its approval, or, while it waits, when it was asked for. Every screen that dates a grant reads it here (`INV-SSOT`). */
+export const creditGrantedAt = <T>(grant: { reviewedAt: T | null; createdAt: T }): T => grant.reviewedAt ?? grant.createdAt;
+
 /** #5682: what the approval screens show as the account of a mark that an overlap was sorted in Xero. */
 export const OVERLAP_MARK_SOURCE_LABEL = "No credit is added: overlap sorted in Xero";
 

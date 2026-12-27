@@ -2,11 +2,10 @@
 
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
-import { adjustmentIsOverlapMark, OVERLAP_MARK_WHEN_TEXT } from "@/lib/admin-credit-grant-account";
-import { formatStayDateOrNull } from "@/lib/club-time";
+import { adjustmentIsOverlapMark, creditGrantedAt, OVERLAP_MARK_WHEN_TEXT } from "@/lib/admin-credit-grant-account";
 import { formatPayloadInstantDate, formatPayloadInstantDateTimeOrRaw } from "@/lib/payload-instant";
 import { formatCents, formatSignedCents } from "@/lib/utils";
-import { XERO_CASH_CREDIT_KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
+import { XERO_CASH_CREDIT_KIND_WORD, xeroCashCreditDocumentText } from "@/lib/xero-cash-credit-kind-words";
 
 /** A credit request as the approval screens read a mark that an overlap was sorted in Xero off it (#5682). */
 export interface OverlapMarkDetailFields {
@@ -38,14 +37,13 @@ export function OverlapMarkDetails({ request }: { request: OverlapMarkDetailFiel
   const clubTime = useClubTime();
   const { overlapGrantRequest: grant, overlapXeroCashCredit: document, overlapXeroFigures: figures } = request;
   if (!adjustmentIsOverlapMark(request) || !grant || !document) return null;
-  const date = formatStayDateOrNull(document.documentDate, format);
   const word = XERO_CASH_CREDIT_KIND_WORD[document.kind];
   const left = figures && (figures.leftOutsideAppCents === null
     ? "What has left it outside the app cannot be judged until any credit being returned to it is back and the list is then refreshed from Xero"
     : `${formatCents(figures.leftOutsideAppCents, format)} of the ${word}'s ${formatCents(document.totalCents, format)} had left Xero outside the app and is not covered by an approved mark`);
   return (
     <span className="block text-sm">
-      {`Grant of ${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, grant.reviewedAt ?? grant.createdAt)}, beside the Xero ${word} of ${formatCents(document.totalCents, format)}${date ? ` dated ${date}` : ""}. ${figures ? `When Xero was last read, ${formatPayloadInstantDateTimeOrRaw(clubTime, figures.readAt)}, it held ${formatCents(figures.remainingCents, format)} on this ${word}. ${left}. ` : ""}Approve ${OVERLAP_MARK_WHEN_TEXT}`}
+      {`Grant of ${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, creditGrantedAt(grant))}, beside the Xero ${xeroCashCreditDocumentText(document, format)}. ${figures ? `When Xero was last read, ${formatPayloadInstantDateTimeOrRaw(clubTime, figures.readAt)}, it held ${formatCents(figures.remainingCents, format)} on this ${word}. ${left}. ` : ""}Approve ${OVERLAP_MARK_WHEN_TEXT}`}
     </span>
   );
 }

@@ -12,7 +12,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull } from "@/lib/club-time";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { formatCents } from "@/lib/utils";
-import { XERO_CASH_CREDIT_KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
+import { XERO_CASH_CREDIT_KIND_WORD, xeroCashCreditDocumentText } from "@/lib/xero-cash-credit-kind-words";
 import type { XeroCashCreditDuplicateGrant } from "@/lib/xero-cash-credit-mismatches";
 import type { XeroCashCreditQueueMark, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
 import { CreditRequestForm } from "./credit-request-form";
@@ -85,9 +85,9 @@ export function queueOverlapMarks(rows: readonly XeroCashCreditQueueRow[]): List
     [mark.requestId, { ...mark, memberName: names.get(mark.memberId) ?? null }] as const)))).values()];
 }
 
-/** The grant a mark names: "$100.00 granted to Kim Jones on 1 Jul 2026". */
+/** The grant and the document a mark names: "$100.00 granted to Kim Jones on 1 Jul 2026, on the overpayment of $300.00 dated 1 Jun 2026". */
 const markedGrantText = (mark: ListedMark, amountCents: number, format: ClubFormat) =>
-  `${formatCents(amountCents, format)} granted to ${mark.memberName ?? "another member"} on ${formatStayDateOrNull(mark.grantedOn, format)}`;
+  `${formatCents(amountCents, format)} granted to ${mark.memberName ?? "another member"} on ${formatStayDateOrNull(mark.grantedOn, format)}, on the ${xeroCashCreditDocumentText(mark.document, format)}`;
 
 /** The marks finance recorded, each approved one with Withdraw. */
 export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & { marks: readonly ListedMark[] }) {

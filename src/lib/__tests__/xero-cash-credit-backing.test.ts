@@ -110,16 +110,17 @@ describe("loadXeroCashCreditBacking", () => {
       { id: "elsewhere", status: "APPROVED", amountCents: 7, overlapXeroCashCreditId: "Q" },
       // On a grant of "m2", whom the document's contact is not linked to: what finance settled on it still left it.
     ].map((mark) => ({ overlapWithdrawnAt: null, overlapGrantRequestId: "grant", memberId: "m2",
-      overlapGrantRequest: { id: "grant", memberId: "m2", amountCents: 1_000, reviewedAt: new Date("2026-06-11T13:00:00.000Z"), createdAt: READ_AT }, ...mark }));
+      overlapGrantRequest: { id: "grant", memberId: "m2", amountCents: 1_000, reviewedAt: new Date("2026-06-11T13:00:00.000Z"), createdAt: READ_AT }, overlapXeroCashCredit: DOCUMENTS[0], ...mark }));
     const db = stub(credits, slices, { members: [{ id: "m1", xeroContactId: "contact-1" }], grants: marks });
     // 9,000 - 1,000 allocated - 600 marked. The 700 held but not allocated is still in Xero.
     const backing = (await loadXeroCashCreditBacking(db, ["P"])).get("P")!;
     expect(backing.expectedInXeroCents).toBe(7_400);
     // Every one that is live is there to list, so a mistaken one can be withdrawn. 13:00 UTC is the next day here.
     const grant = { requestId: "grant", memberId: "m2", amountCents: 1_000, grantedOn: "2026-06-12" };
+    const document = { id: "P", kind: "OVERPAYMENT", documentDate: "2026-06-10", totalCents: 9_000 };
     expect(backing.overlapMarks).toEqual([
-      { mark: { requestId: "approved", amountCents: 600, pending: false, xeroCashCreditId: "P" }, grant },
-      { mark: { requestId: "waiting", amountCents: 50, pending: true, xeroCashCreditId: "P" }, grant },
+      { mark: { requestId: "approved", amountCents: 600, pending: false, document }, grant },
+      { mark: { requestId: "waiting", amountCents: 50, pending: true, document }, grant },
     ]);
     expect(backing.earlierGrants).toEqual([]);
   });
@@ -192,11 +193,11 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
 
   it("carries finance's marks on a grant to every document it counts against, and takes none off its room (#5682)", async () => {
     const overlapMarks = [
-      { id: "mark-1", amountCents: 10_000, status: "APPROVED", overlapXeroCashCreditId: "P" }, { id: "mark-2", amountCents: 2_000, status: "PENDING", overlapXeroCashCreditId: "elsewhere" },
+      { id: "mark-1", amountCents: 10_000, status: "APPROVED", overlapXeroCashCredit: DOCUMENTS[0] }, { id: "mark-2", amountCents: 2_000, status: "PENDING", overlapXeroCashCredit: DOCUMENTS[1] },
     ];
     const [counted] = (await loadXeroCashCreditBacking(stub([], [], { members, grants: [{ ...grants[0]!, overlapMarks }] }), ["P"])).get("P")!.earlierGrants;
     expect(counted).toMatchObject({ roomCents: 30_000, adviceCents: 30_000, marks: [
-      { requestId: "mark-1", amountCents: 10_000, pending: false, xeroCashCreditId: "P" }, { requestId: "mark-2", amountCents: 2_000, pending: true, xeroCashCreditId: "elsewhere" },
+      { requestId: "mark-1", amountCents: 10_000, pending: false, document: { id: "P" } }, { requestId: "mark-2", amountCents: 2_000, pending: true, document: { id: "Q", documentDate: null } },
     ] });
     // Only the approved one ends advice.
     expect(unmarkedAdviceCents(counted!)).toBe(20_000);

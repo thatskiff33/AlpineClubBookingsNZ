@@ -34,10 +34,10 @@
  * A grant with its own Xero receipt still counts against older documents on
  * the contact. Its own receipt is protected separately by APP_RECEIPT.
  */
-import type { AdminCreditGrantAccount, Prisma } from "@prisma/client";
+import type { AdminCreditGrantAccount, Prisma, XeroCashCreditKind } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, clubCalendarDateOf, compareCalendarDates, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneThrough, type ClubTimeSettingsDelegate } from "@/lib/club-time-zone-runtime";
-import { OVERLAP_MARK_WHERE, ownMoneyConfirmedDocumentIds } from "@/lib/admin-credit-grant-account";
+import { creditGrantedAt, OVERLAP_MARK_WHERE, ownMoneyConfirmedDocumentIds } from "@/lib/admin-credit-grant-account";
 import { GRANT_OWN_CREDIT_SELECT, grantOwnDeductions } from "@/lib/xero-cash-credit-grant-deductions";
 
 /** A document as the earlier-grant count reads it: its contact and its date in Xero. */
@@ -67,14 +67,15 @@ const LIVE_OVERLAP_MARK_WHERE = {
   overlapWithdrawnAt: null,
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 
-const LIVE_MARK_SELECT = { id: true, amountCents: true, status: true, overlapXeroCashCreditId: true } as const satisfies Prisma.AdminCreditAdjustmentRequestSelect;
+const LIVE_MARK_SELECT = {
+  id: true, amountCents: true, status: true, overlapXeroCashCredit: { select: { id: true, kind: true, documentDate: true, totalCents: true } },
+} as const satisfies Prisma.AdminCreditAdjustmentRequestSelect;
 
 /** A live mark's row as its readers use it; none for a row that names no document, which a check constraint forbids. */
-const liveMark = (row: Prisma.AdminCreditAdjustmentRequestGetPayload<{ select: typeof LIVE_MARK_SELECT }>): GrantOverlapMark[] =>
-  row.overlapXeroCashCreditId === null ? [] : [{ requestId: row.id, amountCents: row.amountCents, pending: row.status === "PENDING", xeroCashCreditId: row.overlapXeroCashCreditId }];
-
-/** Approval is when a grant became credit; a request approved later than it was made counts from then, and a pending one from when it was asked for. */
-const grantedOnOf = (grant: { reviewedAt: Date | null; createdAt: Date }, zone: Parameters<typeof clubCalendarDateOf>[1]) => clubCalendarDateOf(grant.reviewedAt ?? grant.createdAt, zone);
+const liveMark = ({ id, amountCents, status, overlapXeroCashCredit: document }: Prisma.AdminCreditAdjustmentRequestGetPayload<{ select: typeof LIVE_MARK_SELECT }>): GrantOverlapMark[] =>
+  document === null ? [] : [{ requestId: id, amountCents, pending: status === "PENDING", document: {
+    id: document.id, kind: document.kind, documentDate: document.documentDate ? calendarDateOfDateOnlyInstant(document.documentDate) : null, totalCents: document.totalCents,
+  } }];
 
 type EarlierGrantDb = Prisma.TransactionClient & { clubTimeSettings?: ClubTimeSettingsDelegate };
 
@@ -85,7 +86,7 @@ export interface GrantOverlapMark {
   /** Waiting for a second officer: it changes nothing yet. */
   pending: boolean;
   /** The document it was recorded against. */
-  xeroCashCreditId: string;
+  document: { id: string; kind: XeroCashCreditKind; documentDate: CalendarDate | null; totalCents: number };
 }
 
 /** One ordinary grant that may already be a document's money, and what is left of it to count. */
@@ -131,9 +132,9 @@ export async function overlapMarksByDocument(db: EarlierGrantDb, documentIds: re
   for (const { overlapGrantRequest: grant, ...row } of marks) {
     if (!grant) continue;
     for (const mark of liveMark(row)) {
-      const listed = byDocument.get(mark.xeroCashCreditId) ?? [];
-      listed.push({ mark, grant: { requestId: grant.id, memberId: grant.memberId, amountCents: grant.amountCents, grantedOn: grantedOnOf(grant, zone) } });
-      byDocument.set(mark.xeroCashCreditId, listed);
+      const listed = byDocument.get(mark.document.id) ?? [];
+      listed.push({ mark, grant: { requestId: grant.id, memberId: grant.memberId, amountCents: grant.amountCents, grantedOn: clubCalendarDateOf(creditGrantedAt(grant), zone) } });
+      byDocument.set(mark.document.id, listed);
     }
   }
   return byDocument;
@@ -173,7 +174,7 @@ export async function earlierOwnMoneyGrantsByDocument(
   const zone = await readClubTimeZoneThrough(db);
   const contactByMember = new Map(members.map((member) => [member.id, member.xeroContactId] as const));
   for (const grant of grants) {
-    const grantedOn = grantedOnOf(grant, zone);
+    const grantedOn = clubCalendarDateOf(creditGrantedAt(grant), zone);
     const confirmedDifferentFrom = new Set(ownMoneyConfirmedDocumentIds(grant.ownMoneyGrantConfirmation));
     const deducted = deductions.get(grant.id);
     for (const document of documents) {

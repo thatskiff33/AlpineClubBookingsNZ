@@ -467,7 +467,8 @@ export interface XeroCashCreditQueueRow {
   convertLimitedBy: ConversionLimit | typeof BACKING_UNREAD | null;
   /**
    * Marks that an earlier grant's overlap was sorted in Xero (`INV-PAY-186`),
-   * waiting or in force, on every document the grant counts against.
+   * waiting or in force, on every document the grant counts against and on
+   * the one it was recorded on, whoever its contact is linked to now.
    */
   overlapMarks: XeroCashCreditQueueMark[];
 }
@@ -485,6 +486,8 @@ export interface XeroCashCreditQueueMark {
   /** The grant it names, as finance knows it: when it was granted, and for how much. */
   grantedOn: CalendarDate;
   grantAmountCents: number;
+  /** The document it was recorded on, which is not always the row's own. */
+  document: { kind: XeroCashCreditKind; documentDate: CalendarDate | null; totalCents: number };
 }
 
 export interface XeroCashCreditQueue {
@@ -513,8 +516,8 @@ function convertibleOf(remainingCents: number, backing: Parameters<typeof conver
 /** The marks on the grants that count against a document, and those recorded against it for any other member, once each. */
 function queueMarksOf(backing: XeroCashCreditBacking | undefined): XeroCashCreditQueueMark[] {
   const listed = [...(backing?.earlierGrants ?? []).flatMap((grant) => grant.marks.map((mark) => ({ mark, grant }))), ...(backing?.overlapMarks ?? [])];
-  return [...new Map(listed.map(({ mark: { requestId, amountCents, pending }, grant }) => [requestId,
-    { requestId, grantRequestId: grant.requestId, memberId: grant.memberId, amountCents, pending, grantedOn: grant.grantedOn, grantAmountCents: grant.amountCents }] as const)).values()];
+  return [...new Map(listed.map(({ mark: { requestId, amountCents, pending, document: { kind, documentDate, totalCents } }, grant }) => [requestId,
+    { requestId, grantRequestId: grant.requestId, memberId: grant.memberId, amountCents, pending, grantedOn: grant.grantedOn, grantAmountCents: grant.amountCents, document: { kind, documentDate, totalCents } }] as const)).values()];
 }
 
 /**

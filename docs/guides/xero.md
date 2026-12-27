@@ -927,10 +927,11 @@ to convert: only a deduction does. The member's credit stays as it was.
 
 - **To take a mark back**, click **Withdraw** beside it under **Marked as
   sorted in Xero** on the same page, and give a reason. One finance officer is
-  enough, because a withdrawal only brings the advice back. A mark shows there
-  while a document its grant counts against is on the page, or the document it
-  was recorded on, even if that document's contact is now linked to
-  another member.
+  enough, because a withdrawal only brings the advice back. Each mark names
+  the document it was recorded on, so check that it is the right one. A mark
+  shows there while a document its grant counts against is on the page, or the
+  document it was recorded on, even if that document's contact is now linked
+  to another member.
 - **If the grant's credit is deducted later**, the mark has nothing left to do
   and can stay.
 - **If money returns to the document in Xero**, or its balance was never
