@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "./helpers/accessibility";
 import { loginPersona, storageStatePath } from "./helpers/auth";
-import { completeMemberDetailsGateIfShown, selectCalendarDay } from "./helpers/booking";
+import {
+  completeMemberDetailsGateIfShown,
+  datesStepHeading,
+  selectCalendarDay,
+} from "./helpers/booking";
 import { personas } from "./helpers/personas";
 import { stayWindow } from "./helpers/stay-dates";
 import {
@@ -155,7 +159,7 @@ test.describe("member /book help widget", () => {
 
     await page.goto("/book");
     await completeMemberDetailsGateIfShown(page);
-    await expect(page.getByText("Select Your Dates")).toBeVisible();
+    await expect(datesStepHeading(page)).toBeVisible();
 
     // Dates step: read the leading chip.
     await launcher(page).click();

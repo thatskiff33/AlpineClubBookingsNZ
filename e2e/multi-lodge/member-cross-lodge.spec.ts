@@ -1,5 +1,6 @@
 import { type BrowserContext, expect, test } from "../helpers/accessibility";
 import { loginPersona } from "../helpers/auth";
+import { datesStepHeading } from "../helpers/booking";
 import {
   CAPACITY_ISOLATION_GUEST_COUNT,
   CAPACITY_ISOLATION_WINDOW,
@@ -91,7 +92,7 @@ test("(a) /book offers a lodge-selection step and availability is isolated per l
   await page.getByRole("option", { name: SECOND_LODGE.name }).click();
 
   // Choosing a lodge lands on that lodge's date selection.
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(datesStepHeading(page)).toBeVisible();
   await page.close();
 
   // Per-lodge availability isolation: lodge A's seeded-full window is full while
