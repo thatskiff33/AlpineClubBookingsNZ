@@ -37,7 +37,7 @@ function productionScriptFiles(dir = "scripts"): string[] {
  */
 const POSITION_PAYLOAD_RECEIVERS: Record<string, string[]> = {
   // the admin waitlist API's entries
-  "src/app/(admin)/admin/booking-desk/waitlist/page.tsx": ["entry"],
+  "src/app/(admin)/admin/booking-desk/waitlist/waiting-wording.ts": ["entry"],
   // the member record preview's waitlist records
   "src/app/(admin)/admin/membership/members/[id]/_components/member-seasonal-membership-card.tsx": ["booking"],
   // the return-to-waitlist response
@@ -54,8 +54,9 @@ const POSITION_PAYLOAD_RECEIVERS: Record<string, string[]> = {
  * however deeply it is nested inside a `data: { ... }`.
  */
 const REVIEWED_POSITION_KEYS: string[] = [
-  // The admin board's entry type, filled by the waitlist API.
+  // The admin board's entry type, filled by the waitlist API, and its wording's parameter.
   "src/app/(admin)/admin/booking-desk/waitlist/page.tsx :: waitlistPosition: number | null;",
+  "src/app/(admin)/admin/booking-desk/waitlist/waiting-wording.ts :: waitlistPosition: number | null;",
   // The member record card's preview type.
   "src/app/(admin)/admin/membership/members/[id]/_components/member-seasonal-membership-card.tsx :: waitlistPosition: number | null;",
   // Return-to-waitlist: the audit metadata, the transaction result, the response.

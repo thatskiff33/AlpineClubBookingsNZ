@@ -457,15 +457,12 @@ export async function processWaitlistForDates(freedDates: {
 
       // One "opportunity" is a candidate considered at one lodge, walked in
       // `waitlist-queue.ts`'s order (#5402, rotated after a lapse by #5410);
-      // the cross-lodge order is read only when a cross-lodge one is waiting or
-      // lapsed (ALP-1211).
+      // the cross-lodge order is read only when one is waiting or lapsed (ALP-1211).
       const split = splitWaitlistOpportunities(candidates, {
         freedLodgeId,
         defaultLodgeId,
       });
-      const crossOrder = waitlistOffersNeedCrossLodgeOrder(split, lapse)
-        ? await getWaitlistCrossLodgeOrder(tx)
-        : null;
+      const crossOrder = waitlistOffersNeedCrossLodgeOrder(split, lapse) ? await getWaitlistCrossLodgeOrder(tx) : null;
       const opportunities = orderWaitlistOffers(split, crossOrder, lapse);
 
       for (const { candidate, offerLodgeId, cross } of opportunities) {
