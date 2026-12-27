@@ -151,6 +151,48 @@ describe("what a put-back for less records", () => {
     await expect(took(4_000)).resolves.toEqual(expected);
   });
 
+  /**
+   * `t2` was put back $40 short on the 22nd, with $20 of that named. The task of a transfer that came after owes the other
+   * $20 again, so nothing of `t2` is named any more. `t1` goes back $40 short, and the $70 request has $10 left over for it.
+   */
+  it.each<[string, ReturnType<typeof row>, Took[]]>([
+    ["since that put-back", own("t3", { createdAt: day(23) }), []],
+    ["at its very moment: in doubt it is owed again, not counted", own("t3", { createdAt: day(22) }), []],
+    ["since, and closed again", own("t3", { createdAt: day(23), status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", completedAt: day(24) }), []],
+    ["since, and closed as never arrived", own("t3", { createdAt: day(23), ...NEVER_ARRIVED, completedAt: day(24) }), []],
+    ["just before it: that one counted those cents still", own("t3", { createdAt: new Date(day(22).getTime() - 1) }), [item("t2", "r1", 1_000)]],
+    ["since, but no later transfer's: it owes none of them", own("t3", { createdAt: day(23), occurrenceKey: cancelCardShortfallOccurrenceKey("booking-1", "bank") }), [item("t2", "r1", 1_000)]],
+  ])("MUTATION OWED AGAIN ALREADY: another task raised %s", async (_name, newer, others) => {
+    taskFindMany.mockResolvedValue([own("t1"), own("t2"), newer, request("r1", 7_000)]);
+    entryFindMany.mockResolvedValue([putBack("t2", 4_000, [item("t2", "r1", 2_000)])]);
+    await expect(took(4_000)).resolves.toEqual([item("t1", "r1", 4_000), ...others]);
+  });
+
+  /** The sequences seen on PostgreSQL: `t2` went back for less on the 22nd, a newer transfer's `t3` was raised, `t2` was closed again and `t1` goes back. */
+  it.each<[string, { requests: readonly number[]; status: string; earlier: { lowered: number; took: Took[] }; newerCents: number; loweredCents: number }, Took[]]>([
+    ["a $70 request, open", { requests: [7_000], status: "OPEN", earlier: { lowered: 4_000, took: [item("t2", "r1", 2_000)] }, newerCents: 6_000, loweredCents: 3_000 }, [item("t1", "r1", 3_000)]],
+    ["two $60 requests, open", { requests: [6_000, 6_000], status: "OPEN", earlier: { lowered: 4_000, took: [] }, newerCents: 5_000, loweredCents: 9_000 }, [item("t1", "r1", 6_000), item("t1", "r2", 3_000)]],
+    ["two $60 requests, paid", { requests: [6_000, 6_000], status: "COMPLETED", earlier: { lowered: 4_000, took: [] }, newerCents: 5_000, loweredCents: 9_000 }, [item("t1", "r1", 6_000), item("t1", "r2", 3_000)]],
+  ])("MUTATION OWED AGAIN ALREADY: %s: only what this one loses now is named", async (_name, { requests, status, earlier, newerCents, loweredCents }, expected) => {
+    taskFindMany.mockResolvedValue([
+      own("t1"), closed("t2", day(25), { amountCents: 2_000, raisedAmountCents: 2_000 }), own("t3", { createdAt: day(23), amountCents: newerCents, raisedAmountCents: newerCents }),
+      ...requests.map((cents, index) => request(`r${index + 1}`, cents, { status })),
+    ]);
+    entryFindMany.mockResolvedValue([putBack("t2", earlier.lowered, earlier.took)]);
+    await expect(took(loweredCents)).resolves.toEqual(expected);
+  });
+
+  /** `t1` itself went back $20 short on the 22nd, before this key was written. It was closed again on the 25th, and goes back $5 short. */
+  it.each<[string, Date, Took[]]>([
+    ["since: it owes that $20 again", day(23), []],
+    ["before: nobody owes it, so it is named now", day(21), [item("t1", "r1", 2_000)]],
+  ])("MUTATION OWED AGAIN ALREADY, this one's own earlier put-back: a newer task raised %s", async (_name, createdAt, expected) => {
+    const newer = own("t3", { createdAt, status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", amountCents: 3_000, raisedAmountCents: 3_000, completedAt: day(26) });
+    taskFindMany.mockResolvedValue([own("t1"), newer, request("r1", 2_000), request("r2", 1_500, { createdAt: day(27) })]);
+    entryFindMany.mockResolvedValue([putBack("t1", 2_000, [], { requestTook: undefined })]);
+    await expect(took(500, { completedAt: day(25) })).resolves.toEqual(expected);
+  });
+
   /** `t2` was put back $40 short on the 22nd, naming `r1`, which was closed on the 23rd. Then `r2` was approved, and `t1` goes back $40 short. */
   it.each<[string, number, Record<string, unknown>, Record<string, unknown>, Took[]]>([
     ["as large: it took those same cents again, which count already", 4_000, {}, {}, []],

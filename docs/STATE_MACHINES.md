@@ -2996,10 +2996,14 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      payment's tasks. It names no cent that paid another task
                      closed before the request was approved, or last put back,
                      and none already recorded for an earlier request that was
-                     closed by then. It names none for a task that had been
+                     closed by then. Nor does it name what an earlier put-back
+                     left unnamed once a later transfer's task was raised at or
+                     after that put-back: that task owes those cents again. It
+                     names none for a task that had been
                      closed because its money never arrived (ALP-1218). Later cash counts it as
-                     dealt with, even once the request is closed
-                     (`INV-PAY-188`). It is refused only with no cash free, or
+                     dealt with, even once the request is closed, paid or not:
+                     what is still owed then goes through a further refund
+                     appeal (`INV-PAY-188`). It is refused only with no cash free, or
                      at the late-win door, which never reopens for less. Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the
                      claim, and nothing is written: officer edit reviews are

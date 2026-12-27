@@ -11,3 +11,6 @@
   because the app could not read the full amount in Xero. A task put back before
   this release does not say which request used its money, so its lowered part can
   still be asked for again: check the booking's payments before paying it.
+
+  If the request is closed without being paid, its part is not raised again
+  either. What is still owed then goes through a further refund appeal.

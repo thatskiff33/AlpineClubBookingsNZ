@@ -1408,33 +1408,34 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 **Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**.
 
-- **A closed late-transfer task stands only for the Xero payments it was raised
-  for** (`late-cash-closed-tasks.ts`). It keeps their ids (full readings only)
-  and its receipt's. None kept: "not recorded".
-- **"The money never arrived"** closes one raised for a Xero mistake. In one
+- **A closed late-transfer task stands only for its own Xero payments**
+  (`late-cash-closed-tasks.ts`). It keeps their ids (full readings only) and its
+  receipt's, or "not recorded".
+- **"The money never arrived"** closes one raised by a Xero mistake. In one
   transaction: debt withdrawn, receipt 0 (kept captured), payment and journal
   recounted, re-read stored if ids kept. No ids, or part read: officer told to
   sync. Failed: retried. Refused on other tasks, or a receipt part repaid or
   unknown.
 - **The next full reading** takes the task's cents, or its receipt's if more, off
-  the cash while all its payments are listed. Then all is owed, the key gaining
+  the cash while its payments are all listed. Then all is owed, the key gaining
   `:after:` and the task closed last, or that key's holder if never arrived too;
   `:changed:` and the holder if it, or such a close after it, has a payment
   gone. If only another went, the mistake is owed again.
-- **"Raised in error" stays dealt with for ever**: credit may be by hand.
+- **"Raised in error" stays dealt with**: credit may be by hand.
   Payments changed or unrecorded: finance editors told once
-  (`ib_late_cash_unproved`); again only for an untold payment or, unlisted, a
+  (`ib_late_cash_unproved`); again only for an untold payment or, unlisted,
   higher total.
-- **Reopening** restores the receipt before free cash is read; refused when
-  another task may hold its money (`mayHoldMoneyOf`). For less: what a refund
-  request took stays dealt with (`requestTook`).
-- **An older server's writes**: `late-cash-older-server.ts`,
+- **Reopening** restores the receipt before reading free cash; refused when
+  another may hold its money (`mayHoldMoneyOf`). For less: a refund
+  request's part stays dealt with (`requestTook`), even if it is closed unpaid:
+  what is still owed needs a further refund appeal.
+- **Older servers**: `late-cash-older-server.ts`,
   `BLUE_GREEN_MIGRATION_SAFETY.tsv`.
-- **Limits.** No backfill. A lowered part no request took is owed again beside a
+- **Limits.** No backfill. Lowered cents no request took are owed again beside a
   stored figure. A retired clearing note stays unsent. An overpayment changed
-  keeps its id. A reading without ids owes a listed mistake again or hides a
-  LATER real payment. A receipt above its task leaves a real payment beside the
-  mistake owed short until it goes. A part-read retry tells nobody.
+  keeps its id. Without ids, a reading owes a listed mistake again or hides a
+  LATER payment. A receipt above its task leaves a real payment beside the
+  mistake short until it goes. A part-read retry tells nobody.
 - Pinned by `late-cash-*.test.ts`, `listed-cash-ids.test.ts`,
   `xero-inbound-reconcile-operation.test.ts`.
 

@@ -1660,6 +1660,8 @@ async function putBack(taskId: string): Promise<unknown> {
       await creditedBesideCorrection(correctionCents);
       const firstTask = await raisedBy([A, B]);
       const secondTask = await raisedBy([A, B, SECOND]);
+      // Raised before the put-back, not at its moment: a task from then on would owe again what nobody was named for.
+      await prisma.manualRefundTask.updateMany({ where: { id: { in: [firstTask, secondTask] } }, data: { createdAt: at(23) } });
       await close(firstTask, IN_ERROR);
       await close(secondTask, IN_ERROR);
       const requestIds: string[] = [];
@@ -1825,6 +1827,68 @@ async function putBack(taskId: string): Promise<unknown> {
         await close(requestIds[0]!, IN_ERROR);
         // 300 + 40 + 60 + 20 dollars dealt with, of 430.
         expect(await newlyOwed(FURTHER)).toBe(1_000);
+      });
+    });
+
+    /** What nobody was named for is owed again by the next transfer's task. From then on no request can be named for it as well. */
+    describe("MUTATION OWED AGAIN ALREADY, by a newer transfer's task: a later put-back names no request for those cents", () => {
+      const MOMENTS = [["after the put-back", at(24, 30)], ["at its very moment", at(24)]] as const;
+      const further = (name: string, cents: number): ListedPayment => ({ id: `${PREFIX}-${name}`, cents });
+
+      /** The first task goes back for less and is closed again, with a newer transfer's task raised in between. Then the second goes back. */
+      async function raisedBetweenPutBacks(input: { first: number; second: number; requests: readonly number[]; correctionCents: number; putBackCents: number; newerCents: number; newerOwes: number; newerRaisedAt: Date }) {
+        const { correctionCents, putBackCents } = input;
+        const listed = [A, further("t1", input.first), further("t2", input.second)];
+        await creditedBesideCorrection(correctionCents);
+        const firstTask = await raisedBy(listed.slice(0, 2));
+        const secondTask = await raisedBy(listed);
+        await close(firstTask, IN_ERROR);
+        await close(secondTask, IN_ERROR);
+        const requestIds: string[] = [];
+        for (const [index, cents] of input.requests.entries()) requestIds.push(await approve(cents, `request-${index}`));
+        await fixture.syncNote(CORRECTION, correctionCents);
+        await putBack(firstTask);
+        expect(await taskNow(firstTask)).toMatchObject({ status: "OPEN", amountCents: putBackCents });
+        listed.push(further("t3", input.newerCents));
+        expect(await newlyOwed(listed, correctionCents)).toBe(input.newerOwes);
+        await prisma.manualRefundTask.update({ where: { id: (await tasksNow()).find((task) => task.id !== firstTask && task.status === "OPEN" && task.amountCents === input.newerOwes)!.id }, data: { createdAt: input.newerRaisedAt } });
+        await closeAgain(firstTask, IN_ERROR);
+        await putBack(secondTask);
+        expect(await taskNow(secondTask)).toMatchObject({ status: "OPEN", amountCents: putBackCents });
+        return { listed, firstTask, secondTask, requestIds };
+      }
+
+      it.each(MOMENTS)("a 70-dollar request and a 20-dollar correction, the newer task raised %s: a new 20 dollars is owed", async (_name, newerRaisedAt) => {
+        const { listed, secondTask, requestIds } = await raisedBetweenPutBacks({ first: 6_000, second: 5_000, requests: [7_000], correctionCents: 2_000, putBackCents: 2_000, newerCents: 4_000, newerOwes: 6_000, newerRaisedAt });
+        expect(await newlyOwed([...listed, further("t4", 2_000)], 2_000)).toBe(2_000);
+        expect(await recordedTook([secondTask])).toEqual([{ taskId: secondTask, requestTook: [{ taskId: secondTask, requestTaskId: requestIds[0], cents: 3_000 }] }]);
+      });
+
+      it.each(["open", "paid"] as const)("two 60-dollar requests and a 40-dollar correction, the requests %s: a new 40 dollars is owed whole", async (state) => {
+        const { listed, requestIds } = await raisedBetweenPutBacks({ first: 7_000, second: 12_000, requests: [6_000, 6_000], correctionCents: 4_000, putBackCents: 3_000, newerCents: 1_000, newerOwes: 5_000, newerRaisedAt: at(24, 30) });
+        if (state === "paid") for (const requestId of requestIds) await markPaid(requestId);
+        expect(await newlyOwed([...listed, further("t4", 4_000)], 4_000)).toBe(4_000);
+      });
+
+      it("a put-back made before this release, which says nothing of the request: a second new 10 dollars is owed", async () => {
+        const taskId = await closedSecondTransfer();
+        await approve(2_000);
+        await putBack(taskId);
+        expect(await taskNow(taskId)).toMatchObject({ status: "OPEN", amountCents: 4_000 });
+        const entry = await prisma.auditLog.findFirstOrThrow({ where: { entityId: taskId, action: MANUAL_REFUND_TASK_REOPEN_ACTION } });
+        const { requestTook, ...before } = entry.metadata as Record<string, unknown>;
+        expect(requestTook).toHaveLength(1);
+        await prisma.auditLog.update({ where: { id: entry.id }, data: { metadata: before as never } });
+
+        await closeAgain(taskId, IN_ERROR);
+        const newer = await raisedBy([A, B, NEXT]);
+        expect(await taskNow(newer)).toMatchObject({ status: "OPEN", amountCents: 3_000 });
+        await prisma.manualRefundTask.update({ where: { id: newer }, data: { createdAt: at(25, 30) } });
+        await closeAgain(newer, IN_ERROR, 26);
+        await approvedAt(await approve(1_500, "newer"), 27);
+        await putBack(taskId);
+        expect(await taskNow(taskId)).toMatchObject({ status: "OPEN", amountCents: 3_500 });
+        expect(await newlyOwed([A, B, NEXT, further("t4", 1_000)])).toBe(1_000);
       });
     });
 
