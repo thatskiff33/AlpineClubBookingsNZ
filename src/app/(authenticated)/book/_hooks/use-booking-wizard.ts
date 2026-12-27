@@ -1781,7 +1781,9 @@ export function useBookingWizard() {
   // with their party kept.
   const resumeRestoredDates = useEffectEvent(
     (restored: NonNullable<typeof restoredDatesRef.current>) => {
-      const advance = restored.advance && !bookingBlockedBySubscription;
+      // The dates step offers a blocked member no dates to choose, so none are checked.
+      if (bookingBlockedBySubscription) return setRestoredStepTarget(null);
+      const { advance } = restored;
       void selectDates(restored.checkIn, restored.checkOut, { keepPartyDates: true, resuming: true, advance }).then(
         (advanced) => {
           if (advanced && restored.requote) setRestoredRequotePending(true);

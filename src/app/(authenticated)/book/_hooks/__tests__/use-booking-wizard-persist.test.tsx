@@ -672,12 +672,13 @@ describe("the booking wizard keeps the member's work in this tab (#4950)", () =>
     const { result } = renderHook(() => useBookingWizard());
 
     await waitFor(() => expect(result.current.bookingBlockedBySubscription).toBe(true));
-    await waitFor(() =>
-      expect(calls.some((call) => call.url.includes("/api/booking-policies/check"))).toBe(true),
-    );
-    await act(async () => undefined);
+    // The step it was on its way back to is given up, so the dates step is what is kept.
+    await waitFor(() => expect(storedRecord()).toMatchObject({ step: "dates", checkIn: CHECK_IN }));
     expect(result.current.step).toBe("dates");
     expect(result.current.guests).toEqual([SELF, FRIEND]);
+    // Its dates step shows no calendar, so nothing may tell them to choose the dates again (ALP-1186).
+    expect(calls.filter((call) => call.url.includes("/check?"))).toEqual([]);
+    expect(result.current.error).toBe("");
   });
 
   it("keeps the step the member had reached while a slow restore is still checking the dates", async () => {

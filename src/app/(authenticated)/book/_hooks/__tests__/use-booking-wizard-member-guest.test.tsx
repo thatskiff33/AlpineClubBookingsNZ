@@ -115,10 +115,9 @@ function stubFetch(options: {
     // ANSWERED, since #2930. This stub used to have no arm for it, so every
     // mount in this file fell through to the catch-all refusal — and the party
     // ceiling then came from the club-identity seed, which is some OTHER lodge's
-    // bed count. A refusal now means the denominator is unknown for the lodge on
-    // screen and the client imposes no ceiling at all (settled contract point 3:
-    // party-size capacity is advisory, and the server refuses). So the tests
-    // below assert a ceiling that the selected lodge actually resolved.
+    // bed count. A refusal now keeps the member on the dates (ALP-1186), so
+    // both checks answer, and the tests below assert a ceiling that the selected
+    // lodge actually resolved.
     if (u.includes("/api/availability/check")) {
       return jsonResponse({
         available: true,
@@ -126,6 +125,7 @@ function stubFetch(options: {
         lodgeCapacity: 3,
       });
     }
+    if (u.includes("/api/booking-policies/check")) return jsonResponse({ valid: true });
     if (u.includes("/api/members/family")) {
       return options.familyOk === false
         ? jsonResponse({}, false, 500)

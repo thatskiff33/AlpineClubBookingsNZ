@@ -35,6 +35,7 @@ vi.mock("@/components/lodge-select", async (importOriginal) => ({
   useLodgeOptions: () => options,
 }))
 
+import { stayNotChecked } from "@/lib/stay-check-refusal-copy"
 import { useBookingWizard } from "@/app/(authenticated)/book/_hooks/use-booking-wizard"
 
 function response(body: unknown = {}, ok = true) {
@@ -145,7 +146,6 @@ describe("member booking wizard cancellation schedule (#4946)", () => {
   })
 
   it.each([
-    ["the check fails", () => response({ error: "boom" }, false)],
     ["the schedule could not be read", () => response({ valid: true, cancellationSchedule: null })],
     ["the answer is malformed", () => response({ valid: true, cancellationSchedule: [1, 2] })],
   ])("has no schedule when %s, and still lets the member continue", async (_name, answer) => {
@@ -158,6 +158,21 @@ describe("member booking wizard cancellation schedule (#4946)", () => {
     })
 
     expect(view.result.current.step).toBe("guests")
+    expect(view.result.current.cancellationSchedule).toBeNull()
+  })
+
+  // ALP-1186: a check that did not answer keeps the member on the dates.
+  it("has no schedule when the check fails, and stays on the dates", async () => {
+    policyAnswer = () => response({ error: "boom" }, false)
+    const view = renderHook(() => useBookingWizard())
+    act(() => view.result.current.handleLodgeChange("lodge-a"))
+
+    await act(async () => {
+      await view.result.current.handleDateSelect("2026-08-10", "2026-08-11")
+    })
+
+    expect(view.result.current.step).toBe("dates")
+    expect(view.result.current.error).toBe(stayNotChecked("rules"))
     expect(view.result.current.cancellationSchedule).toBeNull()
   })
 })

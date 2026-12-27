@@ -13,5 +13,5 @@
   the check of its dates failed, the way on was to choose the same dates again,
   and that cleared the separate dates set for each guest and the tick to use
   account credit, with nothing said. Both now stay. Choosing different dates
-  still clears them. Dates a member chooses while the kept booking is still
-  loading are also no longer replaced by the kept ones.
+  still clears them. Dates a member chooses while the kept booking's own dates
+  are waiting to be checked are also no longer replaced by the kept ones.
