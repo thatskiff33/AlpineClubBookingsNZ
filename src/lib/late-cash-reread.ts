@@ -57,7 +57,7 @@ export async function queueNeverArrivedReread(tx: Prisma.TransactionClient, task
  * READ IS READ IN FULL (ALP-1202). Xero can answer without the invoice's cash being
  * readable in full: the settle then decides nothing, and nothing reads it again by
  * itself. The officer is told what they are told when the app cannot make the reading.
- * Only the door says so: a reading the inbound job finishes later tells nobody.
+ * Only the door says so: one the inbound job finishes later, and only in part, tells nobody.
  */
 export async function rereadInvoiceOfNeverArrivedTask({ taskId, eventId }: QueuedReread): Promise<NeverArrivedReread> {
   if (eventId === null) return "not-read";
