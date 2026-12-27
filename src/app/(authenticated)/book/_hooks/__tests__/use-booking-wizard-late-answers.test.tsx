@@ -22,7 +22,10 @@ vi.mock("@/components/club-identity-provider", () => ({
 }))
 vi.mock("@/components/lodge-select", () => ({
   useLodgeOptions: () => ({
-    lodges: [{ id: "lodge-1", name: "Alpine Lodge" }],
+    lodges: [
+      { id: "lodge-1", name: "Alpine Lodge" },
+      { id: "lodge-2", name: "River Lodge" },
+    ],
     loading: false,
     failed: false,
     forbidden: false,
@@ -56,6 +59,8 @@ let confirmRefusals: Response[]
 let removalRefusals: Response[]
 /** Set to have payment options answered with a server fault. */
 let optionsFail: boolean
+/** What the next request at that address gets, in place of the ordinary answer. */
+let datesAnswer: { address: string; reply: Response } | null
 /** While set, the next request at that address waits for `release`. */
 let held: { address: string; until: Promise<void> } | null
 
@@ -75,15 +80,19 @@ beforeEach(() => {
   removalRefusals = []
   optionsFail = false
   held = null
+  datesAnswer = null
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input)
+      const taken = datesAnswer && url.includes(datesAnswer.address) ? datesAnswer.reply : null
+      if (taken) datesAnswer = null
       if (held && url.includes(held.address)) {
         const { until } = held
         held = null
         await until
       }
+      if (taken) return taken
       if (init?.method === "DELETE") return removalRefusals.shift() ?? Response.json({})
       if (url.includes("/api/bookings/quote")) {
         quotes.push(JSON.parse(String(init?.body)))
@@ -218,6 +227,61 @@ describe("answers that arrive after the booking has changed (ALP-1132)", () => {
     await pick(page, "2026-10-01", "2026-10-03")
     expect(offered(page)).toEqual(NOT_ANSWERED)
   })
+
+  // ALP-1186: the beds and the rules each refuse late, over a newer choice that was accepted.
+  describe.each(["/api/availability/check", "/api/booking-policies/check"])("a late refusal from %s", (address) => {
+    it.each<[string, () => Response]>([
+      ["429", () => Response.json({ error: "Too many requests." }, { status: 429 })],
+      ["403", () => Response.json({ error: "You cannot book this lodge." }, { status: 403 })],
+      ["502", () => new Response("<html>Bad gateway</html>", { status: 502 })],
+    ])("%s says nothing about dates since changed", async (_status, refusal) => {
+      const page = await wizard()
+      datesAnswer = { address, reply: refusal() }
+      const release = holdNext(address)
+      act(() => void page.current.handleDateSelect("2026-08-01", "2026-08-03"))
+      await waitFor(() => expect(held).toBeNull())
+      await pick(page, "2026-09-01", "2026-09-03")
+      const settled = { step: "guests", error: "", checkIn: "2026-09-01", checkOut: "2026-09-03", lodgeCapacity: 20 }
+      expect(page.current).toMatchObject(settled)
+      await release()
+      expect(page.current).toMatchObject(settled)
+    })
+
+    it("says nothing at a lodge since chosen", async () => {
+      const page = await wizard()
+      datesAnswer = { address, reply: Response.json({}, { status: 500 }) }
+      const release = holdNext(address)
+      act(() => void page.current.handleDateSelect("2026-08-01", "2026-08-03"))
+      await waitFor(() => expect(held).toBeNull())
+      await act(async () => page.current.handleLodgeChange("lodge-2"))
+      await release()
+      expect(page.current).toMatchObject({ step: "dates", error: "", checkIn: null, checkOut: null })
+    })
+  })
+
+  // The stub answers whatever was aborted, as a reply already on its way when the member chose again.
+  it.each(["/api/availability/check", "/api/booking-policies/check"])(
+    "does not let a late yes from %s open the guests step or fill in the nights of dates since changed",
+    async (address) => {
+      // A night in both stays, full in the late answer: kept, it would call the newer stay short.
+      const late = [{ date: "2026-09-01", availableBeds: 0 }]
+      const page = await wizard()
+      act(() => page.current.handleGuestsChange([ADULT]))
+      datesAnswer = { address, reply: Response.json({ valid: true, lodgeCapacity: 7, nightDetails: late }) }
+      const release = holdNext(address)
+      act(() => void page.current.handleDateSelect("2026-08-31", "2026-09-03"))
+      await waitFor(() => expect(held).toBeNull())
+      // The newer choice is still being checked when the older answer lands.
+      const releaseNewer = holdNext("/api/availability/check?checkIn=2026-09-01")
+      act(() => void page.current.handleDateSelect("2026-09-01", "2026-09-03"))
+      await waitFor(() => expect(held).toBeNull())
+      await release()
+      expect(page.current.capacityShortNights).toEqual([])
+      expect(page.current).toMatchObject({ step: "dates", error: "", checkIn: "2026-09-01", lodgeCapacity: 20 })
+      await releaseNewer()
+      expect(page.current).toMatchObject({ step: "guests", error: "", checkIn: "2026-09-01", lodgeCapacity: 20 })
+    },
+  )
 
   it("does not offer the work party of dates since changed", async () => {
     const page = await wizard()

@@ -20,7 +20,8 @@ Your unfinished booking stays in this browser tab when you visit your profile
 or refresh the page. Return to **Book** to continue with your lodge, dates,
 party and notes. Prices and family details are checked again, and you choose
 your payment method again at the review step. If the dates are no longer valid,
-choose new ones; your party stays. Use **Start again** to discard restored work.
+choose new ones; your party stays. If the dates could not be checked, choose the
+same ones again and each guest's own nights are kept. Use **Start again** to discard restored work.
 Submitting, joining the waitlist, saving a draft, sending an exception request
 or signing out clears it, and closing the tab normally removes the saved copy.
 It is not a confirmed booking.
@@ -54,6 +55,9 @@ It is not a confirmed booking.
    not be loaded — usually a weak signal — the calendar says so above the dates
    with a **Try again** button. You can still pick **?** nights; the lodge is
    re-checked when you submit, and nothing is booked or charged until then.
+   When you choose your check-out date, the wizard checks the free beds and the
+   booking rules before it opens **Add Guests**. If either check cannot be made,
+   it says which one and stays on your dates: choose them again to carry on.
 4. If the nights you want are **Full**, you can join the waitlist instead of
    booking — see [The waitlist & offers](waitlist-and-offers.md).
 5. Coming to a **working bee**? Open it from the **Work Parties** card on your
@@ -441,6 +445,8 @@ different party. Either way the officer's explanation is on your request in
 | Symptom | Why it happens | What to do |
 | --- | --- | --- |
 | The nights you want are greyed out or "Full" | No beds free on those nights | Pick other nights, or join the [waitlist](waitlist-and-offers.md) |
+| "The free beds for these dates could not be checked", or the same about the booking rules | The connection dropped, or the site answered with an error, while your dates were being checked. **Add Guests** stays closed because nobody knows yet whether the dates are free or allowed. Nothing has been booked | Check your connection, then choose the dates again, both check-in and check-out. If it keeps happening, reload the page |
+| "We could not check the free beds for these dates, because too many checks were made in a short time" | Many dates were checked within a minute from your internet connection, which other people may share. The same message can name the booking rules | Wait a minute, then choose the dates again |
 | You are quoted the non-member rate | Your membership subscription is not paid up | Check your [subscription status](your-account.md#account-information); pay it, then re-quote |
 | "You already have a booking for these nights" | A member cannot double-book the same night | Open the existing booking from **My Bookings** and [change it](changing-or-cancelling-a-booking.md) instead |
 | The stay is blocked by a minimum-stay rule | That period has a minimum number of nights | Extend your stay to meet the minimum, or use **Request Booking Officer approval** to ask to be let past it (see [above](#asking-to-be-let-past-a-booking-rule)) |
