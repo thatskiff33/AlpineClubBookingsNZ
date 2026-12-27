@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import type { User } from "next-auth";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { configDefaults } from "vitest/config";
 import {
   isProductionFile,
@@ -579,6 +580,38 @@ describe("typecheck project coverage", () => {
     });
     return fullAppGraph;
   };
+
+  // `skipLibCheck` hides the TS2717 a second, conflicting copy in a `.d.ts`
+  // causes, and file load order then picks the winner. `next-auth` re-exports
+  // the `@auth/core` interfaces, so augmenting either name is the same type.
+  it("declares each NextAuth session, user and token interface exactly once", () => {
+    // Checked by `pnpm run typecheck`: Auth.js alone leaves `id` optional.
+    expectTypeOf<User["id"]>().toEqualTypeOf<string>();
+    const owners = new Map<string, string[]>([
+      ["next-auth:Session", []],
+      ["next-auth:User", []],
+      ["next-auth/jwt:JWT", []],
+    ]);
+    for (const source of wholeAppGraph().getSourceFiles()) {
+      const file = repoRelative(source.fileName);
+      if (!app.files.has(file)) continue;
+      for (const statement of source.statements) {
+        if (!ts.isModuleDeclaration(statement)) continue;
+        if (!ts.isStringLiteral(statement.name)) continue;
+        if (!statement.body || !ts.isModuleBlock(statement.body)) continue;
+        const moduleName = statement.name.text
+          .replace(/^@auth\/core\/types$/, "next-auth")
+          .replace(/^@auth\/core\/jwt$/, "next-auth/jwt");
+        for (const member of statement.body.statements) {
+          if (!ts.isInterfaceDeclaration(member)) continue;
+          owners.get(`${moduleName}:${member.name.text}`)?.push(file);
+        }
+      }
+    }
+    for (const [name, files] of owners) {
+      expect.soft(files, `${name}: ${files.join(", ")}`).toHaveLength(1);
+    }
+  }, AST_CENSUS_TIMEOUT_MS);
 
   it("keeps ratchet-excluded test paths out of the production source graph", () => {
     const importedTestPaths = appModuleGraph()
