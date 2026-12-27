@@ -94,6 +94,19 @@ describe("loadXeroCashCreditBacking", () => {
   it("counts an allocation recorded since the conversion's read began as still in the balance it read", async () => {
     const backing = (await loadXeroCashCreditBacking(stub(credits, slices), ["P"], { allocatedSince: new Date("2026-06-30T00:00:00.000Z") })).get("P")!;
     expect(backing.unallocatedHeldCents).toBe(1_700);
+    expect(backing.expectedInXeroCents).toBe(9_000);
+  });
+
+  it("expects Xero to hold the document's total, less the app's allocations there and finance's approved marks on it (#5682)", async () => {
+    const marks = [
+      { id: "approved", status: "APPROVED", amountCents: 600, overlapXeroCashCreditId: "P" },
+      { id: "waiting", status: "PENDING", amountCents: 50, overlapXeroCashCreditId: "P" },
+      { id: "elsewhere", status: "APPROVED", amountCents: 7, overlapXeroCashCreditId: "Q" },
+    ];
+    const grant = { id: "grant", memberId: "m1", amountCents: 5_000, status: "APPROVED", xeroCashCreditId: null, overlapGrantRequestId: null, overlapMarks: marks, approvedCredit: null, grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: null, reviewedAt: READ_AT, createdAt: READ_AT };
+    const db = stub(credits, slices, { members: [{ id: "m1", xeroContactId: "contact-1" }], grants: [grant] });
+    // 9,000 - 1,000 allocated - 600 marked. The 700 held but not allocated is still in Xero.
+    expect((await loadXeroCashCreditBacking(db, ["P"])).get("P")!.expectedInXeroCents).toBe(7_400);
   });
 
   it("adds up the cents on their way back to the document", async () => {

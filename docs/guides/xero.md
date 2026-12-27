@@ -823,9 +823,10 @@ whose credit in the app no longer matches Xero:
 
   A deduction whose Xero correction is still queued ends the advice at once,
   but releases nothing to convert until the correction completes. If it is
-  cancelled, the advice returns.
+  cancelled, or the completed correction is undone in Xero and the member gets
+  the credit back, the advice returns.
 
-  Four cases to watch:
+  Five cases to watch:
 
   - The app cannot tell a deduction that removes the duplicate from one made
     for another reason, such as a fee. If a fee comes off the grant's credit,
@@ -839,6 +840,11 @@ whose credit in the app no longer matches Xero:
     document may then be listed as deducted in the app, and this entry stays.
     Do not deduct again, and do not convert the other document again on the
     strength of it: either would leave the member with the wrong credit.
+  - A grant for more than the document can stay listed after the right
+    deduction. For example, $50 was overpaid and converted, and one $100 grant
+    covered it and $50 of other money. Once $50 is deducted the member holds
+    the right $100, but the $50 left on the grant still looks like the
+    overpayment. Check the credit history and do not deduct again.
   - A grant made before grants named an account has no Xero receipt or credit
     note of its own. The app works out which of the member's deductions came
     off it from the order of the member's credit now, oldest first. That can
@@ -865,12 +871,14 @@ also paid back to the member, that is a real duplicate, even if the member has
 spent the grant itself: deduct the credit, and do not mark it.
 
 1. Under the advice, find the grant and click **Mark as sorted in Xero**. The
-   amount starts at the most that may be credited twice. Give a reason and
-   click **Send for approval**.
+   amount starts at the most you can mark: as much of the grant as may have
+   been settled in Xero on this document. That can be more than the page asks
+   to deduct. Mark only what finance settled. Give a reason and click **Send
+   for approval**.
 2. A different finance officer approves or rejects it under **Manual Credit
    Approvals** or on the member's **Account Credit** card, where it shows as
    "No credit is added: overlap sorted in Xero". Approval reads the document
-   from Xero again. It refuses more than may still be credited twice, and
+   from Xero again. It refuses more than can still be marked, and
    refuses while a deduction of that credit is waiting for approval: decide
    the deduction first. It also refuses while credit from the document is
    being returned to it, or just after a booking's use of it changed: the

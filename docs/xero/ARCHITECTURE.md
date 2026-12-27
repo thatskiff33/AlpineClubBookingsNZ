@@ -6516,8 +6516,9 @@ credit count, and which those are depends on the credit:
 
 - with its own Xero receipt: deductions stamped with that receipt;
 - on a Xero credit note: the correction lines on that note, when the grant's
-  credit is the only one it funds. A shared note does not say whose cents
-  went, so nothing is counted;
+  credit is the only one it funds, and no more than the note still shows as
+  written down: a correction undone in Xero gives the member its cents back. A
+  shared note does not say whose cents went, so nothing is counted;
 - with neither: the noteless deductions `freeCreditLots` places on it, up to
   what was deducted since the credit was written.
 
@@ -6534,9 +6535,12 @@ allocation was for, so two officers do: a request naming the grant's request
 and the document (`overlapGrantRequestId`, `overlapXeroCashCreditId`), for an
 amount, through the same two-person approval. Approval reads the document from
 Xero first, as a conversion does; a document Xero no longer holds open counts
-as a zero balance. It writes no credit, journal entry, Xero operation or
-member notice, only an audit row. An approved mark ends the advice to deduct
-for its cents of that grant on every document and never frees room to convert.
+as a zero balance. The most a mark may name is the grant's cents beyond the
+hold-back that left Xero's balance outside the app. That can be more than the
+advice to deduct, which stops at the converted credit. A mark writes no
+credit, journal entry, Xero operation or member notice, only an audit row. An
+approved mark ends the advice to deduct for its cents of that grant on every
+document and never frees room to convert.
 
 **Out of step with the app.** The queue lists, above the table, each document
 whose credit disagrees with Xero (`xero-cash-credit-mismatches.ts`, from the

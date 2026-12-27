@@ -5505,25 +5505,26 @@ deduction).
 - **Advice to deduct a duplicated grant ends when the duplicate is deducted, or
   when two officers say it was sorted in Xero** (#5682; owner, 26 Dec 2026).
 - **An earlier grant counts net of deductions of its own credit**
-  (`xero-cash-credit-grant-deductions.ts`), against the hold-back and the
-  advice alike. Spent, voided or shared-note cents still count. A correction
-  still queued ends the advice but frees no room.
+  (`xero-cash-credit-grant-deductions.ts`), for the hold-back and the advice
+  alike. Spent, voided or shared-note cents still count. A correction still
+  queued ends the advice but frees no room; one undone in Xero does neither.
 - **A mark** names an approved grant, a document and an amount, through
-  `INV-PAY-173`'s two-person approval. It is refused above what the advice names
-  at a fresh Xero reading the queue would judge (`readingIsSettled`), and while
-  a deduction for the member, or for a holder of the document's converted
-  credit, waits for approval.
+  `INV-PAY-173`'s two-person approval. Its cap (`duplicateAdvice`) is the
+  grant's cents that may have left Xero outside the app, never below the
+  advice, at a fresh reading the queue would judge (`readingIsSettled`). It is
+  refused while a deduction for the member, or a holder of the document's
+  converted credit, waits.
 - **A mark moves no money**: no credit, journal entry, Xero operation or member
   notice; an audit row at each step. It ends advice for that grant on every
-  document, and never frees room to convert: the hold-back has no override.
+  document, and never frees room to convert.
 - **One finance officer withdraws a mark**, with a reason; that only brings
-  advice back. A later deduction leaves the mark nothing to do; a balance back
-  in Xero is held back by itself.
+  advice back.
 - **Limits.** A deduction for another reason (a fee) that takes the grant's
-  credit frees the same room. A deduction that lands on another document's
-  converted credit does not end the advice. A grant with neither receipt nor
-  note counts the deductions the ledger places on it now, which can move when
-  older credit changes. A booking's use Xero has but the app has not stamped
+  credit frees the same room. The advice stays after a deduction that lands on
+  another document's converted credit, and can stay when the grant was for more
+  than the document. A grant with neither receipt nor note counts the
+  deductions the ledger places on it now; the member's other credit can
+  move them. A booking's use Xero has but the app has not stamped
   yet reads the advice high. A deduction naming a grant is never stored or
   approved.
 - Pinned by `xero-cash-credit-duplicate-warnings.realdb.test.ts`,

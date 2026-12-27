@@ -6,6 +6,6 @@
   Now the advice clears once the deduction comes off that credit. If finance
   settled it in Xero and the member was not paid it back, use **Mark as sorted in
   Xero**; a second officer approves the mark, and one officer can withdraw it. A
-  mark changes no credit. One case is still open: a deduction that comes off
-  another overpayment's credit leaves the advice showing. The guide says what to
-  do.
+  mark changes no credit. Two cases can leave the advice showing after the right
+  deduction: it came off another overpayment's credit, or the grant was for more
+  than the overpayment. The guide says what to do.

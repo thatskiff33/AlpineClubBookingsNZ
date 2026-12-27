@@ -10,8 +10,9 @@ counts a mark as one more grant, so it can hold back and ask to deduct more than
 it should. The same is true if the club goes back to the old version.
 
 Then look at each entry there that asks for a deduction. Entries where the
-deduction was already made should have gone. One stays if the deduction came off
-another overpayment's credit: check the credit history and do not deduct again.
+deduction was already made should have gone. One can stay if the deduction came
+off another overpayment's credit, or the grant was for more than the
+overpayment: check the credit history and do not deduct again.
 Where finance settled the money in Xero instead and the member was not paid it
 back, choose **Mark as sorted in Xero** and have a second officer approve it. If
 the member was paid it back, deduct the credit.
@@ -19,5 +20,5 @@ the member was paid it back, deduct the credit.
 ## How to check it worked
 
 Every entry that still asks for a deduction has been checked: the credit is
-still to be deducted, the grant was for other money, or the deduction came off
-another overpayment's credit.
+still to be deducted, the grant was for other money or for more than the
+overpayment, or the deduction came off another overpayment's credit.

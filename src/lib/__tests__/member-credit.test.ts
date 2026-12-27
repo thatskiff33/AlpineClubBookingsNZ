@@ -2329,7 +2329,7 @@ describe("a mark that a grant's overlap was sorted in Xero", () => {
         ? [{ id: "lot-1", memberId: "member-1", amountCents: 2_500, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, openingCreditBatchId: null, xeroCashCreditId: "cash-row" }] : [];
     });
     prismaMock.xeroCashCredit.findUnique.mockResolvedValue(CASH_ROW);
-    prismaMock.xeroCashCredit.findMany.mockResolvedValue([{ id: "cash-row", xeroContactId: "contact-1", documentDate: null }] as never);
+    prismaMock.xeroCashCredit.findMany.mockResolvedValue([{ id: "cash-row", xeroContactId: "contact-1", documentDate: null, totalCents: 5_000 }] as never);
     prismaMock.member.findMany.mockResolvedValue([{ id: "member-1", xeroContactId: "contact-1" }] as never);
     prismaMock.adminCreditAdjustmentRequest.findFirst.mockResolvedValue(null);
     prismaMock.adminCreditAdjustmentRequest.findMany.mockResolvedValue([
