@@ -3,7 +3,7 @@ import { type Prisma } from "@prisma/client";
 import { formatBookingReference } from "@/lib/booking-reference";
 import type { ClubFormat } from "@/lib/club-format";
 import { openHandBackCents } from "@/lib/edit-refund-hand-back";
-import { isLaterTransfersTask } from "@/lib/late-cash-task-marks";
+import { isLaterTransfersTask, LATER_CASH_HAND_BACK_KEY_PREFIX } from "@/lib/late-cash-task-marks";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CANCELLATION_HAND_BACK_WHERE, EDIT_REFUND_HAND_BACK_WHERE, REFUND_REQUEST_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { formatCents } from "@/lib/utils";
@@ -45,7 +45,8 @@ export function handBackRaisedSinceMessage(name: string, bookingId: string, cert
  * An open booking edit's hand-back that would take the payment past what was paid, if any: the newest, for it was sized
  * with the least left to refund. An edit's is priced by the edit AND held to what is left to refund, so one that still
  * fits is right whenever it was raised, and needs no date. `refundedCents` is the payment's refunds with the note,
- * those already on record; every open hand-back on the payment is added to them, for each is money promised back.
+ * those already on record; every open hand-back on the payment is added to them, for each is money promised back, but
+ * a later transfer's own: that cash came on top of what was paid.
  */
 export async function editHandBackPastPaid(
   db: Db, input: { paymentId: string; paidCents: number; refundedCents: number },
@@ -55,7 +56,10 @@ export async function editHandBackPastPaid(
     orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { amountCents: true, booking: { select: { status: true } } },
   });
   if (!edit) return null;
-  const promisedCents = input.refundedCents + (await openHandBackCents(db, input.paymentId));
+  const laterTransfers = await db.manualRefundTask.aggregate({
+    where: { paymentId: input.paymentId, status: "OPEN", occurrenceKey: { startsWith: LATER_CASH_HAND_BACK_KEY_PREFIX } }, _sum: { amountCents: true },
+  });
+  const promisedCents = input.refundedCents + (await openHandBackCents(db, input.paymentId)) - (laterTransfers._sum.amountCents ?? 0);
   const amountCents = edit.amountCents ?? 0;
   return promisedCents > input.paidCents ? { amountCents, othersCents: promisedCents - amountCents, bookingCancelled: edit.booking.status === "CANCELLED" } : null;
 }

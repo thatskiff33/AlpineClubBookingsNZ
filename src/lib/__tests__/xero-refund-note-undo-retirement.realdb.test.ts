@@ -1732,6 +1732,67 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       const refunded = key()?.startsWith("edit-refund-hand-back:") ? REFUND : PAID;
       expect(await books()).toMatchObject({ refunded, detail: LEFT, liveNotes: expect.arrayContaining([noteId]) });
     });
+
+    const EDIT = `edit-refund-hand-back:${P}change`;
+    /** Which refunds the records hold with the note, and the note that comes back. */
+    const ON_RECORD = [
+      ["the refund still on record", async () => {
+        const noteId = await alexsRefund();
+        await retireAgainstDemo(noteId);
+        return noteId;
+      }],
+      ["the refund asked about by the nightly job", async () => {
+        const noteId = await alexsRefund();
+        await retireAgainstDemo(noteId);
+        await nightly(noteId);
+        return noteId;
+      }],
+      ["a refund request's note", async () => {
+        await paid();
+        const noteId = await clubNote("request", REFUND);
+        await handBack(`${P}hand-back`, REFUND, { occurrenceKey: `refund-request-hand-back:${P}request` });
+        await db.xeroObjectLink.create({ data: { ...linkData(noteId, REFUND, { refundRequestId: `${P}request` }), role: "REFUND_REQUEST_CREDIT_NOTE" } });
+        await retireAgainstDemo(noteId, "REFUND_REQUEST_CREDIT_NOTE");
+        return noteId;
+      }],
+    ] as const;
+    it.each(ON_RECORD)("MUTATION (edit past what was paid, records hold the refund): with %s, an edit's 80 dollars passes and a cent more does not", async (_name, retired) => {
+      const noteId = await retired();
+      await connectClub();
+      await openHandBack(EDIT, { cents: LEFT + 1 });
+      const before = await books();
+      expect((await refusal(undoLink(noteId))).message).toContain("come to $120.00 of the $200.00 paid, so sending that $80.01 too");
+      expect(await books()).toEqual(before);
+      await db.manualRefundTask.update({ where: { id: LATER_ID }, data: { amountCents: LEFT } });
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND, detail: REFUND, liveNotes: [noteId] });
+      expect(await taskStatus(LATER_ID)).toBe("OPEN");
+    });
+
+    it("MUTATION (every promise): a cancellation's own hand-back counts beside an edit's, and a later transfer's does not", async () => {
+      const noteId = await knownFromItsNote();
+      await openHandBack(EDIT, { cents: 60_00 });
+      const beside = async (occurrenceKey: string | null) => db.manualRefundTask.create({ data: {
+        id: `${P}beside-edit`, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey, amountCents: 50_00, raisedAmountCents: 50_00, status: "OPEN", reason: P,
+        // Raised before the retirement, so only what is promised is asked about.
+        createdAt: new Date("2026-06-15T00:00:00.000Z"),
+      } });
+      await beside(null);
+      expect((await refusal(undoLink(noteId))).message).toContain("come to $170.00 of the $200.00 paid, so sending that $60.00 too");
+      await db.manualRefundTask.delete({ where: { id: `${P}beside-edit` } });
+      await beside(`later-cash-hand-back:${PAYMENT_ID}:${PAID + 50_00}`);
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
+    });
+
+    it("MUTATION (card): an edit's hand-back does not stop a card note's undo, since Stripe still shows the refund", async () => {
+      const noteId = await cardRefund();
+      await retireAgainstDemo(noteId);
+      await connectClub();
+      await openHandBack(EDIT, { cents: PAID });
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
+    });
   });
 
   /** The real inbound settle: Xero reports a bank transfer on the invoice of a booking already cancelled. */
