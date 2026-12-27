@@ -6,7 +6,7 @@ import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { asRecord } from "@/lib/xero-json";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { MAY_RUN_AGAIN } from "@/lib/xero-operation-resolution";
-import { supplementaryRetryFields, type StoredSend, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
+import { supplementaryRetryFields, type StoredSend, type SupplementaryRetryRecord, type WaitingShare } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import { CHANGED_MEANWHILE_REASON, STARTED_MEANWHILE_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { planSupplementaryInvoiceRetry, retriedChangeIds, type SupplementaryRetryPlan, type SupplementaryRetrySource } from "@/lib/xero-supplementary-invoice-retry-source";
@@ -79,11 +79,11 @@ async function planUnderTheKeys(tx: Prisma.TransactionClient, retry: RetryUnderK
  * bills. It holds no `queueType`, so no outbox pass takes it, and says what it
  * replays (`supplementaryRetry`). `recordPayment` is read again there: a
  * payment recorded elsewhere meanwhile wins. `repeats` is the stored request it
- * sends again, where Xero never answered one (ALP-1179); `repeatOnly` refuses
- * where there is none any more.
+ * sends again, where Xero never answered one (ALP-1179); `repeatForShare` refuses
+ * where there is none any more, and is named on the row.
  */
 export async function claimSupplementaryInvoiceRetry(
-  retry: Omit<RetryUnderKeys, "mayRecordPaymentOf"> & { bookingId: string; recordPayment: boolean; figures: { priceDiffCents: number; changeFeeCents: number }; createdByMemberId?: string; repeatOnly?: boolean },
+  retry: Omit<RetryUnderKeys, "mayRecordPaymentOf"> & { bookingId: string; recordPayment: boolean; figures: { priceDiffCents: number; changeFeeCents: number }; createdByMemberId?: string; repeatForShare?: WaitingShare },
 ): Promise<{ outcome: "claimed"; claim: SupplementaryRetryClaim; recordPayment: boolean } | SupplementaryRetryClaimRefusal> {
   const { operation, source, figures } = retry;
   const localModel = operation.localModel as XeroSupplementaryInvoiceAnchorModel;
@@ -93,12 +93,13 @@ export async function claimSupplementaryInvoiceRetry(
     .$transaction(async (tx) => {
       const planned = await planUnderTheKeys(tx, { operation, source, mayRecordPaymentOf: retry.recordPayment ? retry.bookingId : null });
       if (planned.outcome !== "planned") return planned;
-      if (retry.repeatOnly && !planned.plan.repeats) return { outcome: "refused" as const, reason: CHANGED_MEANWHILE_REASON };
+      if (retry.repeatForShare && !planned.plan.repeats) return { outcome: "refused" as const, reason: CHANGED_MEANWHILE_REASON };
       const record: SupplementaryRetryRecord = {
         sourceId: source?.row.id ?? operation.id,
         cents: figures.priceDiffCents + figures.changeFeeCents,
         billedChangeIds: retriedChangeIds(operation, source),
         repeatsUnansweredSend: planned.plan.repeats !== null,
+        ...(retry.repeatForShare ? { waitingShare: retry.repeatForShare } : {}),
       };
       const row = await startXeroSyncOperation({
         direction: "OUTBOUND",

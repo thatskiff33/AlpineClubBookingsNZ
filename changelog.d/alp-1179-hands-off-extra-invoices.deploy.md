@@ -4,7 +4,7 @@ officer
 
 ## What to do
 
-Before or during the deploy, and until the old version has fully stopped, leave every failed extra invoice for a booking change under Xero Operations alone. Do not press Retry, Mark non-replayable or Resolve (fixed in Xero) on one, and raise none by hand. The old version does not take the new checks, so a mark and a retry made at the same time could still bill a member twice. Do the same after a rollback, until the version you rolled back from has fully stopped.
+Before or during the deploy, and until the old version has fully stopped, leave every failed extra invoice for a booking change under Xero Operations alone. Do not press Retry, Mark non-replayable or Resolve (fixed in Xero) on one, and raise none by hand. The old version does not take the new checks, so a mark and a retry made at the same time could still bill a member twice. Also do not settle a booking-change review as money owed until the old version has stopped. The old version does not look at failed extra invoices, so it could bill the change's full total beside one that may already be in Xero: $90 lost on the new version and a $30 share settled on the old one would send $120. Do the same after a rollback, until the version you rolled back from has fully stopped.
 
 Afterwards, if anyone did press one of those buttons or raise one by hand in that time, compare the invoices in Xero with what the booking change should bill. Then follow "Raise an extra invoice by hand" in `docs/guides/xero.md`: press Mark non-replayable on every failed operation for the change, look in Xero, raise only what is missing, and mark them resolved once the full amount is billed.
 

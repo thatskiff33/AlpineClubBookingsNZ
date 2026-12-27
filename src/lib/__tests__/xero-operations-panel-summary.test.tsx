@@ -351,3 +351,28 @@ describe("the resolve dialog's text (#4250, owner decision 21 Oct 2026)", () => 
     expect(resolveDialogDescription("INVOICE")).toBe("How was this resolved in Xero? This drops it off the active failure list.");
   });
 });
+
+/** ALP-1179: the $90.00 asked for again so that a $30.00 share could be billed. */
+describe("a repeat that ended with a settled share waiting on it", () => {
+  const repeat = (over: Partial<XeroOperation> = {}, waitingShare: unknown = { reviewTaskId: "task-30", cents: 3000 }) =>
+    makeOperation({ localModel: "BookingModification", localId: "mod-1", requestPayload: { supplementaryRetry: { sourceId: "op-0", cents: 9000, billedChangeIds: ["mod-1"], repeatsUnansweredSend: true, waitingShare } }, ...over });
+
+  it.each([
+    ["stuck, beside Mark failed", { status: "RUNNING", staleRunning: true }],
+    ["marked failed", { status: "FAILED", lastErrorCode: "ORPHANED_STALE_RUNNING", lastErrorMessage: "stuck" }],
+    ["with its payment still to record", { status: "PARTIAL" }],
+  ])("MUTATION: names the $30.00 where it is %s", (_which, over) => {
+    renderItem(repeat(over));
+    expect(screen.getByText(/settled share of \$30\.00/).textContent).toContain("booking's history");
+  });
+
+  it.each([
+    ["it is still on its way", { status: "RUNNING" }, undefined],
+    ["it finished", { status: "SUCCEEDED" }, undefined],
+    ["an officer resolved it", { status: "FAILED", manuallyResolvedAt: "2026-07-06T00:00:00.000Z" }, undefined],
+    ["no share waited on it", { status: "FAILED" }, null],
+  ])("says nothing where %s", (_which, over, share) => {
+    renderItem(repeat(over, share));
+    expect(screen.queryByText(/settled share of/)).toBeNull();
+  });
+});

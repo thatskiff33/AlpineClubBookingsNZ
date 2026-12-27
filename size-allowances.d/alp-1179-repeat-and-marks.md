@@ -3,7 +3,7 @@
 file: src/lib/xero-operation-retry.ts
 lines: 2089
 reason: the retry of an extra invoice now hands back the row it ran on and passes
-  `repeatOnly` through to its claim. Both cross the existing dispatcher; the
+  `repeatForShare` through to its claim. Both cross the existing dispatcher; the
   rule itself is in `xero-supplementary-invoice-share-repeat.ts` and
   `xero-supplementary-invoice-retry-claim.ts`.
 

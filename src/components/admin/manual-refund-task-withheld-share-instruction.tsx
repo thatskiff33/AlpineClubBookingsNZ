@@ -9,8 +9,8 @@ import { MARK_BEFORE_RAISING, RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-
  * was invoiced; this says what to check and what to raise, and names the amount rather than leaving them to carry the
  * figure down from the heading.
  *
- * THE MARK COMES BEFORE THE CHECK (ALP-1179): a Retry, or another share settling meanwhile, could otherwise still send
- * the app's own invoice beside the officer's.
+ * THE MARK COMES BEFORE THE CHECK (ALP-1179): a Retry could otherwise still send the app's own invoice beside the
+ * officer's. Another share settling later can still go at the change's full total, so the sentence says to look for it.
  *
  * THE CHECK COMES BEFORE THE BILL, deliberately. The whole hazard here runs one way - billing a member a second time
  * for money already asked for - so an instruction that led with "raise a supplementary invoice" would be the defect

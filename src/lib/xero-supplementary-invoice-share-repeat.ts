@@ -142,7 +142,7 @@ export async function repeatUnansweredInvoiceForShare({
     const request = await attemptToRepeat(bookingModificationId);
     if (!request) return false;
     const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
-    const { retryRowId } = await retryXeroSyncOperation(request.operationId, format, { createdByMemberId, repeatOnly: true });
+    const { retryRowId } = await retryXeroSyncOperation(request.operationId, format, { createdByMemberId, repeatForShare: { reviewTaskId, cents: shareCents } });
     const mismatch = retryRowId ? await mismatchWith(request, retryRowId, { bookingModificationId, reviewTaskId, totalCents, shareCents }) : "the retry left no row";
     if (mismatch === null) return true;
     logger.warn({ bookingModificationId, reviewTaskId, operationId: request.operationId, retryRowId, mismatch }, "Repeated an unanswered supplementary Xero invoice, but it does not match what was stored, so the settled share is left to an officer (ALP-1179)");

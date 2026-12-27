@@ -806,6 +806,28 @@ function latch() {
         expect(await recordedForAnOfficer(bookingId)).toBe(1);
       });
 
+      it("MUTATION: the process stops while the $90.00 is asked for again: its row names the $30.00 to the officer who resets it, before and after (ALP-1179)", async () => {
+        const { bookingId, anchor } = await lostNinety();
+        pass(1);
+        const stopped = holdOnTheWire();
+        const settling = settleShare(bookingId, anchor, 3_000);
+        await stopped.arrived;
+        const { waitingShareCentsOf } = await import("@/lib/xero-supplementary-invoice-attempts");
+        const repeat = (await attemptsOn(anchor)).at(-1)!;
+        expect(repeat.status).toBe("RUNNING");
+        expect(waitingShareCentsOf({ ...repeat, staleRunning: true })).toBe(3_000);
+        // Nothing else says the $30.00 is still to bill.
+        expect(await recordedForAnOfficer(bookingId)).toBe(0);
+        pass(16);
+        await markStaleFailed(repeat.id);
+        expect(waitingShareCentsOf(await readRow(repeat.id))).toBe(3_000);
+        expect(invoicesCents()).toEqual([9_000]);
+        expect(await recordedForAnOfficer(bookingId)).toBe(0);
+        // Only so that nothing runs on into the next test: a stopped process never comes back.
+        stopped.open();
+        await settling;
+      });
+
       it("MUTATION: storing put the $90.00's body another way (\"Lodge [1.0]\" is stored \"Lodge [1]\"): it is not repeated, and the $30.00 is recorded (ALP-1179)", async () => {
         const { findOrCreateXeroContactForInvoicedParty } = await import("@/lib/organisation-xero-contacts");
         vi.mocked(findOrCreateXeroContactForInvoicedParty).mockResolvedValue("Lodge [1.0]");

@@ -4,9 +4,14 @@
   for the same change settled soon after, the app billed neither the $30 nor said
   whether the $90 was there: both went to an officer. For the first 5 minutes the
   app now asks Xero once more for that same $90 invoice, which cannot raise a
-  second one. Where the answer matches what was first sent, it links the $90 and
-  bills the $30 on its own invoice. Where it does not, or after the 5 minutes,
-  it sends nothing more and an officer is told, as before.
+  second one. It compares the answer's booking change, total, payment, contact and
+  status, which must be authorised or paid. Where all of them are right it links
+  the $90 and bills the $30 on its own invoice. Where one is not, where the app's
+  own copy of the $90 invoice is not word for word what it sent, or after the 5
+  minutes, it sends nothing more and an officer is told, as before.
+
+  If the app itself stops while it is asking, the stuck $90 row in **Xero
+  Operations** now says that a settled $30 was waiting on it.
 
   Settling an amount in that short time can take up to about 30 seconds longer
   while Xero is asked, or more when Xero is slow to look things up.
@@ -25,3 +30,6 @@
   Xero, then raise only what is missing, and mark them resolved once the full
   amount is billed. Every message now says so. An invoice raised by hand without
   marking first is still unknown to the app, which could send its own beside it.
+  A mark stops that one invoice from going again. It does not stop a later amount
+  on the same change: where Xero refused the marked invoice, that amount can still
+  be billed at the change's full total. The messages now say to look in Xero for it.

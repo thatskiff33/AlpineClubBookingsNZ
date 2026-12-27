@@ -1246,7 +1246,8 @@ keeps the pause on until it is checked too. How it works:
 
 A booking change can have its own extra invoice in Xero. When the app refuses to
 send one, or cannot tell whether Xero has it, you may have to raise it yourself.
-Follow this order, so that the app cannot send its own beside yours (ALP-1179).
+Follow this order, so that no failed one can be sent again beside yours
+(ALP-1179).
 
 1. Open **Xero Operations** and find every operation for the booking change. If
    one is queued, running or waiting for a card payment, raise nothing by hand
@@ -1257,7 +1258,7 @@ Follow this order, so that the app cannot send its own beside yours (ALP-1179).
    **PARTIAL** one alone: its invoice is already in Xero, and **Retry** only
    records its payment.
 3. Look in Xero at the invoices for the booking. Compare them with what the
-   change should bill.
+   change should bill. See the warning below about an amount settled later.
 4. Raise by hand only what is missing. If the member has already paid by card,
    never ask them to pay again.
 5. Once the change's full amount is billed, and not before, press **Resolve
@@ -1265,6 +1266,35 @@ Follow this order, so that the app cannot send its own beside yours (ALP-1179).
 
 If a message tells you to **Retry** an operation, do that instead and do not mark
 it: an operation marked non-replayable can never be sent again.
+
+**What a mark stops, and what it does not.** It stops that one invoice from being
+sent again, by **Retry**, **Retry all** or the queue. It does not stop a new
+request. Where Xero refused the invoice you marked, another amount settled later
+on the same change can still be billed at the change's full total, beside the one
+you raised by hand. So look in Xero again after any later amount on that change
+settles. If the app billed the full total, void or credit the part that is billed
+twice.
+
+**When the app asks Xero again by itself.** Where Xero never answered, and
+another amount on the same change settles within 5 minutes, the app asks Xero
+once more for that same invoice. It bills the new amount only if all of these are
+right:
+
+- the invoice stored for that attempt is word for word what was sent, and nothing
+  it is made from has changed since;
+- the request still goes under the same key, for the same booking change;
+- the invoice Xero answers with is authorised or paid, is for the same contact,
+  and has the same total and the payment that was expected.
+
+If any one of them is wrong it bills nothing more and records the new amount for
+an officer. It compares nothing else.
+
+If the app stops while it is asking, that attempt stays as running, and later as
+stuck, in **Xero Operations**. It then says which settled amount was waiting on
+it. Look in the booking's history before you bill that amount. Two gaps remain. If
+the app stops after Xero answered but before the new amount got its invoice, the
+finished row says nothing. And if you **Retry** the stuck attempt, the new attempt
+does not repeat the note, so write the amount down first.
 
 ## Settings reference
 

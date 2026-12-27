@@ -44,6 +44,7 @@ import { xeroListQuery } from "./xero-list-query"
 import type { SkippedOperation, XeroOperation } from "./types"
 import { useClubFormat } from "@/components/club-format-provider"
 import { XeroFailureExplanation } from "@/components/admin/xero-failure-explanation"
+import { XeroWaitingShareNotice } from "@/components/admin/xero-waiting-share-notice"
 import { ResolvedReversalQuestion, VoidedReversalNotice } from "./resolved-reversal-question"
 import { useResolveOperation } from "./use-resolve-operation"
 import {
@@ -596,6 +597,7 @@ export function OperationItem({
       {operation.lastErrorMessage && operation.status !== "SUCCEEDED" ? (
         <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} entityType={operation.entityType} extraInvoice={extraInvoiceFailureOf(operation)} />
       ) : null}
+      <XeroWaitingShareNotice operation={operation} />
       {creditSpentStillActive ? (
         <p className="text-xs text-muted-foreground">
           The app could not close this itself, for example the spend is unexplained or the credit note is shared. Check the credit note in Xero; any amount still owed is chased from Xero.

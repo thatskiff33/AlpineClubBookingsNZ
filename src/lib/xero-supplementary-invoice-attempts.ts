@@ -53,6 +53,12 @@ export const XERO_CREATE_TIME_LIMIT_MS = 30_000;
 export const xeroStillKnowsKey = (firstSentAt: string | null): boolean =>
   firstSentAt !== null && Date.now() - Date.parse(firstSentAt) < XERO_KEY_REPLAY_MINUTES * 60_000;
 
+/** A settled share that may be billed only once the invoice being asked for again is known to be in Xero, and is not on that invoice. */
+export interface WaitingShare {
+  reviewTaskId: string;
+  cents: number;
+}
+
 /** What a retry's row bills: the queued row it replays, the amount, and every booking change in it. */
 export interface SupplementaryRetryRecord {
   sourceId: string;
@@ -64,6 +70,11 @@ export interface SupplementaryRetryRecord {
    * the send gate read that send on the row that made it.
    */
   repeatsUnansweredSend: boolean;
+  /**
+   * The share this repeat was made for (ALP-1179), written before the call: should
+   * the process stop there, nothing else names it. Null or absent for an officer's own Retry.
+   */
+  waitingShare?: WaitingShare;
 }
 
 /** Where a create stands with Xero, stored on its row before every send. */
@@ -434,6 +445,16 @@ export function extraInvoiceFailureOf(row: Parameters<typeof isSupplementaryInvo
     earlierSendUnanswered: notInXeroYet && (holdsUnansweredSend(row.requestPayload) || retry?.repeatsUnansweredSend === true),
     nothingOfItInXero: notInXeroYet && holdsNoSend(row) && (retry === null || retry.repeatsUnansweredSend === false),
   };
+}
+
+/**
+ * ALP-1179: the settled share a repeat ended without billing, in cents, for the
+ * officer who resets or reads that row; null where it names none, is still on its
+ * way, finished, or was resolved. Safe in a browser.
+ */
+export function waitingShareCentsOf(row: { requestPayload?: unknown; status: string; staleRunning?: boolean; manuallyResolvedAt?: Date | string | null }): number | null {
+  if (row.manuallyResolvedAt || !(row.staleRunning || row.status === "FAILED" || row.status === "PARTIAL")) return null;
+  return readNumber(asRecord(asRecord(asRecord(row.requestPayload)?.[SUPPLEMENTARY_RETRY_KEY])?.waitingShare)?.cents);
 }
 
 /** Whether a send of this row that may be in Xero went under another key than `key`. Xero would raise a second invoice for `key`. */

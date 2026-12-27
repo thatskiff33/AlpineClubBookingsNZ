@@ -105,7 +105,7 @@ describe("asking Xero once more before a share is billed", () => {
     lostNinety();
     answers();
     expect(await settle()).toBe(true);
-    expect(db.retry.mock.calls).toEqual([["queued", CLUB_FORMAT_TEST, { createdByMemberId: "officer", repeatOnly: true }]]);
+    expect(db.retry.mock.calls).toEqual([["queued", CLUB_FORMAT_TEST, { createdByMemberId: "officer", repeatForShare: { reviewTaskId: "task-1", cents: 3_000 } }]]);
   });
 
   it("clicks the newest failed attempt of the key", async () => {

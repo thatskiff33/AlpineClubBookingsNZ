@@ -173,4 +173,13 @@ describe("XeroRecordActivityPanel", () => {
     expect(screen.getByText(/This invoice is already in Xero\..*recording its payment/)).toBeTruthy();
     expect(screen.queryByText(/never answered|Raise by hand/)).toBeNull();
   });
+
+  it("MUTATION: a failed repeat names the settled share that waited on it (ALP-1179)", () => {
+    const data = makeActivityData();
+    data.operations = [{ ...failedOperation, localModel: "BookingModification", localId: "mod_1", requestPayload: { supplementaryRetry: { sourceId: "op_0", cents: 9000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: true, waitingShare: { reviewTaskId: "task-30", cents: 3000 } } } }];
+
+    render(<XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />);
+
+    expect(screen.getByText(/settled share of \$30\.00/)).toBeTruthy();
+  });
 });

@@ -911,7 +911,8 @@ already be in Xero, so the app queues nothing beside it, however long ago that
 was (ALP-1154). For the first 5 minutes the app can ask Xero again for that same
 invoice without raising a second one. An amount that settles in that time makes
 it ask once. If the answer matches what was first sent, the new amount gets its
-own invoice and nobody has to check it (ALP-1179).
+own invoice and nobody has to check it (ALP-1179). What must match is listed under
+[Raise an extra invoice by hand](xero.md#raise-an-extra-invoice-by-hand).
 
 So the club does not invoice the extra automatically, and that is deliberate
 rather than an oversight. If it did, and the first invoice then went out at the
@@ -921,9 +922,11 @@ somebody to check.
 
 1. In **Xero Operations**, find the operations for the same booking change. If
    one is queued, running or waiting for a card payment, wait for it to finish.
-   Then press **Mark non-replayable** on every failed one, so the app cannot send
-   one beside yours. Leave a **PARTIAL** one alone (ALP-1179).
-2. Open the booking's invoices in Xero.
+   Then press **Mark non-replayable** on every failed one, so that none of them
+   can be sent again beside yours. Leave a **PARTIAL** one alone (ALP-1179).
+2. Open the booking's invoices in Xero. Look for one the app sent since, too: the
+   mark does not stop an amount settled later on the same change from being
+   billed at the change's full total.
 3. Compare them against the amount on the row. If they already include it,
    nothing is owed.
 4. If they fall short, raise a supplementary invoice **for that amount only** —

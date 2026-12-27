@@ -10,14 +10,17 @@
 
 /**
  * ALP-1179: said wherever an officer is sent to raise an invoice by hand. The
- * mark comes BEFORE the look in Xero: a Retry, or a share that settles while
- * they look, could otherwise still send the app's own beside theirs. A PARTIAL
- * row keeps its Retry, which only records a payment.
+ * mark comes BEFORE the look in Xero: a Retry pressed while they look could
+ * otherwise still send the app's own beside theirs. That is all a mark stops. An
+ * amount settled later on the same change is a new request: where Xero REFUSED
+ * the marked one, the enqueue still bills the change's full total, so the
+ * sentence says to look for it. A PARTIAL row keeps its Retry, which only
+ * records a payment.
  */
-const markBeforeRaising = (changes: string) =>
-  `Before you raise anything by hand, press Mark non-replayable on every failed operation for ${changes} in Xero Operations, so the app cannot send one beside yours. Leave a PARTIAL one: its invoice is already in Xero.`;
-export const MARK_BEFORE_RAISING = markBeforeRaising("this booking change");
-export const MARK_BEFORE_RAISING_FOR_CHANGES = markBeforeRaising("those booking changes");
+const markBeforeRaising = (changes: string, sameChange: string) =>
+  `Before you raise anything by hand, press Mark non-replayable on every failed operation for ${changes} in Xero Operations, so that none of them can be sent again beside yours. Leave a PARTIAL one: its invoice is already in Xero. An amount settled later on ${sameChange} can still be billed at the full total of the change, so check Xero for what the app sent.`;
+export const MARK_BEFORE_RAISING = markBeforeRaising("this booking change", "the same change");
+export const MARK_BEFORE_RAISING_FOR_CHANGES = markBeforeRaising("those booking changes", "one of them");
 /** ALP-1125: no retry can settle it, so the way out is by hand, for every failed operation of the change. The failure panel says it too. */
 export const RAISE_ONLY_WHAT_IS_MISSING =
   `${MARK_BEFORE_RAISING} Then check Xero and raise by hand only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.`;

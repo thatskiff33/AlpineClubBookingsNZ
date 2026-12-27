@@ -2072,8 +2072,9 @@ describe("retryXeroSyncOperation", () => {
       await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({ message, retryRowId: "op_retry" });
     });
 
-    // ALP-1179: a settling share's repeat (`repeatOnly`).
+    // ALP-1179: a settling share's repeat (`repeatForShare`).
     describe("asked only to repeat a send Xero never answered", () => {
+      const SHARE = { reviewTaskId: "task-30", cents: 3000 };
       const key = buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: "mod_123", priceDiffCents: 3000, changeFeeCents: 0 });
       /** The queued row's own send went at `sentAt` and was never answered. */
       const unanswered = (sentAt: string) => {
@@ -2084,9 +2085,15 @@ describe("retryXeroSyncOperation", () => {
       it("MUTATION: it is claimed with the stored send, tried once, and answers the row it ran on", async () => {
         const sentAt = new Date(Date.now() - 60_000).toISOString();
         unanswered(sentAt);
-        await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatOnly: true })).resolves.toMatchObject({ retryRowId: "op_retry" });
+        await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatForShare: SHARE })).resolves.toMatchObject({ retryRowId: "op_retry" });
         expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ tryOnce: true, retryClaim: expect.objectContaining({ repeats: expect.objectContaining({ operationId: "op_queued", invoices: [{ type: "ACCREC" }] }) }) }));
-        expect(mocks.createOperation.mock.calls[0]![0].data).toMatchObject({ requestPayload: { supplementaryRetry: { sourceId: "op_queued", repeatsUnansweredSend: true } } });
+        expect(mocks.createOperation.mock.calls[0]![0].data).toMatchObject({ requestPayload: { supplementaryRetry: { sourceId: "op_queued", repeatsUnansweredSend: true, waitingShare: SHARE } } });
+      });
+
+      it("MUTATION: an officer's own Retry of the same names no share", async () => {
+        unanswered(new Date(Date.now() - 60_000).toISOString());
+        await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+        expect(mocks.createOperation.mock.calls[0]![0].data.requestPayload.supplementaryRetry).not.toHaveProperty("waitingShare");
       });
 
       it("MUTATION: with nothing unanswered once the keys are held, it is refused and nothing is sent", async () => {
@@ -2094,7 +2101,7 @@ describe("retryXeroSyncOperation", () => {
         const [retried, queued] = await mocks.findManyOperation();
         // Xero answered it meanwhile: a plain Retry may go, a repeat has nothing to ask.
         mocks.lockKey.mockImplementationOnce(() => mocks.findManyOperation.mockResolvedValue([retried, { ...queued, requestPayload: { ...queued.requestPayload, invoices: undefined, createSending: undefined } }]));
-        await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatOnly: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("What this invoice bills changed") });
+        await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatForShare: SHARE })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("What this invoice bills changed") });
         expect(mocks.createOperation).not.toHaveBeenCalled();
         expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
       });
@@ -2103,7 +2110,7 @@ describe("retryXeroSyncOperation", () => {
         retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late", keptLateCaptureDay: "2026-06-10" });
         mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
         mocks.updateManyOperation.mockResolvedValue({ count: 1 });
-        await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatOnly: true })).rejects.toMatchObject({ status: 409 });
+        await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatForShare: SHARE })).rejects.toMatchObject({ status: 409 });
         expect(requeueWrites()).toEqual([]);
         expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
       });
