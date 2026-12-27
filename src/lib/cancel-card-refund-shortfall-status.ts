@@ -25,7 +25,7 @@ import { cardRefundStillOwedChain } from "@/lib/card-refund-still-owed-origin";
 import { paidAnotherWayCloseCents } from "@/lib/paid-another-way-close-cents";
 import type { FailedLaterCardRefund, PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { cardRefundMadeForOperation, cardRefundPaymentBeforeFailure, cardRefundSliceFilledBy, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { cardRefundMadeForOperation, failedLaterRefundMaker, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 
 type CardRefundRow = { id: string; status: PaymentRecoveryOperationStatus; attempts: number; nextRetryAt: Date | null };
 /**
@@ -338,12 +338,7 @@ async function readFailedLaterCardRefunds(
   });
   const paymentOf = (paymentId: string) => payments.find((each) => each.id === paymentId);
   const madeBy = new Map(
-    failed.map(({ row, refundId }) => {
-      const recorded = parseRefundAllocationPlan(row.allocationPlan)?.[0]?.madeByOperationId;
-      if (recorded !== undefined) return [row.id, recorded] as const;
-      const payment = paymentOf(row.paymentId);
-      return [row.id, payment ? (cardRefundSliceFilledBy(cardRefundPaymentBeforeFailure(payment, refundId), refundId)?.operation.id ?? null) : null] as const;
-    }),
+    failed.map(({ row, refundId }) => [row.id, failedLaterRefundMaker(paymentOf(row.paymentId), refundId, row.allocationPlan)] as const),
   );
   // Each failed-later row of this cancel, with the failed refund its cancel row made (the head of its chain).
   // #5535: a refund made on the row owing an undone match again is that cancel row's too.

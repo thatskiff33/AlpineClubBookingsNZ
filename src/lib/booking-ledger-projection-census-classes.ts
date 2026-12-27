@@ -587,13 +587,14 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
   // #5355: a hand-back dismissed as raised in error (a duplicate, or a refund recorded elsewhere) may be money another
   // task or line already accounts for, so the residual is tried with it counted and then, where that differs, without.
   const dismissedCents = [...new Set([handBacks("DISMISSED"), handBacks("DISMISSED", (task) => task.dismissalOutcome !== "RAISED_IN_ERROR")])];
+  const appealKeys = new Set(row.appeals.flatMap((appeal) => appeal.recoveryKeys ?? []));
   const inFlightRefund = row.recoveryOperations
     .filter(
       (operation) =>
         (operation.type === "REFUND_BOOKING_MODIFICATION" || operation.type === "REFUND_SUPERSEDED_PAYMENT") &&
         isPaymentRecoveryOperationInFlight(operation) &&
         // #4120: an appeal's card refund (its own, or the organiser card's) is not the cancel's.
-        !isAppealRefundRecoveryKey(operation.idempotencyKey),
+        !isAppealRefundRecoveryKey(operation.idempotencyKey) && !appealKeys.has(operation.idempotencyKey),
     )
     // #4117: less the slices its plan marks made - those are on the ledger already.
     .reduce((sum, operation) => sum + cardRefundOperationUnmadeCents(operation), 0);

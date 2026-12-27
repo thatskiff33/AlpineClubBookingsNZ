@@ -241,7 +241,7 @@ describe("what has become of the latest appeal", () => {
 
   it("is never an older appeal's, and is null with no appeal", async () => {
     handBack("rr-2", { status: "OPEN" });
-    expect((await historyFor(cancelled([appeal("rr-3"), appeal("rr-2")]))).latestAppealOutcome).toMatchObject({ refundedAmountCents: 8000, bankOrCashOwedAmountCents: 0 });
+    expect((await historyFor(cancelled([appeal("rr-3"), appeal("rr-2")]))).latestAppealOutcome).toMatchObject({ refundedAmountCents: 0, unverifiedAmountCents: 8000, bankOrCashOwedAmountCents: 0 });
     expect((await historyFor(cancelled([]))).latestAppealOutcome).toBeNull();
   });
 });

@@ -172,7 +172,7 @@ export type BookingLedgerCensusRow = {
    * (`readApprovedAppealOutcomes`, `approvedAppealRefundedCents`) - by card or
    * by its own completed hand-back. A declined or pending request is not here.
    */
-  appeals: ReadonlyArray<{ id: string; refundedCents: number }>;
+  appeals: ReadonlyArray<{ id: string; refundedCents: number; recoveryKeys?: readonly string[] }>;
   /**
    * #3854: for a child its group organiser settled, the group's settlement —
    * what its `GROUP_SETTLEMENT` lines were posted from — and whether the

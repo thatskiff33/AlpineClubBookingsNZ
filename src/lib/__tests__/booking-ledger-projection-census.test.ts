@@ -42,6 +42,7 @@ import {
   buildDuplicateCaptureRefundRecoveryIdempotencyKey,
   buildEditFinancialReviewRefundRecoveryIdempotencyKey,
   buildRefundRequestRefundRecoveryIdempotencyKey,
+  buildCardRefundFailedLaterRecoveryKey,
   isBookingCancelCardRefundRecoveryKey,
 } from "@/lib/payment-recovery-keys";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
@@ -2433,6 +2434,21 @@ describe("#4120: a paid refund appeal on a cancelled booking is REFUND_APPEAL_PA
     };
     expect(identity(retrying, "PRICE")).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "REFUND_APPEAL_PAID", cents: -4_000 }] });
     expect(disagreements(retrying)).toEqual([]);
+  });
+
+  it("only the $40 still paid explains PRICE when $10 of an appeal failed later", () => {
+    const subject = cardAppeal(4_000);
+    const key = buildCardRefundFailedLaterRecoveryKey(["re", "failed"].join("_"));
+    const retrying: BookingLedgerCensusRow = {
+      ...subject,
+      appeals: [{ id: "rr1", refundedCents: 4_000, recoveryKeys: [key] }],
+      recoveryOperations: [...subject.recoveryOperations, {
+        type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 0, nextRetryAt: LATER,
+        amountCents: 1_000, idempotencyKey: key, paymentId: "pay-3583", paymentIntentId: "pi-3583",
+        allocationPlan: [{ paymentTransactionId: "t1", amountCents: 1_000, madeByOperationId: "original" }],
+      }],
+    };
+    expect(identity(retrying, "PRICE")).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "REFUND_APPEAL_PAID", cents: -4_000 }] });
   });
 
   it("MUTATION: an appeal card refund closed as paid another way in part agrees once the unpaid part is read as not refunded", () => {

@@ -90,10 +90,16 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    out and a line under it says it was declined (#5740). See
    [Payments](payments.md#pay-back-a-refund-for-a-cash-booking).
 
-   **What the member sees.** Their booking page and any connected AI app follow
-   the same tasks (ALP-1192). "Refunded" in their appeal list is this screen's
-   figure, so a card refund that failed later can still be counted in both. The
-   Cancellation Outcome card leaves that figure off for now. Lines say what is
+   **What counts as refunded.** The appeal list, Cancellation Outcome card and
+   connected AI apps use the same figure as this screen. If a card refund fails
+   later, the part owed again drops out of **Refunded** until it is paid.
+   Appeals share the payment's remaining balance, newest first, even across pages.
+   If the card plan fell short or an older internet banking appeal has no task,
+   the amount without a recorded refund is shown separately. Check the payment
+   records with the treasurer before paying it. A short card plan creates no
+   task for the difference.
+
+   **What the member sees.** Lines say what is
    still to be refunded by bank transfer or in cash, how much of a card refund
    has not been confirmed as made, what was declined, and what is not being
    paid under this appeal because the club closed it: raised in error,

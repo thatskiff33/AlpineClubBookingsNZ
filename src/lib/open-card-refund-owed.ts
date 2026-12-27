@@ -584,6 +584,12 @@ export function cardRefundPaymentBeforeFailure(payment: CardRefundOwedPaymentRow
   };
 }
 
+export function failedLaterRefundMaker(payment: CardRefundOwedPaymentRow | undefined, refundId: string, allocationPlan: unknown): string | null {
+  const recorded = parseRefundAllocationPlan(allocationPlan)?.[0]?.madeByOperationId;
+  if (recorded !== undefined) return recorded;
+  return payment ? (cardRefundSliceFilledBy(cardRefundPaymentBeforeFailure(payment, refundId), refundId)?.operation.id ?? null) : null;
+}
+
 /**
  * #4145 (`INV-PAY-134`): what the recorded refunds made of one operation's
  * slices - marked or matched, by the attribution the owed figure runs - and

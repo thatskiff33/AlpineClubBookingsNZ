@@ -2,7 +2,6 @@ import type { Prisma } from "@prisma/client";
 
 import { cardRefundStillOwedSource, type CardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
-import { parseRefundAllocationPlan } from "@/lib/refund-allocation-plan";
 
 /**
  * #4516 review M4 (`INV-SSOT`): THE ROW A STILL-OWED REST WAS FIRST OWED ON. A part "Paid another way" close that
@@ -126,37 +125,4 @@ export async function cardRefundCarriedTo<Row extends { id: string; idempotencyK
     if (sourceId) to.set(sourceId, [...(to.get(sourceId) ?? []), row]);
   }
   return to;
-}
-
-/**
- * #5535: every row raised because a refund of one of these rows failed
- * (`madeByOperationId`), and every row raised for one of those in turn. One debt
- * can have two refunds in Stripe - the app's own, whose reply was lost, and a
- * dashboard refund that answered it. When the second fails, its debt moves to a
- * row of its own, and an officer may pay THAT row by bank before the first fails
- * too. The close is then on the raised row, not on the row that made the refund.
- * Where an Undo moved a maker's own debt is `movedDebt`'s to say, slice by slice:
- * a row an Undo raised names its maker too, but only for the version before this
- * one, and following it would hold another part of that maker's refund that fails.
- * Appeal outcomes supply the explicit carry links too: they follow the whole appeal, not one slice.
- * No Undo moves a debt off a raised row: a failed-later row refuses it (`closedMatchUndo`).
- */
-export function rowsRaisedFor(
-  rows: ReadonlyArray<Pick<CardRefundStillOwedOrigin, "id" | "idempotencyKey" | "allocationPlan">>,
-  makerIds: ReadonlyArray<string | null>,
-  carriedFrom?: ReadonlyMap<string, string>,
-): string[] {
-  const makers = new Set(makerIds);
-  const raised = new Set<string>();
-  for (let before = -1; before !== raised.size; ) {
-    before = raised.size;
-    for (const row of rows) {
-      const origin = carriedFrom?.get(row.idempotencyKey);
-      if (origin && (makers.has(origin) || raised.has(origin))) raised.add(row.id);
-      if (raised.has(row.id) || cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer") continue;
-      const madeBy = (parseRefundAllocationPlan(row.allocationPlan) ?? []).flatMap((slice) => slice.madeByOperationId ?? []);
-      if (madeBy.some((id) => makers.has(id) || raised.has(id))) raised.add(row.id);
-    }
-  }
-  return [...raised];
 }

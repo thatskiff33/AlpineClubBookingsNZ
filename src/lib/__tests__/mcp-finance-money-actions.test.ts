@@ -789,6 +789,7 @@ describe("list_refund_requests", () => {
       args: { status: "PENDING", page: 2, pageSize: 10 },
     });
     expect(JSON.stringify(connection)).not.toMatch(/aroha@example\.org|pi_secret_ref|noEmails/);
+    expect(findMcpAction("list_refund_requests")!.summary).toContain("`unverifiedAmountCents` has no refund on record");
     expect(browser).toMatchObject({
       data: [
         {

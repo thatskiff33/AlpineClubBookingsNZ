@@ -49,7 +49,7 @@
 import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { readCardRefundCarriedFrom, rowsRaisedFor } from "@/lib/card-refund-still-owed-origin";
+import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import {
   cardRefundPaidAnotherWayClosesWhere,
@@ -60,13 +60,14 @@ import {
 import {
   cardRefundSentAfterPaidAnotherWay,
   cardRefundSlicesByOperation,
+  failedLaterRefundMaker,
   openCardRefundOwedCents,
   parseRefundAllocationPlan,
   unsentSliceCents,
   type CardRefundOperationRow,
 } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
-import { buildOrganiserChildAppealRefundKey, buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { buildOrganiserChildAppealRefundKey, buildRefundRequestRefundRecoveryIdempotencyKey, cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
 import { memberAppealOutcome, type ApprovedAppealOutcome, type MemberAppealOutcome } from "@/lib/refund-request-card-refund-copy";
 
 const NOTHING_OWED: ApprovedAppealOutcome = {
@@ -114,10 +115,17 @@ function isAppealRefundRow(operation: { idempotencyKey: string }, requestId: str
 
 type OutcomeStore = Pick<PrismaClient, "payment" | "auditLog" | "manualRefundTask" | "cardRefundDashboardAnswer">;
 
-function plannedCardCents(metadata: unknown): number | undefined {
-  if (!metadata || typeof metadata !== "object" || !("cardRefundPlannedCents" in metadata)) return undefined;
-  const cents = metadata.cardRefundPlannedCents;
-  return typeof cents === "number" && Number.isSafeInteger(cents) && cents >= 0 ? cents : undefined;
+function recordedCardPart(metadata: unknown, approved: number, internetBanking: boolean, operation: CardRefundOperationRow | null): number {
+  const audit = metadata as { cardRefundPlannedCents?: unknown; bankTransferCents?: unknown; cardRefundOwedCents?: unknown } | null;
+  const planned = audit?.cardRefundPlannedCents;
+  if (operation) {
+    return typeof planned === "number" && Number.isSafeInteger(planned) && planned >= 0
+      ? Math.min(planned, operation.amountCents)
+      : operation.amountCents;
+  }
+  const bank = audit?.bankTransferCents;
+  if (internetBanking && audit?.cardRefundOwedCents === 0 && typeof bank === "number" && Number.isSafeInteger(bank) && bank >= 0 && bank <= approved) return approved - bank;
+  return 0;
 }
 
 function isApproved(request: { status: string }) {
@@ -155,13 +163,17 @@ export async function readAppealHandBacks(
   return outcomes;
 }
 
-export async function readApprovedAppealOutcomes(
-  db: OutcomeStore,
-  requests: ReadonlyArray<{ id: string; status: string; booking: { payment: { id: string } | null } }>,
-): Promise<Map<string, ApprovedAppealOutcome>> {
+type AppealRequest = { id: string; status: string; approvedAmountCents?: number | null; booking: { payment: { id: string } | null } };
+
+export async function readApprovedAppealOutcomes(db: OutcomeStore, requests: readonly AppealRequest[]) {
+  return (await readApprovedAppealEvidence(db, requests)).outcomes;
+}
+
+export async function readApprovedAppealEvidence(db: OutcomeStore, requests: readonly AppealRequest[]) {
   const approved = requests.filter(isApproved);
   const outcomes = new Map<string, ApprovedAppealOutcome>();
-  if (approved.length === 0) return outcomes;
+  const recoveryKeys = new Map<string, string[]>();
+  if (approved.length === 0) return { outcomes, recoveryKeys };
   const paymentIds = [...new Set(approved.flatMap((request) => (request.booking.payment ? [request.booking.payment.id] : [])))];
   const [payments, handBacks] = await Promise.all([
     paymentIds.length
@@ -170,11 +182,15 @@ export async function readApprovedAppealOutcomes(
           select: {
             id: true,
             source: true,
-            booking: { select: { refundRequests: {
-              where: { status: "APPROVED" },
-              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-              select: { id: true, approvedAmountCents: true },
-            } } },
+            booking: {
+              select: {
+                refundRequests: {
+                  where: { status: "APPROVED" },
+                  orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+                  select: { id: true, approvedAmountCents: true },
+                },
+              },
+            },
             status: true,
             amountCents: true,
             refundedAmountCents: true,
@@ -198,6 +214,8 @@ export async function readApprovedAppealOutcomes(
     readCardRefundCarriedFrom(db, payments.flatMap((payment) => payment.recoveryOperations.map((row) => row.idempotencyKey))),
   ]);
   const metadata = new Map(audits.map((audit) => [audit.entityId, audit.metadata]));
+  const cardParts = new Map<string, number>();
+  const approvedAmounts = new Map(approved.map((request) => [request.id, request.approvedAmountCents]));
 
   // #4120: an appeal's card refund closed as paid another way is SUCCEEDED; its close's task says how much.
   const closedRows = new Map<string, { requestId: string; cardAfterCloseCents: number }>();
@@ -206,30 +224,36 @@ export async function readApprovedAppealOutcomes(
     // Each appeal's card refund: its recovery row, or the operation its audit records.
     const unqueued = new Map<string, CardRefundOperationRow>();
     const rowsByRequest = new Map<string, typeof payment.recoveryOperations>();
+    const children = new Map<string, typeof payment.recoveryOperations>();
+    for (const row of payment.recoveryOperations) {
+      const refundId = cardRefundFailedLaterRefundId(row.idempotencyKey);
+      const parent = refundId ? failedLaterRefundMaker(payment, refundId, row.allocationPlan) : carriedFrom.get(row.idempotencyKey);
+      if (parent) children.set(parent, [...(children.get(parent) ?? []), row]);
+    }
     for (const request of appeals) {
       const row = payment.recoveryOperations.find((each) => isAppealRefundRow(each, request.id));
       const operation = row ? null : unqueuedOperation(request.id, metadata.get(request.id));
       if (operation) unqueued.set(request.id, operation);
       if (row) {
-        const ids = new Set([row.id, ...rowsRaisedFor(payment.recoveryOperations, [row.id], carriedFrom)]);
-        rowsByRequest.set(request.id, payment.recoveryOperations.filter((each) => ids.has(each.id)));
+        const family = new Set([row]);
+        for (const each of family) {
+          for (const child of children.get(each.id) ?? []) family.add(child);
+        }
+        rowsByRequest.set(request.id, [...family]);
       }
-      const handBack = handBacks.get(request.id);
-      if (!handBack) continue;
-      const planned = plannedCardCents(metadata.get(request.id)) ??
-        (payment.source === "INTERNET_BANKING" ? row?.amountCents ?? operation?.amountCents ?? 0 : undefined);
-      if (planned !== undefined) {
-        const bank = handBack.handBackOwedCents + handBack.handBackDismissedCents + handBack.completedCents;
-        const gap = Math.max(0, (request.approvedAmountCents ?? 0) - planned - bank);
-        if (gap) outcomes.set(request.id, { ...NOTHING_OWED, unverifiedAmountCents: gap });
-      }
+      const amount = approvedAmounts.get(request.id) ?? request.approvedAmountCents ?? 0;
+      approvedAmounts.set(request.id, amount);
+      cardParts.set(request.id, recordedCardPart(metadata.get(request.id), amount, payment.source === "INTERNET_BANKING", row ?? operation));
     }
     const owing = { ...payment, recoveryOperations: [...payment.recoveryOperations, ...unqueued.values()] };
     const slicesById = new Map(cardRefundSlicesByOperation(owing).map(({ operation, slices }) => [operation.id, slices]));
     const rowsOf = (requestId: string) => rowsByRequest.get(requestId) ?? [];
     const succeeded = new Map<string, string>();
     for (const request of appeals) {
-      if (handBacks.has(request.id)) for (const row of rowsOf(request.id)) if (row.status === PaymentRecoveryOperationStatus.SUCCEEDED) succeeded.set(row.id, request.id);
+      if (!handBacks.has(request.id)) continue;
+      const rows = rowsOf(request.id);
+      recoveryKeys.set(request.id, rows.map((row) => row.idempotencyKey));
+      for (const row of rows) if (row.status === PaymentRecoveryOperationStatus.SUCCEEDED) succeeded.set(row.id, request.id);
     }
     // A refund Stripe made before a close and recorded after it went back by card too (paid twice).
     const cardAfterClose = succeeded.size ? cardRefundSentAfterPaidAnotherWay(owing, new Set(succeeded.keys())) : new Map<string, number>();
@@ -248,7 +272,7 @@ export async function readApprovedAppealOutcomes(
         slices.filter((slice) => slice.stripeKeySuffix).reduce((sum, slice) => sum + unsentSliceCents(slice), 0),
       );
       outcomes.set(request.id, {
-        ...(outcomes.get(request.id) ?? NOTHING_OWED),
+        ...NOTHING_OWED,
         cardRefundState: audited ? "not_queued" : open.some(isPaymentRecoveryOperationInFlight) ? "retrying" : "dead",
         cardRefundOwedCents: owedCents,
         ...(!audited ? {} : { cardRefundRefusedCents: refusedCents, cardRefundUnansweredCents: owedCents - refusedCents }),
@@ -273,10 +297,12 @@ export async function readApprovedAppealOutcomes(
     if (unpaidCents > 0) outcomes.set(requestId, { ...outcome, cardRefundClosedUnpaidCents: outcome.cardRefundClosedUnpaidCents + unpaidCents });
   }
 
-  for (const [requestId, { completedCents: _completed, ...handBack }] of handBacks) {
-    outcomes.set(requestId, { ...(outcomes.get(requestId) ?? NOTHING_OWED), ...handBack });
+  for (const [requestId, { completedCents, ...handBack }] of handBacks) {
+    const bank = handBack.handBackOwedCents + handBack.handBackDismissedCents + completedCents;
+    const unverifiedAmountCents = Math.max(0, (approvedAmounts.get(requestId) ?? 0) - (cardParts.get(requestId) ?? 0) - bank);
+    outcomes.set(requestId, { ...(outcomes.get(requestId) ?? NOTHING_OWED), ...handBack, unverifiedAmountCents });
   }
-  return outcomes;
+  return { outcomes, recoveryKeys };
 }
 
 /**
@@ -289,7 +315,7 @@ export async function readMemberAppealOutcomes(
   requests: ReadonlyArray<{ id: string; status: string; approvedAmountCents: number | null }>,
 ): Promise<Map<string, MemberAppealOutcome>> {
   const booking = { payment: paymentId === null ? null : { id: paymentId } };
-  const outcomes = await readApprovedAppealOutcomes(db, requests.map(({ id, status }) => ({ id, status, booking })));
+  const outcomes = await readApprovedAppealOutcomes(db, requests.map((request) => ({ ...request, booking })));
   return new Map(requests.map((request) => [request.id, memberAppealOutcome(request.approvedAmountCents, outcomes.get(request.id) ?? NOTHING_OWED)]));
 }
 
