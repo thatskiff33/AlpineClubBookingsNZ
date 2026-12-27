@@ -40,7 +40,7 @@ import {
   storedRefundNoteLinks,
   type StoredRefundNoteLink,
 } from "@/lib/xero-refund-note-retirement-claim";
-import { isRefundNoteLinkOf, readRefundNoteRaisingRow, REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
+import { isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, readRefundNoteRaisingRow, REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { createPinnedXeroReader, XERO_CONNECTION_CHANGED_MESSAGE } from "@/lib/xero-revived-refund-note-reader";
 import { requireConnection, XeroSyncNowError } from "@/lib/xero-sync-now";
 
@@ -289,19 +289,38 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
     } catch (error) {
       // What did commit is recounted and recorded beside the failure, which is the one the officer hears.
       if (changed) await recountAndRecord().catch((cause: unknown) => logger.error({ err: cause, creditNoteId }, "Could not record the totals after an undo that stopped part way (#5678)"));
-      throw error;
+      throw changed ? stoppedPartWay(error, audit.closedTaskIds.length) : error;
     }
     const after = await recountAndRecord();
-    return { ...audit, message: undoneMessage(audit, note, after, input.format) };
+    // Xero voided the note, or an officer retired it again, before the recount read it: the records say so already.
+    const now = (await storedRefundNoteLinks(creditNoteId, prisma)).find((row) => row.id === link.id);
+    return { ...audit, message: undoneMessage(audit, note, after, now ?? null, input.format) };
   } catch (error) {
     throw new UndoRetirementError(error, audit);
   }
 }
 
-function undoneMessage(audit: UndoRetirementAudit, note: VerifiedHandMadeRefundNote, after: Totals, format: ClubFormat): string {
+/**
+ * A refusal that came after part of the undo had committed. Each refusal says its own step changed nothing, which would
+ * read as the whole undo's. Any other error keeps the route's own words.
+ */
+function stoppedPartWay(error: unknown, closedItems: number): unknown {
+  if (!(error instanceof ManualBookingPaymentError)) return error;
+  const done = closedItems === 0
+    ? "Some of the credit note's records were put back and stay back."
+    : closedItems === 1
+      ? '1 "Refund to re-confirm" item was closed and stays closed.'
+      : `${closedItems} "Refund to re-confirm" items were closed and stay closed.`;
+  return new ManualBookingPaymentError(`Refresh the page: the undo stopped part way. ${done} The step that stopped it changed nothing more: ${error.message}`, error.status);
+}
+
+function undoneMessage(audit: UndoRetirementAudit, note: VerifiedHandMadeRefundNote, after: Totals, now: StoredRefundNoteLink | null, format: ClubFormat): string {
   const items = audit.closedTaskIds.length;
+  const cancelled = now !== null && isRefundCreditNoteLinkCancelledInXero(now.metadata);
   return [
-    `Credit note ${note.creditNoteNumber} counts again, for ${formatCents(note.amountCents, format)} refunded.`,
+    cancelled
+      ? `Credit note ${note.creditNoteNumber} was ${isStandingRetirement(now) ? "retired again" : "voided in Xero"} while its retirement was being undone, so it does not count. Its refund will be asked about again, on the refund list or Stuck States.`
+      : `Credit note ${note.creditNoteNumber} counts again, for ${formatCents(note.amountCents, format)} refunded.`,
     `The payment shows ${formatCents(after.refundedAmountCents, format)} refunded.`,
     ...(items > 0 ? [items === 1 ? 'The "Refund to re-confirm" item is closed.' : `${items} "Refund to re-confirm" items are closed.`] : []),
     ...(audit.recounted ? [] : ["The app could not finish checking its totals against Xero. Open the booking and use Sync from Xero now."]),

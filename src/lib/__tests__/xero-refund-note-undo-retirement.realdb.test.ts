@@ -531,6 +531,39 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(club.snapshot()).toEqual(xero);
     });
 
+    it("MUTATION (scope): a review's own note on the same booking change does not stop the edit's note coming back; a fresh one for the edit does", async () => {
+      const noteId = await alexsRefund();
+      await alsoModificationNote(noteId);
+      const taskId = await retiredFollowedUpAndReconnected(noteId);
+      const beside = (id: string, metadata: Record<string, unknown>) => db.xeroObjectLink.create({ data: {
+        localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}${id}`, xeroObjectNumber: "CN-0130", role: "MODIFICATION_CREDIT_NOTE", active: true,
+        createdAt: new Date(), metadata: { status: "AUTHORISED", total: 30, ...metadata },
+      } });
+      const fresh = await beside("fresh", {});
+      expect((await refusal(undo({ taskId }))).message).toContain("another credit note was recorded for the same booking change");
+      await db.xeroObjectLink.delete({ where: { id: fresh.id } });
+      await beside("review", { reviewTaskId: `${P}review` });
+      await undo({ taskId });
+      expect((await linkOf(noteId, { localId: MODIFICATION_ID })).metadata).toMatchObject({ status: "AUTHORISED" });
+      await expectOneRefund(noteId, ["COMPLETED"]);
+    });
+
+    it.each(["PENDING", "FAILED"])("MUTATION (%s create): a second note still to be made for the booking change stops the undo until it is settled", async (status) => {
+      const noteId = await alexsRefund();
+      await alsoModificationNote(noteId);
+      const taskId = await retiredFollowedUpAndReconnected(noteId);
+      const { XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE } = await import("@/lib/xero-operation-outbox-payload");
+      const waiting = await db.xeroSyncOperation.create({ data: {
+        direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "BookingModification", localId: MODIFICATION_ID, status,
+        queueType: XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE, requestPayload: { queueType: XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE, refundAmountCents: REFUND },
+      } });
+      expect((await refusal(undo({ taskId }))).message).toContain("Another credit note for this booking change is waiting to be made in Xero");
+      await expectStillAsking();
+      await db.xeroSyncOperation.update({ where: { id: waiting.id }, data: { status: "FAILED", manuallyResolvedAt: new Date() } });
+      await undo({ taskId });
+      await expectOneRefund(noteId, ["COMPLETED"]);
+    });
+
     it("MUTATION (refund request): the note a refund request made for itself", async () => {
       await paid();
       const noteId = await clubNote("request", REFUND);
@@ -792,6 +825,17 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await voiding;
       expect((await undone).message).toContain("has since been voided in Xero");
       await expectStillAsking();
+    });
+
+    it("MUTATION (void before the recount): Xero voids the note after the check, and the officer is told it does not count", async () => {
+      const taskId = await retiredFollowedUpAndReconnected(noteId);
+      liveRead.after = async () => club.voidCreditNote(noteId);
+      const result = await undo({ taskId });
+      expect(result.message).toContain(`Credit note ${NUMBER} was voided in Xero while its retirement was being undone, so it does not count.`);
+      expect(await books()).toMatchObject({ liveNotes: [], noted: 0 });
+      // As the officer was told, the refund is asked about again.
+      expect(await nightly(noteId)).toMatchObject({ outcome: "undone", amountCents: REFUND });
+      await expectStillAsking(["COMPLETED", "OPEN"]);
     });
 
     it("undo first: a later void takes the refund out again and the nightly follow-up asks again", async () => {

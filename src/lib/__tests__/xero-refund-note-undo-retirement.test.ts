@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Link = {
   id: string; localModel: string; localId: string; xeroObjectType: string; xeroObjectId: string; xeroObjectNumber: string | null;
-  role: string; active: boolean; metadata: Record<string, unknown>; createdAt: Date; updatedAt: Date;
+  role: string; active: boolean; metadata: Record<string, unknown>; createdAt: Date;
 };
 type Task = { id: string; paymentId: string | null; creditNoteId: string; status: string; amountCents: number | null; kind: string; occurrenceKey: string; reviewContext: unknown };
 type ResolveInput = { taskId: string; resolution: string; note: string; actingMemberId: string; bankRefundVoidAnswer: { answer: string; note: { creditNoteId: string; amountCents: number } } };
@@ -115,7 +115,7 @@ const retiredMetadata = (dollars = 120) => ({ status: "DELETED", total: dollars,
 function link(over: Partial<Link> = {}): Link {
   return {
     id: "link-1", localModel: "Payment", localId: "pay-1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", xeroObjectNumber: "CN-0120",
-    role: "REFUND_CREDIT_NOTE", active: false, metadata: retiredMetadata(), createdAt: new Date("2026-06-01T00:00:00.000Z"), updatedAt: new Date("2026-06-30T00:00:00.000Z"), ...over,
+    role: "REFUND_CREDIT_NOTE", active: false, metadata: retiredMetadata(), createdAt: new Date("2026-06-01T00:00:00.000Z"), ...over,
   };
 }
 /** A "Refund to re-confirm" the nightly follow-up raised when it took the retired note's bank refund back out. */
@@ -287,6 +287,26 @@ describe("the $120 refund note retired by mistake (#5678, INV-PAY-186)", () => {
     expect(result.recounted).toBe(false);
     expect(result.message).toContain("The app could not finish checking its totals against Xero. Open the booking and use Sync from Xero now.");
     expect(stored("link-1").active).toBe(true);
+  });
+});
+
+describe("the note stopped counting again before the closing check read it", () => {
+  const during = (status: string, marked: boolean) => h.recount.mockImplementation(async () => {
+    const row = stored("link-1");
+    row.active = false;
+    row.metadata = { ...(marked ? retiredMetadata() : { total: 120 }), status };
+    return true;
+  });
+
+  it("MUTATION: says Xero voided it, never that it counts again", async () => {
+    h.tasks = [followUp()];
+    during("VOIDED", false);
+    expect((await undo({ taskId: "task-1" })).message).toBe('Credit note CN-0120 was voided in Xero while its retirement was being undone, so it does not count. Its refund will be asked about again, on the refund list or Stuck States. The payment shows $0.00 refunded. The "Refund to re-confirm" item is closed.');
+  });
+
+  it("MUTATION: says it was retired again", async () => {
+    during("DELETED", true);
+    expect((await undo()).message).toContain("Credit note CN-0120 was retired again while its retirement was being undone, so it does not count.");
   });
 });
 
@@ -514,7 +534,8 @@ describe("another writer acting beside the undo", () => {
       throw new ManualBookingPaymentError("This refund cannot be put back on the payment's records, so its credit note's retirement was not undone. Nothing was changed.", 409);
     });
     const failed = await refusal(undo({ taskId: "task-1" }));
-    expect(failed).toMatchObject({ status: 409, message: expect.stringContaining("cannot be put back on the payment's records"), audit: { closedTaskIds: ["task-1"], recounted: true } });
+    // The officer reads what is done first: the refusal's own "Nothing was changed" is that step's alone.
+    expect(failed).toMatchObject({ status: 409, message: `Refresh the page: the undo stopped part way. 1 "Refund to re-confirm" item was closed and stays closed. The step that stopped it changed nothing more: This refund cannot be put back on the payment's records, so its credit note's retirement was not undone. Nothing was changed.`, audit: { closedTaskIds: ["task-1"], recounted: true } });
     expect(h.recount).toHaveBeenCalledTimes(1);
 
     // The records as they stand after the part that committed travel with the failure (F5 of the review).
