@@ -1419,9 +1419,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **The next full reading** takes the task's cents, or its receipt's if more, off
   the cash while all its payments are listed. Then all is owed, the key gaining
   `:after:` and the task closed last, or that key's holder if never arrived too;
-  `:changed:` and the holder if it predates that close or its payments are not
-  all listed. If only another
-  recorded payment went, the mistake is owed again.
+  `:changed:` and the holder if it, or such a close after it, has a payment
+  gone. If only another recorded payment went, the mistake is owed again.
 - **"Raised in error" stays dealt with for ever**: credit may be by
   hand. If its payments changed or are unrecorded, finance editors are told
   once (`ib_late_cash_unproved`); again only for a payment no notice listed or,

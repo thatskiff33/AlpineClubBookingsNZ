@@ -717,6 +717,34 @@ async function putBack(taskId: string): Promise<unknown> {
       await expectBooks({ netCents: 0, receivedCents: 36_000, refundedCents: 0, owedCents: 24_000 });
     });
 
+    it("MUTATION CLOSED TWICE, STILL IN XERO: a second close uncounts nothing new while the mistake is listed, so 40 dollars returned from another task put back for less are not owed again", async () => {
+      const hundred = { id: `${PREFIX}-real-100`, cents: 10_000 };
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      await dateEntries(mistakeId, { dismissReason: "never-arrived" }, at(20));
+      // A first receipt from before receipts said how they were sized: only the tasks say what was dealt with.
+      await prisma.paymentTransaction.updateMany({ where: { paymentId: PAYMENT_ID, amountCents: FIRST.cents }, data: { reason: null } });
+      await deliverPayments([FIRST, MISTAKE, hundred]);
+      const real = await newestTask();
+      expect(real).toMatchObject({ status: "OPEN", amountCents: 10_000 });
+      await prisma.manualRefundTask.update({ where: { id: real.id }, data: { createdAt: at(21) } });
+
+      await close(real.id, "raised-in-error");
+      await prisma.paymentTransaction.update({ where: { id: real.lateCashReceiptId! }, data: { refundedAmountCents: 4_000 } });
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 4_000 } });
+      await putBack(real.id);
+      expect(await taskNow(real.id)).toMatchObject({ status: "OPEN", amountCents: 6_000, raisedAmountCents: 6_000 });
+
+      await putBack(mistakeId);
+      await dateEntries(mistakeId, "reopen", at(22));
+      await close(mistakeId, "never-arrived");
+      await prisma.manualRefundTask.update({ where: { id: mistakeId }, data: { completedAt: at(23) } });
+      await dateEntries(mistakeId, { dismissReason: "never-arrived" }, at(23));
+      const settled = await tasksNow();
+      await deliverPayments([FIRST, MISTAKE, hundred]);
+      expect(await tasksNow()).toEqual(settled);
+    });
+
     it("MUTATION PAID BACK: refused once some of the transfer is recorded as returned, and nothing changes", async () => {
       await mistakeRaised("ORGANISATION");
       const [first, mistake] = await tasksNow();

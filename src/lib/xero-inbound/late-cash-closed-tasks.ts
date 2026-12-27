@@ -120,12 +120,12 @@ function latestNeverArrivedClose(tasks: readonly LateCashTaskRow[]): ReturnType<
 
 /**
  * What the next key names when `holder` has this one, or null when the holder answers for the cash there now. One raised
- * before the latest never-arrived close cannot: a task put back and closed so again uncounts its cents a second time,
- * and the holder was sized while they still counted.
+ * before `uncountedAt` cannot: a task put back and closed as never arrived again uncounts its cents a second time, and
+ * the holder was sized while they still counted.
  */
-function pastHolder(holder: LateCashTaskRow, listedIds: readonly string[] | null, latestCloseAt: Date): LateCashKeyAfter | null {
+function pastHolder(holder: LateCashTaskRow, listedIds: readonly string[] | null, uncountedAt: Date | undefined): LateCashKeyAfter | null {
   if (isClosedAsNeverArrived(holder)) return { neverArrived: holder.id };
-  if (holder.createdAt < latestCloseAt) return { paymentsChanged: holder.id };
+  if (uncountedAt && holder.createdAt < uncountedAt) return { paymentsChanged: holder.id };
   // One with no payments recorded cannot say, so it answers: owing nothing is the safe reading.
   return listedIds !== null && holder.lateCashXeroPaymentIds.length > 0 && !stillListed(holder, listedIds) ? { paymentsChanged: holder.id } : null;
 }
@@ -133,9 +133,10 @@ function pastHolder(holder: LateCashTaskRow, listedIds: readonly string[] | null
 /**
  * The next task's key. Once a task was closed as never arrived, a total can come round again as other money: a mistake
  * left in Xero counted towards an earlier total, and now it is gone and a real payment of its size is there. So a key
- * is not the end of it when its task never arrived either, was raised before the latest such close, or was raised for
- * payments the invoice no longer lists: the key then names that task, and what is owed is still only the cash above
- * everything dealt with.
+ * is not the end of it when its task never arrived either, was raised before the latest such close whose payments have
+ * left the invoice, or was raised for payments the invoice no longer lists: the key then names that task, and what is
+ * owed is still only the cash above everything dealt with. A close whose payments are all still listed uncounts nothing
+ * new, because its cents come off the invoice's cash as well.
  *
  * With none closed so, one key for each total stands, whatever the payments: nothing a task was raised for has been
  * uncounted, so a total held already can only owe again what an officer's reopen lowered it by.
@@ -143,12 +144,14 @@ function pastHolder(holder: LateCashTaskRow, listedIds: readonly string[] | null
 export function nextLaterCashOccurrenceKey(tasks: readonly LateCashTaskRow[], paymentId: string, cash: InvoiceCash): string {
   const latest = latestNeverArrivedClose(tasks);
   if (latest === null) return laterCashHandBackOccurrenceKey(paymentId, cash.knownCents, null);
+  const listedIds = listedIdsOf(cash);
+  const uncountedAt = latestNeverArrivedClose(tasks.filter((task) => !stillListed(task, listedIds)))?.createdAt;
   let after: LateCashKeyAfter | null = { neverArrived: latest.id };
   let key = "";
   while (after !== null) {
     key = laterCashHandBackOccurrenceKey(paymentId, cash.knownCents, after);
     const holder = tasks.find((task) => task.occurrenceKey === key);
-    after = holder ? pastHolder(holder, listedIdsOf(cash), latest.createdAt) : null;
+    after = holder ? pastHolder(holder, listedIds, uncountedAt) : null;
   }
   return key;
 }

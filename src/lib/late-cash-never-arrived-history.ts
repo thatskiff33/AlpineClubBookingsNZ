@@ -59,6 +59,9 @@ export async function readNeverArrivedHistories(tx: Prisma.TransactionClient, ta
 
 export type RaisedLateCashTask = { id: string; occurrenceKey: string | null; createdAt: Date; lateCashXeroPaymentIds: readonly string[]; lateCashReceiptId: string | null };
 
+const stoodAsNeverArrived = (history: NeverArrivedHistory | undefined, at: Date) =>
+  history?.closes.some(({ from, until }) => at >= from && (until === null || at < until)) ?? false;
+
 const namesAsNeverArrived = (raised: RaisedLateCashTask, closedId: string) => raised.occurrenceKey?.endsWith(`${LATE_CASH_AFTER_NEVER_ARRIVED_MARK}${closedId}`) ?? false;
 
 /**
@@ -68,6 +71,12 @@ const namesAsNeverArrived = (raised: RaisedLateCashTask, closedId: string) => ra
  */
 export const raisedByOlderServer = (task: RaisedLateCashTask): boolean =>
   isLaterTransfersTask(task) && task.lateCashXeroPaymentIds.length === 0 && task.lateCashReceiptId === null && !task.occurrenceKey?.includes(LATE_CASH_AFTER_NEVER_ARRIVED_MARK);
+
+type ClosedTask = { id: string; lateCashXeroPaymentIds: readonly string[] };
+
+/** Another later transfer's task, not raised while every payment `closed` recorded was still listed: its cents were then taken off. */
+const isAnotherTransferThan = (closed: ClosedTask, raised: RaisedLateCashTask) =>
+  raised.id !== closed.id && isLaterTransfersTask(raised) && !listsEveryPaymentOf(closed, raised.lateCashXeroPaymentIds);
 
 /**
  * Whether `raised`, another later transfer's task on the payment, may hold the same money as `closed`.
@@ -81,16 +90,13 @@ export const raisedByOlderServer = (task: RaisedLateCashTask): boolean =>
  * An older server's was sized with `closed` counted whichever way it stood, so the task holds none of that money. But
  * the receipt it wrote is for all the cash no receipt held, and `closed`'s receipt has held nothing since that close.
  */
-export function mayHoldMoneyOf(closed: { id: string; lateCashXeroPaymentIds: readonly string[] }, history: NeverArrivedHistory, raised: RaisedLateCashTask): boolean {
-  if (raised.id === closed.id || !isLaterTransfersTask(raised) || listsEveryPaymentOf(closed, raised.lateCashXeroPaymentIds)) return false;
+export function mayHoldMoneyOf(closed: ClosedTask, history: NeverArrivedHistory, raised: RaisedLateCashTask): boolean {
+  if (!isAnotherTransferThan(closed, raised)) return false;
   if (raisedByOlderServer(raised)) return raised.createdAt >= history.closes[0].from;
-  return namesAsNeverArrived(raised, closed.id) || history.closes.some(({ from, until }) => raised.createdAt >= from && (until === null || raised.createdAt < until));
+  return namesAsNeverArrived(raised, closed.id) || stoodAsNeverArrived(history, raised.createdAt);
 }
 
 const oldestFirst = (a: RaisedLateCashTask, b: RaisedLateCashTask) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1);
-
-const stoodAsNeverArrived = (history: NeverArrivedHistory | undefined, at: Date) =>
-  history?.closes.some(({ from, until }) => at >= from && (until === null || at < until)) ?? false;
 
 /**
  * Every one of the payment's tasks that may hold the money of `closed`, oldest first, for the settle and for Mark paid.
@@ -102,12 +108,12 @@ const stoodAsNeverArrived = (history: NeverArrivedHistory | undefined, at: Date)
  * again. Nor when it lists every payment `closed` recorded, whose cents were then taken off. The first is always one
  * `mayHoldMoneyOf` finds, so asking whether there is any needs only that.
  */
-export function tasksThatMayHoldMoneyOf<Task extends RaisedLateCashTask>(closed: { id: string; lateCashXeroPaymentIds: readonly string[] }, histories: ReadonlyMap<string, NeverArrivedHistory>, tasks: readonly Task[]): Task[] {
+export function tasksThatMayHoldMoneyOf<Task extends RaisedLateCashTask>(closed: ClosedTask, histories: ReadonlyMap<string, NeverArrivedHistory>, tasks: readonly Task[]): Task[] {
   const history = histories.get(closed.id);
   if (!history) return [];
   return [...tasks].sort(oldestFirst).reduce<Task[]>((holders, raised) => {
     const raisedBesideOne = () =>
-      raised.id !== closed.id && isLaterTransfersTask(raised) && !raisedByOlderServer(raised) && !listsEveryPaymentOf(closed, raised.lateCashXeroPaymentIds)
+      isAnotherTransferThan(closed, raised) && !raisedByOlderServer(raised)
       && holders.some((holder) => !raisedByOlderServer(holder) && !stoodAsNeverArrived(histories.get(holder.id), raised.createdAt));
     return mayHoldMoneyOf(closed, history, raised) || raisedBesideOne() ? [...holders, raised] : holders;
   }, []);

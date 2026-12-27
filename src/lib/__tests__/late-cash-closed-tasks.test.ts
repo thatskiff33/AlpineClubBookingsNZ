@@ -80,6 +80,7 @@ describe("closed as money that never arrived", () => {
 
   const KEY = "later-cash-hand-back:payment-1:48000";
   const mistake = neverArrived(18_000, { id: "mistake", completedAt: day(9) });
+  const MISTAKE_GONE = ["first", "third", "real"];
   const holder = (overrides: Partial<LateCashTaskRow> = {}) => task(10_000, { id: "holder", occurrenceKey: `${KEY}:after:mistake`, createdAt: day(10), lateCashXeroPaymentIds: ["first", "false", "third"], ...overrides });
 
   it("MUTATION: a key that a never-arrived task holds is not used again", () => {
@@ -104,14 +105,22 @@ describe("closed as money that never arrived", () => {
     ["before it, with no payments recorded", { createdAt: day(8), lateCashXeroPaymentIds: [] }, `${KEY}:changed:holder`],
     ["at that very moment: it was sized with the close counted", { createdAt: day(9) }, `${KEY}:after:mistake`],
     ["after it", {}, `${KEY}:after:mistake`],
-  ])("MUTATION: a key held by a task raised %s", (_name, overrides, expected) => {
-    expect(nextKey([mistake, holder(overrides)], ["first", "false", "third"])).toBe(expected);
+  ])("MUTATION: with the mistake gone from the invoice, a key held by a task raised %s", (_name, overrides, expected) => {
+    expect(nextKey([mistake, holder({ lateCashXeroPaymentIds: MISTAKE_GONE, ...overrides })], MISTAKE_GONE)).toBe(expected);
+  });
+
+  it("MUTATION STILL LISTED: a close whose payments are all still listed uncounts nothing new, so a holder raised before it answers; one that has left still counts", () => {
+    const lowered = holder({ createdAt: day(8), status: "OPEN", dismissalOutcome: null, completedAt: null, amountCents: 6_000, raisedAmountCents: 6_000 });
+    expect(nextKey([mistake, lowered], ["first", "false", "third"])).toBe(`${KEY}:after:mistake`);
+    const gone = neverArrived(5_000, { id: "gone", completedAt: day(7), lateCashXeroPaymentIds: ["first", "gone"] });
+    expect(nextKey([mistake, gone, lowered], ["first", "false", "third"])).toBe(`${KEY}:after:mistake`);
+    expect(nextKey([mistake, { ...gone, completedAt: new Date(day(8).getTime() + 1) }, lowered], ["first", "false", "third"])).toBe(`${KEY}:changed:holder`);
   });
 
   it("MUTATION: the task raised past such a holder answers for the total itself, so a repeat raises nothing", () => {
-    const earlier = holder({ createdAt: day(8) });
-    const raised = holder({ id: "raised", createdAt: day(10), occurrenceKey: `${KEY}:changed:holder` });
-    expect(nextKey([mistake, earlier, raised], ["first", "false", "third"])).toBe(`${KEY}:changed:holder`);
+    const earlier = holder({ createdAt: day(8), lateCashXeroPaymentIds: MISTAKE_GONE });
+    const raised = holder({ id: "raised", createdAt: day(10), occurrenceKey: `${KEY}:changed:holder`, lateCashXeroPaymentIds: MISTAKE_GONE });
+    expect(nextKey([mistake, earlier, raised], MISTAKE_GONE)).toBe(`${KEY}:changed:holder`);
   });
 
   it("MUTATION: a total swapped twice names the second task; with none closed as never arrived, one key for each total stands", () => {

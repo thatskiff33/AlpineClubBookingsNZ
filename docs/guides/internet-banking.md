@@ -104,7 +104,8 @@ refund is cancelled, and any payment recorded with it comes out of the booking's
 records, so Net Collected no longer counts it. If a real payment arrives later, the app raises a
 new task for it. If you have marked any of that transfer as paid back, the app
 refuses. You can put the task back if the money does turn up, unless a newer task
-already covers it.
+may be for the same transfer. Work from the newer task, and ask the treasurer if
+the bank statement shows more money than it is for.
 
 When you close the task the app reads the invoice from Xero again, so a real
 payment that has already replaced the mistake gets its task straight away. If
