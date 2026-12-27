@@ -182,8 +182,8 @@ export async function refuseIfNewerLateCashTask(tx: Prisma.TransactionClient, ta
  * as never arrived back beside this newer one and marked it paid. That task is COMPLETED with `neverArrivedReceiptCents`
  * still set, which no completion here leaves (`CLEARED_FOUR_WAY_STATE`). If this task may hold the same money (the same
  * rule, from its side), paying it too would return one transfer twice, so its completion, marked paid or given as
- * account credit, is refused and the officer is told how to close it. One an older server raised is paid: it was sized with the other counted, so it holds none of
- * that money. Asked before the claim, under the completion's `lock(1)`.
+ * account credit, is refused and the officer is told how to close it. One an older server raised is paid: it was sized
+ * with the other counted, so it holds none of that money. Asked before the claim, under the completion's `lock(1)`.
  */
 export async function refuseIfOlderServerPaidSameMoney(tx: Prisma.TransactionClient, task: RaisedLateCashTask & { paymentId: string | null }): Promise<void> {
   if (task.paymentId === null || !isLaterTransfersTask(task) || raisedByOlderServer(task)) return;
