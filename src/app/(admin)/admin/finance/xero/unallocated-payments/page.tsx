@@ -24,9 +24,9 @@ import { formatCents, formatCentsPlain, formatCentsWithCurrencyCode } from "@/li
 import { buildXeroContactUrl } from "@/lib/xero-links";
 import { UNALLOCATED_VIEW_FORBIDDEN } from "../../_lib/finance-refusals";
 import { xeroWriteSentence } from "../../_lib/xero-refusals";
+import { XERO_CASH_CREDIT_KIND_WORD, xeroCashCreditKindLabel } from "@/lib/xero-cash-credit-kind-words";
 import type { XeroCashCreditQueue, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
 import { ConvertToCredit } from "./_components/convert-to-credit";
-import { KIND_LABEL } from "./_components/document-words";
 import { MarkSortedInXero, OverlapMarkList, queueOverlapMarks } from "./_components/overlap-marks";
 
 /** What `GET /api/admin/xero/cash-credits` sends: the server's own shapes, with the instant as JSON text. */
@@ -48,7 +48,7 @@ function documentAmount(cents: number, row: QueueRow, format: ClubFormat) {
  */
 function contactLinkName(row: QueueRow, format: ClubFormat) {
   const date = formatStayDateOrNull(row.documentDate, format);
-  const document = `${KIND_LABEL[row.kind].toLowerCase()}${date ? ` of ${date}` : " with no date"}`;
+  const document = `${XERO_CASH_CREDIT_KIND_WORD[row.kind]}${date ? ` of ${date}` : " with no date"}`;
   const balance = documentAmount(row.remainingCents, row, format);
   return `Open contact in Xero for ${document}, balance ${balance}, ${row.member ? row.member.name : "no member linked"} (opens in a new tab)`;
 }
@@ -178,7 +178,7 @@ export default function XeroUnallocatedPaymentsPage() {
                     <span>
                       {problem.cents > 0 ? <span className="font-medium">{formatCents(problem.cents, format)}</span> : null}
                       {problem.cents > 0 ? " from the " : "The "}
-                      {KIND_LABEL[row.kind].toLowerCase()}
+                      {XERO_CASH_CREDIT_KIND_WORD[row.kind]}
                       {row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""}
                       {row.member ? `, ${row.member.name}` : ""}
                     </span>
@@ -209,7 +209,7 @@ export default function XeroUnallocatedPaymentsPage() {
                   <p className="mt-1">
                     <span className="font-medium">{formatCents(mismatch.cents, format)}</span>
                     {" on the "}
-                    {KIND_LABEL[row.kind].toLowerCase()}
+                    {XERO_CASH_CREDIT_KIND_WORD[row.kind]}
                     {row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""}
                     {row.member ? `, ${row.member.name}` : ""}
                   </p>
@@ -255,7 +255,7 @@ export default function XeroUnallocatedPaymentsPage() {
                 <TableBody>
                   {queue.rows.map((row) => (
                     <TableRow key={row.id}>
-                      <TableCell>{KIND_LABEL[row.kind]}</TableCell>
+                      <TableCell>{xeroCashCreditKindLabel(row.kind)}</TableCell>
                       <TableCell className="whitespace-nowrap">{formatStayDateOrNull(row.documentDate, format) ?? "No date"}</TableCell>
                       <TableCell className="whitespace-nowrap text-right">
                         <span className="font-medium">{documentAmount(row.remainingCents, row, format)}</span>

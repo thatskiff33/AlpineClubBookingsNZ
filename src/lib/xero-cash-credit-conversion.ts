@@ -29,8 +29,8 @@ import type { ClubFormat } from "@/lib/club-format";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
-import { conversionRoom, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError } from "@/lib/xero-cash-credit-backing";
-import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
+import { conversionRoom, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 import { readXeroCashCreditDocument, type XeroCashCreditDocument, type XeroCashCreditReader } from "@/lib/xero-cash-credits";
 
 const DOCUMENT_LOCK_NAMESPACE = "xero-cash-credit-document";
@@ -77,16 +77,24 @@ async function assertConversionFits(
       `This ${word} is in ${input.reading.currencyCode}, not the club's currency, so it cannot become credit.`,
     );
   }
-  let backing;
+  const backing = await documentBackingForOfficer(tx, input.xeroCashCreditId, { allocatedSince: input.allocatedSince });
+  const room = conversionRoom(input.reading.remainingCents, backing);
+  if (input.amountCents <= room.cents) return;
+  throw new MemberCreditValidationError(conversionRefusal(word, room, format));
+}
+
+/** One document's backing for an officer's request or approval; credit that kept moving while it was read is their refusal to retry. */
+export async function documentBackingForOfficer(
+  tx: Prisma.TransactionClient,
+  xeroCashCreditId: string,
+  options: { allocatedSince?: Date } = {},
+): Promise<XeroCashCreditBacking | undefined> {
   try {
-    backing = (await loadXeroCashCreditBacking(tx, [input.xeroCashCreditId], { allocatedSince: input.allocatedSince })).get(input.xeroCashCreditId);
+    return (await loadXeroCashCreditBacking(tx, [xeroCashCreditId], options)).get(xeroCashCreditId);
   } catch (error) {
     if (error instanceof XeroCashCreditBackingChangedError) throw new MemberCreditValidationError(error.message);
     throw error;
   }
-  const room = conversionRoom(input.reading.remainingCents, backing);
-  if (input.amountCents <= room.cents) return;
-  throw new MemberCreditValidationError(conversionRefusal(word, room, format));
 }
 
 /** Why the room is short, in the words the officer sees (the queue says the same of a row it will not offer). */

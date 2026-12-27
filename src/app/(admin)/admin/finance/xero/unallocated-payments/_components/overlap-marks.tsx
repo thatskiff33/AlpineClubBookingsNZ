@@ -12,10 +12,10 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull } from "@/lib/club-time";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { formatCents } from "@/lib/utils";
+import { XERO_CASH_CREDIT_KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 import type { XeroCashCreditDuplicateGrant } from "@/lib/xero-cash-credit-mismatches";
 import type { XeroCashCreditQueueMark, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
 import { CreditRequestForm } from "./credit-request-form";
-import { kindWord } from "./document-words";
 
 interface OverlapMarkActionProps {
   canEdit: boolean | undefined;
@@ -34,7 +34,7 @@ export function MarkSortedInXero({ row, grants, canEdit, format, onDone, onFaile
   row: XeroCashCreditQueueRow;
   grants: readonly XeroCashCreditDuplicateGrant[];
 }) {
-  const word = kindWord(row);
+  const word = XERO_CASH_CREDIT_KIND_WORD[row.kind];
   const documentText = `${word}${row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""}`;
   return (
     <ul className="mt-2 space-y-2">

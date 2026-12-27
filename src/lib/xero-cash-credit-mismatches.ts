@@ -28,7 +28,7 @@
  */
 import type { Prisma, XeroCashCreditKind } from "@prisma/client";
 import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, readingIsSettled, type DuplicateAdvice, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
-import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
+import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 import type { CalendarDate } from "@/lib/club-time";
 import { RECEIPT_DUPLICATE_WINDOW_DAYS, RECEIPT_UNMATCHED_AFTER_DAYS, receiptUnmatched } from "@/lib/own-money-receipt-findings";
 

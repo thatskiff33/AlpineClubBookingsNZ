@@ -6,6 +6,7 @@ import { adjustmentIsOverlapMark, OVERLAP_MARK_WHEN_TEXT } from "@/lib/admin-cre
 import { formatStayDateOrNull } from "@/lib/club-time";
 import { formatPayloadInstantDate, formatPayloadInstantDateTimeOrRaw } from "@/lib/payload-instant";
 import { formatCents, formatSignedCents } from "@/lib/utils";
+import { XERO_CASH_CREDIT_KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 
 /** A credit request as the approval screens read a mark that an overlap was sorted in Xero off it (#5682). */
 export interface OverlapMarkDetailFields {
@@ -38,7 +39,7 @@ export function OverlapMarkDetails({ request }: { request: OverlapMarkDetailFiel
   const date = formatStayDateOrNull(document.documentDate, format);
   return (
     <span className="block text-sm">
-      {`Grant of ${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, grant.reviewedAt ?? grant.createdAt)}, beside the Xero ${document.kind === "OVERPAYMENT" ? "overpayment" : "prepayment"} of ${formatCents(document.totalCents, format)}${date ? ` dated ${date}` : ""}. Approve ${OVERLAP_MARK_WHEN_TEXT}`}
+      {`Grant of ${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, grant.reviewedAt ?? grant.createdAt)}, beside the Xero ${XERO_CASH_CREDIT_KIND_WORD[document.kind]} of ${formatCents(document.totalCents, format)}${date ? ` dated ${date}` : ""}. Approve ${OVERLAP_MARK_WHEN_TEXT}`}
     </span>
   );
 }

@@ -3,9 +3,9 @@
 import type { ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull } from "@/lib/club-time";
 import { formatCents } from "@/lib/utils";
+import { XERO_CASH_CREDIT_KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 import type { XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
 import { CreditRequestForm } from "./credit-request-form";
-import { kindWord } from "./document-words";
 
 /** Why a row cannot be converted, or null when it can. */
 function convertBlockedReason(row: XeroCashCreditQueueRow, format: ClubFormat): string | null {
@@ -45,7 +45,7 @@ export function ConvertToCredit({
   onFailed: (message: string) => void;
 }) {
   const blocked = convertBlockedReason(row, format);
-  const word = kindWord(row);
+  const word = XERO_CASH_CREDIT_KIND_WORD[row.kind];
 
   if (blocked || !row.member) {
     return <span className="text-sm text-muted-foreground">{blocked}</span>;

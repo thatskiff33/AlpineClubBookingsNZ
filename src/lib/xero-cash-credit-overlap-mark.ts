@@ -36,9 +36,10 @@ import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
-import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, XeroCashCreditBackingChangedError } from "@/lib/xero-cash-credit-backing";
-import { lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
-import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
+import { conversionRoom, duplicateAdvice, readingIsSettled } from "@/lib/xero-cash-credit-backing";
+import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
+import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
+import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 
 /** The grant's request and the document a mark names. */
 export interface OverlapMarkNames {
@@ -72,7 +73,7 @@ async function assertOverlapMarkFits(
   // looked for before the backing is read, so a deduction approved in between is in that reading: after a re-link or
   // merge it is made from another member's converted credit, whose ledger key this transaction does not hold.
   const holders = await tx.memberCredit.findMany({
-    where: { xeroCashCreditId: mark.xeroCashCreditId, amountCents: { gt: 0 } },
+    where: { ...CONVERTED_LOT_WHERE, xeroCashCreditId: mark.xeroCashCreditId },
     distinct: ["memberId"],
     select: { memberId: true },
   });
@@ -85,13 +86,7 @@ async function assertOverlapMarkFits(
       "A deduction of this credit is waiting for approval, and it may be for the same duplicate. Approve or reject the deduction first.",
     );
   }
-  let backing;
-  try {
-    backing = (await loadXeroCashCreditBacking(tx, [mark.xeroCashCreditId])).get(mark.xeroCashCreditId);
-  } catch (error) {
-    if (error instanceof XeroCashCreditBackingChangedError) throw new MemberCreditValidationError(error.message);
-    throw error;
-  }
+  const backing = await documentBackingForOfficer(tx, mark.xeroCashCreditId);
   const room = conversionRoom(document.remainingCents, backing);
   // The queue's own test (`INV-SSOT`). A booking's use of the document stamped since the reading may or may not be in
   // its balance, and counting it either way could read the duplicate high: so nothing is judged, as on the page.
