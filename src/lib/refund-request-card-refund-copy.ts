@@ -211,7 +211,8 @@ export function appealCardRefundOwedOfficerNote(amount: string): string {
  * - no card refund listed: its figure, as "card refund", because the list can show a bank refund beside it;
  * - part of it listed: the figure as a total that says it counts them;
  * - all of it listed, or more (the ceiling caps the figure, not the lines): no figure;
- * - an old one no row tracks listed: no figure, and never "above", because the ceiling does not net that one.
+ * - an old one no row tracks listed: no figure, and never "above", because the ceiling does not net that one. Listed
+ *   alone, the refund owed is "another".
  */
 export function appealCardRefundOwedMemberNote(
   owedCents: number,
@@ -219,16 +220,18 @@ export function appealCardRefundOwedMemberNote(
   ceilingIsZero: boolean,
   formatAmount: (cents: number) => string,
 ): string {
+  const pending = listed.flatMap((appeal) => appeal.cardPendingAmountCents || [])
+  const listedCents = pending.reduce((sum, cents) => sum + cents, 0)
   if (listed.some((appeal) => (appeal.cardUntrackedAmountCents ?? 0) > 0)) {
     return ceilingIsZero
-      ? "There is nothing more to appeal for while a card refund on this booking is still owed back to you."
-      : "A card refund on this booking that is still owed back to you is not part of this maximum."
+      ? `There is nothing more to appeal for while ${listedCents > 0 ? "a" : "another"} card refund on this booking is still owed back to you.`
+      : `${listedCents > 0 ? "A" : "Another"} card refund on this booking is still owed back to you, so it is not part of this maximum.`
   }
-  const listedCents = listed.reduce((sum, appeal) => sum + (appeal.cardPendingAmountCents ?? 0), 0)
   if (listedCents >= owedCents) {
+    const above = pending.length > 1 ? "card refunds above are" : "card refund above is"
     return ceilingIsZero
-      ? "There is nothing more to appeal for while the card refund above is outstanding."
-      : "The card refund above is not part of this maximum."
+      ? `There is nothing more to appeal for while the ${above} outstanding.`
+      : `The ${above} not part of this maximum.`
   }
   const owed = `${formatAmount(owedCents)} of card refund is still owed back to you`
   const figure = listedCents > 0 ? `In all, ${owed}, including any card refund shown above` : owed

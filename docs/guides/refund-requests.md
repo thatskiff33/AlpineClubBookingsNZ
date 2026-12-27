@@ -147,8 +147,9 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    yet made for this payment (retrying, or stopped and listed on Stuck states)."
    under **Max refundable**, never more than it actually took off. The member's
    own appeal form uses the same limit, and tells the member that a card refund
-   still owed back to them is left out of it. It gives the amount unless the
-   appeals listed above it already do, or list one it cannot be added up with.
+   still owed back to them is left out of it. It gives the amount, unless the
+   appeals listed above it already give it all, or list an older card refund
+   that could not be queued for retry, which the limit does not leave out.
 
    **A group joiner's booking the organiser paid for by card is refunded to the
    organiser's card (#3956).** When a group organiser paid for everyone in one

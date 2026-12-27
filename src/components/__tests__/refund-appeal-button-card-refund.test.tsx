@@ -239,4 +239,24 @@ describe("the list is read again", () => {
 
     expect(screen.getAllByText("Snow closed the road")).toHaveLength(1);
   });
+
+  it("keeps a sent appeal when a read from before it was saved answers last", async () => {
+    answer();
+    const control = (max: number) => <RefundAppealButton audience="member" bookingId="booking-1" maxRefundableCents={max} />;
+    const { rerender } = render(control(7500));
+    fireEvent.click(await screen.findByRole("button", { name: "Request Refund Appeal" }));
+    fireEvent.change(screen.getByLabelText("Reason for appeal"), { target: { value: "Snow closed the road" } });
+
+    let readBefore = (_rows: object[]) => {};
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? Response.json(row("PENDING"), { status: 201 })
+        : { json: () => new Promise((resolve) => (readBefore = resolve)) },
+    );
+    await act(async () => rerender(control(5000)));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Submit Appeal" })));
+    await act(async () => readBefore([]));
+
+    expect(screen.getByText(/pending review/)).toBeTruthy();
+  });
 });

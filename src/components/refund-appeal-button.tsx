@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import { humanizeStatus } from "@/lib/status-colors"
 import { Button } from "@/components/ui/button"
@@ -107,8 +107,13 @@ export function RefundAppealButton({
 
   // ALP-1201: read again when the page refreshes in place, or an appeal since decided stays "pending" beside a page that
   // says otherwise. What was read stays up until the answer comes; an answer overtaken by a later read is dropped.
+  const dropReadUnderWay = useRef(() => {})
   useEffect(() => {
     let overtaken = false
+    const drop = () => {
+      overtaken = true
+    }
+    dropReadUnderWay.current = drop
     const show = (requests: RefundRequestData[] | null) => {
       if (overtaken) return
       setExistingRequests(requests ?? [])
@@ -120,10 +125,17 @@ export function RefundAppealButton({
       // A refusal is an object, and only a list is the server's own answer.
       .then((data) => show(Array.isArray(data) ? data : null))
       .catch(() => show(null))
-    return () => {
-      overtaken = true
-    }
+    return drop
   }, [bookingId, maxRefundableCents, cardRefundOwedCents, pageAppeals])
+
+  // The page takes the control away when nothing is left to refund and no appeal was made, even while one is being sent.
+  const onPage = useRef(true)
+  useEffect(() => {
+    onPage.current = true
+    return () => {
+      onPage.current = false
+    }
+  }, [])
 
   const isPending = (request: { status: string }) => request.status === "PENDING"
   const hasPending = existingRequests.some(isPending) || (listFailed && Boolean(pageAppeals?.some(isPending)))
@@ -181,11 +193,13 @@ export function RefundAppealButton({
     )
     setSubmitting(false)
     if (!reply.ok) {
-      setError(reply.message)
+      if (onPage.current) setError(reply.message)
+      else toast.error(reply.message)
       return
     }
     const sent = reply.body as unknown as RefundRequestData
-    // A refresh during the send can have read it already.
+    // A refresh during the send can have read it already, or have a read under way from before it was saved.
+    dropReadUnderWay.current()
     setExistingRequests((prev) => [sent, ...prev.filter((request) => request.id !== sent.id)])
     toast.success("Your refund appeal has been submitted. We'll review it and get back to you.")
     setShowForm(false)

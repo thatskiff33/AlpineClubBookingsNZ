@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
 import { bindClubFormat } from "@/lib/club-format-bound";
@@ -236,15 +238,15 @@ describe("the notes read together with the list", () => {
       "two appeals give it all between them",
       [owing("a", { cardPendingAmountCents: 1_000 }), owing("b", { cardPendingAmountCents: 9_000 })],
       10_000,
-      "There is nothing more to appeal for while the card refund above is outstanding.",
-      "The card refund above is not part of this maximum.",
+      "There is nothing more to appeal for while the card refunds above are outstanding.",
+      "The card refunds above are not part of this maximum.",
     ],
     [
       "the appeals give more than the figure, which a bank refund promised has capped",
       [owing("a", { cardPendingAmountCents: 2_000 }), owing("b", { cardPendingAmountCents: 5_000 })],
       6_000,
-      "There is nothing more to appeal for while the card refund above is outstanding.",
-      "The card refund above is not part of this maximum.",
+      "There is nothing more to appeal for while the card refunds above are outstanding.",
+      "The card refunds above are not part of this maximum.",
     ],
     [
       "an appeal gives part of it, beside bank money",
@@ -257,15 +259,15 @@ describe("the notes read together with the list", () => {
       "an old appeal lists a card refund no row tracks, which the figure leaves out",
       [owing("old", { approvedAmountCents: 2_500, cardUntrackedAmountCents: 2_500 })],
       4_000,
-      "There is nothing more to appeal for while a card refund on this booking is still owed back to you.",
-      "A card refund on this booking that is still owed back to you is not part of this maximum.",
+      "There is nothing more to appeal for while another card refund on this booking is still owed back to you.",
+      "Another card refund on this booking is still owed back to you, so it is not part of this maximum.",
     ],
     [
       "that beside an appeal which gives it all",
       [owing("old", { cardUntrackedAmountCents: 2_500 }), owing("on-card", { cardPendingAmountCents: 4_000 })],
       4_000,
       "There is nothing more to appeal for while a card refund on this booking is still owed back to you.",
-      "A card refund on this booking that is still owed back to you is not part of this maximum.",
+      "A card refund on this booking is still owed back to you, so it is not part of this maximum.",
     ],
   ];
 
@@ -320,6 +322,22 @@ describe("the list does not load", () => {
 });
 
 describe("the page refreshes in place", () => {
+  it("still says why a first appeal was refused when nothing is left to refund before the answer comes", async () => {
+    const { container, fetchMock, refresh } = draw({ maxRefundableCents: 5_000 });
+    fireEvent.click(await screen.findByRole("button", NEW_APPEAL));
+    fireEvent.change(screen.getByLabelText("Reason for appeal"), { target: { value: "The road was closed." } });
+    let refuse = (_reply: Response) => {};
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (refuse = resolve)) as never);
+    vi.stubGlobal("fetch", fetchMock);
+    fireEvent.click(screen.getByRole("button", { name: "Submit Appeal" }));
+    refresh({ maxRefundableCents: 0 });
+    expect(container).toBeEmptyDOMElement();
+
+    await act(async () => refuse(Response.json({ error: "There is nothing further to appeal for." }, { status: 400 })));
+
+    expect(toastError).toHaveBeenCalledWith("There is nothing further to appeal for.");
+  });
+
   const decided = (status: Appeal["status"]) => ({ ...PENDING, status, adminNotes: "Decided since." });
 
   it("reads the list again when an appeal is declined, which changes neither figure, and never empties it meanwhile", async () => {
