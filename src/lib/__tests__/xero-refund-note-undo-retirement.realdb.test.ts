@@ -625,9 +625,10 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       return { noteId, doneId, doneCents: done.amountCents!, openId: items.find((id) => id !== doneId)!, audit: stopped.audit };
     }
 
-    it("an undo stopped between the two items is finished by a second press", async () => {
+    it.each([false, true])("an undo stopped between the two items is finished by a second press (the nightly job ran between: %s)", async (nightlyRan) => {
       const { noteId, openId, doneCents, audit } = await undoneInPart();
       expect(audit.after).toMatchObject({ refundedAmountCents: doneCents });
+      if (nightlyRan) expect(await nightly(noteId)).toMatchObject({ outcome: "unmatched" });
       expect(await books()).toMatchObject({ refunded: doneCents, detail: doneCents, noted: 0, liveNotes: [] });
       await undo({ taskId: openId });
       await expectOneRefund(noteId, ["COMPLETED", "COMPLETED"]);
