@@ -113,7 +113,8 @@ Xero couldn't be reached, the app says it has not finished and tries again by
 itself, even after a restart: you need do nothing. If the task is an older one,
 raised before the app recorded which payments it was for, the app does not read
 the invoice and says so. Take the mistake out of Xero, then open the booking and
-choose **Sync from Xero now**. If the first payment is also deleted and typed in again while the
+choose **Sync from Xero now**. It says the same if Xero did not say in full how
+much has been paid. If the first payment is also deleted and typed in again while the
 mistake is still in Xero, a new task for the mistake may appear: take the mistake
 out of Xero, then close that task the same way. The mistake may also
 have stopped the app clearing what the invoice still owed after the

@@ -1411,11 +1411,11 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **A closed late-transfer task stands only for the Xero payments it was raised
   for** (ALP-1136, `late-cash-closed-tasks.ts`). It keeps their ids (full
   readings only) and its receipt's. None kept: "not recorded".
-- **"The money never arrived"** closes one raised for a mistake in Xero. In one
-  transaction, after the claim: debt withdrawn, receipt set to 0 (kept
-  captured), payment and journal recounted, the invoice's re-read stored if
-  ids kept. Refused on other tasks, or if that receipt is part paid back or
-  unknown.
+- **"The money never arrived"** closes one raised for a Xero mistake. In one
+  transaction, after the claim: debt withdrawn, receipt set to 0 (kept captured),
+  payment and journal recounted, the invoice's re-read stored if ids kept. Not
+  read in full: the officer is told to sync. Refused on other tasks, or a
+  receipt part paid back or unknown.
 - **The next full reading** takes the task's cents, or its receipt's if more, off
   the cash while all its payments are listed. Then all is owed, the key gaining
   `:after:` and the task closed last, or that key's holder if never arrived too;
@@ -1434,9 +1434,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   listed mistake again or hides a LATER real payment. A receipt larger than
   its task leaves a real payment beside the mistake owed short ($190 as $180)
   until the mistake goes.
-- Pinned by `late-cash-never-arrived*.test.ts`,
-  `late-cash-closed-tasks.test.ts`, `late-cash-older-server.test.ts`,
-  `late-cash-reread.test.ts`, `listed-cash-ids.test.ts`.
+- Pinned by `late-cash-*.test.ts`, `listed-cash-ids.test.ts`.
 
 ## INV-PAY-026
 
