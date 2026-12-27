@@ -76,6 +76,7 @@ vi.mock("@/lib/email", () => ({
 vi.mock("@/lib/audit", () => ({ logAudit: mocks.logAudit }));
 
 import { confirmWaitlistOffer, processWaitlistForDates } from "@/lib/waitlist";
+import { canOfferAtAnotherLodge } from "@/lib/waitlist-queue";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const CHECK_IN = new Date("2026-08-10");
@@ -104,7 +105,7 @@ function candidate(input: {
     },
     lodge: { active: true },
     waitlistAlternateLodges: (input.alternates ?? []).map((lodgeId) => ({ lodgeId })),
-    promoRedemption: input.promo ? { id: `promo-${input.id}` } : null,
+    promoRedemptions: input.promo ? [{ id: `promo-${input.id}` }] : [],
   };
 }
 
@@ -213,6 +214,20 @@ describe("processWaitlistForDates cross-lodge pass", () => {
     mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
     await processWaitlistForDates({ checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" }, CLUB_FORMAT_TEST);
     expect(currentTx.booking.update.mock.calls[0][0].data.waitlistOfferedLodgeId).toBe("lodge-b");
+  });
+
+  it.each([[true, null], [false, "hut"]] as const)("offers a closed lodge's entry elsewhere only without a promo code (promo %s, ALP-1211)", async (promo, offeredBookingId) => {
+    const entry = candidate({ id: "hut", lodgeId: "lodge-a", createdAt: "2026-07-01T10:00:00Z", alternates: ["lodge-b"], promo });
+    entry.lodge.active = false;
+    currentTx = makeTx([entry]);
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
+    // The quote's own promo gate, on what the pass hands it.
+    mocks.quoteWaitlistEntryAtLodge.mockImplementation(async (_tx, quoted) =>
+      canOfferAtAnotherLodge(quoted) ? { offerable: true, finalPriceCents: 34000 } : { offerable: false, reason: "promo" });
+    expect(await processWaitlistForDates({ checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" }, CLUB_FORMAT_TEST)).toMatchObject({ offeredBookingId });
+    expect(mocks.quoteWaitlistEntryAtLodge).toHaveBeenCalledOnce();
+    expect(currentTx.booking.update).toHaveBeenCalledTimes(promo ? 0 : 1);
+    expect(mocks.sendWaitlistOfferEmail).toHaveBeenCalledTimes(promo ? 0 : 1);
   });
 
   it("MERGED lets an older cross-lodge opt-in take the freed spot, recording lodge and price", async () => {
@@ -508,14 +523,5 @@ describe("cross-lodge waitlist source contracts", () => {
     expect(block).toContain("createConfirmedBooking");
     expect(block).toContain("status: BookingStatus.CANCELLED");
     expect(block).not.toMatch(/data:\s*{[^}]*\blodgeId\s*:/);
-  });
-
-  it("promo-bearing entries are excluded from cross-lodge quotes", () => {
-    expect(crossLodgeSource).toContain("entry.hasPromoRedemption");
-    const quoteStart = crossLodgeSource.indexOf(
-      "export async function quoteWaitlistEntryAtLodge",
-    );
-    const quoteBlock = crossLodgeSource.slice(quoteStart, quoteStart + 600);
-    expect(quoteBlock).toContain('reason: "promo"');
   });
 });

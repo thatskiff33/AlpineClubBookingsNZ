@@ -43,8 +43,8 @@ type BookingPaymentCardsProps = {
 function waitlistPauseCopy(reason: NonNullable<DisplayedWaitlistPosition["pausedReason"]>, nonOwnerAdminViewer: boolean) {
   if (reason === "alternates_only") {
     return nonOwnerAdminViewer
-      ? "This lodge is closed. The member can still get offers at other open lodges they chose. Their original join time still counts."
-      : "This lodge is closed. You can still get offers at other open lodges you chose. Your original join time still counts.";
+      ? "This lodge is closed. The member may still get offers at other open lodges they chose. Their original join time still counts."
+      : "This lodge is closed. You may still get offers at other open lodges you chose. Your original join time still counts.";
   }
   return "Offers are paused. When they resume, the queue will use the original date and time this booking joined the waitlist.";
 }

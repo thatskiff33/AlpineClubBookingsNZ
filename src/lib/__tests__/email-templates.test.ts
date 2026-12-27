@@ -810,8 +810,8 @@ describe("email-templates", () => {
       expect(html).toContain("You do not need to do anything");
       // True whether or not offers are paused at the lodge (ALP-1211).
       expect(html).toContain("We will email you if we can offer you a place.");
-      expect(html).toContain("you can still get offers at other open lodges you chose");
-      expect(html).not.toContain("as soon as a spot opens");
+      // It cannot know the member chose another lodge, or that there is one.
+      expect(html).not.toMatch(/lodge closes|other open lodges|as soon as a spot opens/);
 
       // Same call to action as its sibling.
       expect(html).toContain("View Booking");

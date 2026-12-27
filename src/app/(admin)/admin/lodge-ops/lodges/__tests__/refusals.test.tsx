@@ -95,7 +95,7 @@ describe("lodges: a refused active toggle", () => {
     const message = confirm.mock.calls[0][0];
     expect(message).toContain("2 waitlist entries");
     expect(message).toContain("stops new bookings and new waitlist offers");
-    expect(message).toContain("can still get offers at other open lodges they chose");
+    expect(message).toContain("may still get offers at other open lodges they chose");
     expect(message).toContain("original order");
   });
 

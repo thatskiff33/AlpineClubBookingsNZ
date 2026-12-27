@@ -19,7 +19,7 @@ export function formatWaitingContext(entry: {
   }
 
   if (entry.waitlistPausedReason === "alternates_only") {
-    return "This lodge is deactivated. Offers continue at other open lodges the member chose. The entry keeps its original join time.";
+    return "This lodge is deactivated. The member may still get offers at other open lodges they chose. The entry keeps its original join time.";
   }
 
   if (entry.waitlistPausedReason === "lodge_deactivated") {

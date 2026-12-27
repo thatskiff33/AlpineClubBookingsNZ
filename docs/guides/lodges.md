@@ -122,8 +122,10 @@ same **lodge edit** permission as the properties above.
 
 No one gets a new waitlist offer at a deactivated lodge, even if they chose it
 as an alternative. People on its waitlist keep their join time but see no
-queue number. They can still get and accept offers at other open lodges they
-chose. If none are open, offers pause. **No emails** stops offers everywhere.
+queue number. They may still get offers at other open lodges they chose, and
+can accept them. If none are open, offers pause. An entry with a promo code is
+never offered at another lodge, so its offers pause until its own lodge
+reopens. **No emails** stops offers everywhere.
 When you select **Activate**, the queue uses the original join times again.
 
 Activating does not itself send offers, even if a bed came free while the lodge

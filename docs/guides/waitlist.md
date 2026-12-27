@@ -57,10 +57,16 @@ which by definition that booking is not. See
    first. An entry with an offer out shows the offer instead of a number.
 
    A [deactivated lodge](lodges.md#deactivate-a-lodge) gets no new offers.
-   Its entries stay visible without numbers. **Source** says whether offers
-   continue at other open lodges the member chose or pause because none are
-   open. **No emails** pauses all offers. The original join time still counts
+   Its entries stay visible without numbers. **Source** says whether the
+   member may still get offers at other open lodges they chose, or offers are
+   paused. They pause when the member chose no other open lodge, and when the
+   entry has a promo code, because such an entry is never offered at another
+   lodge. **No emails** pauses all offers. The original join time still counts
    when the lodge reopens.
+
+   "May" is deliberate: when a bed frees at the other lodge, the member is
+   offered it only if they are allowed to book there and that lodge has rates
+   for their nights.
 
 4. **When an offer lapses.** The entry goes back to its original place and
    number, and in the same run the place is offered to the next party behind it

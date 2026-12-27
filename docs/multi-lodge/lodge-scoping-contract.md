@@ -583,8 +583,9 @@ operational documents (which may carry door/emergency access details).
   `getWaitlistPositions` (#5402, `INV-CAP-041`); entries at other lodges count
   only as `MERGED` opt-ins that named this lodge. Only active lodges can
   receive offers, including as alternates. Entries at an inactive lodge keep
-  their join time without a displayed position. They still count and can get
-  offers at open lodges they named, unless emails are off.
+  their join time without a displayed position. They still count and may
+  get offers at open lodges they named, unless emails are off or the entry has
+  a promo code.
 - **Booking admission and lodge deactivation share one lodge lock** (#2701).
   Draft, confirmed and waitlist creation take the selected lodge's immutable
   capacity key before re-reading active status, member access and requested-room

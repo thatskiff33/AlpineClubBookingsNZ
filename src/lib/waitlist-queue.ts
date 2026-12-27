@@ -5,6 +5,7 @@ import {
 } from "@prisma/client";
 import { DEFAULT_BOOKING_DEFAULTS } from "@/config/club-settings-defaults";
 import { bookingsOverlap } from "@/lib/booking-night-overlap";
+import { bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 // The waitlist queue order (#5402): who the offer pass considers first, and
@@ -63,6 +64,21 @@ export function waitlistCandidateWhere(range: {
 
 const atOpenLodge = { lodge: { active: true } } as const;
 export const openWaitlistAlternates = { where: atOpenLodge, select: { lodgeId: true } } as const;
+
+/**
+ * Whether an entry can be offered at any lodge but its own (ADR-004). One
+ * carrying a promo code never is: revalidating a promo at another lodge
+ * collides with usage-limit counting of the entry's own redemption, and
+ * silently dropping it would quote the member a higher price than they signed
+ * up for. Offers at its own lodge are unaffected. The cross-lodge quote refuses
+ * by this, and the paused reason reads it, so a screen never promises offers at
+ * other lodges to an entry the quote always refuses (ALP-1211).
+ */
+export function canOfferAtAnotherLodge(entry: {
+  promoRedemptions: readonly unknown[];
+}): boolean {
+  return bookingPromoRedemptions(entry).length === 0;
+}
 
 type CrossLodgeOrderDb = Pick<Prisma.TransactionClient, "bookingDefaults">;
 
@@ -493,6 +509,9 @@ export function isWaitlistPositionShown(row: {
 /**
  * Why a waiting entry has no own-lodge number: "No emails" is on, or its own
  * lodge is deactivated. `silenced` is given when both are true.
+ * `alternates_only` means it named an open lodge and can be offered elsewhere
+ * (`canOfferAtAnotherLodge`). It is not a promise: that lodge's access and rates
+ * are checked only when a bed frees, so the wording is "may".
  */
 export type WaitlistPausedReason = "silenced" | "lodge_deactivated" | "alternates_only";
 
@@ -560,12 +579,14 @@ async function readWaitlistPausedReasons(
       noEmails: true,
       lodge: { select: { active: true } },
       waitlistAlternateLodges: openWaitlistAlternates,
+      promoRedemptions: { select: { id: true } },
     },
   });
   for (const entry of entries) {
     if (entry.noEmails) reasons.set(entry.id, "silenced");
     else if (!entry.lodge.active) {
-      reasons.set(entry.id, entry.waitlistAlternateLodges.length ? "alternates_only" : "lodge_deactivated");
+      const elsewhere = entry.waitlistAlternateLodges.length > 0 && canOfferAtAnotherLodge(entry);
+      reasons.set(entry.id, elsewhere ? "alternates_only" : "lodge_deactivated");
     }
   }
   return reasons;

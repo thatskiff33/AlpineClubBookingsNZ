@@ -1,5 +1,4 @@
 import { prisma } from "./prisma";
-import { bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
 import { BookingStatus, type AgeTier, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -499,7 +498,7 @@ export async function processWaitlistForDates(freedDates: {
               checkIn: candidate.checkIn,
               checkOut: candidate.checkOut,
               guests: candidate.guests,
-              hasPromoRedemption: bookingPromoRedemptions(candidate).length > 0,
+              promoRedemptions: candidate.promoRedemptions,
             },
             offerLodgeId,
             yearEndMonth,

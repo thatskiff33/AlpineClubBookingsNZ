@@ -167,6 +167,8 @@ describe("waitlist position census (#5402, INV-CAP-041)", { timeout: CENSUS_TIME
       "@/config/club-settings-defaults",
       // No imports of its own; the one definition of a shared night (INV-SSOT-001).
       "@/lib/booking-night-overlap",
+      // Imports only `ordinal-order`; the one read of promo codes (INV-SSOT-001, ALP-1211).
+      "@/lib/booking-promo-redemptions",
       // No imports of its own; the one ordinal comparator (INV-SSOT-001, #3252).
       "@/lib/ordinal-order",
       "@prisma/client",

@@ -198,6 +198,7 @@ async function cleanBookings() {
   await prisma.bookingGuest.deleteMany({ where: { bookingId: bookingIds } });
   await prisma.bookingWaitlistAlternateLodge.deleteMany({ where: { bookingId: bookingIds } });
   await prisma.booking.deleteMany({ where: { id: bookingIds } });
+  await prisma.promoCode.deleteMany({ where: { id: owned } }); // its redemptions went with the bookings
   await prisma.member.deleteMany({ where: { id: owned } });
 }
 
@@ -522,6 +523,36 @@ async function deleteCrossLodgeSeason() {
         expect(await status(id)).toBe("CANCELLED");
       } finally {
         await prisma.lodge.update({ where: { id: LODGE_A }, data: { active: true } });
+        await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
+        await deleteCrossLodgeSeason();
+      }
+    });
+
+    it("pauses a promo-code entry at a closed lodge although it named an open one (ALP-1211)", async () => {
+      const id = `${PREFIX}promo`;
+      const nights = { checkIn: "2031-11-17", checkOut: "2031-11-19" };
+      const range = { checkIn: day(nights.checkIn), checkOut: day(nights.checkOut), lodgeId: LODGE_A };
+      await seed({ id, lodgeId: LODGE_B, ...nights, createdAt: joined(1), alternates: [LODGE_A] });
+      await prisma.promoCode.create({
+        data: { id: `${id}code`, code: "WQ1211PROMO", type: "FIXED_AMOUNT", valueCents: 1_000,
+          redemptions: { create: { bookingId: id, memberId: `${id}m`, discountCents: 1_000 } } },
+      });
+      const reason = async () =>
+        (await adminApiEntries(nights.checkIn, nights.checkOut)).map((entry) => [entry.id, entry.waitlistPosition, entry.waitlistPausedReason]);
+      await setCapacity(LODGE_A, 2);
+      await setCapacity(LODGE_B, 2);
+      await createCrossLodgeSeason();
+      try {
+        await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: false } });
+        expect(await reason()).toEqual([[id, null, "lodge_deactivated"]]);
+        expect(await waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST)).toEqual({ offeredBookingId: null });
+        expect(await status(id)).toBe("WAITLISTED");
+        expect(email.sendWaitlistOfferEmail).not.toHaveBeenCalled();
+        // The code is the only thing in the way: without it the same pass offers.
+        await prisma.promoRedemption.deleteMany({ where: { bookingId: id } });
+        expect(await reason()).toEqual([[id, null, "alternates_only"]]);
+        expect(await waitlist.processWaitlistForDates(range, CLUB_FORMAT_TEST)).toMatchObject({ offeredBookingId: id });
+      } finally {
         await prisma.lodge.update({ where: { id: LODGE_B }, data: { active: true } });
         await deleteCrossLodgeSeason();
       }

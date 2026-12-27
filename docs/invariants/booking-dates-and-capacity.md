@@ -1706,7 +1706,8 @@ capacity or double-booking violation.
   `MERGED` that includes older entries from other lodges that named this
   lodge; under `OWN_LODGE_FIRST` it does not. Offered, silenced
   (`INV-LOCKOUT-060`) and inactive-lodge entries show none. `pausedReason`
-  distinguishes a full pause from open alternatives. Closing a lodge stops
+  distinguishes a full pause from possible offers elsewhere: none for an entry
+  with a promo code (`canOfferAtAnotherLodge`). Closing a lodge stops
   offers there only. Its entries keep their join time and count at open
   alternatives as above. Emails and audit rows at a closed lodge quote the
   place if that lodge alone reopened. It is an upper bound: a smaller party

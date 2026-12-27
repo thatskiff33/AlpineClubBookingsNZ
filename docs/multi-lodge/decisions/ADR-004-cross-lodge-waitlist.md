@@ -179,8 +179,9 @@ Two behaviours were pinned down during implementation:
   to exhausting the freed lodge's own queue before any other offer.
 - **Closure applies to the destination** (owner decision 28 Dec 2026,
   #6128). A closed lodge gets no new offers. Its entries retain join order
-  and can receive and accept offers at open alternatives they named. Without
-  one they pause. “No emails” pauses all offers.
+  and may still receive offers at open alternatives they named, and can accept
+  them. Without one, or with a promo code, they pause. “No emails” pauses all
+  offers.
 - **The processor serialises club-wide per event (owner decision
   2026-07-08, #1565).** `processWaitlistForDates` acquires every active
   lodge's capacity lock plus the freed, default and candidate home keys,

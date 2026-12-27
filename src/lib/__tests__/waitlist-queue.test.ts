@@ -31,6 +31,7 @@ type Row = {
   status: BookingStatus;
   noEmails: boolean;
   alternates: string[];
+  promo: boolean;
 };
 
 const day = (n: number) => new Date(Date.UTC(2026, 7, n));
@@ -47,6 +48,7 @@ function row(input: Partial<Row> & { id: string; minute: number }): Row {
     status: input.status ?? "WAITLISTED",
     noEmails: input.noEmails ?? false,
     alternates: input.alternates ?? [],
+    promo: input.promo ?? false,
   };
 }
 
@@ -119,6 +121,7 @@ function fakeDb(rows: Row[], crossLodgeOrder: WaitlistCrossLodgeOrder | null) {
         noEmails: r.noEmails,
         lodge: { active: r.lodgeActive },
         waitlistAlternateLodges: r.alternates.filter((id) => !where.id || active(id)).map((lodgeId) => ({ lodgeId })),
+        promoRedemptions: r.promo ? [{ id: `promo-${r.id}` }] : [],
       }));
   });
   const bookingDefaultsFindUnique = vi.fn(async () =>
@@ -447,6 +450,9 @@ describe("getWaitlistPositions and the display rule", () => {
           row({ id: "c3", minute: 3, lodgeId: "lodge-b", lodgeActive: false }),
           row({ id: "c4", minute: 4, lodgeId: "lodge-b", lodgeActive: false, noEmails: true, alternates: ["lodge-a"] }),
           row({ id: "c5", minute: 5, lodgeId: "lodge-b", lodgeActive: false, alternates: ["lodge-a"] }),
+          // A promo code keeps an entry out of every cross-lodge offer (ADR-004).
+          row({ id: "c6", minute: 6, lodgeId: "lodge-b", lodgeActive: false, alternates: ["lodge-a"], promo: true }),
+          row({ id: "c7", minute: 7, promo: true, alternates: ["lodge-b"] }),
         ]),
       ).toEqual({
         c1: { position: 1, pausedReason: null },
@@ -454,6 +460,8 @@ describe("getWaitlistPositions and the display rule", () => {
         c3: { position: null, pausedReason: "lodge_deactivated" },
         c4: { position: null, pausedReason: "silenced" },
         c5: { position: null, pausedReason: "alternates_only" },
+        c6: { position: null, pausedReason: "lodge_deactivated" },
+        c7: { position: 4, pausedReason: null },
       });
     });
 

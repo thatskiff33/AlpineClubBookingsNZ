@@ -365,7 +365,7 @@ export interface AdminWaitlistEntry {
   guests: QueueGuest[];
   status: BookingStatus;
   waitlistPosition: number | null;
-  /** Why there is no own-lodge number, including when alternate offers continue. */
+  /** Why there is no own-lodge number, including when offers may still come from another lodge. */
   waitlistPausedReason: WaitlistPausedReason | null;
   waitlistOfferedAt: string | null;
   waitlistOfferExpiresAt: string | null;
