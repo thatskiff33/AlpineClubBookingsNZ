@@ -134,36 +134,67 @@ describe("GET /api/availability/check BOOKING_RESTRICTION gate (Low 1)", () => {
   });
 });
 
-// ALP-1184: the booking desk stays on the dates when this check is refused, so
-// an officer's own restriction must not refuse it for the member they book for.
-describe("GET /api/availability/check for an officer restricted away from the lodge", () => {
-  async function checkAs(role: AppAccessRole, headers: Record<string, string> = {}) {
-    mockAuth.mockResolvedValue(makeSession({ id: "officer-1", accessRoles: ["USER", role] }));
+// The booking desk reads both for the member an officer books for: it stays on
+// the dates when the check is refused (ALP-1184), and its calendar shows "?" on
+// every night when the month is (ALP-1187). So an officer's own restriction must
+// not refuse either.
+describe.each([
+  {
+    path: "/api/availability",
+    query: "year=2026&month=6",
+    load: () => import("@/app/api/availability/route"),
+    engine: mockGetMonthAvailability,
+    answer: { availability: { "2026-07-10": 7 }, lodgeCapacity: 20 },
+  },
+  {
+    path: "/api/availability/check",
+    query: "checkIn=2026-07-10&checkOut=2026-07-12",
+    load: () => import("@/app/api/availability/check/route"),
+    engine: mockCheckCapacity,
+    answer: { minAvailable: 5, lodgeCapacity: 20 },
+  },
+])("GET $path at a lodge the caller is restricted away from", ({ path, query, load, engine, answer }) => {
+  async function read(headers: Record<string, string> = {}) {
     restrictTo(["other-lodge"]);
-    const { GET } = await import("@/app/api/availability/check/route");
-    return GET(
-      new NextRequest(
-        "http://localhost/api/availability/check?checkIn=2026-07-10&checkOut=2026-07-12",
-        { headers },
-      ),
-    );
+    mockGetMonthAvailability.mockResolvedValue(new Map([["2026-07-10", 7]]));
+    const { GET } = await load();
+    return GET(new NextRequest(`http://localhost${path}?${query}`, { headers }));
+  }
+
+  function readAs(roles: AppAccessRole[], headers?: Record<string, string>) {
+    mockAuth.mockResolvedValue(makeSession({ id: "officer-1", accessRoles: roles }));
+    return read(headers);
   }
 
   it.each<AppAccessRole>(["ADMIN", "ADMIN_BOOKINGS", "ADMIN_READONLY"])("answers %s", async (role) => {
-    const res = await checkAs(role);
+    const res = await readAs(["USER", role]);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ minAvailable: 5, lodgeCapacity: 20 });
+    expect(await res.json()).toMatchObject(answer);
+  });
+
+  it("refuses a plain member", async () => {
+    expect((await readAs(["USER"])).status).toBe(403);
+    expect(mockMemberLodgeAccessFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { memberId: "officer-1", kind: "BOOKING_RESTRICTION" } }),
+    );
+    expect(engine).not.toHaveBeenCalled();
   });
 
   it("refuses an admin with no access to bookings", async () => {
-    expect((await checkAs("ADMIN_CONTENT")).status).toBe(403);
-    expect(mockCheckCapacity).not.toHaveBeenCalled();
+    expect((await readAs(["USER", "ADMIN_CONTENT"])).status).toBe(403);
+    expect(engine).not.toHaveBeenCalled();
   });
 
   it("refuses the same officer through an AI app, which acts as the member only", async () => {
-    const res = await checkAs("ADMIN", { [MCP_PRINCIPAL_HEADER]: "test-principal" });
+    const res = await readAs(["USER", "ADMIN"], { [MCP_PRINCIPAL_HEADER]: "test-principal" });
     expect(res.status).toBe(403);
-    expect(mockCheckCapacity).not.toHaveBeenCalled();
+    expect(engine).not.toHaveBeenCalled();
+  });
+
+  it("refuses a caller who is not signed in", async () => {
+    mockAuth.mockResolvedValue(null);
+    expect((await read()).status).toBe(401);
+    expect(engine).not.toHaveBeenCalled();
   });
 });
 
