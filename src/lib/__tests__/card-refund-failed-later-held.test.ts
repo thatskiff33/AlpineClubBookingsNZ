@@ -69,6 +69,22 @@ describe("the refund a held row was held for fails too", () => {
     expect(await tell(heldTx([held()]), [{ stripeRefundId: "re_other", owedOn: [] }])).toEqual([]);
   });
 
+  it("MUTATION: tells of a row held on the payment's debts taken together whichever refund on it fails, and of no other hold (INV-PAY-186)", async () => {
+    const failed = [{ stripeRefundId: "re_dash", owedOn: [] }];
+    const before = { failedRefundIds: ["re_dash"], payment: { ...(await heldTx([held()]).payment.findUniqueOrThrow()), refunds: [] } } as unknown as Awaited<ReturnType<typeof paymentBeforeFailures>>;
+    const beyond = held({ lastError: `${refundsToCheckSentence(["re_own"])} ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}` });
+    const elsewhere = [refund("re_own", "succeeded", 5), refund("re_dash", "failed", 6)].map((each) => ({ ...each, paymentTransactionId: "txn-2" }));
+    const tx = heldTx([beyond], elsewhere);
+    expect(await tell(tx, failed, [], before)).toEqual([debt("owed-on-held-row", { stripeRefundId: "re_dash" })]);
+    const text = String(words(tx)[0]?.lastError);
+    expect(refundsToCheckIn(text)).toEqual(["re_own", "re_dash"]);
+    expect(text).toContain("Stripe has since reported re_dash failed, so no money went back by it. Check each of the others in Stripe");
+    expect(heldOnRefundsBeyondDebts(text)).toBe(true);
+    // A redelivery is the first to see nothing.
+    expect(await tell(heldTx([beyond], elsewhere), failed, [], null)).toEqual([]);
+    expect(await tell(heldTx([held()], elsewhere), failed, [], before)).toEqual([]);
+  });
+
   it("MUTATION: finds the row that owes the debt, where its hold names another refund or none", async () => {
     for (const lastError of [`${refundsToCheckSentence(["re_other"])} ${APP_REFUND_HOLD_REASON}`, null]) {
       const tx = heldTx([held({ lastError })]);

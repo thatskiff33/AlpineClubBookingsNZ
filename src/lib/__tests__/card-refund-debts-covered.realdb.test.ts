@@ -402,6 +402,27 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       expect([await tryAgain(paid, b), provider.out()]).toEqual(["succeeded", 2 * OWED]);
     });
 
+    it("the dashboard refund the first debt closed on fails while the second is held on the app's own: both rows wait for an officer, and both say what is true now", async () => {
+      const { paid, provider, own, x } = await paidTwice();
+      const b = await owes(paid, "B", 9);
+      await expectHeld(provider, b, [own]);
+      clock(11);
+      await fails(paid, provider, x.id);
+      const again = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: buildCardRefundFailedLaterRecoveryKey(x.id) } });
+      clock(12);
+      // The app cannot tell whether its own refund paid this debt, which it was made for, or another: held on the same refund as B (INV-PAY-147).
+      expect([await run(again), provider.out()]).toEqual(["failed", OWED]);
+      expect(refundsToCheckIn((await rowOf(again.id)).lastError)).toEqual([own.id]);
+      // $80.00 of $160.00 has gone back. B's words no longer say that both debts may be covered without saying that a refund has failed.
+      const { status, lastError } = await rowOf(b.id);
+      expect([status, refundsToCheckIn(lastError)]).toEqual(["FAILED", [own.id, x.id]]);
+      expect(lastError).toContain(`Stripe has since reported ${x.id} failed, so no money went back by it.`);
+      expect([await stillOwed(paid, again.id), await stillOwed(paid, b.id)]).toEqual([OWED, OWED]);
+      // Told once: the same delivery again changes nothing.
+      await fails(paid, provider, x.id);
+      expect((await rowOf(b.id)).lastError).toBe(lastError);
+    });
+
     it("a run after the dashboard refund the first debt closed on has failed: its new row is what the other refund pays", async () => {
       const { paid, provider, own, x } = await paidTwice();
       const b = await owes(paid, "B", 9);

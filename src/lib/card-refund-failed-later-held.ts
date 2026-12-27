@@ -3,7 +3,7 @@ import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import type { DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterLastError, heldRowRefundFailedLastError, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
-import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { heldOnRefundsBeyondDebts, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import type { MovedDebt } from "@/lib/card-refund-moved-debt";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
@@ -29,6 +29,8 @@ import { sameCardDebt } from "@/lib/refund-slice-evidence";
  *   refund that pays it, where one is matched to it, and the officers are told to add up (`re-planned-may-be-paid`).
  *   "Owes more" is read from what is not sent yet, before the cap of what the payment has left to refund. A row that only that
  *   cap made read nothing, and that names no refund to wait for, is not told of: it is on Stuck States, as before.
+ * - A row held because the payment's refunds came to more than its other debts (`INV-PAY-186`) is told of whichever refund on the payment
+ *   fails: one fewer counts, so it may be owed in full, and the refund it names may be what another debt needs now (`owed-on-held-row` too).
  * - A row with tries left needs neither: its next run finds the refund failed, and sends.
  * - A row a worker holds is not refused or waited for. If that run read Stripe before the failure, it either finds the
  *   refund refused in the ledger and sends, or holds the row and tells the officers to check a refund that by then shows failed.
@@ -80,7 +82,7 @@ export async function tellOfHeldRows(
     if (!isPaymentRecoveryOperationExhausted(row) || written.has(row.id)) return [];
     const failed: readonly string[] = failures.filter(({ stripeRefundId, owedOn }) => owedOn.includes(row.id) || names(row, stripeRefundId)).map(({ stripeRefundId }) => stripeRefundId);
     if (failed.length > 0) return [{ row, failed }];
-    return before && owesMore.has(row.id) ? [{ row, failed: before.failedRefundIds }] : [];
+    return before && (owesMore.has(row.id) || heldOnRefundsBeyondDebts(row.lastError)) ? [{ row, failed: before.failedRefundIds }] : [];
   });
   const owing = open.map((row) => ({ row, ...deadCardRefundStillOwed(payment, row.id) })).filter(({ owedCents }) => owedCents > 0);
   const rowOwingTheSame = (debt: FailedLaterCardRefundDebt) => {
