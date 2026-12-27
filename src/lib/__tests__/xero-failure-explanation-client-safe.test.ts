@@ -31,6 +31,8 @@ describe("xero-failure-explanation is safe to bundle into a client component (#4
     expect(extraInvoiceFailureOf({ ...row, requestPayload: null })).toEqual(answered);
     // Raised, with its payment still to record: Xero did answer.
     expect(extraInvoiceFailureOf({ ...row, status: "PARTIAL", xeroObjectId: "inv_1" })).toEqual({ ...answered, invoiceInXero: true });
+    // Its Retry is recording that payment now: the row still holds the invoice's id and its last message.
+    expect(extraInvoiceFailureOf({ ...row, status: "RUNNING", xeroObjectId: "inv_1" })).toEqual({ ...answered, invoiceInXero: true });
     expect(extraInvoiceFailureOf({ ...row, localModel: "Payment", status: "PARTIAL" })).toEqual({ ...answered, extraInvoice: false });
   });
 });

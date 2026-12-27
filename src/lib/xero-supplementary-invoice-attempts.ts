@@ -339,11 +339,12 @@ export function holdsUnansweredSend(requestPayload: unknown): boolean {
 /**
  * What the two Xero panels tell `explainXeroFailure` of the row they show. An
  * invoice that reached Xero still holds its send's stamp, so that is asked first:
- * Xero did answer, and only its payment is left. Safe in a browser.
+ * Xero did answer, and only its payment is left. While a Retry records that, the
+ * row is RUNNING and only the invoice's id on it says so. Safe in a browser.
  */
 export function extraInvoiceFailureOf(row: Parameters<typeof isSupplementaryInvoiceCreate>[0] & Pick<AttemptRow, "status" | "xeroObjectId">) {
   const extraInvoice = isSupplementaryInvoiceCreate(row);
-  const invoiceInXero = extraInvoice && reachedXero(row);
+  const invoiceInXero = extraInvoice && (reachedXero(row) || Boolean(row.xeroObjectId));
   return { extraInvoice, invoiceInXero, earlierSendUnanswered: extraInvoice && !invoiceInXero && holdsUnansweredSend(row.requestPayload) };
 }
 

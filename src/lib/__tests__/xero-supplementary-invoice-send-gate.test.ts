@@ -431,6 +431,33 @@ describe("sendThroughSupplementaryInvoiceGate, refused (ALP-1125)", () => {
       expect(await through(refusal)).toMatchObject({ sentAt: null, firstSentAt: null, earlierSendUnanswered: false, keyFirstUsedAt: STARTED.toISOString() });
     });
 
+    it.each([
+      ["first heard inside the call", null, 2.5, 2],
+      ["first heard on an earlier claim, 4 minutes ago", minutesAgo(4).toISOString(), 1, 1],
+    ])("MUTATION: a key only refused, and still known as the call began, is not repeated past its time (%s): it ends at once on Xero's last refusal, and the row still says nothing was sent", async (_when, keyFirstUsedAt, tryMinutes, calls) => {
+      const { resetXeroRateLimitStateForTests, withXeroRetry } = await import("@/lib/xero-api-client");
+      resetXeroRateLimitStateForTests();
+      const refusals = [1, 2].map((n) => Object.assign(new Error(`Refused ${n}`), { response: { statusCode: 429, headers: { "retry-after": "1" }, body: {} } }));
+      if (keyFirstUsedAt) mine().requestPayload = { ...body, ...myStamp({ key: "k", keyFirstUsedAt }) };
+      const answers = [...refusals];
+      const onRateLimit = vi.fn();
+      const running = sendThroughSupplementaryInvoiceGate(
+        { claim, key: "k", bookingId: "booking_1", localModel: "BookingModification", billedChangeIds: ["mod_1"], recordPayment: false, organiserExtraChangeId: null },
+        { unsent, create: (eachTry) => withXeroRetry(() => eachTry(async () => {
+          await new Promise((resolve) => { setTimeout(resolve, tryMinutes * 60_000); });
+          const refused = answers.shift();
+          if (refused) throw refused;
+          return "raised";
+        }), { onRateLimit }) },
+      ).catch((error: unknown) => error);
+      await vi.runAllTimersAsync();
+      expect(await running).toBe(refusals[calls - 1]);
+      expect(answers).toHaveLength(2 - calls);
+      // Only what Xero itself refused is counted and waited on.
+      expect(onRateLimit).toHaveBeenCalledTimes(calls);
+      expect(readCreateSendingStamp(mine().requestPayload)).toMatchObject({ sentAt: null, firstSentAt: null, earlierSendUnanswered: false, keyFirstUsedAt: keyFirstUsedAt ?? STARTED.toISOString() });
+    });
+
     it("MUTATION: a connection that never opened used no key and sent nothing (item 9)", async () => {
       expect(await through(neverOpened)).toMatchObject({ sentAt: null, firstSentAt: null, earlierSendUnanswered: false, keyFirstUsedAt: null });
     });
@@ -485,15 +512,6 @@ describe("onlyWhileXeroKnowsKey, under the real retries (ALP-1154)", () => {
 
   it("MUTATION: 429s alone raised nothing, so while Xero knows the key they never stop it", async () => {
     expect(await tried(GO, 1, [reply(429, { "retry-after": "60" }), reply(429, { "retry-after": "60" }), "raised"])).toEqual({ ended: "raised", calls: 3 });
-  });
-
-  it("MUTATION: a key Xero knew as the call began, and only refused since, is not repeated past its time: the last refusal ends the call, so the row still reads as refused", async () => {
-    const refusals = [reply(429, { "retry-after": "1" }), reply(429, { "retry-after": "1" })];
-    // First heard inside this call, then on an earlier claim: a run begun beside a held-up one may have raised it since.
-    expect(await tried(GO, 2.5, [...refusals, "raised"])).toEqual({ ended: refusals[1], calls: 2 });
-    (await import("@/lib/xero-api-client")).resetXeroRateLimitStateForTests();
-    vi.setSystemTime(STARTED);
-    expect(await tried({ firstUsedAt: minutesAgo(4).toISOString(), unanswered: false }, 1, [...refusals, "raised"])).toEqual({ ended: refusals[0], calls: 1 });
   });
 
   it("MUTATION: a 429 after an unanswered try does not put its clock back", async () => {

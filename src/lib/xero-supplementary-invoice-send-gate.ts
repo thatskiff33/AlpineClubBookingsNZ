@@ -129,6 +129,21 @@ async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryIn
 }
 
 /**
+ * Ends a create on the refusal Xero last gave it. Private to the gate, which
+ * throws that refusal in its place: thrown as itself inside `callXeroApi`, one
+ * 429 would be counted and waited on again with nothing sent. Its status is kept
+ * out of sight (`#`) for the same reason.
+ */
+class CreateEndedOnRefusal extends Error {
+  readonly #refusal: unknown;
+  constructor(refusal: unknown) {
+    super("Xero last refused this create, and may have forgotten its key since");
+    this.#refusal = refusal;
+  }
+  static unwrap = (error: unknown) => (error instanceof CreateEndedOnRefusal ? error.#refusal : error);
+}
+
+/**
  * ALP-1154: one create may be tried several times inside `callXeroApi`, up to
  * minutes apart. Each try is asked first whether Xero still remembers the key,
  * and what its failure tells is written on `clock`: a try that reached Xero used
@@ -146,7 +161,7 @@ export function onlyWhileXeroKnowsKey(clock: KeyClock, tooOld: () => Error): <T>
   let refusal: unknown = null;
   return async (attempt) => {
     if (forgotten(clock)) throw tooOld();
-    if (refusal && knownAsItBegan && !xeroMayStillKnow(clock)) throw refusal;
+    if (refusal && knownAsItBegan && !xeroMayStillKnow(clock)) throw new CreateEndedOnRefusal(refusal);
     const startedAt = new Date().toISOString();
     try {
       return await attempt();
@@ -278,7 +293,8 @@ export async function sendThroughSupplementaryInvoiceGate<T>(
   if (clock === "waived") return null;
   try {
     return await call.create(onlyWhileXeroKnowsKey(clock, () => mayBeInXero(send.claim.id, send)));
-  } catch (error) {
+  } catch (caught) {
+    const error = CreateEndedOnRefusal.unwrap(caught);
     // A refusal used the key too: the next send of it, from any row, counts from here once one goes unanswered.
     call.unsent.keyFirstUsedAt = clock.firstUsedAt;
     if (!raisedNothing(error)) Object.assign(call.unsent, { sentAt, firstSentAt: call.unsent.firstSentAt ?? clock.firstUsedAt ?? sentAt, earlierSendUnanswered: true } satisfies Partial<CreateSendingStamp>);
