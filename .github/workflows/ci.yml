@@ -1768,7 +1768,7 @@ jobs:
     runs-on: ubuntu-26.04
     # Complete runs took 15 to 21 minutes as a job on 27 and 28 Dec 2026, the
     # test step alone up to 20 (1,204 s); on 25 Dec they had taken 13.1 and 15.3.
-    # Twice that night a slow full-history checkout (11 min 39 s, then 21 min
+    # Twice in those days a slow full-history checkout (11 min 39 s, then 21 min
     # 18 s) used up the old limit of 25 and the job was cancelled mid-test, so
     # `verify` failed (ALP-1228). 35 leaves 14 minutes above the slowest normal
     # run, for a slow step and for growth of the one file as suites are imported

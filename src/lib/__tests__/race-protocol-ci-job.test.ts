@@ -123,7 +123,8 @@ describe("the advisory-lock race protocol's own CI job (#5672)", () => {
     // On one commit some git reads fail and others answer from the truncated
     // history without an error, so a suite that calls git may not join the harness.
     // `ci:workflowcheck` reads only the file a step names, not what it imports.
-    // MUTATION (ALP-1228): `execFileSync("git", …)` in an imported suite fails, naming that suite.
+    // MUTATION (ALP-1228): `execFileSync("git", …)` or `execSync("git log")` in an imported suite
+    // fails, naming that suite.
     const readCode = (file: string) => stripComments(readFileSync(join(REPO_ROOT, file), "utf8"));
     const suites = [PROTOCOL_FILE, ...reachedTestFiles(PROTOCOL_FILE, readCode)];
     expect(suites.length, "the import scan is not vacuous").toBeGreaterThan(100);

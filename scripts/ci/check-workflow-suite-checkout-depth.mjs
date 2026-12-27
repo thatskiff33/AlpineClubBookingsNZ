@@ -296,8 +296,12 @@ export function classifyRunScript(script) {
 /* Does a targeted test file read THIS repository's history?                   */
 /* -------------------------------------------------------------------------- */
 
-/** A git command literal, or a call of a local `git(...)` helper. */
-export const GIT_CALL = /(["'`])git\1|\bgit\s*\(/;
+/**
+ * A git command literal, alone or opening a shell string, or a call of a local
+ * `git(...)` helper. `race-protocol-ci-job.test.ts` holds every suite the race
+ * protocol imports to it as well.
+ */
+export const GIT_CALL = /(["'`])git(?:\1|\s)|\bgit\s*\(/;
 
 /**
  * A repository-root anchor. Tests that `git init` a throwaway repository in a
