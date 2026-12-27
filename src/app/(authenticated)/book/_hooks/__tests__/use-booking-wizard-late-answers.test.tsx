@@ -259,6 +259,29 @@ describe("answers that arrive after the booking has changed (ALP-1132)", () => {
     })
   })
 
+  // The stub answers whatever was aborted, as a reply already on its way when the member chose again.
+  it.each(["/api/availability/check", "/api/booking-policies/check"])(
+    "does not let a late yes from %s open the guests step or fill in the nights of dates since changed",
+    async (address) => {
+      const late = [{ date: "2026-08-01", occupiedBeds: 19 }]
+      const page = await wizard()
+      datesAnswer = { address, reply: Response.json({ valid: true, lodgeCapacity: 7, nightDetails: late }) }
+      const release = holdNext(address)
+      act(() => void page.current.handleDateSelect("2026-08-01", "2026-08-03"))
+      await waitFor(() => expect(held).toBeNull())
+      // The newer choice is still being checked when the older answer lands.
+      const releaseNewer = holdNext("/api/availability/check?checkIn=2026-09-01")
+      act(() => void page.current.handleDateSelect("2026-09-01", "2026-09-03"))
+      await waitFor(() => expect(held).toBeNull())
+      const before = page.current.availabilityNightDetails
+      await release()
+      expect(page.current).toMatchObject({ step: "dates", error: "", checkIn: "2026-09-01", lodgeCapacity: 20 })
+      expect(page.current.availabilityNightDetails).toEqual(before)
+      await releaseNewer()
+      expect(page.current).toMatchObject({ step: "guests", error: "", checkIn: "2026-09-01", lodgeCapacity: 20 })
+    },
+  )
+
   it("does not offer the work party of dates since changed", async () => {
     const page = await wizard()
     await pick(page, "2026-08-01", "2026-08-03")

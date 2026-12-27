@@ -938,5 +938,7 @@ describe("choosing the same dates again after the check on return failed (ALP-12
     await waitFor(() => expect(result.current.subscriptionStatus).not.toBeNull());
     expect(result.current).toMatchObject({ step: "guests", checkIn: "2026-09-05", checkOut: "2026-09-07" });
     expect(calls.some((call) => call.url.includes("/api/availability/check") && call.url.includes(CHECK_IN))).toBe(false);
+    // Nor is the kept review step saved over the step the member is really on.
+    await waitFor(() => expect(storedRecord()).toMatchObject({ step: "guests", checkIn: "2026-09-05" }));
   });
 });
