@@ -162,6 +162,22 @@ export function unmarkedAdviceCents(grant: Pick<EarlierGrant, "adviceCents" | "m
   return Math.max(0, grant.adviceCents - approvedMarkCents(grant.marks));
 }
 
+/**
+ * A grant's open cents, given once to the approved deductions naming it, oldest first, per document id. Deducting the
+ * grant's own credit as well can leave fewer open than those deductions name, and no cent may count on two documents.
+ */
+function openCentsByNamedDocument(openCents: number, namedDeductions: readonly GrantOverlapMark[]): Map<string, number> {
+  const byDocument = new Map<string, number>();
+  let leftCents = Math.max(0, openCents);
+  for (const { pending, amountCents, document } of namedDeductions) {
+    if (pending) continue;
+    const cents = Math.min(leftCents, amountCents);
+    leftCents -= cents;
+    byDocument.set(document.id, (byDocument.get(document.id) ?? 0) + cents);
+  }
+  return byDocument;
+}
+
 /** Per document id, the ordinary grants that may already be its money. */
 export async function earlierOwnMoneyGrantsByDocument(
   db: EarlierGrantDb,
@@ -203,12 +219,14 @@ export async function earlierOwnMoneyGrantsByDocument(
     // What is left of the grant's own credit to answer for: for the hold-back, and for the advice.
     const openRoomCents = grant.amountCents - (deducted?.settledCents ?? 0);
     const openAdviceCents = grant.amountCents - (deducted?.withReservedCents ?? 0);
+    const heldByNamed = openCentsByNamedDocument(openRoomCents, namedDeductions);
+    const toResolveByNamed = openCentsByNamedDocument(openAdviceCents, namedDeductions);
+    const heldForNamedCents = Math.min(openRoomCents, namedCents);
     for (const document of documents) {
       const matches = contactByMember.get(grant.memberId) === document.xeroContactId
         && !(document.documentDate && compareCalendarDates(grantedOn, calendarDateOfDateOnlyInstant(document.documentDate)) < 0);
-      const namedOnDocumentCents = approvedMarkCents(namedDeductions.filter((deduction) => deduction.document.id === document.id));
-      if (!matches && namedOnDocumentCents === 0) continue;
-      const heldHereCents = Math.min(openRoomCents, namedOnDocumentCents);
+      if (!matches && !heldByNamed.has(document.id)) continue;
+      const heldHereCents = heldByNamed.get(document.id) ?? 0;
       byDocument.get(document.id)?.push({
         requestId: grant.id,
         memberId: grant.memberId,
@@ -216,9 +234,9 @@ export async function earlierOwnMoneyGrantsByDocument(
         grantedOn,
         pending: grant.status === "PENDING",
         confirmedDifferent: confirmedDifferentFrom.has(document.id),
-        roomCents: matches ? Math.max(0, openRoomCents - (namedCents - namedOnDocumentCents), heldHereCents) : heldHereCents,
+        roomCents: matches ? openRoomCents - (heldForNamedCents - heldHereCents) : heldHereCents,
         adviceCents: matches ? Math.max(0, openAdviceCents - namedCents) : 0,
-        namedHereCents: Math.min(openAdviceCents, namedOnDocumentCents),
+        namedHereCents: toResolveByNamed.get(document.id) ?? 0,
         marks,
         namedDeductions,
       });

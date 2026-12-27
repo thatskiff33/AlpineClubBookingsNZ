@@ -449,15 +449,47 @@ describe("a deduction naming the duplicate it is for (INV-PAY-187)", () => {
     expect(await shown([small], credits, grants, { newer: 0 })).toMatchObject([{ offers: 0, deduct: 0, named: 0 }]);
   });
 
+  it("LIMIT: offers less once the named cents are resolved in Xero, so the page says to convert first", async () => {
+    // $500 paid, $300 converted, a $100 grant answered here.
+    const paid = document("newer", 50_000, "10");
+    const credits = [lot("b", "m1", 30_000, "newer"), taken("d", 10_000, paid)];
+    const grants = [grant("g", 10_000, [naming("g", paid, 10_000)])];
+    expect(await shown([paid], credits, grants)).toMatchObject([{ offers: 20_000, deduct: 0, named: 10_000 }]);
+    expect(await shown([paid], credits, grants, { newer: 40_000 })).toMatchObject([{ offers: 10_000, deduct: 0, named: 0 }]);
+    expect(await shown([paid], [...credits, lot("c", "m1", 20_000, "newer")], grants, { newer: 40_000 })).toMatchObject([{ offers: 0, deduct: 0, named: 0 }]);
+  });
+
   it("counts a deduction only once approved, and gives it back when the grant's own credit is deducted too", async () => {
     const credits = [lot("b", "m1", 30_000, "newer")];
     expect(await shown([newer], credits, [grant("g", 10_000, [naming("g", newer, 10_000, { status: "PENDING" })])])).toMatchObject([{ grants: [[10_000, 10_000, 0]], deduct: 10_000, named: 0 }]);
     // $100 named, then $40 of the grant's own credit deducted: $60 is left for the name to answer, and $40 may be converted again.
     const own = { id: "g-credit", memberId: "m1", amountCents: 10_000, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: "note", xeroCashCreditId: null, openingCreditBatchId: null };
-    const correction = { ...lot("own", "m1", -4_000, null), xeroCreditNoteId: "note", approvalRequest: null };
-    const db = [...credits, taken("d", 10_000, newer), correction, { ...lot("g-credit", "m1", 10_000, null), xeroCreditNoteId: "note" }];
-    const [now] = await shown([newer], db, [grant("g", 10_000, [naming("g", newer, 10_000)], { approvedCredit: own })]);
-    expect(now!.grants[0]![2]).toBe(now!.grants[0]![0]);
+    const correction = (cents: number) => ({ ...lot("own", "m1", -cents, null), xeroCreditNoteId: "note", approvalRequest: null, outsideSpendConvergedAt: READ_AT, deductionCorrectionLine: { correction: { status: "COMPLETED" } } });
+    const db = [...credits, taken("d", 10_000, newer), { ...lot("g-credit", "m1", 10_000, null), xeroCreditNoteId: "note" }];
+    expect(await shown([newer], [...db, correction(4_000)], [grant("g", 10_000, [naming("g", newer, 10_000)], { approvedCredit: own })]))
+      .toEqual([{ grants: [[6_000, 0, 6_000]], offers: 4_000, deduct: 0, named: 6_000, outside: 0 }]);
+    // Named $60 here and $40 on a second overpayment, then $50 of its own: the $50 left is held once, on the first, whichever documents are read.
+    const second = document("second", 20_000, "12");
+    const both = [grant("g", 10_000, [naming("g", newer, 6_000), naming("g", second, 4_000)], { approvedCredit: own })];
+    const split = [lot("b", "m1", 30_000, "newer"), taken("d", 6_000, newer), lot("s", "m1", 20_000, "second"), taken("e", 4_000, second), db.at(-1)!, correction(5_000)];
+    const [onNewer, onSecond] = [{ grants: [[5_000, 0, 5_000]], offers: 1_000, deduct: 0, named: 5_000, outside: 0 }, { grants: [[0, 0, 0]], offers: 4_000, deduct: 0, named: 0, outside: 0 }];
+    expect(await shown([newer, second], split, both)).toEqual([onNewer, onSecond]);
+    expect(await shown([second], split, both)).toEqual([onSecond]);
+  });
+
+  it("LIMIT: also ends the warning that Xero holds less than the converted credit, which its second officer is told", async () => {
+    // $500 converted, a $100 grant, and $100 already paid back to the member: naming the grant answers one $100, not both.
+    const paid = document("newer", 50_000, "10");
+    const held = [lot("b", "m1", 50_000, "newer")];
+    const shortCents = async (credits: Row[], grants: Row[]) => {
+      const db = { ...stub(credits, [], { members, grants }), xeroCashCredit: { findMany: async () => [paid] } } as unknown as Prisma.TransactionClient;
+      return xeroShortOfCreditCents(40_000, (await loadXeroCashCreditBacking(db, ["newer"])).get("newer")!);
+    };
+    expect(await shortCents(held, [grant("g", 10_000)])).toBe(10_000);
+    const after = [...held, taken("d", 10_000, paid)];
+    const named = [grant("g", 10_000, [naming("g", paid, 10_000)])];
+    expect(await shortCents(after, named)).toBe(0);
+    expect(await shown([paid], after, named, { newer: 40_000 })).toEqual([{ grants: [[10_000, 0, 10_000]], offers: 0, deduct: 0, named: 0, outside: 0 }]);
   });
 
   it("keeps the money deducted from a document held there after its contact is linked to someone else", async () => {
