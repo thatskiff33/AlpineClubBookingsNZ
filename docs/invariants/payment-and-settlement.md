@@ -1941,14 +1941,14 @@ release).
   billed only if amount, payment and change match. Nothing else goes for that
   change, even once resolved: an officer marks every failed attempt
   non-replayable, checks Xero, bills what is missing, resolves.
-- **A Retry is refused** where one was made by hand, its key reached
-  Xero, the request was withdrawn, a larger one stands, or amounts are lost.
+- **A Retry is refused** where any of its changes was billed by hand, its key
+  reached Xero, the request was withdrawn, a larger one stands, or amounts are lost.
 - **Rebuilt from the change** only where no queued row survives and its key
   matches.
-- **Limits.** An ended try's last bytes may reach Xero late. A gap
+- **Limits.** An ended try may reach Xero late. A gap
   invoice naming no changes is seen on its anchor only, an unmarked hand-made
   one never. Old-version writes pass no guard.
-- Pinned by the `xero-supplementary-invoice-*` test suites.
+- Pinned by the `xero-supplementary-invoice-*` tests.
 
 ## INV-PAY-140
 

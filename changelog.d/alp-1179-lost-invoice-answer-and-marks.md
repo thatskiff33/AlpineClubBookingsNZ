@@ -17,6 +17,8 @@
   for a $90 change. Now only one of them does, and the other officer is told.
   **Resolve** is also refused while another invoice for the same change is queued,
   running or waiting for a card payment.
+  Where one invoice bills several changes, resolving it stops a retry of any one of
+  those changes' own, and the other way round.
 
   **The order for raising an extra invoice by hand has changed.** Press **Mark
   non-replayable** on every failed operation for the change first, then look in

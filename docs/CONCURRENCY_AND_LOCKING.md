@@ -1528,11 +1528,13 @@ holding nothing, with no `lock(1)` and no Xero call inside:
 
 Keys before rows is the retry claim's own order, so no cycle. A retry that had the
 keys first has committed its RUNNING row by step 4. One that comes after plans
-again under the keys and meets the mark. The REQUEUE row and the PARTIAL repair
-take no key: a queued or claimed REQUEUE row is seen in step 4, and a repair
-claims the clicked row itself, so its guarded write and the mark's exclude each
-other. Mark non-replayable looks at the rows sharing the row's correlation key, or
-at every attempt of the same changes where the row holds none.
+again under the keys and meets the mark, on any attempt billing one of its
+changes: a combined invoice and one of its changes' own bill the same money. The
+REQUEUE row and the PARTIAL repair take no key: a queued or claimed REQUEUE row
+is seen in step 4, and a repair claims the clicked row itself, so its guarded
+write and the mark's exclude each other. Mark non-replayable looks at the rows
+sharing the row's correlation key, or at every attempt of the same changes where
+the row holds none.
 Resolve says the money was billed by hand, so it looks at every attempt of the
 same changes, and a WAITING_PAYMENT one refuses it too. A key not free in time
 answers 503. No new key and no new raw site.
