@@ -750,8 +750,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await db.member.update({ where: { id: PAT }, data: { xeroContactId: contactId } });
     }
     const askPat = () => askMark(10_000, { memberId: PAT });
-    const askKimDeduction = async () =>
-      (await credit.createAdminAdjustmentRequest(KIM, -10_000, "Credited twice", REQUESTER, `${P}-key-${++sequence}`, null)).request.id;
+    const askDeduction = async (memberId: string) =>
+      (await credit.createAdminAdjustmentRequest(memberId, -10_000, "Credited twice", REQUESTER, `${P}-key-${++sequence}`, null)).request.id;
 
     it("a contact re-linked to a member with an older grant: the mark is on that member's grant, and clears the advice", async () => {
       await relinkedToPat();
@@ -784,13 +784,14 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(after.overlapXeroFigures).toMatchObject({ leftOutsideAppCents: 10_000 });
     });
 
-    it("waits for a deduction of the converted credit asked for under its other holder", async () => {
+    // Kim holds the converted credit and Pat only the grant: a deduction of either ends the same duplicate.
+    it.each([["the converted credit, asked for under its other holder", KIM], ["the grant's own credit, whose member holds none of the converted credit", PAT]])("waits for a deduction of %s", async (_of, memberId) => {
       await relinkedToPat();
       const requestId = await askPat();
-      const deduction = await askKimDeduction();
+      const deduction = await askDeduction(memberId);
       await expect(approve(requestId, PAT)).rejects.toThrow(/deduction/);
-      await approve(deduction);
-      // Taken off the converted credit: nothing is credited twice any more, so there is nothing to mark.
+      await approve(deduction, memberId);
+      // Whichever it was taken off, nothing is credited twice any more, so there is nothing to mark.
       await expect(approve(requestId, PAT)).rejects.toThrow(/nothing to mark/);
     });
 
