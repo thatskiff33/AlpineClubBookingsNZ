@@ -1308,10 +1308,7 @@ export async function respondToBookingRequestQuote(input: {
       // side changes, so stale cancellation stops before every side effect.
       const liveRequest = await tx.bookingRequest.findUnique({
         where: { id: quote.bookingRequestId },
-        select: {
-          version: true, status: true, acceptedQuoteId: true,
-          heldBooking: { select: { id: true, lodgeId: true } },
-        },
+        select: { version: true, status: true, acceptedQuoteId: true, heldBooking: { select: { id: true, lodgeId: true } } },
       });
       const liveQuote = await tx.bookingRequestQuote.findUnique({
         where: { id: quote.id },
@@ -1357,10 +1354,9 @@ export async function respondToBookingRequestQuote(input: {
       // Read BEFORE the cancellation, so this is the population as it stood
       // when the requester pressed cancel.
       const heldBookingId = liveRequest.heldBooking?.id ?? null;
-      const withdrawnMemberGuestIds = heldBookingId
-        ? await collectNotifiedMemberGuestIds(tx, heldBookingId)
-        : [];
+      let withdrawnMemberGuestIds: string[] = [];
       if (heldBookingId) {
+        withdrawnMemberGuestIds = await collectNotifiedMemberGuestIds(tx, heldBookingId);
         await tx.booking.update({
           where: { id: heldBookingId },
           data: { status: BookingStatus.CANCELLED, nonMemberHoldUntil: null },

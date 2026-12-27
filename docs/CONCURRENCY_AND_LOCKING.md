@@ -35,9 +35,9 @@ an id disagree, the id wins.
 immutable `lodgeId`, then write the booking. The organiser's cancel does this
 separately for each child. An officer placing a capacity hold takes only the
 lodge key before the row. If the officer wins, the later cancellation clears
-the hold and releases the beds. If cancellation wins, the officer reads
-`CANCELLED` under the key and gets 409 without a hold audit. The group
-clean-up is different: it still [guards the place it read](#the-global-cohort-cancel-capture-settle-release-and-refund-writers).
+the hold and releases the beds. If cancellation wins while the officer waits,
+the officer reads `CANCELLED` under the key and gets 409 without a hold audit. The group
+clean-up is different: it still [guards the place it read](#group-settlement-initiation-its-combined-invoice-and-joiner-payers-3672).
 
 Soft deletion takes the lodge key before reloading the booking. Requester
 quote cancellation locks the held booking's lodge before claiming the request
