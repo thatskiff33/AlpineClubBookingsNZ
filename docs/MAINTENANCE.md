@@ -4038,8 +4038,8 @@ on the refund list to settle first:
   hand-back does not stop the undo: it is worked out from that transfer alone,
   so leave it on the list and pay it as usual.
 - **A refund from a change to the booking**, whenever it was raised, where that
-  refund, the note and every other refund sent or still to send come to more
-  than was paid. For example, $400 was paid and $360 refunded; a night cut while
+  refund, the note and every other refund sent or still to send (a later bank
+  transfer's own aside) come to more than was paid. For example, $400 was paid and $360 refunded; a night cut while
   the note was retired hands back $200, though only $40 is left. Dismiss it as
   **Raised in error**, then undo the retirement, and have the treasurer check
   whether any of it is still owed. Once the booking is cancelled the list does

@@ -11048,10 +11048,10 @@ keeps failing. So step 3 writes the total with the links. It makes no Xero
 call, and it counts the note's own link without needing the payment to have an
 invoice of its own. The recount after the commit still reads the note's
 allocations and sends any alert; a part of the note allocated to another
-payment's invoice comes back only then. Step 1 has no such gap: a follow-up is
-answered only while the payment's records hold the note's whole refund, and the
-refund allocation rebuilds the total from them in the same transaction. Card
-totals never follow a note (`INV-PAY-126`).
+payment's invoice comes back only then. Step 1 decides it the same way, in the
+completion that restores the links: the refund allocation rebuilds the total
+from the refunds on record, which leaves out any an older note alone records.
+Card totals never follow a note (`INV-PAY-126`).
 
 **Counterparts.** The nightly follow-up and ordinary answer wait on `lock(1)`
 and re-read: follow-up first means Undo closes its item; Undo first leaves
@@ -11079,15 +11079,27 @@ paid (`noteOfSameHandBack`). Stated limit: a duplicate older than the
 retirement that names no hand-back is refused only above the payment's whole
 refund detail, since the records stood that way before. Where the records do not hold the note's
 refund beside the others, it also refuses, under the same locks, while a
-hand-back raised since the retirement is open, and while another note's
+hand-back raised since the retirement is open (`handBackRaisedSince`), and while another note's
 follow-up may be for the same refund. A later bank transfer's own hand-back is left
-out (`isLateCashHandBack`): it is worked out from the new cash. A refund request's note is always asked
-about the hand-back; a card payment is never asked, as Stripe's refunds decide
+out (`isLaterTransfersTask`): it is worked out from the new cash. An organisation's
+first late transfer is not, since its hand-back can be sized from the refunds on
+record. A refund request's note is always asked
+about the hand-back. An open booking edit's is asked about whenever it was raised and whatever
+the records hold, but by amount (`editHandBackPastPaid`): it refuses only where the
+refunds with the note, plus every open hand-back but a later transfer's, come to
+more than was paid. An edit priced after the undo reads the restored total under
+the same Payment row, so it is held to what is left. A card payment is never asked either, as Stripe's refunds decide
 its total. A refund known only from its note (`knownOnlyFromThisNote`) comes
 back beside others of different amounts, noted before or since, up to what was
 paid. Where the other notes already pass the refunds on record, one noted since
 must name the hand-back it answers, or the undo is refused and the records
-checked. A
+checked. A note that itself names a hand-back which paid its whole amount, on
+record beside those the other notes name, comes back beside an older note known
+only from itself (`answersItsOwnRefund`), unless a note naming no hand-back could
+be a second copy of it: one for its amount, for that amount with refunds on record
+no note names, or for an amount that cannot be read. Stated limits: several
+unnamed notes that add up to it are not looked for, and a note that names no
+hand-back stays refused there. A
 follow-up proved to be for the same refund (both notes name one hand-back, for
 one amount) is closed with the note's own.
 
