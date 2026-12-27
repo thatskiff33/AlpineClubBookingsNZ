@@ -84,7 +84,7 @@ export function readOrDegrade<T>(
  * closed: with either read missing, a disputed card payment's hand-back offers no
  * Dismiss or Reduce, and the server, which re-reads both under its locks, decides.
  */
-export async function readOpenTaskDisputes(
+async function readOpenTaskDisputes(
   db: Parameters<typeof readDisputesByBookingId>[0] & Parameters<typeof readPaymentHandBackTasks>[0],
   tasks: readonly { bookingId: string }[],
 ): Promise<Map<string, HandBackDisputeContext>> {
@@ -120,6 +120,14 @@ export async function withRetirementsStillStanding<T extends Parameters<typeof f
       ? { ...task, reviewContext: { ...context, [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: { ...followUp, retiredNotFoundInXero: false } } }
       : task;
   });
+}
+
+/** What the queue shows of its open tasks as things stand now: #5678's note wording, and the disputes on their bookings (#4516). */
+export async function readOpenTasksAsTheyStand<T extends Parameters<typeof withRetirementsStillStanding>[1][number] & { bookingId: string }>(
+  db: Parameters<typeof readOpenTaskDisputes>[0] & Parameters<typeof withRetirementsStillStanding>[0], tasks: T[],
+): Promise<{ shown: T[]; disputes: Map<string, HandBackDisputeContext> }> {
+  const disputes = await readOpenTaskDisputes(db, tasks);
+  return { shown: await withRetirementsStillStanding(db, tasks), disputes };
 }
 
 /**

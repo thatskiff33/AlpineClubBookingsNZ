@@ -18,9 +18,8 @@ import {
 import {
   NOT_RETIRED_REVIEW_WHERE,
   readDismissedManualRefundTasks,
-  readOpenTaskDisputes,
+  readOpenTasksAsTheyStand,
   readOrDegrade,
-  withRetirementsStillStanding,
 } from "@/lib/manual-refund-task-queue-reads";
 
 /**
@@ -222,8 +221,7 @@ export async function GET(request: NextRequest) {
     ),
   ]);
 
-  const disputes = await readOpenTaskDisputes(prisma, tasks);
-  const shown = await withRetirementsStillStanding(prisma, tasks);
+  const { shown, disputes } = await readOpenTasksAsTheyStand(prisma, tasks);
 
   return connectionJson(request, {
     // #3033: whether the "open the booking's payment and rate history" link is

@@ -74,7 +74,7 @@ function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[
       findUnique: vi.fn(async () => (state.payment === undefined ? { source: "STRIPE", xeroRefundCreditNoteId: null } : state.payment)),
       findUniqueOrThrow: vi.fn(async () => ({ id: "pay-1", bookingId: "booking-1", refundedAmountCents: 12_000, source: state.payment?.source ?? "STRIPE" })),
     },
-    $executeRaw: vi.fn(async (..._statement: unknown[]) => state.claimed ?? 1),
+    $executeRaw: vi.fn(async () => state.claimed ?? 1),
   };
   return db;
 }
