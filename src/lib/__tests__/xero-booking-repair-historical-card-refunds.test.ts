@@ -825,9 +825,10 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote()] } });
     addLink({
       localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", role: "REFUND_CREDIT_NOTE",
-      active: false, metadata: { retiredNotFoundInXero: { tenantId: "tenant", actorId: "officer" } },
+      active: false, metadata: { status: "DELETED", retiredNotFoundInXero: { tenantId: "tenant", actorId: "officer" } },
     });
-    await expect(record(await reportThenAction())).rejects.toThrow(/cannot record this refund/);
+    // Named as retired, with the way back, never as recorded against another booking.
+    await expect(record(await reportThenAction())).rejects.toThrow(/cannot record this refund.*use Undo retirement/);
     expect(operations.rows).toHaveLength(0);
   });
 

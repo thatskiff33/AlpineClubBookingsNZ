@@ -104,7 +104,7 @@ const TWO_TIER_LOCK_INVARIANTS = ["INV-LOCK-001", "INV-LOCK-002", "INV-LOCK-003"
 const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   {
     site: "restoreLinksWithoutFollowUp#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
-    reason: "#5678: excludes the nightly bank refund follow-up, officers' answers and a second undo. Re-read retired links and tasks after sorted Payment rows, then claim the links before restoring cover.",
+    reason: "#5678: excludes the nightly bank refund follow-up, officers' answers and a second undo. Re-read retired links and tasks after sorted Payment rows, then claim the links before restoring cover, and decide each bank payment's refunded total before the commit, so a cancel or an appeal waiting on this key reads it.",
   },
   {
     site: "anonymiseFormerMember#1", tier: "GLOBAL", invariant: "INV-LOCK-002",

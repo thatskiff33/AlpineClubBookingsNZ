@@ -4030,8 +4030,11 @@ operation and check the records before trying again. Two refusals name an item
 on the refund list to settle first:
 
 - **A hand-back raised after the note was retired**, where the payment's records
-  do not show the note's refund. It may have been worked out without it, so
-  paying it as well could refund the member twice.
+  do not show the note's refund. For a refund request's note it is always
+  refused, whatever the records show. The hand-back may have been worked out
+  without the refund, so paying it as well could refund the member twice. A
+  hand-back raised for a later bank transfer does not count: it is worked out
+  from that transfer alone.
   Dismiss it as **Raised in error**, undo the retirement, then put it back on
   the queue if the member is still owed it.
 - **A Refund to re-confirm item raised for another credit note**, where the app

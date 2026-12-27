@@ -18,6 +18,7 @@ import { liveLines } from "@/lib/booking-ledger-modification-posting";
 import { findPostedSettlementLines } from "@/lib/booking-ledger-read";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { isLateCashHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { NOT_NON_CANCELLATION_HAND_BACK_WHERE, REFUND_REQUEST_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -195,17 +196,19 @@ async function maybeSameRefundMessage(db: Db, link: StoredRefundNoteLink, other:
  * A hand-back worked out after the retirement, so without the refund the note records, and still open: paying it beside
  * the note would refund the member twice. A cancellation's own (a part-payment to check included) and a refund
  * request's are worked out from what is left to refund. An edit's is priced by the edit, and a bank refund to
- * re-confirm is the refund itself, so neither is asked about here.
+ * re-confirm is the refund itself, so neither is asked about here. Nor is a later bank transfer's own hand-back
+ * (`isLateCashHandBack`): it is worked out from the new cash, which the note's refund never touched.
  */
 async function handBackRaisedSince(db: Db, paymentId: string, since: Date): Promise<boolean> {
   const cancellation = { kind: "CANCELLED_BOOKING_HAND_BACK", ...NOT_NON_CANCELLATION_HAND_BACK_WHERE } as const;
-  return (await db.manualRefundTask.findFirst({
+  const raised = await db.manualRefundTask.findMany({
     where: {
       status: "OPEN", createdAt: { gte: since },
       AND: [{ OR: [{ paymentId, ...REFUND_REQUEST_HAND_BACK_WHERE }, { paymentId, ...cancellation }, { partPaymentReviewPaymentId: paymentId, ...cancellation }] }],
     },
-    select: { id: true },
-  })) !== null;
+    select: { kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true },
+  });
+  return raised.some((task) => !isLateCashHandBack(task));
 }
 
 /** The refund a link records for its note: the row that raised it included for a payment's own note, else its stored total. */

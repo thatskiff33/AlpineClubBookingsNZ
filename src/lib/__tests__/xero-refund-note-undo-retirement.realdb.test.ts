@@ -19,6 +19,7 @@ import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { raceSession } from "./support/race-session-double";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 /** The undo's one live read of the note: `reshape` edits what Xero answers, `after` runs a rival before the undo's locks. */
@@ -74,6 +75,8 @@ vi.mock("@/lib/admin-modules", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/admin-modules");
   return { ...real, isEffectiveModuleEnabled: async (module: Parameters<typeof real.isEffectiveModuleEnabled>[0]) => (xeroModule.on && module === "xeroIntegration") || real.isEffectiveModuleEnabled(module) };
 });
+
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -1046,21 +1049,21 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     });
   });
 
-  describe("a refund known only from its note", () => {
-    /** $120 credited to the invoice by CN-0123, with no hand-back in the app: the total comes from the note alone. */
-    async function knownFromItsNote() {
-      await paid();
-      const noteId = await clubNote("alex", REFUND);
-      club.allocate(`${P}allocate`, noteId, invoiceId, REFUND);
-      await noted(noteId, REFUND, null);
-      await webhook(noteId);
-      expect(await books()).toMatchObject({ refunded: REFUND, detail: 0, noted: REFUND });
-      await retireAgainstDemo(noteId);
-      expect(await books()).toMatchObject({ refunded: 0 });
-      await connectClub();
-      return noteId;
-    }
+  /** $120 credited to the invoice by CN-0123, with no hand-back in the app: the total comes from the note alone. */
+  async function knownFromItsNote() {
+    await paid();
+    const noteId = await clubNote("alex", REFUND);
+    club.allocate(`${P}allocate`, noteId, invoiceId, REFUND);
+    await noted(noteId, REFUND, null);
+    await webhook(noteId);
+    expect(await books()).toMatchObject({ refunded: REFUND, detail: 0, noted: REFUND });
+    await retireAgainstDemo(noteId);
+    expect(await books()).toMatchObject({ refunded: 0 });
+    await connectClub();
+    return noteId;
+  }
 
+  describe("a refund known only from its note", () => {
     it.each([["a cancellation's", null], ["an appeal's", `refund-request-hand-back:${P}request`]] as const)(
       "MUTATION (raised since): %s hand-back worked out without the refund stops the undo until it is declined", async (_name, occurrenceKey) => {
         const noteId = await knownFromItsNote();
@@ -1076,6 +1079,15 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
         await undoLink(noteId);
         expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
       });
+
+    it("MUTATION (late transfer): a later bank transfer's own hand-back does not stop the undo, and stays owed", async () => {
+      const { laterCashHandBackOccurrenceKey } = await import("@/lib/late-cash-task-marks");
+      const noteId = await knownFromItsNote();
+      await openHandBack(laterCashHandBackOccurrenceKey(PAYMENT_ID, PAID + REFUND, null));
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
+      expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: `${P}later-hand-back` }, select: { status: true } })).toEqual({ status: "OPEN" });
+    });
 
     /** CN-0123's $120, known only from the note, and a separate refund the app recorded, with its own note CN-0200 for `cents`. */
     async function besideASeparateRefund(cents: number, named = true) {
@@ -1188,10 +1200,11 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       const noteId = await knownFromItsNote();
       liveRead.after = async () => clubXero.failNext({ statusCode: 400, body: {} });
       expect(await undoLink(noteId)).toMatchObject({ recounted: false });
-      expect(await books()).toMatchObject({ refunded: 0, liveNotes: [noteId] });
+      // The total came back with the note; its pointer and allocations wait for the recount.
+      expect(await books()).toMatchObject({ refunded: REFUND, liveNotes: [noteId] });
       expect(await mark(noteId)).toMatchObject({ recountOwed: true });
       const finished = await undoLink(noteId);
-      expect(finished).toMatchObject({ recounted: true, amountCents: REFUND, closedTaskIds: [], before: { refundedAmountCents: 0 }, after: { refundedAmountCents: REFUND } });
+      expect(finished).toMatchObject({ recounted: true, amountCents: REFUND, closedTaskIds: [], before: { refundedAmountCents: REFUND }, after: { refundedAmountCents: REFUND } });
       expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
       expect(await db.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroRefundCreditNoteId: true } })).toEqual({ xeroRefundCreditNoteId: noteId });
       expect(await mark(noteId)).toMatchObject({ recountOwed: false });
@@ -1215,6 +1228,147 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       const { syncBookingFromXeroNow } = await import("@/lib/xero-sync-now");
       await syncBookingFromXeroNow(BOOKING_ID);
       expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
+    });
+  });
+
+  describe("money given back between the undo's commit and its recount", () => {
+    beforeEach(async () => {
+      await db.cancellationPolicy.create({ data: { lodgeId: LODGE_ID, daysBeforeStay: 0, refundPercentage: 100, fixedFeeCents: 0 } });
+      await db.member.update({ where: { id: OFFICER_ID }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
+    });
+    afterEach(async () => {
+      raceSession.current = null;
+      await db.memberAccessRole.deleteMany({ where: { memberId: OFFICER_ID } });
+      await db.member.update({ where: { id: MEMBER_ID }, data: { xeroContactId: null } });
+      await db.refundRequest.deleteMany({ where: { bookingId: { in: BOOKING_IDS } } });
+      await db.cancellationPolicy.deleteMany({ where: { lodgeId: LODGE_ID } });
+      await db.booking.updateMany({ where: { id: { in: BOOKING_IDS } }, data: { status: "CANCELLED" } });
+    });
+
+    /** Alex's $200 booking, not cancelled, $120 of it refunded. */
+    const stillBooked = () => db.booking.update({ where: { id: BOOKING_ID }, data: { status: "PAID" } });
+    const cancel = async () => (await import("@/lib/booking-cancel")).cancelBooking(BOOKING_ID, MEMBER_ID, "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "credit");
+    /** The first read after the undo's own of the note (`invoiced`: and of the invoice) fails, so only the undo's transaction has counted the note. */
+    const recountFails = (invoiced = true) => {
+      const fail = () => clubXero.failNext({ statusCode: 400, body: {} });
+      if (invoiced) liveRead.after = async () => fail();
+      else liveRead.reshape = (note) => { fail(); return note; };
+    };
+    const creditedCents = async () => (await db.memberCredit.aggregate({ where: { memberId: MEMBER_ID }, _sum: { amountCents: true } }))._sum.amountCents ?? 0;
+
+    /** `rival` queued on `lock(1)` right behind the undo, so it reads what the undo's commit leaves. */
+    async function queuedBehindUndo<T>(target: { taskId: string } | { linkId: string }, rival: () => Promise<T>): Promise<T> {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      let locked = () => {};
+      const ready = new Promise<void>((resolve) => { locked = resolve; });
+      const holding = rivalDb.$transaction(async (tx) => { await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`; locked(); await held; }, { timeout: 60_000 });
+      await Promise.race([ready, holding]);
+      const waitingFor = (count: number) => vi.waitFor(async () => {
+        const [{ waiting }] = await db.$queryRaw<[{ waiting: bigint }]>`SELECT count(*) AS waiting FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.locktype = 'advisory' AND l.classid = 0 AND l.objid = 1 AND NOT l.granted`;
+        expect(Number(waiting)).toBe(count);
+      }, { timeout: 15_000, interval: 50 });
+      const settled: Promise<unknown>[] = [];
+      try {
+        const undone = undo(target);
+        settled.push(undone);
+        undone.catch(() => undefined);
+        await waitingFor(1);
+        const after = rival();
+        settled.push(after);
+        after.catch(() => undefined);
+        await waitingFor(2);
+        release();
+        await undone;
+        return await after;
+      } finally {
+        release();
+        await holding;
+        await Promise.allSettled(settled);
+      }
+    }
+
+    it("MUTATION (total with the link, queued cancel): a cancel queued behind the undo credits only the $80 left", async () => {
+      const noteId = await knownFromItsNote();
+      await stillBooked();
+      const result = await queuedBehindUndo({ linkId: (await linkOf(noteId)).id }, cancel);
+      expect(result).toMatchObject({ status: 200, data: { refundAmountCents: PAID - REFUND } });
+      expect(await creditedCents()).toBe(PAID - REFUND);
+      expect(await books()).toMatchObject({ refunded: PAID });
+    });
+
+    it.each([["its own invoice", true], ["no invoice on record", false]] as const)("MUTATION (total with the link, recount failed): with %s, a cancel before anyone finishes the recount credits only what is left", async (_name, invoiced) => {
+      const noteId = await knownFromItsNote();
+      if (!invoiced) {
+        await db.payment.update({ where: { id: PAYMENT_ID }, data: { xeroInvoiceId: null } });
+        await db.member.update({ where: { id: MEMBER_ID }, data: { xeroContactId: contactId } });
+      }
+      await stillBooked();
+      recountFails(invoiced);
+      expect(await undoLink(noteId)).toMatchObject({ recounted: false });
+      expect(await books()).toMatchObject({ refunded: REFUND, status: "PARTIALLY_REFUNDED", liveNotes: [noteId] });
+      expect(await cancel()).toMatchObject({ status: 200, data: { refundAmountCents: PAID - REFUND } });
+      expect(await creditedCents()).toBe(PAID - REFUND);
+    });
+
+    /** Alex appeals the cancellation, and finance approves `cents` through the admin route. */
+    async function approveAppeal(cents: number) {
+      const { NextRequest } = await import("next/server");
+      const { PUT } = await import("@/app/api/admin/refund-requests/[id]/route");
+      vi.spyOn(await import("@/lib/email"), "sendEmail").mockResolvedValue(undefined as never);
+      const { id } = await db.refundRequest.create({ data: { bookingId: BOOKING_ID, memberId: MEMBER_ID, requestedAmountCents: cents, reason: "We could not travel" } });
+      raceSession.current = { user: { id: OFFICER_ID, email: `${OFFICER_ID}@example.invalid`, role: "ADMIN", active: true } };
+      const response = await PUT(new NextRequest(`http://localhost/api/admin/refund-requests/${id}`, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "APPROVED", approvedAmountCents: cents, notifyMember: false }),
+      }), { params: Promise.resolve({ id }) });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    }
+
+    it("MUTATION (total with the link, queued appeal): an appeal for the full $200 approved behind the undo is refused, and one for the $80 left is not", async () => {
+      const noteId = await knownFromItsNote();
+      const refused = await queuedBehindUndo({ linkId: (await linkOf(noteId)).id }, () => approveAppeal(PAID));
+      expect(refused.status).toBe(400);
+      expect(JSON.stringify(refused.body)).toContain("80.00");
+      await db.refundRequest.deleteMany({ where: { bookingId: BOOKING_ID } });
+      expect((await approveAppeal(PAID - REFUND)).status).toBe(200);
+    });
+
+    it("MUTATION (total with the link, recount failed): an appeal approved before the recount is finished is held to the $80 left", async () => {
+      const noteId = await knownFromItsNote();
+      recountFails();
+      await undoLink(noteId);
+      expect((await approveAppeal(PAID)).status).toBe(400);
+      expect(await books()).toMatchObject({ refunded: REFUND });
+    });
+
+    // Why closing a "Refund to re-confirm" item needs no total of its own: the records must hold the note's whole refund
+    // first, and putting the item's refund back rebuilds the total from them (`applyLocalRefundAllocation`).
+    it("an item for less than its note is refused, so an item never leaves part of the note to the recount", async () => {
+      await paid();
+      const noteId = await clubNote("alex", REFUND);
+      club.allocate(`${P}allocate`, noteId, invoiceId, REFUND);
+      // $120 noted, $70 of it on record as a hand-back: the other $50 is known only from the note.
+      await handBack(`${P}hand-back`, 70_00);
+      await noted(noteId, REFUND, null);
+      await webhook(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND, detail: 70_00 });
+      await retireAgainstDemo(noteId);
+      // The nightly job cannot tell which refund it was, so an officer picks the $70 on Stuck States.
+      expect(await nightly(noteId)).toMatchObject({ outcome: "unmatched" });
+      const line = await db.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, postingKey: `handback:${P}hand-back` }, select: { id: true } });
+      const { followUpTaskId: taskId } = await followUp.pickRefundForUnmatchedVoid({ linkId: (await linkOf(noteId)).id, lineId: line.id, actingMemberId: OFFICER_ID });
+      await connectClub();
+      const before = await books();
+      expect((await refusal(undo({ taskId }))).message).toContain("would come to more than was refunded");
+      expect(await books()).toEqual(before);
+    });
+
+    it("an item for the whole refund: a cancel queued behind the undo credits only the $80 left", async () => {
+      const noteId = await alexsRefund();
+      const taskId = await retiredFollowedUpAndReconnected(noteId);
+      await stillBooked();
+      expect(await queuedBehindUndo({ taskId }, cancel)).toMatchObject({ status: 200, data: { refundAmountCents: PAID - REFUND } });
+      expect(await creditedCents()).toBe(PAID - REFUND);
     });
   });
 

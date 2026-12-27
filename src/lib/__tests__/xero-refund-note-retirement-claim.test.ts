@@ -38,6 +38,7 @@ vi.mock("@/lib/bank-refund-void-scan", async (importOriginal) => ({
 vi.mock("@/lib/audit", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/audit")), createAuditLog: h.audit }));
 
 const claim = await import("@/lib/xero-refund-note-retirement-claim");
+const { laterCashHandBackOccurrenceKey } = await import("@/lib/late-cash-task-marks");
 const { isStandingRetirement } = await import("@/lib/xero-missing-refund-note");
 const { bankRefundVoidFollowUpReviewContext } = await import("@/lib/bank-refund-void-follow-up-copy");
 const { bankRefundVoidUndoneOccurrenceKey, isBankRefundVoidFollowUpTask, isBankRefundVoidKeyOfNote, undoneFollowUpCreditNoteId } = await import("@/lib/bank-refund-void-follow-up-key");
@@ -62,12 +63,18 @@ function link(over: Partial<Link> = {}): Link {
 const withMetadata = (extra: Record<string, unknown>) => link({ metadata: { status: "DELETED", total: 120, retiredNotFoundInXero: RETIRED, ...extra } });
 
 /** A transaction client as the claim reads it: the note's follow-ups, the payment's refund detail, and what was recorded since. */
-function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[]; handBackSince?: boolean; refundedCents?: number | null; paidCents?: number; handBackCents?: number | null; newerLink?: boolean; newerResolved?: boolean; changeNotes?: Array<{ metadata: unknown }>; changeCreates?: Array<{ queueType: string | null; requestPayload: unknown }>; payment?: { source: string; xeroRefundCreditNoteId: string | null } | null; claimed?: number } = {}) {
+function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[]; handBackSince?: boolean | string; refundedCents?: number | null; paidCents?: number; handBackCents?: number | null; newerLink?: boolean; newerResolved?: boolean; changeNotes?: Array<{ metadata: unknown }>; changeCreates?: Array<{ queueType: string | null; requestPayload: unknown }>; payment?: { source: string; xeroRefundCreditNoteId: string | null } | null; claimed?: number } = {}) {
   const db = {
     manualRefundTask: {
-      findMany: vi.fn(async ({ select }: { select: { reviewContext?: true } }) => (select.reviewContext ? state.otherFollowUps ?? [] : state.followUps ?? [])),
+      findMany: vi.fn(async ({ select }: { select: { reviewContext?: true; partPaymentReviewPaymentId?: true } }) => {
+        // The hand-backs raised since: a string is one's key, `true` a plain cancellation's.
+        if (select.partPaymentReviewPaymentId) {
+          const occurrenceKey = typeof state.handBackSince === "string" ? state.handBackSince : null;
+          return state.handBackSince ? [{ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey, partPaymentReviewPaymentId: null, reason: "Cancelled" }] : [];
+        }
+        return select.reviewContext ? state.otherFollowUps ?? [] : state.followUps ?? [];
+      }),
       findUnique: vi.fn(async () => (state.handBackCents === undefined ? null : { amountCents: state.handBackCents })),
-      findFirst: vi.fn(async () => (state.handBackSince ? { id: "task-hand-back" } : null)),
     },
     paymentTransaction: { aggregate: vi.fn(async () => ({ _sum: { refundedAmountCents: state.refundedCents === undefined ? 12_000 : state.refundedCents } })) },
     xeroObjectLink: { findFirst: vi.fn(async () => (state.newerLink ? { id: "link-newer" } : null)), findMany: vi.fn(async () => state.changeNotes ?? []) },
@@ -368,7 +375,9 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     const answer = await refused(ask(db));
     expect(answer?.status).toBe(409);
     expect(answer?.message).toMatch(/^A hand-back for booking \S+ was raised after Credit note CN-0120 was retired and is still open, so it may leave out its refund: .*Dismiss that item on the refund list \(if it asks why, as "Raised in error"\), undo the retirement, then put the item back on the queue if the member is still owed it\. Nothing was changed\.$/);
-    expect(db.manualRefundTask.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "OPEN", createdAt: { gte: new Date(RETIRED_AT) } }) }));
+    expect(db.manualRefundTask.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "OPEN", createdAt: { gte: new Date(RETIRED_AT) } }) }));
+    // A later bank transfer's own hand-back is worked out from the new cash, so it leaves nothing out.
+    await expect(ask(fakeDb({ ...bank, refundedCents: 0, handBackSince: laterCashHandBackOccurrenceKey("pay-1", 32_000, null) }))).resolves.toBeUndefined();
     // The records hold this note's refund: whatever is left to refund was worked out with it counted.
     await expect(ask(fakeDb(bank))).resolves.toBeUndefined();
     // A refund request's own note has no such measure, so it is always asked about.

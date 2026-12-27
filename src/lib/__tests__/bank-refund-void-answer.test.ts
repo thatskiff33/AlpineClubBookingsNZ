@@ -489,13 +489,21 @@ describe("the follow-up's copy (#4162)", () => {
     const task = (reviewContext: unknown, occurrenceKey = "bank-refund-void:pay-1:cn-1:line-1") => ({
       id: "task-1", kind: "CANCELLED_BOOKING_HAND_BACK" as const, occurrenceKey, reviewContext, booking: { payment: { xeroInvoiceId: "inv-1" } },
     });
-    const refusal = async (input: { task: ReturnType<typeof task>; answer?: null | { answer: "fresh-note"; amountCents: number } }) => {
-      const error = await recordBankRefundVoidAnswerInTransaction({ task: input.task, route: null, answer: (input.answer ?? null) as never, actingMemberId: "officer-1", store: {} as never })
+    const retiredLink = { localModel: "Payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", role: "REFUND_CREDIT_NOTE",
+      metadata: { status: "DELETED", retiredNotFoundInXero: { tenantId: "tenant", actorId: "officer-1" } } };
+    const refusal = async (input: { task: ReturnType<typeof task>; answer?: null | { answer: "fresh-note"; amountCents: number }; links?: unknown[] }) => {
+      const store = { xeroObjectLink: { findMany: async () => input.links ?? [] } };
+      const error = await recordBankRefundVoidAnswerInTransaction({ task: input.task, route: null, answer: (input.answer ?? null) as never, actingMemberId: "officer-1", store: store as never })
         .then(() => null, (thrown: { message: string; status: number }) => thrown);
       return error && { message: error.message, status: error.status };
     };
-    expect(await refusal({ task: task(copy.bankRefundVoidFollowUpReviewContext({ ...context, retiredNotFoundInXero: true })) }))
-      .toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(true), status: 400 });
+    const raisedRetired = task(copy.bankRefundVoidFollowUpReviewContext({ ...context, retiredNotFoundInXero: true }));
+    expect(await refusal({ task: raisedRetired, links: [retiredLink] })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(true), status: 400 });
+    // #5678: voided in Xero since, or no longer on record: the answer is still asked for, in a voided note's wording.
+    const voidedSince = { ...retiredLink, metadata: { ...retiredLink.metadata, status: "VOIDED" } };
+    for (const links of [[voidedSince], []]) {
+      expect(await refusal({ task: raisedRetired, links })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(false), status: 400 });
+    }
     // A follow-up stored before #5233, or with no readable context, was voided in Xero.
     expect(await refusal({ task: task({ bankRefundVoidFollowUp: context }) })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(false), status: 400 });
     expect(await refusal({ task: task(null) })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(false), status: 400 });

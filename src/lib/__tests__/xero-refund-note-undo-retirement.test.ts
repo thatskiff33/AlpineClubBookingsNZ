@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
   /** Who each recorded undo names, and each owed recount cleared. */
   recordedBy: [] as unknown[],
   recordFails: false,
+  decideFails: false,
   cleared: [] as unknown[],
   readerDeps: [] as unknown[],
   requireConnection: vi.fn(), assertTenant: vi.fn(), organisation: vi.fn(), totals: vi.fn(), otherTotals: vi.fn(), reaches: vi.fn(),
@@ -96,6 +97,15 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
 }));
 vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-inbound/bank-transfer-payment-of-invoice")), bankTransferPaymentsOfNoteAllocations: h.allocations,
+}));
+vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations")),
+  // The payment is named by the note's own refund link, so no invoice is asked about.
+  decideBankTransferRefundedTotal: async (_tx: unknown, target: { id: string; invoiceId: string | null; creditNoteId: string }, linkWritten: boolean) => {
+    if (h.decideFails) throw new Error("refunded-total claim lost");
+    h.calls.push(`total ${target.id} from ${target.creditNoteId}, invoice ${target.invoiceId}, written ${linkWritten}`);
+    return { floorAlert: null, leftUnproven: false };
+  },
 }));
 vi.mock("@/lib/xero-refund-note-status", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-refund-note-status")), readRefundNoteRaisingRow: h.raisingRow,
@@ -177,6 +187,7 @@ beforeEach(() => {
   h.transactionOptions = [];
   h.recordedBy = [];
   h.recordFails = false;
+  h.decideFails = false;
   h.cleared = [];
   h.readerDeps = [];
   h.onPaymentLock = null;
@@ -208,6 +219,9 @@ beforeEach(() => {
     return { ok: true };
   });
 });
+
+/** The payment's refunded total decided inside the undo's transaction, by the note's own link. */
+const total = (paymentId: string) => `total ${paymentId} from cn-1, invoice null, written true`;
 
 describe("the $120 refund note retired by mistake (#5678, INV-PAY-189)", () => {
   it("closes the open \"Refund to re-confirm\" by its own door, recounts, and says the $120 is refunded once", async () => {
@@ -252,7 +266,7 @@ describe("the $120 refund note retired by mistake (#5678, INV-PAY-189)", () => {
   it("restores a link no follow-up holds under lock(1), then the Payment row, then the link, and checks again under them", async () => {
     // A card refund's note, or a bank refund's the nightly follow-up has not reached yet: no item is open.
     const result = await undo();
-    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "restore link-1", "record who undid link-1", "COMMIT"]);
+    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "restore link-1", total("pay-1"), "record who undid link-1", "COMMIT"]);
     expect(h.recordedBy).toEqual([BY]);
     expect(h.transactionOptions).toEqual([LOCK1_HOLDER_TRANSACTION_BUDGET]);
     expect(h.resolve).not.toHaveBeenCalled();
@@ -272,8 +286,15 @@ describe("the $120 refund note retired by mistake (#5678, INV-PAY-189)", () => {
     await undo();
     expect(h.calls).toEqual([
       "BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "lock payment pay-2",
-      "restore link-1", "restore link-2", "restore link-mod", "record who undid link-mod, link-2, link-1", "COMMIT",
+      "restore link-1", "restore link-2", "restore link-mod", total("pay-1"), total("pay-2"), "record who undid link-mod, link-2, link-1", "COMMIT",
     ]);
+  });
+
+  it("MUTATION: a total that cannot be decided brings nothing back, so no cancel ever reads a live note beside a stale total", async () => {
+    h.decideFails = true;
+    expect(await refusal(undo())).toMatchObject({ message: "refunded-total claim lost" });
+    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "restore link-1", "ROLLBACK"]);
+    expect(h.recount).not.toHaveBeenCalled();
   });
 
   it("closes each open item of a note two refunds share, in id order, and counts them", async () => {
@@ -311,7 +332,7 @@ describe("an undo that stopped part way (#5678)", () => {
   it("MUTATION: who undid it cannot be recorded, so nothing is restored", async () => {
     h.recordFails = true;
     expect(await refusal(undo())).toMatchObject({ message: "audit log unavailable" });
-    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "restore link-1", "ROLLBACK"]);
+    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "restore link-1", total("pay-1"), "ROLLBACK"]);
     expect(h.recount).not.toHaveBeenCalled();
   });
 
@@ -541,7 +562,7 @@ describe("another writer acting beside the undo", () => {
     await undo();
     expect(h.calls).toEqual([
       "BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "COMMIT",
-      "BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "lock payment pay-2", "restore link-1", "restore link-2", "record who undid link-1, link-2", "COMMIT",
+      "BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-1", "lock payment pay-2", "restore link-1", "restore link-2", total("pay-1"), total("pay-2"), "record who undid link-1, link-2", "COMMIT",
     ]);
   });
 
@@ -592,7 +613,7 @@ describe("another writer acting beside the undo", () => {
       throw new ManualBookingPaymentError("This item was already resolved.", 409);
     });
     const result = await undo({ taskId: "task-1" });
-    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-2", "restore link-2", "record who undid link-2", "COMMIT"]);
+    expect(h.calls).toEqual(["BEGIN", "SELECT pg_advisory_xact_lock(1)", "lock payment pay-2", "restore link-2", total("pay-2"), "record who undid link-2", "COMMIT"]);
     expect(result.closedTaskIds).toEqual([]);
     expect(h.recount).toHaveBeenCalledTimes(1);
   });

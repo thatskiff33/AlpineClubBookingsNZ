@@ -16,6 +16,7 @@ import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { bankTransferPaymentsOfNoteAllocations } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
+import { decideBankTransferRefundedTotal } from "@/lib/xero-inbound/retire-unlisted-credit-note-allocations";
 import { asRecord, readString } from "@/lib/xero-json";
 import { LIVE_XERO_DOCUMENT_STATUSES, notLiveInXero } from "@/lib/xero-hand-made-document";
 import { isStandingRetirement, readRetirementUndone } from "@/lib/xero-missing-refund-note";
@@ -190,6 +191,12 @@ async function readLiveNote(input: { link: StoredRefundNoteLink; retired: readon
  * Restore the links no open follow-up holds, together: `lock(1)`, then their Payment rows, sorted, then the links
  * (`INV-LOCK-002`). Who undid it, and the retirements it lifts, are recorded with them, so neither commits alone. False
  * when a follow-up was raised since the caller looked: its own completion restores that link.
+ *
+ * Each bank payment's refunded total is decided here too, with its link: a cancel or a refund request waiting on
+ * `lock(1)` or the Payment row works out what is left to refund from that total, and would otherwise pay again what the
+ * note records. It is the recount's own rule, and the recount still follows: it reads the note's allocations, sends the
+ * floor's alert, and is owed until it finishes. A follow-up's completion needs none of this, for it is refused unless
+ * the payment's records hold the note's whole refund, and it rebuilds the total from them.
  */
 async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, paymentIds: readonly string[], by: RetirementUndoneBy): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
@@ -202,6 +209,7 @@ async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, pay
     if (retired.some((link) => link.localModel === "Payment" && !paymentIds.includes(link.localId))) return false;
     if ((await openFollowUpsOf(tx, retired)).length > 0) return false;
     await restoreRetiredRefundNoteLinks(tx, retired, note);
+    for (const id of paymentIds) await decideBankTransferRefundedTotal(tx, { id, invoiceId: null, creditNoteId: note.creditNoteId }, true);
     await recordRetirementUndoneBy(tx, by, note, retired);
     return true;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
