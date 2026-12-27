@@ -535,7 +535,7 @@ applied. What the failed one left behind depends on the message:
 
 - **Message B: nothing was applied.** The whole file is one transaction, and it
   rolled back.
-- **Message A: usually nothing, but check.** Prisma sends most files with no
+- **Message A: nothing, or only part of the file.** Prisma sends most files with no
   `BEGIN;` one statement at a time, and each statement commits on its own. If a
   later one was cancelled, the ones before it **are already in the database**.
   Step 2 checks this. Do not rely on `applied_steps_count`: it reads 0 either way.
