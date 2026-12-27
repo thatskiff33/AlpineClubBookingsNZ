@@ -42,7 +42,7 @@ async function setAsideManualRefundTaskOnce(input: { taskId: string; note: strin
       where: { id: input.taskId },
       select: {
         id: true, bookingId: true, paymentId: true, status: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true,
-        amountCents: true, raisedAmountCents: true, createdAt: true, dismissalOutcome: true,
+        amountCents: true, raisedAmountCents: true, createdAt: true, dismissalOutcome: true, neverArrivedReceiptCents: true,
         booking: { select: { status: true, memberId: true, organisation: { select: { name: true, email: true } } } },
       },
     });

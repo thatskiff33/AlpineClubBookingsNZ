@@ -14,7 +14,7 @@ import { DEFAULT_XERO_INBOUND_BATCH_SIZE, DEFAULT_XERO_INBOUND_FAILED_RETRY_BACK
 import { runIncrementalContactReconciliation, runIncrementalMembershipReconciliation } from "./incremental-reconciliation";
 import { reconcileXeroContact } from "./contact";
 import { reconcileXeroPayment } from "./payment";
-import { reconcileXeroInvoice, runIncrementalInvoiceReconciliation } from "./invoice";
+import { reconcileXeroInvoice, runIncrementalInvoiceReconciliation, type XeroInvoiceReconcileOptions } from "./invoice";
 import { reconcileXeroCreditNote } from "./credit-note";
 import { recheckPendingDeletedPaymentLinks } from "./deleted-payment-links";
 import { failIfRecountLeftUnsettled } from "./recount-left-unsettled";
@@ -68,7 +68,7 @@ function inboundEventObjectUrl(
 async function processXeroInboundEvent(
   event: StoredXeroInboundEvent,
   format: ClubFormat,
-  yearEndMonth: number,
+  options: XeroInvoiceReconcileOptions & { yearEndMonth: number },
 ) {
   if (!event.resourceId) {
     return {
@@ -85,9 +85,9 @@ async function processXeroInboundEvent(
     case "CONTACT":
       return reconcileXeroContact(event.resourceId);
     case "INVOICE":
-      return failIfRecountLeftUnsettled(await reconcileXeroInvoice(event.resourceId, format, { yearEndMonth }));
+      return failIfRecountLeftUnsettled(await reconcileXeroInvoice(event.resourceId, format, options));
     case "PAYMENT":
-      return reconcileXeroPayment(event.resourceId, yearEndMonth);
+      return reconcileXeroPayment(event.resourceId, options.yearEndMonth);
     case "CREDITNOTE":
       return failIfRecountLeftUnsettled(await reconcileXeroCreditNote(event.resourceId));
     default:
@@ -183,6 +183,8 @@ export async function processStoredXeroInboundEvents(options?: {
   limit?: number;
   eventIds?: string[];
   yearEndMonth?: number;
+  /** ALP-1136: how long to keep asking Xero for an invoice, when an officer waits on the answer. */
+  read?: XeroInvoiceReconcileOptions["read"];
 }): Promise<ProcessStoredXeroInboundEventsResult> {
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
@@ -274,7 +276,7 @@ export async function processStoredXeroInboundEvents(options?: {
       });
       claim = operation;
 
-      const reconcileResult = await processXeroInboundEvent(event, format, yearEndMonth);
+      const reconcileResult = await processXeroInboundEvent(event, format, { yearEndMonth, ...(options?.read ? { read: options.read } : {}) });
       await completeXeroSyncOperation(operation, {
         responsePayload: reconcileResult,
         xeroObjectType: buildInboundXeroObjectType(event.eventCategory),

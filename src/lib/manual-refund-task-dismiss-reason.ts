@@ -4,7 +4,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { completionMessage } from "@/lib/manual-refund-task-copy";
 import {
-  HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_MESSAGE, HAND_BACK_PAID_WAY_REQUIRED, memberDeclinedWords, type HandBackDismissReason,
+  HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_MESSAGE, HAND_BACK_PAID_WAY_REQUIRED, memberDeclinedWords, type HandBackDismissReason, withNeverArrivedReread,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
 import { setAsideManualRefundTask } from "@/lib/manual-refund-task-set-aside";
@@ -26,6 +26,8 @@ import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
  * - "the member declined, so the club keeps it" and "raised in error": a dismissal (`resolveManualRefundTask`),
  *   claimed on status OPEN, whose journal entry (a close-out, or the debt withdrawn exactly) posts after a won claim. An
  *   approved appeal's bank part the member declined is withdrawn with its goodwill, never closed out (#5740).
+ * - "the money never arrived" (ALP-1136, `INV-PAY-188`; a late bank transfer's only): the same dismissal, which also
+ *   sets the receipt the transfer was recorded on to 0 (`late-cash-never-arrived.ts`).
  * - "not now": nothing in the money records; the task stays OPEN (`setAsideManualRefundTask`).
  *
  * Every answer needs a note. Which answers a task is offered is `handBackDismissReasons`, asked again by each door
@@ -56,7 +58,8 @@ export async function dismissHandBackWithReason(request: HandBackDismissRequest,
     }
     default: {
       const task = await resolveManualRefundTask({ taskId, resolution: "dismissed", note, actingMemberId, recordedNightPrices: null, dismissReason: request.reason }, format);
-      return { task, message: request.reason === "club-keeps" ? memberDeclinedWords(task.refundRequestHandBack).message : HAND_BACK_DISMISS_REASON_MESSAGE[request.reason] };
+      const message = request.reason === "club-keeps" ? memberDeclinedWords(task.refundRequestHandBack).message : HAND_BACK_DISMISS_REASON_MESSAGE[request.reason];
+      return { task, message: withNeverArrivedReread(message, task.invoiceReread) };
     }
   }
 }

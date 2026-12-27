@@ -16,7 +16,8 @@
  * has it, the email retry cron holds a copy, or, for an alert the club may
  * mute, its delivery rules send it to nobody (a final answer; the booking's
  * staff timeline still shows the marker). A send that threw, or that reached
- * nobody and left nothing to replay, gives the claim back for the next sender.
+ * nobody and left nothing to replay, gives the claim back for the next sender,
+ * unless the alert is capped (below).
  *
  * An alert that sets `maxUndelivered` counts those failures and stops at that
  * many: an unmuteable send writes a new email row each time, so without a stop

@@ -16,7 +16,8 @@ const h = vi.hoisted(() => {
   const order: string[] = [];
   const tx = {
     $executeRaw: vi.fn(async () => (order.push("lock(1)"), 1)),
-    manualRefundTask: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    manualRefundTask: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    auditLog: { findMany: vi.fn() },
   };
   const prisma = { $transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => { const out = await fn(tx); order.push("commit"); return out; }) };
   return { order, tx, prisma };
@@ -66,10 +67,14 @@ import {
 import { giveImportedRefundAsCredit, IMPORTED_REFUND_CREDIT_STALE } from "@/lib/booking-import/refund-credit";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { LATER_CASH_HAND_BACK_KEY_PREFIX } from "@/lib/late-cash-task-marks";
 import { sendImportedRefundCreditedEmail } from "@/lib/email/imported-refund-credited";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { decideJournalHandBackDismissal, restoreReopenedHandBackDebt, withdrawCreditedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { MANUAL_REFUND_TASK_DISMISS_ACTION } from "@/lib/manual-refund-task-audit";
+import { MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { MANUAL_REFUND_TASK_REOPEN_ACTION } from "@/lib/manual-refund-task-reopen-audit";
 import { createCancellationCredit } from "@/lib/member-credit";
 import { applyLocalRefundAllocation } from "@/lib/payment-transactions";
 import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
@@ -178,6 +183,24 @@ describe("giveImportedRefundAsCredit", () => {
     expect(h.order).toEqual(["lock(1)", "booking row"]);
   });
 
+  it("MUTATION ALP-1136: refuses, before any write, a late transfer's task whose money an older server may already have paid", async () => {
+    const day = (n: number) => new Date(Date.UTC(2026, 5, n));
+    const replacement = importedTask({
+      occurrenceKey: `${LATER_CASH_HAND_BACK_KEY_PREFIX}payment-1:45000`, createdAt: day(3), lateCashXeroPaymentIds: ["xero-real"], lateCashReceiptId: "receipt-real",
+    });
+    h.tx.manualRefundTask.findUniqueOrThrow.mockResolvedValueOnce(replacement);
+    // Closed as never arrived on the 2nd, before the replacement was raised; put back on the 4th and marked paid by that server.
+    h.tx.manualRefundTask.findMany.mockResolvedValueOnce([{ id: "mistake", status: "COMPLETED", dismissalOutcome: null, neverArrivedReceiptCents: 45_000, amountCents: 45_000, raisedAmountCents: 45_000, createdAt: day(1), completedAt: day(5), lateCashXeroPaymentIds: ["xero-mistake"] }]).mockResolvedValueOnce([]);
+    h.tx.auditLog.findMany.mockResolvedValueOnce([
+      { entityId: "mistake", action: MANUAL_REFUND_TASK_DISMISS_ACTION, createdAt: day(2), metadata: { dismissReason: "never-arrived" } },
+      { entityId: "mistake", action: MANUAL_REFUND_TASK_REOPEN_ACTION, createdAt: day(4), metadata: {} },
+    ]);
+
+    await expect(give()).rejects.toEqual(new ManualBookingPaymentError(MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, 409));
+    expect(h.order).toEqual(["lock(1)", "booking row"]);
+    expect(createCancellationCredit).not.toHaveBeenCalled();
+  });
+
   it("refuses a stale screen whose amount no longer matches, writing nothing", async () => {
     await expect(give(40_000)).rejects.toMatchObject({ status: 409, message: IMPORTED_REFUND_CREDIT_STALE });
     expect(h.tx.manualRefundTask.updateMany).not.toHaveBeenCalled();
@@ -238,7 +261,7 @@ describe("giveImportedRefundAsCredit", () => {
   // back having written nothing; the reopen is finished in its own transaction, then the credit runs once more.
   // MUTATION: dropping `assertNoUnfinishedReopen` from the door completes the task on the first run and fails this.
   it("#5355: finishes an older server's unfinished reopen before its own claim, then gives the credit once", async () => {
-    const unfinished = importedTask({ dismissalOutcome: "RAISED_IN_ERROR", note: null, completedAt: null, completedByMemberId: null });
+    const unfinished = importedTask({ dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: null, note: null, completedAt: null, completedByMemberId: null });
     // The door's first re-read and the finish's re-read find it unfinished; the door's second run finds it finished.
     h.tx.manualRefundTask.findUniqueOrThrow.mockResolvedValueOnce(unfinished).mockResolvedValueOnce(unfinished);
 
@@ -251,8 +274,8 @@ describe("giveImportedRefundAsCredit", () => {
       "withdraw debt", "xero note", "audit", "commit", "email",
     ]);
     expect(h.tx.manualRefundTask.updateMany.mock.calls[0]![0]).toEqual({
-      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "RAISED_IN_ERROR" },
-      data: { dismissalOutcome: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
+      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: null },
+      data: { dismissalOutcome: null, neverArrivedReceiptCents: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
     });
     expect(restoreReopenedHandBackDebt).toHaveBeenCalledExactlyOnceWith(h.tx, { on: true }, expect.objectContaining({ origin: "OFFICER", actorMemberId: "officer-1" }));
     expect(createCancellationCredit).toHaveBeenCalledTimes(1);

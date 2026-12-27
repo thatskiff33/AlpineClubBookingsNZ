@@ -40,7 +40,7 @@ const fixture = keptBankSettleFixture(PREFIX);
 const { MEMBER_ID, LODGE_ID, BOOKING_ID, PAYMENT_ID, PRIMARY_ID, INVOICE_ID, OLD_INVOICE_ID, OTHER_BOOKING_ID, OTHER_PAYMENT_ID, RISE_MODIFICATION_ID, CORRECTION, REFUND, clean, bookInvoicedAndCutTo, paymentFigures } = fixture;
 
 let prisma: PrismaClient;
-const { ORGANISATION_ID, ownedByOrganisation, deliverCash, withNoBedsLeft, closeHandBackTask } = organisationLateCash(PREFIX, fixture, () => prisma);
+const { ORGANISATION_ID, ownedByOrganisation, deliverCash, withNoBedsLeft, closeHandBackTask, chargedOnTheJournal, cancelledAtPolicy, bothOverlapping, ageTheNoticeClaims } = organisationLateCash(PREFIX, fixture, () => prisma);
 
 const tasksNow = () =>
   prisma.manualRefundTask.findMany({
@@ -54,17 +54,6 @@ const receiptsNow = () =>
 
 const creditsNow = async () =>
   (await prisma.memberCredit.findMany({ where: { memberId: MEMBER_ID }, orderBy: { amountCents: "asc" }, select: { amountCents: true } })).map((credit) => credit.amountCents);
-
-/** The booking's charge on the journal: only then do the journal's censuses check it. */
-async function chargedOnTheJournal(): Promise<void> {
-  const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
-  const { postStoredBookingConfirmationLedgerLines } = await import("@/lib/booking-ledger-confirmation-sync");
-  const journal = await resolveBookingMoneyPostingContext();
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    await postStoredBookingConfirmationLedgerLines(tx, BOOKING_ID, journal);
-  });
-}
 
 /** What the finance screens call Net Collected for the booking's payment. */
 async function netCollectedCents(): Promise<number> {
@@ -91,17 +80,6 @@ async function expectBooksAgree({ cancelCreditCents, ...figures }: { netCents: n
   const facts = (await readBookingHandBackJournal(prisma, [BOOKING_ID])).get(BOOKING_ID);
   expect(facts).toBeDefined();
   expect(classifyHandBacks(BOOKING_ID, facts!)).toEqual([]);
-}
-
-/** The REAL cancel where the club's policy gives `percentage` back, whatever the notice. Answers what it credited. */
-async function cancelledAtPolicy(percentage: number): Promise<number> {
-  const cancellation = await import("@/lib/cancellation");
-  const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: percentage, creditRefundPercentage: percentage }]);
-  try {
-    return await fixture.cancelCredits();
-  } finally {
-    policy.mockRestore();
-  }
 }
 
 /** What Xero tells the cancel of the invoice: this much of the $300 paid so far. */
@@ -387,7 +365,7 @@ const CASES = [
       expect(await noticesNow()).toMatchObject([{ invoiceCashCents: 40_000, alertSentAt: expect.any(String) }]);
       expect(noticesSent()).toEqual([{
         memberName: "Queued Cancel", checkIn: expect.any(Date), checkOut: expect.any(Date), bookingId: BOOKING_ID,
-        invoiceCashCents: 40_000, receiptCents, justRecordedCents, toldOfCents: null, newMoneyCents: 40_000 - receiptCents, otherInvoice, sharedInvoice: false,
+        invoiceCashCents: 40_000, receiptCents, justRecordedCents, toldOfCents: null, newMoneyCents: 40_000 - receiptCents, otherInvoice, sharedInvoice: false, closedTask: null,
         xeroInvoiceNumber: expect.any(String), xeroInvoiceUrl: expect.stringContaining(INVOICE_ID),
       }]);
       // Never the "Payment Failed" email, which a club can switch off.
@@ -512,36 +490,9 @@ const CASES = [
   });
 
   describe("deliveries and a cancel that overlap", () => {
-    const holdPaymentRow = () => fixture.holdLocks((tx) => tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${PAYMENT_ID} FOR UPDATE`);
-
-    /** `first` stopped at the Payment row with `lock(1)` taken, and `second` seen queued behind it; then both let go. */
-    async function overlapping(first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<void> {
-      const row = await holdPaymentRow();
-      const runs: Array<Promise<unknown>> = [];
-      const start = (run: () => Promise<unknown>) => {
-        const started = run();
-        started.catch(() => undefined);
-        runs.push(started);
-      };
-      let overlapFailure: unknown = null;
-      try {
-        start(first);
-        const [firstPid] = await fixture.untilQueuedBehind(row.pid);
-        start(second);
-        await fixture.untilQueuedBehind(firstPid);
-      } catch (error) {
-        overlapFailure = error;
-      } finally {
-        row.release();
-        await Promise.allSettled([row.done, ...runs]);
-      }
-      await Promise.all(runs);
-      if (overlapFailure) throw overlapFailure;
-    }
-
     it.each(CASES)("MUTATION TWO AT ONCE, $name at $percentage% back: the second delivery waits for the first, then owes nothing more", async ({ before, cashCents, owedCents, keptCents, refundedCents }) => {
       await before();
-      await overlapping(() => deliverCash(cashCents), () => deliverCash(cashCents));
+      await bothOverlapping(() => deliverCash(cashCents), () => deliverCash(cashCents));
       expect(await tasksNow()).toMatchObject([{ amountCents: owedCents }]);
       expect(await receiptsNow()).toHaveLength(2);
       expect(alertsNow()).toHaveLength(1);
@@ -552,7 +503,7 @@ const CASES = [
       await bookInvoicedAndCutTo(30_000);
       await fixture.settleKept([]);
       await cancelledAtPolicy(50);
-      await overlapping(() => deliverCash(40_000), () => deliverCash(40_000));
+      await bothOverlapping(() => deliverCash(40_000), () => deliverCash(40_000));
       expect(await noticesNow()).toMatchObject([{ invoiceCashCents: 40_000, alertSentAt: expect.any(String) }]);
       expect(noticesSent()).toHaveLength(1);
     });
@@ -561,7 +512,7 @@ const CASES = [
       await bookInvoicedAndCutTo(30_000);
       await chargedOnTheJournal();
       await deliverCash(30_000);
-      await overlapping(() => cancelledAtPolicy(50), () => deliverCash(40_000));
+      await bothOverlapping(() => cancelledAtPolicy(50), () => deliverCash(40_000));
       expect(await tasksNow()).toMatchObject([{ amountCents: 10_000 }]);
       await deliverCash(40_000);
       expect(await tasksNow()).toMatchObject([{ amountCents: 10_000 }]);
@@ -572,7 +523,7 @@ const CASES = [
       await bookInvoicedAndCutTo(30_000);
       await chargedOnTheJournal();
       await deliverCash(30_000);
-      await overlapping(() => deliverCash(40_000), () => cancelledAtPolicy(50));
+      await bothOverlapping(() => deliverCash(40_000), () => cancelledAtPolicy(50));
       expect(await creditsNow()).toEqual([15_000]);
       await deliverCash(40_000);
       await deliverCash(40_000);
@@ -582,7 +533,7 @@ const CASES = [
     it("the cancel first, half paid: the delivery waits for it, then owes the other half once", async () => {
       await bookInvoicedAndCutTo(30_000);
       await chargedOnTheJournal();
-      await withInvoicePartPaid(15_000, () => overlapping(() => cancelledAtPolicy(50), () => deliverCash(30_000)));
+      await withInvoicePartPaid(15_000, () => bothOverlapping(() => cancelledAtPolicy(50), () => deliverCash(30_000)));
       expect(await tasksNow()).toMatchObject([{ amountCents: 15_000 }]);
       await deliverCash(30_000);
       expect(await tasksNow()).toMatchObject([{ amountCents: 15_000 }]);
@@ -596,7 +547,7 @@ const CASES = [
       const { cancelBooking } = await import("@/lib/booking-cancel");
       let refused: Awaited<ReturnType<typeof cancelBooking>> | null = null;
       const cancel = async () => (refused = await cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card"));
-      await withInvoicePartPaid(15_000, () => overlapping(() => deliverCash(30_000), cancel));
+      await withInvoicePartPaid(15_000, () => bothOverlapping(() => deliverCash(30_000), cancel));
       expect(refused).toMatchObject({ status: 409 });
       expect(await cancelledAtPolicy(50)).toBe(15_000);
       await deliverCash(30_000);
@@ -607,16 +558,6 @@ const CASES = [
   });
 
   describe("an email lost after the commit", () => {
-    /** A failed send keeps its claim, so its next try waits for that to age out. */
-    async function ageTheClaim(): Promise<void> {
-      const { CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS } = await import("@/lib/xero-inbound/settle-from-cash-notice");
-      const longAgo = new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS).toISOString();
-      for (const marker of await prisma.bookingEvent.findMany({ where: { bookingId: BOOKING_ID, snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } } })) {
-        const snapshot = marker.snapshot as { alertClaimedAt: string | null };
-        if (snapshot.alertClaimedAt) await prisma.bookingEvent.update({ where: { id: marker.id }, data: { snapshot: { ...snapshot, alertClaimedAt: longAgo } } });
-      }
-    }
-
     async function noticedWithItsEmailLost(lost: "the send failed" | "it reached nobody" | "the process stopped before it"): Promise<void> {
       await bookInvoicedAndCutTo(30_000);
       await fixture.settleKept([]);
@@ -648,7 +589,7 @@ const CASES = [
       await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
       expect(noticesSent()).toEqual([]);
       await prisma.bookingEvent.updateMany({ where: { bookingId: BOOKING_ID }, data: { createdAt: new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS) } });
-      await ageTheClaim();
+      await ageTheNoticeClaims();
       await Promise.all([retryCashSettlementAlerts(CLUB_FORMAT_TEST), retryCashSettlementAlerts(CLUB_FORMAT_TEST)]);
       // Before another delivery, which would send it too.
       expect(noticesSent()).toHaveLength(1);
@@ -674,7 +615,7 @@ const CASES = [
       expect(noticesSent()).toEqual([]);
       expect(await noticesNow()).toMatchObject([{ alertSentAt: null, alertUndeliveredCount: 1 }]);
       notice.mockReset().mockResolvedValue("sent");
-      await ageTheClaim();
+      await ageTheNoticeClaims();
       await deliverCash(40_000);
       expect(noticesSent()).toHaveLength(1);
       expect(await noticesNow()).toMatchObject([{ alertSentAt: expect.any(String) }]);
@@ -686,14 +627,14 @@ const CASES = [
       notice.mockResolvedValue("undelivered");
       await noticedWithItsEmailLost("it reached nobody");
       await prisma.bookingEvent.updateMany({ where: { bookingId: BOOKING_ID }, data: { createdAt: new Date("2026-06-01T00:00:00.000Z") } });
-      await ageTheClaim();
+      await ageTheNoticeClaims();
       await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
       expect(await countExhaustedCashSettlementAlerts()).toBe(before);
       for (let run = 0; run < 3; run += 1) {
-        await ageTheClaim();
+        await ageTheNoticeClaims();
         await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
       }
-      await ageTheClaim();
+      await ageTheNoticeClaims();
       await deliverCash(40_000);
       expect(noticesSent()).toHaveLength(2);
       expect(await countExhaustedCashSettlementAlerts()).toBe(before + 1);

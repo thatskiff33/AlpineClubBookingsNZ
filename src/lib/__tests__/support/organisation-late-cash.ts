@@ -8,6 +8,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type { Invoice } from "xero-node";
 import { expect, vi } from "vitest";
+import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { CLUB_FORMAT_TEST } from "./club-format-fixture";
 import type { keptBankSettleFixture } from "./kept-bank-settle-fixture";
 
@@ -16,6 +17,9 @@ import type { keptBankSettleFixture } from "./kept-bank-settle-fixture";
  * whose amount cannot be read, or cents beside a second such payment.
  */
 export type ReportedCash = number | null | { cents: number; besideUnreadable: true };
+
+/** A payment Xero lists on the invoice, by its Xero id. */
+export type ListedPayment = { id: string; cents: number };
 
 /** What an organisation's late-cash task said in v0.15.0 and older. Such tasks are still on record, so this never changes. */
 export const ORGANISATION_LATE_CASH_REASON_V0_15 =
@@ -50,9 +54,13 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
 
   /**
    * Xero's report of the cash, first or again. `alsoFor` names other payments on the same invoice, settled in the
-   * same delivery; `listedNotes` the credit notes the invoice itself says are applied to it.
+   * same delivery; `listedNotes` the credit notes the invoice itself says are applied to it; `payments` the payments
+   * it lists, where which ones they are matters (`deliverPayments`).
    */
-  async function deliverCash(cash: ReportedCash, { alsoFor = [], listedNotes = [] }: { alsoFor?: string[]; listedNotes?: Array<{ id: string; cents: number }> } = {}) {
+  async function deliverCash(
+    cash: ReportedCash,
+    { alsoFor = [], listedNotes = [], payments }: { alsoFor?: string[]; listedNotes?: Array<{ id: string; cents: number }>; payments?: readonly ListedPayment[] } = {},
+  ) {
     const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
     const cents = typeof cash === "object" ? (cash?.cents ?? null) : cash;
     const listed = (paymentID: string, amount: number | string) => ({ paymentID, amount, status: "AUTHORISED" });
@@ -62,7 +70,7 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
       status: "PAID",
       total: 300,
       ...(typeof cash === "number" ? { amountPaid: cash / 100 } : {}),
-      payments: [
+      payments: payments?.map((payment) => listed(payment.id, payment.cents / 100)) ?? [
         ...(cents === null ? [] : [listed(`${prefix}-late-cash`, cents / 100)]),
         ...(typeof cash === "number" ? [] : [listed(`${prefix}-unread-cash`, "unreadable")]),
       ],
@@ -70,6 +78,10 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
     } as unknown as Invoice;
     return syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID, ...alsoFor], CLUB_FORMAT_TEST);
   }
+
+  /** Xero's report of these payments, and their total. */
+  const deliverPayments = (payments: readonly ListedPayment[], options: { alsoFor?: string[]; listedNotes?: Array<{ id: string; cents: number }> } = {}) =>
+    deliverCash(payments.reduce((sum, payment) => sum + payment.cents, 0), { ...options, payments });
 
   /** The cash settled at the stored $300: an older refund on the payment that no note explains keeps the cash from being written. */
   async function lateCash(cash: ReportedCash, stored: PaymentWrite = { refundedAmountCents: 2_500 }): Promise<void> {
@@ -100,5 +112,72 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
     return task.id;
   }
 
-  return { ORGANISATION_ID, ownedByOrganisation, organisationUnpaid, deliverCash, lateCash, withNoBedsLeft, closeHandBackTask };
+  /** The booking's charge on the journal: only then does a refund debt post, and do the journal's censuses check it. */
+  async function chargedOnTheJournal(): Promise<void> {
+    const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+    const { postStoredBookingConfirmationLedgerLines } = await import("@/lib/booking-ledger-confirmation-sync");
+    const journal = await resolveBookingMoneyPostingContext();
+    await db().$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await postStoredBookingConfirmationLedgerLines(tx, BOOKING_ID, journal);
+    });
+  }
+
+  /** The REAL cancel where the club's policy gives `percentage` back, whatever the notice. Answers what it credited. */
+  async function cancelledAtPolicy(percentage: number): Promise<number> {
+    const cancellation = await import("@/lib/cancellation");
+    const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: percentage, creditRefundPercentage: percentage }]);
+    try {
+      return await fixture.cancelCredits();
+    } finally {
+      policy.mockRestore();
+    }
+  }
+
+  const holdPaymentRow = () => fixture.holdLocks((tx) => tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${PAYMENT_ID} FOR UPDATE`);
+
+  /** `first` stopped at the Payment row with `lock(1)` taken, and `second` seen queued behind it; then both let go. Answers how each ended. */
+  async function overlapping(first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<PromiseSettledResult<unknown>[]> {
+    const row = await holdPaymentRow();
+    const runs: Array<Promise<unknown>> = [];
+    const start = (run: () => Promise<unknown>) => {
+      const started = run();
+      started.catch(() => undefined);
+      runs.push(started);
+    };
+    let overlapFailure: unknown = null;
+    try {
+      start(first);
+      const [firstPid] = await fixture.untilQueuedBehind(row.pid);
+      start(second);
+      await fixture.untilQueuedBehind(firstPid);
+    } catch (error) {
+      overlapFailure = error;
+    } finally {
+      row.release();
+      await Promise.allSettled([row.done, ...runs]);
+    }
+    if (overlapFailure) throw overlapFailure;
+    return Promise.allSettled(runs);
+  }
+
+  /** As `overlapping`, where both have to succeed. */
+  async function bothOverlapping(first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<void> {
+    for (const ended of await overlapping(first, second)) if (ended.status === "rejected") throw ended.reason;
+  }
+
+  /** A failed notice keeps its claim, so its next try waits for that to age out: this ages it. */
+  async function ageTheNoticeClaims(): Promise<void> {
+    const { CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS } = await import("@/lib/xero-inbound/settle-from-cash-notice");
+    const longAgo = new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS).toISOString();
+    for (const marker of await db().bookingEvent.findMany({ where: { bookingId: BOOKING_ID, snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } } })) {
+      const snapshot = marker.snapshot as { alertClaimedAt: string | null };
+      if (snapshot.alertClaimedAt) await db().bookingEvent.update({ where: { id: marker.id }, data: { snapshot: { ...snapshot, alertClaimedAt: longAgo } } });
+    }
+  }
+
+  return {
+    ORGANISATION_ID, ownedByOrganisation, organisationUnpaid, deliverCash, deliverPayments, lateCash, withNoBedsLeft, closeHandBackTask,
+    chargedOnTheJournal, cancelledAtPolicy, holdPaymentRow, overlapping, bothOverlapping, ageTheNoticeClaims,
+  };
 }

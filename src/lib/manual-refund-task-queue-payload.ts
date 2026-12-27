@@ -10,6 +10,7 @@ import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-k
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 import { handBackDismissReasons, journalHandBackDismissal, NO_HAND_BACK_DISPUTES, type HandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
 import type { HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { isClosedAsNeverArrived } from "@/lib/xero-inbound/late-cash-closed-tasks";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { isGroupSettlementMirrorHandBackKind } from "@/lib/group-settlement-mirror-kinds";
 import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow-up-copy";
@@ -136,6 +137,8 @@ export type DismissedManualRefundTaskRow = {
   completedAt: Date | null;
   /** #5355: what a four-way dismissal recorded (club keeps it, or raised in error); null on any other. */
   dismissalOutcome: HandBackDismissalOutcome | null;
+  /** ALP-1136: set when it was closed as money that never arrived. */
+  neverArrivedReceiptCents: number | null;
   booking: QueueBookingSummary & { deletedAt: Date | null };
 };
 
@@ -378,6 +381,8 @@ export type DismissedManualRefundTaskPayload = {
   dismissedAt: string | null;
   /** #5355: what a four-way dismissal recorded, or null. */
   dismissalOutcome: HandBackDismissalOutcome | null;
+  /** ALP-1136: a late bank transfer's refund closed as money that never arrived. */
+  neverArrived: boolean;
   /** #5740: an approved appeal's bank part, whose declined refund was cancelled rather than kept. */
   refundRequestHandBack: boolean;
   bookingDeleted: boolean;
@@ -398,6 +403,7 @@ export function toDismissedManualRefundTaskPayload(
     note: task.note,
     dismissedAt: task.completedAt ? task.completedAt.toISOString() : null,
     dismissalOutcome: task.dismissalOutcome,
+    neverArrived: isClosedAsNeverArrived({ ...task, status: "DISMISSED" }),
     refundRequestHandBack: isRefundRequestHandBackTask(task),
     bookingDeleted: task.booking.deletedAt !== null,
     memberName: memberName(task.booking),

@@ -889,7 +889,7 @@ it.each(["failed", "suppressed", "sent"])("reports %s for the late-cash notice, 
   const outcome = await sendAdminLateCashAfterCancelAlert({
     memberName: "Test Member", bookingId: "abcdefgh-rest", checkIn: new Date("2026-07-10T00:00:00Z"),
     checkOut: new Date("2026-07-12T00:00:00Z"), invoiceCashCents: 15000, receiptCents: 10000, justRecordedCents: 0,
-    toldOfCents: null, newMoneyCents: 5000, otherInvoice: false, sharedInvoice: false, xeroInvoiceNumber: "INV-TEST", xeroInvoiceUrl: null,
+    toldOfCents: null, newMoneyCents: 5000, otherInvoice: false, sharedInvoice: false, closedTask: null, xeroInvoiceNumber: "INV-TEST", xeroInvoiceUrl: null,
   }, CLUB_FORMAT_TEST);
   expect(outcome).toBe(status === "sent" ? "sent" : "undelivered");
   expect(mocks.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "finance@club.test", templateName: "admin-late-cash-after-cancel" }));
