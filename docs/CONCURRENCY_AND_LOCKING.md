@@ -1465,6 +1465,9 @@ inside. No new key and no new raw site.
   go again at any age. That age is asked again before every try inside
   `callXeroApi`, from the key's first use and else from this call's first try
   that reached Xero, with no key and no transaction (`onlyWhileXeroKnowsKey`).
+  A key only refused is asked too, where Xero still knew it as the call began:
+  past the five minutes the call ends on its last refusal, since a run begun
+  meanwhile may have raised the invoice under it.
   Each try is ended on the wire after 30 seconds without an answer
   (`withXeroRequestTimeLimit`, `XERO_CREATE_TIME_LIMIT_MS`), which counts as
   unanswered, so none outlives the minute left. A connection that never opened

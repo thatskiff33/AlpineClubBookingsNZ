@@ -20,7 +20,8 @@
   no longer says to resolve it as soon as an invoice is found: that row can be
   the only sign that part of the charge is still unbilled. Where an earlier try
   is still in the queue, the message says to wait for it before raising anything
-  by hand.
+  by hand. Where the invoice is in Xero and only its payment was not recorded, the
+  explanation says that instead.
 
   While this version is being installed, the old version can still send, raise or
   mark an extra invoice without these checks. Avoid pressing **Retry** on one

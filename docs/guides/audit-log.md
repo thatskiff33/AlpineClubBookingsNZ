@@ -988,7 +988,9 @@ beside it. It writes one `booking.reissuedAsk.invoiceNotQueued` entry for that
 change, category `payment`, severity `important`, with the amount
 (`invoiceCents`) and the booking change. The same entry is written, with its own
 wording, for an extra a booking change added, where a later change or a recovered
-card request finds its invoice held back (ALP-1154). Check the booking's invoices
+card request finds its invoice held back (ALP-1154). Raise nothing by hand while
+an operation for that change is queued, running or waiting for a card payment in
+**Xero Operations**: the app may still send it. Then check the booking's invoices
 in Xero and bill by hand only what none of them bills. An invoice you find voided
 may have been voided on purpose: find out why before you bill it again. Only once
 everything owed for that change is billed, mark every failed operation for it
