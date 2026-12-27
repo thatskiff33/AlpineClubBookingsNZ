@@ -87,6 +87,7 @@ function waitlistEntry() {
     guestCount: 3,
     status: "WAITLIST_OFFERED",
     waitlistPosition: 2,
+    waitlistPausedReason: null,
     waitlistOfferedAt: "2026-06-01T09:00:00.000Z",
     waitlistOfferExpiresAt: "2026-06-02T09:00:00.000Z",
     requiresAdminReview: true,
@@ -153,6 +154,38 @@ describe("Admin waitlist page", () => {
     expect(bookingHref).toContain(
       `/bookings/booking-1?returnTo=${adminHref("waitlist")}?from=2026-07-01&to=2026-07-31&page=2&pageSize=10`
     );
+  });
+
+  it.each([
+    ["lodge_deactivated", false, /Offers paused while this lodge is deactivated/],
+    ["alternates_only", false, /The member may still get offers at other open lodges they chose/],
+    ["silenced", true, /Silenced . will not be offered while emails are off/],
+    // The entry changed between the board's two reads: no number, no pause, and
+    // never a guess at one, whatever the switch on the first read said.
+    [null, false, "Waiting for capacity"],
+    [null, true, "Waiting for capacity"],
+  ] as const)("words an entry with no position by the reason it was sent: %s (No emails %s)", async (waitlistPausedReason, noEmails, text) => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        entries: [{
+          ...waitlistEntry(),
+          status: "WAITLISTED",
+          waitlistPosition: null,
+          waitlistPausedReason,
+          noEmails,
+          waitlistOfferedAt: null,
+          waitlistOfferExpiresAt: null,
+        }],
+        page: 1,
+        pageSize: 10,
+        total: 1,
+      }),
+    });
+    render(<AdminWaitlistPage />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    if (waitlistPausedReason !== "lodge_deactivated") expect(screen.queryByText(/Offers paused/)).toBeNull();
+    if (waitlistPausedReason !== "silenced") expect(screen.queryByText(/Silenced . will not/)).toBeNull();
   });
 
   it("surfaces failed waitlist offer email recovery state", async () => {

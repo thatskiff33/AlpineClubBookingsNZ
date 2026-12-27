@@ -1004,7 +1004,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "processWaitlistForDates#1",
     tier: "GLOBAL",
     reason:
-      "The offer sweep moves waitlisted bookings to WAITLIST_OFFERED across every candidate lodge, so it takes the global tier once and then each affected lodge key; the subscription-lockout read is resolved before the transaction so no provider call runs under them.",
+      "The offer sweep takes the global tier then sorted active, freed, default and candidate lodge keys before booking rows. A closed home still needs its key when an open alternate can be offered. Lock selection and the under-lock read use waitlistCandidateWhere. No provider call runs under them.",
     invariant: "INV-LOCK-002",
   },
   {

@@ -291,13 +291,19 @@ on the number. No writer's key, order, participant or transaction changed.
 under each offer's own lodge key, then, after that commit, runs the offer pass
 once per lapsed offer, in join order, where it used to run once per distinct
 range. Each pass is the same `processWaitlistForDates` transaction as before:
-`lock(1)`, then in sorted order the capacity key of every active lodge, of every
-lodge with an entry it may offer, active or not (ALP-1197), and of the freed and
-default lodges, inside `LOCK1_HOLDER_TRANSACTION_BUDGET`. It then reads entries
-only at the lodges it locked: one that becomes offerable elsewhere while it
-waits keeps its place for a later pass. The lapse it is handed only reorders the
+`lock(1)`, then the sorted capacity keys of all active lodges, the freed and
+default lodges and every candidate's own lodge, before any booking row, inside
+`LOCK1_HOLDER_TRANSACTION_BUDGET`. A closed lodge still needs its key when
+an entry there can get an offer elsewhere. Both the lock query and the
+under-lock read use `waitlistCandidateWhere`. The pass offers only at open
+destinations. It reads entries only at lodges it locked (ALP-1197): one that becomes
+offerable elsewhere while it waits keeps its place for a later pass.
+The lapse it is handed only reorders the
 candidates it has already read under those locks (`orderWaitlistOffers` is
-pure), and the offer write is unchanged. A sweep can now run more passes, each
+pure). A lapse from another lodge also makes the pass read the club's
+cross-lodge order setting, inside the same transaction, even when no opt-in is
+waiting (ALP-1211); before, only a waiting opt-in did. That read takes no lock,
+and the offer write is unchanged. A sweep can now run more passes, each
 its own short transaction, so none holds a lock for longer. No key, tier,
 order, guarded claim or budget changed.
 

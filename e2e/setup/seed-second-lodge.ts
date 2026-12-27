@@ -329,7 +329,7 @@ async function main() {
           stayEnd: guest.stayEnd,
           nights: guest.nights,
         })),
-        hasPromoRedemption: false,
+        promoRedemptions: [],
       },
       lodgeBId,
       yearEndMonth,

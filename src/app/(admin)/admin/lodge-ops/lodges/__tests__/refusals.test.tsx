@@ -7,7 +7,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
+import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   htmlErrorPage,
@@ -83,6 +83,21 @@ describe("lodges: a refused lodge save", () => {
 
 describe("lodges: a refused active toggle", () => {
   itWordsA403Save({ submit: toggleActive });
+
+  it("explains the pause and original order before deactivating a lodge with a waitlist", async () => {
+    const confirm = vi.fn<(message: string) => boolean>().mockReturnValue(false);
+    vi.stubGlobal("confirm", confirm);
+    await toggleActive(() => Response.json({
+      code: "LODGE_HAS_DEPENDENCIES",
+      dependencies: { futureBookings: 0, waitlistEntries: 2, hutLeaderAssignments: 0, kioskBindings: 0 },
+    }, { status: 409 }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    const message = confirm.mock.calls[0][0];
+    expect(message).toContain("2 waitlist entries");
+    expect(message).toContain("stops new bookings and new waitlist offers");
+    expect(message).toContain("may still get offers at other open lodges they chose");
+    expect(message).toContain("original order");
+  });
 
   it("shows the screen's own sentence, not a parse error, for an HTML 502", async () => {
     await toggleActive(() => htmlErrorPage(502));

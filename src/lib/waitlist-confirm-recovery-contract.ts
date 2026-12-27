@@ -25,7 +25,7 @@ export const WAITLIST_OFFER_RELEASED_CAPACITY_CODE =
   "WAITLIST_OFFER_RELEASED_CAPACITY" as const;
 
 export const WAITLIST_OFFER_RELEASED_CAPACITY_MESSAGE =
-  "A bed was no longer available when we finalised this booking, so the offer was released and your place on the waitlist was restored. You will be offered the next spot that opens — reload the booking to see its current state.";
+  "A bed was no longer available when we finalised this booking, so the offer was released and your place on the waitlist was restored. We will email you if we can offer you a place. Reload the booking to see its current state.";
 
 export const WAITLIST_OFFER_RELEASED_CAPACITY_BODY = Object.freeze({
   code: WAITLIST_OFFER_RELEASED_CAPACITY_CODE,
@@ -98,7 +98,7 @@ export const WAITLIST_CONFIRM_RELEASED_UNAVAILABLE_CODE =
   "WAITLIST_CONFIRM_RELEASED_UNAVAILABLE" as const;
 
 export const WAITLIST_CONFIRM_RELEASED_UNAVAILABLE_MESSAGE =
-  "We could not finish confirming this booking, so the offer was released and your place on the waitlist was restored. You will be offered the next spot that opens — reload the booking to see its current state.";
+  "We could not finish confirming this booking, so the offer was released and your place on the waitlist was restored. We will email you if we can offer you a place. Reload the booking to see its current state.";
 
 export const WAITLIST_CONFIRM_RELEASED_UNAVAILABLE_BODY = Object.freeze({
   code: WAITLIST_CONFIRM_RELEASED_UNAVAILABLE_CODE,
