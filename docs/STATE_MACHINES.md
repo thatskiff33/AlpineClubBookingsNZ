@@ -3835,9 +3835,9 @@ Deactivation stops new offers at that lodge, including as an alternate
 Unless silenced, they may still receive and can accept offers at open lodges
 they named. With none open, or with a promo code (never offered at another
 lodge, `canOfferAtAnotherLodge`), offers pause. Deactivation does not withdraw
-a live offer. A same-lodge confirm does not read `Lodge.active`, so that offer can still be accepted until it expires. A
-cross-lodge confirm refuses a deactivated offered lodge and reverts the entry
-to `WAITLISTED`.
+a live offer. A same-lodge confirm does not read `Lodge.active`, so that offer
+can still be accepted until it expires. A cross-lodge confirm refuses a
+deactivated offered lodge and reverts the entry to `WAITLISTED`.
 
 A waitlist position is never stored on a transition (#5402, `INV-CAP-041`). It
 is read from the live queue whenever it is shown, so every transition out of

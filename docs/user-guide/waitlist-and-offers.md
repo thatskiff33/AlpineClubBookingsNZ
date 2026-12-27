@@ -42,9 +42,9 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
    If the club deactivates your lodge, you stay on the waitlist without a
    number. You may still get offers at other open lodges you chose, and you can
    accept them. If you chose none or they are all closed, offers pause. They
-   also pause if you joined with a promo code, because a waitlist place with a
-   promo code is only ever offered at your own lodge. When the club reactivates
-   your lodge, your original joining time still counts.
+   also pause if you joined with a promo code or a working-bee discount, because
+   a waitlist place with either is only ever offered at your own lodge. When the
+   club reactivates your lodge, your original joining time still counts.
 
 ![The My Bookings list showing a booking with a Waitlist Offered badge alongside a Payment Pending booking](../images/public/member-bookings.png)
 
@@ -84,7 +84,7 @@ the club's multi-lodge configuration.
 | --- | --- | --- |
 | Your offer will not accept | It has expired, or capacity changed again before you accepted | If it lapsed, you keep your place in line for the next opening; contact the club office if unsure |
 | The offered price is not what you expected | It is a cross-lodge offer at a lodge with different rates | The offer names the lodge and price; confirm only if you are happy with it |
-| You are not getting offers for other lodges | You did not opt into alternate lodges when you joined | Re-join the waitlist and opt into alternate lodges |
+| You are not getting offers for other lodges | You did not opt into alternate lodges when you joined, or you joined with a promo code or a working-bee discount | To be considered for other lodges, join again without a code or working-bee discount and opt into alternate lodges. Joining again starts a new joining time |
 | The offer says a bed is needed but payment is required | Accepting an offer still needs the booking paid | Accept, then pay from the booking's **Complete Payment** card |
 | You no longer want the nights | Plans changed while you were waiting | Open the booking and cancel it — see [Changing or cancelling a booking](changing-or-cancelling-a-booking.md) |
 

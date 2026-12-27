@@ -60,9 +60,9 @@ which by definition that booking is not. See
    Its entries stay visible without numbers. **Source** says whether the
    member may still get offers at other open lodges they chose, or offers are
    paused. They pause when the member chose no other open lodge, and when the
-   entry has a promo code, because such an entry is never offered at another
-   lodge. **No emails** pauses all offers. The original join time still counts
-   when the lodge reopens.
+   entry has a promo code or a working-bee discount, because such an entry is
+   never offered at another lodge. **No emails** pauses all offers. The original
+   join time still counts when the lodge reopens.
 
    "May" is deliberate: when a bed frees at the other lodge, the member is
    offered it only if they are allowed to book there and that lodge has rates
