@@ -1254,7 +1254,7 @@ describe("setup-readiness environment role (ENV-SAFETY 1, #3034)", () => {
     // "NON-PRODUCTION": only the full phrase says the DEPLOYMENT declared it.
     expect(check.message).toMatch(/is declared NON-PRODUCTION/);
     expect(check.message).toContain(
-      "If this is the club's live site, members are getting no email and Xero contact addresses are being replaced. Set APP_ENVIRONMENT_ROLE=production and restart.",
+      "If this is the club's live site, members are getting no email, Xero contact addresses are being replaced and the bounce mailbox is not being read. Set APP_ENVIRONMENT_ROLE=production and restart.",
     );
     // The held-back count still answers "is this costing members their mail?"
     // before anything else.

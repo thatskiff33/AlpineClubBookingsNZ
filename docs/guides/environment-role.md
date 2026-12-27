@@ -118,7 +118,8 @@ other row. Restoring a copy's dump into the club's live site therefore restores
 its *"treat this as a copy"* switch as well — and because the deployment setting
 can never overrule it in the unsafe direction, the live site would come up
 declaring itself production and behaving as a copy: **member email held back,
-and every Xero contact it touches given a replaced address.** The Admin →
+every Xero contact it touches given a replaced address, and the club's bounce
+mailbox not read.** The Admin →
 Club settings → Environment Safety page would say so, but nothing would stop the restore.
 
 This is not a hypothetical direction to restore in. It is what a restore drill,
