@@ -228,6 +228,17 @@ describe("followUpVoidedBankRefundNote (#4162)", () => {
       expect(summaries().at(-1)).toMatch(/^The refund credit note CN-1 on booking .+ was retired because Xero does not hold it; /);
     });
 
+    it("MUTATION (#5678): but one Xero has voided since is a voided note, in its reason, its context and the audit", async () => {
+      const voidedSince = { metadata: { ...retired.metadata, status: "VOIDED" } };
+      classify.mockResolvedValue({ ...classified({ kind: "undo", amountCents: 20_000, taskId: "task-1", line }), link: { ...link, ...voidedSince } });
+      await followUpVoidedBankRefundNote("link-1");
+      const [{ data: [task] }] = tx.manualRefundTask.createMany.mock.calls.at(-1) as unknown as [{ data: Array<{ reason: string; reviewContext: unknown }> }];
+      expect(task.reason).toContain("voided");
+      expect(task.reason).not.toContain("retired");
+      expect(task.reviewContext).toMatchObject({ bankRefundVoidFollowUp: { retiredNotFoundInXero: false } });
+      expect(summaries().at(-1)).not.toContain("retired");
+    });
+
     it("in a person's answer's audit, and a voided note still reads as voided", async () => {
       process.env.XERO_ENABLE_BANK_REFUND_VOID_WRITES = "true";
       classify.mockResolvedValue({ ...classified({ kind: "unmatched", reason: "paid-another-way", amountCents: 20_000 }), link: { ...link, ...retired } });

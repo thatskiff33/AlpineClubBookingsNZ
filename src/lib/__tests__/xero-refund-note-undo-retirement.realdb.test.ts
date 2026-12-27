@@ -639,6 +639,16 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       return { noteId, pick };
     }
 
+    it("MUTATION (voided since): Stuck States lists a retired note as retired, and as voided once Xero voids it", async () => {
+      const { noteId } = await pickedInTwo();
+      const { listBankRefundVoidsForAPerson } = await import("@/lib/bank-refund-void-scan");
+      const listed = async () => (await listBankRefundVoidsForAPerson(db)).filter((item) => item.paymentId === PAYMENT_ID).map(({ creditNoteId, retiredNotFoundInXero }) => ({ creditNoteId, retiredNotFoundInXero }));
+      expect(await listed()).toEqual([{ creditNoteId: noteId, retiredNotFoundInXero: true }]);
+      await connectClub();
+      await voidedByWebhook(noteId);
+      expect(await listed()).toEqual([{ creditNoteId: noteId, retiredNotFoundInXero: false }]);
+    });
+
     it("MUTATION (picks): one note that recorded two refunds closes both items and counts each refund once", async () => {
       const { noteId, pick } = await pickedInTwo();
       const items = [await pick(`${P}seventy`), await pick(`${P}fifty`)];
