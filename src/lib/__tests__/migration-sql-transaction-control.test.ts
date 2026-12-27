@@ -145,6 +145,15 @@ describe("committed migration SQL steers no transaction but its own (#3369)", { 
     ).toEqual([]);
   });
 
+  it("does not let a nested block comment hide an early commit", () => {
+    const header = "/* outer /* inner */ still outer */";
+    expect.soft(
+      readOuterTransaction(`${header} BEGIN; SELECT 1; COMMIT;`).enveloped,
+    ).toBe(true);
+    const sql = `BEGIN; SELECT 1; ${header} COMMIT; SELECT 2; COMMIT;`;
+    expect(transactionControlBeyondOuterEnvelope(sql)).toEqual(["COMMIT;"]);
+  });
+
   it("reads through the operator header a rollback script opens with", () => {
     // The mutation that matters, pinned as a test rather than left to a comment:
     // an envelope behind a comment block must still be recognised AS an
