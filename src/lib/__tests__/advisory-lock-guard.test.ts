@@ -497,7 +497,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "softDeleteCancelledBookingInTransaction#1",
     tier: "GLOBAL",
     reason:
-      "#2593: soft delete reconciles allocations in the same transaction as its status write, so it takes the global cohort before the reconciler's lodge key.",
+      "#2593: soft delete reconciles allocations in the same transaction. Global then lodge before the booking row also orders it against member merge's attribution moves.",
     invariant: "INV-LOCK-002",
   },
   {
@@ -807,7 +807,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "settleGroupBookingOnOrganiserCancel#4",
     tier: "GLOBAL",
     reason:
-      "Each child's cancel and its refund credit-note enqueue commit inside one transaction on the settlement cohort's key, and reconcile that child's allocations through the lock-held seam. #4042: on an Internet Banking settlement the same claim books the joiner's share on the organiser's hand-back task (create, grow while OPEN, or a supplementary task once closed), which this key makes single.",
+      "Each child's cancel and its refund credit-note enqueue commit under the settlement cohort's key. Take the child's lodge key before claiming the row, in the same order as an officer's hold. #4042: on an Internet Banking settlement the same claim books the joiner's share on the organiser's hand-back task (create, grow while OPEN, or a supplementary task once closed), which this key makes single.",
     invariant: "INV-LOCK-002",
   },
   {

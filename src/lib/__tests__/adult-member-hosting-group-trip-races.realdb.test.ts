@@ -407,7 +407,7 @@ let HOSTING_COVERAGE_RETRY_CODE: (typeof import("@/lib/adult-member-hosting-queu
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({
           adapter: createPrismaPgAdapter(url.toString()),
         }));
       };

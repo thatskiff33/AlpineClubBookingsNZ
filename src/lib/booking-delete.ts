@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { cancelPaymentIntentIfCancellableWithResult } from "@/lib/stripe";
 import { isPaymentIntentCancelConfirmed } from "@/lib/card-intent-retirement";
 import { reconcileBedAllocationsForBookingWithGlobalLockHeld } from "@/lib/bed-allocation-lifecycle";
+import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -92,7 +93,7 @@ export async function deleteBooking(input: {
       };
     }
 
-    return softDeleteCancelledBooking(input.bookingId, input.actor, reason);
+    return softDeleteCancelledBooking(input.bookingId, booking.lodgeId, input.actor, reason);
   }
 
   return {
@@ -165,11 +166,13 @@ async function hardDeleteDraftBooking(
 
 async function softDeleteCancelledBooking(
   bookingId: string,
+  lodgeId: string,
   actor: BookingDeleteActor,
   reason: string
 ): Promise<DeleteBookingResult> {
   const outcome = await softDeleteCancelledBookingInTransaction(
     bookingId,
+    lodgeId,
     actor,
     reason
   );
@@ -325,6 +328,7 @@ async function cancelInFlightPaymentIntentsAfterSoftDelete(
 
 async function softDeleteCancelledBookingInTransaction(
   bookingId: string,
+  lodgeId: string,
   actor: BookingDeleteActor,
   reason: string
 ): Promise<SoftDeleteOutcome> {
@@ -333,6 +337,7 @@ async function softDeleteCancelledBookingInTransaction(
   const format = await clubFormatValues();
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    await acquireLodgeCapacityLock(tx, lodgeId);
     const booking = await loadBookingForDelete(tx, bookingId);
 
     if (!booking) {

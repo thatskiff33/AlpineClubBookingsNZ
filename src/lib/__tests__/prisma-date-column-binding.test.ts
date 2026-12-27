@@ -24,7 +24,7 @@
  * it, for whatever reason.
  */
 import pg from "pg";
-import { PrismaClient } from "@prisma/client";
+import { type Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -58,7 +58,7 @@ pool.query = (async (config: unknown) => {
   return { fields: [], rows: [], rowCount: 0, command: "SELECT" };
 }) as typeof pool.query;
 
-const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool) });
 
 afterAll(async () => {
   await prisma.$disconnect();

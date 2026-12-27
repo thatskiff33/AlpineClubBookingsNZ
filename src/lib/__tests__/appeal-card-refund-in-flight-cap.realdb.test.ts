@@ -33,7 +33,7 @@
  * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp921-` fixtures.
  */
 import { NextRequest } from "next/server";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { netCollectedPaymentSelect } from "@/lib/additional-ledger-gap";
@@ -444,7 +444,7 @@ async function promised(bookingId: string): Promise<number> {
   async function cardDebtWriter(bookingId: string, paymentId: string): Promise<{ held: Promise<number>; commit: () => Promise<void> }> {
     const { PrismaClient: Client } = await import("@prisma/client");
     const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    const writerClient = releaseOnDisconnect(new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
+    const writerClient = releaseOnDisconnect(new Client<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
     let release!: () => void;
     const committing = new Promise<void>((resolve) => { release = resolve; });
     let holding!: (pid: number) => void;

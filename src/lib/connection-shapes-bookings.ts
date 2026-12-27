@@ -23,6 +23,7 @@ import {
 import type { MemberExceptionProposal, MemberExceptionRequestItem } from "@/lib/member-exception-requests";
 import type { PriceBreakdown } from "@/lib/policies/pricing";
 import type { AvailablePromoCode } from "@/lib/promo";
+import type { MemberAppealOutcome } from "@/lib/refund-request-card-refund-copy";
 
 /** Free beds each night of one stay, and the lodge's capacity they are out of. */
 export const STAY_AVAILABILITY_CONNECTION_SHAPE = completeConnectionShapeFor<{
@@ -211,8 +212,20 @@ const REFUND_APPEAL_SHAPE = connectionShapeFor<RefundRequest>({
 
 export const REFUND_APPEAL_CONNECTION_SHAPE: ConnectionShape = REFUND_APPEAL_SHAPE;
 
-/** The list adds what the member declined of each approved amount (#5740); a request just sent has none. */
-export const REFUND_APPEAL_LIST_CONNECTION_SHAPE: ConnectionShape = { refundReviews: { ...REFUND_APPEAL_SHAPE, declinedAmountCents: true } };
+/** The list adds what has become of each approved amount (ALP-1192, `memberAppealOutcome`); a request just sent has none. */
+export const REFUND_APPEAL_LIST_CONNECTION_SHAPE: ConnectionShape = {
+  refundReviews: {
+    ...REFUND_APPEAL_SHAPE,
+    ...completeConnectionShapeFor<MemberAppealOutcome>({
+      refundedAmountCents: true,
+      cardPendingAmountCents: true,
+      cardUntrackedAmountCents: true,
+      bankOrCashOwedAmountCents: true,
+      closedUnpaidAmountCents: true,
+      declinedAmountCents: true,
+    }),
+  },
+};
 
 /**
  * A stay's price, each guest's share and nights, the member's credit, and

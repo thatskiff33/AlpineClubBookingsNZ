@@ -28,8 +28,9 @@ const globalForPrisma = globalThis as unknown as {
 
 /**
  * The application client, TYPED as the plain `PrismaClient` although it is
- * constructed with `omit` (#2941). This is deliberate and it is the one place
- * the runtime and the static type differ.
+ * constructed with `omit` (#2941). This is deliberate. The runtime and the
+ * static type differ here and in the audit-retention job's own client
+ * (`createStandaloneClient`, ALP-1209), and nowhere else in the application.
  *
  * Prisma types a client built with a global `omit` as a distinct generic
  * instance whose Member rows lack `dietaryRequirements`, and that instance is

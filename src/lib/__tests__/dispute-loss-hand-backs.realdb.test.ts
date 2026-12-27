@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { postHandBackObligation } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
@@ -179,7 +179,7 @@ const refundPayable = async (bookingId: string) => (await db.memberMoneyLine.fin
   async function race(first: () => Promise<unknown>, second: () => Promise<unknown>) {
     const { PrismaClient: Client } = await import("@prisma/client");
     const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    const blocker = new Client({ adapter: createPrismaPgAdapter(process.env.CONCURRENCY_RACE_DATABASE_URL) });
+    const blocker = new Client<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(process.env.CONCURRENCY_RACE_DATABASE_URL) });
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     let locked!: () => void;

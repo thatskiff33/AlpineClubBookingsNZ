@@ -90,6 +90,19 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    out and a line under it says it was declined (#5740). See
    [Payments](payments.md#pay-back-a-refund-for-a-cash-booking).
 
+   **What the member sees.** Their booking page and any connected AI app follow
+   the same tasks (ALP-1192). "Refunded" in their appeal list is this screen's
+   figure, so a card refund that failed later can still be counted in both. The
+   Cancellation Outcome card leaves that figure off for now. Lines say what is
+   still to be refunded by bank transfer or in cash, how much of a card refund
+   has not been confirmed as made, what was declined, and what is not being
+   paid under this appeal because the club closed it: raised in error,
+   dismissed before reasons were kept, or the rest of a card refund closed as
+   paid another way for less. Where a card refund could not be queued for retry,
+   the member is told, as you are, that a refund made another way does not show.
+   The member is not emailed when these change. A guest viewing the booking is
+   told what was declined or closed, but not what is still to be paid.
+
    **Money already returned another way is not offered again.** The most you
    can approve also leaves out any refund task still open on the booking's
    payment (including one a cancellation raised, for example for an

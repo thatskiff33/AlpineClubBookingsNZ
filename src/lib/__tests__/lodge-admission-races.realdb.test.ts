@@ -95,8 +95,8 @@ async function assign(
       ({ acquireConfigImportLock } = await import("@/lib/config-transfer-lock"));
       const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] =
         await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
-      clientA = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
-      clientB = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
+      clientA = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
+      clientB = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
       await Promise.all([clientA.$connect(), clientB.$connect()]);
       await prisma.$executeRawUnsafe(`DROP TABLE IF EXISTS ${ASSIGNMENT_TABLE}`);
       await prisma.$executeRawUnsafe(`DROP TABLE IF EXISTS ${LODGE_TABLE}`);

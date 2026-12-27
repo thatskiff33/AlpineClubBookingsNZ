@@ -359,13 +359,13 @@ function resolveRetentionDatabaseUrl(
 }
 
 /**
- * The one way this job builds a Prisma client of its own, for the archive
- * database and for the audit-retention connection alike (`INV-SSOT`). Every
- * application client carries the same omission so the census holds with no
- * exemption (`INV-PRIV-022`), even one that only runs raw AuditLog statements.
+ * The one way this job builds a Prisma client of its own, for the archive and
+ * the audit-retention connection alike (`INV-SSOT`). It omits what every
+ * application client omits, so the census needs no exemption (`INV-PRIV-022`);
+ * its static type does not show that (see the note on `prisma` in `prisma.ts`).
  */
 function createStandaloneClient(databaseUrl: string) {
-  return new PrismaClient({
+  return new PrismaClient<Prisma.PrismaClientOptions>({
     adapter: createPrismaPgAdapter(databaseUrl),
     omit: PRISMA_CLIENT_GLOBAL_OMIT,
   });
