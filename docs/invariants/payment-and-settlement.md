@@ -5583,11 +5583,12 @@ deduction).
   AUTHORISED or PAID sales credit note matching the recorded contact, currency,
   amount and invoices.
 - **Refuse** a retirement not standing (`isStandingRetirement`: marker and
-  stored DELETED), replacement cover, a create that could still mint, a
-  dismissed follow-up, or, when the records do not hold its refund beside the
-  others, an open hand-back raised since (always for a refund request's note) or
-  another note's follow-up that may be the same refund. Cover is measured only
-  against refunds a refund note answers.
+  stored DELETED), replacement cover, a live note naming the same hand-back, a
+  create that could still mint, a dismissed follow-up, or, when the records do
+  not hold its refund beside the others, an open hand-back raised since (always
+  for a refund request's note; never by card) or another note's follow-up that
+  may be the same refund. Cover recorded since is measured against refunds a
+  refund note answers, older cover against every refund.
 - **Restore through the existing writers** (`undoRefundNoteRetirement`), never
   move money or create a note. `resolveManualRefundTask` completes the open
   follow-ups in id order (`retirement-undone`), another note's included when

@@ -40,7 +40,7 @@ import {
   refundRequestOwnNotes,
   xeroCreditNoteSnapshotMetadata,
 } from "@/lib/xero-refund-note-status";
-import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
+import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents, type ResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
 import { linkReviewTaskId, queuedReviewTaskId } from "@/lib/xero-review-task-key";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
@@ -61,7 +61,7 @@ export type StoredRefundNoteLink = Prisma.XeroObjectLinkGetPayload<{ select: typ
 
 type Db = Prisma.TransactionClient;
 
-const REFUNDED_PAYMENT_SELECT = { id: true, bookingId: true, refundedAmountCents: true, source: true } as const satisfies Prisma.PaymentSelect;
+const REFUNDED_PAYMENT_SELECT = { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, source: true } as const satisfies Prisma.PaymentSelect;
 type RefundedPayment = Prisma.PaymentGetPayload<{ select: typeof REFUNDED_PAYMENT_SELECT }>;
 
 /** Every row of the note bar account-credit ones (#4347), active or not, as stored now. */
@@ -171,17 +171,21 @@ export async function openFollowUpsOf(db: Db, retired: readonly StoredRefundNote
 const itemOf = (other: UnprovenFollowUp) => `"Refund to re-confirm" item raised for ${other.noteNumber ? `credit note ${other.noteNumber}` : "another credit note"}`;
 
 /**
- * The refusal where the records cannot hold this note's refund beside another note's item that may be the same refund.
- * While that other note is itself only retired here, Xero still holds it, so undoing ITS retirement closes the item;
- * a new credit note would be one too many.
+ * What to do where another note's item is about the same refund. While that other note is itself only retired here, Xero
+ * still holds it, so undoing ITS retirement closes the item; a new credit note would be one too many.
  */
-async function maybeSameRefundMessage(db: Db, link: StoredRefundNoteLink, other: UnprovenFollowUp): Promise<string> {
+async function sameRefundRoute(db: Db, link: StoredRefundNoteLink, other: UnprovenFollowUp): Promise<string> {
   const number = link.xeroObjectNumber ?? "this credit note";
-  const [state, first] = other.status === "OPEN" ? ["is open", ""] : ["was answered that the club keeps the refund", "put that item back on the queue on the refund list, "];
   const otherRetired = other.creditNoteId !== null && (await storedRefundNoteLinks(other.creditNoteId, db)).some((row) => row.localId === link.localId && isStandingRetirement(row));
-  const route = otherRetired
-    ? `${first}undo the retirement of ${other.noteNumber ?? "that credit note"} instead, and void ${number} in Xero if it is a duplicate`
-    : `${first}void ${number} in Xero, then answer that item with a new credit note`;
+  return otherRetired
+    ? `undo the retirement of ${other.noteNumber ?? "that credit note"} instead, and void ${number} in Xero if it is a duplicate`
+    : `void ${number} in Xero, then answer that item with a new credit note`;
+}
+
+/** The refusal where the records cannot hold this note's refund beside another note's item that may be the same refund. */
+async function maybeSameRefundMessage(db: Db, link: StoredRefundNoteLink, other: UnprovenFollowUp): Promise<string> {
+  const [state, first] = other.status === "OPEN" ? ["is open", ""] : ["was answered that the club keeps the refund", "put that item back on the queue on the refund list, "];
+  const route = `${first}${await sameRefundRoute(db, link, other)}`;
   return `The app cannot tell whether the ${itemOf(other)}, which ${state}, is for the same refund as ${retiredNoteName(link.xeroObjectNumber)}, and the payment's records do not hold both, so nothing was changed. If it is the same refund, ${route}. If they are different refunds, have the payment's records checked before undoing.`;
 }
 
@@ -252,9 +256,27 @@ async function refundNoteCashCents(db: Db, payment: RefundedPayment, detailCents
 }
 
 /**
+ * The note that already records this one's refund, if any: a live one, or one an officer resolved by hand, naming the
+ * same hand-back, where the two come to more than that hand-back paid. Notes sharing one hand-back between them fit it.
+ */
+async function noteOfSameHandBack(db: Db, link: StoredRefundNoteLink, amountCents: number, resolved: ResolvedRefundCreditNoteCoverage): Promise<{ number: string | null } | null> {
+  const paymentId = link.localId;
+  const taskId = await noteHandBackTaskId(db, paymentId, link);
+  const paidCents = taskId === null ? null : (await db.manualRefundTask.findUnique({ where: { id: taskId }, select: { amountCents: true } }))?.amountCents ?? null;
+  if (paidCents === null) return null;
+  const same = resolved.countedRows.filter((row) => row.handBackTaskId === taskId).map((row) => ({ number: row.xeroObjectNumber, cents: row.amountCents ?? 0 }));
+  const live = (await refundNoteIdSets(paymentId, db)).live;
+  for (const other of await readRefundNoteLinks(paymentId, db)) {
+    if (!live.has(other.xeroObjectId) || (await noteHandBackTaskId(db, paymentId, other)) !== taskId) continue;
+    same.push({ number: other.xeroObjectNumber, cents: (await recordedRefundNoteAmountCents(paymentId, other, db)) ?? 0 });
+  }
+  return same.length > 0 && same.reduce((sum, other) => sum + other.cents, amountCents) > paidCents ? same[0] : null;
+}
+
+/**
  * Whether a bank payment's note records a refund the app knew only from that note, beside refunds of its own: it names
- * no hand-back, and no refund, live note or total on the payment is for its amount, so nothing there can be the same
- * refund. A refund made up of several others is not looked for.
+ * no hand-back, and no refund, live note, item or total on the payment is for its amount, so nothing there can be the
+ * same refund. A refund made up of several others is not looked for.
  */
 async function knownOnlyFromThisNote(db: Db, payment: RefundedPayment, link: StoredRefundNoteLink, amountCents: number, totalsCents: readonly number[]): Promise<boolean> {
   if (payment.source === PaymentSource.STRIPE || totalsCents.includes(amountCents) || (await noteHandBackTaskId(db, payment.id, link)) !== null) return false;
@@ -294,7 +316,7 @@ export async function refuseReplacedRetiredNote(
   const others = await followUpsOfOtherNotes(db, link);
   const maybeSame = others.unproven.find((task) => task.status === "OPEN") ?? others.unproven[0];
   // The note that answered for this one may since have been voided too, its own item open: both notes' ways on meet there.
-  const route = maybeSame?.status === "OPEN" ? ` The ${itemOf(maybeSame)} is open. If it is for the same refund, void ${link.xeroObjectNumber ?? "this credit note"} in Xero, then answer that item with a new credit note.` : "";
+  const route = maybeSame?.status === "OPEN" ? ` The ${itemOf(maybeSame)} is open. If it is for the same refund, ${await sameRefundRoute(db, link, maybeSame)}.` : "";
   const answer = readBankRefundVoidMarker(link.metadata)?.outcome;
   const answeredWith = answer && REPLACED_BY_ANSWER[answer];
   if (answeredWith) replaced(answeredWith, route);
@@ -313,8 +335,9 @@ export async function refuseReplacedRetiredNote(
   }
 
   const refuseBesideHandBack = async () => {
-    if (!(await handBackRaisedSince(db, paymentId, since))) return;
-    refuse(`A hand-back for booking ${formatBookingReference(payment.bookingId)} was raised after ${name} was retired and is still open, so it may leave out its refund: counting the note again and paying both could refund the member twice. Dismiss that item on the refund list (if it asks why, as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}"), undo the retirement, then put the item back on the queue if the member is still owed it. Nothing was changed.`);
+    // A card payment's total is what Stripe refunded, with the note or without it (`INV-PAY-126`), so no hand-back leaves it out.
+    if (payment.source === PaymentSource.STRIPE || !(await handBackRaisedSince(db, paymentId, since))) return;
+    refuse(`A hand-back for booking ${formatBookingReference(payment.bookingId)} ${retiredAt ? "was" : "may have been"} raised after ${name} was retired and is still open, so it may leave out its refund: counting the note again and paying both could refund the member twice. Dismiss that item on the refund list (if it asks why, as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}"), undo the retirement, then put the item back on the queue if the member is still owed it. Nothing was changed.`);
   };
 
   if (link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE) {
@@ -326,6 +349,12 @@ export async function refuseReplacedRetiredNote(
 
   const resolved = await readResolvedRefundCreditNoteCoverage(paymentId, db);
   if (resolved.unreadableOperationIds.length > 0) refuse("Refund-note coverage could not be read. Resolve the Xero operation before undoing. Nothing was changed.");
+  const cannotCount = (because: string, next: string) => refuse(`${name} cannot be counted again: ${because}. Nothing was changed. ${next}`);
+  const twin = await noteOfSameHandBack(db, link, input.amountCents, resolved);
+  if (twin) {
+    const other = twin.number ?? "the other one";
+    cannotCount(`${twin.number ? `credit note ${twin.number}` : "another credit note"} already records the same refund`, `Void whichever of the two is the duplicate in Xero. If that is ${other}, then undo the retirement of ${link.xeroObjectNumber ?? "this credit note"} again.`);
+  }
   const detail = await db.paymentTransaction.aggregate({ where: { paymentId }, _sum: { refundedAmountCents: true } });
   const detailCents = Math.max(0, detail._sum.refundedAmountCents ?? 0);
   // What the open follow-ups about this refund took back out of the records goes back with the undo.
@@ -339,18 +368,27 @@ export async function refuseReplacedRetiredNote(
   if (withThisCents <= noteCashCents) return;
 
   // They do not: the refund is noted twice, or was known only from this note.
-  if (maybeSame) refuse(await maybeSameRefundMessage(db, link, maybeSame));
-  if (await newerPaymentNote(db, paymentId, since)) replaced("another credit note was recorded for this payment");
-  // Above the cash its notes answer but within the whole detail, with nothing recorded since, the cover stood that way before the retirement.
-  if (cashCents > 0 && withThisCents > cashCents) {
-    const knownFromNote = followUps.length === 0 && coveredElsewhereCents >= noteCashCents
-      && (await knownOnlyFromThisNote(db, payment, link, input.amountCents, [cashCents, noteCashCents, coveredElsewhereCents, ...resolved.countedRows.flatMap((row) => row.amountCents ?? [])]));
-    if (!knownFromNote) {
-      const because = coveredElsewhereCents >= cashCents
-        ? "this payment's other credit notes already cover the refunds its records show"
-        : "with it, this payment's credit notes would come to more than was refunded";
-      refuse(`${name} cannot be counted again: ${because}, so it could record one refund twice. Nothing was changed. If it records a refund of its own, have the payment's records checked first.`);
-    }
+  const knownFromNote = followUps.length === 0 && coveredElsewhereCents >= noteCashCents
+    && (await knownOnlyFromThisNote(db, payment, link, input.amountCents, [
+      cashCents, noteCashCents, coveredElsewhereCents, ...resolved.countedRows.flatMap((row) => row.amountCents ?? []),
+      // Another note's item with no amount could be for this one's.
+      ...others.unproven.map((task) => task.amountCents ?? input.amountCents),
+    ]));
+  // Known only from this note, beside notes that each answer a refund on record: none of them, nor their items, is about it.
+  if (!knownFromNote || coveredElsewhereCents > noteCashCents) {
+    if (maybeSame) refuse(await maybeSameRefundMessage(db, link, maybeSame));
+    if (await newerPaymentNote(db, paymentId, since)) replaced("another credit note was recorded for this payment");
+  }
+  const twice = (because: string) => cannotCount(`${because}, so it could record one refund twice`, "If it records a refund of its own, have the payment's records checked first.");
+  if (knownFromNote) {
+    // The refunds on record, this one, and those another note's open item is still asking about.
+    const askedCents = others.unproven.reduce((sum, task) => sum + (task.status === "OPEN" ? Math.max(0, task.amountCents ?? 0) : 0), 0);
+    if (cashCents - noteCashCents + withThisCents + askedCents > payment.amountCents) twice("with it, this payment would show more refunded than was paid");
+  } else if (cashCents > 0 && withThisCents > cashCents) {
+    // Above the cash its notes answer but within the whole detail, with nothing recorded since, the cover stood that way before the retirement.
+    twice(coveredElsewhereCents >= cashCents
+      ? "this payment's other credit notes already cover the refunds its records show"
+      : "with it, this payment's credit notes would come to more than was refunded");
   }
   await refuseBesideHandBack();
 }

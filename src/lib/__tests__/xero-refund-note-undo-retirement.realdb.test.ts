@@ -951,6 +951,58 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(await books()).toMatchObject({ refunded: 100_00, detail: 100_00, noted: 100_00, followUps: ["COMPLETED"] });
     });
 
+    /** One hand-back of `cents` noted twice, CN-0123 and CN-0124, each naming it for $60, beside an edit's $60 with a note of its own. */
+    async function twoNotesNaming(cents: number) {
+      await paid();
+      await handBack(`${P}edit`, 60_00, { occurrenceKey: `edit-refund-hand-back:${MODIFICATION_ID}` });
+      await handBack(`${P}hand-back`, cents);
+      const noteId = await clubNote("one", 60_00);
+      await noted(noteId, 60_00, `${P}hand-back`);
+      await otherNote(await clubNote("two", 60_00, { number: "CN-0124" }), "CN-0124", 60_00, { handBackTaskId: `${P}hand-back` }, new Date("2026-06-03T00:00:00.000Z"));
+      await retireAgainstDemo(noteId);
+      await connectClub();
+      return noteId;
+    }
+    it("MUTATION (one hand-back, two notes): a duplicate naming the same hand-back does not come back, whatever room another refund makes", async () => {
+      const noteId = await twoNotesNaming(60_00);
+      const before = await books();
+      expect((await refusal(undoLink(noteId))).message).toBe(`Credit note ${NUMBER} cannot be counted again: credit note CN-0124 already records the same refund. Nothing was changed. Void whichever of the two is the duplicate in Xero. If that is CN-0124, then undo the retirement of ${NUMBER} again.`);
+      expect(await books()).toEqual(before);
+    });
+    it("two notes that share one hand-back between them both count", async () => {
+      const noteId = await twoNotesNaming(REFUND);
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: 180_00, detail: 180_00, noted: REFUND });
+    });
+
+    it("MUTATION (answered, then that note retired too): the officer is sent to undo the newer note's retirement, never to a third note", async () => {
+      const noteId = await alexsRefund();
+      await completeItem(await retiredFollowedUpAndReconnected(noteId), { answer: "fresh-note" });
+      await xeroMakesTheWaitingNote();
+      const fresh = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectNumber: `CN-${REFUND}` }, select: { xeroObjectId: true } });
+      await retireAgainstDemo(fresh.xeroObjectId);
+      expect(await nightly(fresh.xeroObjectId)).toMatchObject({ outcome: "undone" });
+      await connectClub();
+      const { message } = await refusal(undoLink(noteId));
+      expect(message).toContain(`undo the retirement of CN-${REFUND} instead`);
+      expect(message).not.toContain("answer that item with a new credit note");
+      await undoLink(fresh.xeroObjectId);
+      expect(await books()).toMatchObject({ refunded: REFUND, detail: REFUND, noted: REFUND, liveNotes: [fresh.xeroObjectId] });
+      expect(await queuedCreates()).toBe(0);
+    });
+
+    it("MUTATION (card refund on a bank payment): it is not taken for the account credit the records do not hold", async () => {
+      await paid();
+      // $40 went back to a card and is noted; $40 of account credit was written with no refund record.
+      await db.paymentTransaction.create({ data: { id: `${P}card-txn`, paymentId: PAYMENT_ID, kind: "ADDITIONAL", source: "STRIPE", amountCents: 40_00, refundedAmountCents: 40_00, status: "REFUNDED", stripePaymentIntentId: `${P}card-intent` } });
+      await db.paymentRefund.create({ data: { paymentId: PAYMENT_ID, paymentTransactionId: `${P}card-txn`, stripeRefundId: `${P}refund`, stripePaymentIntentId: `${P}card-intent`, amountCents: 40_00, currency: "nzd", status: "succeeded", stripeCreatedAt: new Date("2026-06-01T00:00:00.000Z") } });
+      await db.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: 40_00, type: "CANCELLATION_REFUND", description: P, sourceBookingId: BOOKING_ID } });
+      await handBack(`${P}hand-back`, 60_00);
+      expect(await books()).toMatchObject({ detail: 100_00 });
+      const { bankRefundsOfOtherNotesCents } = await import("@/lib/bank-refund-void-scan");
+      expect(await bankRefundsOfOtherNotesCents(db, { id: PAYMENT_ID, bookingId: BOOKING_ID, refundedAmountCents: 100_00 }, 100_00)).toBe(0);
+    });
+
     /** CN-0123 retired while CN-0124 covers the refund, so the nightly job marks it spare. */
     async function markedSpare() {
       const { noteId, duplicateId } = await withDuplicate(true);
@@ -961,7 +1013,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     }
     it("MUTATION (spare): a note whose cover still stands does not come back", async () => {
       const { noteId, duplicateId } = await markedSpare();
-      expect((await refusal(undoLink(noteId))).message).toContain("this payment's other credit notes already cover the refunds its records show");
+      expect((await refusal(undoLink(noteId))).message).toContain("credit note CN-0124 already records the same refund");
       expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [duplicateId] });
     });
     it.each([["its item open", true], ["no item yet", false]] as const)("MUTATION (spare no longer): the covering note voided since, with %s, the note comes back and the refund counts once", async (_name, followedUp) => {
@@ -1035,6 +1087,33 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(message).toContain("this payment's other credit notes already cover the refunds its records show");
       expect(message).not.toContain("was replaced");
       expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND });
+    });
+
+    it("MUTATION (known from its note, separate refund since): a separate refund noted after the retirement does not stop it", async () => {
+      const noteId = await knownFromItsNote();
+      await handBack(`${P}separate`, 50_00);
+      const separateId = await clubNote("separate", 50_00, { number: "CN-0200" });
+      await db.xeroObjectLink.create({ data: { ...linkData(separateId, 50_00, { perDelta: true, handBackTaskId: `${P}separate` }), xeroObjectNumber: "CN-0200", createdAt: new Date() } });
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: 170_00, detail: 50_00, noted: 170_00 });
+    });
+    it("MUTATION (known from its note, more than was paid): it stays retired where the total would pass what the member paid", async () => {
+      const noteId = await knownFromItsNote();
+      await handBack(`${P}separate`, 100_00);
+      const separateId = await clubNote("separate", 100_00, { number: "CN-0200" });
+      await db.xeroObjectLink.create({ data: { ...linkData(separateId, 100_00, { perDelta: true, handBackTaskId: `${P}separate` }), xeroObjectNumber: "CN-0200", createdAt: new Date() } });
+      const before = await books();
+      expect((await refusal(undoLink(noteId))).message).toContain("with it, this payment would show more refunded than was paid");
+      expect(await books()).toEqual(before);
+    });
+    it("MUTATION (known from its note, another refund's item): an open item for a different amount is a different refund, and stays open", async () => {
+      const { noteId, separateId } = await besideASeparateRefund(50_00);
+      await voidedByWebhook(separateId);
+      const other = (await nightly(separateId))!.followUpTaskId!;
+      expect(other).toBeTruthy();
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: REFUND, detail: 0, noted: REFUND, liveNotes: [noteId] });
+      expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: other }, select: { status: true } })).toEqual({ status: "OPEN" });
     });
 
     it("MUTATION (records hold the refund): a hand-back worked out while a bank refund was still in the records does not stop the undo", async () => {

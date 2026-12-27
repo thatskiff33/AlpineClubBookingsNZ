@@ -4041,8 +4041,11 @@ on the refund list to settle first:
   If it is another refund, have the payment's records checked first.
 
 A note that **cannot be counted again** would bring the payment's credit notes
-above the refunds on record. If it does record a refund of its own, have the
-payment's records checked.
+above the refunds on record, or its refunds above what was paid. If it does
+record a refund of its own, have the payment's records checked. Where the
+message names a credit note that **already records the same refund**, void
+whichever of the two is the duplicate in Xero. If that is the other one, undo
+the retirement again.
 
 An item dismissed as **the club keeps it** must first go back on the queue. Do
 not raise another credit note to get past a refusal, except where the message
@@ -4050,8 +4053,9 @@ itself tells you to.
 
 An unfinished retirement recount does not prevent Undo. If Undo stops part
 way, refresh and retry from any payment the note is on: it finishes the marked
-links and open items left behind, or only the recount if that is all that is
-owed. **Sync from Xero now** does that same recount.
+links and open items left behind. If the refreshed page no longer offers Undo,
+the records are back and only the recount is owed: open the booking and use
+**Sync from Xero now**, which does that recount.
 A note that recorded several refunds may then show some items closed and one
 open. If that last item is answered another way instead, the refunds already
 put back are listed on **Stuck States** to pick again.

@@ -10942,8 +10942,9 @@ that lock, so a live reading racing the retirement's own first write can
 still land; it would contradict the not-found read the retirement just made.
 Two operators retiring the same note at once: the later first write replaces
 the earlier marker, actor and `retiredAt`. Any further write of the earlier one
-is refused and told another officer retired the note, and its closing write
-matches no row, so the later attempt finishes the recount.
+is refused and told another officer retired the note. Its closing write matches
+only links the later attempt has not rewritten yet, so the later attempt
+finishes the recount.
 
 ## Undoing a refund-note retirement (#5678)
 
@@ -11007,12 +11008,18 @@ scope (`linkReviewTaskId`, `queuedReviewTaskId`). On a payment it measures cover
 against the refunds a refund note answers (`refundNoteCashCents`): a card
 payment's `resolveRefundNoteEligibleCash`, and a bank payment's refund detail
 less account credit and the refunds whose notes have another role
-(`bankRefundsOfOtherNotesCents`). Where the records do not hold the note's
+(`bankRefundsOfOtherNotesCents`). It refuses first where another live or
+hand-resolved note names the same hand-back and the notes come to more than it
+paid (`noteOfSameHandBack`). Stated limit: a duplicate older than the
+retirement that names no hand-back is refused only above the payment's whole
+refund detail, since the records stood that way before. Where the records do not hold the note's
 refund beside the others, it also refuses, under the same locks, while a
 hand-back raised since the retirement is open, and while another note's
 follow-up may be for the same refund. A refund request's note is always asked
-about the hand-back. A refund known only from its note
-(`knownOnlyFromThisNote`) comes back beside others of different amounts. A
+about the hand-back; a card payment is never asked, as Stripe's refunds decide
+its total. A refund known only from its note (`knownOnlyFromThisNote`) comes
+back beside others of different amounts, noted before or since, up to what was
+paid. A
 follow-up proved to be for the same refund (both notes name one hand-back, for
 one amount) is closed with the note's own.
 
@@ -11022,8 +11029,9 @@ allocated payments. Each follow-up is atomic, not the whole multi-payment
 undo; marked links and open items left after interruption allow retry, from
 any payment of the note. `clearRecountOwed`, one autocommit update for each link
 after the recount, clears only the undo it recounted, so an undo stopped
-before then is finished by a second press. Sync from Xero now does the same
-recount; it leaves the mark, which then costs one more recount at most.
+before then is finished by a second press on the page still open. A refreshed
+page has no retirement to offer; Sync from Xero now does the same recount there
+and leaves the mark, which costs one more recount at most.
 A failed closing read is reported, not rolled back across earlier commits.
 Registered direct site (`INV-LOCK-003`): `restoreLinksWithoutFollowUp#1`;
 follow-up completions reuse the resolver's registered site. Pinned by
