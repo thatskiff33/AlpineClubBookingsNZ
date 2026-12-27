@@ -18,8 +18,8 @@ import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
-import { arrivingWhilePaused, clearPauses, expectFulfilled, gate, previewMerge, settledOrBlockedBy } from "./support/member-merge-race";
-import { backendPid, RACE_TRANSACTION_BUDGET, raiseRaceTransactionBudget } from "./support/race-lock-waits";
+import { arrivingWhilePaused, clearPauses, expectFulfilled, gate, holdInAnotherSession, previewMerge, settledOrBlockedBy } from "./support/member-merge-race";
+import { raiseRaceTransactionBudget } from "./support/race-lock-waits";
 
 vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
@@ -610,23 +610,9 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       }) } as never });
     }
 
-    /** Another session that takes one lock and keeps it until `release`. */
-    async function holdInAnotherSession(take: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<unknown>) {
-      const held = gate();
-      const letGo = gate();
-      let pid = 0;
-      const done = db.$transaction(async (tx) => {
-        await take(tx);
-        pid = await backendPid(tx);
-        held.open();
-        await letGo.opened;
-      }, RACE_TRANSACTION_BUDGET);
-      await Promise.race([held.opened, done]);
-      return { pid, release: async () => { letGo.open(); await done; } };
-    }
     type Holder = Awaited<ReturnType<typeof holdInAnotherSession>>;
     /** Another writer of the surviving member's credit. It holds their key and nothing else. */
-    const holdSurvivorKey = () => holdInAnotherSession((tx) => credit.lockMemberCreditLedger(SURVIVOR, tx));
+    const holdSurvivorKey = () => holdInAnotherSession(db, (tx) => credit.lockMemberCreditLedger(SURVIVOR, tx));
 
     /** A 25.01 deduction from a 100.00 note, approved and waiting for its worker. */
     async function reservedDeduction() {
@@ -722,7 +708,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       const seeded = await reservedDeduction();
       const runMerge = await previewedMerge();
       // The line's own row, which a merge never touches: holding the correction's row would stop the merge by itself.
-      const line = await holdInAnotherSession((tx) =>
+      const line = await holdInAnotherSession(db, (tx) =>
         tx.$executeRaw`SELECT 1 FROM "AdminCreditDeductionCorrectionLine" WHERE "correctionId" = ${seeded.correctionId} FOR UPDATE`);
       const run = runWorker(seeded.correctionId);
       let merged = false;
@@ -775,7 +761,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
     it("a cancel that holds the member's key first keeps the merge out, and the restored credit moves with the merge run after it", async () => {
       const { noteId, requestId, correctionId } = await cancellableDeduction();
       const runMerge = await previewedMerge();
-      const operation = await holdInAnotherSession((tx) =>
+      const operation = await holdInAnotherSession(db, (tx) =>
         tx.$executeRaw`SELECT 1 FROM "XeroSyncOperation" WHERE "localModel" = 'AdminCreditDeductionCorrection' AND "localId" = ${correctionId} FOR UPDATE`);
       const cancelling = cancelFor(MEMBER, correctionId);
       let merged = false;
