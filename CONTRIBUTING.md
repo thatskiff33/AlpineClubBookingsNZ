@@ -519,16 +519,16 @@ steps' flags and the gate jobs' `timeout-minutes` (#5362). Before #5222,
 queued 37 minutes for a runner and then passed, but `verify` had already gone
 red.
 
-A job's limit covers its checkout too. The `Real-PostgreSQL suites (n/4)` shards
-and `Advisory-lock race protocol` read no git history, so they download one
-commit, not all of it (ALP-1228, ALP-1232;
-[`docs/TESTING.md`](docs/TESTING.md) says what holds them to that).
-
 The long wait has a cost: a gate job holds its hosted runner for the whole
 of it, up to its total wait in the table above, so on a backlog day the
 waiting gates take runner slots the jobs they wait for could use, and can
 lengthen the queue. That cost arises only in a run that would once have timed out; a run
 whose jobs start promptly releases the gate as soon as they finish.
+
+A job's limit covers its checkout too. The `Real-PostgreSQL suites (n/4)` shards
+and `Advisory-lock race protocol` read no git history, so they download one
+commit, not all of it (ALP-1228, ALP-1232;
+[`docs/TESTING.md`](docs/TESTING.md) says what holds them to that).
 
 **A waiting gate rides out a brief Actions API outage, and nothing else**
 (#5362). Both waiting gates (`require-test-shards.mjs` and
