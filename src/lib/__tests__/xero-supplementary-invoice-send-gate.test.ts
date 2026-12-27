@@ -505,6 +505,32 @@ describe("onlyWhileXeroKnowsKey, under the real retries (ALP-1154)", () => {
     return { ended: await running, calls };
   }
 
+  it("MUTATION: a create with a try Xero never answered never ends on a later refusal, even where its key's time runs out between the two checks", async () => {
+    // Every reading of the clock is a moment later, so the 5 minutes end between them.
+    for (const startAt of [0, 1, 2, 3]) {
+      let now = STARTED.getTime();
+      const clock: KeyClock = { firstUsedAt: STARTED.toISOString(), unanswered: false };
+      const spy = vi.spyOn(Date, "now").mockImplementation(() => now++);
+      const eachTry = onlyWhileXeroKnowsKey(clock, () => TOO_OLD);
+      await expect(eachTry(() => Promise.reject(reply(503)))).rejects.toThrow("Xero answered 503");
+      await expect(eachTry(() => Promise.reject(reply(429)))).rejects.toThrow("Xero answered 429");
+      now = STARTED.getTime() + 5 * 60_000 - startAt;
+      const ended = await eachTry(() => Promise.resolve("raised")).catch((error: unknown) => error);
+      spy.mockRestore();
+      expect(["raised", TOO_OLD]).toContain(ended);
+    }
+  });
+
+  it("MUTATION: a create ended on a refusal names Xero's answer in the usage record, and reads as no rate limit of its own", async () => {
+    const { getXeroErrorStatusCode } = await import("@/lib/xero-error-shape");
+    const eachTry = onlyWhileXeroKnowsKey({ firstUsedAt: STARTED.toISOString(), unanswered: false }, () => TOO_OLD);
+    await expect(eachTry(() => Promise.reject(reply(429)))).rejects.toThrow("Xero answered 429");
+    vi.setSystemTime(STARTED.getTime() + 5 * 60_000);
+    const ended = await eachTry(() => Promise.resolve("raised")).catch((error: unknown) => error);
+    expect((ended as Error).message).toContain("HTTP 429");
+    expect(getXeroErrorStatusCode(ended)).toBeUndefined();
+  });
+
   it("MUTATION: a 5xx leaves the key's clock running from the start of that try: past 5 minutes nothing more is sent", async () => {
     expect(await tried(GO, 5, [reply(503), "raised"])).toEqual({ ended: TOO_OLD, calls: 1 });
     expect(await tried(GO, 1, [reply(503), "raised"])).toEqual({ ended: "raised", calls: 2 });

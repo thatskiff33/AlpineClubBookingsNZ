@@ -4,6 +4,7 @@ import { organiserExtraWaivedBeforeRaised, ORGANISER_EXTRA_WAIVED_UNRAISED_CODE 
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { isXeroCooldownRefusal } from "@/lib/xero-cooldown-refusal";
+import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { asRecord, createLeftNothingInXero, responseProvesXeroRefusedCreate, xeroConnectionNeverOpened } from "@/lib/xero-json";
 import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
 import { outcomeWriteGuard, ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
@@ -137,7 +138,8 @@ async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryIn
 class CreateEndedOnRefusal extends Error {
   readonly #refusal: unknown;
   constructor(refusal: unknown) {
-    super("Xero last refused this create, and may have forgotten its key since");
+    const status = getXeroErrorStatusCode(refusal);
+    super(`Not sent again: Xero may have forgotten this invoice's key since its last answer${status ? `, HTTP ${status}` : ""}`);
     this.#refusal = refusal;
   }
   static unwrap = (error: unknown) => (error instanceof CreateEndedOnRefusal ? error.#refusal : error);
@@ -161,7 +163,8 @@ export function onlyWhileXeroKnowsKey(clock: KeyClock, tooOld: () => Error): <T>
   let refusal: unknown = null;
   return async (attempt) => {
     if (forgotten(clock)) throw tooOld();
-    if (refusal && knownAsItBegan && !xeroMayStillKnow(clock)) throw new CreateEndedOnRefusal(refusal);
+    // Never where a try went unanswered: ended on a refusal, that would read as nothing sent.
+    if (refusal && !clock.unanswered && knownAsItBegan && !xeroMayStillKnow(clock)) throw new CreateEndedOnRefusal(refusal);
     const startedAt = new Date().toISOString();
     try {
       return await attempt();
