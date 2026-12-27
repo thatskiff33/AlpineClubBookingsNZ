@@ -17,22 +17,23 @@ import {
   type HandMadeNoteDoor,
 } from "@/lib/bank-refund-void-follow-up-copy";
 import { bookingOwner } from "@/lib/booking-owner";
-import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
-import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
-import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { bankRefundVoidUndoneOccurrenceKey, isBankRefundVoidFollowUpTask, isBankRefundVoidKeyOfNote } from "@/lib/bank-refund-void-follow-up-key";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { reconcileXeroCreditNote } from "@/lib/xero-inbound/credit-note";
-import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
-import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXero, judgedRefundNoteReading, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
-import { xeroInstant } from "@/lib/xero-provider-dates";
+import { decideBankTransferRefundedTotal } from "@/lib/xero-inbound/retire-unlisted-credit-note-allocations";
+import { followUpNotesStillRetired } from "@/lib/bank-refund-void-follow-up-retired";
+import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
+import { changedWhileUndoingMessage, claimRetiredRefundNoteLink, followUpsOfRetiredNote, refuseReplacedRetiredNote, reopenRetiredNoteForPicks, recordRetirementUndoneBy, restoreRetiredRefundNoteLinks, retirementNotStandingMessage, storedRefundNoteLinks, type RetirementUndoneBy } from "@/lib/xero-refund-note-retirement-claim";
+import { checkRefundNoteAgainstPayment, refundNoteAsked, type CheckableRefundNote, type HandMadeNoteExpectation, type VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
+import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, judgedRefundNoteReading, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 import { enqueueXeroRefundCreditNoteOperation } from "@/lib/xero-operation-outbox";
 import type { RefundNoteWording } from "@/lib/xero-refund-method";
-import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, refuseHandMadeDocumentInAnotherCurrency, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
+import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, theLiveHandMadeDocument, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
 import logger from "@/lib/logger";
 
 /**
@@ -63,17 +64,6 @@ import logger from "@/lib/logger";
  * link voided and the nightly follow-up undoes it again.
  */
 
-/** A hand-made note as Xero reported it, checked. Carried into the completion's transaction. */
-export interface VerifiedHandMadeRefundNote {
-  creditNoteId: string;
-  creditNoteNumber: string;
-  amountCents: number;
-  status: string;
-  total: number;
-  /** #4288: Xero's `UpdatedDateUTC` for the reading checked, as an ISO instant, or null when Xero sent none. */
-  updatedDateUTC: string | null;
-}
-
 /**
  * The number of a note an officer made in Xero, as every "already made" answer
  * takes it: kept as typed, never trimmed: the check refuses a space at
@@ -97,13 +87,16 @@ export const bankRefundVoidAnswerBodySchema = z.discriminatedUnion("answer", [
 
 /** What the treasurer is told once the completion took the answer. */
 export function bankRefundVoidAnswerMessage(answer: ResolvedBankRefundVoidAnswer): string {
+  if (answer.answer === "retirement-undone") return bankRefundVoidCompletionMessage("recorded-in-xero", answer.note.creditNoteNumber);
   return bankRefundVoidCompletionMessage(answer.answer, answer.answer === "recorded-in-xero" ? answer.note.creditNoteNumber : null);
 }
 
 /** The completion's answer to a follow-up, once a hand-made note has been checked. */
 export type ResolvedBankRefundVoidAnswer =
   | { answer: Extract<BankRefundVoidAnswer, "fresh-note"> }
-  | { answer: Extract<BankRefundVoidAnswer, "recorded-in-xero">; note: VerifiedHandMadeRefundNote };
+  | { answer: Extract<BankRefundVoidAnswer, "recorded-in-xero">; note: VerifiedHandMadeRefundNote }
+  /** #5678: the note's own retirement was undone. Never a body a request sends: only `undoRefundNoteRetirement` builds it. */
+  | { answer: "retirement-undone"; note: VerifiedHandMadeRefundNote; by: RetirementUndoneBy };
 
 /**
  * Xero's filter for the typed number, or the 400 the treasurer reads when the
@@ -129,21 +122,6 @@ export function handMadeNoteNumberRefusal(number: string): string | null {
   }
 }
 
-/** What the "already in Xero" check needs of the follow-up's payment: the invoice it credits, or the owner's contact. */
-export interface HandMadeNoteExpectation {
-  expectedAmountCents: number;
-  /**
-   * `"exact"` (the default) requires the note's total to be the expected amount.
-   * `"at-most"` accepts a smaller live note, never a larger one (#5269: a
-   * historical card refund's hand-made note may cover only the gap still open).
-   */
-  amountRule?: "exact" | "at-most";
-  /** The payment's Xero invoice: the note must belong to its contact and be allocated to no other invoice. */
-  xeroInvoiceId: string | null;
-  /** The booking owner's Xero contact, used when the payment has no invoice. */
-  ownerXeroContactId: string | null;
-}
-
 /**
  * Read the hand-made note from Xero and check it. No transaction is open; the
  * caller passes the result into the completion. The note must be AUTHORISED
@@ -160,17 +138,7 @@ export async function verifyHandMadeRefundNote(
   // recorded must be the text Xero was asked for (`xero-where.ts`).
   const number = input.creditNoteNumber;
   const where = handMadeNoteNumberWhere(number);
-  let creditNotes: Array<{
-    creditNoteID?: string;
-    creditNoteNumber?: string;
-    status?: unknown;
-    type?: unknown;
-    total?: number;
-    currencyCode?: unknown;
-    updatedDateUTC?: unknown;
-    contact?: { contactID?: string };
-    allocations?: Array<{ invoice?: { invoiceID?: string } }>;
-  }>;
+  let creditNotes: Array<CheckableRefundNote & { creditNoteNumber?: string; status?: unknown }>;
   let expectedContactId = input.ownerXeroContactId;
   let paymentInvoice: { currencyCode?: unknown } | null = null;
   try {
@@ -192,46 +160,11 @@ export async function verifyHandMadeRefundNote(
     logger.error({ err: error, creditNoteNumber: number }, "Could not read a hand-made refund credit note from Xero (#4162)");
     throw new ManualBookingPaymentError(xeroReadFailureMessage(error, "credit note"), 409);
   }
-  const asked = { number, kind: "credit note", purpose: "record this refund" } as const;
   const { document: note, status } = theLiveHandMadeDocument(
     creditNotes.map((found) => ({ document: found, id: found.creditNoteID, number: found.creditNoteNumber, status: found.status })),
-    asked,
+    refundNoteAsked(number),
   );
-  if (String(note.type ?? "") !== "ACCRECCREDIT") {
-    throw new ManualBookingPaymentError(`Credit note ${number} is not a sales credit note in Xero, so it does not record a refund to a member.`, 409);
-  }
-  if (!expectedContactId) {
-    // Final review, security low 2: say why nothing could be compared.
-    throw new ManualBookingPaymentError(
-      input.xeroInvoiceId
-        ? `Credit note ${number} cannot be checked: this booking's Xero invoice has no contact to check it against.`
-        : `Credit note ${number} cannot be checked: this payment has no Xero invoice and the booking's owner has no Xero contact, so there is no Xero contact to check it against.`,
-      409,
-    );
-  }
-  if (note.contact?.contactID !== expectedContactId) {
-    throw new ManualBookingPaymentError(`Credit note ${number} is for a different contact in Xero than this booking's invoice, so it does not record this refund.`, 409);
-  }
-  if ((note.allocations ?? []).some((allocation) => allocation.invoice?.invoiceID && allocation.invoice.invoiceID !== input.xeroInvoiceId)) {
-    throw new ManualBookingPaymentError(`Credit note ${number} is allocated to another invoice in Xero, so it does not record this refund.`, 409);
-  }
-  await refuseHandMadeDocumentInAnotherCurrency(asked, note, paymentInvoice);
-  const amountCents = providerAmountToCents(note.total);
-  const amountRule = input.amountRule ?? "exact";
-  const amountFits =
-    amountCents !== null &&
-    (amountRule === "at-most" ? amountCents > 0 && amountCents <= input.expectedAmountCents : amountCents === input.expectedAmountCents);
-  if (!amountFits) {
-    const expected =
-      amountRule === "at-most"
-        ? `at most ${formatCents(input.expectedAmountCents, input.format)}`
-        : formatCents(input.expectedAmountCents, input.format);
-    throw new ManualBookingPaymentError(wrongHandMadeAmountMessage(asked, amountCents, expected, input.format), 409);
-  }
-  return {
-    creditNoteId: note.creditNoteID!, creditNoteNumber: number, amountCents, status, total: note.total!,
-    updatedDateUTC: xeroInstant(note.updatedDateUTC)?.toISOString() ?? null,
-  };
+  return checkRefundNoteAgainstPayment({ number, note, status, expectedContactId, paymentInvoice, expectation: input, format: input.format });
 }
 
 /** The booking owner's own Xero contact, read through the one owner accessor (`INV-SSOT-005`). */
@@ -383,6 +316,51 @@ export async function refuseAlreadyRecordedHandMadeNote(
   }
 }
 
+/**
+ * #5678 (`INV-PAY-189`): a follow-up closed because its note's retirement was undone, inside the completion's
+ * transaction, after its allocation put the refund back. Under those locks the retirement must still stand and the note
+ * must not have been replaced; then the link is claimed and written live as this follow-up's tracked note, so the money
+ * and the note come back together or not at all. A note several picks share is restored by the last one, naming none of
+ * them; an earlier one takes off the "picked in full" marker (`reopenRetiredNoteForPicks`), so an undo cut short leaves
+ * its refund to pick again. With it go the note's other retired links that no other payment holds (its booking change's, its refund
+ * request's), so none is left retired with no button to reach it, and the audit row naming who retired it
+ * and who undid that. The follow-up's key is freed (`bankRefundVoidUndoneOccurrenceKey`), so the note can be retired
+ * again; one another note's void raised for the same refund keeps its key, for that note's question is answered.
+ */
+async function recordRetirementUndoneInTransaction(
+  tx: Prisma.TransactionClient,
+  input: { paymentId: string; task: { id: string; occurrenceKey: string | null }; amountCents: number; note: VerifiedHandMadeRefundNote; by: RetirementUndoneBy; format: ClubFormat },
+): Promise<void> {
+  const { note, paymentId, format } = input;
+  const taskId = input.task.id;
+  const links = await storedRefundNoteLinks(note.creditNoteId, tx);
+  const link = links.find((row) => row.localId === paymentId && isRefundNoteLinkOf(row));
+  if (!link || !isStandingRetirement(link)) throw new ManualBookingPaymentError(retirementNotStandingMessage(link ?? null), 409);
+  await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents, completingTaskId: taskId, format });
+  const followUps = await followUpsOfRetiredNote(tx, link, taskId);
+  if (!followUps.some((task) => task.id === taskId)) throw new ManualBookingPaymentError(changedWhileUndoingMessage(note.creditNoteNumber), 409);
+  if (followUps.length > 1) {
+    await reopenRetiredNoteForPicks(tx, link);
+  } else {
+    await claimRetiredRefundNoteLink(tx, link);
+    await writeHandMadeRefundNoteLink(tx, {
+      paymentId, note, records: { handBackTaskId: input.amountCents === note.amountCents ? taskId : null },
+      refusals: {
+        voided: `Credit note ${note.creditNoteNumber} was voided in Xero while its retirement was being undone, so nothing was changed.`,
+        changed: changedWhileUndoingMessage(note.creditNoteNumber),
+      },
+    });
+    const others = links.filter((row) => row.id !== link.id && isStandingRetirement(row) && (row.localModel !== "Payment" || row.localId === paymentId));
+    await restoreRetiredRefundNoteLinks(tx, others, note, format, taskId);
+    // The completion rebuilt the total from the refunds on record. An older note may record another only it knows of, and
+    // a cancel waiting on this row works out what is left from the total: so the recount's own rule decides it here.
+    await decideBankTransferRefundedTotal(tx, { id: paymentId, invoiceId: null, creditNoteId: note.creditNoteId }, true);
+    await recordRetirementUndoneBy(tx, input.by, note, [link, ...others]);
+  }
+  if (!isBankRefundVoidKeyOfNote(input.task.occurrenceKey, paymentId, note.creditNoteId)) return;
+  await tx.manualRefundTask.update({ where: { id: taskId }, data: { occurrenceKey: bankRefundVoidUndoneOccurrenceKey(paymentId, note.creditNoteId, taskId) } });
+}
+
 /** The refusal of a hand-made note whose refund is no longer the amount the note was checked for. */
 export const HAND_MADE_NOTE_AMOUNT_CHANGED_MESSAGE = "This refund's amount changed while you were answering - refresh and try again.";
 
@@ -425,7 +403,7 @@ export function refuseRetiredOwnRefundNote(
   input: { paymentId: string; creditNoteNumber: string; door: HandMadeNoteDoor },
 ): void {
   const retiredHere = links.some(
-    (link) => link.localModel === "Payment" && link.localId === input.paymentId && link.role === "REFUND_CREDIT_NOTE" && retiredNotFoundInXero(link),
+    (link) => link.localModel === "Payment" && link.localId === input.paymentId && link.role === "REFUND_CREDIT_NOTE" && isStandingRetirement(link),
   );
   if (retiredHere) throw new ManualBookingPaymentError(handMadeNoteRetiredMessage(input.creditNoteNumber, input.door), 409);
 }
@@ -449,6 +427,10 @@ export function refuseRetiredOwnRefundNote(
  * newer reading, that committed after the caller's check - none of these keys
  * were written, so the caller's refusal is thrown and its whole transaction
  * rolls back, whether the kept row is active or not.
+ *
+ * #5678: an undone retirement writes the app's own note here too, and keeps
+ * `recordedByHand`: `handMadeNoteIdsOf` reads it as "this follow-up's note was
+ * linked, not raised for it", which is what an undo leaves.
  */
 export async function writeHandMadeRefundNoteLink(
   tx: Prisma.TransactionClient,
@@ -509,8 +491,8 @@ export interface VoidedCardNoteReplaced {
   noteWording: RefundNoteWording | null;
 }
 
-/** What a hand-made note was recorded for: a follow-up, a resolved row, or a voided card note. */
-type HandMadeNoteRecords = { handBackTaskId: string } | { resolvedOperationId: string } | VoidedCardNoteReplaced;
+/** What a hand-made note was recorded for: a follow-up (null where several share the note, #5678), a resolved row, or a voided card note. */
+type HandMadeNoteRecords = { handBackTaskId: string | null } | { resolvedOperationId: string } | VoidedCardNoteReplaced;
 
 /** The other two kinds clear these; `paymentIntentId` is left, since an app-made note's link carries it too. */
 const NO_VOIDED_CARD_NOTE = { voidedLinkId: null, paidAnotherWayTaskId: null, creditsInvoiceId: null, refundMethod: null, noteWording: null } as const;
@@ -532,13 +514,16 @@ export async function reconcileHandMadeNoteAfterCompletion(answer: ResolvedBankR
  * recorded note is reconciled once more through the inbound
  * `reconcileXeroCreditNote`, outside any transaction, so a void that landed
  * between the check and the link write marks the new link voided at once. A
- * failure is logged and alerted, never the caller's failure.
+ * failure is logged and alerted, never the caller's failure; false says it did
+ * not finish. The undo of a retirement (#5678) reads back the same way, in its
+ * own words (`opening`).
  */
 export async function reconcileHandMadeNoteAfterRecording(
   note: Pick<VerifiedHandMadeRefundNote, "creditNoteId" | "creditNoteNumber">,
   /** `alertKey`: the alert's key prefix, never a Xero call name. */
-  context: { alertKey: string; recordedFor: string },
-): Promise<void> {
+  context: { alertKey: string } & ({ recordedFor: string } | { opening: string }),
+): Promise<boolean> {
+  const opening = "opening" in context ? context.opening : `The hand-made Xero credit note ${note.creditNoteNumber} was recorded for ${context.recordedFor}`;
   try {
     const reconciled = await reconcileXeroCreditNote(note.creditNoteId);
     // #4095: the re-read itself succeeded, but its refunded-total recount lost
@@ -549,16 +534,19 @@ export async function reconcileHandMadeNoteAfterRecording(
       await notifyXeroSyncError({
         errorType: "refund-ledger-divergence",
         operation: `${context.alertKey}:recount:${note.creditNoteId}`,
-        errorMessage: `The hand-made Xero credit note ${note.creditNoteNumber} was recorded for ${context.recordedFor}, but the payment's refunded total could not be recounted afterwards: another change to the payment won twice. Nothing retries it on its own; check the payment's refunded total against Xero.`,
+        errorMessage: `${opening}, but the payment's refunded total could not be recounted afterwards: another change to the payment won twice. Nothing retries it on its own; check the payment's refunded total against Xero.`,
       }).catch(() => undefined);
+      return false;
     }
+    return true;
   } catch (error) {
     logger.error({ err: error, creditNoteId: note.creditNoteId }, "Could not re-read a hand-made refund credit note after recording it (#4162, #4421)");
     await notifyXeroSyncError({
       errorType: "refund-ledger-divergence",
       operation: `${context.alertKey}:${note.creditNoteId}`,
-      errorMessage: `The hand-made Xero credit note ${note.creditNoteNumber} was recorded for ${context.recordedFor}, but the app could not read it from Xero again afterwards. If it was voided in the meantime, the inbound sync or the nightly follow-up will catch it; check it in Xero.`,
+      errorMessage: `${opening}, but the app could not read it from Xero again afterwards. If it was voided in the meantime, the inbound sync or the nightly follow-up will catch it; check it in Xero.`,
     }).catch(() => undefined);
+    return false;
   }
 }
 
@@ -577,22 +565,33 @@ export async function reconcileHandMadeNoteAfterRecording(
  *   payment has no invoice to credit, or no note could be queued, so the
  *   treasurer is never told one was. The outbox's 15-minute run sends it;
  * - "recorded-in-xero": the checked hand-made note becomes the follow-up's
- *   tracked refund-note link; nothing is queued.
+ *   tracked refund-note link; nothing is queued;
+ * - "retirement-undone" (#5678): the note retired by mistake is this
+ *   follow-up's note again (`recordRetirementUndoneInTransaction`).
  */
 export async function recordBankRefundVoidAnswerInTransaction(input: {
   task: { id: string; kind: ManualRefundTaskKind | null; occurrenceKey: string | null; reviewContext: unknown; booking: { payment: { xeroInvoiceId: string | null } | null } };
   route: { kind: string; paymentId?: string | null; refundCents?: number } | null;
   answer: ResolvedBankRefundVoidAnswer | null;
   actingMemberId: string;
+  format: ClubFormat;
   store: Prisma.TransactionClient;
 }): Promise<void> {
   const followUp = isBankRefundVoidFollowUpTask(input.task);
   if (followUp && !input.answer) {
-    const retired = readBankRefundVoidFollowUpContext(input.task.reviewContext)?.retiredNotFoundInXero ?? false;
+    const retired = (await followUpNotesStillRetired(input.store, [input.task])).has(input.task.id);
     throw new ManualBookingPaymentError(bankRefundVoidAnswerRequiredMessage(retired), 400);
   }
   if (!followUp && input.answer) throw new ManualBookingPaymentError(BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE, 400);
   const { answer, route } = input;
+  if (answer?.answer === "retirement-undone") {
+    // The completion must have put the refund back on the payment's own records, or the note would return without it.
+    if (route?.kind !== "local-allocation" || !route.paymentId || !route.refundCents || route.refundCents <= 0) {
+      throw new ManualBookingPaymentError("This refund cannot be put back on the payment's records, so its credit note's retirement was not undone. Nothing was changed.", 409);
+    }
+    await recordRetirementUndoneInTransaction(input.store, { paymentId: route.paymentId, task: input.task, amountCents: route.refundCents, note: answer.note, by: answer.by, format: input.format });
+    return;
+  }
   if (!answer || route?.kind !== "local-allocation" || !route.paymentId || !route.refundCents || route.refundCents <= 0) return;
   if (answer.answer === "recorded-in-xero") {
     await recordHandMadeRefundNoteLink(input.store, { paymentId: route.paymentId, taskId: input.task.id, amountCents: route.refundCents, note: answer.note });

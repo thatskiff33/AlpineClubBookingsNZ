@@ -37,6 +37,7 @@
  * note's void takes its Payment row there (#4200). No new advisory key and no
  * new row-lock statement: `lockPaymentForRefundedTotal` is the one site.
  */
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
@@ -50,6 +51,26 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 
 /** How often the write runs again when a newly committed allocation names a payment it did not hold. */
 const STATUS_WRITE_ATTEMPTS = 3;
+
+/**
+ * #5678: what a caller asks before each link is written, in that write's transaction and under `paymentId`'s row. It
+ * throws to stop the write. Only the operator's retirement passes one: a reading of Xero's is never asked.
+ */
+export interface NoteLinkWriteGuard { paymentId: string; check: (tx: Prisma.TransactionClient, link: XeroObjectLinkInput) => Promise<void> }
+
+/** One link written through the funnel: in its own transaction, or, guarded, under the guard's Payment row and the link's own. */
+async function writeOneLink(link: XeroObjectLinkInput, guard: NoteLinkWriteGuard | undefined): Promise<void> {
+  if (!guard) {
+    await upsertXeroObjectLink(link);
+    return;
+  }
+  await prisma.$transaction(async (tx) => {
+    const paymentIds = [...new Set([guard.paymentId, ...(link.localModel === "Payment" ? [link.localId] : [])])].sort();
+    for (const paymentId of paymentIds) await lockPaymentForRefundedTotal(tx, paymentId);
+    await guard.check(tx, link);
+    await upsertXeroObjectLink(link, { store: tx });
+  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
+}
 
 /** Thrown inside the transaction so the status write rolls back; never leaves this module. */
 class PaymentNotHeldError extends Error {}
@@ -100,31 +121,34 @@ const linkOrder = (a: XeroObjectLinkInput, b: XeroObjectLinkInput) =>
  * (`withHeldFloorAlerts`). A sync that fails before then decides, and is
  * alerted, again on its retry. #3911: a payment a decision left with no proof
  * of capture goes in `unprovenPaymentIds`, after the commit, for the sync's
- * recount to decide its status.
+ * recount to decide its status. `guard` is asked of every link before it is
+ * written.
  */
 export async function writeCreditNoteLinks(
   creditNoteId: string,
   links: readonly XeroObjectLinkInput[],
   heldFloorAlerts: BankTransferFloorAlert[],
   unprovenPaymentIds?: UnprovenPaymentIds,
+  guard?: NoteLinkWriteGuard,
 ): Promise<void> {
   const noteLinks = links.filter((link) => link.role === MODIFICATION_CREDIT_NOTE_ROLE).sort(linkOrder);
   for (const link of links) {
-    if (link.role !== MODIFICATION_CREDIT_NOTE_ROLE) await upsertXeroObjectLink(link);
+    if (link.role !== MODIFICATION_CREDIT_NOTE_ROLE) await writeOneLink(link, guard);
   }
   if (noteLinks.length === 0) return;
   if (!(await changesWhetherNoteCounts(creditNoteId, noteLinks))) {
-    for (const link of noteLinks) await upsertXeroObjectLink(link);
+    for (const link of noteLinks) await writeOneLink(link, guard);
     return;
   }
 
   for (let attempt = 1; ; attempt += 1) {
     // Read before the lock; checked again under it, and each decision re-checks its own payment.
     const payments = await paymentsCountingNote(creditNoteId);
-    const paymentIds = [...new Set(payments.map((payment) => payment.id))].sort();
+    const paymentIds = [...new Set([...payments.map((payment) => payment.id), ...(guard ? [guard.paymentId] : [])])].sort();
     try {
       const decisions = await prisma.$transaction(async (tx) => {
         for (const paymentId of paymentIds) await lockPaymentForRefundedTotal(tx, paymentId);
+        for (const link of noteLinks) await guard?.check(tx, link);
         for (const link of noteLinks) await upsertXeroObjectLink(link, { store: tx });
         const namedNow = await paymentsCountingNote(creditNoteId, tx);
         if (namedNow.some((payment) => !paymentIds.includes(payment.id))) throw new PaymentNotHeldError();

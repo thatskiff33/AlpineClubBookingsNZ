@@ -21,15 +21,36 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
 
 /** Set to run once after the retirement's first status write: a concurrent writer acting between its two link passes. */
 const afterStatusWrite = vi.hoisted(() => ({ once: null as null | (() => Promise<void>) }));
+/** Set to run once before the retirement's first status write, after everything it read beforehand. */
+const beforeStatusWrite = vi.hoisted(() => ({ once: null as null | (() => Promise<void>) }));
 vi.mock("@/lib/xero-inbound/modification-note-status-write", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/xero-inbound/modification-note-status-write");
   return {
     ...real,
     writeCreditNoteLinks: async (...args: Parameters<typeof real.writeCreditNoteLinks>) => {
+      const before = beforeStatusWrite.once;
+      beforeStatusWrite.once = null;
+      if (before) await before();
       await real.writeCreditNoteLinks(...args);
       const hook = afterStatusWrite.once;
       afterStatusWrite.once = null;
       if (hook) await hook();
+    },
+  };
+});
+
+/** Runs once after the recount, just before the retirement's closing write. */
+const beforeClosingWrite = vi.hoisted(() => ({ once: null as null | (() => Promise<void>) }));
+vi.mock("@/lib/xero-inbound/credit-note-reading-recount", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/xero-inbound/credit-note-reading-recount");
+  return {
+    ...real,
+    recountAfterCreditNoteReading: async (...args: Parameters<typeof real.recountAfterCreditNoteReading>) => {
+      const result = await real.recountAfterCreditNoteReading(...args);
+      const hook = beforeClosingWrite.once;
+      beforeClosingWrite.once = null;
+      if (hook) await hook();
+      return result;
     },
   };
 });
@@ -211,6 +232,8 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
 
   afterEach(() => {
     afterStatusWrite.once = null;
+    beforeStatusWrite.once = null;
+    beforeClosingWrite.once = null;
     override.resetXeroClientForTests();
   });
 
@@ -599,6 +622,154 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     expect(late).toMatchObject({ active: false, metadata: { status: "DELETED", retiredNotFoundInXero: { recounted: true } } });
     // The explicit-void path released its pointer, as a void's second pass does.
     expect(await db.payment.findUniqueOrThrow({ where: { id: OTHER_PAYMENT_ID }, select: { xeroRefundCreditNoteId: true } })).toEqual({ xeroRefundCreditNoteId: null });
+  });
+
+  // #5678 (`INV-PAY-189`): the closing write that flags a retirement recounted touches only the marker it wrote.
+  it.each([
+    ["a note undone (no marker is left to write on)", null],
+    ["MUTATION: a note undone and retired again", { tenantId: "tenant-later", organisationName: "Later", actorId: OFFICER_ID, recounted: false, retiredAt: "2026-07-02T00:00:00.000Z" }],
+  ] as const)("%s while its retirement was still recounting keeps what that later step wrote", async (_name, later) => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    const row = () => db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: MISSING_ID }, select: { id: true, metadata: true } });
+    afterStatusWrite.once = async () => {
+      const { id, metadata } = await row();
+      const rest = { ...(metadata as Record<string, object>) };
+      delete rest.retiredNotFoundInXero;
+      await db.xeroObjectLink.update({ where: { id }, data: { metadata: later ? { ...rest, retiredNotFoundInXero: later } : rest } });
+    };
+    await retire("REFUND_CREDIT_NOTE");
+    const { metadata } = await row();
+    if (later) expect(metadata).toMatchObject({ retiredNotFoundInXero: later });
+    else expect(metadata).not.toHaveProperty("retiredNotFoundInXero");
+  });
+
+  describe("Finish recount beside an undo (#5678)", () => {
+    type Marker = Record<string, unknown>;
+    const linkRow = (role = "REFUND_CREDIT_NOTE", localId = PAYMENT_ID) =>
+      db.xeroObjectLink.findFirstOrThrow({ where: { localId, xeroObjectId: MISSING_ID, role }, select: { id: true, active: true, metadata: true } });
+    /** The note retired, its recount still owed, as a stopped retirement leaves it. */
+    async function recountStillOwed(role = "REFUND_CREDIT_NOTE") {
+      const { id, metadata } = await linkRow(role);
+      const { retiredNotFoundInXero, ...rest } = metadata as Record<string, Marker>;
+      await db.xeroObjectLink.update({ where: { id }, data: { metadata: { ...rest, retiredNotFoundInXero: { ...retiredNotFoundInXero, recounted: false } } as object } });
+    }
+    /** What an undo commits on one link: the note counts again, and a trace of the retirement it lifted. */
+    async function undoOn(row: { id: string; metadata: unknown }, store: Pick<typeof db, "xeroObjectLink"> = db) {
+      const { retiredNotFoundInXero, ...rest } = row.metadata as Record<string, Marker>;
+      await store.xeroObjectLink.update({ where: { id: row.id }, data: { active: true, metadata: {
+        ...rest, status: "AUTHORISED", retirementUndone: { retiredAt: retiredNotFoundInXero!.retiredAt, undoneAt: "2026-07-01T00:00:00.000Z", recountOwed: false },
+      } as object } });
+    }
+
+    it("MUTATION (marker re-read): an undo that lands before its first write stands, and the officer is told", async () => {
+      await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+      await retire("REFUND_CREDIT_NOTE");
+      await recountStillOwed();
+      let undone: unknown;
+      beforeStatusWrite.once = async () => { await undoOn(await linkRow()); undone = await linkRow(); };
+      expect(await refusal(retire("REFUND_CREDIT_NOTE"))).toEqual({ message: expect.stringContaining("its retirement was already undone"), status: 409 });
+      expect(await linkRow()).toEqual(undone);
+    });
+
+    it("MUTATION (retired by another officer): the loser of two retirements is told so, never that Xero voided the note", async () => {
+      await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+      await retire("REFUND_CREDIT_NOTE");
+      await recountStillOwed();
+      beforeStatusWrite.once = async () => {
+        const { id, metadata } = await linkRow();
+        const marked = metadata as Record<string, Marker>;
+        await db.xeroObjectLink.update({ where: { id }, data: { metadata: { ...marked, retiredNotFoundInXero: { ...marked.retiredNotFoundInXero, retiredAt: "2026-07-02T00:00:00.000Z" } } as object } });
+      };
+      expect(await refusal(retire("REFUND_CREDIT_NOTE"))).toEqual({ message: `Credit note CN-${MISSING_ID} has been retired by another officer as well, so this attempt stopped before changing anything more. Refresh the page.`, status: 409 });
+    });
+
+    it("MUTATION (one link at a time): the closing write never holds one link while it waits for another", async () => {
+      await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+      await db.xeroObjectLink.create({ data: {
+        localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: MISSING_ID, xeroObjectNumber: `CN-${MISSING_ID}`,
+        role: "MODIFICATION_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: MISSING_CENTS / 100 },
+      } });
+      let rival: Promise<void> | undefined;
+      beforeClosingWrite.once = () => new Promise<void>((holding, failed) => {
+        rival = db.$transaction(async (tx) => {
+          // It holds the link one statement over both would reach second, so that statement would hold the first.
+          const [{ id: held }, { id: then }] = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "XeroObjectLink" WHERE "xeroObjectId" = ${MISSING_ID} ORDER BY ctid DESC`;
+          await tx.$executeRaw`SELECT "id" FROM "XeroObjectLink" WHERE "id" = ${held} FOR UPDATE`;
+          holding();
+          await vi.waitFor(async () => {
+            const [{ waiting }] = await db.$queryRaw<[{ waiting: bigint }]>`SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+            expect(Number(waiting)).toBeGreaterThan(0);
+          }, { timeout: 20_000, interval: 50 });
+          await tx.$executeRaw`SELECT "id" FROM "XeroObjectLink" WHERE "id" = ${then} FOR UPDATE`;
+        }, { timeout: 40_000 });
+        rival.catch(failed);
+      });
+      await retire("REFUND_CREDIT_NOTE");
+      expect(rival).toBeDefined();
+      await rival;
+      for (const row of [await linkRow(), await linkRow("MODIFICATION_CREDIT_NOTE", MODIFICATION_ID)]) expect(row.metadata).toMatchObject({ retiredNotFoundInXero: { recounted: true } });
+    });
+
+    it("MUTATION (Payment row): an undo still open on the Payment row holds it, then stands", async () => {
+      await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+      await retire("REFUND_CREDIT_NOTE");
+      await recountStillOwed();
+      const { lockPaymentForRefundedTotal } = await import("@/lib/payment-transactions");
+      let undoing: Promise<void> | undefined;
+      beforeStatusWrite.once = () => new Promise<void>((held, failed) => {
+        undoing = db.$transaction(async (tx) => {
+          await lockPaymentForRefundedTotal(tx, PAYMENT_ID);
+          held();
+          // Until the recount waits behind this row. The link is touched only then, so its own row lock proves nothing here.
+          await vi.waitFor(async () => {
+            const [{ waiting }] = await db.$queryRaw<[{ waiting: bigint }]>`SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+            expect(Number(waiting)).toBeGreaterThan(0);
+          }, { timeout: 20_000, interval: 50 });
+          await undoOn(await linkRow(), tx);
+        }, { timeout: 40_000 });
+        undoing.catch(failed);
+      });
+      expect((await refusal(retire("REFUND_CREDIT_NOTE"))).message).toContain("its retirement was already undone");
+      await undoing;
+      expect(await linkRow()).toMatchObject({ active: true, metadata: { status: "AUTHORISED" } });
+    });
+
+    it("MUTATION (part undone): a link an undo stopped part way brought back is not retired again", async () => {
+      await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+      await db.xeroObjectLink.create({ data: {
+        localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: MISSING_ID, xeroObjectNumber: `CN-${MISSING_ID}`,
+        role: "MODIFICATION_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: MISSING_CENTS / 100 },
+      } });
+      await retire("REFUND_CREDIT_NOTE");
+      await recountStillOwed();
+      await undoOn(await linkRow("MODIFICATION_CREDIT_NOTE", MODIFICATION_ID));
+      expect((await refusal(retire("REFUND_CREDIT_NOTE"))).message).toContain("Use Undo retirement to finish it");
+      expect(await linkRow("MODIFICATION_CREDIT_NOTE", MODIFICATION_ID)).toMatchObject({ active: true, metadata: { status: "AUTHORISED" } });
+    });
+
+    it("MUTATION (late links): a first retirement undone between its two link passes retires no other payment", async () => {
+      await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+      await db.payment.create({ data: { id: OTHER_PAYMENT_ID, bookingId: OTHER_BOOKING_ID, amountCents: PAID_CENTS, source: "INTERNET_BANKING", status: "SUCCEEDED", refundedAmountCents: 0 } });
+      afterStatusWrite.once = async () => {
+        await db.payment.update({ where: { id: OTHER_PAYMENT_ID }, data: { xeroRefundCreditNoteId: MISSING_ID } });
+        await undoOn(await linkRow());
+      };
+      expect((await refusal(retire("REFUND_CREDIT_NOTE"))).message).toContain("its retirement was already undone");
+      expect(await db.xeroObjectLink.count({ where: { localId: OTHER_PAYMENT_ID } })).toBe(0);
+      expect(await linkRow()).toMatchObject({ active: true, metadata: { status: "AUTHORISED" } });
+    });
+  });
+
+  it("Finish recount settles a retirement recorded before it was dated", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    await retire("REFUND_CREDIT_NOTE");
+    const link = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: MISSING_ID }, select: { id: true, metadata: true } });
+    const metadata = link.metadata as Record<string, Record<string, unknown>>;
+    const undated = { ...metadata.retiredNotFoundInXero };
+    delete undated.retiredAt;
+    await db.xeroObjectLink.update({ where: { id: link.id }, data: { metadata: { ...metadata, retiredNotFoundInXero: { ...undated, recounted: false } } as object } });
+    await retire("REFUND_CREDIT_NOTE");
+    expect((await db.xeroObjectLink.findUniqueOrThrow({ where: { id: link.id }, select: { metadata: true } })).metadata).toMatchObject({ retiredNotFoundInXero: { recounted: true } });
   });
 
   it("Sync from Xero now offers to finish a retirement whose recount is owed", async () => {

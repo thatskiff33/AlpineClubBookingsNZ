@@ -401,7 +401,7 @@ describe("recordHandMadeRefundNoteLink under the link's own row lock (#4288)", (
     expect(refused).toMatchObject({
       status: 409,
       message:
-        "Credit note CN-0123 was retired here because Xero did not hold it when it was checked, but Xero holds it now, so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero or choose a fresh one for this refund: a second note would record the one refund twice. Leave this item open and ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note Xero cannot find.",
+        "Credit note CN-0123 was retired here because Xero did not hold it when it was checked, but Xero holds it now, so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero or choose a fresh one for this refund: a second note would record the one refund twice. Leave this item open and use Undo retirement instead, on the note's open item or on the booking's Sync from Xero now list. The app checks the note against Xero first and closes any open re-confirmation item for you.",
     });
     expect(refused!.message).not.toContain("voided");
     // It never sends the treasurer to make a second note for the one refund.
@@ -489,13 +489,21 @@ describe("the follow-up's copy (#4162)", () => {
     const task = (reviewContext: unknown, occurrenceKey = "bank-refund-void:pay-1:cn-1:line-1") => ({
       id: "task-1", kind: "CANCELLED_BOOKING_HAND_BACK" as const, occurrenceKey, reviewContext, booking: { payment: { xeroInvoiceId: "inv-1" } },
     });
-    const refusal = async (input: { task: ReturnType<typeof task>; answer?: null | { answer: "fresh-note"; amountCents: number } }) => {
-      const error = await recordBankRefundVoidAnswerInTransaction({ task: input.task, route: null, answer: (input.answer ?? null) as never, actingMemberId: "officer-1", store: {} as never })
+    const retiredLink = { localModel: "Payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", role: "REFUND_CREDIT_NOTE",
+      metadata: { status: "DELETED", retiredNotFoundInXero: { tenantId: "tenant", actorId: "officer-1" } } };
+    const refusal = async (input: { task: ReturnType<typeof task>; answer?: null | { answer: "fresh-note"; amountCents: number }; links?: unknown[] }) => {
+      const store = { xeroObjectLink: { findMany: async () => input.links ?? [] } };
+      const error = await recordBankRefundVoidAnswerInTransaction({ task: input.task, route: null, answer: (input.answer ?? null) as never, actingMemberId: "officer-1", format: CLUB_FORMAT_TEST, store: store as never })
         .then(() => null, (thrown: { message: string; status: number }) => thrown);
       return error && { message: error.message, status: error.status };
     };
-    expect(await refusal({ task: task(copy.bankRefundVoidFollowUpReviewContext({ ...context, retiredNotFoundInXero: true })) }))
-      .toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(true), status: 400 });
+    const raisedRetired = task(copy.bankRefundVoidFollowUpReviewContext({ ...context, retiredNotFoundInXero: true }));
+    expect(await refusal({ task: raisedRetired, links: [retiredLink] })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(true), status: 400 });
+    // #5678: voided in Xero since, or no longer on record: the answer is still asked for, in a voided note's wording.
+    const voidedSince = { ...retiredLink, metadata: { ...retiredLink.metadata, status: "VOIDED" } };
+    for (const links of [[voidedSince], []]) {
+      expect(await refusal({ task: raisedRetired, links })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(false), status: 400 });
+    }
     // A follow-up stored before #5233, or with no readable context, was voided in Xero.
     expect(await refusal({ task: task({ bankRefundVoidFollowUp: context }) })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(false), status: 400 });
     expect(await refusal({ task: task(null) })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(false), status: 400 });
@@ -562,7 +570,7 @@ describe("reconcileHandMadeNoteAfterRecording (#4162, #4421)", () => {
 
   it("alerts a person when the re-read fails, never the caller", async () => {
     reconcileXeroCreditNote.mockRejectedValue(new Error("Xero down"));
-    await expect(reconcileHandMadeNoteAfterRecording(note, context)).resolves.toBeUndefined();
+    await expect(reconcileHandMadeNoteAfterRecording(note, context)).resolves.toBe(false);
     expect(notifyXeroSyncError).toHaveBeenCalledWith(expect.objectContaining({ operation: "bank-refund-void-hand-made-note:cn-hand" }));
   });
 });

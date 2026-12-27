@@ -13,27 +13,30 @@ import { xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
 import { bankTransferPaymentsOfNoteAllocations } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { findPaymentIdsWithCancelledRefundNoteMirror } from "@/lib/xero-inbound/object-links";
-import { writeCreditNoteLinks } from "@/lib/xero-inbound/modification-note-status-write";
+import { writeCreditNoteLinks, type NoteLinkWriteGuard } from "@/lib/xero-inbound/modification-note-status-write";
 import { creditNoteReadingLinks, refundLinksForUncoveredPayments, refundPaymentsOfReading } from "@/lib/xero-inbound/credit-note-reading-links";
 import { readStoredCreditNoteSnapshots } from "@/lib/xero-inbound/retire-unlisted-credit-note-allocations";
 import { recountAfterCreditNoteReading } from "@/lib/xero-inbound/credit-note-reading-recount";
 import type { BankTransferFloorAlert } from "@/lib/xero-inbound/credit-note-bank-transfer-floor";
-import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
+import { retiredByAnotherOfficerMessage, retirementNotStandingMessage, storedRefundNoteLinks } from "@/lib/xero-refund-note-retirement-claim";
+import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
 import { asRecord } from "@/lib/xero-json";
-import { RETIRED_NOT_FOUND_IN_XERO_KEY, readRetiredNotFoundInXero, retiredNotFoundInXero, type RefundNoteLinkRole, type RetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { isStandingRetirement, readRetirementUndone, RETIRED_NOT_FOUND_IN_XERO_KEY, readRetiredNotFoundInXero, type RefundNoteLinkRole, type RetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 
 /** The usage meter's name for the retirement's one read of the note. */
 const RETIRE_READ_WORKFLOW = "xeroRefundNoteRetireNotFound";
+/** How the retirement's refusals name what the read was for. */
+const RETIRE_READ_FOR: XeroReadFor = { tomorrow: "Retire the link tomorrow.", before: "a link can be retired" };
 
-type Totals = { refundedAmountCents: number; coverageCents: number };
+export type Totals = { refundedAmountCents: number; coverageCents: number };
 /**
  * Another payment whose refunded total or cover the retirement changed. `before` is null only for a payment the recount
  * reached that no reading named beforehand, which is recorded whether or not it moved.
  */
-type OtherPayment = { paymentId: string; before: OtherTotals | null; after: OtherTotals | null };
+export type OtherPayment = { paymentId: string; before: OtherTotals | null; after: OtherTotals | null };
 /** Cover is null where a Xero operation of that payment's cannot be read; the operator's own payment refuses that instead. */
-type OtherTotals = { refundedAmountCents: number; coverageCents: number | null };
+export type OtherTotals = { refundedAmountCents: number; coverageCents: number | null };
 type RetirementAudit = {
   number: string | null;
   countedCents: number | null;
@@ -53,7 +56,7 @@ export class RefundNoteRetirementError extends Error {
   }
 }
 
-async function assertTenant(tenantId: string) {
+export async function assertTenant(tenantId: string) {
   if ((await readXeroConnection())?.tenantId !== tenantId) throw new XeroSyncNowError(XERO_CONNECTION_CHANGED_MESSAGE, 409);
 }
 
@@ -72,29 +75,32 @@ function deletedSnapshot(metadata: unknown) {
   return xeroCreditNoteSnapshotMetadata({ ...asRecord(metadata), status: CreditNote.StatusEnum.DELETED, updatedDateUTC: null });
 }
 
-/** One live read of the note, pinned to the confirmed tenant; null means Xero does not hold it. */
-async function readNote(creditNoteId: string, tenantId: string) {
+/** What a tenant-pinned read was for, as its refusals say it: when to come back, and what waits on a reconnect. */
+export interface XeroReadFor { tomorrow: string; before: string }
+
+/** A live read pinned to the confirmed tenant (`createPinnedXeroReader`), its failures worded for the officer. */
+export async function readPinnedToTenant<T>(read: () => Promise<T>, readFor: XeroReadFor): Promise<T> {
   try {
-    return await createXeroCreditNoteReader({ expectedTenantId: tenantId, workflow: RETIRE_READ_WORKFLOW })(creditNoteId);
+    return await read();
   } catch (error) {
     if (error instanceof XeroCreditNoteReaderTenantChangedError) throw new XeroSyncNowError(XERO_CONNECTION_CHANGED_MESSAGE, 409);
     if (error instanceof RevivedReportStop) {
       throw error.reason === "daily-limit"
-        ? new XeroSyncNowError("The app's share of today's Xero calls is used up. Retire the link tomorrow.", 429)
-        : new XeroSyncNowError(`Xero needs reconnecting (${adminMenuPath("xero")}) before a link can be retired.`, 409);
+        ? new XeroSyncNowError(`The app's share of today's Xero calls is used up. ${readFor.tomorrow}`, 429)
+        : new XeroSyncNowError(`Xero needs reconnecting (${adminMenuPath("xero")}) before ${readFor.before}.`, 409);
     }
     throw error;
   }
 }
 
-async function totals(paymentId: string): Promise<Totals> {
+export async function totals(paymentId: string): Promise<Totals> {
   const resolved = await readResolvedRefundCreditNoteCoverage(paymentId);
   if (resolved.unreadableOperationIds.length) throw new XeroSyncNowError("Refund-note coverage could not be read. Resolve the Xero operation before retrying.", 409);
   const payment = await prisma.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { refundedAmountCents: true } });
   return { refundedAmountCents: payment.refundedAmountCents, coverageCents: await sumRefundCreditNoteCoverageCents(paymentId, resolved) };
 }
 
-async function otherTotals(paymentIds: readonly string[]): Promise<Map<string, OtherTotals>> {
+export async function otherTotals(paymentIds: readonly string[]): Promise<Map<string, OtherTotals>> {
   const rows = await prisma.payment.findMany({ where: { id: { in: [...paymentIds] } }, select: { id: true, refundedAmountCents: true } });
   return new Map(await Promise.all(rows.map(async (row): Promise<[string, OtherTotals]> => {
     const resolved = await readResolvedRefundCreditNoteCoverage(row.id);
@@ -104,11 +110,11 @@ async function otherTotals(paymentIds: readonly string[]): Promise<Map<string, O
 }
 
 /**
- * The payments the retirement can change, read before it writes, by the reading's own rules: those its refund-note
+ * The payments a retirement (or its undo, #5678) can change, read before it writes, by the reading's own rules: those its refund-note
  * links or a pointer name (`refundPaymentsOfReading`), those whose bank-transfer allocations it turns off, and those
  * whose mirror is already cancelled (the recount's `findPaymentIdsWithCancelledRefundNoteMirror`).
  */
-async function paymentIdsTheReadingReaches(creditNoteId: string, links: readonly XeroObjectLinkInput[]): Promise<string[]> {
+export async function paymentIdsTheReadingReaches(creditNoteId: string, links: readonly XeroObjectLinkInput[]): Promise<string[]> {
   const [refunded, allocations, mirrors] = await Promise.all([
     refundPaymentsOfReading(creditNoteId, links),
     bankTransferPaymentsOfNoteAllocations(creditNoteId),
@@ -119,20 +125,12 @@ async function paymentIdsTheReadingReaches(creditNoteId: string, links: readonly
 }
 
 /** Each other payment the retirement reached whose figures moved, or whose figures before it no reading named. */
-function changedOtherPayments(before: ReadonlyMap<string, OtherTotals>, after: ReadonlyMap<string, OtherTotals>): OtherPayment[] {
+export function changedOtherPayments(before: ReadonlyMap<string, OtherTotals>, after: ReadonlyMap<string, OtherTotals>): OtherPayment[] {
   // Over `after`'s own entries, so every payment here has figures after; only `before` can lack them.
   return [...after.entries()].sort(([a], [b]) => compareOrdinal(a, b)).flatMap(([paymentId, now]) => {
     const was = before.get(paymentId) ?? null;
     const moved = !was || was.refundedAmountCents !== now.refundedAmountCents || was.coverageCents !== now.coverageCents;
     return moved ? [{ paymentId, before: was, after: now }] : [];
-  });
-}
-
-/** Every row of the note bar account-credit ones (#4347), active or not, as stored now. */
-async function storedNoteLinks(creditNoteId: string) {
-  return prisma.xeroObjectLink.findMany({
-    where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, role: { not: ACCOUNT_CREDIT_NOTE_ROLE } },
-    orderBy: { id: "asc" }, select: { localModel: true, localId: true, role: true, metadata: true, xeroObjectNumber: true },
   });
 }
 
@@ -145,7 +143,7 @@ const linkKey = (link: { localModel: string; localId: string; role: string }) =>
  * operator's own link is written even when a retry finds it already inactive.
  */
 async function deletedReadingLinks(input: { creditNoteId: string; paymentId: string; role: RefundNoteLinkRole; number: string | null; ownMetadata: unknown; retired: RetiredNotFoundInXero }) {
-  const stored = new Map((await storedNoteLinks(input.creditNoteId)).map((row) => [linkKey(row), row.metadata]));
+  const stored = new Map((await storedRefundNoteLinks(input.creditNoteId, prisma)).map((row) => [linkKey(row), row.metadata]));
   const snapshotFor = (link: { localModel: string; localId: string; role: string }) => ({
     ...deletedSnapshot(stored.get(linkKey(link)) ?? input.ownMetadata), [RETIRED_NOT_FOUND_IN_XERO_KEY]: input.retired,
   });
@@ -160,15 +158,46 @@ async function deletedReadingLinks(input: { creditNoteId: string; paymentId: str
   return [ownLink, ...links.filter((link) => linkKey(link) !== linkKey(own))];
 }
 
-/** The closing write once the recount finished: every row this retirement marked, flagged recounted, so no sync offers to finish it. */
+/**
+ * #5678: Finish recount writes the retirement's marker again, so it must not write one an officer undid meanwhile. Asked
+ * before each link, under the retiring payment's row, which an undo of that payment's link holds: that link must still
+ * stand as THIS retirement left it, and the link about to be written must not be one an undo stopped part way brought
+ * back. A first retirement (`earlier` false) finds no marker on its own link yet.
+ */
+function stillThisRetirement(own: { creditNoteId: string; paymentId: string; role: RefundNoteLinkRole }, retired: RetiredNotFoundInXero, earlier: boolean): NoteLinkWriteGuard {
+  const isOwn = (link: { localModel: string; localId: string; role: string }) => link.localModel === "Payment" && link.localId === own.paymentId && link.role === own.role;
+  return {
+    paymentId: own.paymentId,
+    async check(tx, link) {
+      if (isOwn(link) && !earlier) return;
+      const rows = await storedRefundNoteLinks(own.creditNoteId, tx);
+      const ownRow = rows.find(isOwn) ?? null;
+      if (!ownRow || !isStandingRetirement(ownRow)) throw new XeroSyncNowError(retirementNotStandingMessage(ownRow), 409);
+      if (readRetiredNotFoundInXero(ownRow.metadata)?.retiredAt !== retired.retiredAt) throw new XeroSyncNowError(retiredByAnotherOfficerMessage(ownRow.xeroObjectNumber), 409);
+      const row = rows.find((candidate) => linkKey(candidate) === linkKey(link));
+      const undone = row && !isStandingRetirement(row) ? readRetirementUndone(row.metadata) : null;
+      if (undone && undone.retiredAt === retired.retiredAt) {
+        throw new XeroSyncNowError("An officer has started to undo this retirement, and part of it is already undone. Use Undo retirement to finish it, or refresh the page.", 409);
+      }
+    },
+  };
+}
+
+/**
+ * The closing write once the recount finished: every row THIS retirement marked, flagged recounted, so no sync offers
+ * to finish it. Each is guarded by the marker still there (#5678): an officer who undid the retirement after its
+ * recount committed keeps their undo, and a row retired again since keeps its own recount owed. One statement for each
+ * link, so it never holds one while it waits for another: an undo takes them in an order of its own (`INV-LOCK-002`).
+ */
 async function markRecounted(creditNoteId: string, retired: RetiredNotFoundInXero) {
-  const marked = (await storedNoteLinks(creditNoteId)).filter(retiredNotFoundInXero);
-  const links = marked.map((row): XeroObjectLinkInput => ({
-    localModel: row.localModel, localId: row.localId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, xeroObjectNumber: row.xeroObjectNumber,
-    role: row.role, mergeMetadata: true, metadata: { ...deletedSnapshot(row.metadata), [RETIRED_NOT_FOUND_IN_XERO_KEY]: { ...retired, recounted: true } },
-  }));
-  // Nothing these writes change counts any more, so no floor alert is raised.
-  await writeCreditNoteLinks(creditNoteId, links, []);
+  for (const link of await storedRefundNoteLinks(creditNoteId, prisma)) {
+    await prisma.$executeRaw`
+      UPDATE "XeroObjectLink"
+      SET "metadata" = jsonb_set("metadata", ARRAY[${RETIRED_NOT_FOUND_IN_XERO_KEY}, 'recounted']::text[], 'true'::jsonb)
+      WHERE "id" = ${link.id}
+        AND "metadata" -> ${RETIRED_NOT_FOUND_IN_XERO_KEY}::text ->> 'recounted' = 'false'
+        AND "metadata" -> ${RETIRED_NOT_FOUND_IN_XERO_KEY}::text ->> 'retiredAt' IS NOT DISTINCT FROM ${retired.retiredAt}::text`;
+  }
 }
 
 /** Explicit operator retirement; never called by an automatic sync or a report. */
@@ -202,12 +231,18 @@ export async function retireRefundNoteXeroCannotFind(input: {
     const organisation = await missingRefundNoteOrganisation();
     audit.organisationName = organisation.organisationName;
     if (organisation.tenantId !== input.confirmedTenantId) throw new XeroSyncNowError(XERO_CONNECTION_CHANGED_MESSAGE, 409);
-    if (await readNote(input.creditNoteId, input.confirmedTenantId)) throw new XeroSyncNowError("Xero has this note; use Sync from Xero now.", 409);
+    const reader = createXeroCreditNoteReader({ expectedTenantId: input.confirmedTenantId, workflow: RETIRE_READ_WORKFLOW });
+    // Null means Xero does not hold the note.
+    if (await readPinnedToTenant(() => reader(input.creditNoteId), RETIRE_READ_FOR)) {
+      throw new XeroSyncNowError(isStandingRetirement(link)
+        ? "Xero has this note, which was retired here. Use Undo retirement to count it again."
+        : "Xero has this note; use Sync from Xero now.", 409);
+    }
     await assertTenant(input.confirmedTenantId);
     // Recorded as a DELETED reading through the inbound sync's own path (`INV-PAY-172`), so the recount is a void's:
     // the note's links through `writeCreditNoteLinks` (a modification note's under the Payment rows it is counted on,
     // #5251; the payment's own role through the funnel's explicit-void path), then `recountAfterCreditNoteReading`.
-    const retired: RetiredNotFoundInXero = earlier ?? { tenantId: input.confirmedTenantId, organisationName: organisation.organisationName, actorId: input.actorId, recounted: false };
+    const retired: RetiredNotFoundInXero = earlier ?? { tenantId: input.confirmedTenantId, organisationName: organisation.organisationName, actorId: input.actorId, recounted: false, retiredAt: new Date().toISOString() };
     const ownMetadata = link.metadata;
     const priorSnapshots = await readStoredCreditNoteSnapshots(input.creditNoteId);
     const links = await deletedReadingLinks({ ...input, number: link.xeroObjectNumber, ownMetadata, retired: { ...retired, recounted: false } });
@@ -216,7 +251,8 @@ export async function retireRefundNoteXeroCannotFind(input: {
     const statusFloorAlerts: BankTransferFloorAlert[] = [];
     // #3911: a payment the status write left with no proof of capture, for the recount below to decide.
     const statusUnprovenPaymentIds: string[] = [];
-    await writeCreditNoteLinks(input.creditNoteId, links, statusFloorAlerts, statusUnprovenPaymentIds);
+    const guard = stillThisRetirement(input, retired, earlier !== null);
+    await writeCreditNoteLinks(input.creditNoteId, links, statusFloorAlerts, statusUnprovenPaymentIds, guard);
     // The sync's second pass: a payment whose pointer was set to the note after the links were listed gets its own
     // marked link too, through the same rule.
     const refundPayments = await refundPaymentsOfReading(input.creditNoteId, links);
@@ -224,7 +260,7 @@ export async function retireRefundNoteXeroCannotFind(input: {
       localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: input.creditNoteId, xeroObjectNumber: link.xeroObjectNumber,
       role: "REFUND_CREDIT_NOTE", mergeMetadata: true, metadata: { ...deletedSnapshot(ownMetadata), [RETIRED_NOT_FOUND_IN_XERO_KEY]: { ...retired, recounted: false } },
     }));
-    if (lateLinks.length > 0) await writeCreditNoteLinks(input.creditNoteId, lateLinks, statusFloorAlerts, statusUnprovenPaymentIds);
+    if (lateLinks.length > 0) await writeCreditNoteLinks(input.creditNoteId, lateLinks, statusFloorAlerts, statusUnprovenPaymentIds, guard);
     const { refundedPaymentRepair, recountedPaymentIds } = await recountAfterCreditNoteReading({
       creditNoteId: input.creditNoteId,
       creditNote: { status: CreditNote.StatusEnum.DELETED, creditNoteNumber: link.xeroObjectNumber ?? undefined },

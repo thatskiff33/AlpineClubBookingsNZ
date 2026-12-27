@@ -51,8 +51,10 @@ import { ManualRefundTaskWithheldShareInstruction, ManualRefundTaskWithheldShare
 import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
 import { PartPaymentReviewXeroPaidLine } from "@/components/admin/part-payment-review-xero-paid-line";
+import { ManualRefundTaskReadFailures } from "@/components/admin/manual-refund-task-read-failures";
+import { UndoRetiredRefundNoteDialog } from "@/components/admin/undo-retired-refund-note-dialog";
 import { BankRefundFollowUpAnswerChoice } from "@/components/admin/bank-refund-void-answer-choice";
-import { BANK_REFUND_VOID_NOTES_ENDED, bankRefundVoidQuestion, offeredHandMadeNoteNumber, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
+import { BANK_REFUND_VOID_NOTES_ENDED, RETIRED_NOTE_NO_NEW_NOTE, bankRefundVoidQuestion, offeredHandMadeNoteNumber, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { AutomaticRefundNoticesCard, type AutoRefundedNotice } from "@/components/admin/automatic-refund-notices-card";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
@@ -427,6 +429,8 @@ export function ManualRefundTaskQueue() {
    * same reasoning the automatic-refund card beside this one already records).
    */
   const [viewerCanViewBookings, setViewerCanViewBookings] = useState(false);
+  const [undoing, setUndoing] = useState<ManualRefundTask | null>(null);
+  const [undoNotice, setUndoNotice] = useState("");
   const [target, setTarget] = useState<ResolutionTarget | null>(null);
   const [note, setNote] = useState("");
   // #4162: a re-confirmed bank refund's answer, with no default, and the hand-made note's number.
@@ -894,6 +898,7 @@ export function ManualRefundTaskQueue() {
                           })}
                         </p>
                       ) : null}
+                      {task.bankRefundVoidFollowUp?.retiredNotFoundInXero === true && <p className="text-xs text-muted-foreground">{RETIRED_NOTE_NO_NEW_NOTE}</p>}
                       {isPartPaymentReview(task) && task.partPaymentReviewXeroPaid ? (
                         <PartPaymentReviewXeroPaidLine
                           xeroPaid={task.partPaymentReviewXeroPaid}
@@ -918,7 +923,9 @@ export function ManualRefundTaskQueue() {
                       ) : null}
                     </div>
                     {isRetiredReview(task) ? null : (
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      {task.bankRefundVoidFollowUp?.retiredNotFoundInXero === true && <ViewOnlyActionButton canEdit={canEdit} type="button" variant="outline"
+                        onClick={() => { setUndoNotice(""); setUndoing(task); }}>Undo retirement</ViewOnlyActionButton>}
                       {/*
                         #3213: NO COMPLETION CONTROL ON A WITHHELD SHARE, and
                         the button is absent rather than disabled.
@@ -1001,6 +1008,11 @@ export function ManualRefundTaskQueue() {
             )}
           </CardContent>
 
+          <p role="status" className="px-6 text-sm empty:hidden">{undoNotice}</p>
+          {undoing && <UndoRetiredRefundNoteDialog key={undoing.id} target={{ taskId: undoing.id }} number={undoing.bankRefundVoidFollowUp?.voidedCreditNoteNumber ?? null} amountCents={undoing.amountCents}
+            onClose={() => setUndoing(null)} onUndone={(message) => {
+              setUndoing(null); setUndoNotice(message); toast.success(message); void load(); notifyAdminQueueChanged();
+            }} />}
           <Dialog
             open={target !== null}
             onOpenChange={(open) => {
@@ -1108,37 +1120,7 @@ export function ManualRefundTaskQueue() {
           </Dialog>
         </Card>
       ) : null}
-      {/*
-        The route answered but could not read this list. Said in one line instead
-        of an empty card, for the same reason as above: an empty card asserts that
-        no money was refunded automatically, and a query that failed has not
-        earned the right to assert that.
-      */}
-      {autoRefundedUnavailable ? (
-        <p
-          className="text-sm text-muted-foreground"
-          data-testid="automatic-refund-notices-unavailable"
-        >
-          The record of automatic refunds could not be loaded, so this page
-          cannot say whether any payment was refunded automatically. The
-          hand-back queue above is unaffected. Reload the page.
-        </p>
-      ) : null}
-      {/*
-        #3498: the read failed, said in a line of its own rather than by showing
-        an empty card. "Nothing was dismissed lately" is a claim about money
-        decisions, and a failed query is not entitled to make it.
-      */}
-      {dismissedUnavailable ? (
-        <p
-          className="text-sm text-muted-foreground"
-          data-testid="dismissed-manual-refund-tasks-unavailable"
-        >
-          We could not read the money tasks that were closed recently, so they
-          are not listed. Reload the page to try again; nothing about them has
-          changed.
-        </p>
-      ) : null}
+      <ManualRefundTaskReadFailures autoRefunded={autoRefundedUnavailable} dismissed={dismissedUnavailable} />
       {dismissed.length > 0 ? (
         <ManualRefundTaskReopenCard dismissed={dismissed} onReopened={load} />
       ) : null}
