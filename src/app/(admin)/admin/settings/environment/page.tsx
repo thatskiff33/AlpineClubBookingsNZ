@@ -20,9 +20,10 @@ import { EnvironmentSafetyPanel } from "@/components/admin/environment-safety-pa
  * `/api/admin/environment-safety` — and this check exists so the screen does not
  * offer an action it knows will be refused.
  *
- * THE BLURB SAYS WHAT IS TRUE TODAY, and since #3035 and #3036 that is the whole
- * of it: a confirmed copy sends no member email (INV-CONFIG-004) and no Xero
- * contact it touches keeps an address that can reach anybody (INV-CONFIG-005).
+ * THE BLURB SAYS WHAT IS TRUE TODAY, and since #3035, #3036 and ALP-1181 that is
+ * the whole of it: a confirmed copy sends no member email (INV-CONFIG-004), no Xero
+ * contact it touches keeps an address that can reach anybody (INV-CONFIG-005), and
+ * it does not read the club's bounce mailbox (INV-INT-057).
  * #3034 shipped a second paragraph saying the acting parts had not landed yet,
  * precisely so nobody restored a copy of the live database, read this page and
  * believed it was already safe; the change that made the claim true is the change
@@ -71,6 +72,11 @@ export default function EnvironmentSafetyPage() {
           written to Xero at all — no invoice, credit note, contact, payment or
           credit allocation — though reading from Xero still works, so these
           screens keep loading.
+        </p>
+        <p className="text-sm text-muted-foreground">
+          A copy does not read the club&apos;s bounce mailbox either, because
+          reading it marks the live site&apos;s bounce reports as read. Nor does
+          an installation that nothing has declared.
         </p>
       </div>
       <EnvironmentSafetyPanel />

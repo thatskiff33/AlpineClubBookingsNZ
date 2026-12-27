@@ -463,8 +463,8 @@ export function EnvironmentSafetyPanel() {
                 </li>
                 <li>
                   {target
-                    ? "A copy sends no email to members, and every Xero contact it touches has its email address replaced with one that cannot be delivered — so Xero cannot email a member from here either. Switching this on is what STARTS that replacement, not what stops it: containment runs only on an installation confirmed to be a copy. So if this installation is connected to the club's REAL Xero organisation, switching this on begins editing real accounting records — disconnect Xero here first, or point it at a test organisation."
-                    : "The decision goes back to this deployment's own APP_ENVIRONMENT_ROLE setting. If that setting says nothing, this installation becomes \"not configured\" — it does NOT become the live site, and while it says nothing this application writes nothing to Xero at all."}
+                    ? "A copy sends no email to members and does not read the club's bounce mailbox, and every Xero contact it touches has its email address replaced with one that cannot be delivered — so Xero cannot email a member from here either. Switching this on is what STARTS that replacement, not what stops it: containment runs only on an installation confirmed to be a copy. So if this installation is connected to the club's REAL Xero organisation, switching this on begins editing real accounting records — disconnect Xero here first, or point it at a test organisation."
+                    : "The decision goes back to this deployment's own APP_ENVIRONMENT_ROLE setting. If that setting says nothing, this installation becomes \"not configured\" — it does NOT become the live site, and while it says nothing this application writes nothing to Xero at all and does not read the club's bounce mailbox."}
                 </li>
                 <li>
                   The change is recorded in the audit log with your name and the
