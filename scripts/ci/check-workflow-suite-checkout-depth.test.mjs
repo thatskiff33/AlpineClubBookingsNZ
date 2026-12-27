@@ -266,6 +266,12 @@ describe("deciding whether a targeted test reads this repository's history", () 
     ).toBe(true);
   });
 
+  it("says yes when git opens a shell string rather than standing alone", () => {
+    expect(
+      readsRepositoryHistory('execSync("git log HEAD~5..HEAD", { cwd: REPO_ROOT });'),
+    ).toBe(true);
+  });
+
   it("says no for a test that git-inits a throwaway repository in a temp dir", () => {
     expect(
       readsRepositoryHistory(
