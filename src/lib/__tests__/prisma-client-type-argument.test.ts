@@ -53,6 +53,7 @@ describe("Prisma clients are built with their options type written out", () => {
     expect(clientsWithoutType(`import { PrismaClient as Db } from "x"; db = new Db(options);`)).toHaveLength(1);
     expect(clientsWithoutType(`db = new PrismaClient<{ adapter: A }>({ adapter: a });`)).toHaveLength(1);
     expect(clientsWithoutType(`db = new PrismaClient<{ adapter: A; log: { emit: E; level: L }[] }>({ adapter: a });`)).toHaveLength(1);
+    expect(clientsWithoutType(`db = new PrismaClient<{ adapter: A; omit: { member: { dietaryRequirements: true } } }>({ adapter: a });`)).toHaveLength(1);
     expect(clientsWithoutType(`db = new PrismaClient<{ adapter: A } & Prisma.PrismaClientOptions>({ adapter: a });`)).toHaveLength(1);
   });
 
