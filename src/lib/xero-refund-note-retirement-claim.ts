@@ -285,6 +285,27 @@ async function knownOnlyFromThisNote(db: Db, payment: RefundedPayment, link: Sto
 }
 
 /**
+ * Whether a bank payment's notes come to more than its refunds only by what OTHER notes record alone, as they did before
+ * this one was retired. This note names a hand-back that paid its whole amount, on record beside those the other notes
+ * name. A note that names none might still be a second copy of it: one for this note's amount, for that amount with
+ * refunds on record that no note names, or for an amount that cannot be read. Several that add up to it are not looked for.
+ */
+async function answersItsOwnRefund(db: Db, payment: RefundedPayment, link: StoredRefundNoteLink, amountCents: number, resolved: ResolvedRefundCreditNoteCoverage, noteCashCents: number): Promise<boolean> {
+  if (payment.source === PaymentSource.STRIPE) return false;
+  const taskId = await noteHandBackTaskId(db, payment.id, link);
+  if (taskId === null || ((await handBackPaidCents(db, payment.bookingId, taskId)) ?? 0) < amountCents) return false;
+  const others = resolved.countedRows.map((row) => ({ named: row.handBackTaskId !== null, cents: row.amountCents }));
+  const live = (await refundNoteIdSets(payment.id, db)).live;
+  for (const other of await readRefundNoteLinks(payment.id, db)) {
+    if (!live.has(other.xeroObjectId)) continue;
+    others.push({ named: (await noteHandBackTaskId(db, payment.id, other)) !== null, cents: await recordedRefundNoteAmountCents(payment.id, other, db) });
+  }
+  const unnamedRefundsCents = noteCashCents - others.reduce((sum, other) => sum + (other.named ? (other.cents ?? 0) : 0), amountCents);
+  const maybeACopy = (cents: number) => cents >= amountCents && cents <= amountCents + unnamedRefundsCents;
+  return unnamedRefundsCents >= 0 && !others.some((other) => !other.named && maybeACopy(other.cents ?? amountCents));
+}
+
+/**
  * Refuses an undo of a note that was REPLACED since it was retired, or whose refund someone has settled another way:
  * counting it again would record one refund twice. Read by both writers under their locks, and unlocked beforehand so an
  * officer hears it before anything moves. `completingTaskId` is the follow-up the caller is closing in this transaction.
@@ -380,14 +401,16 @@ export async function refuseReplacedRetiredNote(
       // Another note's item with no amount could be for this one's.
       ...others.unproven.map((task) => task.amountCents ?? input.amountCents),
     ]));
+  // Or this note's refund is on record, and what passes the records is other notes' that stood beside it all along.
+  const isItsOwn = knownFromNote || (await answersItsOwnRefund(db, payment, link, input.amountCents, resolved, noteCashCents));
   // Known only from this note, beside notes that each answer a refund on record: none of them, nor their items, is about
   // it. Where the others come to more than that, only a newer note that names the refund it answers is passed over.
   if (!knownFromNote || coveredElsewhereCents > noteCashCents) {
     if (maybeSame) refuse(await maybeSameRefundMessage(db, link, maybeSame));
-    if (await newerPaymentNote(db, paymentId, since, knownFromNote ? resolved : undefined)) replaced("another credit note was recorded for this payment", ` ${haveChecked}`);
+    if (await newerPaymentNote(db, paymentId, since, isItsOwn ? resolved : undefined)) replaced("another credit note was recorded for this payment", ` ${haveChecked}`);
   }
   const twice = (because: string) => cannotCount(`${because}, so it could record one refund twice`, haveChecked);
-  if (knownFromNote) {
+  if (isItsOwn) {
     // The refunds on record, this one, and those another note's open item is still asking about.
     const askedCents = others.unproven.reduce((sum, task) => sum + (task.status === "OPEN" ? Math.max(0, task.amountCents ?? 0) : 0), 0);
     if (cashCents - noteCashCents + withThisCents + askedCents > payment.amountCents) twice("with it, this payment would show more refunded than was paid");

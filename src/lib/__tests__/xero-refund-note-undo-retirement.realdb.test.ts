@@ -206,11 +206,11 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   }
 
   /** Alex's $120 refund, noted in the club's Xero. */
-  async function alexsRefund({ cents = REFUND, paidCents = PAID } = {}) {
+  async function alexsRefund({ cents = REFUND, paidCents = PAID, handedBackCents = cents } = {}) {
     if (paidCents !== PAID) invoiceId = club.createInvoice(`${P}invoice-${paidCents}`, contactId, paidCents).invoiceID;
     await paid({ cents: paidCents });
     const noteId = await clubNote("alex", cents);
-    await handBack(`${P}hand-back`, cents);
+    await handBack(`${P}hand-back`, handedBackCents);
     await noted(noteId, cents, `${P}hand-back`);
     return noteId;
   }
@@ -1177,6 +1177,109 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await undoLink(noteId);
       expect(await books()).toMatchObject({ refunded: REFUND, detail: 0, noted: REFUND, liveNotes: [noteId] });
       expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: other }, select: { status: true } })).toEqual({ status: "OPEN" });
+    });
+
+    /** Alex's $120, on record and noted CN-0123, beside an older $30 (or `olderCents`) known only from CN-0150, as it stood before CN-0123 was retired. */
+    async function besideAnOlderNote({ olderCents = 30_00, paidCents = PAID, handedBackCents = REFUND } = {}) {
+      const noteId = await alexsRefund({ paidCents, handedBackCents });
+      const olderId = await clubNote("older", olderCents, { number: "CN-0150" });
+      club.allocate(`${P}allocate-older`, olderId, invoiceId, olderCents);
+      await db.xeroObjectLink.create({ data: { ...linkData(olderId, olderCents, { perDelta: true }), xeroObjectNumber: "CN-0150" } });
+      await webhook(olderId);
+      const before = await books();
+      return { noteId, olderId, before };
+    }
+    /** CN-0200 for `cents`, beside them: `named`, for a hand-back of its own; else for one it does not name, or none (`handedBack: false`). */
+    async function alsoNoted(cents: number, options: { named?: boolean; handedBack?: boolean; createdAt?: Date } = {}) {
+      if (options.handedBack !== false) await handBack(`${P}separate`, cents);
+      const id = await clubNote("separate", cents, { number: "CN-0200" });
+      await db.xeroObjectLink.create({ data: { ...linkData(id, cents, { perDelta: true, ...(options.named ? { handBackTaskId: `${P}separate` } : {}) }), xeroObjectNumber: "CN-0200", createdAt: options.createdAt ?? new Date() } });
+      await webhook(id);
+    }
+    const EARLIER = new Date("2026-06-03T00:00:00.000Z");
+    const ITEM = [["no item yet", false], ["its item open", true]] as const;
+    /** Retired by mistake, asked about overnight or not, then the club's organisation reconnected. */
+    async function retiredByMistake(noteId: string, asked: boolean) {
+      await retireAgainstDemo(noteId);
+      if (asked) expect(await nightly(noteId)).toMatchObject({ outcome: "undone", amountCents: REFUND });
+      await connectClub();
+    }
+
+    it.each(ITEM)("MUTATION (its own hand-back, beside an older note): with %s, the note comes back and the totals are what they were", async (_name, asked) => {
+      const { noteId, before } = await besideAnOlderNote();
+      expect(before).toMatchObject({ refunded: 150_00, detail: REFUND, noted: 150_00 });
+      await retiredByMistake(noteId, asked);
+      await undoLink(noteId);
+      expect(await books()).toEqual({ ...before, followUps: asked ? ["COMPLETED"] : [] });
+    });
+    it.each(ITEM)("MUTATION (its own hand-back, total with the link): with %s, the whole total is back before the recount", async (_name, asked) => {
+      const { noteId } = await besideAnOlderNote();
+      await retiredByMistake(noteId, asked);
+      liveRead.after = async () => clubXero.failNext({ statusCode: 400, body: {} });
+      expect(await undoLink(noteId)).toMatchObject({ recounted: false });
+      expect(await books()).toMatchObject({ refunded: 150_00, detail: REFUND, noted: 150_00 });
+    });
+    it("its own hand-back: beside another refund on record whose note names none, before the retirement or a named one since, the note comes back", async () => {
+      const { noteId } = await besideAnOlderNote({ olderCents: 10_00 });
+      await alsoNoted(40_00, { createdAt: EARLIER });
+      const before = await books();
+      expect(before).toMatchObject({ refunded: 170_00, detail: 160_00, noted: 170_00 });
+      await retiredByMistake(noteId, false);
+      await undoLink(noteId);
+      expect(await books()).toEqual(before);
+    });
+    it("MUTATION (its own hand-back, separate refund since): a newer note stops it only where it names no refund of its own", async () => {
+      const { noteId } = await besideAnOlderNote();
+      await retiredByMistake(noteId, false);
+      await alsoNoted(40_00);
+      expect((await refusal(undoLink(noteId))).message).toContain("another credit note was recorded for this payment");
+      await db.xeroObjectLink.updateMany({ where: { localId: PAYMENT_ID, xeroObjectNumber: "CN-0200" }, data: { metadata: linkData("", 40_00, { perDelta: true, handBackTaskId: `${P}separate` }).metadata } });
+      await undoLink(noteId);
+      expect(await books()).toMatchObject({ refunded: 190_00, detail: 160_00, noted: 190_00 });
+    });
+    it.each([["before", false], ["after", true]] as const)("MUTATION (its own hand-back, maybe a copy): %s the nightly job, beside an older note for the same amount it stays retired", async (_name, asked) => {
+      const { noteId } = await besideAnOlderNote({ olderCents: REFUND, paidCents: 400_00 });
+      await retireAgainstDemo(noteId);
+      // The job finds the refund still noted, so it asks nothing.
+      if (asked) expect(await nightly(noteId)).toMatchObject({ outcome: "spare" });
+      await connectClub();
+      const before = await books();
+      expect((await refusal(undoLink(noteId))).message).toContain("this payment's other credit notes already cover the refunds its records show");
+      expect(await books()).toEqual(before);
+    });
+    it("MUTATION (its own hand-back, maybe a copy of two): beside a note as large as it and another refund on record together, it stays retired", async () => {
+      const { noteId } = await besideAnOlderNote({ olderCents: 160_00, paidCents: 400_00 });
+      await handBack(`${P}separate`, 40_00);
+      await retiredByMistake(noteId, false);
+      expect((await refusal(undoLink(noteId))).message).toContain("this payment's other credit notes already cover the refunds its records show");
+    });
+    it("MUTATION (its own hand-back, more than was paid): it stays retired where the total would pass what the member paid", async () => {
+      const { noteId } = await besideAnOlderNote({ olderCents: 90_00 });
+      await retiredByMistake(noteId, false);
+      expect((await refusal(undoLink(noteId))).message).toContain("with it, this payment would show more refunded than was paid");
+    });
+    it("MUTATION (its own hand-back, less than the note): a note for more than its hand-back paid stays retired", async () => {
+      const { noteId } = await besideAnOlderNote({ handedBackCents: 100_00 });
+      await handBack(`${P}separate`, 20_00);
+      await retiredByMistake(noteId, false);
+      expect((await refusal(undoLink(noteId))).message).toContain("would come to more than was refunded");
+    });
+    it("MUTATION (its own hand-back, raised since): a cancellation's hand-back sized without the older note's $30 stops it until it is declined", async () => {
+      const { noteId, before } = await besideAnOlderNote();
+      await retiredByMistake(noteId, false);
+      await openHandBack(null, { cents: 80_00 });
+      expect((await refusal(undoLink(noteId))).message).toContain("cannot be counted again yet: a hand-back for booking");
+      await clubKeepsIt(LATER_ID, "raised-in-error");
+      await undoLink(noteId);
+      expect(await books()).toEqual(before);
+    });
+    it.each([["the note that names its hand-back", 0], ["the older one", 1]] as const)("both retired by mistake: undoing %s first, then the other, brings both back once", async (_name, first) => {
+      const { noteId, olderId, before } = await besideAnOlderNote();
+      await retireAgainstDemo(noteId);
+      await retireAgainstDemo(olderId);
+      await connectClub();
+      for (const id of first === 0 ? [noteId, olderId] : [olderId, noteId]) await undoLink(id);
+      expect(await books()).toEqual(before);
     });
 
     it("MUTATION (records hold the refund): a hand-back worked out while a bank refund was still in the records does not stop the undo", async () => {

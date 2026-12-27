@@ -195,8 +195,8 @@ async function readLiveNote(input: { link: StoredRefundNoteLink; retired: readon
  * Each bank payment's refunded total is decided here too, with its link: a cancel or a refund request waiting on
  * `lock(1)` or the Payment row works out what is left to refund from that total, and would otherwise pay again what the
  * note records. It is the recount's own rule, and the recount still follows: it reads the note's allocations, sends the
- * floor's alert, and is owed until it finishes. A follow-up's completion needs none of this, for it is refused unless
- * the payment's records hold the note's whole refund, and it rebuilds the total from them.
+ * floor's alert, and is owed until it finishes. A follow-up's completion decides it the same way
+ * (`recordRetirementUndoneInTransaction`).
  */
 async function restoreLinksWithoutFollowUp(note: VerifiedHandMadeRefundNote, paymentIds: readonly string[], by: RetirementUndoneBy, format: ClubFormat): Promise<boolean> {
   return prisma.$transaction(async (tx) => {

@@ -24,6 +24,7 @@ import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { reconcileXeroCreditNote } from "@/lib/xero-inbound/credit-note";
+import { decideBankTransferRefundedTotal } from "@/lib/xero-inbound/retire-unlisted-credit-note-allocations";
 import { followUpNotesStillRetired } from "@/lib/bank-refund-void-follow-up-retired";
 import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
 import { changedWhileUndoingMessage, claimRetiredRefundNoteLink, followUpsOfRetiredNote, refuseReplacedRetiredNote, reopenRetiredNoteForPicks, recordRetirementUndoneBy, restoreRetiredRefundNoteLinks, retirementNotStandingMessage, storedRefundNoteLinks, type RetirementUndoneBy } from "@/lib/xero-refund-note-retirement-claim";
@@ -351,6 +352,9 @@ async function recordRetirementUndoneInTransaction(
     });
     const others = links.filter((row) => row.id !== link.id && isStandingRetirement(row) && (row.localModel !== "Payment" || row.localId === paymentId));
     await restoreRetiredRefundNoteLinks(tx, others, note, format, taskId);
+    // The completion rebuilt the total from the refunds on record. An older note may record another only it knows of, and
+    // a cancel waiting on this row works out what is left from the total: so the recount's own rule decides it here.
+    await decideBankTransferRefundedTotal(tx, { id: paymentId, invoiceId: null, creditNoteId: note.creditNoteId }, true);
     await recordRetirementUndoneBy(tx, input.by, note, [link, ...others]);
   }
   if (!isBankRefundVoidKeyOfNote(input.task.occurrenceKey, paymentId, note.creditNoteId)) return;
