@@ -316,7 +316,7 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     // `fetch-depth: 0`"; `execFileSync("git", …)` in a shard's suite, or in a script one
     // starts such as `prisma/demo-seed.ts`, fails naming the suite and the script.
     const parsed = parseWorkflowYaml(ci).jobs[JOB] as WorkflowJob;
-    expect(oneCommitCheckoutProblems(parsed, realdbFilesToRun()), ONE_COMMIT_CHECKOUT).toEqual([]);
+    expect(oneCommitCheckoutProblems(parsed, realdbFilesToRun(), readCode), ONE_COMMIT_CHECKOUT).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
 
   it("points the three data-migration suites at the race database", () => {

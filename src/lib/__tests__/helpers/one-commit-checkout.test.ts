@@ -6,7 +6,7 @@ const checkout = { name: "Check out repository", uses: "actions/checkout@abc" };
 const job = { steps: [checkout, { name: "Run the suites", run: "pnpm exec vitest run" }] };
 const OWN = "src/x/own.realdb.test.ts";
 const problems = (code: Record<string, string>, from = job as Parameters<typeof oneCommitCheckoutProblems>[0]) =>
-  oneCommitCheckoutProblems(from, [OWN], (file) => code[file]);
+  oneCommitCheckoutProblems(from, [OWN], (file) => code[file]!);
 
 describe("what keeps a job off a one-commit checkout (ALP-1232)", () => {
   it("lets a job through when neither its steps nor its suites call git", () => {

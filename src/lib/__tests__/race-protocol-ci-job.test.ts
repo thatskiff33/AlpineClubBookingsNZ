@@ -122,7 +122,7 @@ describe("the advisory-lock race protocol's own CI job (#5672)", () => {
     // fails, naming that suite.
     const readCode = (file: string) => stripComments(readFileSync(join(REPO_ROOT, file), "utf8"));
     expect(reachedTestFiles(PROTOCOL_FILE, readCode).length, "the import scan is not vacuous").toBeGreaterThan(100);
-    expect(oneCommitCheckoutProblems(job, [PROTOCOL_FILE]), ONE_COMMIT_CHECKOUT).toEqual([]);
+    expect(oneCommitCheckoutProblems(job, [PROTOCOL_FILE], readCode), ONE_COMMIT_CHECKOUT).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
 
   it("is reached only by verify's poll: nothing needs it, and no other job names it", () => {
