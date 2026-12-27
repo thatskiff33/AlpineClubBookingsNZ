@@ -10384,7 +10384,7 @@ against the matrix. No advisory key is added, and no order changes
   It is a read of committed rows and takes no lock of its own.
   Where the payment has a refund request's task, the settle also reads what each
   put-back of the cancellation's own tasks recorded a request took
-  (`readRequestTookCents`, ALP-1218). The put-back that records it reads the
+  (`readRequestTook`, ALP-1218). The put-back that records it reads the
   payment's tasks and their reopen entries after its claim, under its own
   `lock(1)` and the Payment row (`loweredMetadata`), so two put-backs on one
   payment cannot both record the same cents. Reads only: no new key, order or row

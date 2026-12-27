@@ -1549,6 +1549,12 @@ async function putBack(taskId: string): Promise<unknown> {
       return { taskId, requestId };
     }
 
+    /** Closed again an hour after the request was approved: on the frozen clock the two would share one instant. */
+    async function closeAgain(taskId: string, reason: typeof IN_ERROR | typeof KEEPS): Promise<void> {
+      await close(taskId, reason);
+      await prisma.manualRefundTask.update({ where: { id: taskId }, data: { completedAt: at(25) } });
+    }
+
     const openCents = async () => (await tasksNow()).filter((task) => task.status === "OPEN").reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
 
     /** What a reading of these payments newly owes. The same reading again owes nothing more. */
@@ -1576,7 +1582,7 @@ async function putBack(taskId: string): Promise<unknown> {
 
     it.each([IN_ERROR, KEEPS] as const)("the task closed again as %s, the request still open: a further 10 dollars is owed alone", async (reason) => {
       const { taskId } = await loweredByRequest();
-      await close(taskId, reason);
+      await closeAgain(taskId, reason);
       expect(await newlyOwed([A, B, NEXT])).toBe(1_000);
     });
 
@@ -1620,35 +1626,57 @@ async function putBack(taskId: string): Promise<unknown> {
       expect(await newlyOwed([A, { id: `${PREFIX}-real-60`, cents: 6_000 }])).toBe(6_000);
     });
 
+    const SECOND: ListedPayment = { id: `${PREFIX}-d`, cents: 6_000 };
+
+    /** Two 60-dollar tasks closed, then these requests approved and the correction synced, then the first put back for 20 dollars. */
+    async function twoClosedOnePutBack(requests: readonly number[], correctionCents: number) {
+      await bookInvoicedAndCutTo(30_000);
+      if (correctionCents > 0) await fixture.queueModificationNote(CORRECTION, correctionCents, { noteWording: "invoice-correction" });
+      await chargedOnTheJournal();
+      await cancelledAtPolicy(100);
+      await deliverCash({ cents: 30_000, besideUnreadable: true });
+      await deliverPayments([A, B]);
+      const firstTask = (await newestTask()).id;
+      await deliverPayments([A, B, SECOND]);
+      const secondTask = (await tasksNow()).find((task) => task.id !== firstTask)!.id;
+      await close(firstTask, IN_ERROR);
+      await close(secondTask, IN_ERROR);
+      const requestIds: string[] = [];
+      for (const [index, cents] of requests.entries()) requestIds.push(await approve(cents, `request-${index}`));
+      if (correctionCents > 0) await fixture.syncNote(CORRECTION, correctionCents);
+      await putBack(firstTask);
+      expect(await taskNow(firstTask)).toMatchObject({ status: "OPEN", amountCents: 2_000 });
+      return { firstTask, secondTask, requestIds };
+    }
+
+    /** The other task still closed as it was: a request pays that one first, so only what it has left can be the lowered task's. */
+    it.each([
+      { name: "a 60-dollar request and a 40-dollar correction", requests: [6_000], correctionCents: 4_000, state: "open", owed: 9_000 },
+      { name: "a 60-dollar request and a 40-dollar correction", requests: [6_000], correctionCents: 4_000, state: "closed", owed: 9_000 },
+      { name: "a 40-dollar request and a 60-dollar correction", requests: [4_000], correctionCents: 6_000, state: "open", owed: 9_000 },
+      { name: "a 40-dollar request and a 60-dollar correction", requests: [4_000], correctionCents: 6_000, state: "closed", owed: 9_000 },
+      { name: "two 40-dollar requests and a 20-dollar correction", requests: [4_000, 4_000], correctionCents: 2_000, state: "open", owed: 7_000 },
+      { name: "a 100-dollar request", requests: [10_000], correctionCents: 0, state: "open", owed: 5_000 },
+      { name: "a 100-dollar request", requests: [10_000], correctionCents: 0, state: "closed", owed: 5_000 },
+    ] as const)("MUTATION THE OTHER CLOSED TASK FIRST, only one of two put back: $name, $state; a further 50 dollars leaves $owed cents owed", async ({ requests, correctionCents, state, owed }) => {
+      const { requestIds } = await twoClosedOnePutBack(requests, correctionCents);
+      if (state === "closed") for (const requestId of requestIds) await close(requestId, IN_ERROR);
+      expect(await newlyOwed([A, B, SECOND, { id: `${PREFIX}-e`, cents: 5_000 }], correctionCents)).toBe(owed);
+    });
+
     describe.each([
       { name: "MUTATION ONE REQUEST, TWO TASKS: a 40-dollar request and a 60-dollar correction, so only 40 dollars was given", requests: [4_000], correctionCents: 6_000, took: [[4_000], []], owed: 9_000 },
       { name: "MUTATION TWO REQUESTS, TWO TASKS: two 40-dollar requests and a 20-dollar correction", requests: [4_000, 4_000], correctionCents: 2_000, took: [[4_000], [4_000]], owed: 5_000 },
       { name: "one 100-dollar request", requests: [10_000], correctionCents: 0, took: [[4_000], [4_000]], owed: 5_000 },
     ])("two 60-dollar tasks, each put back for 20 dollars. $name", ({ requests, correctionCents, took, owed }) => {
       it.each(["open", "closed"] as const)("the requests %s", async (state) => {
-        await bookInvoicedAndCutTo(30_000);
-        if (correctionCents > 0) await fixture.queueModificationNote(CORRECTION, correctionCents, { noteWording: "invoice-correction" });
-        await chargedOnTheJournal();
-        await cancelledAtPolicy(100);
-        await deliverCash({ cents: 30_000, besideUnreadable: true });
-        const second: ListedPayment = { id: `${PREFIX}-d`, cents: 6_000 };
-        await deliverPayments([A, B]);
-        const firstTask = (await newestTask()).id;
-        await deliverPayments([A, B, second]);
-        const secondTask = (await tasksNow()).find((task) => task.id !== firstTask)!.id;
-        await close(firstTask, IN_ERROR);
-        await close(secondTask, IN_ERROR);
-        const requestIds: string[] = [];
-        for (const [index, cents] of requests.entries()) requestIds.push(await approve(cents, `request-${index}`));
-        if (correctionCents > 0) await fixture.syncNote(CORRECTION, correctionCents);
-
-        await putBack(firstTask);
-        await close(firstTask, IN_ERROR);
+        const { firstTask, secondTask, requestIds } = await twoClosedOnePutBack(requests, correctionCents);
+        await closeAgain(firstTask, IN_ERROR);
         await putBack(secondTask);
         expect([await taskNow(firstTask), await taskNow(secondTask)]).toMatchObject([{ status: "DISMISSED", amountCents: 2_000 }, { status: "OPEN", amountCents: 2_000 }]);
 
         if (state === "closed") for (const requestId of requestIds) await close(requestId, IN_ERROR);
-        expect(await newlyOwed([A, B, second, { id: `${PREFIX}-e`, cents: 5_000 }], correctionCents)).toBe(owed);
+        expect(await newlyOwed([A, B, SECOND, { id: `${PREFIX}-e`, cents: 5_000 }], correctionCents)).toBe(owed);
         const recorded = await recordedTook([firstTask, secondTask]);
         const centsOf = (taskId: string) => (recorded.find((entry) => entry.taskId === taskId)!.requestTook as Array<{ cents: number }> | undefined)?.map(({ cents }) => cents);
         expect([centsOf(firstTask), centsOf(secondTask)]).toEqual(took);

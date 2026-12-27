@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { loweredMetadata, MANUAL_REFUND_TASK_REOPEN_ACTION, readRequestTookCents } from "@/lib/manual-refund-task-reopen-audit";
+import { loweredMetadata, MANUAL_REFUND_TASK_REOPEN_ACTION, readRequestTook } from "@/lib/manual-refund-task-reopen-audit";
 import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 
 const day = (date: number) => new Date(Date.UTC(2026, 5, date));
@@ -101,17 +101,22 @@ describe("what a put-back for less records", () => {
 });
 
 describe("reading what was recorded", () => {
-  it("adds up each task's own put-backs, and answers 0 for one with none", async () => {
+  it("answers every item of every put-back, each with the task it was taken from", async () => {
     entryFindMany.mockResolvedValue([
       entry("t1", [{ requestTaskId: "r1", cents: 1_000 }, { requestTaskId: "r2", cents: 500 }]),
       entry("t1", [{ requestTaskId: "r1", cents: 2_000 }]),
       entry("t2", [{ requestTaskId: "r1", cents: 700 }]),
     ]);
-    await expect(readRequestTookCents(tx, ["t1", "t2", "t3"])).resolves.toEqual(new Map([["t1", 3_500], ["t2", 700], ["t3", 0]]));
+    await expect(readRequestTook(tx, ["t1", "t2", "t3"])).resolves.toEqual([
+      { taskId: "t1", requestTaskId: "r1", cents: 1_000 },
+      { taskId: "t1", requestTaskId: "r2", cents: 500 },
+      { taskId: "t1", requestTaskId: "r1", cents: 2_000 },
+      { taskId: "t2", requestTaskId: "r1", cents: 700 },
+    ]);
   });
 
   it("asks nothing for no tasks", async () => {
-    await expect(readRequestTookCents(tx, [])).resolves.toEqual(new Map());
+    await expect(readRequestTook(tx, [])).resolves.toEqual([]);
     expect(entryFindMany).not.toHaveBeenCalled();
   });
 
@@ -124,6 +129,6 @@ describe("reading what was recorded", () => {
     ["cents that are no whole, positive number", { requestTook: ["4000", 40.5, -1, 0, null, Number.NaN].map((cents) => ({ requestTaskId: "r1", cents })) }],
   ])("MUTATION: counts nothing for %s, and still counts the good one beside it", async (_name, metadata) => {
     entryFindMany.mockResolvedValue([{ entityId: "t1", metadata }, entry("t1", [{ requestTaskId: "r1", cents: 100 }])]);
-    await expect(readRequestTookCents(tx, ["t1"])).resolves.toEqual(new Map([["t1", 100]]));
+    await expect(readRequestTook(tx, ["t1"])).resolves.toEqual([{ taskId: "t1", requestTaskId: "r1", cents: 100 }]);
   });
 });
