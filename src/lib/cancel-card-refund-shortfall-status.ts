@@ -1,5 +1,6 @@
 import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
 
+import { isLaterTransfersTask } from "@/lib/late-cash-task-marks";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import {
   CANCEL_CARD_SHORTFALL_KEY_PREFIX,
@@ -108,7 +109,8 @@ export async function readCardShortfallTaskStatuses(bookingId: string, store: Ca
     if (part) statuses[part] = task.status;
     const outcome = task.status === "DISMISSED" && task.dismissalOutcome ? dismissed[task.dismissalOutcome] : null;
     if (outcome && part === "bank") outcome.bankPart = true;
-    else if (outcome && isCancellationOwnHandBack(task)) outcome.handBackCents += task.amountCents ?? 0;
+    // ALP-1136: a later transfer's task came after the cancel, so it is no part of the refund the page speaks of.
+    else if (outcome && isCancellationOwnHandBack(task) && !isLaterTransfersTask(task)) outcome.handBackCents += task.amountCents ?? 0;
   }
   const any = (parts: { bankPart: boolean; handBackCents: number }) => parts.bankPart || parts.handBackCents > 0;
   if (any(dismissed.CLUB_KEEPS)) statuses.declined = dismissed.CLUB_KEEPS;

@@ -284,6 +284,8 @@ import "./organisation-late-capacity-hand-back.realdb.test";
 import "./later-cash-after-cancel.realdb.test";
 // ALP-1131: so is one after a cancel that already settled an earlier transfer; where that is not proved, the officers are told once.
 import "./late-cash-paid-before-cancel.realdb.test";
+// ALP-1136: a transfer that was a mistake in Xero leaves the books when its task is closed as never arrived, and the real one after it is owed back once.
+import "./late-cash-never-arrived.realdb.test";
 // #4449 review: a kept settle takes a card refund Stripe failed later off the total it decides (#4370).
 import "./kept-settle-failed-card-refund.realdb.test";
 // #4449 verify: one bank-transfer floor alert per payment per inbound credit-note sync.

@@ -16,19 +16,19 @@ const NOTED_AT = new Date("2026-06-20T00:00:00.000Z");
 const review = (overrides: Record<string, unknown> = {}) => ({
   id: "review-1", bookingId: "booking-1", kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: null, raisedAmountCents: null,
   status: ManualRefundTaskStatus.OPEN, completedAt: null, completedByMemberId: null, note: null,
-  partPaymentReviewXeroPaidAt: null, partPaymentReviewXeroPaidCents: null, booking: { memberId: "member-1" },
+  partPaymentReviewXeroPaidAt: null, partPaymentReviewXeroPaidCents: null, lateCashXeroPaymentIds: [], booking: { memberId: "member-1" },
   ...overrides,
 });
 const dismissed = { status: ManualRefundTaskStatus.DISMISSED, completedAt: NOTED_AT, completedByMemberId: "officer-1" };
-const noted = (cents: number) => ({ partPaymentReviewXeroPaidAt: NOTED_AT, partPaymentReviewXeroPaidCents: cents });
+const noted = (cents: number, ...lateCashXeroPaymentIds: string[]) => ({ partPaymentReviewXeroPaidAt: NOTED_AT, partPaymentReviewXeroPaidCents: cents, lateCashXeroPaymentIds });
 
 const findUnique = vi.fn();
 const updateMany = vi.fn();
-const route = (knownCents: number, complete = true) =>
+const route = (knownCents: number, complete = true, listedIds: string[] | null = null) =>
   routeLateCashToPartPaymentReview({ manualRefundTask: { findUnique, updateMany } } as never, {
     paymentId: "payment-1",
     eventInvoiceId: "invoice-1",
-    cash: { knownCents, complete },
+    cash: { knownCents, complete, listedIds },
   });
 
 describe("late cash on a part-payment review (ALP-1117)", () => {
@@ -48,7 +48,7 @@ describe("late cash on a part-payment review (ALP-1117)", () => {
     await expect(route(12_000)).resolves.toEqual({ routed: true, taskId: "review-1", reopened: false, noted: true });
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({
       where: { id: "review-1", status: "OPEN", partPaymentReviewXeroPaidAt: null },
-      data: { partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:00:00.000Z"), partPaymentReviewXeroPaidCents: 12_000 },
+      data: { partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:00:00.000Z"), partPaymentReviewXeroPaidCents: 12_000, lateCashXeroPaymentIds: [] },
     });
     expect(audit.recordManualRefundTaskReopenAudit).not.toHaveBeenCalled();
   });
@@ -68,9 +68,34 @@ describe("late cash on a part-payment review (ALP-1117)", () => {
     ["less cash than noted", 10_000, true],
     ["more cash that could not be read in full", 30_000, false],
   ])("writes nothing for %s", async (_name, cents, complete) => {
-    findUnique.mockResolvedValue(review({ ...dismissed, ...noted(12_000) }));
-    await expect(route(cents, complete)).resolves.toEqual({ routed: true, taskId: "review-1", reopened: false, noted: false });
+    findUnique.mockResolvedValue(review({ ...dismissed, ...noted(12_000, "first") }));
+    await expect(route(cents, complete, ["first"])).resolves.toEqual({ routed: true, taskId: "review-1", reopened: false, noted: false });
     expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a payment the review never listed, for less", 10_000, ["second"], noted(12_000, "first"), ["first", "second"]],
+    ["a payment the review never listed, for the same", 12_000, ["second"], noted(12_000, "first"), ["first", "second"]],
+    ["a lower total on a review noted before payments were recorded", 10_000, ["second"], noted(12_000), ["second"]],
+  ])("MUTATION: %s puts a closed review back on the queue, and its payments are kept (ALP-1136)", async (_name, cents, listedIds, before, keptIds) => {
+    findUnique.mockResolvedValue(review({ ...dismissed, ...before }));
+    await expect(route(cents, true, listedIds)).resolves.toMatchObject({ reopened: true, noted: true });
+    expect(updateMany.mock.calls[0][0]).toMatchObject({ data: { status: "OPEN", partPaymentReviewXeroPaidCents: cents, lateCashXeroPaymentIds: keptIds } });
+  });
+
+  it.each([
+    ["the first payment back after another", 12_000, ["first"], noted(10_000, "first", "second"), true],
+    ["the noted total on a review noted before payments were recorded", 12_000, ["second"], noted(12_000), false],
+    ["a lower total whose payments Xero did not name", 10_000, null, noted(12_000, "first"), false],
+  ])("%s: noted again is %s only for more money (ALP-1136)", async (_name, cents, listedIds, before, notedAgain) => {
+    findUnique.mockResolvedValue(review({ ...dismissed, ...before }));
+    await expect(route(cents, true, listedIds)).resolves.toMatchObject({ noted: notedAgain });
+  });
+
+  it("MUTATION: a list read in part is not kept, so the rest is still new when Xero gives it", async () => {
+    findUnique.mockResolvedValue(review());
+    await route(12_000, false, ["first"]);
+    expect(updateMany.mock.calls[0][0]).toMatchObject({ data: { lateCashXeroPaymentIds: [] } });
   });
 
   it("MUTATION: a dismissal that lands between the read and the write is read again, and the review reopened with the cash", async () => {

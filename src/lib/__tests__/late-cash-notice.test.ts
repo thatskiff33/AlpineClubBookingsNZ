@@ -27,7 +27,7 @@ const sendOwed = () => sendOwedLateCashNotices({ paymentId: "payment-1" }, CLUB_
 
 beforeEach(() => {
   vi.resetAllMocks();
-  snapshot = { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: "INV-1", invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: null, justRecordedCents: 0, otherInvoice: false, sharedInvoice: false, alertClaimedAt: null, alertSentAt: null };
+  snapshot = { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: "INV-1", invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: null, justRecordedCents: 0, otherInvoice: false, sharedInvoice: false, closedTask: null, alertClaimedAt: null, alertSentAt: null };
   mocks.findMany.mockImplementation(async () => (snapshot.alertSentAt ? [] : [{ id: "marker-1", bookingId: "booking-1", snapshot: { ...snapshot } }]));
   // The database's own rule: the write lands only on the marker exactly as the sender last saw it.
   mocks.updateMany.mockImplementation(async ({ where, data }) => {
@@ -55,7 +55,7 @@ describe("the late-cash notice (ALP-1131)", () => {
     expect(mocks.send).toHaveBeenCalledExactlyOnceWith(
       {
         memberName: "Pat Tester", checkIn: CHECK_IN, checkOut: CHECK_OUT, bookingId: "booking-1",
-        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true, sharedInvoice: true,
+        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true, sharedInvoice: true, closedTask: null,
         xeroInvoiceNumber: "INV-1", xeroInvoiceUrl: expect.stringContaining("invoice-1"),
       },
       CLUB_FORMAT_TEST,
@@ -68,8 +68,14 @@ describe("the late-cash notice (ALP-1131)", () => {
   it("MUTATION: a marker written before those figures were kept still goes out, as a first notice", async () => {
     snapshot = { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: null, invoiceCashCents: 40_000, receiptCents: 30_000, alertClaimedAt: null, alertSentAt: null };
     await expect(sendOwed()).resolves.toBe(1);
-    expect(mocks.send.mock.calls[0][0]).toMatchObject({ toldOfCents: null, justRecordedCents: 0, newMoneyCents: 10_000, otherInvoice: false, sharedInvoice: false, xeroInvoiceNumber: null });
+    expect(mocks.send.mock.calls[0][0]).toMatchObject({ toldOfCents: null, justRecordedCents: 0, newMoneyCents: 10_000, otherInvoice: false, sharedInvoice: false, closedTask: null, xeroInvoiceNumber: null });
     expect(snapshot.alertSentAt).toEqual(expect.any(String));
+  });
+
+  it("MUTATION: one about closed tasks asks for the money that rests on them, whatever the receipts or an earlier notice say (ALP-1136)", async () => {
+    snapshot = { ...snapshot, toldOfCents: 40_000, closedTask: { taskIds: ["task-1", "task-2"], taskCents: 18_000, restingCents: 15_000, raisedCents: 2_000, toldPaymentGone: true, listedIds: ["payment-a"] } };
+    await expect(sendOwed()).resolves.toBe(1);
+    expect(mocks.send.mock.calls[0][0]).toMatchObject({ newMoneyCents: 15_000, toldOfCents: 40_000, closedTask: { count: 2, cents: 18_000, raisedCents: 2_000, toldPaymentGone: true } });
   });
 
   it("MUTATION: two senders of one notice: only the one whose claim lands sends", async () => {

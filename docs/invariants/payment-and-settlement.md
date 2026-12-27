@@ -898,8 +898,10 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - Instead, in the same transaction, the sync writes onto the task when it
   learned the invoice was paid and the invoice's cash in cents, and reopens a
   dismissed task; the queue card shows it. Once per cash total: a replay adds
-  nothing, and a larger total read in full notes again and reopens again
-  (ALP-1117). An email is attempted too, but it is best-effort: the note is the
+  nothing, and a full reading notes and reopens again when the total is higher
+  (ALP-1117) or it lists a Xero payment not noted before (ALP-1136; with none
+  noted, when the total differs). A lower total with no new payment says
+  nothing. An email is attempted too, but it is best-effort: the note is the
   record (`part-payment-review-cover.ts`).
 - **A dismissal never closes over cash the officer has not seen** (ALP-1117).
   It takes `lock(1)` first, as the sync does, and is refused with a 409 when
@@ -1359,9 +1361,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   credits automatically, and is owed once** (ALP-1117,
   `oweLaterCashAfterCancel`). When the invoice's cash reads in full, what it
   holds beyond the other bookings' credits and what this cancellation already
-  credited or handed back ([INV-PAY-184] when neither) raises one hand-back task,
-  keyed on the payment and that cash total, and a further PRIMARY receipt. The
-  task is the record. Never sized from the payment's own amount
+  credited or handed back ([INV-PAY-184] when neither, [INV-PAY-188] once
+  closed) raises one hand-back task,
+  keyed on the payment and that cash total, and a further PRIMARY receipt. Never sized from the payment's own amount
   (`later-cash-after-cancel.realdb.test.ts`).
 - Cash-classified evidence that quantifies to zero on a never-settled payment
   alerts as a payload anomaly rather than settling without a credit. A PAID invoice event never
@@ -1371,7 +1373,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-184
 
 **Related: `INV-PAY-025`** (what a later transfer raises), **`INV-PAY-107`**,
-**`INV-PAY-108`**, **`INV-PAY-125`**.
+**`INV-PAY-108`**, **`INV-PAY-125`**, **`INV-PAY-188`**.
 
 - **Money that reaches a cancelled booking's invoice after a cancel that settled
   an earlier transfer is owed back once** (ALP-1131). With no late credit or
@@ -1385,14 +1387,14 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   of beds; and no notice below is on record.
 - **Otherwise it owes nothing and says so once.** Cash beyond the bank receipts
   writes a marker (`ib_late_cash_unproved`) in the settle's transaction, one per
-  payment, invoice and rising cash total. Finance editors get its own unmuteable
+  payment, invoice and rising cash total. Finance editors get an unmuteable
   email after the commit, asking only for cash above the highest total already
   told of (`lateCashNewMoneyCents`). A lost send is tried three times, then shows
-  on Stuck states. A payment told of once is never proved again.
+  on Stuck states. A payment told of is never proved again.
 - **The app's own credit is not cash.** Its allocations are read before the
   invoice and after it, the larger counting: a return finishing between owes
   nothing.
-- An incomplete reading decides nothing. A part-payment review answers first
+- An incomplete reading decides nothing; a part-payment review answers first
   ([INV-PAY-108]).
 - **Limits.** The notice is silent where receipts overstate this invoice's cash:
   a stored figure, a shared invoice's corrections, another (or supplementary)
@@ -1401,6 +1403,40 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - Pinned by `late-cash-paid-before-cancel.realdb.test.ts`,
   `later-cash-hand-back.test.ts`, `late-cash-notice.test.ts` and
   `xero-cash-credit-allocation.realdb.test.ts`.
+
+## INV-PAY-188
+
+**Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**.
+
+- **A closed late-transfer task stands only for the Xero payments it was raised
+  for** (ALP-1136, `late-cash-closed-tasks.ts`). It keeps their ids (full
+  readings only) and its receipt's. None kept: "not recorded".
+- **"The money never arrived"** closes one raised for a mistake in Xero. In one
+  transaction, after the claim: debt withdrawn, receipt set to 0 (kept
+  captured), payment and journal recounted, the invoice's re-read stored if
+  ids kept. Refused on other tasks, or if that receipt is part paid back or
+  unknown.
+- **The next full reading** takes the task's cents, or its receipt's if more, off
+  the cash while all its payments are listed. Then all is owed, the key gaining
+  `:after:` and the task closed last, or that key's holder if never arrived too;
+  `:changed:` and the holder if it, or such a close after it, has a payment
+  gone. If only another recorded payment went, the mistake is owed again.
+- **"Raised in error" stays dealt with for ever**: credit may be by
+  hand. If its payments changed or are unrecorded, finance editors are told
+  once (`ib_late_cash_unproved`); again only for a payment no notice listed or,
+  unlisted, a higher total.
+- **Reopening** restores the receipt before free cash is read; refused when
+  another task may hold its money (`mayHoldMoneyOf`).
+- **An older server's writes**: `late-cash-older-server.ts` and the migration's
+  `BLUE_GREEN_MIGRATION_SAFETY.tsv` row.
+- **Limits.** No backfill. A clearing note the mistake retired is not resent.
+  An overpayment lowered and raised keeps its id. A reading without ids owes a
+  listed mistake again or hides a LATER real payment. A receipt larger than
+  its task leaves a real payment beside the mistake owed short ($190 as $180)
+  until the mistake goes.
+- Pinned by `late-cash-never-arrived*.test.ts`,
+  `late-cash-closed-tasks.test.ts`, `late-cash-older-server.test.ts`,
+  `late-cash-reread.test.ts`, `listed-cash-ids.test.ts`.
 
 ## INV-PAY-026
 
@@ -5246,13 +5282,13 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 **Related:** **`INV-PAY-157`**, **`INV-PAY-117`**, **`INV-PAY-118`**,
 **`INV-MONEY-049`**.
 
-- **Dismissing a real bank or cash hand-back asks why, and records each answer
-  as what it is** (#5355; owner decisions, 14 and 15 Nov 2026, on #4516).
+- **Dismissing a real bank or cash hand-back asks why, and records each answer**
+  (#5355; owner decisions, 14 and 15 Nov 2026, on #4516).
   `handBackDismissReasons` is the one rule; a card shortfall's part to check
   and a disputed card payment's hand-back keep their own Dismiss. Every answer
   needs a note; none calls Stripe.
-  - **Already paid another way**: Mark paid's completion, unchanged, with
-    exactly its Xero note.
+  - **Already paid another way**: Mark paid's completion and Xero note,
+    unchanged.
   - **Member declined, the club keeps it**: DISMISSED as `CLUB_KEEPS`, then a
     close-out to booking revenue at the booking's tax (Q4), refused if the open
     debt differs. With R01 but no R05 it debits the receivable, unapplied;
@@ -5261,7 +5297,8 @@ backed credit), **`INV-PAY-168`** (what finance sees).
     The member reads that they declined (Q1).
   - **Raised in error** (never "never owed", Q2): `RAISED_IN_ERROR`, the R05
     withdrawn exactly; the member reads it checked and closed.
-  - **Not now**: only `setAside*`; the task stays OPEN and owed.
+  - **Never arrived** (late transfers only): `INV-PAY-188`.
+  - **Not now**: only `setAside*`; it stays OPEN and owed.
 - **Order**: `lock(1)`, booking row, Payment row, claim, then post; a lost
   claim writes nothing. "Not now" takes no lock.
 - **Reopen** reverses a close-out or restores a withdrawn debt, clearing the

@@ -207,7 +207,7 @@ export function ManualRefundTaskReopenCard({
               <p className="text-xs text-muted-foreground">{task.reason}</p>
               <p className="text-xs text-muted-foreground">
                 {/* #5355: what a four-way dismissal recorded, before the officer's note. */}
-                {task.dismissalOutcome ? `${dismissalOutcomeLabel(task.dismissalOutcome, task.refundRequestHandBack)}. ` : ""}
+                {task.dismissalOutcome ? `${dismissalOutcomeLabel(task)}. ` : ""}
                 Closed
                 {task.dismissedAt
                   ? ` on ${clubTime.instantDate(new Date(task.dismissedAt))}`

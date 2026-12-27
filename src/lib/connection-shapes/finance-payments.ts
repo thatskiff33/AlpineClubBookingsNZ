@@ -402,6 +402,7 @@ export const MANUAL_REFUND_TASKS_CONNECTION_SHAPE = connectionShapeFor<{
     note: true,
     dismissedAt: true,
     dismissalOutcome: true,
+    neverArrived: true,
     refundRequestHandBack: true,
     bookingDeleted: true,
     memberName: true,

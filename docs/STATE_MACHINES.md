@@ -2423,17 +2423,54 @@ organisation's, is owed back by a task of its own (ALP-1117, `INV-PAY-025`,
 
 ```text
 payment settled, no part-payment review
+cash = the invoice's cash, less each task closed as never arrived whose recorded payments are all still listed
 already dealt with = what was credited or handed back as late, or, when an earlier payment was
   settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
   PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
      + ledger REFUND_OBLIGATION, and an alert after commit
-  same cash total again -> nothing, whatever that task's status
+     + after a task closed as never arrived, the key ends :after:<the one closed last>, or, when a task also closed
+       as never arrived holds that key, :after:<the holder>
+     + after one closed as never arrived, a holder of that key whose recorded payments are no longer all listed, or
+       that was raised before the latest such close whose payments have left the invoice, gives :changed:<the holder>: the
+       total came round again as other money
+  same cash total again -> nothing, whatever that task's status: with no task closed as never arrived, even when the
+     payments changed; after one, while the holder's payments are all still listed and it was raised since the latest such close whose payments have left the invoice
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
   -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
+  cash that rests on a task closed as raised in error, and one of that task's payments is gone or none was recorded
+  -> no task for that part; the same marker under its second reason, once until the invoice lists a payment
+     no notice listed (or, unlisted, a higher total)
 ```
+
+**A late transfer's task closed as "The money never arrived"** (ALP-1136,
+`INV-PAY-188`):
+
+```text
+hand-back task OPEN -> DISMISSED, outcome RAISED_IN_ERROR, neverArrivedReceiptCents = its receipt's cents (0 if it wrote none)
+  receipt SUCCEEDED at its cents -> SUCCEEDED at 0 (reason xero_invoice_cash_never_arrived:<reason before>)
+  payment and journal recounted, refund debt withdrawn
+  in the same transaction, when the task recorded its payments: a XeroInboundEvent RECEIVED for the invoice
+  after the commit: that event run at once; left RECEIVED or FAILED, the inbound job takes it
+DISMISSED -> OPEN: receipt back at its cents and reason, column cleared, debt restored
+  refused when another task may hold its money (`mayHoldMoneyOf`): one raised while this one stood closed so that does
+  not list every payment this one recorded (one that lists them all was sized with the mistake taken off, so both stand)
+OPEN -> COMPLETED (Mark paid, or an imported booking's credit) of a late transfer's task: refused when an older server
+  put another on the payment back and settled it (`settledByOlderServer`: COMPLETED, or DISMISSED another way, with
+  neverArrivedReceiptCents still set) and this one may hold its money (`tasksThatMayHoldMoneyOf`, which the settle
+  asks too): by the rule above, or raised since beside one that may. Not refused where that one had itself been closed
+  as never arrived by then, or where this one lists every payment the settled task recorded. Tasks an older server
+  raised are left out of both: they were sized with the settled task counted
+```
+
+A server on the release before does not know this close. What it can leave, and
+how each is read, is in `late-cash-older-server.ts` and the migration's row in
+`BLUE_GREEN_MIGRATION_SAFETY.tsv`: a task that still holds
+`neverArrivedReceiptCents` is read by its dismissal and reopen audit entries, so
+one put back there counts as dealt with however that server left it, unless a
+task this release raised in its place may hold the same money.
 
 That marker keeps the highest total an earlier one told of for the invoice. Its
 email is owed until sent, by the same claim, senders and retry as the floor alert
@@ -3117,9 +3154,10 @@ hand-back's Dismiss asks why.** A task the member-money journal records as a
 hand-back debt, other than a card shortfall's part to check and a disputed card
 payment's hand-back (`handBackDismissReasons`: a cash cancellation's, a card
 shortfall's bank part, an edit's, an approved appeal's, an organisation's late
-cash), is dismissed only with one of four reasons and a note. "Already paid
-another way" is OPEN -> COMPLETED exactly as Mark paid back. "The member
-declined, so the club keeps it" (only where there is an amount, and never on an
+cash), is dismissed only with one of four reasons and a note; a late bank
+transfer's has a fifth, "The money never arrived" (ALP-1136, `INV-PAY-188`).
+"Already paid another way" is OPEN -> COMPLETED exactly as Mark paid back. "The
+member declined, so the club keeps it" (only where there is an amount, and never on an
 edit's, owner decision Q3) and "raised in error" (not on an
 edit's once its booking is cancelled) are OPEN -> DISMISSED: `lock(1)`, the
 booking row and the Payment row, then the status-guarded claim writing
@@ -3143,10 +3181,13 @@ hand-back's close-out live. Every closure door (Mark paid, Dismiss, "not now",
 Reduce, the imported booking's credit) checks for that under its own locks
 before its claim and rolls back; a separate transaction then finishes the
 reopen under the reopen's own order (`lock(1)`, booking row, task re-read, a
-kept hand-back's Payment row), with a claim guarded on OPEN and the outcome it
-read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
-entry written. The door then runs once more; if it finds another, the officer
-is asked to refresh and try again (409). See
+kept hand-back's Payment row, or a late transfer's whose receipt is still at 0,
+which gets its cents back; ALP-1136), with a claim guarded on OPEN, the
+outcome and `neverArrivedReceiptCents` it read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
+entry written. A never-arrived task a newer one has replaced goes back to
+DISMISSED instead, its debt withdrawn again and its receipt left at 0; it names no
+officer as closing it, so no server puts it back again. The door then runs once
+more; if it finds another, the officer is asked to refresh and try again (409). See
 [`INV-PAY-175`](invariants/payment-and-settlement.md#inv-pay-175). Every other
 kind keeps its dismissal.
 

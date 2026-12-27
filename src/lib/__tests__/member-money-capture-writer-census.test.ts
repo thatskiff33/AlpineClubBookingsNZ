@@ -28,6 +28,8 @@ const REVIEWED: Record<string, string> = {
   "src/lib/deposit-settle.ts|raiseDepositBalanceRequest|create|PaymentStatus.PENDING|1": "#5008: a deposit's balance request (R25), PENDING with no instrument; cannot introduce captured cash",
   "src/lib/internet-banking-part-payment-at-cancel.ts|recordPartPaymentInClaim|recordInternetBankingPaymentTransaction|PaymentStatus.SUCCEEDED|1": "W7: recognised part receipt posted after legacy convergence",
   "src/lib/internet-banking-part-payment-at-cancel.ts|recordPartPaymentInClaim|update|PaymentStatus.SUCCEEDED|1": "W7: recognised part receipt posted after legacy convergence",
+  "src/lib/late-cash-never-arrived.ts|putNeverArrivedReceiptBack|update|PaymentStatus.SUCCEEDED|1": "ALP-1136: a reopen gives a late transfer's receipt its cents back, for a debt that is owed again; its own recount posts the row and never collects it",
+  "src/lib/late-cash-never-arrived.ts|takeNeverArrivedReceiptOut|update|PaymentStatus.SUCCEEDED|1": "ALP-1136: a close as never arrived sets the late transfer's receipt to 0; its own recount posts the row down; cannot introduce captured cash",
   "src/lib/organiser-extra-receipt.ts|receipt|create|\"SUCCEEDED\"|1": "M6a: postOrganiserExtraReceipts posts the new cash",
   "src/lib/organiser-extra-receipt.ts|syncOrganiserExtraInvoiceCash|create|computed|1": "M6a: postOrganiserExtraReceipts posts replacement cash",
   "src/lib/organiser-extra-receipt.ts|syncOrganiserExtraInvoiceCash|update|\"FAILED\"|1": "M6a: postOrganiserExtraReceipts reverses the failed row",
@@ -100,6 +102,7 @@ describe("M4b capture-writer census", () => {
       "stripe-webhook-service.ts": ["handleCancelledBookingPaymentSucceeded"],
       "internet-banking-part-payment-at-cancel.ts": ["recordPartPaymentInClaim"],
       "credit-release-ask-close.ts": ["closeCreditReleaseAsksPaidInXero", "recordReleasePaidInXeroCash"],
+      "late-cash-never-arrived.ts": ["recount"],
       "xero-inbound/invoice-paid-effects.ts": ["syncInternetBankingPaymentsForPaidInvoice"],
     };
     for (const [file, functions] of Object.entries(sites)) {

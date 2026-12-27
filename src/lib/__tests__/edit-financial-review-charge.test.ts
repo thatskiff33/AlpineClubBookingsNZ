@@ -1130,7 +1130,7 @@ describe("a completed review that asks the member for money (#3170)", () => {
       paymentId: "payment-1",
       amountCents: 9000,
       store: tx,
-      heldBackByTransaction: new Map(), journal: expect.anything(),
+      heldBackByTransaction: new Map(), journal: expect.anything(), deferTransactionIds: [], // ALP-1136: no other late transfer
     });
     const claim = mocks.manualRefundTaskUpdateMany.mock.calls[0][0];
     expect(claim.data.settlementDirection).toBe("REFUND_TO_MEMBER");

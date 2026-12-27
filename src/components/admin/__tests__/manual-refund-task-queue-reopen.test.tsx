@@ -151,6 +151,14 @@ describe("putting a dismissal back on the queue (#3498 D2)", () => {
     expect(row).not.toHaveTextContent(/\$0\.00/);
   });
 
+  it.each([
+    [true, "The money never arrived. Closed on"],
+    [false, "Raised in error. Closed on"],
+  ])("ALP-1136: tells money that never arrived (%s) from a task raised in error", async (neverArrived, line) => {
+    await renderQueue({ tasks: [], dismissed: [{ ...DISMISSED_ROW, dismissalOutcome: "RAISED_IN_ERROR", neverArrived }], viewerCanViewBookings: true });
+    expect(screen.getByTestId("dismissed-manual-refund-tasks")).toHaveTextContent(line);
+  });
+
   it("offers nothing for a row the officer settled, because that money has moved", async () => {
     // The route lists dismissals only, so a completed row never reaches this
     // card - and the card renders only what it is given. The server refuses one
