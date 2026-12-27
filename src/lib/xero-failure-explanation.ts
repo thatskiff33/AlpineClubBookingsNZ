@@ -390,7 +390,7 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
 
   const invoiceInXero = input.extraInvoice === true && input.invoiceInXero === true;
   const extraInvoice = input.extraInvoice === true && !invoiceInXero;
-  const nothingOfItInXero = extraInvoice && input.nothingOfItInXero === true && input.earlierSendUnanswered !== true;
+  const nothingOfItInXero = extraInvoice && input.nothingOfItInXero === true;
   const row: ExtraInvoice = { extraInvoice, nothingOfItInXero };
   /** ALP-1154: whatever failed this time, an earlier send may have raised the invoice, and the steps for that are added once. */
   const done = (template: Template): XeroFailureExplanation => {
