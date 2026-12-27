@@ -943,13 +943,17 @@ $500 and $200.
    naming a duplicate, counting any since undone in Xero. Reject it if one of
    those already settled the duplicate. If it says Xero holds less than the
    converted credit still in the app, find out why first: this deduction may not
-   explain that. Approval reads the document from Xero again.
+   explain that, yet once it is approved the page may stop listing it. If that
+   money was paid back to the member, deduct that much as well, with an ordinary
+   deduction on their **Account Credit** card. Approval reads the document from
+   Xero again.
 4. The document then lists the amount as **already deducted in the app as a
-   duplicate**. Finance resolves that amount in Xero, before any other part held
-   back there. Do not pay it to the member or use it for something they owe:
-   they still have it, as the grant. At the next refresh the entry clears. If
-   that much had already left Xero, the entry clears without this step, or
-   shows as held back.
+   duplicate**. First convert anything the page still offers for the document and
+   have it approved: once the amount is resolved in Xero, the page offers less.
+   Finance then resolves it there, before any other part held back. Do not pay it
+   to the member or use it for something they owe: they still have it, as the
+   grant. At the next refresh the entry clears. If that much had already left
+   Xero, the entry clears without this step, or shows as held back.
 
 - **It is refused** when it is for more than the member has left of the
   document's credit, while credit is being returned to the document, and while

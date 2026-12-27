@@ -266,7 +266,7 @@ describe("xeroCashCreditMismatches", () => {
     it("once made, asks finance only to resolve that amount in Xero, and nothing at all once they have", () => {
       expect(xeroCashCreditMismatches(document(30_000), after(), contacts)).toEqual([expect.objectContaining({
         kind: "EARLIER_OWN_MONEY_GRANT", cents: 10_000,
-        parts: [{ cents: 10_000, message: expect.stringMatching(/^Already deducted in the app as a duplicate\. Do not convert it or deduct it again, and do not pay it to the member, who still has it as the grant\. Finance only has to resolve this amount of the overpayment in Xero/) }],
+        parts: [{ cents: 10_000, message: expect.stringMatching(/^Already deducted in the app as a duplicate\. Do not convert it or deduct it again, and do not pay it to the member, who still has it as the grant\. First convert anything the page still offers for this overpayment and have it approved: once this part is resolved in Xero, the page offers less\. Finance then only has to resolve this amount of the overpayment in Xero/) }],
       })]);
       expect(conversionRoom(30_000, after()).cents).toBe(0);
       expect(xeroCashCreditMismatches(document(20_000), after(), contacts)).toEqual([]);

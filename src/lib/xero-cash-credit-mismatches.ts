@@ -215,7 +215,7 @@ function earlierGrantMismatch(word: string, heldBack: { approved: number; pendin
   };
   add({
     cents: duplicate?.namedHeldCents ?? 0,
-    message: `Already deducted in the app as a duplicate. Do not convert it or deduct it again, and do not pay it to the member, who still has it as the grant. Finance only has to resolve this amount of the ${word} in Xero, before any other part held back here; this then clears at the next refresh.`,
+    message: `Already deducted in the app as a duplicate. Do not convert it or deduct it again, and do not pay it to the member, who still has it as the grant. First convert anything the page still offers for this ${word} and have it approved: once this part is resolved in Xero, the page offers less. Finance then only has to resolve this amount of the ${word} in Xero, before any other part held back here; this then clears at the next refresh.`,
   });
   add({
     cents: heldBack.approved,

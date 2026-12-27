@@ -43,7 +43,7 @@ export function OverlapMarkDetails({ request }: { request: OverlapMarkDetailFiel
     ? "What has left it outside the app cannot be judged until any credit being returned to it is back and the list is then refreshed from Xero"
     : `${formatCents(figures.leftOutsideAppCents, format)} of the ${word}'s ${formatCents(document.totalCents, format)} had left Xero outside the app, beyond the credit converted from it, and no approved mark or deduction of a duplicate accounts for it`);
   const short = figures?.xeroShortOfCreditCents
-    ? ` Xero also holds ${formatCents(figures.xeroShortOfCreditCents, format)} less than the credit converted from this ${word} that is still in the app. ${isDeduction ? "This deduction may not explain that" : "This mark does not settle that"}: find out why before you approve.`
+    ? ` Xero also holds ${formatCents(figures.xeroShortOfCreditCents, format)} less than the credit converted from this ${word} that is still in the app. ${isDeduction ? "This deduction may not explain that, yet once it is approved the page may stop listing it" : "This mark does not settle that"}: find out why before you approve.${isDeduction ? " If that money was paid back to the member, deduct that much as well, with an ordinary deduction." : ""}`
     : "";
   const grantText = `${formatCents(grant.amountCents, format)} on ${formatPayloadInstantDate(clubTime, creditGrantedAt(grant))}`;
   const documentText = `the Xero ${xeroCashCreditDocumentText(document, format)}`;
