@@ -174,6 +174,8 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     secondInstrumentSettlementConflicts: 0,
     // #4095: corrections a kept settle could not recount; the event fails on them.
     unrecountedCorrectionNoteIds: [] as string[],
+    // ALP-1202: the invoice is paid but its cash could not be read in full, so later cash decided nothing.
+    invoiceCashIncomplete: false,
   };
 
   if (!invoiceId || !isPaidXeroInvoice(invoice)) {
@@ -184,11 +186,12 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   // note sync's allocation write and the outbound allocation completion lock by too.
   const paymentFilter = bankTransferPaymentsOfInvoiceWhere(invoiceId, linkedPaymentIds);
 
-  // #1435: settlement itself is cash-gated, not just credit minting (#1357). Without positive
-  // cash evidence the loop settles NOTHING — no PaymentTransaction/Payment SUCCEEDED flip, no
-  // booking PAID flip, no member credit, no emails.
+  // #1435: settlement itself is cash-gated, not just credit minting (#1357). Without positive cash
+  // evidence the loop settles NOTHING: no payment or booking flip, no member credit, no emails.
   // #5204: overpayment-backed credit the app spent on this invoice is not cash, like its clearing-note echo.
   const appAllocated = await loadInvoiceAppCashAllocations(invoice, appAllocatedBeforeRead);
+  const cashReading = quantifyXeroInvoiceCashCents(invoice, appAllocated);
+  result.invoiceCashIncomplete = !cashReading.complete;
   const cashEvidence = classifyXeroInvoiceCashEvidence(invoice, appAllocated);
   const invoiceHasCashPayment = cashEvidence === "cash";
   if (!invoiceHasCashPayment) {
@@ -234,9 +237,8 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       );
     }
 
-    // Zero-cash PAID (credit-note allocation). Settle nothing — but keep the
-    // linkage the pre-gate loop provided: stamp MISSING invoice identifiers
-    // (never status) on the matched payments and their PRIMARY transactions,
+    // Zero-cash PAID (credit-note allocation). Settle nothing, but stamp MISSING invoice
+    // identifiers (never status) on the matched payments and their PRIMARY transactions,
     // so a later real-cash event for this invoice still matches them
     // (#1357's stale-invoice flow depends on that match). This also covers
     // the multi-payment case syncLinkedPaymentInvoiceMetadata deliberately
@@ -293,11 +295,9 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     return result;
   }
 
-  // #1459: quantified once per invoice; sizes both credit-minting arms below
-  // (already-cancelled and late-capacity-failure). The clamp is per payment —
-  // cash is not apportioned across multiple matched payments, a shape no app
-  // flow produces (group settlements ride their own settlement path).
-  const invoiceCash = { ...quantifyXeroInvoiceCashCents(invoice, appAllocated), listedIds: listedCashIds(invoice, appAllocated) };
+  // #1459: sizes both credit-minting arms below (already-cancelled, late-capacity-failure). The clamp is
+  // per payment: no app flow matches several payments (group settlements ride their own settlement path).
+  const invoiceCash = { ...cashReading, listedIds: listedCashIds(invoice, appAllocated) };
   // #3979: the invoice's total and the credit notes Xero lists as applied to it.
   const invoiceFacts = paidInvoiceFacts(invoice);
   const receiptDate = paidInvoiceReceiptDate(invoice);
