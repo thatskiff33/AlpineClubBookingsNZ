@@ -35,6 +35,7 @@ import sharp from "sharp";
 import { loginPersona } from "../helpers/auth";
 import {
   completeMemberDetailsGateIfShown,
+  datesStepHeading,
   selectCalendarDay,
 } from "../helpers/booking";
 import { personas } from "../helpers/personas";
@@ -93,7 +94,7 @@ async function main(): Promise<void> {
 
     await page.goto("/book", { waitUntil: "load", timeout: 30_000 });
     await completeMemberDetailsGateIfShown(page);
-    await page.getByText("Select Your Dates").waitFor({ state: "visible", timeout: 15_000 });
+    await datesStepHeading(page).waitFor({ state: "visible", timeout: 15_000 });
     await snap(page, "dates step (calendar)", HOLD_LONG);
 
     await selectCalendarDay(page, stay.checkIn);

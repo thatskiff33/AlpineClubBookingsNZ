@@ -35,7 +35,11 @@ test("an officer sees the complete derived booking-money warning on synthetic da
   await page.goto(`/bookings/${UNRECONCILED_BOOKING_ID}`);
 
   const bookingDetail = page.getByTestId("booking-detail-content");
-  const warning = bookingDetail.getByTestId("booking-money-unreconciled");
+  // Visible-filtered: the banner is in the server's HTML, and this route streams
+  // (docs/E2E_PLAYWRIGHT.md, flake invariant 2).
+  const warning = bookingDetail
+    .getByTestId("booking-money-unreconciled")
+    .filter({ visible: true });
   await expect(warning).toBeVisible();
   await expect(warning).toHaveAttribute("data-reconciliation-state", "UNRECONCILED");
   await expect(warning).toHaveAttribute(
