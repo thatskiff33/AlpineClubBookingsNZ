@@ -2454,17 +2454,18 @@ hand-back task OPEN -> DISMISSED, outcome RAISED_IN_ERROR, neverArrivedReceiptCe
   in the same transaction, when the task recorded its payments: a XeroInboundEvent RECEIVED for the invoice
   after the commit: that event run at once; left RECEIVED or FAILED, the inbound job takes it
 DISMISSED -> OPEN: receipt back at its cents and reason, column cleared, debt restored
-  refused when a task raised since the close does not list every payment this one recorded (one that lists them all
-  was sized with the mistake taken off, so both stand)
+  refused when another task may hold its money (`mayHoldMoneyOf`): one raised while this one stood closed so that does
+  not list every payment this one recorded (one that lists them all was sized with the mistake taken off, so both stand)
 OPEN -> COMPLETED (Mark paid) of a late transfer's task: refused when another on the payment is COMPLETED with
-  neverArrivedReceiptCents still set (an older server paid it) and may be for the same transfer
+  neverArrivedReceiptCents still set (an older server paid it) and, by the same rule, this one may hold its money
 ```
 
 A server on the release before does not know this close. What it can leave, and
 how each is read, is in `late-cash-older-server.ts` and the migration's row in
-`BLUE_GREEN_MIGRATION_SAFETY.tsv`: a DISMISSED task that still holds
-`neverArrivedReceiptCents` is read by its newest dismissal audit entry, so one
-closed again there as raised in error counts as dealt with.
+`BLUE_GREEN_MIGRATION_SAFETY.tsv`: a task that still holds
+`neverArrivedReceiptCents` is read by its dismissal and reopen audit entries, so
+one put back there counts as dealt with however that server left it, unless a
+task this release raised in its place may hold the same money.
 
 That marker keeps the highest total an earlier one told of for the invoice. Its
 email is owed until sent, by the same claim, senders and retry as the floor alert

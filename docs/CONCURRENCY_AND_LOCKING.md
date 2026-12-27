@@ -10168,9 +10168,10 @@ against the matrix. No advisory key is added, and no order changes
   (`queueNeverArrivedReread`). After the commit, outside every lock, the door runs
   that event (`rereadInvoiceOfNeverArrivedTask`), or the inbound job does: each
   claims the event first, so one runs it. That delivery is this same settle.
-  For a task that reads as never arrived the settle also reads its dismissal
-  audit entries (`newestDismissReasons`), under the same locks: every writer of
-  one, on either release, holds `lock(1)`, so the newest entry is the last close.
+  For a task that was closed as never arrived the settle also reads its dismissal
+  and reopen audit entries (`readNeverArrivedHistories`), under the same locks:
+  every writer of one, on either release, holds `lock(1)`, so the newest entry is
+  the last act. The reopen and Mark paid read them too, under their `lock(1)`.
   It is a read of committed rows and takes no lock of its own.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
@@ -10281,8 +10282,8 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   appeal's has no close-out, so only its restore posts (#5740). A late bank transfer's
   hand-back takes that row already; closed as "The money never arrived"
   (ALP-1136), its receipt is restored under it before the free cash is read, so
-  the claim's amount is capped by the cash the payment then holds. A task raised
-  in its place since the close, read under the same `lock(1)`, refuses it first.
+  the claim's amount is capped by the cash the payment then holds. A task that may
+  hold its money (`mayHoldMoneyOf`), read under the same `lock(1)`, refuses it first.
   The receipt write comes before the claim, in the same transaction: a lost
   claim throws, so the write rolls back with it. A dismissed task that still
   holds `neverArrivedReceiptCents` under another outcome (an older server closed
