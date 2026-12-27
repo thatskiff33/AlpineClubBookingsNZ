@@ -13,6 +13,7 @@ import {
   type BookingPaymentState,
 } from "@/lib/booking-payment-state";
 import {
+  EDIT_REFUND_HAND_BACK_KEY_PREFIX,
   editRefundHandBackOccurrenceKey,
   OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT,
   OPEN_NON_CANCELLATION_HAND_BACKS_SELECT,
@@ -397,6 +398,12 @@ export async function assertGroupMirrorHandBackWithinUnpromisedCash(
     throw new ManualBookingPaymentError(GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE, 400);
   }
 }
+
+/** Every edit refund hand-back, as a query fragment: `isEditRefundHandBackTask` asks the same of a row. */
+export const EDIT_REFUND_HAND_BACK_WHERE = {
+  kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
+  occurrenceKey: { startsWith: EDIT_REFUND_HAND_BACK_KEY_PREFIX },
+} as const;
 
 /** What a refund appeal's cap reads: hand-back tasks, member credit and (#4124) the payment's card refunds. */
 export type RefundAppealCapDb = Pick<PrismaClient, "manualRefundTask" | "memberCredit" | "payment">;

@@ -2,10 +2,10 @@ import { type Prisma } from "@prisma/client";
 
 import { formatBookingReference } from "@/lib/booking-reference";
 import type { ClubFormat } from "@/lib/club-format";
-import { openHandBackCents } from "@/lib/edit-refund-hand-back";
+import { EDIT_REFUND_HAND_BACK_WHERE, openHandBackCents } from "@/lib/edit-refund-hand-back";
 import { isLaterTransfersTask, LATER_CASH_HAND_BACK_KEY_PREFIX } from "@/lib/late-cash-task-marks";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
-import { CANCELLATION_HAND_BACK_WHERE, EDIT_REFUND_HAND_BACK_WHERE, REFUND_REQUEST_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
+import { CANCELLATION_HAND_BACK_WHERE, REFUND_REQUEST_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { formatCents } from "@/lib/utils";
 
 /**
