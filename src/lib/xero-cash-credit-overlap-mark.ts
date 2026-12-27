@@ -39,6 +39,7 @@ import { formatCents } from "@/lib/utils";
 import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents, type DuplicateAdvice, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
 import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
+import { DEDUCTION_NOT_CANCELLED_WHERE } from "@/lib/xero-cash-credit-grant-deductions";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 
 export const OVERLAP_MARK_NOT_FOUND_MESSAGE = "That mark was not found.";
@@ -118,7 +119,7 @@ async function unnamedDeductionsSinceGrant(db: Prisma.TransactionClient, request
         reviewedAt: { gte: creditGrantedAt(grant) },
         AND: [
           { OR: deductionReachesDuplicate([memberId, grant.memberId], overlapXeroCashCreditId) },
-          { OR: [{ deductionCorrection: { is: null } }, { deductionCorrection: { is: { status: { not: "CANCELLED" } } } }] },
+          DEDUCTION_NOT_CANCELLED_WHERE,
         ],
       },
       _sum: { amountCents: true },

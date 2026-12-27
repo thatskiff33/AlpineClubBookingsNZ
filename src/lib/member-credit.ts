@@ -1066,14 +1066,12 @@ export async function createAdminAdjustmentRequest(
   const grantMemberId = await namedGrantMemberId(prisma, named);
 
   try {
-    let sentAgain = false;
-    const request = await prisma.$transaction(async (tx) => {
+    const { request, sentAgain } = await prisma.$transaction(async (tx) => {
       await lockAdjustmentLedgers(tx, memberId, grantMemberId);
 
       // The same named deduction sent twice at once: the first now waits, and would refuse its own replay below.
       const sent = named && await findAdminAdjustmentRequestByIdempotencyKey(adminId, idempotencyKey, tx);
-      sentAgain = Boolean(sent);
-      if (sent) return sent;
+      if (sent) return { request: sent, sentAgain: true };
 
       // #5682: before the insert, whose keys would refuse an unknown grant or document without saying why.
       if (mark) await assertOverlapMarkRequestable(tx, { ...mark, memberId, amountCents }, format);
@@ -1103,7 +1101,7 @@ export async function createAdminAdjustmentRequest(
         tx
       );
 
-      return createdRequest;
+      return { request: createdRequest, sentAgain: false };
     });
     if (sentAgain) return replay(request, "Admin credit adjustment request replayed after its first copy was saved");
 
@@ -1187,7 +1185,7 @@ export async function reviewAdminAdjustmentRequest(
   const conversion = decision === "APPROVE" ? await readConversionBeforeApproval({ requestId, memberId, adminId }) : null;
   // #5527: the receipt account's Xero code, read before the transaction like every settings read.
   const receipt = decision === "APPROVE" ? await readReceiptBeforeApproval(requestId) : null;
-  const grantMemberId = decision === "APPROVE" ? await namedGrantMemberIdOfRequest(prisma, requestId) : null;
+  const grantMemberId = decision === "APPROVE" ? await namedGrantMemberIdOfRequest(prisma, { requestId, memberId }) : null;
   const journal = await resolveAdjustmentReviewJournal(decision);
 
   const result = await prisma.$transaction(async (tx) => {

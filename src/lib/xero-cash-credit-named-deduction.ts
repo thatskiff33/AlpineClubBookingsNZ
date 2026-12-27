@@ -73,10 +73,10 @@ export async function namedGrantMemberId(db: GrantDb, names: OverlapNames | null
   return grant?.memberId ?? null;
 }
 
-/** {@link namedGrantMemberId} for a stored request, before its approval's transaction. */
-export async function namedGrantMemberIdOfRequest(db: GrantDb, requestId: string): Promise<string | null> {
+/** {@link namedGrantMemberId} for a member's waiting request, before its approval's transaction. Null for any other, which the approval refuses. */
+export async function namedGrantMemberIdOfRequest(db: GrantDb, { requestId, memberId }: { requestId: string; memberId: string }): Promise<string | null> {
   const request = await db.adminCreditAdjustmentRequest.findUnique({
-    where: { id: requestId },
+    where: { id: requestId, memberId, status: "PENDING" },
     select: { amountCents: true, overlapGrantRequest: { select: { memberId: true } } },
   });
   return request && request.amountCents < 0 ? request.overlapGrantRequest?.memberId ?? null : null;
