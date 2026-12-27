@@ -2454,10 +2454,9 @@ export async function processQueuedXeroOutboxOperations(options?: {
         // deliberately BEFORE the subscription-charge error exposure below, so a genuinely un-attempted operation leaves
         // its charge exactly as the enqueue left it (QUEUED / INVOICE_CREATED, errors cleared), which is the truth.
         //
-        // #5228: "the same queued work" means the queued request. The refund
-        // note, booking and group invoices (and others) saved their execution
-        // request over it before the refused call; left so, the next pass could
-        // not claim or send the row and skipped it for ever. The give-back keeps
+        // #5228: "the same queued work" means the queued request. The refund note, booking and group invoices
+        // (and others) saved their execution request over it before the refused call; left so, the next pass
+        // could not claim or send the row and skipped it for ever. The give-back keeps
         // a request that is still a queued one for the row's queue type (a
         // handler's checkpoint), else lays `claimedRequest` back over what the
         // handler recorded, in the same guarded write; with neither, the row

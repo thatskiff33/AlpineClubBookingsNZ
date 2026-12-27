@@ -708,7 +708,6 @@ export async function getXeroRecordActivity(
   // #6010: as the operations list marks them.
   const heldCardNotes = await readHeldCardNoteRows(operations, await resolveFailedXeroOperationStates(operations.filter((row) => row.status === "FAILED")));
 
-  const now = new Date();
   const mappedOperations: XeroRecordActivityOperation[] = operations.map((operation) => {
     const retryMeta = getXeroOperationRetryMeta(operation);
     const scopeRecord =
@@ -752,7 +751,7 @@ export async function getXeroRecordActivity(
       supported: retryMeta.supported,
       reason: retryMeta.reason,
       ...heldCardNoteFields(heldCardNotes.get(operation.id)),
-      staleRunning: isStaleRunningXeroOperation(operation, now),
+      staleRunning: isStaleRunningXeroOperation(operation),
       manuallyResolvedAt: toIsoString(operation.manuallyResolvedAt),
     };
   });
