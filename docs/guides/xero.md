@@ -1010,18 +1010,23 @@ To finish, answer the rest by name, then put back what was taken twice:
 1. If you marked it because of the ordinary deduction, withdraw that mark.
 2. Click **Deduct the duplicate** for what the page asks, and have it approved.
 3. Work out what to put back. Add up every deduction for this duplicate: the
-   ordinary one and each one by name. Take off the duplicate itself, which is the
-   part of the grant that was also converted. What is left was taken twice. If
-   nothing is left, put nothing back.
+   ordinary one and each one by name. Then take off:
+   - the duplicate itself: the approved grants for this money plus what was
+     converted from this document, less the document's total, and never more than
+     was converted
+   - any of this document's money paid back to the member
+   - anything already put back.
+
+   What is left was taken twice. If nothing is left, put nothing back.
 4. Put that amount back:
-   - Add it as **Goodwill** credit on the member's **Account Credit** card. In
-     the reason, name the deduction it puts back.
    - If the ordinary deduction took credit from another overpayment or
-     prepayment, first convert again there what the page offers, up to the
-     amount to put back. If the page says to convert once something finishes,
-     wait for that. Add only the rest as Goodwill credit. There is a rest when a
-     grant still holds that room back, or when the other one is the app's own
-     receipt, which never converts.
+     prepayment, first convert again there what the page offers, up to what the
+     deduction took from there and never more than the amount to put back. If the
+     page says to convert once something finishes, wait for that.
+   - Add the rest as **Goodwill** credit on the member's **Account Credit**
+     card. In the reason, name the deduction it puts back. That includes what a
+     grant still holds back on the other document, and anything taken from the
+     app's own receipt, which never converts.
 5. Finance resolves the amount deducted by name in Xero, as for any deduction by
    name. If you added Goodwill credit for another overpayment or prepayment,
    finance also resolves that much on that one, without paying it to the member.
@@ -1031,10 +1036,11 @@ Use Goodwill even where the deduction took the member's own money. A new
 treasurer can move the amount to another account in Xero.
 
 For example, a member overpaid $400 and holds $100 of goodwill. $300 of the
-overpayment was converted, and $300 of it was also granted, so $200 is the
-duplicate. An ordinary $100 deduction took the goodwill. The page asks for $200,
-so deduct $200 by name. The deductions come to $300, so put $100 back. The member
-ends with $500: the $400 they paid and the $100 goodwill.
+overpayment was converted, and $300 of it was also granted. The duplicate is
+$300 plus $300 less $400, so $200. An ordinary $100 deduction took the goodwill.
+The page asks for $200, so deduct $200 by name. The deductions come to $300, so
+put $100 back. The member ends with $500: the $400 they paid and the $100
+goodwill.
 
 The sum is the same if the member has spent some of the converted credit. Say
 they had spent $150 of it, so the page asked for only $150. The deductions then

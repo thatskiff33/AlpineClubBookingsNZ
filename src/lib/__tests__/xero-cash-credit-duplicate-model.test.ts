@@ -61,6 +61,8 @@ class Overpayment {
   /** Held-back money finance settled in Xero, and named deductions it resolved there. */
   settled = 0;
   namedResolved = 0;
+  /** What of the held-back money finance settled by paying the member, who then has it twice. */
+  paidBack = 0;
   onBookings = 0;
   unrecorded = 0;
   unrecordedLeftXero = false;
@@ -145,9 +147,20 @@ class Overpayment {
     this.settled += cents - named;
   }
 
+  /** Finance settled the last of it by paying the member. */
+  payBack(cents: number) {
+    this.paidBack += cents;
+    this.excess += cents;
+  }
+
+  /** What may be marked as sorted: settled in Xero, and not by paying the member. */
+  get sorted() {
+    return this.settled - this.paidBack;
+  }
+
   /** All the page can rightly ask for. */
   get explained() {
-    return Math.max(0, this.excess + this.ordinaryElsewhere + this.settled - this.marked);
+    return Math.max(0, this.excess + this.ordinaryElsewhere + this.sorted - this.marked);
   }
 }
 
@@ -188,7 +201,7 @@ function step(paid: Overpayment, random: () => number): string | null {
       const cents = some(duplicate?.markable ?? 0);
       if (!duplicate || cents <= 0) return null;
       const markedAs = (reason: MarkReason) => paid.marks.reduce((sum, mark) => sum + (mark.reason === reason ? mark.cents : 0), 0);
-      const reason: MarkReason = cents <= paid.settled - markedAs("settled") ? "settled" : cents <= paid.ordinaryElsewhere - markedAs("ordinary") ? "ordinary" : "mistake";
+      const reason: MarkReason = cents <= paid.sorted - markedAs("settled") ? "settled" : cents <= paid.ordinaryElsewhere - markedAs("ordinary") ? "ordinary" : "mistake";
       if (reason === "mistake" && random() < 0.8) return null;
       paid.marks.push({ grant: duplicate.grant, cents, reason });
       return `mark ${cents} (${reason})`;
@@ -202,8 +215,11 @@ function step(paid: Overpayment, random: () => number): string | null {
     case 4: {
       const cents = some(paid.openInXero);
       if (cents <= 0) return null;
+      const settledBefore = paid.settled;
       paid.resolve(cents, random() < 0.5);
-      return `resolve ${cents} in Xero`;
+      const paidBack = random() < 0.3 ? paid.settled - settledBefore : 0;
+      paid.payBack(paidBack);
+      return `resolve ${cents} in Xero, ${paidBack} of it paid to the member`;
     }
     case 5: {
       const cents = some(Math.min(paid.free, 100 * $));
@@ -234,7 +250,7 @@ function follow(paid: Overpayment, log: string[]) {
     // Spent since: none of it is left to take, which the page says too. An ordinary deduction does the rest.
     if (paid.free === 0) return true;
     const markable = duplicates.find((duplicate) => duplicate.markable > 0);
-    const settledUnmarked = paid.settled - markedAs("settled");
+    const settledUnmarked = paid.sorted - markedAs("settled");
     // An ordinary deduction that took the whole duplicate off is a reason to mark too, until a deduction names it.
     const ordinaryUnmarked = paid.excess === 0 && !advice.markLimited ? paid.ordinaryElsewhere - markedAs("ordinary") : 0;
     if (markable && settledUnmarked + ordinaryUnmarked > 0) {
@@ -248,9 +264,10 @@ function follow(paid: Overpayment, log: string[]) {
     if (duplicate) {
       paid.deductByName(duplicate.grant, duplicate.deductible);
       log.push(`follow: named ${duplicate.deductible}`);
-      const beyond = paid.takenCents - paid.duplicateCents;
+      const beyond = paid.takenCents - paid.duplicateCents - paid.paidBack;
       if (beyond > 0) {
         paid.putBack(beyond);
+        expect(paid.excess, `put back too much: ${log.join("; ")}`).toBe(0);
         log.push(`follow: put back ${beyond}`);
       }
       continue;
