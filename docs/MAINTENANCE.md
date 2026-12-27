@@ -4026,17 +4026,26 @@ The live check requires an approved or paid sales credit note matching the
 recorded contact, currency, amount and invoices. A missing, voided, deleted,
 never-retired or already-undone note is refused. So is a retirement overtaken
 by replacement cover or another note still waiting to be made: settle that
-operation and check the records before trying again. Two refusals name an item
+operation and check the records before trying again. Three refusals name an item
 on the refund list to settle first:
 
 - **A hand-back raised after the note was retired**, where the payment's records
   do not show the note's refund. For a refund request's note it is always
   refused, whatever the records show. The hand-back may have been worked out
-  without the refund, so paying it as well could refund the member twice. A
-  hand-back raised for a later bank transfer does not count: it is worked out
-  from that transfer alone.
+  without the refund, so paying it as well could refund the member twice.
   Dismiss it as **Raised in error**, undo the retirement, then put it back on
-  the queue if the member is still owed it.
+  the queue if the member is still owed it. A later bank transfer's own
+  hand-back does not stop the undo: it is worked out from that transfer alone,
+  so leave it on the list and pay it as usual.
+- **A refund from a change to the booking**, whenever it was raised, where that
+  refund, the note and every other refund sent or still to send come to more
+  than was paid. For example, $400 was paid and $360 refunded; a night cut while
+  the note was retired hands back $200, though only $40 is left. Dismiss it as
+  **Raised in error**, then undo the retirement, and have the treasurer check
+  whether any of it is still owed. Once the booking is cancelled the list does
+  not let you dismiss it: do not send it, and have the treasurer correct the
+  cancelled booking first. One that still fits what was paid does not stop the
+  undo.
 - **A Refund to re-confirm item raised for another credit note**, where the app
   cannot tell whether it is the same refund. The message says what to do if it
   is: void the retired note in Xero and answer that item with a new credit note,

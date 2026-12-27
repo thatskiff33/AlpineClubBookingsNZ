@@ -84,6 +84,9 @@ export const AWAITS_REFUND_NOTE_ANSWER_LABEL = "Waiting for an officer";
 /** #5678 (`INV-PAY-189`): where an officer finds Undo retirement, and what it does. Syncing alone keeps the retirement. */
 const UNDO_RETIREMENT_WHERE = "on the note's open item or on the booking's Sync from Xero now list. The app checks the note against Xero first and closes any open re-confirmation item for you.";
 
+/** #5678: the same for a card refund's note, which has a row on Stuck States and never an item to re-confirm. */
+const UNDO_CARD_RETIREMENT_WHERE = `on the note's row under "${CARD_REFUND_VOIDS_TITLE}" on Stuck States, or on the booking's Sync from Xero now list. The app checks the note against Xero first.`;
+
 /** #5678: the officer's own Undo replaces the maintainer-only route. */
 export const RETIRED_NOTE_UNDO_GUIDANCE = `If Xero holds the original note after all, use Undo retirement, ${UNDO_RETIREMENT_WHERE}`;
 
@@ -143,19 +146,21 @@ export function handMadeNoteAlreadyRecordedMessage(creditNoteNumber: string): st
 /**
  * #5233 (`INV-PAY-172`, PR #5648 review): THE refusal of a hand-made note whose link on this payment an operator
  * retired because Xero did not hold it, worded for each door that records one: the #4162 answer (`answer`), a voided
- * card note's (#6010, `card-answer`) and "Resolve by hand" (`resolve`). Xero never voided it, and the one refund must not get a second note, so it says
- * neither. Names the note by number, never its id.
+ * card note's (#6010, `card-answer`), "Resolve by hand" (`resolve`) and the maintainer's command for a historical card
+ * refund (`card-repair`, #5678). Xero never voided it, and the one refund must not get a second note, so it says neither.
+ * Names the note by number, never its id.
  */
 export function handMadeNoteRetiredMessage(creditNoteNumber: string, door: HandMadeNoteDoor): string {
-  return `Credit note ${creditNoteNumber} ${RETIRED_NOTE_HELD_IN_XERO_NOW}, so it cannot record this refund and nothing was recorded. ${KEEP_RETIRED_NOTE[door]} and use Undo retirement instead, ${UNDO_RETIREMENT_WHERE}`;
+  return `Credit note ${creditNoteNumber} ${RETIRED_NOTE_HELD_IN_XERO_NOW}, so it cannot record this refund and nothing was recorded. ${KEEP_RETIRED_NOTE[door]} and use Undo retirement instead, ${door.startsWith("card-") ? UNDO_CARD_RETIREMENT_WHERE : UNDO_RETIREMENT_WHERE}`;
 }
 
-/** Where an officer types the number of a credit note they made in Xero. */
-export type HandMadeNoteDoor = "answer" | "card-answer" | "resolve";
+/** Where someone types the number of a credit note they made in Xero. */
+export type HandMadeNoteDoor = "answer" | "card-answer" | "card-repair" | "resolve";
 
 const KEEP_RETIRED_NOTE: Record<HandMadeNoteDoor, string> = {
   answer: "Do not make a new credit note in Xero or choose a fresh one for this refund: a second note would record the one refund twice. Leave this item open",
   "card-answer": "Do not have a new credit note made for this refund, here or in Xero: a second note would record the one refund twice. Leave this credit note on the list",
+  "card-repair": "Do not make a new credit note in Xero for this refund: a second note would record the one refund twice. Leave this refund out of the command",
   resolve: "Do not make a new credit note in Xero for this refund: a second note would record the one refund twice. Leave this job unresolved",
 };
 

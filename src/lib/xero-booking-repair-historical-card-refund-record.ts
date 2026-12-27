@@ -261,7 +261,7 @@ async function refuseNoteAlreadyRecorded(
     where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: note.creditNoteId },
     select: { localModel: true, localId: true, role: true, metadata: true },
   });
-  refuseRetiredOwnRefundNote(links, { paymentId, creditNoteNumber: note.creditNoteNumber, door: "resolve" });
+  refuseRetiredOwnRefundNote(links, { paymentId, creditNoteNumber: note.creditNoteNumber, door: "card-repair" });
   const recordedByRow = await tx.xeroSyncOperation.findFirst({
     where: creditNoteCreateRowsRecordingWhere(note.creditNoteId),
     select: { id: true },
