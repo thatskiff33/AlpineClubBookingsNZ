@@ -8,7 +8,7 @@
  * mount over whatever the previous mount left in `sessionStorage`, which is
  * exactly what following a link out of `/book` and back does.
  */
-import { act, renderHook, waitFor } from "@/lib/__tests__/support/club-time-render";
+import { act, cleanup, renderHook, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { madeUpPressKey } from "@/lib/__tests__/support/made-up-press-key";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -56,6 +56,7 @@ vi.mock("@/components/lodge-select", () => ({
 vi.mock("sonner", () => ({ toast: { info: vi.fn() } }));
 
 import { signOutMember } from "@/lib/member-sign-out";
+import { stayNotChecked } from "@/lib/stay-check-refusal-copy";
 import { useBookingWizard } from "@/app/(authenticated)/book/_hooks/use-booking-wizard";
 
 const STORAGE_KEY = "booking-wizard-work";
@@ -123,7 +124,15 @@ function stubFetch({
   exceptionReply = null,
   availabilityDelayMs = 0,
   workPartyJoin = null,
+  availabilityReplies = [],
+  policyReplies = [],
+  subscriptionAnswers = null,
 }: {
+  /** Answers the first checks of the dates get, before the ordinary one. */
+  availabilityReplies?: Array<() => Response>;
+  policyReplies?: Array<() => Response>;
+  /** Holds the subscription answer until this settles. */
+  subscriptionAnswers?: Promise<void> | null;
   /** What `GET /api/work-parties/wp-1` answers a Join visit, or null for a 404. */
   workPartyJoin?: { lodgeId: string; checkIn: string; checkOut: string } | null;
   policyValid?: boolean;
@@ -138,6 +147,8 @@ function stubFetch({
   exceptionReply?: (() => Response | Promise<Response>) | null;
 } = {}) {
   const calls: Array<{ url: string; body: unknown }> = [];
+  const nextAvailability = [...availabilityReplies];
+  const nextPolicy = [...policyReplies];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     calls.push({
@@ -170,6 +181,7 @@ function stubFetch({
       });
     }
     if (u.includes("/api/member/subscription-status")) {
+      await subscriptionAnswers;
       return jsonResponse({
         status: subscriptionStatus,
         seasonDisplay: "2026",
@@ -185,10 +197,12 @@ function stubFetch({
       if (availabilityDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, availabilityDelayMs));
       }
-      return jsonResponse({ lodgeCapacity: 20, nightDetails: [] });
+      const next = nextAvailability.shift();
+      return next ? next() : jsonResponse({ lodgeCapacity: 20, nightDetails: [] });
     }
     if (u.includes("/api/booking-policies/check")) {
-      return jsonResponse({ valid: policyValid, message: "Choose different dates" });
+      const next = nextPolicy.shift();
+      return next ? next() : jsonResponse({ valid: policyValid, message: "Choose different dates" });
     }
     if (u.includes("/api/bookings/quote")) {
       return jsonResponse({
@@ -790,5 +804,139 @@ describe("the booking wizard keeps the member's work in this tab (#4950)", () =>
       expect(navigation.push).not.toHaveBeenCalled();
       expect(storedRecord()).toMatchObject({ lodgeId: "lodge-b", guests: [SELF, FRIEND] });
     });
+  });
+});
+
+/**
+ * ALP-1234: the check that runs on return can fail while the dates are still
+ * good. The way on is to choose the same dates again, and that is not a new stay.
+ */
+describe("choosing the same dates again after the check on return failed (ALP-1234)", () => {
+  const PER_GUEST_DATES = savedWork({
+    step: "review",
+    perGuestDatesEnabled: true,
+    guests: [
+      { ...SELF, stayStart: CHECK_IN, stayEnd: CHECK_OUT },
+      { ...FRIEND, stayStart: CHECK_IN, stayEnd: "2026-08-02" },
+    ],
+    useCredit: true,
+    requestedRoomId: "room-1",
+    attendingWorkParty: true,
+    selectedWorkPartyEventId: "event-1",
+  });
+  const CHOSEN_NIGHTS = savedWork({
+    multiDateRangesEnabled: true,
+    guests: [SELF, { ...FRIEND, nights: [CHECK_IN] }],
+  });
+  const dropped = () => {
+    throw new TypeError("Failed to fetch");
+  };
+  const overLimit = () =>
+    Response.json({ error: "Too many requests. Please try again later." }, { status: 429 });
+
+  type Failure = [string, NonNullable<Parameters<typeof stubFetch>[0]>, string];
+  const FAILURES: Failure[] = [
+    ["a dropped beds check", { availabilityReplies: [dropped] }, stayNotChecked("beds")],
+    ["a rate-limited beds check", { availabilityReplies: [overLimit] }, stayNotChecked("beds", 429)],
+    ["a dropped rules check", { policyReplies: [dropped] }, stayNotChecked("rules")],
+    ["a rate-limited rules check", { policyReplies: [overLimit] }, stayNotChecked("rules", 429)],
+  ];
+
+  /** Kept work whose check on return failed: on the dates, told why, nothing lost. */
+  async function returnedWithFailedCheck(work: SavedWizardWork, [, answers, says]: Failure) {
+    saveWizardWork(work);
+    const calls = stubFetch({ rooms: [{ id: "room-1", name: "Room 1", bedCount: 4 }], ...answers });
+    const { result } = renderHook(() => useBookingWizard());
+    await waitFor(() => expect(result.current.error).toBe(says));
+    expect(result.current).toMatchObject({
+      step: "dates",
+      checkIn: CHECK_IN,
+      checkOut: CHECK_OUT,
+      guests: work.guests,
+      restoredWorkNotice: "kept",
+    });
+    return { result, calls };
+  }
+
+  const kept = ({ guests, perGuestDatesEnabled, multiDateRangesEnabled, useCredit, notes, requestedRoomId, attendingWorkParty, selectedWorkPartyEventId }: SavedWizardWork) =>
+    ({ guests, perGuestDatesEnabled, multiDateRangesEnabled, useCredit, notes, requestedRoomId, attendingWorkParty, selectedWorkPartyEventId });
+
+  it.each(FAILURES)("keeps each guest's own dates and the rest after %s", async (...failure) => {
+    const { result } = await returnedWithFailedCheck(PER_GUEST_DATES, failure);
+    await act(async () => result.current.handleDateSelect(CHECK_IN, CHECK_OUT));
+    expect(result.current).toMatchObject({ step: "guests", error: "", ...kept(PER_GUEST_DATES) });
+  });
+
+  it.each(FAILURES)("keeps each guest's chosen nights after %s", async (...failure) => {
+    const { result } = await returnedWithFailedCheck(CHOSEN_NIGHTS, failure);
+    await act(async () => result.current.handleDateSelect(CHECK_IN, CHECK_OUT));
+    expect(result.current).toMatchObject({ step: "guests", error: "", ...kept(CHOSEN_NIGHTS) });
+  });
+
+  it.each(FAILURES)("still clears each guest's own dates for different dates after %s", async (...failure) => {
+    const { result } = await returnedWithFailedCheck(PER_GUEST_DATES, failure);
+    await act(async () => result.current.handleDateSelect("2026-08-01", "2026-08-04"));
+    expect(result.current).toMatchObject({ step: "guests", perGuestDatesEnabled: false, useCredit: false });
+    expect(result.current.guests).toEqual([SELF, FRIEND]);
+  });
+
+  it("keeps them when the check fails again, and across a reload that stays on the dates", async () => {
+    const failure: Failure = [
+      "two dropped checks",
+      { availabilityReplies: [dropped, dropped] },
+      stayNotChecked("beds"),
+    ];
+    const { result } = await returnedWithFailedCheck(PER_GUEST_DATES, failure);
+    await act(async () => result.current.handleDateSelect(CHECK_IN, CHECK_OUT));
+    expect(result.current).toMatchObject({ step: "dates", error: stayNotChecked("beds"), guests: PER_GUEST_DATES.guests });
+    await waitFor(() => expect(storedRecord()).toMatchObject({ step: "dates", guests: PER_GUEST_DATES.guests }));
+    cleanup();
+
+    const { result: reloaded } = renderHook(() => useBookingWizard());
+    await waitFor(() => expect(reloaded.current.subscriptionStatus).not.toBeNull());
+    await waitFor(() => expect(reloaded.current.checkIn).toBe(CHECK_IN));
+    await act(async () => reloaded.current.handleDateSelect(CHECK_IN, CHECK_OUT));
+    expect(reloaded.current).toMatchObject({ step: "guests", ...kept(PER_GUEST_DATES) });
+  });
+
+  it("does not check the dates again by itself", async () => {
+    const { calls } = await returnedWithFailedCheck(PER_GUEST_DATES, FAILURES[1]!);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls.filter((call) => call.url.includes("/api/availability/check"))).toHaveLength(1);
+  });
+
+  it("leaves the dates up, as any pick does, when the rules turn out not to be met", async () => {
+    const { result } = await returnedWithFailedCheck(PER_GUEST_DATES, [
+      "a dropped rules check",
+      { policyReplies: [dropped], policyValid: false },
+      stayNotChecked("rules"),
+    ]);
+    await act(async () => result.current.handleDateSelect(CHECK_IN, CHECK_OUT));
+    expect(result.current).toMatchObject({
+      step: "dates",
+      error: "Choose different dates",
+      checkIn: CHECK_IN,
+      checkOut: CHECK_OUT,
+      restoredWorkNotice: "kept",
+    });
+  });
+
+  it("does not put the kept dates back over ones chosen before the check on return began", async () => {
+    let answerSubscription = () => {};
+    saveWizardWork(savedWork({ step: "review" }));
+    const calls = stubFetch({
+      subscriptionAnswers: new Promise<void>((resolve) => {
+        answerSubscription = resolve;
+      }),
+    });
+    const { result } = renderHook(() => useBookingWizard());
+    await waitFor(() => expect(result.current.checkIn).toBe(CHECK_IN));
+    await act(async () => result.current.handleDateSelect("2026-09-05", "2026-09-07"));
+    expect(result.current.step).toBe("guests");
+
+    await act(async () => answerSubscription());
+    await waitFor(() => expect(result.current.subscriptionStatus).not.toBeNull());
+    expect(result.current).toMatchObject({ step: "guests", checkIn: "2026-09-05", checkOut: "2026-09-07" });
+    expect(calls.some((call) => call.url.includes("/api/availability/check") && call.url.includes(CHECK_IN))).toBe(false);
   });
 });

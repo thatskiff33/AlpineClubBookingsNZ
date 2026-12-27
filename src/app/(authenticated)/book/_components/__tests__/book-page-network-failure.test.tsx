@@ -76,15 +76,24 @@ function jsonResponse(body: unknown, ok = true) {
   return { ok, status: ok ? 200 : 400, json: async () => body } as Response;
 }
 
-/** `createRejects` counts how many create posts lose their reply; `limitFirstStay` answers 429 to the first check for free beds. */
-function stubFetch(opts: { quoteRejects?: number; createRejects?: number; limitFirstStay?: boolean }) {
-  let limited = opts.limitFirstStay;
+/** `createRejects` counts how many create posts lose their reply; `firstCheck` answers the first call to one of the date checks. */
+function stubFetch(opts: {
+  quoteRejects?: number;
+  createRejects?: number;
+  firstCheck?: { address: string; answer: () => Response };
+}) {
+  let firstCheck = opts.firstCheck;
   let quoteRejects = opts.quoteRejects ?? 0;
   let createRejects = opts.createRejects ?? 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: { method?: string }) => {
       const u = String(url);
+      if (firstCheck && u.includes(firstCheck.address)) {
+        const { answer } = firstCheck;
+        firstCheck = undefined;
+        return answer();
+      }
       if (u.includes("/api/lodges")) {
         return jsonResponse({ lodges: [{ id: "lodge-1", name: "Alpine Lodge", active: true }] });
       }
@@ -115,10 +124,6 @@ function stubFetch(opts: { quoteRejects?: number; createRejects?: number; limitF
         });
       }
       if (u.includes("/api/availability/check")) {
-        if (limited) {
-          limited = false;
-          return Response.json({ error: "Too many requests. Please try again later." }, { status: 429 });
-        }
         return jsonResponse({ minAvailable: 10, nightDetails: [] });
       }
       if (u.includes("/api/booking-policies/check")) return jsonResponse({ valid: true });
@@ -155,16 +160,61 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("keeps a rate-limited stay on dates and lets the member retry the same stay", async () => {
-  stubFetch({ limitFirstStay: true });
+const NOT_CHECKED = "could not be checked. Check your connection, then choose the dates again. If this keeps happening, reload the page.";
+const TOO_MANY = "because too many checks were made in a short time. Wait a minute, then choose the dates again.";
+
+/**
+ * ALP-1186: the guests step with no warning reads as "these dates are fine", so
+ * every check that did not answer keeps the member on the dates and says which.
+ */
+describe.each([
+  {
+    check: "the check for free beds",
+    address: "/api/availability/check",
+    notChecked: `The free beds for these dates ${NOT_CHECKED}`,
+    tooMany: `We could not check the free beds for these dates, ${TOO_MANY}`,
+    noAnswer: { minAvailable: 10 },
+  },
+  {
+    check: "the check of the booking rules",
+    address: "/api/booking-policies/check",
+    notChecked: `The booking rules for these dates ${NOT_CHECKED}`,
+    tooMany: `We could not check the booking rules for these dates, ${TOO_MANY}`,
+    noAnswer: {},
+  },
+])("$check is refused or cannot be read", ({ address, notChecked, tooMany, noAnswer }) => {
+  it.each<[string, () => Response, string]>([
+    ["a 403 with a reason", () => Response.json({ error: "Two-factor verification required" }, { status: 403 }), "Two-factor verification required"],
+    ["a 403 with no reason", () => Response.json({ error: "Forbidden" }, { status: 403 }), notChecked],
+    ["a 429", () => Response.json({ error: "Too many requests. Please try again later." }, { status: 429 }), tooMany],
+    ["a 500", () => Response.json({ error: "Internal server error" }, { status: 500 }), notChecked],
+    ["a 502 that is not JSON", () => new Response("<html>Bad gateway</html>", { status: 502 }), notChecked],
+    ["a 200 that is not JSON", () => new Response("<html>Sign in to the wifi</html>"), notChecked],
+    ["a 200 with no answer in it", () => Response.json(noAnswer), notChecked],
+    ["a dropped connection", () => { throw new TypeError("Failed to fetch"); }, notChecked],
+  ])("%s: stays on the dates, says so, and takes the same dates again", async (_name, answer, says) => {
+    stubFetch({ firstCheck: { address, answer } });
+    render(<BookPage />);
+    fireEvent.click(await screen.findByText("pick test dates"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(says));
+    expect(screen.queryByText("add test guest")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("pick test dates"));
+    expect(await screen.findByText("add test guest")).toBeEnabled();
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+  });
+});
+
+it("still shows the club's own rule when the dates do not meet it", async () => {
+  stubFetch({
+    firstCheck: {
+      address: "/api/booking-policies/check",
+      answer: () => Response.json({ valid: false, message: "Saturday stays need two nights.", exceptionReview: null }),
+    },
+  });
   render(<BookPage />);
   fireEvent.click(await screen.findByText("pick test dates"));
-  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/could not check the free beds.*wait a minute, then choose the dates again/i));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Saturday stays need two nights."));
   expect(screen.queryByText("add test guest")).not.toBeInTheDocument();
-  expect(screen.queryByText("Continue to waitlist")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText("pick test dates"));
-  expect(await screen.findByText("add test guest")).toBeEnabled();
-  expect(screen.getByRole("alert")).toBeEmptyDOMElement();
 });
 
 describe("the booking wizard after a dropped connection (#4942)", () => {

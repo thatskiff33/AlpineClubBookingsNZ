@@ -84,7 +84,7 @@ import {
   type ExceptionRequestSubmitResult,
 } from "@/components/booking/send-exception-request";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
-import { STAY_CHECK_RATE_LIMITED } from "@/lib/stay-check-refusal-copy";
+import { stayNotChecked } from "@/lib/stay-check-refusal-copy";
 import {
   formatCapacityShortMessage,
   getCapacityShortNights,
@@ -98,6 +98,7 @@ import {
   REVIEW_REASON_MISSING_MESSAGE,
   REVIEW_REASON_MISSING_WAITLIST_MESSAGE,
 } from "../_lib/review-reason-missing";
+import { checkBookingRules, checkFreeBeds } from "../_lib/stay-checks";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import {
   type AvailablePromoCode,
@@ -440,13 +441,11 @@ export function useBookingWizard() {
    * another lodge's number.
    *
    * NULL IS "NOT KNOWN FOR THIS LODGE", and it is a real state rather than a
-   * defensive one. Switching lodges clears it, and a REFUSED availability check
-   * clears it too — a member who is not eligible to book a lodge gets a refusal
-   * on every date they pick, and the guests step is reachable through that
-   * branch, so an earlier statement that "the date step replaces this with the
-   * right lodge's value before the guests step can be reached" was not true. A
-   * stale denominator is a confidently wrong number; null is an honestly unknown
-   * one, and `partySizeCeiling` below says what is done about it.
+   * defensive one. Switching lodges clears it, and so does a check of the dates
+   * that did not answer, which keeps the member on the dates step (ALP-1186). A
+   * reply that states no capacity can still open the guests step with it unknown.
+   * A stale denominator is a confidently wrong number; null is an honestly
+   * unknown one, and `partySizeCeiling` below says what is done about it.
    */
   const [resolvedLodgeCapacity, setResolvedLodgeCapacity] = useState<number | null>(
     lodgeCapacity,
@@ -1507,20 +1506,28 @@ export function useBookingWizard() {
   }
 
   async function handleDateSelect(ci: string, co: string) {
-    await selectDates(ci, co, false);
+    // The member's own choice outranks kept work still waiting to resume.
+    restoredDatesRef.current = null;
+    setRestoredStepTarget(null);
+    await selectDates(ci, co, { keepPartyDates: ci === checkIn && co === checkOut });
   }
 
   /**
    * Check the chosen dates and move to the guests step. Resolves true only when
-   * it did move there. `keepGuestStayRanges` is for restoring kept work
-   * (#4950), whose per-guest ranges were chosen for these very dates; a fresh
-   * pick clears them because they belong to the dates being replaced.
+   * it did move there; a check that did not answer stays on the dates and says
+   * so, whichever check it was (ALP-1186).
+   *
+   * `keepPartyDates` leaves each guest's own dates, and the credit tick, alone.
+   * They were chosen for these very dates when kept work resumes (#4950) and when
+   * the member chooses the dates already on the page again, which is the way on
+   * after a check that failed (ALP-1234). Any other pick clears them, because
+   * they belong to the dates being replaced. `resuming` is kept work alone: its
+   * dates go when the rules no longer allow them.
    */
   async function selectDates(
     ci: string,
     co: string,
-    keepGuestStayRanges: boolean,
-    advance = true,
+    { keepPartyDates, resuming = false, advance = true }: { keepPartyDates: boolean; resuming?: boolean; advance?: boolean },
   ): Promise<boolean> {
     if (!scopedLodgeId) {
       returnToUnresolvedLodge();
@@ -1531,11 +1538,11 @@ export function useBookingWizard() {
     dateSelectionAbortRef.current?.abort();
     const controller = new AbortController();
     dateSelectionAbortRef.current = controller;
-    const ownsSelection = () =>
-      sequence === dateSelectionSequenceRef.current &&
-      activeScopedLodgeIdRef.current === requestedLodgeId;
     const lostSelectionOwnership = () => {
-      if (ownsSelection()) return false;
+      if (
+        sequence === dateSelectionSequenceRef.current &&
+        activeScopedLodgeIdRef.current === requestedLodgeId
+      ) return false;
       if (activeScopedLodgeIdRef.current === null) returnToUnresolvedLodge();
       return true;
     };
@@ -1545,54 +1552,31 @@ export function useBookingWizard() {
     setError("");
     setGuestProfileBlocks([]);
     setMemberNightConflicts([]);
-    discardPrice({ keepCredit: keepGuestStayRanges });
-    if (!keepGuestStayRanges) {
+    discardPrice({ keepCredit: keepPartyDates });
+    if (!keepPartyDates) {
       setPerGuestDatesEnabled(false);
       setGuests((current) => clearGuestStayRanges(current));
     }
     setActiveWorkPartyEvents([]);
     setWorkPartyError("");
     setWorkPartyClearedNotice(null);
-    const ciStr = ci;
-    const coStr = co;
-    const lodgeParam = `&lodgeId=${encodeURIComponent(requestedLodgeId)}`;
+    const stay = { checkIn: ci, checkOut: co, lodgeId: requestedLodgeId };
 
     try {
       // One sequence and one abort signal own both dependent reads, so a second
       // date pick invalidates the first just as decisively as a lodge switch.
-      const res = await fetch(
-        `/api/availability/check?checkIn=${ciStr}&checkOut=${coStr}${lodgeParam}`,
-        { signal: controller.signal },
-      );
+      const beds = await checkFreeBeds(stay, controller.signal);
       if (lostSelectionOwnership()) return false;
-      if (res.ok) {
-        const data = await res.json();
-        if (lostSelectionOwnership()) return false;
-        setAvailabilityNightDetails(data.nightDetails || []);
-        // The selected lodge's own capacity (#2930). Only ever overwritten by a
-        // real number, so a malformed response leaves the previous value rather
-        // than collapsing the party ceiling to zero or NaN.
-        if (typeof data.lodgeCapacity === "number") {
-          setResolvedLodgeCapacity(data.lodgeCapacity);
-        }
-      } else {
-        // Refused or failed: BOTH halves of the subtraction become unknown (#2930).
-        setAvailabilityNightDetails([]);
-        setResolvedLodgeCapacity(null);
-        // ALP-1213: stay on the dates, as Guests with no warning reads as "beds are free".
-        if (res.status === 429) throw new ApiRefusalError(STAY_CHECK_RATE_LIMITED);
-      }
+      setAvailabilityNightDetails(beds.nightDetails);
+      // The selected lodge's own capacity (#2930). Only ever overwritten by a
+      // real number, so a reply without one leaves the previous value rather
+      // than collapsing the party ceiling to zero or NaN.
+      if (beds.lodgeCapacity !== null) setResolvedLodgeCapacity(beds.lodgeCapacity);
 
-      const policyRes = await fetch(
-        `/api/booking-policies/check?checkIn=${ciStr}&checkOut=${coStr}${lodgeParam}`,
-        { signal: controller.signal },
-      );
+      const rules = await checkBookingRules(stay, controller.signal);
       if (lostSelectionOwnership()) return false;
-      if (policyRes.ok) {
-        const policyData = await policyRes.json();
-        if (lostSelectionOwnership()) return false;
-        recordCancellationSchedule(requestedLodgeId, ci, policyData.cancellationSchedule);
-        if (!policyData.valid) {
+      recordCancellationSchedule(requestedLodgeId, ci, rules.cancellationSchedule);
+      if (rules.notMet !== null) {
         // #2562: the date precheck must not strand a member before they can
         // describe the party that the officer would review. Reuse the ONE
         // fail-closed exception-door reader against the server's frozen review:
@@ -1601,34 +1585,33 @@ export function useBookingWizard() {
         // This does NOT open the request door. The action is still set only from
         // the authoritative POST /api/bookings refusal after the member reviews
         // and confirms the exact proposal.
-          const reviewable = readExceptionOffer({
-            code: "MINIMUM_STAY_VIOLATION",
-            error: policyData.message,
-            exceptionReview: policyData.exceptionReview,
-          });
-          if (!reviewable) {
-            setError(policyData.message);
-            if (keepGuestStayRanges) {
-              workPersistence.noteDatesDropped();
-              setCheckIn(null);
-              setCheckOut(null);
-              setPerGuestDatesEnabled(false);
-              setMultiDateRangesEnabled(false);
-              setGuests((current) => clearGuestNights(clearGuestStayRanges(current)));
-              setStep("dates");
-            }
-            return false;
+        const reviewable = readExceptionOffer({
+          code: "MINIMUM_STAY_VIOLATION",
+          error: rules.notMet,
+          exceptionReview: rules.exceptionReview,
+        });
+        if (!reviewable) {
+          setError(rules.notMet);
+          if (resuming) {
+            workPersistence.noteDatesDropped();
+            setCheckIn(null);
+            setCheckOut(null);
+            setPerGuestDatesEnabled(false);
+            setMultiDateRangesEnabled(false);
+            setGuests((current) => clearGuestNights(clearGuestStayRanges(current)));
+            setStep("dates");
           }
+          return false;
         }
       }
-      if (!ownsSelection()) return false;
       if (advance) setStep("guests");
       return advance;
-    } catch (requestError) {
-      if (requestError instanceof DOMException && requestError.name === "AbortError") return false;
-      if (!lostSelectionOwnership()) {
-        setError(refusalMessageOr(requestError, "Failed to check availability. Please try again."));
-      }
+    } catch (refusal) {
+      if (controller.signal.aborted || lostSelectionOwnership()) return false;
+      // These dates are unchecked: BOTH halves of the subtraction are unknown (#2930).
+      setAvailabilityNightDetails([]);
+      setResolvedLodgeCapacity(null);
+      setError(refusalMessageOr(refusal, stayNotChecked("beds")));
       return false;
     } finally {
       if (dateSelectionAbortRef.current === controller) {
@@ -1799,7 +1782,7 @@ export function useBookingWizard() {
   const resumeRestoredDates = useEffectEvent(
     (restored: NonNullable<typeof restoredDatesRef.current>) => {
       const advance = restored.advance && !bookingBlockedBySubscription;
-      void selectDates(restored.checkIn, restored.checkOut, true, advance).then(
+      void selectDates(restored.checkIn, restored.checkOut, { keepPartyDates: true, resuming: true, advance }).then(
         (advanced) => {
           if (advanced && restored.requote) setRestoredRequotePending(true);
           if (!advanced) setRestoredStepTarget(null);
