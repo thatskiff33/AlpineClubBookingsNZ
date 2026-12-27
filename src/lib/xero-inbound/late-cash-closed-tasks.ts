@@ -63,6 +63,8 @@ export type LateCashTaskRow = {
   neverArrivedReceiptCents: number | null;
   /** Read from its audit entries, not a column: since when its receipt has held nothing (`asOlderServerLeft`). */
   neverArrivedSince?: Date;
+  /** Read from its audit entries too: the cents its put-backs took off it that a refund request had taken (`readRequestTookCents`). */
+  requestTookCents?: number;
 };
 
 type ReceiptRow = Parameters<typeof neverArrivedReceiptCountedCorrections>[0] & { id: string };
@@ -81,6 +83,13 @@ export const isClosedAsNeverArrived = (task: Pick<LateCashTaskRow, "status" | "d
 
 /** The approved refund requests on the payment: one pays a dismissed hand-back's money after all. */
 export const approvedAppeals = (tasks: readonly LateCashTaskRow[]) => tasks.filter((task) => isRefundRequestHandBackTask(task) && !isDismissed(task));
+
+/**
+ * What refund requests took from the cancellation's own tasks that went back for less (ALP-1218): dealt with, whatever
+ * became of the request. Not of a task closed as never arrived, which dealt with no money.
+ */
+export const requestTookCentsOf = (tasks: readonly LateCashTaskRow[]) =>
+  tasks.filter((task) => isCancellationOwnHandBack(task) && !isClosedAsNeverArrived(task)).reduce((sum, task) => sum + (task.requestTookCents ?? 0), 0);
 
 /** Whether the invoice still lists every payment it did when the task was raised. False when either list is unknown. */
 function stillListed(task: LateCashTaskRow, listedIds: readonly string[] | null): boolean {
@@ -133,13 +142,14 @@ function pastHolder(holder: LateCashTaskRow, listedIds: readonly string[] | null
 /**
  * The next task's key. Once a task was closed as never arrived, a total can come round again as other money: a mistake
  * left in Xero counted towards an earlier total, and now it is gone and a real payment of its size is there. So a key
- * is not the end of it when its task never arrived either, was raised before the latest such close whose payments have
- * left the invoice, or was raised for payments the invoice no longer lists: the key then names that task, and what is
- * owed is still only the cash above everything dealt with. A close whose payments are all still listed uncounts nothing
- * new, because its cents come off the invoice's cash as well.
+ * is not the end of it when its task never arrived either, was raised before the latest such close whose payments are no
+ * longer all listed, or are not known, or was raised for payments the invoice no longer lists: the key then names that
+ * task, and what is owed is still only the cash above everything dealt with. A close whose payments are all still listed
+ * uncounts nothing new, because its cents come off the invoice's cash as well.
  *
  * With none closed so, one key for each total stands, whatever the payments: nothing a task was raised for has been
- * uncounted, so a total held already can only owe again what an officer's reopen lowered it by.
+ * uncounted, so a total held already can only owe again what an officer's reopen lowered it by, and only the part of
+ * that which no refund request took (`requestTookCentsOf`).
  */
 export function nextLaterCashOccurrenceKey(tasks: readonly LateCashTaskRow[], paymentId: string, cash: InvoiceCash): string {
   const latest = latestNeverArrivedClose(tasks);
@@ -171,7 +181,8 @@ export function receiptsAsPutBack<R extends { id: string; amountCents: number; r
  * The cash that rests only on tasks closed as "Raised in error" whose payments
  * have changed since, or were never recorded; null when none does. `cashCents` is
  * this booking's share, `handledCents` everything dealt with, both as the settle
- * sized them. Cents an approved refund request covers are not in question.
+ * sized them. Cents an approved refund request covers are not in question: it
+ * covers first what it took from a task put back for less, as the settle counts it.
  */
 export function restingOnClosedTasks(input: { tasks: readonly LateCashTaskRow[]; cash: InvoiceCash; cashCents: number; handledCents: number }): LateCashClosedTaskNotice | null {
   const { tasks, cash, cashCents, handledCents } = input;
@@ -179,7 +190,7 @@ export function restingOnClosedTasks(input: { tasks: readonly LateCashTaskRow[];
   const changed = closed.filter(
     (task) => isLateCashHandBack(task) && task.dismissalOutcome === ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR && !stillListed(task, listedIdsOf(cash)),
   );
-  const uncoveredCents = Math.min(raisedCentsOf(changed), Math.max(0, raisedCentsOf(closed) - raisedCentsOf(approvedAppeals(tasks))));
+  const uncoveredCents = Math.min(raisedCentsOf(changed), Math.max(0, raisedCentsOf(closed) + requestTookCentsOf(tasks) - raisedCentsOf(approvedAppeals(tasks))));
   const restingCents = Math.min(cashCents, handledCents) - (handledCents - uncoveredCents);
   if (restingCents <= 0) return null;
   return { taskIds: changed.map((task) => task.id), taskCents: raisedCentsOf(changed), restingCents, listedIds: cash.listedIds ? [...cash.listedIds] : null };
