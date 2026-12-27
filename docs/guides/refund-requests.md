@@ -146,8 +146,9 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    card refund is what lowered it, the review shows "Less $X of card refund not
    yet made for this payment (retrying, or stopped and listed on Stuck states)."
    under **Max refundable**, never more than it actually took off. The member's
-   own appeal form uses the same limit, and tells the member how much card refund
-   is still owed back to them.
+   own appeal form uses the same limit, and tells the member that a card refund
+   still owed back to them is left out of it. It gives the amount unless the
+   appeals listed above it already do, or list one it cannot be added up with.
 
    **A group joiner's booking the organiser paid for by card is refunded to the
    organiser's card (#3956).** When a group organiser paid for everyone in one

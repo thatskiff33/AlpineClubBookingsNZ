@@ -118,6 +118,8 @@ export function BookingLifecycleActions({
           description={refundAppealDescription}
           organiserCardRefund={organiserCardAppeal}
           cardRefundOwedCents={appealCardRefundOwedCents}
+          // A new array on every refresh, so the list is read again with the page.
+          pageAppeals={booking.refundRequests.map(({ status }) => ({ status }))}
         />
       )}
       {mayReadAppeals && !hasAppeals && maxRefundableCents <= 0 && appealCardRefundOwedCents > 0 && (
@@ -126,7 +128,7 @@ export function BookingLifecycleActions({
         // ALP-1201: with an appeal made, the list above says it instead, so it
         // can leave out a figure the list already gives.
         <p className="text-sm text-muted-foreground">
-          {appealCardRefundOwedMemberNote(money.cents(appealCardRefundOwedCents), true)}
+          {appealCardRefundOwedMemberNote(appealCardRefundOwedCents, [], true, money.cents)}
         </p>
       )}
     </>

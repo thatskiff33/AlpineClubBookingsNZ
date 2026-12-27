@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
 import { bindClubFormat } from "@/lib/club-format-bound";
@@ -43,19 +44,13 @@ const PENDING = appeal("pending", "PENDING");
 const NEW_APPEAL = { name: "Request Refund Appeal" };
 const GROUP_REFUND_WAIT = /you can appeal once it has been made/;
 
-/** The page's lifecycle section, with the appeals the page loaded also what the route answers. */
-function draw({
-  appeals = [],
-  maxRefundableCents = 0,
-  cardRefundOwedCents = 0,
-  paymentStatus = "PARTIALLY_REFUNDED",
-  organiserCardAppealPending = false,
-  viewerId = OWNER_ID,
-  role = "USER",
-  bookingStatus = "CANCELLED",
-  isDeleted = false,
-}: {
+/** An approved appeal with these figures, none of it refunded yet. */
+const owing = (id: string, fields: object) => appeal(id, "APPROVED", { approvedAmountCents: 10_000, refundedAmountCents: 0, ...fields });
+
+interface Drawn {
   appeals?: Appeal[];
+  /** What the route answers, where it is not the appeals the page loaded. */
+  answer?: () => Promise<unknown>;
   maxRefundableCents?: number;
   cardRefundOwedCents?: number;
   paymentStatus?: string | null;
@@ -64,8 +59,22 @@ function draw({
   role?: string;
   bookingStatus?: string;
   isDeleted?: boolean;
-}) {
-  const fetchMock = vi.fn(async () => ({ json: async () => appeals }));
+}
+
+/** The page's lifecycle section, with the appeals the page loaded also what the route answers. */
+function section({
+  appeals = [],
+  answer = async () => appeals,
+  maxRefundableCents = 0,
+  cardRefundOwedCents = 0,
+  paymentStatus = "PARTIALLY_REFUNDED",
+  organiserCardAppealPending = false,
+  viewerId = OWNER_ID,
+  role = "USER",
+  bookingStatus = "CANCELLED",
+  isDeleted = false,
+}: Drawn) {
+  const fetchMock = vi.fn(async () => ({ json: answer }));
   vi.stubGlobal("fetch", fetchMock);
   const booking = {
     id: "bk-1",
@@ -82,7 +91,7 @@ function draw({
     session: { user: { id: viewerId, role: role === "ADMIN" ? "ADMIN" : "MEMBER", accessRoles: [{ role }] } } as never,
     booking,
   });
-  const { container } = render(
+  const element = (
     <BookingLifecycleActions
       booking={booking}
       viewer={viewer}
@@ -94,9 +103,17 @@ function draw({
       backHref="/bookings"
       money={bindClubFormat(CLUB_FORMAT_TEST)}
       organiserCardAppealPending={organiserCardAppealPending}
-    />,
+    />
   );
-  return { container, fetchMock };
+  return { element, fetchMock };
+}
+
+function draw(drawn: Drawn) {
+  const { element, fetchMock } = section(drawn);
+  const { container, rerender } = render(element);
+  /** The page refreshed in place: its props are new, and the control stays mounted. */
+  const refresh = (next: Drawn) => rerender(section(next).element);
+  return { container, fetchMock, refresh };
 }
 
 afterEach(() => {
@@ -166,6 +183,23 @@ describe("who and what sees no appeal list", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // With no appeal made, the page itself says a card refund is owed, and only where an appeal could be read.
+  it.each([
+    ["a booking that is not cancelled", { bookingStatus: "PAID" }],
+    ["a deleted booking", { viewerId: "admin-1", role: "ADMIN", isDeleted: true }],
+    ["a guest on the booking", { viewerId: "guest-1" }],
+  ])("says nothing of a card refund owed, with no appeal made: %s", (_what, options) => {
+    const { container } = draw({ cardRefundOwedCents: 2_500, ...options });
+
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("CONTROL: says it to the owner of a cancelled booking", () => {
+    draw({ cardRefundOwedCents: 2_500 });
+
+    expect(screen.getByText("$25.00 of card refund is still owed back to you, so there is nothing more to appeal for while that refund is outstanding.")).toBeInTheDocument();
+  });
+
   it("CONTROL: a Full Admin acting for the member reads the list", async () => {
     draw({ appeals: [OLDER], viewerId: "admin-1", role: "ADMIN" });
 
@@ -182,36 +216,72 @@ describe("the notes read together with the list", () => {
     expect(screen.queryByText(GROUP_REFUND_WAIT)).not.toBeInTheDocument();
   });
 
-  it("gives a card refund's figure once when an appeal in the list already carries it", async () => {
-    const waitingOnCard = appeal("on-card", "APPROVED", { approvedAmountCents: 2_500, refundedAmountCents: 0, cardPendingAmountCents: 2_500 });
-    draw({ appeals: [waitingOnCard], cardRefundOwedCents: 2_500 });
+  // One refund is never read as two, nor a figure given that the lines above cannot be added up to.
+  const NOTES: Array<[string, Appeal[], number, string, string]> = [
+    [
+      "no card refund listed",
+      [NEWER],
+      2_500,
+      "$25.00 of card refund is still owed back to you, so there is nothing more to appeal for while that refund is outstanding.",
+      "$25.00 of card refund is still owed back to you, so it is not part of this maximum.",
+    ],
+    [
+      "one appeal gives it all",
+      [owing("on-card", { approvedAmountCents: 2_500, cardPendingAmountCents: 2_500 })],
+      2_500,
+      "There is nothing more to appeal for while the card refund above is outstanding.",
+      "The card refund above is not part of this maximum.",
+    ],
+    [
+      "two appeals give it all between them",
+      [owing("a", { cardPendingAmountCents: 1_000 }), owing("b", { cardPendingAmountCents: 9_000 })],
+      10_000,
+      "There is nothing more to appeal for while the card refund above is outstanding.",
+      "The card refund above is not part of this maximum.",
+    ],
+    [
+      "the appeals give more than the figure, which a bank refund promised has capped",
+      [owing("a", { cardPendingAmountCents: 2_000 }), owing("b", { cardPendingAmountCents: 5_000 })],
+      6_000,
+      "There is nothing more to appeal for while the card refund above is outstanding.",
+      "The card refund above is not part of this maximum.",
+    ],
+    [
+      "an appeal gives part of it, beside bank money",
+      [owing("mixed", { approvedAmountCents: 32_000, cardPendingAmountCents: 2_000, bankOrCashOwedAmountCents: 30_000 })],
+      5_000,
+      "In all, $50.00 of card refund is still owed back to you, including any card refund shown above, so there is nothing more to appeal for while that refund is outstanding.",
+      "In all, $50.00 of card refund is still owed back to you, including any card refund shown above, so it is not part of this maximum.",
+    ],
+    [
+      "an old appeal lists a card refund no row tracks, which the figure leaves out",
+      [owing("old", { approvedAmountCents: 2_500, cardUntrackedAmountCents: 2_500 })],
+      4_000,
+      "There is nothing more to appeal for while a card refund on this booking is still owed back to you.",
+      "A card refund on this booking that is still owed back to you is not part of this maximum.",
+    ],
+    [
+      "that beside an appeal which gives it all",
+      [owing("old", { cardUntrackedAmountCents: 2_500 }), owing("on-card", { cardPendingAmountCents: 4_000 })],
+      4_000,
+      "There is nothing more to appeal for while a card refund on this booking is still owed back to you.",
+      "A card refund on this booking that is still owed back to you is not part of this maximum.",
+    ],
+  ];
 
-    expect(await screen.findByText("There is nothing more to appeal for while the card refund above is outstanding.")).toBeInTheDocument();
-    expect(screen.getAllByText(/\$25\.00/)).toHaveLength(1);
-  });
+  it.each(NOTES)("says why there is no new appeal: %s", async (_case, appeals, cardRefundOwedCents, atZero) => {
+    draw({ appeals, cardRefundOwedCents });
 
-  it.each([
-    ["two appeals both waiting on their card refund", [1_000, 9_000]],
-    ["one appeal beside another card refund on the payment", [6_000]],
-  ])("gives the whole card refund as a total that counts what the list shows: %s", async (_case, amounts) => {
-    const appeals = amounts.map((cents) =>
-      appeal(`on-card-${cents}`, "APPROVED", { approvedAmountCents: cents, refundedAmountCents: 0, cardPendingAmountCents: cents }),
-    );
-    draw({ appeals, cardRefundOwedCents: 10_000 });
-
-    expect(
-      await screen.findByText("In all, $100.00 of card refund is still owed back to you, including what is shown above, so there is nothing more to appeal for while it is outstanding."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(atZero)).toBeInTheDocument();
     expect(screen.getAllByText(/nothing more to appeal for/)).toHaveLength(1);
   });
 
-  it("names a card refund no appeal in the list carries, and says it is a card refund", async () => {
-    draw({ appeals: [NEWER], cardRefundOwedCents: 2_500 });
+  it.each(NOTES)("says what the form's maximum leaves out: %s", async (_case, appeals, cardRefundOwedCents, _atZero, inForm) => {
+    draw({ appeals, cardRefundOwedCents, maxRefundableCents: 7_500 });
+    fireEvent.click(await screen.findByRole("button", NEW_APPEAL));
 
-    expect(
-      await screen.findByText("$25.00 of card refund is still owed back to you, so there is nothing more to appeal for while that refund is outstanding."),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText(/nothing more to appeal for/)).toHaveLength(1);
+    expect(screen.getByText(inForm)).toBeInTheDocument();
+    expect(screen.getAllByText(/part of this maximum/)).toHaveLength(1);
   });
 
   it("shows the group refund's wait once beside an appeal already decided", async () => {
@@ -219,5 +289,60 @@ describe("the notes read together with the list", () => {
 
     expect(await screen.findByText("Reason of declined")).toBeInTheDocument();
     expect(screen.getAllByText(GROUP_REFUND_WAIT)).toHaveLength(1);
+  });
+});
+
+describe("the list does not load", () => {
+  const FAILED = async () => Promise.reject(new TypeError("Failed to fetch"));
+  const NOT_LOADED = "We could not load the refund appeals already made for this booking. Reload the page to see them.";
+
+  it("still says how much card refund is owed", async () => {
+    draw({ appeals: [OLDER], answer: FAILED, cardRefundOwedCents: 2_500 });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(NOT_LOADED);
+    expect(screen.getByText("$25.00 of card refund is still owed back to you, so there is nothing more to appeal for while that refund is outstanding.")).toBeInTheDocument();
+  });
+
+  it("says the appeal waits instead, where the page knows of one", async () => {
+    draw({ appeals: [PENDING], answer: FAILED, cardRefundOwedCents: 2_500, maxRefundableCents: 0 });
+
+    expect(await screen.findByText(/Your refund appeal is pending review/)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(NOT_LOADED);
+    expect(screen.queryByText(/still owed back/)).not.toBeInTheDocument();
+  });
+
+  it("offers no second appeal beside one the page knows of", async () => {
+    draw({ appeals: [PENDING], answer: FAILED, maxRefundableCents: 5_000 });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(NOT_LOADED);
+    expect(screen.queryByRole("button", NEW_APPEAL)).not.toBeInTheDocument();
+  });
+});
+
+describe("the page refreshes in place", () => {
+  const decided = (status: Appeal["status"]) => ({ ...PENDING, status, adminNotes: "Decided since." });
+
+  it("reads the list again when an appeal is declined, which changes neither figure, and never empties it meanwhile", async () => {
+    const { refresh } = draw({ appeals: [PENDING] });
+    expect(await screen.findByText(/pending review/)).toBeInTheDocument();
+
+    let answer = (_requests: Appeal[]) => {};
+    refresh({ appeals: [decided("REJECTED")], answer: () => new Promise((resolve) => (answer = resolve)) });
+    await act(async () => {});
+    expect(screen.getByText("Reason of pending")).toBeInTheDocument();
+
+    await act(async () => answer([decided("REJECTED")]));
+    expect(screen.getByText("Decided since.")).toBeInTheDocument();
+    expect(screen.queryByText(/pending review/)).not.toBeInTheDocument();
+  });
+
+  it("says a list that then fails to load was not loaded, rather than leave the old one up", async () => {
+    const { refresh } = draw({ appeals: [PENDING] });
+    expect(await screen.findByText(/pending review/)).toBeInTheDocument();
+
+    refresh({ appeals: [decided("APPROVED")], answer: async () => ({ error: "Unavailable" }) });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("We could not load the refund appeals");
+    expect(screen.queryByText(/pending review/)).not.toBeInTheDocument();
   });
 });

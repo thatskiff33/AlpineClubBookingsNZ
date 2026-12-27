@@ -18,8 +18,6 @@ import { formatCents } from "@/lib/utils"
 import { useClubFormat } from "@/components/club-format-provider"
 import { ORGANISER_CARD_APPEAL_CEILING_NOTE } from "@/lib/group-organiser-paid"
 import {
-  APPEAL_CARD_REFUND_LISTED_MEMBER_NOTE,
-  appealCardRefundOwedInAllMemberNote,
   appealCardRefundOwedMemberNote,
   memberAppealLines,
   type MemberAppealOutcome,
@@ -42,6 +40,8 @@ interface RefundAppealButtonProps {
   organiserCardRefund?: boolean
   /** #4124: a card refund not yet made that the maximum nets; shown to the owner only (0 hides it). */
   cardRefundOwedCents?: number
+  /** ALP-1201: the appeals as the page last read them. The list is read again when they are, and one waiting is known here if that fails. */
+  pageAppeals?: readonly { status: string }[]
 }
 
 /** The outcome figures are absent on a request just sent, whose answer does not carry them. */
@@ -81,6 +81,7 @@ export function RefundAppealButton({
   maxRefundableCents,
   organiserCardRefund = false,
   cardRefundOwedCents = 0,
+  pageAppeals,
   description = "If you believe you are entitled to a larger refund, you can submit an appeal for review.",
 }: RefundAppealButtonProps) {
   const format = useClubFormat()
@@ -104,34 +105,42 @@ export function RefundAppealButton({
   // #4124: the card refund line, when shown, also describes the amount box.
   const amountHint = useFieldHint(cardRefundOwedCents > 0 ? CARD_REFUND_NOTE_ID : undefined)
 
+  // ALP-1201: read again when the page refreshes in place, or an appeal since decided stays "pending" beside a page that
+  // says otherwise. What was read stays up until the answer comes; an answer overtaken by a later read is dropped.
   useEffect(() => {
+    let overtaken = false
+    const show = (requests: RefundRequestData[] | null) => {
+      if (overtaken) return
+      setExistingRequests(requests ?? [])
+      setListFailed(requests === null)
+      setLoading(false)
+    }
     fetch(`/api/bookings/${bookingId}/refund-request`)
       .then((res) => res.json())
-      .then((data) => {
-        // A refusal is an object, and only a list is the server's own answer.
-        if (Array.isArray(data)) setExistingRequests(data)
-        else setListFailed(true)
-      })
-      .catch(() => setListFailed(true))
-      .finally(() => setLoading(false))
-  }, [bookingId])
+      // A refusal is an object, and only a list is the server's own answer.
+      .then((data) => show(Array.isArray(data) ? data : null))
+      .catch(() => show(null))
+    return () => {
+      overtaken = true
+    }
+  }, [bookingId, maxRefundableCents, cardRefundOwedCents, pageAppeals])
 
-  const hasPending = existingRequests.some((r) => r.status === "PENDING")
+  const isPending = (request: { status: string }) => request.status === "PENDING"
+  const hasPending = existingRequests.some(isPending) || (listFailed && Boolean(pageAppeals?.some(isPending)))
   const canAppeal = maxRefundableCents > 0
   // The maximum can reach zero while the form is open: the form and its error close, and stay closed if it rises again.
-  if (!canAppeal && (showForm || error)) {
+  // Only as it changes, so the answer to an appeal sent just before is still shown.
+  const [couldAppeal, setCouldAppeal] = useState(canAppeal)
+  if (couldAppeal !== canAppeal) {
+    setCouldAppeal(canAppeal)
     setShowForm(false)
     setError("")
   }
-  const listNotLoaded = `${APPEALS_NOT_LOADED} ${canAppeal ? "Reload the page before sending a new one." : "Reload the page to see them."}`
-  const shownError = listFailed ? listNotLoaded : error
-  // The most any one appeal's own line gives of the card refund still owed.
-  const listedCardRefundCents = Math.max(0, ...existingRequests.map((r) => r.cardPendingAmountCents ?? 0))
-  const cardRefundOwedAmount = formatCents(cardRefundOwedCents, format)
+  const listNotLoaded = `${APPEALS_NOT_LOADED} ${canAppeal && !hasPending ? "Reload the page before sending a new one." : "Reload the page to see them."}`
+  const cardRefundNote = appealCardRefundOwedMemberNote(cardRefundOwedCents, existingRequests, !canAppeal, (cents) => formatCents(cents, format))
 
   async function handleSubmit() {
     setError("")
-    setListFailed(false)
     const body: Record<string, unknown> = { reason }
     if (requestedAmount.trim()) {
       /*
@@ -175,7 +184,9 @@ export function RefundAppealButton({
       setError(reply.message)
       return
     }
-    setExistingRequests((prev) => [reply.body as unknown as RefundRequestData, ...prev])
+    const sent = reply.body as unknown as RefundRequestData
+    // A refresh during the send can have read it already.
+    setExistingRequests((prev) => [sent, ...prev.filter((request) => request.id !== sent.id)])
     toast.success("Your refund appeal has been submitted. We'll review it and get back to you.")
     setShowForm(false)
     setReason("")
@@ -229,18 +240,20 @@ export function RefundAppealButton({
           </div>
         )}
 
-        {shownError && (
+        {/* Both are said: a refusal must not take away that the list was never read. */}
+        {[listFailed && listNotLoaded, error].filter(Boolean).map((message) => (
           // `role="alert"` (#2685 review): this banner carries the refusal for a
           // refund amount a member typed, and without it a screen-reader user
           // pressing Submit heard nothing at all — the message was drawn and
           // never announced.
           <div
+            key={String(message)}
             role="alert"
             className="bg-destructive/10 text-destructive px-3 py-2 rounded-md text-sm"
           >
-            {shownError}
+            {message}
           </div>
-        )}
+        ))}
 
         {!showForm && !hasPending && canAppeal && (
           <div>
@@ -253,15 +266,9 @@ export function RefundAppealButton({
           </div>
         )}
 
-        {/* #4124: why no appeal is offered, said only of a list that loaded and holds none still waiting. */}
-        {!canAppeal && !hasPending && !listFailed && cardRefundOwedCents > 0 && (
-          <p className="text-sm text-muted-foreground">
-            {listedCardRefundCents >= cardRefundOwedCents
-              ? APPEAL_CARD_REFUND_LISTED_MEMBER_NOTE
-              : listedCardRefundCents > 0
-                ? appealCardRefundOwedInAllMemberNote(cardRefundOwedAmount)
-                : appealCardRefundOwedMemberNote(cardRefundOwedAmount, true)}
-          </p>
+        {/* #4124: why no appeal is offered. A list that did not load names no refund, so the note gives the whole figure. */}
+        {!canAppeal && !hasPending && cardRefundOwedCents > 0 && (
+          <p className="text-sm text-muted-foreground">{cardRefundNote}</p>
         )}
 
         {hasPending && (
@@ -270,7 +277,7 @@ export function RefundAppealButton({
           </p>
         )}
 
-        {showForm && (
+        {showForm && !hasPending && (
           <div className="space-y-3 border-t pt-4">
             <div className="space-y-2">
               <Label htmlFor="reason">Reason for appeal</Label>
@@ -301,9 +308,7 @@ export function RefundAppealButton({
                 <p className="text-xs text-muted-foreground">{ORGANISER_CARD_APPEAL_CEILING_NOTE}</p>
               )}
               {cardRefundOwedCents > 0 && (
-                <p id={CARD_REFUND_NOTE_ID} className="text-xs text-muted-foreground">
-                  {appealCardRefundOwedMemberNote(cardRefundOwedAmount, false)}
-                </p>
+                <p id={CARD_REFUND_NOTE_ID} className="text-xs text-muted-foreground">{cardRefundNote}</p>
               )}
             </div>
 
