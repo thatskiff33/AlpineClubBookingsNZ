@@ -563,6 +563,9 @@ const TRANSACTION_OPENERS = [
   // #3911: a voided note's un-refund with no proof of capture runs the
   // recount's re-read of the note's rows under lock(1) then the Payment row.
   "decideUnprovenUnrefund(",
+  // ALP-1206: the credit-deduction correction's fence, line and completion
+  // writes, each under the credit key of the member who holds it now.
+  "underCorrectionOwner(",
 ] as const;
 
 /**
