@@ -4,7 +4,7 @@ import type { Session } from "next-auth";
 import { NextResponse } from "next/server";
 
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
-import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
+import { isMemberEligibleToBookLodge, LODGE_BOOKING_REFUSED_MESSAGE } from "@/lib/lodge-access";
 import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { prisma } from "@/lib/prisma";
 
@@ -30,8 +30,5 @@ export async function refuseRestrictedLodgeAvailability(
   const user = memberOnlySessionUser(request, sessionUser);
   if (hasAdminAreaAccess(user, { area: "bookings", level: "view" })) return null;
   if (await isMemberEligibleToBookLodge(prisma, user.id, lodgeId)) return null;
-  return NextResponse.json(
-    { error: "This member cannot book the selected lodge." },
-    { status: 403 },
-  );
+  return NextResponse.json({ error: LODGE_BOOKING_REFUSED_MESSAGE }, { status: 403 });
 }

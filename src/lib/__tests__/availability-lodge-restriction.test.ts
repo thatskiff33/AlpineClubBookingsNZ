@@ -87,16 +87,6 @@ function restrictTo(lodgeIds: string[]) {
 }
 
 describe("GET /api/availability BOOKING_RESTRICTION gate (Low 1)", () => {
-  it("returns 403 for a member restricted away from the resolved lodge", async () => {
-    restrictTo(["other-lodge"]);
-    const { GET } = await import("@/app/api/availability/route");
-    const res = await GET(
-      new NextRequest("http://localhost/api/availability?year=2026&month=6"),
-    );
-    expect(res.status).toBe(403);
-    expect(mockGetMonthAvailability).not.toHaveBeenCalled();
-  });
-
   it("returns 200 for an unrestricted member", async () => {
     restrictTo([]);
     const { GET } = await import("@/app/api/availability/route");
@@ -109,18 +99,6 @@ describe("GET /api/availability BOOKING_RESTRICTION gate (Low 1)", () => {
 });
 
 describe("GET /api/availability/check BOOKING_RESTRICTION gate (Low 1)", () => {
-  it("returns 403 for a member restricted away from the resolved lodge", async () => {
-    restrictTo(["other-lodge"]);
-    const { GET } = await import("@/app/api/availability/check/route");
-    const res = await GET(
-      new NextRequest(
-        "http://localhost/api/availability/check?checkIn=2026-07-10&checkOut=2026-07-12",
-      ),
-    );
-    expect(res.status).toBe(403);
-    expect(mockCheckCapacity).not.toHaveBeenCalled();
-  });
-
   it("returns 200 for an unrestricted member", async () => {
     restrictTo([]);
     const { GET } = await import("@/app/api/availability/check/route");

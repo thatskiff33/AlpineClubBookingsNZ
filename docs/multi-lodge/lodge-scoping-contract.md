@@ -231,9 +231,9 @@ operational documents (which may carry door/emergency access details).
   bypass it as the audited override path. `/api/availability` and
   `/api/availability/check` also skip it, as plain reads that write no audit
   row, for anyone holding `bookings:view`, whoever the stay is for (ALP-1184,
-  ALP-1187): the booking desk's calendar reads the first and it does not go past
-  the dates without the second, and the officer's own restriction says nothing
-  about where they may book others. An AI app connection acts as the member
+  ALP-1187): the booking desk's calendar reads the first and the desk does not go
+  past the dates without the second, and the officer's own restriction says
+  nothing about where they may book others. An AI app connection acts as the member
   only, so it is still refused. Both reads take the rule from
   `refuseRestrictedLodgeAvailability`. The officer's own booking is still
   refused by the quote and the create. `STAFF` rows bind a kiosk account to its lodge;
