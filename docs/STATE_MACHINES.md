@@ -2433,10 +2433,11 @@ already dealt with = what was credited or handed back as late, or, when an earli
      + after a task closed as never arrived, the key ends :after:<the one closed last>, or, when a task also closed
        as never arrived holds that key, :after:<the holder>
      + after one closed as never arrived, a holder of that key whose recorded payments are no longer all listed, or
-       that was raised before the latest such close whose payments have left the invoice, gives :changed:<the holder>: the
-       total came round again as other money
+       that was raised before the latest such close whose payments are no longer all listed, or are not known, gives
+       :changed:<the holder>: the total came round again as other money
   same cash total again -> nothing, whatever that task's status: with no task closed as never arrived, even when the
-     payments changed; after one, while the holder's payments are all still listed and it was raised since the latest such close whose payments have left the invoice
+     payments changed; after one, while the holder's payments are all still listed and it was raised since the latest such close whose payments are
+     no longer all listed, or are not known
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
   -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
@@ -2988,7 +2989,11 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      the cash still free: the claim lowers `amountCents` and
                      `raisedAmountCents` by the same cents, the restored debt
                      is the reduced amount, and the audit entry carries
-                     `dismissedAmountCents` and `reopenedAmountCents`. It is
+                     `dismissedAmountCents`, `reopenedAmountCents` and
+                     `requestTook`: which approved refund requests took the
+                     lowered part, each cent of one recorded once across the
+                     payment's tasks (ALP-1218). Later cash counts it as dealt
+                     with, even once the request is closed (`INV-PAY-188`). It is
                      refused only with no cash free, or at the late-win door,
                      which never reopens for less. Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the
