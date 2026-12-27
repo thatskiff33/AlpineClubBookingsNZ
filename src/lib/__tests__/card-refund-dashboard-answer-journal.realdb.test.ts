@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator } from "@/lib/member-money";
 import { dashboardRefundRefusedAdvice } from "@/lib/dashboard-refund-match-note";
@@ -285,7 +285,7 @@ const unanswered = async (debt: Debt) => {
     process.env.DATABASE_URL = url;
     ({ prisma: db } = await import("@/lib/prisma"));
     const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] = await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
-    holderClient = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url) }));
+    holderClient = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url) }));
     doors = await import("@/lib/member-money/doors");
     officer = await import("@/lib/card-refund-dashboard-answer-officer");
     store = await import("@/lib/card-refund-dashboard-answer-store");

@@ -365,7 +365,7 @@ function resolveRetentionDatabaseUrl(
  * exemption (`INV-PRIV-022`), even one that only runs raw AuditLog statements.
  */
 function createStandaloneClient(databaseUrl: string) {
-  return new PrismaClient({
+  return new PrismaClient<Prisma.PrismaClientOptions>({
     adapter: createPrismaPgAdapter(databaseUrl),
     omit: PRISMA_CLIENT_GLOBAL_OMIT,
   });

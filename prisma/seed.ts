@@ -1,7 +1,7 @@
 // Club-agnostic first-run seed. Every section is create-if-missing: re-running
 // the seed against a populated database must never delete, overwrite, or
 // duplicate data. Clubs customise the placeholders through the admin screens.
-import { type AgeTier, PrismaClient } from "@prisma/client";
+import { type Prisma, type AgeTier, PrismaClient } from "@prisma/client";
 import { hashPassword } from "../src/lib/password-hashing";
 import { screenChosenPassword } from "../src/lib/breached-password";
 import { clubConfig } from "../src/config/club";
@@ -43,7 +43,7 @@ import {
 import { starterPageContent } from "./starter-page-content";
 import { starterSiteContent } from "./starter-site-content";
 
-const prisma = new PrismaClient({
+const prisma = new PrismaClient<Prisma.PrismaClientOptions>({
   adapter: createPrismaPgAdapter(),
 });
 

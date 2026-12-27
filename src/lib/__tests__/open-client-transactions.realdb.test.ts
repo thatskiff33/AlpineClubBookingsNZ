@@ -1,5 +1,5 @@
 /** #4695: prove the provider-call probe against real, independently pooled clients. */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { openClientTransactionsElsewhere } from "./support/open-client-transactions";
@@ -22,7 +22,7 @@ const WRITER_NAME = "race-4695-writer";
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("application_name", name);
       url.searchParams.set("connection_limit", "1");
-      return new PrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+      return new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) });
     };
     observer = client("race-4695-observer");
     writer = client(WRITER_NAME);

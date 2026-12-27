@@ -20,7 +20,7 @@
  * (#1881), which imports this file so CI reaches it; it owns and cleans its own
  * `race-3793-` fixtures.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
@@ -130,7 +130,7 @@ let ledgerStartSeconds = 0;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+        return releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = createSeparateClient("race-3793-webhook");
       observerClient = createSeparateClient("race-3793-observer");

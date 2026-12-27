@@ -21,7 +21,7 @@
  * imports this file so CI reaches it; it owns and cleans its own `race-3835-`
  * fixtures.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
@@ -313,7 +313,7 @@ async function dialogSays(taskId: string, shareCents = 5_000) {
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("connection_limit", "1");
       url.searchParams.set("application_name", applicationName);
-      const client = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
+      const client = releaseOnDisconnect(new SeparatePrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(url.toString()) }));
       await client.$connect();
       return client;
     }

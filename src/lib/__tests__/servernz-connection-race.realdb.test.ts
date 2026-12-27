@@ -18,7 +18,7 @@
  * message-board mirror page in flight across a move, and a key replacement at
  * the same address rotating the push secret.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 // The seeded and answered server version is whatever THIS build expects, so the
@@ -118,7 +118,7 @@ function latch() {
     const [{ PrismaClient: Client }, { createPrismaPgAdapter }] = await Promise.all([
       import("@prisma/client"), import("@/lib/prisma-adapter"),
     ]);
-    observer = releaseOnDisconnect(new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
+    observer = releaseOnDisconnect(new Client<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
     await observer.$connect();
   });
 

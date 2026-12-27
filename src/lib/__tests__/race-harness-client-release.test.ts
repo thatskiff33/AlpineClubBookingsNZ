@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { importedTestFiles } from "./helpers/imported-test-files";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
+import { TYPE_ARGUMENTS } from "./support/prisma-client-construction";
 import { stripComments, stripCommentsAndStrings } from "./support/strip-comments";
 
 const TESTS = "src/lib/__tests__";
@@ -84,7 +85,7 @@ describe("releaseOnDisconnect", () => {
  * name handed a driver `adapter` (suites import the class as `Client` too). A
  * `pg` client takes no adapter, and is small, so it is not one of these.
  */
-const BUILDS_CLIENT = String.raw`new\s+(?:[\w.]*PrismaClient\s*\(|[\w.]+\s*\(\s*\{\s*adapter\b)`;
+const BUILDS_CLIENT = String.raw`new\s+(?:[\w.]*PrismaClient\s*${TYPE_ARGUMENTS}\(|[\w.]+\s*${TYPE_ARGUMENTS}\(\s*\{\s*adapter\b)`;
 
 /** Every client `source` builds, as [built, of which wrapped where it is built]. */
 function clientsBuilt(source: string): [number, number] {
@@ -102,6 +103,7 @@ describe("the race harness's own clients", () => {
     expect(suites).toContain(`${TESTS}/lodge-admission-races.realdb.test.ts`);
     expect(built.find(({ file }) => file === `${TESTS}/lodge-admission-races.realdb.test.ts`)?.clients).toEqual([2, 2]);
     expect(clientsBuilt("const a = new PrismaClient({}); // releaseOnDisconnect(new PrismaClient({}))")).toEqual([1, 0]);
+    expect(clientsBuilt("a = new PrismaClient<P.O>({}); b = releaseOnDisconnect(new Client<P.O>({ adapter: c }));")).toEqual([2, 1]);
     expect(clientsBuilt("db = new Client({ adapter: a }); pg = new Client({ connectionString: b });")).toEqual([1, 0]);
   });
 
