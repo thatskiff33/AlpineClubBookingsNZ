@@ -16,7 +16,8 @@ const h = vi.hoisted(() => {
   const order: string[] = [];
   const tx = {
     $executeRaw: vi.fn(async () => (order.push("lock(1)"), 1)),
-    manualRefundTask: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    manualRefundTask: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    auditLog: { findMany: vi.fn() },
   };
   const prisma = { $transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => { const out = await fn(tx); order.push("commit"); return out; }) };
   return { order, tx, prisma };
@@ -66,10 +67,14 @@ import {
 import { giveImportedRefundAsCredit, IMPORTED_REFUND_CREDIT_STALE } from "@/lib/booking-import/refund-credit";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { LATER_CASH_HAND_BACK_KEY_PREFIX } from "@/lib/late-cash-task-marks";
 import { sendImportedRefundCreditedEmail } from "@/lib/email/imported-refund-credited";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { decideJournalHandBackDismissal, restoreReopenedHandBackDebt, withdrawCreditedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { MANUAL_REFUND_TASK_DISMISS_ACTION } from "@/lib/manual-refund-task-audit";
+import { MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { MANUAL_REFUND_TASK_REOPEN_ACTION } from "@/lib/manual-refund-task-reopen-audit";
 import { createCancellationCredit } from "@/lib/member-credit";
 import { applyLocalRefundAllocation } from "@/lib/payment-transactions";
 import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
@@ -176,6 +181,24 @@ describe("giveImportedRefundAsCredit", () => {
     h.tx.manualRefundTask.findUniqueOrThrow.mockResolvedValueOnce(importedTask({}, { importRow: { status: "REVERSED" } }));
     await expect(give()).rejects.toEqual(new ManualBookingPaymentError(IMPORTED_REFUND_CREDIT_NOT_IMPORTED, 409));
     expect(h.order).toEqual(["lock(1)", "booking row"]);
+  });
+
+  it("MUTATION ALP-1136: refuses, before any write, a late transfer's task whose money an older server may already have paid", async () => {
+    const day = (n: number) => new Date(Date.UTC(2026, 5, n));
+    const replacement = importedTask({
+      occurrenceKey: `${LATER_CASH_HAND_BACK_KEY_PREFIX}payment-1:45000`, createdAt: day(3), lateCashXeroPaymentIds: ["xero-real"], lateCashReceiptId: "receipt-real",
+    });
+    h.tx.manualRefundTask.findUniqueOrThrow.mockResolvedValueOnce(replacement);
+    // Closed as never arrived on the 2nd, before the replacement was raised; put back on the 4th and marked paid by that server.
+    h.tx.manualRefundTask.findMany.mockResolvedValueOnce([{ id: "mistake", createdAt: day(1), completedAt: day(5), lateCashXeroPaymentIds: ["xero-mistake"] }]);
+    h.tx.auditLog.findMany.mockResolvedValueOnce([
+      { entityId: "mistake", action: MANUAL_REFUND_TASK_DISMISS_ACTION, createdAt: day(2), metadata: { dismissReason: "never-arrived" } },
+      { entityId: "mistake", action: MANUAL_REFUND_TASK_REOPEN_ACTION, createdAt: day(4), metadata: {} },
+    ]);
+
+    await expect(give()).rejects.toEqual(new ManualBookingPaymentError(MARK_PAID_OLDER_LATE_CASH_TASK_PAID_MESSAGE, 409));
+    expect(h.order).toEqual(["lock(1)", "booking row"]);
+    expect(createCancellationCredit).not.toHaveBeenCalled();
   });
 
   it("refuses a stale screen whose amount no longer matches, writing nothing", async () => {

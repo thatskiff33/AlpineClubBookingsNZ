@@ -488,7 +488,9 @@ Giving a cancelled imported booking's refund as account credit (child D,
 locks in its order: `lock(1)`, the booking row (`lockBookingRowForOwnerRead`),
 the owner's `lockMemberCreditLedger`, then the Payment row. Mark paid back
 (`resolveManualRefundTask`) takes `lock(1)` first for the same task, so the two
-buttons serialise and the second finds the task closed. The claim is an
+buttons serialise and the second finds the task closed. Like it, this refuses a
+late transfer's task before the claim where an older server paid what may be the
+same money (`refuseIfOlderServerPaidSameMoney`, ALP-1136). The claim is an
 `updateMany` on status OPEN and the amount shown; the allocation, credit,
 journal withdrawal and the Xero note's outbox row follow it in the same
 transaction, on `LOCK1_HOLDER_TRANSACTION_BUDGET`. The registered site is
@@ -10161,7 +10163,9 @@ against the matrix. No advisory key is added, and no order changes
   it raises. That close and its reopen hold `lock(1)` too, so a delivery reads
   the task and its receipt both before or both after either. An older server's
   reopen leaves the receipt at 0 until it is finished (below): a delivery between
-  the two reads it as holding its cents again, so it writes no second receipt.
+  the two reads it as holding its cents again, so it writes no second receipt,
+  unless a newer task may hold its money or that server has raised one since
+  (`asOlderServerLeft`).
   A real transfer delivered before the close is counted as the open task's money,
   so the close stores a reading of the invoice in its own transaction, after its
   claim: one `XeroInboundEvent` insert that takes no lock
@@ -10259,7 +10263,8 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   reads its receipt before the claim, so a refusal leaves the task open, and
   after the withdrawal sets that receipt to 0 and recounts the payment and the
   journal, under the Payment row it holds. A lost claim posts and audits
-  nothing, and stores no reading. A completion of a late transfer's task first
+  nothing, and stores no reading. A completion of a late transfer's task, or its
+  credit on an imported booking, first
   reads the payment's other tasks for one an older server marked paid
   (`refuseIfOlderServerPaidSameMoney`), under `lock(1)` and before its claim, so
   a refusal writes nothing. A completion reads the receipts of the payment's other unpaid tasks,

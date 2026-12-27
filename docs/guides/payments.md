@@ -283,7 +283,8 @@ member is told the club will arrange their refund.
    payment set to nothing gets its amount back. One closed as never arrived can't
    be reopened once a newer task covers the transfer that replaced it. Marking it paid
    or dismissing it clears any "Set aside" line. Rarely, while the app is being
-   updated, **Mark paid back** is refused on a late bank transfer's task because
+   updated, **Mark paid back** (or, on an imported booking, giving account
+   credit) is refused on a late bank transfer's task because
    an older refund on the booking, once closed as never arrived, was put back and
    marked paid: the two may be for the same transfer. Check the bank statement
    and follow the message (ALP-1136).

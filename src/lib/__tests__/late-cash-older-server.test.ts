@@ -14,12 +14,12 @@ const LATER_KEY = "later-cash-hand-back:payment-1:";
 
 const task = (id: string, cents: number, overrides: Partial<LateCashTaskRow> = {}): LateCashTaskRow => ({
   id, kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", occurrenceKey: `${LATER_KEY}${id}`, partPaymentReviewPaymentId: null, amountCents: cents, raisedAmountCents: cents,
-  reason: "A later transfer", createdAt: at(10), completedAt: null, completedByMemberId: null, dismissalOutcome: null, lateCashXeroPaymentIds: [], lateCashReceiptId: null, neverArrivedReceiptCents: null,
+  reason: "A later transfer", createdAt: at(10), completedAt: null, dismissalOutcome: null, lateCashXeroPaymentIds: [], lateCashReceiptId: null, neverArrivedReceiptCents: null,
   ...overrides,
 });
 /** A mistake this release raised and an officer closed as never arrived: it names its payments and its receipt, now at 0. */
 const neverArrived = (id: string, cents: number, closedAtHour: number, overrides: Partial<LateCashTaskRow> = {}) =>
-  task(id, cents, { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: cents, lateCashXeroPaymentIds: [`xero-${id}`], lateCashReceiptId: `receipt-${id}`, createdAt: at(closedAtHour - 1), completedAt: at(closedAtHour), completedByMemberId: "officer-1", ...overrides });
+  task(id, cents, { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: cents, lateCashXeroPaymentIds: [`xero-${id}`], lateCashReceiptId: `receipt-${id}`, createdAt: at(closedAtHour - 1), completedAt: at(closedAtHour), ...overrides });
 /** What the release before raises: a later transfer's task that records neither its payments nor its receipt. */
 const byOlderServer = (id: string, cents: number, hour: number, overrides: Partial<LateCashTaskRow> = {}) => task(id, cents, { createdAt: at(hour), ...overrides });
 const receipt = (id: string, amountCents: number, hour: number, reason: string | null = IB_LATER_CASH_REASON) => ({ id, reason, amountCents, createdAt: at(hour) });
@@ -59,7 +59,7 @@ describe("the cents an older server counted as dealt with that nobody dealt with
   });
 
   it("MUTATION: one put back and closed again since was counted from the day its receipt was first emptied, whatever its date says now", () => {
-    const reclosed = neverArrived("mistake", 18_000, 20, { completedByMemberId: null });
+    const reclosed = neverArrived("mistake", 18_000, 20);
     const older = [byOlderServer("real", 1_000, 8)];
     const receipts = [MISTAKE_RECEIPT, receipt("r-real", 19_000, 8)];
     expect(countedByOlderServerCents([{ ...reclosed, neverArrivedSince: at(5) }, ...older], receipts)).toBe(18_000);
@@ -97,7 +97,7 @@ describe("a never-arrived task an older server put back", () => {
   };
   /** As that server left it: put back at 10 and then nothing, or closed another way or paid at 11. */
   const LEFT: [string, string, Partial<LateCashTaskRow>][] = [
-    ["still open", "never-arrived", { status: "OPEN", dismissalOutcome: null, completedAt: null, completedByMemberId: null }],
+    ["still open", "never-arrived", { status: "OPEN", dismissalOutcome: null, completedAt: null }],
     ["closed again as raised in error", "raised-in-error", { completedAt: at(11) }],
     ["closed again as kept by the club", "club-keeps", { dismissalOutcome: "CLUB_KEEPS", completedAt: at(11) }],
     ["marked paid", "never-arrived", { status: "COMPLETED", dismissalOutcome: null, completedAt: at(11) }],

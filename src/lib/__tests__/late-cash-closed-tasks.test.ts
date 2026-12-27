@@ -24,7 +24,6 @@ const task = (cents: number, overrides: Partial<LateCashTaskRow> = {}): LateCash
   reason: "More money.",
   createdAt: new Date("2026-06-01T00:00:00.000Z"),
   completedAt: new Date("2026-06-05T00:00:00.000Z"),
-  completedByMemberId: "officer-1",
   dismissalOutcome: "RAISED_IN_ERROR",
   lateCashXeroPaymentIds: ["first", "false"],
   lateCashReceiptId: "receipt-2",
