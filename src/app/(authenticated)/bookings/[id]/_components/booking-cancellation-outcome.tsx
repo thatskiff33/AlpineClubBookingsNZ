@@ -19,8 +19,9 @@ import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
  * projection hides the two account-credit lines (`showCancellationCreditLines`)
  * and the hand-back note, and gives a neutral badge; what was paid, refunded
  * and retained stays, which still lets the credit be worked out. ALP-1192: what
- * the latest appeal still owes is hidden from a linked guest by the same gate;
- * what of it was closed unpaid or declined is shown to everyone.
+ * the latest appeal has refunded, still owes or has no refund recorded for is
+ * hidden from a linked guest by the same gate; what of it was closed unpaid or
+ * declined is shown to everyone.
  *
  * ALP-1001: the restored-credit line does not wait on a captured payment. A
  * booking paid wholly by account credit took no payment, and its cancellation
@@ -61,7 +62,7 @@ export function BookingCancellationOutcome({
     latestRefundAppeal,
   } = payment;
   const appealLines = memberAppealLines(history.latestAppealOutcome ?? {}, money.cents);
-  // #3991: money still being handed back is the owner's, so it is hidden from a linked guest.
+  // #3991: money still being handed back, or with no refund recorded, is the owner's, so it is hidden from a linked guest.
   const appealOutcomeLines = [...(showCancellationCreditLines ? appealLines.stillToPay : []), ...appealLines.notRefunded];
   return (
     <>

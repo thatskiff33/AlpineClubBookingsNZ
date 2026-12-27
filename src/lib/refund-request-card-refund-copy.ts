@@ -77,10 +77,10 @@ export function refundAppealApprovedNotice(
 /**
  * What an approved appeal has refunded so far: the approved amount less every
  * part of its outcome (`readApprovedAppealOutcomes`) that has not gone back -
- * by card (queued, dead, not queued, or closed as paid another way for less)
- * and by bank transfer while this request's own task is open or once it is
- * dismissed. The one sum, read by
- * the screen's "Refunded", the member's (`memberAppealOutcome`) and the
+ * by card (queued, dead, not queued, or closed as paid another way for less),
+ * by bank transfer while this request's own task is open or once it is
+ * dismissed, and with no refund recorded (ALP-1200). The one sum, read by the
+ * screen's "Refunded", the member's (`memberAppealOutcome`) and the
  * booking-ledger census's `REFUND_APPEAL_PAID` (#4120).
  */
 export function approvedAppealRefundedCents(approvedAmountCents: number, outcome: Partial<ApprovedAppealOutcome>): number {
@@ -167,8 +167,8 @@ export function memberAppealOutcome(approvedAmountCents: number | null, outcome:
 
 /**
  * The lines under an approved appeal. Never "you": a linked guest, a group organiser or an officer may be the reader.
- * `stillToPay` is apart because it is the owner's money still being handed back, which the booking page keeps from a
- * linked guest (#3991).
+ * `stillToPay` is apart because it is the owner's money still being handed back, or with no refund recorded, which the
+ * booking page keeps from a linked guest (#3991).
  */
 export function memberAppealLines(
   outcome: Partial<MemberAppealOutcome>,
