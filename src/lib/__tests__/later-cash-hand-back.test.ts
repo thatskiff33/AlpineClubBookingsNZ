@@ -388,7 +388,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       ["closed, and the task paid", own(2_000, { status: "COMPLETED" }), "DISMISSED"],
       ["open, and the task closed again", own(2_000, { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }), "OPEN"],
       ["closed, and the task closed again as kept", own(2_000, { status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" }), "DISMISSED"],
-    ])("MUTATION: the request %s: all $60 is dealt with, and a further $10 is owed alone", async (_name, ownTask, status) => {
+    ])("MUTATION: the request %s: all 60 dollars are dealt with, and a further 10 is owed alone", async (_name, ownTask, status) => {
       taskFindMany.mockResolvedValue([ownTask, request("request-1", 4_000, status)]);
       await expect(owe(36_000)).resolves.toBeNull();
       wroteNothing();
@@ -405,7 +405,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       ["one request, which only the first put-back recorded", [putBack("task-own", took(4_000)), putBack("task-other")], [request("request-1", 4_000, "DISMISSED")], 38_000],
       ["a request each", [putBack("task-own", took(4_000)), putBack("task-other", took(4_000, "request-2"))], [request("request-1", 4_000, "DISMISSED"), request("request-2", 4_000, "DISMISSED")], 42_000],
       ["one of them put back twice", [putBack("task-own", took(1_000)), putBack("task-own", took(3_000)), putBack("task-other", took(4_000, "request-2"))], [request("request-1", 4_000, "DISMISSED"), request("request-2", 4_000, "OPEN")], 42_000],
-    ])("two tasks put back for $20 each: %s", async (_name, entries, requests, handledCents) => {
+    ])("two tasks put back for 20 dollars each: %s", async (_name, entries, requests, handledCents) => {
       taskFindMany.mockResolvedValue([own(2_000), own(2_000, { id: "task-other", occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 42_000, null) }), ...requests]);
       entryFindMany.mockResolvedValue(entries);
       await expect(owe(50_000)).resolves.toMatchObject({ alreadyHandledCents: handledCents });

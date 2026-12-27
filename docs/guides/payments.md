@@ -449,7 +449,9 @@ appeal could still be approved for.
   anything further." The task, the refund the member is owed and the audit log
   all carry the smaller amount; the audit entry also records the amount it was
   dismissed at. The app never raises this task's amount again, even if the
-  other money is later freed (say the other refund task is dismissed). How the
+  other money is later freed (say the other refund task is dismissed), and what
+  an approved refund request had used is not asked for again when a later bank
+  transfer arrives (ALP-1218). How the
   rest is settled depends on how the booking was paid. Where a further refund
   appeal is the route, the member, or a Full Admin for them, uses **Request
   Refund Appeal** on the cancelled booking's page, and an admin approves it

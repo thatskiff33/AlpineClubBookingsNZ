@@ -10,6 +10,4 @@
   This happened only where the first payment was recorded at the booked price
   because the app could not read the full amount in Xero. A task put back before
   this release does not say which request used its money, so its lowered part can
-  still be asked for again: check the member's account credit before paying one.
-  If you close the refund request as declined, its part still counts as dealt
-  with: pay that member back another way if you still owe them the money.
+  still be asked for again: check the booking's payments before paying it.
