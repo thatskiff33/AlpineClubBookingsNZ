@@ -79,7 +79,7 @@ describe("booking page appeal ceiling lowered by a card refund not yet made (#41
   it("says why there is nothing to appeal for when that refund takes the ceiling to zero", () => {
     const html = render({ maxRefundableCents: 0, appealCardRefundOwedCents: 2_500, organiserCardAppeal: false });
     expect(html).not.toContain("<button");
-    expect(html).toContain("is still owed back to you, so there is nothing more to appeal for while that refund is outstanding");
+    expect(html).toContain("of card refund is still owed back to you, so there is nothing more to appeal for while that refund is outstanding");
     expect(html).not.toContain("your card");
     expect(html).toContain("25.00");
   });
@@ -94,14 +94,15 @@ describe("booking page appeal ceiling lowered by a card refund not yet made (#41
     expect(html).not.toContain("still owed back");
   });
 
-  it("CONTROL: an earlier appeal already decided does not hide it", () => {
+  it("CONTROL: beside an appeal already decided, hands it to the list to say (ALP-1201)", () => {
     const html = render({
       maxRefundableCents: 0,
       appealCardRefundOwedCents: 2_500,
       organiserCardAppeal: false,
       refundRequests: [{ status: "APPROVED" }],
     });
-    expect(html).toContain("still owed back to you");
+    expect(html).toContain("Appeal up to 0, card owed 2500");
+    expect(html).not.toContain("still owed back to you");
   });
 
   it("stays silent at a zero ceiling no card refund explains", () => {
