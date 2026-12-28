@@ -389,8 +389,8 @@ describe("list_my_refund_reviews", () => {
     // ALP-1192 (`INV-PAY-118`): every field is said, each zero included, beside the approved amount, which is not rewritten.
     const outcome = { refundedAmountCents: 0, unverifiedAmountCents: 3000, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...expected };
     expect(connection).toMatchObject({ refundReviews: [{ id: "rr-1", status: "APPROVED", approvedAmountCents: 5000, ...outcome }] });
-    const { memberId: _memberId, reviewedBy: _reviewedBy, updatedAt: _updatedAt, ...shown } = JSON.parse(JSON.stringify(REVIEW));
-    expect(browser).toEqual([{ ...shown, ...outcome }]);
+    const shown = Object.entries(JSON.parse(JSON.stringify(REVIEW))).filter(([column]) => !["memberId", "reviewedBy", "updatedAt"].includes(column));
+    expect(browser).toEqual([{ ...Object.fromEntries(shown), ...outcome }]);
     // The summary tells the assistant what each figure means.
     const summary = findMcpAction("list_my_refund_reviews")?.summary ?? "";
     for (const field of Object.keys(outcome)) expect(summary).toContain(`\`${field}\``);
