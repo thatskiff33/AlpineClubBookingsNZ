@@ -51,6 +51,7 @@ import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { PartialRefundError, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
+import { nextRefusedRefundSliceKeySuffix } from "@/lib/refund-slice-retry-key";
 import { isSettledPrePersistedDoorKey } from "@/lib/settled-pre-persisted-doors";
 import { formatCents } from "@/lib/utils";
 
@@ -110,13 +111,15 @@ export function planAfterAttempt(
   plan: ReadonlyArray<RefundAllocationSlice>,
   answered: ReadonlyArray<Pick<AnsweredRefund, "status" | "slice" | "refundId">>,
 ): RefundAllocationSlice[] {
+  const reserved = [...plan];
   return plan.map((slice) => {
     if (slice.madeRefundId) return slice;
     const answer = answered.find((each) => sameRequest(each.slice, slice));
     if (!answer) return slice;
-    return isRefusedRefundStatus(answer.status)
-      ? { ...slice, stripeKeySuffix: nextRefusedRefundKeySuffix(slice.stripeKeySuffix) }
-      : { ...slice, madeRefundId: answer.refundId };
+    if (!isRefusedRefundStatus(answer.status)) return { ...slice, madeRefundId: answer.refundId };
+    const next = { ...slice, stripeKeySuffix: nextRefusedRefundSliceKeySuffix(slice, reserved) };
+    reserved.push(next);
+    return next;
   });
 }
 
@@ -227,12 +230,15 @@ export function inlineRefundAfterAttempt(
         }))
       : attempt.refunds.map((answer) => ({ ...answer, refused: isRefusedRefundStatus(answer.status) }));
   const refused: RefusedAnswer[] = [];
+  const reserved = [...plan];
   const after = plan.map((slice, index) => {
     const answer = answers[index];
     if (!answer) return slice;
     if (!answer.refused) return { ...slice, madeRefundId: answer.refundId };
     refused.push({ slice, paymentIntentId: answer.paymentIntentId });
-    return { ...slice, stripeKeySuffix: nextRefusedRefundKeySuffix(slice.stripeKeySuffix) };
+    const next = { ...slice, stripeKeySuffix: nextRefusedRefundSliceKeySuffix(slice, reserved) };
+    reserved.push(next);
+    return next;
   });
   const refusedCents = cents(refused.map((answer) => answer.slice));
   const unansweredCents = cents(plan.slice(answers.length));

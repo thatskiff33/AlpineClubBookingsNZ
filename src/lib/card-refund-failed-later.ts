@@ -134,9 +134,9 @@ import {
 import {
   CARD_REFUND_FAILED_LATER_REASON,
   isRowOfFailedCardRefund,
-  nextRefusedRefundKeySuffix,
 } from "@/lib/payment-recovery-keys";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
+import { nextRefusedRefundSliceKeySuffix } from "@/lib/refund-slice-retry-key";
 import { stripeReferenceId, type StripeReference } from "@/lib/stripe-references";
 
 /**
@@ -422,7 +422,7 @@ async function owedOnOpenRow(
     return {
       paymentTransactionId: slice.paymentTransactionId,
       amountCents: slice.amountCents,
-      stripeKeySuffix: nextRefusedRefundKeySuffix(slice.stripeKeySuffix),
+      stripeKeySuffix: nextRefusedRefundSliceKeySuffix(slice, plan),
       failedRefundIds: [...(slice.failedRefundIds ?? []), refund.id],
       ...(slice.madeByOperationId === undefined ? {} : { madeByOperationId: slice.madeByOperationId }),
       // #5535: a debt an Undo raised stays that debt: its cash held on the other charges, and counted from when it was first raised.
