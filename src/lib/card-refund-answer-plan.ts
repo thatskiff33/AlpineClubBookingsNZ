@@ -84,6 +84,12 @@ function couldRepay(row: Row, refund: { stripeCreatedAt: Date | null; amountCent
   return debtCouldBePaidBy({ raisedAtMs: row.createdAt.getTime(), slices }, { createdSeconds: stripeSecondOf(refund.stripeCreatedAt), amountCents: refund.amountCents });
 }
 
+/** The card refunds an officer can say the refund repaid, closed ones too: one paid by hand as well leaves the refund for the next debt. */
+export const debtsRefundCouldRepay = (debts: DebtsTakenTogether, stripeRefundId: string): Row[] => {
+  const refund = debts.payment.refunds.find((each) => each.stripeRefundId === stripeRefundId);
+  return refund ? debts.payment.recoveryOperations.filter((row) => deadCardRefundRowKind(row) !== "not-a-card-refund" && couldRepay(row, refund)) : [];
+};
+
 /** The app's own refunds of a whole slice this row would cut or close: made, listed by Stripe, and marked on nothing. */
 function lateOwnRefunds(row: Row, plan: readonly RefundAllocationSlice[], bare: boolean, listed: readonly ListedRefund[], marked: ReadonlySet<string>): string[] {
   const prefix = cardRefundOperationStripeKeyPrefix(row);

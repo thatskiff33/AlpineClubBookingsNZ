@@ -11,18 +11,18 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { heldOnNamedRefunds, type ListedRefund } from "@/lib/card-refund-answer-plan";
 import { restNotUndoable } from "@/lib/card-refund-answer-undo";
-import { answerRefusedBecause, listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, sendAnsweredRows, settleAnsweredRows, type SettledRow } from "@/lib/card-refund-answer-settlement";
+import { answerCannotStand, answerRefusedBecause, listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, sendAnsweredRows, settleAnsweredRows, type SettledRow } from "@/lib/card-refund-answer-settlement";
 import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
-import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo, hasEqualDebt, openMatchUndoRefusal, paidOneWholeSlice, paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo, hasEqualDebt, openMatchUndoRefusal, paidOneWholeSlice } from "@/lib/card-refund-closed-match-undo";
 import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, liveDashboardAnswersOf, refundPlanWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   followDashboardAnswersInJournal,
   recordOfficerAnswer,
-  refundsMarkedOnPayment,
   settleListedDashboardRefunds,
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
+import { STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
 import { alsoHeldOn, releasedByAnswersIn } from "@/lib/card-refund-hold-refunds";
 import { otherPiecesOfCut, planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -55,13 +55,6 @@ import { formatCents } from "@/lib/utils";
 const NOT_WAITING = "This Stripe refund is not waiting for an answer. Refresh the list.";
 const NOTHING_TO_UNDO = "There is no recorded match of this Stripe refund to undo. Someone may have undone it already. Refresh the list.";
 const ALREADY = "This Stripe refund already has an answer. Undo that answer first.";
-/** A row that still owes can't be closed with Nothing left owed, and Paid another way would pay the member twice. */
-const resendsFailure = (owedCents: number) =>
-  `This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, ${owedCents > 0 ? "do not pay that amount again: tell whoever looks after the site, who can say what is still owed" : "close it with Nothing left owed"}. Otherwise record that it paid none of these debts.`;
-const PAID_ANOTHER_DEBT =
-  "This Stripe refund already paid another card refund on this payment, so it cannot pay this one too. Record that it paid none of these debts, then settle what this one still owes.";
-/** After the reason and the advice an Undo is refused with: the way on, which the open question does not stop. */
-const PAYS_NONE_REFUSED_EXIT = "Then close the card refund it counts on with Nothing left owed.";
 /** What an Undo reads of each card refund the answer paid. */
 const UNDONE_ROW_SELECT = {
   id: true, type: true, status: true, attempts: true, amountCents: true, allocationPlan: true, idempotencyKey: true, stripeKeyPrefix: true,
@@ -93,8 +86,10 @@ async function refundAskedAbout(tx: Prisma.TransactionClient, stripeRefundId: st
   const prior = live[0] ?? null;
   if (prior) return prior.paymentId === paymentId ? { prior, amountCents: prior.amountCents, paymentTransactionId: prior.paymentTransactionId } : null;
   const recorded = await tx.paymentRefund.findUnique({ where: { stripeRefundId }, select: { paymentId: true, paymentTransactionId: true, amountCents: true, status: true } });
-  const outside = (listed ?? []).some((refund) => refund.id === stripeRefundId && madeOutsideApp(refund));
-  if (!recorded?.paymentTransactionId || recorded.paymentId !== paymentId || !isRecordedRefundStatus(recorded.status) || !outside) return null;
+  if (!recorded?.paymentTransactionId || recorded.paymentId !== paymentId || !isRecordedRefundStatus(recorded.status)) return null;
+  // Only Stripe says who made one nobody was asked about.
+  if (listed === null) throw new DeadCardRefundActionError(STRIPE_UNREADABLE, 409);
+  if (!listed.some((refund) => refund.id === stripeRefundId && madeOutsideApp(refund))) return null;
   return { prior, amountCents: recorded.amountCents, paymentTransactionId: recorded.paymentTransactionId };
 }
 
@@ -146,24 +141,14 @@ export async function answerDashboardRefund(input: {
     if ((await owedNow(tx, operation)) !== input.expectedOwedCents) {
       throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
     }
-    if (!again && debtId === null) {
-      const refusal = paysNoneRefusal(await paymentUnderLock(tx, viewed.paymentId), input.stripeRefundId);
-      if (refusal !== null) throw new DeadCardRefundActionError(`${refusal} ${dashboardRefundRefusedAdvice(input.stripeRefundId)} ${PAYS_NONE_REFUSED_EXIT}`, 409);
-    }
-    // Marked on a row, closed or open: that debt is the one it paid (#5535).
-    if (!again && debtId !== null && (await refundsMarkedOnPayment(tx, viewed.paymentId)).has(input.stripeRefundId)) {
-      throw new DeadCardRefundActionError(PAID_ANOTHER_DEBT, 409);
+    if (!again) {
+      const refusal = answerCannotStand(await paymentUnderLock(tx, viewed.paymentId), input.stripeRefundId, debtId);
+      if (refusal !== null) throw new DeadCardRefundActionError(refusal, 409);
     }
     const given = { stripeRefundId: input.stripeRefundId, amountCents: refund.amountCents, paymentTransactionId: refund.paymentTransactionId, debtId, paymentId: viewed.paymentId, bookingId: operation.bookingId };
-    const planned = await planAnswerUnderLock(tx, given, listed);
-    if ("refusal" in planned) {
-      throw new DeadCardRefundActionError(planned.refusal === "resends-failure" ? resendsFailure(input.expectedOwedCents) : answerRefusedBecause(planned.refusal), 409);
-    }
+    const planned = await planAnswerUnderLock(tx, given, listed, input.expectedSendCents);
+    if ("refusal" in planned) throw new DeadCardRefundActionError(answerRefusedBecause(planned.refusal, input.expectedOwedCents), 409);
     if (again && planned.plan.rows.length === 0) throw new DeadCardRefundActionError(ALREADY, 409);
-    const willSend = planned.plan.rows.reduce((sum, row) => sum + row.sendCents, 0);
-    if (input.expectedSendCents !== undefined && willSend !== input.expectedSendCents) {
-      throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-    }
     // The answer first: the owed figure the rows are settled by reads it.
     if (!again) {
       await recordOfficerAnswer(tx, { ...given, questionId: prior?.id ?? null, memberId: input.actingMemberId });
@@ -330,11 +315,12 @@ export async function undoDashboardRefundAnswer(input: {
     await lockPaymentForRefundedTotal(tx, prior.paymentId);
     const rows = await tx.paymentRecoveryOperation.findMany({ where: { paymentId: prior.paymentId }, select: UNDONE_ROW_SELECT, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
     const paid = rows.filter((row) => slicesPaidBy(row.allocationPlan, prior.stripeRefundId).length > 0);
-    // The URL's debt is one the refund paid, or the one the answer names. An
-    // answer recorded on no slice paid none: the URL's debt must still be one
-    // this charge can show.
+    // The URL's debt is one the refund paid, one its answer put back in the
+    // queue, or the one the answer names. An answer recorded on no slice paid
+    // none: the URL's debt must still be one this charge can show.
     const operation = rows.find((row) => row.id === input.operationId);
-    if (!operation || ((paid.length > 0 || prior.sliceIndex !== null) && !paid.includes(operation) && prior.paymentRecoveryOperationId !== operation.id)) {
+    const isAbout = (row: { id: string; lastError: string | null }) => prior.paymentRecoveryOperationId === row.id || releasedByAnswersIn(row.lastError).includes(prior.stripeRefundId);
+    if (!operation || ((paid.length > 0 || prior.sliceIndex !== null) && !paid.includes(operation) && !isAbout(operation))) {
       throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
     }
     const saidItPaidNoDebt = prior.paymentRecoveryOperationId !== null || (await saidToPayADebtBefore(tx, prior.stripeRefundId));

@@ -30,6 +30,8 @@ import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
 import { RefundListCard, useShownOnceItHadRows } from "@/components/admin/card-refund-list-card";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import type { AnswerDebt } from "@/lib/card-refund-answer-options";
+import type { AnsweredRefundWaiting } from "@/lib/card-refund-answers-waiting";
 import type { PaidAnotherWayXeroPromise } from "@/lib/card-refund-paid-another-way-xero";
 import { PAID_BACK_REST_CHOICES, PAID_BACK_REST_LABELS, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
@@ -38,8 +40,9 @@ import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { groupXeroQueuedMessage, xeroQueuedMessage, xeroRefundNotePromise } from "@/components/admin/dead-card-refunds-xero-copy";
+import { AnsweredCardRefundsWaitingList } from "@/components/admin/answered-card-refunds-waiting-list";
+import { DashboardRefundAnswerDialog } from "@/components/admin/dashboard-refund-answer-dialog";
 import {
-  DashboardRefundAnswerDialog,
   NothingLeftOwedDialog,
   TryCardAgainDialog,
   type DashboardRefundPanelChoice,
@@ -82,6 +85,8 @@ export interface DeadCardRefundPanelRow {
   paidAnotherWayRefusal: string | null;
   /** Stripe refunds made outside the app that this row can answer (INV-PAY-176). */
   dashboardRefunds?: DashboardRefundPanelChoice[];
+  /** Every card refund on the payment, for the answer dialog to name; absent where nothing is asked. */
+  answerDebts?: AnswerDebt[];
   /** #5535: the Stripe refund whose undone match raised this row; absent for any other row. */
   undoneRefundId?: string;
 }
@@ -262,9 +267,12 @@ function DeadCardRefundsIntro() {
 
 export function DeadCardRefundsPanel({
   rows,
+  waiting = [],
   bankNoteWording,
 }: {
   rows: DeadCardRefundPanelRow[];
+  /** The card refunds an answer about a Stripe refund put back in the queue, not sent yet (INV-PAY-190). */
+  waiting?: AnsweredRefundWaiting[];
   /** The bank-transfer refund note's wording (`describeRefundMethod("internet-banking")`). */
   bankNoteWording: string;
 }) {
@@ -297,7 +305,7 @@ export function DeadCardRefundsPanel({
   // Round 10: so too when the dialog closes because its row vanished - any
   // close that leaves a notice, since opening the dialog clears it.
   const listNoticeRef = useRef<HTMLParagraphElement>(null);
-  const shown = useShownOnceItHadRows(rows.length);
+  const shown = useShownOnceItHadRows(rows.length + waiting.length);
 
   // #4368: the "Try the card again" and "Nothing left owed" dialogs, each open for one row's id.
   const [tryAgainId, setTryAgainId] = useState<string | null>(null);
@@ -500,6 +508,14 @@ export function DeadCardRefundsPanel({
             </li>
           ))}
         </ul>
+        <AnsweredCardRefundsWaitingList
+          rows={waiting}
+          canEdit={canEdit}
+          onDone={(notice) => {
+            setListNotice(notice);
+            listNoticeRef.current?.focus();
+          }}
+        />
 
         <TryCardAgainDialog
           row={tryAgainRow}

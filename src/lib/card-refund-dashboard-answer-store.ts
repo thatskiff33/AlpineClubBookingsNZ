@@ -61,6 +61,13 @@ export type DashboardRefundChoice = {
   state: "ask" | "answered" | "pays-none";
 };
 
+/** The refunds with a live answer or question on these payments. */
+export async function liveAnswersOnPayments(paymentIds: readonly string[]): Promise<StoredAnswer[] | null> {
+  const table = dashboardAnswerDelegate(prisma);
+  if (!table) return null;
+  return (await table.findMany({ where: { paymentId: { in: [...paymentIds] }, undoneAt: null } })) as StoredAnswer[];
+}
+
 export type DashboardSettleResult = {
   plans: ReadonlyMap<string, RefundAllocationSlice[]>;
   holdingByOperation: ReadonlyMap<string, string[]>;

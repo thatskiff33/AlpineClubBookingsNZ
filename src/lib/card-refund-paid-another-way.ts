@@ -58,7 +58,8 @@ import {
 } from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { withListedDashboardRefunds, type DashboardRefundRowFacts } from "@/lib/card-refund-dashboard-answer-store";
+import { withAnswerOptions, type AnswerableRowFacts } from "@/lib/card-refund-answer-options";
+import { withListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
 import { legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
@@ -183,7 +184,7 @@ export { CardRefundPaidAnotherWayError };
 /** #3924 round 4 (M7): in `card-refund-hold-refunds.ts`, which "Try the card again" and a held row's rewrite (#5535) read too. */
 export { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-hold-refunds";
 
-export interface DeadCardRefundRow extends DashboardRefundRowFacts, CardRefundLastFailure {
+export interface DeadCardRefundRow extends AnswerableRowFacts, CardRefundLastFailure {
   operationId: string;
   bookingId: string;
   bookingReference: string;
@@ -308,7 +309,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
     const toSettle = deadCardRefundToSettle(operation.payment, operation.id);
     return toSettle === null ? [] : [{ operation, kind: "charge", owedCents: toSettle.owed.owedCents, ...toSettle }];
   });
-  return withListedDashboardRefunds(operations, await Promise.all(
+  const rows = await withListedDashboardRefunds(operations, await Promise.all(
     listed.map(async (entry) => {
       const { operation, owedCents, later } = entry;
       if (entry.kind !== "charge") {
@@ -356,6 +357,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
       };
     }),
   ));
+  return withAnswerOptions(operations, rows);
 }
 
 export interface CardRefundPaidAnotherWayInput {

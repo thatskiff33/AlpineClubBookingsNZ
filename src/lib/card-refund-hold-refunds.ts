@@ -26,6 +26,14 @@ export const COUNT_EVERYTHING_BEFORE_PAYING =
 export const madeOutsideAppSentence = (stripeRefundIds: readonly string[]): string =>
   stripeRefundIds.length === 0 ? "" : ` Made outside the app, not by it: ${stripeRefundIds.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`;
 
+/** Of the refunds a held row names, the ones an officer can say what they were for: a hold for the app's own refund, or for a payment's debts taken together, says which it did not make. */
+export function handMadeRefundsToCheckIn(lastError: string | null): string[] {
+  const named = refundsToCheckIn(lastError);
+  if (!heldOnAppRefund(lastError) && !heldOnRefundsBeyondDebts(lastError)) return named;
+  const outside = / Made outside the app, not by it: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError!)?.[1]?.split(", ") ?? [];
+  return named.filter((id) => outside.includes(id));
+}
+
 /** #5535: what an officer does with a held row Stuck States cannot close as paid another way (`paidAnotherWayRefusal`). */
 export const HELD_ROW_NO_BANK_CLOSE_ADVICE =
   "If Stuck States does not offer Paid another way on this row, waiting will not bring it back: work out what the member is still short, pay only that by bank transfer if it is anything, write what you paid in Comments on the member's record, and tell whoever looks after the site. If a transfer already made is not in Comments, write it there too, and do not pay it again. The row then stays on Stuck States until a later release can close it: do not pay it a second time because it is still listed.";
@@ -100,8 +108,11 @@ export function alsoHeldOn(lastError: string | null, stripeRefundId: string): st
   return `${refundsToCheckSentence([...named, stripeRefundId])} ${closedMarkerOf(lastError) ?? ""}`.trimEnd();
 }
 
+/** How the words of a card refund an answer put back in the queue begin, for the list of those still waiting to be sent. */
+export const RELEASED_BY_ANSWERS = "Released by an officer's answer about Stripe: ";
+
 /** What a card refund an officer's answers put back in the queue says until the runner takes it (`INV-PAY-190`): which refunds they were about, so an Undo finds it. */
-export const releasedByAnswersAbout = (stripeRefundIds: readonly string[]): string => `Released by an officer's answer about Stripe: ${stripeRefundIds.join(", ")}.`;
+export const releasedByAnswersAbout = (stripeRefundIds: readonly string[]): string => `${RELEASED_BY_ANSWERS}${stripeRefundIds.join(", ")}.`;
 
 /** Those refunds, or none where no answer released it. */
 export function releasedByAnswersIn(lastError: string | null): string[] {
