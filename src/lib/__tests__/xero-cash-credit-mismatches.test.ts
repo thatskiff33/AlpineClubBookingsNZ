@@ -274,7 +274,9 @@ describe("xeroCashCreditMismatches", () => {
     for (const rule of [
       "the duplicate itself: the approved grants for this money, plus what was converted from this document, plus any of it paid back to the member or used by hand in Xero for something they owe, less the document's total.",
       "It is never more than the converted, paid back and used amounts together",
-      "If both happened to the same credit, count the amount settled in Xero as well, as money used.",
+      "If both happened to the same credit, count the part that had both once more, as money used.",
+      // The approver's words tell them to reject a second deduction unless the reason says this.
+      "In the reason, say that you are following these steps and will put back the extra.",
       "Count credit only once if it was deducted and then converted again, or if the app took it off for a refund, a fee or a booking and finance then settled that in Xero.",
       "If a grant was for money on more than one document, first convert what was never converted there and the page now offers, then do one sum for those documents together.",
       "If the answer is below zero, deduct that much with an ordinary deduction.",

@@ -52,7 +52,7 @@ export function OverlapMarkDetails({ request }: { request: OverlapMarkDetailFiel
     // The app cannot tell whether an earlier deduction or a refund already dealt with the duplicate: only the approver can.
     return (
       <span className="block text-sm">
-        {`Takes ${formatCents(-request.amountCents, format)} only from credit converted from ${documentText}, as the duplicate of the grant of ${grantText}.${figures ? ` ${held} Since the grant, ${formatCents(figures.unnamedDeductionsSinceGrantCents ?? 0, format)} was deducted without naming a duplicate, counting any since undone in Xero. ${left}.${short} If one of those deductions, or money that left Xero, already settled any of this amount, reject this. Money ${REACHED_MEMBER_AGAIN_TEXT} does not settle it while they still have it twice.` : ""}`}
+        {`Takes ${formatCents(-request.amountCents, format)} only from credit converted from ${documentText}, as the duplicate of the grant of ${grantText}.${figures ? ` ${held} Since the grant, ${formatCents(figures.unnamedDeductionsSinceGrantCents ?? 0, format)} was deducted without naming a duplicate, counting any since undone in Xero. ${left}.${short} If money that left Xero already settled any of this amount, reject this. If one of those deductions did, reject it too, unless the reason says the extra will be put back. Money ${REACHED_MEMBER_AGAIN_TEXT} does not settle it while they still have it twice.` : ""}`}
       </span>
     );
   }
