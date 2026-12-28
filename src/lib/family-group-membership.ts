@@ -24,7 +24,8 @@ export async function lockFamilyGroup(
  * cancellation, a bulk deactivation and an approved account deletion, which
  * write `Member` rows long before `leaveEveryFamilyGroup`: a join holds the
  * group's row and goes on to a `Member` row, so whoever reached `Member` first
- * could not finish.
+ * could not finish. A member merge takes the duplicate's for the same reason:
+ * it shares no key with a cancellation, and moves the pointer after `Member`.
  *
  * Do not move `leaveEveryFamilyGroup` up here instead. Its full-strength lock
  * makes a foreign key check on `billingFamilyGroupId` wait, so an unlink of a

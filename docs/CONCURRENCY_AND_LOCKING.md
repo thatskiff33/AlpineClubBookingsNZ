@@ -2934,7 +2934,7 @@ Counterpart analysis — no cycles are possible:
     delete removes memberships and then writes `Member`. An approved
     cancellation, a bulk deactivation and an approved account deletion write
     `Member` first, and so does a merge that first clears the survivor's link to
-    the duplicate.
+    the duplicate, unless the group is billed to the duplicate.
   - Also open there: an edit, delete or approved removal that takes out the
     billed membership is back to the `UPDATE` strength above, so it can deadlock
     with an unlink of a dependant billed through that group.
@@ -2952,6 +2952,11 @@ Counterpart analysis — no cycles are possible:
     it is: its full lock, taken that early, would make an unlink that holds a
     dependant's `Member` row wait on its `billingFamilyGroupId` check while the
     cancellation waits for that row.
+  - A member merge calls `lockBilledFamilyGroups` for the duplicate, at the start
+    of each attempt. It clears the survivor's own links to the duplicate, a
+    `Member` write, before it moves a billing pointer to the survivor's
+    membership, and it shares no key with an approved cancellation. Without it
+    the two deadlock when the survivor gets their email from the duplicate.
   - That also closes the first case of ALP-1280, proved in both orders: a claim
     of an invitation the leaving member sent, against their bulk deactivation or
     account deletion.

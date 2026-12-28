@@ -1892,7 +1892,8 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // `leaveEveryFamilyGroup` (`… FOR UPDATE`, in id order) for the four writers
   // that take a member out of every family, on the groups billed to them;
   // `lockBilledFamilyGroups` takes those rows FOR NO KEY UPDATE before the
-  // first Member write in cancellation, bulk deactivation and account deletion.
+  // first Member write in cancellation, bulk deactivation, account deletion and
+  // (the duplicate's groups) member merge.
   // Keyed on an immutable cuid; no advisory key. Counterparts that write the
   // row itself: fee configuration and merge, through `billingMembershipId`.
   // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be

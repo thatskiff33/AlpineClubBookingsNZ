@@ -17,7 +17,8 @@
  * The last cases race the same doors against a deleted family, an edit that
  * swaps two members, and each other, where the wrong row or key order is a
  * deadlock. So do the four writers that take a member out of EVERY family,
- * when the family is billed to that member.
+ * when the family is billed to that member; a merge of that member is raced
+ * against the one of them that shares no lock key with it.
  *
  * Only the session is a double. The suite owns and cleans its `race-1253f-`
  * rows on the guarded, disposable loopback PostgreSQL (#1881).
@@ -776,6 +777,56 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     expect([await billedTo(GROUP), await billedTo(LATER_GROUP)]).toEqual([null, null]);
     expect(await prisma.familyGroupMember.count({ where: { memberId: LINKED } })).toBe(2);
     expect(await prisma.familyGroupMember.count({ where: { memberId: { in: [ADULT, CHILD] } } })).toBe(0);
+  });
+
+  // The survivor gets their email from the duplicate, with no parent link between
+  // them. The merge clears that link and the cancellation retires the address, so
+  // both write the survivor's `Member` row and both need the family's own row.
+  describe("a merge of the member the family is billed to, against their approved cancellation", () => {
+    let merge: () => Promise<unknown>;
+    let cancel: () => Promise<unknown>;
+
+    beforeEach(async () => {
+      await prisma.member.update({
+        where: { id: PARENT },
+        data: { email: `${ADULT}@example.invalid`, canLogin: false, inheritEmailFromId: ADULT, inheritEmailChoiceId: ADULT },
+        select: { id: true },
+      });
+      await billThrough(ADULT);
+      cancel = await REMOVERS.find(({ remover }) => remover === "an approved membership cancellation")!.prepare();
+      merge = await previewMerge(PARENT, ADULT, OFFICER);
+    });
+
+    const survivorWritten = ({ text, values }: { text: string; values: readonly unknown[] }) =>
+      text.startsWith('UPDATE "public"."Member"') && values.includes(PARENT);
+
+    it("the merge is first and the cancellation waits: the merge saves, and there is nobody left to cancel", async () => {
+      const merging = gates.hold("after", survivorWritten);
+      const merged = settled(merge());
+      const mergePid = await merging.reached;
+
+      const cancelled = settled(cancel());
+      await waitsBehind(mergePid, cancelled);
+      merging.release();
+
+      expect(await merged).toBe("saved");
+      // The merge deleted the duplicate, so there is nobody left to cancel.
+      expect(await cancelled).toMatchObject({ code: "P2025" });
+    });
+
+    it("the cancellation is first and the merge waits: the cancellation saves, and the merge asks for a new preview", async () => {
+      const cancelling = gates.hold("after", survivorWritten);
+      const cancelled = settled(cancel());
+      const cancelPid = await cancelling.reached;
+
+      const merged = settled(merge());
+      await waitsBehind(cancelPid, merged);
+      cancelling.release();
+
+      expect(await cancelled).toBe("saved");
+      // The link the preview showed is gone, so the merge says to look again.
+      expect(await merged).toMatchObject({ statusCode: 409, code: "merge_drift_in_transaction" });
+    });
   });
 
   it("two officers delete the family at once: one deletes it, the other is told it is gone", async () => {

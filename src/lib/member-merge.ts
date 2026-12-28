@@ -22,6 +22,7 @@ import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { memberDisplayName } from "@/lib/member-serialization";
 import { isBookingJournalInactive, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { MemberCreditLedgerBusyError, tryLockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
+import { lockBilledFamilyGroups } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { getAuthSecret, requireAuthSecret } from "@/lib/runtime-config";
 import { findMemberContactChangeMergeBlocker } from "@/lib/xero-contact-create-recovery";
@@ -60,10 +61,7 @@ import {
   mergeMemberFields,
   type FieldMergeRow,
 } from "@/lib/member-merge-field-rules";
-import {
-  attachMergeDietaryRequirements,
-  isDietaryFieldEnabled,
-} from "@/lib/member-dietary";
+import { attachMergeDietaryRequirements, isDietaryFieldEnabled } from "@/lib/member-dietary";
 import { redactDietaryMergeRow } from "@/lib/member-dietary-field";
 
 /**
@@ -1885,12 +1883,7 @@ export async function executeMemberMerge(params: {
       const prepared = await withMemberMergeParticipantRows(tx, async () => {
         let lodgeIdsThisAttempt = coveredPartnerShareLodgeIds;
         try {
-          const widened = await lockPartnerShareLodgesAppearedSincePrefix(
-            tx,
-            [masterId, loserId],
-            clubTodayForMerge,
-            coveredPartnerShareLodgeIds,
-          );
+          const widened = await lockPartnerShareLodgesAppearedSincePrefix(tx, [masterId, loserId], clubTodayForMerge, coveredPartnerShareLodgeIds);
           if (retryAdoptsWidenedLodges) lodgeIdsThisAttempt = widened;
         } catch (error) {
           if (error instanceof UnlockedPartnerShareLodgeError) {
@@ -1900,6 +1893,7 @@ export async function executeMemberMerge(params: {
         }
         await tryLockMemberCreditLedgers([masterId, loserId], tx); // #4517: after the lodge keys, before any move; busy retries
         retryAdoptsWidenedLodges = true;
+        await lockBilledFamilyGroups(tx, [loserId]); // ALP-1253: before the first Member write below, as a cancellation does
         const nulled = await nullSelfRelationCycles(tx, masterFull, loserId);
         const resolved = await resolveAllCollisions(tx, masterId, loserId);
         const moves = await applyMoves(
