@@ -1017,6 +1017,29 @@ describe("membership cancellation Xero operations", () => {
     );
   });
 
+  it("ALP-1198: a credit note an officer resolved by hand no longer holds the archive back, and a closed copy is not read", async () => {
+    mocks.xeroSyncOperationFindFirst.mockResolvedValue({ status: "FAILED", manuallyResolvedAt: new Date() });
+    mocks.memberFindUnique.mockResolvedValue({ id: "member_1", firstName: "Alice", lastName: "Smith", ageTier: "ADULT", xeroContactId: "contact_1" });
+    mocks.loadMembershipCancellationSettings.mockResolvedValue({
+      warningText: "",
+      rejoinProcessText: "",
+      xeroArchiveContactsOnCancellation: true,
+      xeroContactGroups: [],
+    });
+    mocks.getManagedGroupUniverse.mockResolvedValue([]);
+    mocks.getContact.mockResolvedValue({
+      body: { contacts: [{ contactID: "contact_1", contactStatus: Contact.ContactStatusEnum.ACTIVE, contactGroups: [] }] },
+    });
+    mocks.updateContact.mockResolvedValue({ body: { contacts: [] } });
+
+    await syncXeroMembershipCancellationContact({ memberId: "member_1", requestId: "request_1", participantId: "participant_1", syncOperation: xeroClaim("op_1") });
+
+    expect(mocks.updateContact).toHaveBeenCalled();
+    expect(mocks.xeroSyncOperationFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ entityType: "CREDIT_NOTE", status: { not: "CANCELLED" } }) }),
+    );
+  });
+
   // #2392 (review NEW-1): the approval-time gate cannot be the last word,
   // because this operation runs off the outbox later — a cancellation approved
   // while archiving was OFF (so no check ever ran) archives here the moment an

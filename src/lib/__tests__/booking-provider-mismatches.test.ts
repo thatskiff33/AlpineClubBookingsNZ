@@ -574,6 +574,19 @@ describe("the screen never contradicts the guidance printed beside it (#3001)", 
     expect(mismatch.linkLabel).toBe("Resolve from Xero activity");
   });
 
+  it("ALP-1198: says what to do for either answer when Xero never answered the invoice", async () => {
+    const mismatch = await renderFault(
+      syncFault({
+        kind: "INVOICE_STATE_UNKNOWN",
+        reasonCode: "XERO_WRITE_UNANSWERED",
+        action: { type: "RESOLVE", engineReason: null },
+      }),
+    );
+
+    expect(mismatch.description).not.toContain("nothing is asking the member to pay");
+    expect(mismatch.description).toContain("If the invoice is in Xero, resolve it from this booking's Xero activity. If it is not, retry it there.");
+  });
+
   it("keeps the one retry that legitimately coexists with 'do not raise another'", async () => {
     // The payment leg: the retry records the club's payment against the invoice
     // that already exists, and raises nothing.
