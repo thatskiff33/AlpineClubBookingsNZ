@@ -74,7 +74,7 @@ import {
   readExceptionOffer,
   type ExceptionOffer,
 } from "@/lib/booking-exception-offer";
-import { bookingWrite } from "@/components/booking-control-refusals";
+import { bookingWrite, EXCEPTION_REQUEST_UNVERIFIED } from "@/components/booking-control-refusals";
 import {
   ExceptionRequestRefusal,
   sendExceptionRequest,
@@ -1454,8 +1454,8 @@ export function useBookingWizard() {
   }
 
   /** However late, opening the booking is how the member learns it was made. */
-  function openBooking(press: BookingPress, { id, status }: { id: string; status: string }, hash = "") {
-    if (press.isLate()) toast.info(press.madeInWords(status), UNTIL_CLOSED);
+  function openBooking(press: BookingPress, id: string, hash = "") {
+    if (press.isLate()) toast.info(press.madeInWords, UNTIL_CLOSED);
     router.push(`/bookings/${id}${hash}`);
   }
 
@@ -1951,7 +1951,7 @@ export function useBookingWizard() {
         ) {
           // Asked before the step changes, which itself makes every press late. A
           // price or a date check still running for the changed booking is dropped.
-          if (press.isLate()) press.tellLateBooking(status);
+          if (press.isLate()) press.tellLateBooking();
           dropPendingDateCheck();
           clearRefusal();
           setCreatedBooking({ id, status, amountCents });
@@ -1965,7 +1965,7 @@ export function useBookingWizard() {
         // Land on the payment card when payment is the next step; the hash is a
         // harmless no-op when the card isn't rendered (holds, review, zero due).
         navigating = true;
-        openBooking(press, { id, status }, paymentIsNext ? "#payment" : "");
+        openBooking(press, id, paymentIsNext ? "#payment" : "");
       } else if (reply.data.code === "CAPACITY_EXCEEDED" && reply.data.canWaitlist && !press.isLate()) {
         setRaisedWaitlistPrompt({
           quote: priceQuote,
@@ -2034,7 +2034,7 @@ export function useBookingWizard() {
       } else if (reply.booking) {
         workPersistence.stopKeepingWork();
         navigating = true;
-        openBooking(press, reply.booking);
+        openBooking(press, reply.booking.id);
       } else {
         tellRefusal(press, reply, "Failed to join waitlist");
       }
@@ -2080,7 +2080,7 @@ export function useBookingWizard() {
           toast.info("You can open the group trip after confirming your booking.");
         }
         navigating = true;
-        openBooking(press, reply.booking);
+        openBooking(press, reply.booking.id);
       } else if (tellRefusal(press, reply, "Failed to save draft")) {
         // Same reviewable-refusal door as the confirm path: a draft is refused by
         // the same policy gates, and the member's remedy is the same request.
@@ -2139,7 +2139,7 @@ export function useBookingWizard() {
         // The card that says so has gone from the page (ALP-1163). What the page
         // shows now was not sent, so it is kept; only this proposal's offer goes.
         setExceptionOfferState((current) => (current === exceptionOfferState ? null : current));
-        toast.info(press.sentInWords(), UNTIL_CLOSED);
+        toast.info(press.sentInWords, UNTIL_CLOSED);
       } else {
         // The proposal is now an officer's to decide; the wizard's copy is done.
         workPersistence.stopKeepingWork();
@@ -2147,7 +2147,7 @@ export function useBookingWizard() {
       return created;
     } catch (err) {
       if (press.isLate()) {
-        if (err instanceof ApiRefusalError) press.tellLateRefusal(err.message);
+        press.tellLateRefusal(refusalMessageOr(err, EXCEPTION_REQUEST_UNVERIFIED));
         throw err;
       }
       // #2721: the exception door refuses in the create route's own codes, so it

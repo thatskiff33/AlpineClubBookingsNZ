@@ -517,8 +517,10 @@ export default function BookPage() {
           setStep={setStep}
           handleSaveAsDraft={handleSaveAsDraft}
           handleSubmit={handleSubmit}
-          submitting={submitting}
-          savingDraft={savingDraft}
+          held={submitting || savingDraft || joiningWaitlist}
+          // Only the booking that was pressed for says it is being made.
+          submitting={submitting && waitingForEarlier === null}
+          savingDraft={savingDraft && waitingForEarlier === null}
           memberGuestPendingHoldExpiryDays={memberGuestConfig.pendingHoldExpiryDays}
           exceptionOffer={exceptionOffer}
           reviewReasonMissing={reviewReasonMissing}
@@ -529,7 +531,7 @@ export default function BookPage() {
           capacityShortNights={capacityShortNights}
           waitlistAlternateLodges={waitlistAlternateLodges}
           handleJoinWaitlist={handleJoinWaitlist}
-          joiningWaitlist={joiningWaitlist}
+          joiningWaitlist={joiningWaitlist && waitingForEarlier === null}
         />
       )}
 

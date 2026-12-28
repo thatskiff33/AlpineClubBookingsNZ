@@ -1,5 +1,3 @@
-import { isMemberCancellableBookingStatus } from "@/lib/booking-cancel-eligibility";
-import { canModifyBookingStatusForRole } from "@/lib/booking-edit-policy";
 import { formatStayDateOrNull, type ClubDateFormat } from "@/lib/club-time";
 
 /**
@@ -70,21 +68,13 @@ export function stillWaitingForEarlier(action: BookingPressAction, bookedFor: st
 }
 
 /**
- * How the member gets their change onto a booking in this status, by the same
- * rules as the buttons on its page.
- */
-function howToChange(status: string): string {
-  if (canModifyBookingStatusForRole(status, "MEMBER")) return "choose Edit Booking on its page";
-  if (isMemberCancellableBookingStatus(status)) return "choose Cancel Booking on its page, then book again";
-  return "contact the club";
-}
-
-/**
  * The booking WAS made, and opens in place of the one the member had moved on
  * to. True however they left it: changed, gone back a step, or on another page.
+ * The booking's own page decides whether it can be edited, by its status and its
+ * dates, so this names the button and what to do without it.
  */
-export function lateSuccess(action: BookingPressAction, bookedFor: string, stay: string, status: string): string {
-  return `This is ${PRESS_WORDS[action].made} for ${bookedFor}, ${stay}. Anything you changed on the page after that is not part of it. To change it, ${howToChange(status)}.`;
+export function lateSuccess(action: BookingPressAction, bookedFor: string, stay: string): string {
+  return `This is ${PRESS_WORDS[action].made} for ${bookedFor}, ${stay}. Anything you changed on the page after that is not part of it. To change it, choose Edit Booking on its own page. If that is not offered there, cancel it and book again, or contact the club.`;
 }
 
 /** A request to a Booking Officer that WAS sent, told while the page shows something else. */

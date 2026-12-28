@@ -127,7 +127,16 @@ function stubFetch({
   availabilityReplies = [],
   policyReplies = [],
   subscriptionAnswers = null,
+  familyAnswers = null,
+  quoteReplies = [],
+  removalAnswers = null,
 }: {
+  /** Holds the family list until this settles. */
+  familyAnswers?: Promise<void> | null;
+  /** Answers the first prices asked for, before the ordinary one. */
+  quoteReplies?: Array<() => Response>;
+  /** Holds "Remove me from this booking" until this settles. */
+  removalAnswers?: Promise<void> | null;
   /** Answers the first checks of the dates get, before the ordinary one. */
   availabilityReplies?: Array<() => Response>;
   policyReplies?: Array<() => Response>;
@@ -149,13 +158,19 @@ function stubFetch({
   const calls: Array<{ url: string; body: unknown }> = [];
   const nextAvailability = [...availabilityReplies];
   const nextPolicy = [...policyReplies];
+  const nextQuote = [...quoteReplies];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     calls.push({
       url: u,
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
     });
+    if (u.includes("/guests/guest-")) {
+      await removalAnswers;
+      return jsonResponse({});
+    }
     if (u.includes("/api/members/family")) {
+      await familyAnswers;
       return jsonResponse({
         familyMembers: [
           {
@@ -205,6 +220,8 @@ function stubFetch({
       return next ? next() : jsonResponse({ valid: policyValid, message: "Choose different dates" });
     }
     if (u.includes("/api/bookings/quote")) {
+      const next = nextQuote.shift();
+      if (next) return next();
       return jsonResponse({
         totalPriceCents: 20000,
         availableCreditCents: 0,
@@ -812,6 +829,97 @@ describe("the booking wizard keeps the member's work in this tab (#4950)", () =>
  * ALP-1234: the check that runs on return can fail while the dates are still
  * good. The way on is to choose the same dates again, and that is not a new stay.
  */
+/**
+ * ALP-1163: work kept at the review is priced again by itself once the family
+ * list loads. The guests step is live meanwhile, so the member can get there first.
+ */
+describe("kept work that had reached the review, when the member presses Continue first (ALP-1163)", () => {
+  const settle = () => {
+    let done!: () => void;
+    const until = new Promise<void>((resolve) => (done = resolve));
+    return { until, done: () => act(async () => done()) };
+  };
+  const pricesAsked = (calls: ReturnType<typeof stubFetch>) =>
+    calls.filter(({ url }) => url.includes("/api/bookings/quote")).length;
+  const refusedPrice = (body: object = { error: "Sam cannot be priced." }) => () => jsonResponse(body, false);
+
+  async function restoreWithoutFamily(options: Parameters<typeof stubFetch>[0] = {}) {
+    saveWizardWork(savedWork({ step: "review" }));
+    const family = settle();
+    const calls = stubFetch({ ...options, familyAnswers: family.until });
+    const { result } = renderHook(() => useBookingWizard());
+    await waitFor(() => expect(result.current.step).toBe("guests"));
+    return { result, calls, family };
+  }
+
+  it("leaves them on the guests step after Back, and prices nothing by itself", async () => {
+    const { result, calls, family } = await restoreWithoutFamily();
+    await act(async () => result.current.handleGuestsDone());
+    expect(result.current.step).toBe("review");
+    act(() => result.current.setStep("guests"));
+    await family.done();
+    expect(result.current.familyMembersLoaded).toBe(true);
+    expect(result.current.step).toBe("guests");
+    expect(pricesAsked(calls)).toBe(1);
+    await waitFor(() => expect(storedRecord()).toMatchObject({ step: "guests" }));
+  });
+
+  it("asks for no price beside the removal of the member from another booking", async () => {
+    const conflict = {
+      memberId: "member-1",
+      memberName: "Jo Member",
+      bookingId: "booking-9",
+      guestId: "guest-9",
+      conflictingNights: [CHECK_IN],
+      isOwnBooking: true,
+      canOpenBooking: true,
+      canSelfRemove: true,
+      isSelfGuest: true,
+    };
+    const alreadyBooked = refusedPrice({ error: "Already booked.", code: "BOOKING_MEMBER_NIGHT_CONFLICT", conflicts: [conflict] });
+    const removal = settle();
+    // The other booking still holds the member until the removal is answered.
+    const { result, calls, family } = await restoreWithoutFamily({ quoteReplies: [alreadyBooked], removalAnswers: removal.until });
+    await act(async () => result.current.handleGuestsDone());
+    expect(result.current.memberNightConflicts).toHaveLength(1);
+    act(() => void result.current.handleRemoveConflictGuest(conflict));
+    await family.done();
+    expect(pricesAsked(calls)).toBe(1);
+
+    await removal.done();
+    expect(pricesAsked(calls)).toBe(2);
+    expect(result.current.memberNightConflicts).toEqual([]);
+    expect(result.current.step).toBe("review");
+  });
+
+  it("keeps the guests step when their price is refused, not the review they never got back to", async () => {
+    const { result, calls, family } = await restoreWithoutFamily({ quoteReplies: [refusedPrice()] });
+    await act(async () => result.current.handleGuestsDone());
+    expect(result.current.error).toBe("Sam cannot be priced.");
+    await waitFor(() => expect(storedRecord()).toMatchObject({ step: "guests" }));
+    await family.done();
+    expect(pricesAsked(calls)).toBe(1);
+    expect(result.current.error).toBe("Sam cannot be priced.");
+  });
+
+  it("keeps the dates step when they go back to it before the family list loads", async () => {
+    const { result, calls, family } = await restoreWithoutFamily();
+    act(() => result.current.setStep("dates"));
+    await waitFor(() => expect(storedRecord()).toMatchObject({ step: "dates" }));
+    await family.done();
+    expect(result.current.step).toBe("dates");
+    expect(pricesAsked(calls)).toBe(0);
+  });
+
+  it("still goes back to the review by itself when they press nothing", async () => {
+    const { result, calls, family } = await restoreWithoutFamily();
+    expect(pricesAsked(calls)).toBe(0);
+    await family.done();
+    await waitFor(() => expect(result.current.step).toBe("review"));
+    expect(pricesAsked(calls)).toBe(1);
+  });
+});
+
 describe("choosing the same dates again after the check on return failed (ALP-1234)", () => {
   const PER_GUEST_DATES = savedWork({
     step: "review",

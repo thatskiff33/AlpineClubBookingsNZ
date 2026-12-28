@@ -4,9 +4,6 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { scrollToError } from "@/hooks/use-scroll-to-feedback";
-import type { useBookingWizard } from "../_hooks/use-booking-wizard";
-
-type Wizard = ReturnType<typeof useBookingWizard>;
 
 /**
  * The 409 "fully booked" card: one of the two doors to the waitlist (#2930 fix
@@ -34,7 +31,8 @@ export function WaitlistPrompt({
   handleJoinWaitlist,
   joiningWaitlist,
 }: {
-  prompt: Wizard["waitlistPrompt"];
+  /** Null while there is nothing to offer. A new object for each refusal. */
+  prompt: { fullNights: string[] } | null;
   onClose: () => void;
   /** Null where there is only one lodge, so there is none to tell apart. */
   fullLodgeName: string | null;

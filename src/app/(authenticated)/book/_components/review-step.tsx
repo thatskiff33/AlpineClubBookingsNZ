@@ -122,6 +122,7 @@ export function ReviewStep({
   handleSaveAsDraft,
   handleSubmit,
   submitting,
+  held,
   waitlistOnly,
   capacityShortMessage,
   capacityShortNights,
@@ -201,6 +202,8 @@ export function ReviewStep({
   handleSaveAsDraft: () => void | Promise<void>;
   handleSubmit: () => void | Promise<void>;
   submitting: boolean;
+  /** A press is unanswered, for this booking or an earlier one, so none can be made. */
+  held: boolean;
   /**
    * The stay cannot be confirmed as it stands, so the honest primary action is
    * a waitlist place rather than a booking (#2930, settled contract point 5).
@@ -1023,27 +1026,17 @@ export function ReviewStep({
           <Button
             variant="outline"
             onClick={handleSaveAsDraft}
-            disabled={savingDraft || submitting || joiningWaitlist}
+            disabled={held}
             className="w-full sm:w-auto"
           >
             {savingDraft ? "Saving draft..." : "Save as Draft"}
           </Button>
           {waitlistOnly ? (
-            <Button
-              onClick={handleJoinWaitlist}
-              disabled={submitting || savingDraft || joiningWaitlist}
-              size="lg"
-              className="w-full sm:w-auto"
-            >
+            <Button onClick={handleJoinWaitlist} disabled={held} size="lg" className="w-full sm:w-auto">
               {joiningWaitlist ? "Joining waitlist..." : "Join Waitlist"}
             </Button>
           ) : (
-            <Button
-              onClick={handleSubmit}
-              disabled={submitting || savingDraft || joiningWaitlist}
-              size="lg"
-              className="w-full sm:w-auto"
-            >
+            <Button onClick={handleSubmit} disabled={held} size="lg" className="w-full sm:w-auto">
               {submitting
                 ? "Creating booking..."
                 : requiresAdminReviewLocal
