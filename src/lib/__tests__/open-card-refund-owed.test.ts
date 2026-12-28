@@ -471,6 +471,12 @@ describe("a refund Stripe failed later (#4104)", () => {
     expect(parseRefundAllocationPlan([{ paymentTransactionId: "txn-a", amountCents: 100, failedRefundIds: [""] }])).toBeNull();
     expect(parseRefundAllocationPlan([{ paymentTransactionId: "txn-a", amountCents: 100, failedRefundIds: "re_1" }])).toBeNull();
   });
+
+  it("keeps the refund a bank close counted on a slice, and refuses a malformed one", () => {
+    const slice = { paymentTransactionId: "txn-a", amountCents: 100 };
+    expect(parseRefundAllocationPlan([{ ...slice, countedAtClose: "re_1" }])).toEqual([{ ...slice, countedAtClose: "re_1" }]);
+    for (const countedAtClose of ["", 1, null]) expect(parseRefundAllocationPlan([{ ...slice, countedAtClose }])).toBeNull();
+  });
 });
 
 // #4312 round 8 (F4): the replay marks a re-sent slice with the refund Stripe made for it (`markResentSlices`). A

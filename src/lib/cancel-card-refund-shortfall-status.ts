@@ -292,10 +292,9 @@ async function readSinceClosed(
   };
   const owing = raisedRows.map(({ row, state, record }) => {
     const links = { rows: pool, payment: paymentOf(row), carriedFrom };
-    const said = record ? paidAnotherWayCloseCents(record, row.amountCents) : undefined;
     const bySlice = centsMadeBySlice(links.payment, row);
-    const { debts, madeCents: made, lapsedCents: lapsed } = said
-      ? rowAtBankClose(row, links, said.paidBackCents + said.unpaidCents)
+    const { debts, madeCents: made, lapsedCents: lapsed } = record
+      ? rowAtBankClose(row, links)
       : { debts: debtsOfRaisedRow(row, links, bySlice), madeCents: [...bySlice.values()].reduce((sum, cents) => sum + cents, 0), lapsedCents: 0 };
     return { row, state, record, debts: debts.map((debt) => ({ ...debt, place: placeOf(row.id, debt.makers) })), made, lapsed };
   });

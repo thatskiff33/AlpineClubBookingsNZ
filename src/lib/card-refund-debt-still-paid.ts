@@ -25,7 +25,7 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { isRowBeingWorked } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
-import { isUnmadeSlice, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { isUnmadeSlice, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA, sameCardDebt } from "@/lib/refund-slice-evidence";
 
 /**
@@ -460,6 +460,8 @@ export function refundsBeyondDebtsOn({
     if (!named && ends.length === 0) continue;
     let left = refund.amountCents - (named ? centsMarkedWith(rows, id) : 0);
     if (named && bankCloses.has(named.id)) {
+      // What the bank close counted it as paying it did pay there, and the bank did not (`countedAtClose`).
+      left -= Math.min(left, refundSliceCents((parseRefundAllocationPlan(named.allocationPlan) ?? []).filter((slice) => slice.countedAtClose === id && !slice.madeRefundId)));
       const takes = Math.min(left, kept.get(named.id) ?? 0);
       kept.set(named.id, (kept.get(named.id) ?? 0) - takes);
       left -= takes;

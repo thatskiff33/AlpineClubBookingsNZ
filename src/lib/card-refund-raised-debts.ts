@@ -10,7 +10,6 @@
 import { raisedDebtKey, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { attributeRecordedRefunds, failedLaterRefundMaker, parseRefundAllocationPlan, recordedAfterClose, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
-import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 
 type PlanRow = { id: string; idempotencyKey: string; allocationPlan: unknown };
 type RaisedRow = PlanRow & { amountCents: number; succeededAt: Date | null };
@@ -38,7 +37,7 @@ export interface RaisedDebt {
   made?: true;
   /** That refund failed too: the row raised for it owes this debt now, and tells what became of it. */
   moved?: true;
-  /** One that stood when a bank payment closed the row paid it, and has failed since with no row raised for it (`rowAtBankClose`). */
+  /** Neither owed nor paid: a refund counted on it when a bank payment closed the row, and none pays it now (`rowAtBankClose`). */
   lapsed?: true;
 }
 
@@ -56,12 +55,14 @@ export const madeAfterClose = (payment: CardRefundOwedPaymentRow | undefined, ro
 /**
  * What the recorded refunds made of a row, by slice, as the owed figure reads them (`attributeRecordedRefunds`): a refund an officer is
  * still to be asked about counts by its amount, with no mark. Once a bank payment closed the row, one recorded after that is none of
- * what the close found, though the row may be marked with it since (`markOwnRefundsOnMovedDebts`).
+ * what the close found, though the row may be marked with it since (`markOwnRefundsOnMovedDebts`), but on a slice the bank did not pay
+ * (`countedAtClose`).
  */
-export function centsMadeBySlice(payment: CardRefundOwedPaymentRow | undefined, row: Pick<RaisedRow, "id" | "succeededAt">, closedByBank = false): Map<number, number> {
+export function centsMadeBySlice(payment: CardRefundOwedPaymentRow | undefined, row: Pick<RaisedRow, "id" | "succeededAt" | "allocationPlan">, closedByBank = false): Map<number, number> {
   const made = new Map<number, number>();
+  const plan = closedByBank ? parseRefundAllocationPlan(row.allocationPlan) : null;
   if (payment) attributeRecordedRefunds(payment, (refund, operation, sliceIndex, cents) => {
-    if (operation.id !== row.id || cents <= 0 || (closedByBank && recordedAfterClose(row, refund.createdAt))) return;
+    if (operation.id !== row.id || cents <= 0 || (closedByBank && !plan?.[sliceIndex]?.countedAtClose && recordedAfterClose(row, refund.createdAt))) return;
     made.set(sliceIndex, (made.get(sliceIndex) ?? 0) + cents);
   });
   return made;
@@ -74,7 +75,7 @@ export function centsMadeBySlice(payment: CardRefundOwedPaymentRow | undefined, 
  * row is one debt that came through none. `made` says which are paid (`centsMadeBySlice`); `rowAtBankClose` reads
  * a row a bank payment closed.
  */
-export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }: RaisedRowLinks, made: ReadonlyMap<number, number>, lapsed?: ReadonlyMap<number, number>): RaisedDebt[] {
+export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }: RaisedRowLinks, made: ReadonlyMap<number, number>, closedByBank = false): RaisedDebt[] {
   const makersOf = (from: RaisedRow, sliceIndex: number, through: readonly string[]): string[] => {
     const slice = parseRefundAllocationPlan(from.allocationPlan)?.[sliceIndex];
     const parentId = carriedFrom.get(from.idempotencyKey);
@@ -92,14 +93,16 @@ export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }:
     if (makerId === null) return [];
     if (!maker || through.includes(makerId)) return [makerId];
     const cameOff = slicesPaidBy(maker.allocationPlan, refundId).find((paid) => slicesOwingAgain(from, maker, refundId, paid.sliceIndex).includes(sliceIndex));
-    return [makerId, ...makersOf(maker, cameOff?.sliceIndex ?? 0, [...through, makerId])];
+    const counted = (parseRefundAllocationPlan(maker.allocationPlan) ?? []).findIndex((each) => each.countedAtClose === refundId);
+    return [makerId, ...makersOf(maker, cameOff?.sliceIndex ?? Math.max(0, counted), [...through, makerId])];
   };
   const isRaised = carriedFrom.has(row.idempotencyKey) || cardRefundFailedLaterRefundId(row.idempotencyKey) !== null;
   const plan = isRaised ? parseRefundAllocationPlan(row.allocationPlan) : null;
   const raisedFor = new Set(rows.map((each) => cardRefundFailedLaterRefundId(each.idempotencyKey)));
-  const debts = (plan ?? [{ amountCents: row.amountCents, madeRefundId: undefined }]).map(({ amountCents, madeRefundId }, index): RaisedDebt => {
-    const moved = madeRefundId !== undefined && raisedFor.has(madeRefundId) && !(lapsed && madeAfterClose(payment, row, madeRefundId));
-    return { amountCents, makers: makersOf(row, index, [row.id]), ...(moved ? { moved } : made.has(index) ? { made: true } : lapsed?.has(index) ? { lapsed: true } : {}) };
+  const debts = (plan ?? [{ amountCents: row.amountCents, madeRefundId: undefined, countedAtClose: undefined }]).map(({ amountCents, madeRefundId, countedAtClose }, index): RaisedDebt => {
+    const refundId = madeRefundId ?? countedAtClose;
+    const moved = refundId !== undefined && raisedFor.has(refundId) && !(closedByBank && madeRefundId && madeAfterClose(payment, row, madeRefundId));
+    return { amountCents, makers: makersOf(row, index, [row.id]), ...(moved ? { moved } : made.has(index) ? { made: true } : countedAtClose ? { lapsed: true } : {}) };
   });
   const standing = ({ made: isMade, moved, lapsed: hasLapsed }: RaisedDebt) => (isMade ? 0 : moved ? 1 : hasLapsed ? 2 : 3);
   return debts.sort((left, right) => standing(left) - standing(right));
@@ -113,34 +116,15 @@ export function centsMovedOn(debts: readonly RaisedDebt[]): number {
 const sumOf = (cents: Iterable<number>) => [...cents].reduce((sum, each) => sum + each, 0);
 
 /**
- * A row as the bank payment that closed it found it: its debts, what the card had made of it, and what of that has failed since with no
- * row to owe it (a refund an officer was still to be asked about, #4104). Nothing marks that last part, so the close's own record says
- * it: `saidCents`, what the close paid and left unpaid, with what was carried off the row, is all that was then left. What neither that
- * nor a refund that still stands explains is a failed refund's, placed as the owed figure placed it while it stood. `counted` is the
- * payment that figure reads, where it is more than the rows' own.
+ * A row as the bank payment that closed it found it: its debts, what the card has made of it, and what the bank did not pay though no
+ * refund pays it now. The close names the refund it counted on a slice no refund is marked on (`planAtBankClose`), and such a slice is
+ * never the bank's, whatever became of that refund: it has failed with no row to owe it (#4104), or an officer has said since that it
+ * paid another debt, or none. `counted` is the payment the owed figure reads, where it is more than the rows' own.
  */
-export function rowAtBankClose(row: RaisedRow, links: RaisedRowLinks, saidCents: number, counted = links.payment): { debts: RaisedDebt[]; madeCents: number; lapsedCents: number } {
-  const { rows, carriedFrom } = links;
+export function rowAtBankClose(row: RaisedRow, links: RaisedRowLinks, counted = links.payment): { debts: RaisedDebt[]; madeCents: number; lapsedCents: number } {
   const made = centsMadeBySlice(counted, row, true);
-  const madeCents = sumOf(made.values());
-  const carriedCents = sumOf(rows.filter((each) => carriedFrom.get(each.idempotencyKey) === row.id).map((each) => each.amountCents));
-  let unexplainedCents = row.amountCents - saidCents - carriedCents - madeCents - centsMovedOn(debtsOfRaisedRow(row, links, made, new Map()));
-  let then = made;
-  const stood = new Set<string>();
-  const raisedFor = new Set(rows.map((each) => cardRefundFailedLaterRefundId(each.idempotencyKey)));
-  const failed = (counted?.refunds ?? []).filter((refund) => isRefusedRefundStatus(refund.status) && !raisedFor.has(refund.stripeRefundId));
-  for (const { stripeRefundId } of failed.sort((left, right) => right.amountCents - left.amountCents)) {
-    if (!counted || unexplainedCents <= 0) break;
-    const refunds = counted.refunds.map((refund) => (refund.stripeRefundId === stripeRefundId || stood.has(refund.stripeRefundId) ? { ...refund, status: "succeeded" } : refund));
-    const withIt = centsMadeBySlice({ ...counted, refunds }, row, true);
-    const moreCents = sumOf(withIt.values()) - sumOf(then.values());
-    if (moreCents <= 0 || moreCents > unexplainedCents) continue;
-    unexplainedCents -= moreCents;
-    then = withIt;
-    stood.add(stripeRefundId);
-  }
-  const lapsed = new Map([...then].filter(([index, cents]) => cents > (made.get(index) ?? 0)));
-  return { debts: debtsOfRaisedRow(row, links, made, lapsed), madeCents, lapsedCents: sumOf(then.values()) - madeCents };
+  const debts = debtsOfRaisedRow(row, links, made, true);
+  return { debts, madeCents: sumOf(made.values()), lapsedCents: sumOf(debts.map((debt) => (debt.lapsed ? debt.amountCents : 0))) };
 }
 
 /**

@@ -39,6 +39,7 @@ import {
   deadCardRefundToSettle,
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
+  planAtBankClose,
   supersededCloseShortfall,
   supersededShortfallProcedure,
   tryCardAgainRefusal,
@@ -392,10 +393,8 @@ export interface CardRefundPaidAnotherWayResult {
 
 /** The record's reason: what happened, and what the treasurer chose for the rest. */
 function paidAnotherWayReason(bookingId: string, paidBack: PaidBackChoice, rest: PaidBackRestChoice | null): string {
-  return `A card refund on booking ${formatBookingReference(bookingId)} that Stripe gave up on was ${paidAnotherWayOutcome(paidBack, rest, " by the treasurer")} (#3372).`.slice(
-    0,
-    MANUAL_REFUND_TASK_REASON_MAX,
-  );
+  return `A card refund on booking ${formatBookingReference(bookingId)} that Stripe gave up on was ${paidAnotherWayOutcome(paidBack, rest, " by the treasurer")} (#3372).`
+    .slice(0, MANUAL_REFUND_TASK_REASON_MAX);
 }
 
 /**
@@ -539,11 +538,10 @@ export async function closeCardRefundPaidAnotherWay(
     });
 
     const closedAt = new Date();
-    // #4312 F2 (`INV-ADDPAY-047`): on the plan the owed figure was read from,
-    // so a re-send's mark (`markResentSlices`, `pairResendRecordedFirst`)
-    // landing in between fails the claim - one plan, read and closed.
-    // `INV-PAY-186`: and on the words the row was read with, which name the refunds this close keeps. The row is read
-    // before the Payment row is held, so a failure recorded in between can rewrite them (`tellOfHeldRows`).
+    // #4312 F2 (`INV-ADDPAY-047`): on the plan the owed figure was read from, so a re-send's mark (`markResentSlices`,
+    // `pairResendRecordedFirst`) landing in between fails the claim - one plan, read and closed. `INV-PAY-186`: and on
+    // the words the row was read with, which name the refunds this close keeps. The row is read before the Payment row is
+    // held, so a failure recorded in between can rewrite them (`tellOfHeldRows`).
     const claimed = await tx.paymentRecoveryOperation.updateMany({
       where: { ...deadRowClaimWhere(operation), lastError: operation.lastError },
       data: {
@@ -552,6 +550,7 @@ export async function closeCardRefundPaidAnotherWay(
         nextRetryAt: null,
         processingStartedAt: null,
         lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER),
+        allocationPlan: planAtBankClose(payment, operation),
       },
     });
     if (claimed.count === 0) {

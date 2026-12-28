@@ -96,9 +96,9 @@ function payment(ops: Op[], refunds: Refund[]) {
 }
 
 /** The booking's cancel rows, then its failed-later rows, then their payment. */
-function rows(own: Op[], failedLater: Op[], refunds: Refund[], others: Op[] = []) {
+function rows(own: Op[], failedLater: Op[], refunds: Refund[], others: Op[] = [], dashboardRefundAnswers: object[] = []) {
   db.findMany.mockResolvedValueOnce(own.map(asRow)).mockResolvedValueOnce(failedLater.map(asRow));
-  db.payments.mockResolvedValue([payment([...own, ...others, ...failedLater], refunds)]);
+  db.payments.mockResolvedValue([{ ...payment([...own, ...others, ...failedLater], refunds), dashboardRefundAnswers }]);
 }
 
 describe("readCancelledCardRefund reads the cancel's refunds that failed later (#4166)", () => {
@@ -375,11 +375,36 @@ describe("readCancelledCardRefund tells only the cancel's part of a row that owe
     }
   });
 
-  it.each([["cancel's", 9_000, 2_000], ["edit's", 2_000, 9_000]])("MUTATION: a refund no officer was asked about yet had paid the %s debt when the bank paid the other, and has failed since", async (whose, cents, paid) => {
-    closes({ "op-fl-re_hand": { amountCents: paid, raisedAmountCents: paid } });
-    for (const row of [owing(CANCEL, null, EDIT, null, closedRow), owing(EDIT, null, CANCEL, null, closedRow)]) {
-      expect(await told([row], [again("re_asked", cents, "failed")])).toEqual([{ amountCents: 9_000, state: "paid-another-way", paidBackCents: whose === "edit's" ? 9_000 : 0, unpaidCents: 0 }]);
-    }
+  // The bank paid the other debt: a refund counted on this one then, and the close says so on its slice (`countedAtClose`).
+  describe.each([["cancel's", 9_000, 2_000], ["edit's", 2_000, 9_000]] as const)("a refund counted on the %s debt when the bank paid the other", (whose, cents, paid) => {
+    const counted = (first: readonly [string, number], second: readonly [string, number]) =>
+      both({ ...closedRow, allocationPlan: [first, second].map(([id, amount]) => of(id, amount, amount === cents ? { countedAtClose: "re_asked" } : {})) });
+    const read = async (status: string, answer?: { paymentRecoveryOperationId: string | null }) => {
+      closes({ "op-fl-re_hand": { amountCents: paid, raisedAmountCents: paid } });
+      const answers = answer ? [{ stripeRefundId: "re_asked", answered: true, source: "officer", sliceIndex: null, ...answer }] : [{ stripeRefundId: "re_asked", answered: false, source: "automatic", paymentRecoveryOperationId: null, sliceIndex: null }];
+      const told = [];
+      for (const row of [counted(CANCEL, EDIT), counted(EDIT, CANCEL)]) {
+        rows([cancelRow(PAID)], [row], [...failedRefunds, again("re_asked", cents, status)], [edit], answers);
+        told.push((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater);
+      }
+      return told;
+    };
+    const twice = <T,>(told: T) => [told, told];
+    const byBank = { amountCents: 9_000, state: "paid-another-way", paidBackCents: 9_000, unpaidCents: 0 };
+    const nobodyPaid = { ...byBank, paidBackCents: 0 };
+
+    it("MUTATION: it has failed since, or an officer said it paid another debt or none: the bank paid the other debt still", async () => {
+      const told = twice([whose === "edit's" ? byBank : nobodyPaid]);
+      expect(await read("failed")).toEqual(told);
+      expect(await read("succeeded", { paymentRecoveryOperationId: null })).toEqual(told);
+      expect(await read("succeeded", { paymentRecoveryOperationId: "op-other" })).toEqual(told);
+    });
+
+    it("MUTATION: it still counts, asked about or said to have repaid this row: that debt was paid by card", async () => {
+      const told = twice([whose === "edit's" ? byBank : { amountCents: 9_000, state: "settled" }]);
+      expect(await read("succeeded")).toEqual(told);
+      expect(await read("succeeded", { paymentRecoveryOperationId: "op-fl-re_hand" })).toEqual(told);
+    });
   });
 
   it("MUTATION: the cancel's own mark says that refund paid it, whatever other row closed by bank before it is marked too", async () => {

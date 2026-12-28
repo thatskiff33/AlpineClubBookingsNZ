@@ -378,6 +378,40 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
     });
   });
 
+  // One row owes $70.00 and $20.00, another $70.00 before it. The officer is asked about a $70.00 refund made by hand, which counts on
+  // the first by its amount, so a bank payment of $20.00 closes that row before the answer.
+  describe("a bank payment closes a row while the officer is still asked about a refund counted on it", () => {
+    const [LEFT, BANK] = [7_000, 2_000];
+    it.each([
+      ["repaid that row", (f: Owed) => ({ debt: f }), LEFT],
+      ["repaid the other", (_f: Owed, r: Owed) => ({ debt: r }), 0],
+      ["repaid none of them", () => ({ paysNone: true }), LEFT],
+    ] as const)("MUTATION: the refund %s, as the officer answers then: the other is sent what is left of it, and no more", async (_what, says, sent) => {
+      const paid = await paidByCard();
+      const provider = stripe(paid);
+      const r = await owes(paid, "R", 0, LEFT);
+      const f = await owes(paid, "F", 1, LEFT + BANK);
+      const plan = [LEFT, BANK].map((amountCents) => ({ paymentTransactionId: paid.charge.id, amountCents }));
+      await db.paymentRecoveryOperation.update({ where: { id: f.id }, data: { allocationPlan: plan } });
+      await waits(r);
+      await waits(f);
+      const x = provider.dashboard("X", 2, LEFT);
+      clock(3);
+      await webhook(paid, [x]);
+      expect(await questions(x)).toEqual([{ answered: false, sliceIndex: null, paymentRecoveryOperationId: null }]);
+      await heldAt(4, provider, r, [x]);
+      clock(10);
+      await paidByBank(paid, f, BANK);
+      expect(await planOf(f.id)).toEqual([{ ...plan[0], countedAtClose: x.id }, plan[1]]);
+
+      clock(60);
+      await answer(paid, r, x, { ...says(f, r), told: sent });
+      expect(appRefunds(provider)).toEqual(sent ? [sent] : []);
+      expect([await stillOwed(paid, r.id), (await rowOf(r.id)).status]).toEqual([0, "SUCCEEDED"]);
+      expect(await planOf(f.id)).toEqual([{ ...plan[0], countedAtClose: x.id }, plan[1]]);
+    });
+  });
+
   describe("undoing the answer", () => {
     it("before the rest is sent: the $80.00 is owed again under its own key, and goodwill then sends it", async () => {
       const { paid, provider, a, x } = await heldOnFifty();

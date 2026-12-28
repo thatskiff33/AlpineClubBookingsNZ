@@ -36,12 +36,12 @@ const said = (stripeRefundId: string, debtId: string | null) => ({ stripeRefundI
 const asked = (stripeRefundId: string) => ({ stripeRefundId, answered: false, source: "automatic", paymentRecoveryOperationId: null, sliceIndex: null }) as unknown as Answer;
 
 /** What the answer about `re_x` (or `about`) does: it repaid `debt`, or null for none of them. */
-function answer(rows: PaymentRecoveryOperation[], refunds: Refund[], debt: string | null, over: { about?: string; answers?: Answer[]; stripe?: ListedRefund[]; carriedTo?: DebtsTakenTogether["carriedTo"] } = {}) {
+function answer(rows: PaymentRecoveryOperation[], refunds: Refund[], debt: string | null, over: { about?: string; answers?: Answer[]; stripe?: ListedRefund[]; carriedTo?: DebtsTakenTogether["carriedTo"]; bankCloses?: DebtsTakenTogether["bankCloses"] } = {}) {
   const x = refunds.find((each) => each.stripeRefundId === (over.about ?? "re_x"))!;
   const given: GivenAnswer = { stripeRefundId: x.stripeRefundId, amountCents: x.amountCents, paymentTransactionId: x.paymentTransactionId!, debtId: debt };
   const debts = {
     payment: { status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: rows, refunds, dashboardRefundAnswers: over.answers ?? [] },
-    carriedTo: over.carriedTo ?? new Map(), bankCloses: new Map(), keptAtClose: new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, each.amountCents])), keptNothingAt: null,
+    carriedTo: over.carriedTo ?? new Map(), bankCloses: over.bankCloses ?? new Map(), keptAtClose: new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, each.amountCents])), keptNothingAt: null,
   } as unknown as DebtsTakenTogether;
   const listed: ListedRefund[] = refunds.map((each) => ({ id: each.stripeRefundId, amount: each.amountCents, status: each.status, metadata: {}, paymentTransactionId: each.paymentTransactionId! }));
   return planAnswer(debts, given, [...listed, ...(over.stripe ?? [])]);
@@ -148,6 +148,25 @@ describe("a row owing what another could not pay, as an Undo or a part close lea
     expect(answer([closed, remainder({ status: "PROCESSING" })], [X], "A", { carriedTo })).toEqual({ refusal: "being-sent" });
     const resends = remainder({ allocationPlan: plan(slice(OWED, { failedRefundIds: ["re_failed"], stripeKeySuffix: "refused1" })) });
     expect(answer([closed, resends], [refund("re_failed", OWED, 5, { status: "failed" }), X], "A", { carriedTo })).toEqual({ refusal: "resends-failure" });
+  });
+});
+
+describe("a debt a bank payment closed while a refund counted on it", () => {
+  // F owed $70.00 and $20.00. The $70.00 refund counted there, so the bank paid the $20.00.
+  const closed = (over: object) => row("F", 0, { status: "SUCCEEDED", succeededAt: at(20), allocationPlan: plan(slice(7_000, over), slice(2_000)) });
+  const other = held("R2", 1, ["re_x"], { allocationPlan: plan(slice(7_000)), amountCents: 7_000 });
+  const bankCloses = new Map([["F", { closedAt: at(20), paidCents: 2_000 }]]);
+  const says = (over: object, debt: string | null) => answer([closed(over), other], [refund("re_x", 7_000)], debt, { bankCloses });
+
+  it("MUTATION: said to have repaid it, that refund paid what the bank did not, so none of it falls on the other card refund, which is sent whole", () => {
+    expect(says({ countedAtClose: "re_x" }, "F")).toEqual({ rows: [{ operationId: "R2", kind: "release", plan: null, sendCents: 7_000 }], recordedOn: { operationId: "F", sliceIndex: null } });
+    // A close that names no refund paid it all by bank, so the refund is left over for the other.
+    expect(says({}, "F")).toMatchObject({ rows: [{ operationId: "R2", sendCents: 0 }] });
+  });
+
+  it("said to have repaid none, the other card refund is sent whole; said to have repaid that one, it closes", () => {
+    expect(says({ countedAtClose: "re_x" }, null)).toMatchObject({ rows: [{ operationId: "R2", kind: "release", sendCents: 7_000 }] });
+    expect(says({ countedAtClose: "re_x" }, "R2")).toMatchObject({ rows: [{ operationId: "R2", kind: "close", sendCents: 0 }] });
   });
 });
 

@@ -421,6 +421,21 @@ describe("closing a dead card refund as paid another way", () => {
     expect(mocks.applyLocalRefundAllocation).toHaveBeenLastCalledWith(expect.objectContaining({ amountCents: 10_000, heldBackByTransaction: superseded }));
   });
 
+  it("MUTATION ALP-1203: the claim names the refund counted on a slice no refund is marked on, and leaves the rest of the plan as it was", async () => {
+    const made = { paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_made" };
+    const [asked, bank] = [5_000, 6_000].map((amountCents) => ({ paymentTransactionId: "txn-1", amountCents }));
+    const row = deadOperation({ allocationPlan: [made, asked, bank] });
+    const refund = (stripeRefundId: string, amountCents: number) => ({ stripeRefundId, paymentTransactionId: "txn-1", amountCents, status: "succeeded", createdAt: new Date("2026-06-20T01:00:00.000Z") });
+    const closesOn = async (refunds: object[], amountCents: number) => {
+      mocks.findOperation.mockResolvedValue(row);
+      mocks.findPayment.mockResolvedValue(payment(row, { refunds, refundedAmountCents: 15_000 - amountCents, status: "PARTIALLY_REFUNDED" }));
+      await close(amountCents, "Bank transfer", "full", amountCents);
+      return (mocks.claim.mock.lastCall as unknown as [{ data: { allocationPlan?: unknown } }])[0].data.allocationPlan;
+    };
+    expect(await closesOn([refund("re_made", 4_000), refund("re_asked", 5_000)], 6_000)).toEqual([made, { ...asked, countedAtClose: "re_asked" }, bank]);
+    expect(await closesOn([refund("re_made", 4_000)], 11_000)).toBeUndefined();
+  });
+
   it("M7: prefers only the charges it still had to refund, not a slice Stripe already sent", async () => {
     const twoSlices = deadOperation({
       amountCents: 15_000,

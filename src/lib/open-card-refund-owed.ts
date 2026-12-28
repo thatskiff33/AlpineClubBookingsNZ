@@ -7,7 +7,7 @@ import {
   getRemainingRefundableCents,
   type BookingPaymentState,
 } from "@/lib/booking-payment-state";
-import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
+import { debtsNamedByAnswers, refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { compareCardRefundOperations, compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import {
   cardRefundFailedLaterRefundId,
@@ -284,8 +284,8 @@ export function isOwedCardRefundOperation(operation: Pick<CardRefundOperationRow
   );
 }
 
-/** One slice of an operation, as the net-out fills it. */
-export interface CardRefundSlice {
+/** One slice of an operation, as the net-out fills it, with what the plan says of its debt (`RefundAllocationSlice`). */
+export interface CardRefundSlice extends Pick<RefundAllocationSlice, "failedRefundIds" | "owedAgain" | "undoneRefundId" | "countedAtClose"> {
   /** "" on a ledger refund with no plan yet: it names no transaction. */
   paymentTransactionId: string;
   amountCents: number;
@@ -304,12 +304,6 @@ export interface CardRefundSlice {
   madeRefundId?: string;
   /** #4083: the key generation it moved to after Stripe refused it: it was refused, so is certainly unmade. */
   stripeKeySuffix?: string;
-  /** #4104: the refunds that made it and that Stripe failed later, carried from the plan (`cardRefundSliceOwesFailedLaterRefund`). */
-  failedRefundIds?: string[];
-  /** #5535: its match was undone after the row closed, and a row of its own owes it: nothing fills it here. */
-  owedAgain?: true;
-  /** #5535: on that row of its own, the refund whose match was undone (`owedBesideSetAsideRefundsByTransaction`). */
-  undoneRefundId?: string;
 }
 
 /**
@@ -512,13 +506,16 @@ export function attributeRecordedRefunds(
       return refundId ? [refundId] : [];
     }),
   );
+  // `INV-PAY-190`: a refund a bank close counted on a slice, which an officer has since said repaid that row, pays that slice as a mark does.
+  const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
   for (const { operation, slices } of operations) {
     for (const [sliceIndex, slice] of slices.entries()) {
-      if (slice.madeRefundId && handedOver.has(slice.madeRefundId)) {
+      const paidBy = slice.madeRefundId ?? (named.get(slice.countedAtClose ?? "") === operation.id ? slice.countedAtClose : undefined);
+      if (paidBy && handedOver.has(paidBy)) {
         slice.filledCents = slice.amountCents;
         continue;
       }
-      const refund = slice.madeRefundId ? recorded.find((each) => each.stripeRefundId === slice.madeRefundId) : undefined;
+      const refund = paidBy ? recorded.find((each) => each.stripeRefundId === paidBy) : undefined;
       if (!refund) continue;
       const left = leftOfMarked.get(refund) ?? Math.max(0, refund.amountCents);
       if (leftOfMarked.has(refund) && left <= 0) continue;

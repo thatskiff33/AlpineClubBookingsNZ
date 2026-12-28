@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { netCollectedPaymentSelect } from "@/lib/additional-ledger-gap";
 import { SUPERSEDED_CHARGE_GAP_HINT, SUPERSEDED_PAYMENT_SHORT_HINT } from "@/lib/card-refund-repair-copy";
 import {
+  attributeRecordedRefunds,
   CARD_REFUND_OPERATION_WHERE,
   cardRefundsAttributedByOperation,
   isOwedCardRefundOperation,
@@ -236,6 +237,21 @@ function raisedForAPerson(idempotencyKey: string): boolean {
 /** `INV-SSOT` (ALP-1203): which debt of its row a slice is carried off as, by a part close or an Undo. Nothing where the row owed only one. */
 export function carriedDebtOf(rowKey: string, plan: readonly RefundAllocationSlice[], slice: RefundAllocationSlice | undefined): { carriedDebt?: string } {
   return slice && plan.length > 1 && raisedForAPerson(rowKey) ? { carriedDebt: raisedDebtKey(rowKey, slice) } : {};
+}
+
+/**
+ * ALP-1203 (`INV-PAY-190`): the plan a bank payment closes the row with, naming the refund the owed figure counts on each slice that no
+ * refund is marked on (`countedAtClose`): the close is for less by that much, and what is said of the refund later does not change it.
+ * Undefined where there is none, so the plan stays as it was.
+ */
+export function planAtBankClose(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): Prisma.InputJsonValue | undefined {
+  const plan = parseRefundAllocationPlan(operation.allocationPlan);
+  const counted = new Map<number, string>();
+  attributeRecordedRefunds(payment, (refund, { id }, sliceIndex, cents) => {
+    if (id === operation.id && cents > 0 && plan?.[sliceIndex] && !plan[sliceIndex].madeRefundId) counted.set(sliceIndex, refund.stripeRefundId);
+  });
+  if (!plan || counted.size === 0) return undefined;
+  return plan.map((slice, index) => (counted.has(index) ? { ...slice, countedAtClose: counted.get(index)! } : slice)) as unknown as Prisma.InputJsonValue;
 }
 
 /**

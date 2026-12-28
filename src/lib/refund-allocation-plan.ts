@@ -31,6 +31,11 @@ export interface RefundAllocationSlice {
    * (`raisedDebtKey`), so a refund that pays the rest is told as paying the debt it paid.
    */
   carriedDebt?: string;
+  /**
+   * ALP-1203 (INV-PAY-190): on a row a bank payment closed (`planAtBankClose`), the refund the owed figure then counted on this slice
+   * by its amount, unmarked. So the bank did not pay this slice, whatever is said of that refund later or becomes of it.
+   */
+  countedAtClose?: string;
 }
 
 /** One request a slice stood for before it was cut: the refund it would have asked for, and its Stripe key. */
@@ -66,7 +71,7 @@ export function parseRefundAllocationPlan(
   const slices: RefundAllocationSlice[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object") return null;
-    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId, owedAgain, undoneRefundId, owedSince, ownRefundIds, cutFrom, carriedDebt } =
+    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId, owedAgain, undoneRefundId, owedSince, ownRefundIds, cutFrom, carriedDebt, countedAtClose } =
       entry as Record<string, unknown>;
     if (
       typeof paymentTransactionId !== "string" ||
@@ -85,7 +90,8 @@ export function parseRefundAllocationPlan(
       (ownRefundIds !== undefined &&
         (!Array.isArray(ownRefundIds) || !ownRefundIds.every((id) => typeof id === "string" && id.length > 0))) ||
       (cutFrom !== undefined && (!Array.isArray(cutFrom) || cutFrom.length === 0 || !cutFrom.every(isFormerRefundRequest))) ||
-      (carriedDebt !== undefined && (typeof carriedDebt !== "string" || !carriedDebt))
+      (carriedDebt !== undefined && (typeof carriedDebt !== "string" || !carriedDebt)) ||
+      (countedAtClose !== undefined && (typeof countedAtClose !== "string" || !countedAtClose))
     ) {
       return null;
     }
@@ -104,6 +110,7 @@ export function parseRefundAllocationPlan(
         ? {}
         : { cutFrom: (cutFrom as FormerRefundRequest[]).map((each) => ({ paymentTransactionId: each.paymentTransactionId, amountCents: each.amountCents, stripeKey: each.stripeKey })) }),
       ...(carriedDebt === undefined ? {} : { carriedDebt }),
+      ...(countedAtClose === undefined ? {} : { countedAtClose }),
     });
   }
   return slices;

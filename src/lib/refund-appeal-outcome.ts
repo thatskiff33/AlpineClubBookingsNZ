@@ -436,7 +436,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       // paid less than its row (the cap), and a refund that fails after it is raised again though the bank paid it.
       const closed = rows.flatMap((row) => closesOf(row).map((close) => {
         if (!debtsById.has(row.id)) return close;
-        const { debts, madeCents, lapsedCents } = rowAtBankClose(row, links, close.paidBackCents + close.unpaidCents, owing);
+        const { debts, madeCents, lapsedCents } = rowAtBankClose(row, links, owing);
         return {
           paidBackCents: share(row.id, close.paidBackCents, madeCents + centsMovedOn(debts) + lapsedCents, debts),
           unpaidCents: share(row.id, close.unpaidCents, undefined, debts),
