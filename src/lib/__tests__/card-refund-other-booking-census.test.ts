@@ -95,7 +95,7 @@ const isUpdate = (site: Site) => site.method !== "create" && site.method !== "cr
  */
 const REVIEWED_CREATORS: Record<string, number> = {
   "prisma/demo-seed.ts": 3,
-  "src/lib/card-refund-failed-later.ts": 1,
+  "src/lib/card-refund-failed-later-row.ts": 1,
   "src/lib/card-refund-still-owed-row.ts": 1,
   "src/lib/organiser-child-refund.ts": 1,
   "src/lib/payment-recovery.ts": 6,
