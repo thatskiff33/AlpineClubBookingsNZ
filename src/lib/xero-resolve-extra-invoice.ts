@@ -95,7 +95,7 @@ async function resolveExtraInvoice(input: Input): Promise<ResolveAnswer> {
   }
 }
 
-/** The mark, and with a found invoice its link, in the one transaction the extra invoice's own keys guard (`xero-supplementary-invoice-mark.ts`). */
+/** The mark, and with a found invoice its link, in the one transaction the extra invoice's own keys guard, and `lock(1)` too where an invoice is named (`xero-supplementary-invoice-mark.ts`). */
 async function recordAnswer(
   { operation, beside, reason, resolvedById }: Input,
   found: { invoice: VerifiedHandMadeInvoice; linkMetadata: Record<string, unknown> | undefined } | null,
@@ -103,6 +103,7 @@ async function recordAnswer(
   const mark = { id: operation.id, resolvedAt: new Date(), reason, resolvedById };
   const marked = await markSupplementaryInvoiceAttempt(operation, beside, {
     says: "made-by-hand",
+    namesAnInvoice: found !== null,
     write: async (tx) => {
       const anchor = { localModel: operation.localModel!, localId: operation.localId! };
       if (found && (await handMadeInvoiceUsedElsewhere(tx, operation.id, found.invoice.invoiceId, anchor))) throw new ManualBookingPaymentError(invoiceUsedElsewhereMessage(found.invoice.invoiceNumber), 409);

@@ -12,8 +12,10 @@
  *
  * Ordinary Vitest runs skip the whole file. It owns its `race-1198-` rows.
  */
+import type { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
+import { invoiceUsedElsewhereMessage } from "@/lib/xero-resolve-invoice-copy";
 import { GROUP_INVOICE_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
@@ -63,6 +65,28 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
   const queueAppliedCredit = () => h.outbox.enqueueXeroAppliedCreditAllocationOperation(h.BOOKING);
   const parentRow = () => h.prisma.xeroSyncOperation.findFirstOrThrow({ where: { ...h.ours(), queueType: "APPLIED_CREDIT_ALLOCATION" }, orderBy: { createdAt: "desc" } });
   const stamped = async () => (await h.prisma.memberCredit.findFirstOrThrow({ where: { memberId: h.MEMBER, type: "BOOKING_APPLIED" } })).xeroCreditNoteId;
+  /** Holds the transaction that names an invoice on this row open, once everything in it is written. */
+  function holdOnceNamed(rowId: string) {
+    const latch = () => {
+      let open!: () => void;
+      const opened = new Promise<void>((resolve) => (open = resolve));
+      return { open, opened };
+    };
+    const [named, commit] = [latch(), latch()];
+    type Run = (tx: Prisma.TransactionClient) => Promise<unknown>;
+    const transaction = h.prisma.$transaction.bind(h.prisma) as unknown as (run: Run, options?: object) => Promise<unknown>;
+    const spy = vi.spyOn(h.prisma, "$transaction").mockImplementation(((run: Run, options?: object) =>
+      transaction(async (tx) => {
+        const answer = await run(tx);
+        if ((await tx.xeroSyncOperation.findUnique({ where: { id: rowId }, select: { xeroObjectId: true } }))?.xeroObjectId) {
+          spy.mockRestore();
+          named.open();
+          await commit.opened;
+        }
+        return answer;
+      }, options)) as never);
+    return { arrived: named.opened, open: commit.open };
+  }
   const queueBookingInvoice = () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
 
   const bookingPayment = () => h.prisma.payment.findUniqueOrThrow({ where: { id: h.PAYMENT }, include: { booking: true } });
@@ -368,6 +392,47 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(await h.resolve(extra.id, await h.invoiceNumber())).toMatchObject({ status: 200 });
       expect(await h.prisma.xeroObjectLink.findFirstOrThrow({ where: { localModel: "BookingModification", localId: editId, active: true } })).toMatchObject({ xeroObjectId: byHand, role: "SUPPLEMENTARY_INVOICE" });
       await h.nothingWaiting();
+    });
+
+    it.each([["a booking", "an extra invoice"], ["an extra invoice", "a booking"]] as const)("MUTATION: one 200 dollar invoice named for %s and, before that commits, for %s: it is recorded once", async (...[first]) => {
+      const OTHER = "clxother1198b";
+      await h.internetBankingBooking(20_000);
+      await queueBookingInvoice();
+      await h.runWorkers();
+      h.xero.loseNext("createInvoices", "never-arrived");
+      const editId = await h.priceChanges(40_000);
+      const extra = await h.unansweredRow();
+      await h.bookingOfTwoNights(OTHER, 20_000);
+      await h.prisma.payment.create({ data: { id: "race-1198-other-payment", bookingId: OTHER, amountCents: 20_000, source: "INTERNET_BANKING", status: "PENDING" } });
+      h.xero.loseNext("createInvoices", "never-arrived");
+      await h.outbox.enqueueXeroBookingInvoiceOperation(OTHER, { invoiceEmailDelivery: null });
+      await h.runWorkers();
+      const own = await h.prisma.xeroSyncOperation.findFirstOrThrow({ where: { localId: "race-1198-other-payment", queueType: "BOOKING_INVOICE" } });
+      expect([extra, own].map((row) => [row.status, row.lastErrorCode])).toEqual([["FAILED", "XERO_WRITE_UNANSWERED"], ["FAILED", "XERO_WRITE_UNANSWERED"]]);
+      const byHand = h.fake.createInvoice("by-hand", h.contact(), 20_000).invoiceID;
+      const number = await h.invoiceNumber();
+      const [one, two] = first === "a booking" ? [own, extra] : [extra, own];
+
+      const commit = holdOnceNamed(one.id);
+      const naming = h.resolve(one.id, number);
+      await commit.arrived;
+      const beside = h.resolve(two.id, number);
+      try {
+        await vi.waitFor(async () => {
+          const [locks] = await h.prisma.$queryRaw<Array<{ waiting: number }>>`SELECT COUNT(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+          expect(locks!.waiting).toBe(1);
+        }, 5_000);
+      } finally {
+        commit.open();
+        await Promise.allSettled([naming, beside]);
+      }
+
+      expect(await naming).toMatchObject({ status: 200 });
+      expect(await beside).toEqual({ status: 409, said: invoiceUsedElsewhereMessage(number) });
+      expect(await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: two.id } })).toMatchObject({ status: "FAILED", manuallyResolvedAt: null, xeroObjectId: null });
+      await h.runWorkers();
+      const links = await h.prisma.xeroObjectLink.findMany({ where: { xeroObjectId: byHand, active: true }, select: { localId: true } });
+      expect(links).toEqual([{ localId: first === "a booking" ? "race-1198-other-payment" : editId }]);
     });
   });
 

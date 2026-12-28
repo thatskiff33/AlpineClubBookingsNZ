@@ -27,8 +27,11 @@ const FORMS: Array<[string, (id: string) => string, string]> = [
 
 beforeEach(() => {
   vi.resetAllMocks();
-  const startsWith = (id: string) => async ({ where }: { where: { OR: Array<{ id: { startsWith: string } }> } }) => (where.OR.some((either) => id.startsWith(either.id.startsWith)) ? { id } : null);
-  m.booking.mockImplementation(startsWith(OTHER));
+  const startsWith = (...held: string[]) => async ({ where }: { where: { OR: Array<{ id: { startsWith: string } }> } }) => {
+    const id = held.find((one) => where.OR.some((either) => one.startsWith(either.id.startsWith)));
+    return id ? { id } : null;
+  };
+  m.booking.mockImplementation(startsWith(OURS, OTHER));
   m.groupBooking.mockImplementation(startsWith("clxccccc3333"));
 });
 

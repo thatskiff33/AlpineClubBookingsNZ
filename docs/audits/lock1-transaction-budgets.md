@@ -323,3 +323,4 @@ the opener's callback.
 | `lib/xero-resolve-refund-note.ts` | \$transaction | `claimResolveRecordingRefundNote#1` | direct | timeout 30 s only (maxWait default) | budget |
 | `lib/xero-resolve-refund-note.ts` | \$transaction | `withdrawResolveRecordingRefundNote#1` | direct | timeout 30 s only (maxWait default) | budget |
 | `lib/xero-resolve-reversal-invoice.ts` | \$transaction | `claimResolveSayingReversal#1` | direct | none (new in ALP-1102) | budget |
+| `lib/xero-supplementary-invoice-mark.ts` | \$transaction | `markSupplementaryInvoiceAttempt#1` | direct | none (joined in ALP-1198) | budget |

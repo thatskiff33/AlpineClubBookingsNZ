@@ -259,6 +259,12 @@ describe("a booking change's extra invoice", () => {
     nothingWritten();
   });
 
+  it("only an answer that names an invoice says so to the mark, which then takes the lock every such answer holds", async () => {
+    await answer(extra(), { invoiceNumber: "INV-0042" });
+    await answer(extra(), { billedAnotherWay: true });
+    expect(m.markAttempt.mock.calls.map(([, , mark]) => mark.namesAnInvoice)).toEqual([true, false]);
+  });
+
   it("an error nobody expected is thrown on, not told as a refusal", async () => {
     m.markAttempt.mockRejectedValue(new Error("database gone"));
     await expect(answer(extra(), { billedAnotherWay: true })).rejects.toThrow("database gone");
