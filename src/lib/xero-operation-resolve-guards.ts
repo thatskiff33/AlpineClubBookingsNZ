@@ -190,7 +190,8 @@ export const QUEUED_LIVE_COPY_REFUSAL =
  * closes it CANCELLED, before any Xero call (`findResolvedSiblingSince`).
  * Refusing over it would leave the payment with no way out, so only a copy
  * running now counts against such a row. ALP-1198 (`INV-INT-058`): the same
- * for a credit note Xero never answered for.
+ * for a create Xero never answered, whose PENDING copy never goes either
+ * (`closeCopyOfHeldDocument`).
  */
 export async function findQueuedLiveCopy(
   operation: {
@@ -207,7 +208,7 @@ export async function findQueuedLiveCopy(
   db: OperationReader = prisma,
 ): Promise<{ id: string } | null> {
   if (!operation.correlationKey) return null;
-  const fenced = holdsUnrecordedRefundNote(operation) || (operation.entityType === "CREDIT_NOTE" && operation.xeroObjectId === null && isUnansweredXeroCreate(operation));
+  const fenced = holdsUnrecordedRefundNote(operation) || (operation.xeroObjectId === null && isUnansweredXeroCreate(operation));
   return db.xeroSyncOperation.findFirst({
     where: {
       id: { not: operation.id },

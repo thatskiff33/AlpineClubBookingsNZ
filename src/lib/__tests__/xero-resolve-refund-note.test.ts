@@ -780,6 +780,15 @@ describe("Resolve by hand records the officer's note on a refund credit-note cre
       expect((await resolve(withNumber)).status).toBe(409);
     });
 
+    it("MUTATION: and for any other document Xero never answered for: its PENDING copy never goes (ALP-1198)", async () => {
+      const invoice = { entityType: "INVOICE", queueType: "ENTRANCE_FEE_INVOICE", requestPayload: { queueType: "ENTRANCE_FEE_INVOICE" } };
+      for (const [lastErrorCode, status] of [["400", 409], ["XERO_WRITE_UNANSWERED", 200]] as const) {
+        state.rows.set("op_note", refundNoteRow({ ...invoice, lastErrorCode }));
+        state.rows.set("op_copy", refundNoteRow({ ...invoice, id: "op_copy", status: "PENDING" }));
+        expect((await resolve({ reason: "Found the invoice in Xero" })).status).toBe(status);
+      }
+    });
+
     it("MUTATION: resolves over a PENDING copy queued while the route checked Xero (the claim's re-check under the locks)", async () => {
       state.rows.set("op_note", stamped());
       mocks.verifyHandMadeRefundNote.mockImplementationOnce(async () => {

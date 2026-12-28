@@ -903,13 +903,13 @@ const RETIRED_CLEARING_NOTE_FINDING = "Cash was recorded on this cancelled booki
 
 describe("the retry a repair offers for a create Xero never answered (ALP-1198, `INV-INT-058`)", () => {
   const offered = (over: Record<string, unknown>) =>
-    buildRetryAction("booking_1", { kind: "retryable", operation: makeOperation({ status: "FAILED", manuallyResolvedAt: null, ...over }), retryMeta: { supported: true } } as unknown as Parameters<typeof buildRetryAction>[1]).safeToAutoApply;
+    buildRetryAction("booking_1", { kind: "retryable", operation: makeOperation({ status: "FAILED", manuallyResolvedAt: null, ...over }), retryMeta: { supported: true } } as unknown as Parameters<typeof buildRetryAction>[1]);
 
-  it("MUTATION: is offered but never auto-applied; one Xero refused, or an update, still is", () => {
+  it("MUTATION: is offered but never auto-applied, and says to look in Xero first; one Xero refused, or an update, still is", () => {
     const create = { entityType: "INVOICE", operationType: "CREATE" };
-    expect(offered({ ...create, lastErrorCode: "XERO_WRITE_UNANSWERED" })).toBe(false);
-    expect(offered({ ...create, lastErrorCode: "400" })).toBe(true);
-    expect(offered({ ...create, operationType: "UPDATE", lastErrorCode: "XERO_WRITE_UNANSWERED" })).toBe(true);
+    expect(offered({ ...create, lastErrorCode: "XERO_WRITE_UNANSWERED" })).toMatchObject({ safeToAutoApply: false, description: expect.stringContaining("check Xero first") });
+    expect(offered({ ...create, lastErrorCode: "400" })).toMatchObject({ safeToAutoApply: true, description: expect.not.stringContaining("check Xero first") });
+    expect(offered({ ...create, operationType: "UPDATE", lastErrorCode: "XERO_WRITE_UNANSWERED" })).toMatchObject({ safeToAutoApply: true, description: expect.not.stringContaining("check Xero first") });
   });
 });
 

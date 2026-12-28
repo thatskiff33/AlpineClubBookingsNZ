@@ -7,6 +7,7 @@ import { STRIPE_XERO_QUEUE_TYPES } from "@/lib/stripe-xero-posting-payload";
 import { XeroRefundCreditNoteUnansweredError } from "@/lib/xero-applied-credit-operation-serialization";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { holdsRecordedXeroSuccess } from "@/lib/xero-operation-outcome-guard";
 import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
@@ -87,7 +88,7 @@ async function firstUnsettled(
       (other) =>
         other.id !== row.id &&
         endedAt(other) >= endedAt(row) &&
-        (other.manuallyResolvedAt !== null || other.status === "SUCCEEDED" || other.status === "PARTIAL"),
+        (other.manuallyResolvedAt !== null || holdsRecordedXeroSuccess(other.status)),
     );
     if (settled) continue;
     const retried = await db.xeroSyncOperation.findFirst({
