@@ -359,9 +359,9 @@ export function xeroTransport(fake: XeroFake) {
     getInvoice: (...[, id]: Args<"getInvoice">) =>
       call("Invoices", () => ({ Invoices: invoices().filter(i => i.InvoiceID === id) })),
     getInvoices: (...[, , where, , iDs, , contactIDs, statuses, page, , , , , pageSize]: Args<"getInvoices">) => call("Invoices", () => {
-      const reference = where === undefined ? undefined : /^Reference=="([^"\\]*)"$/.exec(where)?.[1];
-      if (where !== undefined && reference === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
-      return { Invoices: paged(invoices().filter(i => (reference === undefined || i.Reference === reference) && (!iDs?.length || iDs.includes(i.InvoiceID)) && (!contactIDs?.length || contactIDs.includes(i.Contact.ContactID)) && (!statuses?.length || statuses.includes(i.Status))), page, pageSize) };
+      const [, field, value] = /^(Reference|InvoiceNumber)=="([^"\\]*)"$/.exec(where ?? "") ?? [];
+      if (where !== undefined && field === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
+      return { Invoices: paged(invoices().filter(i => (field === undefined || (field === "Reference" ? i.Reference : i.InvoiceNumber) === value) && (!iDs?.length || iDs.includes(i.InvoiceID)) && (!contactIDs?.length || contactIDs.includes(i.Contact.ContactID)) && (!statuses?.length || statuses.includes(i.Status))), page, pageSize) };
     }),
     createInvoices: (...[, body, , , idempotencyKey]: Args<"createInvoices">) => call("Invoices", () => {
       const input = one(body.invoices);

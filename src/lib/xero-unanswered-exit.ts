@@ -47,6 +47,11 @@ export function isGroupInvoiceCreate(row: UnansweredCreateRow): boolean {
 /** What to do about a create Xero never answered, or null where the general steps hold. */
 export function unansweredCreateSteps(row: UnansweredCreateRow): string | null {
   if (isGroupInvoiceCreate(row)) return `Check Xero for the invoice. ${GROUP_INVOICE_EXIT} Do not use “Resolve (fixed in Xero)”.`;
+  if (row.entityType === "PAYMENT" && row.supported === false) {
+    return RETRY_LOOKS_FIRST_LOCAL_MODELS.includes(row.localModel)
+      ? "Nothing to do on this row: it is one part of a larger job. Press Retry in background on that job, which looks in Xero first and does not record the payment twice."
+      : `This is one part of a larger job. Check the invoice in Xero for the payment. If it is there, use “Resolve (fixed in Xero)” on this row and on that job; if not, press Retry in background on that job. ${KEY_LASTS}`;
+  }
   if (row.entityType === "ALLOCATION") {
     return row.supported === false
       ? "Nothing to do on this row: it is one part of a larger job. Press Retry in background on that job, which looks in Xero first and does not apply the credit twice."
@@ -55,11 +60,14 @@ export function unansweredCreateSteps(row: UnansweredCreateRow): string | null {
   if (row.entityType === "BANK_TRANSACTION" || RETRY_LOOKS_FIRST_LOCAL_MODELS.includes(row.localModel)) {
     return "Press Retry in background. The app looks for it in Xero first, and does not make it again if it is already there.";
   }
+  if (row.entityType === "INVOICE") {
+    return `Check Xero for the invoice first. If it is there, and its money has already been taken, such as a card payment, record that payment on it in Xero, because the app will not; then use “Resolve (fixed in Xero)”, with its number where that is asked. If it is not there, press Retry in background. ${KEY_LASTS}`;
+  }
   if (row.entityType !== "CREDIT_NOTE") return null;
   if (row.resolveAsksCreditNoteNumber === undefined) {
     return `Check Xero for the credit note first. If it is there, use “Resolve (fixed in Xero)” on the Xero operations screen, with its number where that is asked; if not, press Retry in background. ${KEY_LASTS}`;
   }
   return row.resolveAsksCreditNoteNumber
     ? `Check Xero for the credit note first. If it is there, use “Resolve (fixed in Xero)” and give its number; if not, press Retry in background. ${KEY_LASTS}`
-    : `Check Xero for the credit note first. If it is there, and it was meant to reduce an invoice, make sure it is applied to that invoice, because the app will not do it; then use “Resolve (fixed in Xero)”. If it is not there, press Retry in background. ${KEY_LASTS}`;
+    : `Check Xero for the credit note first. If it is there, finish it in Xero, because the app will not: apply it to the invoice it was meant to reduce, or record the refund it was made for. Then use “Resolve (fixed in Xero)”. If it is not there, press Retry in background. ${KEY_LASTS}`;
 }

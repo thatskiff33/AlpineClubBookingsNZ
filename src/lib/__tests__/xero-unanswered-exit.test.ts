@@ -36,13 +36,22 @@ describe("what settles a create Xero never answered", () => {
   it("a credit note is resolved with its number where Resolve asks for it, and without where it does not", () => {
     const note = row({ entityType: "CREDIT_NOTE" });
     expect(said({ ...note, resolveAsksCreditNoteNumber: true })).toContain(`${RESOLVE} and give its number; if not, ${RETRY}`);
-    expect(said({ ...note, resolveAsksCreditNoteNumber: false })).toMatch(/make sure it is applied to that invoice.*If it is not there, press Retry/);
+    expect(said({ ...note, resolveAsksCreditNoteNumber: false })).toMatch(/apply it to the invoice it was meant to reduce, or record the refund it was made for\..*Resolve.*If it is not there, press Retry/);
     expect(said({ ...note, resolveAsksCreditNoteNumber: undefined })).toContain("with its number where that is asked");
   });
 
-  it("every other invoice keeps the general steps, and another cause keeps its own", () => {
-    expect(unansweredCreateSteps(row({}))).toBeNull();
-    expect(said(row({}))).toContain("Check Xero for the invoice first.");
+  it("a payment that is one part of a larger job is settled with that job", () => {
+    const part = row({ entityType: "PAYMENT", localModel: "ManualRefundTask", supported: false });
+    expect(said(part)).toMatch(/Resolve \(fixed in Xero\)” on this row and on that job; if not, press Retry in background on that job/);
+    expect(said({ ...part, localModel: "PaymentTransaction" })).toMatch(/^Nothing to do on this row.*Retry in background on that job, which looks in Xero first/);
+  });
+
+  it("an invoice kept by Resolve needs any payment already taken recorded on it by hand", () => {
+    expect(said(row({}))).toMatch(/^Check Xero for the invoice first\..*record that payment on it in Xero.*Resolve.*with its number where that is asked\. If it is not there, press Retry/);
+  });
+
+  it("any other row keeps the general steps, and another cause keeps its own", () => {
+    expect(unansweredCreateSteps(row({ entityType: "CONTACT", localModel: "Member" }))).toBeNull();
     const refused = { code: "429", message: "Too many requests", entityType: "INVOICE" };
     expect(explainXeroFailure({ ...refused, unansweredRow: row({ localModel: "GroupBookingSettlement" }) })).toEqual(explainXeroFailure(refused));
   });

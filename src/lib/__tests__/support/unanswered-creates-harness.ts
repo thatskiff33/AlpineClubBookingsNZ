@@ -141,11 +141,14 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     (await prisma.xeroSyncOperation.findMany({ where: { id: { notIn: notOurs }, entityType, operationType }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })).map((row) => row.status);
   const unansweredRow = async (): Promise<XeroSyncOperation> => prisma.xeroSyncOperation.findFirstOrThrow({ where: { id: { notIn: notOurs }, lastErrorCode: "XERO_WRITE_UNANSWERED", manuallyResolvedAt: null, status: "FAILED" }, orderBy: { createdAt: "asc" } });
 
-  async function resolve(id: string, creditNoteNumber?: string) {
+  /** The officer's Resolve, with the number of the document they found where the row asks for one. */
+  async function resolve(id: string, number?: string) {
+    const row = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } });
+    const given = number === undefined ? {} : row.entityType === "INVOICE" ? { reversalInvoiceNumber: number, operationUpdatedAt: row.updatedAt.toISOString() } : { creditNoteNumber: number };
     const response = await resolveRoute.POST(
       new NextRequest(`http://localhost/api/admin/xero/operations/${id}/resolve`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ reason: "Found it in Xero.", ...(creditNoteNumber ? { creditNoteNumber } : {}) }),
+        body: JSON.stringify({ reason: "Found it in Xero.", ...given }),
       }),
       { params: Promise.resolve({ id }) },
     );
@@ -200,10 +203,14 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
   }
   const noteNumber = async () => (await xero.session.xero.accountingApi.getCreditNote("", fake.snapshot().creditNotes.at(-1)!.creditNoteID)).body.creditNotes![0]!.creditNoteNumber!;
 
+  const invoiceNumber = async () => (await xero.session.xero.accountingApi.getInvoice("", fake.snapshot().invoices.at(-1)!.invoiceID)).body.invoices![0]!.invoiceNumber!;
+
   const contact = () => fake.snapshot().contacts[0]!.contactID;
   const allocationCents = () => fake.snapshot().allocations.map((allocation) => allocation.amountCents);
   const noteCents = () => fake.snapshot().creditNotes.filter((note) => note.status !== "VOIDED").map((note) => note.totalCents);
   const invoiceCents = () => fake.snapshot().invoices.filter((invoice) => invoice.status !== "VOIDED").map((invoice) => invoice.totalCents);
+
+  const paymentCents = () => fake.snapshot().payments.filter((payment) => payment.status !== "DELETED").map((payment) => payment.amountCents);
 
   return {
     MEMBER, OFFICER, LODGE, BOOKING, PAYMENT,
@@ -213,6 +220,6 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     get xero() { return xero; },
     get role() { return role; },
     ours: () => ({ id: { notIn: notOurs } }),
-    later, runWorkers, statuses, unansweredRow, resolve, queueRetry, retry, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, contact, allocationCents, noteCents, invoiceCents,
+    later, runWorkers, statuses, unansweredRow, resolve, queueRetry, retry, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, invoiceNumber, contact, allocationCents, noteCents, invoiceCents, paymentCents,
   };
 }
