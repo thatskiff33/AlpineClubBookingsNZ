@@ -1533,11 +1533,12 @@ export async function modifyBookingBatch({
     // An unpaid approved request is judged as the PENDING its release restores
     // (ALP-1255). The write rides the booking update below; every consumer of
     // the column takes the same lock(1), so no guarded claim is needed here.
+    const editsUnpaidApprovedRequest = isUnpaidApprovedRequestBooking({ status: booking.status, isRequestConverted: Boolean(booking.originBookingRequest) });
     let creditElectionCentsUpdate: number | null | undefined;
     try {
       creditElectionCentsUpdate = resolveCreditElectionUpdate({
         requestedCents: input.applyCreditCents,
-        status: isUnpaidApprovedRequestBooking({ status: booking.status, isRequestConverted: Boolean(booking.originBookingRequest) }) ? booking.status : lifecycle.newStatus,
+        status: editsUnpaidApprovedRequest ? booking.status : lifecycle.newStatus,
         organiserSettled: booking.organiserSettled,
         hasCapturedPayment: hasCapturedPayment(booking.payment),
         settledAtZeroDollars: lifecycle.zeroDollarAutoPaid,
@@ -1579,9 +1580,9 @@ export async function modifyBookingBatch({
         // capacity against the new nights/guests, so RECONCILE the marker —
         // stamp when admitted over capacity behind a confirm, CLEAR a prior
         // stamp when the change fits, so a stale flag can't suppress a
-        // legitimate cancel later. A price-preserving edit (a name, a credit
-        // election) checked nothing, so it leaves the marker alone (ALP-1255).
-        ...(pricePreservingModification
+        // legitimate cancel later. A price-preserving edit checked nothing, so an
+        // unpaid approved request, which keeps its beds, keeps it too (ALP-1255).
+        ...(pricePreservingModification && editsUnpaidApprovedRequest
           ? {}
           : { capacityOverriddenAt: capacityOverridden ? new Date() : null, capacityOverriddenByMemberId: capacityOverridden ? actor.id : null }),
         // #2266: the stored credit election (#2265). A conditional spread so

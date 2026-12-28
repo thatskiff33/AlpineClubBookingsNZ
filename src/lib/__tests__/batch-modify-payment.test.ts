@@ -1015,6 +1015,32 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(mockProcessWaitlist).toHaveBeenCalledTimes(1);
   });
 
+  // #1771, ALP-1255: a stale overbooking stamp would suppress a legitimate cancel.
+  it.each([
+    ["an edit that fits clears an earlier overbooking stamp", { addGuests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: true }] }],
+    ["a corrected name on an ordinary booking clears it too", { guestUpdates: [{ guestId: "g1", firstName: "Alicia", lastName: "Member" }] }],
+  ])("%s", async (_what, input) => {
+    const booking = makeBooking({ capacityOverriddenAt: new Date("2026-06-01"), capacityOverriddenByMemberId: "officer" });
+    Object.assign(booking.guests[0]!, { isMember: false, memberId: null });
+    const tx = makeTx(booking);
+    mockCalculateBookingPrice.mockImplementation(((_ci: unknown, _co: unknown, guests: unknown[]) => ({
+      totalPriceCents: guests.length * 5000,
+      guests: guests.map(() => ({ priceCents: 5000, perNightCents: [2500, 2500], nightDates: [] })),
+    })) as any);
+    const { modifyBookingBatch } = await import("@/lib/booking-batch-modification-service");
+    await modifyBookingBatch({
+      format: CLUB_FORMAT_TEST,
+      todayAtClub: FIXTURE_CLUB_DAY,
+      bookingId: "bk1",
+      actor: { id: "m1", role: "USER" },
+      input: input as never,
+      ipAddress: "127.0.0.1",
+      tx: tx as never,
+      preTransaction: TX_MODE_PRE_TRANSACTION,
+    });
+    expect(tx.booking.update.mock.calls[0]![0].data).toMatchObject({ capacityOverriddenAt: null, capacityOverriddenByMemberId: null });
+  });
+
   /**
    * #3232 D2: A WAIVED CHANGE FEE IS NOT AN UNMARKED ZERO.
    *

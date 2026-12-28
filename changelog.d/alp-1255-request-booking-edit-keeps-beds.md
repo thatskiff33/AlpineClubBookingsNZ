@@ -5,10 +5,12 @@
   payment deadline stopped. The booking now stays **Pending**, keeps its beds
   and its deadline, and can still be paid. A bed is given up only when the
   change removes a guest or a night. The same now holds when an officer approves
-  such a booking after its changes were sent for review.
+  such a booking after its changes were sent for review, unless other bookings
+  have taken its beds, as could happen before this release. It then becomes
+  **Payment Pending** and holds none, and the audit log says so.
 
-  Correcting a name on any booking an officer knowingly let in over capacity no
-  longer forgets that decision, so the booking is not cancelled for it later.
+  Correcting a name on such a booking also no longer forgets that an officer
+  knowingly let it in over capacity, so it is not cancelled for that later.
 
   **Confirm pending guests now** no longer appears on such a booking while money
   is owed and there is no saved card to charge, because it would have released
