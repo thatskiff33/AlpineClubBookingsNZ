@@ -1,4 +1,5 @@
 import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
+import { createdExceptionRequestReply } from "@/lib/member-booking-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
@@ -14,9 +15,7 @@ import { guestRequestSchemaError } from "@/lib/booking-guest-stay-range-input";
 import { modificationExceptionRequestSchema } from "@/lib/booking-exception-request-schemas";
 import { CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
 import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
-import {
-  dependantIdentitySpeaksOnBehalf,
-} from "@/lib/booking-dependant-identity-doors";
+import { dependantIdentitySpeaksOnBehalf } from "@/lib/booking-dependant-identity-doors";
 import { getBookingEditPolicy } from "@/lib/booking-edit-policy";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
@@ -260,9 +259,7 @@ export async function POST(
       ),
     );
 
-    // The hash is for the audit row above and the officers' decision; no page reads it.
-    const { proposalHash: _proposalHash, ...reply } = created;
-    return connectionJson(req, reply, CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
+    return connectionJson(req, createdExceptionRequestReply(created), CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
   } catch (error) {
     // The request is created in one lock(1) transaction (INV-LOCK-006).
     const contended = transactionContendedResponse(

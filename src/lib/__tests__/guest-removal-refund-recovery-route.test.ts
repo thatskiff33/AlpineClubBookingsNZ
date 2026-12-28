@@ -292,13 +292,16 @@ describe("DELETE guest removal answers each caller with what they may see (INV-L
     return res.json();
   };
 
-  it("MUTATION: tells a guest who takes themself off which booking it was, and nothing else", async () => {
-    expect(await removedBy("guest-member", "USER")).toEqual({ booking: { id: "b1", status: "PAID" } });
+  it.each([
+    ["a guest who takes themself off", "guest-member", "USER"],
+    ["a Booking Officer who is not a Full Admin", "officer-1", "ADMIN_BOOKINGS"],
+  ])("MUTATION: tells %s which booking it was, and nothing else", async (_label, id, role) => {
+    expect(await removedBy(id, role)).toEqual({ booking: { id: "b1", status: "PAID" } });
   });
 
   it.each([
     ["the owner", "m1", "USER"],
-    ["an admin acting for the owner", "admin-1", "ADMIN"],
+    ["a Full Admin acting for the owner", "admin-1", "ADMIN"],
   ])("tells %s what the removal did to the money", async (_label, id, role) => {
     expect(await removedBy(id, role)).toMatchObject({
       booking: { id: "b1", status: "PAID" },

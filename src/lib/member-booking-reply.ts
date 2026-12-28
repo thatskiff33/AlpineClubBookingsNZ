@@ -11,8 +11,8 @@
  * The type reads what the compiler knows of a body, so it does not see everything.
  * It refuses `any`, but passes a nested `unknown`, a string index, and a row first
  * assigned to a narrower type: the row keeps its other columns at run time. Build
- * the body field by field. A body written out by hand with `JSON.stringify` never
- * meets the type; the contract test reports it.
+ * the body field by field. A body given to `new NextResponse(` never meets the
+ * type; the contract test reports it.
  */
 import type {
   Booking,
@@ -29,6 +29,7 @@ import { NextResponse as BaseNextResponse } from "next/server";
 
 import type { MEMBER_BOOKING_CHANGE_REQUEST_EXCLUDED_COLUMNS } from "@/lib/booking-change-request-member-view";
 import type { SavedBookingReply } from "@/lib/booking-create-attempt";
+import type { CreatedExceptionRequest } from "@/lib/booking-exception-request-service";
 
 export { NextRequest } from "next/server";
 
@@ -47,8 +48,8 @@ type BookingRowField =
 
 /**
  * Names on those rows that a member is rightly answered with elsewhere: how their
- * own exception request stands, whether it holds beds, and which of the join
- * form's own fields to correct.
+ * own exception request stands, the capacity rule it was asked under, and which of
+ * the join form's own fields to correct.
  */
 type AnsweredElsewhere =
   | "aggregateCapacityMode"
@@ -125,6 +126,12 @@ export type NextResponse<Body = unknown> = BaseNextResponse<Body>;
  */
 export function memberBookingReply(booking: { id: string; status: string }): SavedBookingReply {
   return { id: booking.id, status: booking.status };
+}
+
+/** A new exception request as its member is told of it. Not its hash: that is for the audit and the officers. */
+export function createdExceptionRequestReply(created: CreatedExceptionRequest): Omit<CreatedExceptionRequest, "proposalHash"> {
+  const { id, status, reasonCodes, aggregateCapacityMode, capacityHeld, proposal } = created;
+  return { id, status, reasonCodes, aggregateCapacityMode, capacityHeld, proposal };
 }
 
 /** What an edit tells the browser of its own outcome, beside the saved booking. */

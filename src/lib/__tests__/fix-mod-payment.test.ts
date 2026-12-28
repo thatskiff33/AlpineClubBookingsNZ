@@ -800,7 +800,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
 
   // #3954 round 9: the door withholds the secret of an ask a reduction retired
   // before it was offered; its email must not name that ask as due either.
-  it("MUTATION (round 9): an increase whose ask a reduction retired is not named as due, and offers no secret", async () => {
+  it("MUTATION (round 9): an increase whose ask a reduction retired is not named as due", async () => {
     const tx = makeTx(makeBooking());
     mockedAuth.mockResolvedValue(makeSession() as any);
     mockTransaction.mockImplementation((fn: any) => fn(tx));

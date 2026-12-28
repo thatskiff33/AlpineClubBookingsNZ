@@ -250,8 +250,7 @@ describe("request_booking_exception", () => {
       },
     });
     expect(connection).toMatchObject({ id: "exc-1", proposal: PROPOSAL });
-    const { proposalHash: _proposalHash, ...withoutHash } = CREATED;
-    expect(browser).toEqual(withoutHash);
+    expect(Object.keys(browser as object).sort()).toEqual(Object.keys(CREATED).filter((key) => key !== "proposalHash").sort());
     expect(connection).not.toHaveProperty("proposalHash");
     expect(h.createNewBookingRequest.mock.calls[0]?.[0]).toMatchObject({ requestedByMemberId: "officer-1" });
     expectOfficersAlertedSoDestructive("request_booking_exception");

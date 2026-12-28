@@ -1,4 +1,5 @@
 import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
+import { createdExceptionRequestReply } from "@/lib/member-booking-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { auth } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
@@ -158,9 +159,7 @@ export async function POST(req: NextRequest) {
       ),
     );
 
-    // The hash is for the audit row above and the officers' decision; no page reads it.
-    const { proposalHash: _proposalHash, ...reply } = created;
-    return connectionJson(req, reply, CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
+    return connectionJson(req, createdExceptionRequestReply(created), CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
   } catch (error) {
     // #3770: a collapsed member-guest refusal owes the add paths' throttle unit,
     // audit row and timing floor; no boundary hook here, so it charges on exit.

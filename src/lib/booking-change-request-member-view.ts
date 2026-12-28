@@ -65,8 +65,8 @@ export const MEMBER_BOOKING_CHANGE_REQUEST_EXCLUDED_COLUMNS = [
   // still a lock token rather than a fact about the request.
   "openStateKey",
   // What the approval works from: the frozen proposal, its evidence, and the
-  // record of each attempt to carry it out. The officer queue reads these; no
-  // member page does.
+  // record of each attempt to carry it out. The officer queue reads these, and
+  // the member's own exception-request list shows some; no page reads them here.
   "proposalSnapshot",
   "proposalHash",
   "frozenEvidence",

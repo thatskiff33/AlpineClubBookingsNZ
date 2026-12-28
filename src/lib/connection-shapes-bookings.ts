@@ -9,6 +9,7 @@
  */
 import type { BookingChangeRequest, RefundRequest } from "@prisma/client";
 
+import type { MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS } from "@/lib/booking-change-request-member-view";
 import type { ChangeRequestEstimate } from "@/lib/booking-change-request-guests";
 import type { DeleteBookingResult } from "@/lib/booking-delete";
 import type { CreatedExceptionRequest } from "@/lib/booking-exception-request-service";
@@ -23,6 +24,7 @@ import {
 import type { MemberExceptionProposal, MemberExceptionRequestItem } from "@/lib/member-exception-requests";
 import type { PriceBreakdown } from "@/lib/policies/pricing";
 import type { AvailablePromoCode } from "@/lib/promo";
+import type { MEMBER_REFUND_APPEAL_SELECT } from "@/lib/refund-appeal-outcome";
 import type { MemberAppealOutcome } from "@/lib/refund-request-card-refund-copy";
 
 /** Free beds each night of one stay, and the lodge's capacity they are out of. */
@@ -104,9 +106,12 @@ export const REQUESTED_ROOM_CONNECTION_SHAPE = completeConnectionShapeFor<{
  * One change request on a booking: what was asked, in the request's own
  * summary, and the decision. Never the stored payment snapshot (Stripe and
  * Xero ids), the frozen proposal, its hash or evidence, or who reviewed it.
+ * Complete over the website's own columns, so one it gains must be decided here.
  */
-const BOOKING_CHANGE_REQUEST_SHAPE = connectionShapeFor<
-  BookingChangeRequest & { requestedChanges: { requested: { summary: string; requestedEffectiveDate: string | null } } }
+const BOOKING_CHANGE_REQUEST_SHAPE = completeConnectionShapeFor<
+  Omit<Pick<BookingChangeRequest, (typeof MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS)[number]>, "requestedChanges"> & {
+    requestedChanges: { requested: { summary: string; requestedEffectiveDate: string | null } };
+  }
 >({
   id: true,
   bookingId: true,
@@ -197,8 +202,8 @@ export const WITHDRAWN_EXCEPTION_REQUEST_CONNECTION_SHAPE = completeConnectionSh
   status: true,
 });
 
-/** A refund appeal and its outcome. Not the member or officer ids on the row. */
-const REFUND_APPEAL_SHAPE = connectionShapeFor<RefundRequest>({
+/** A refund appeal and its outcome: every field the website sends of one, and so not the member or officer ids. */
+const REFUND_APPEAL_SHAPE = completeConnectionShapeFor<Pick<RefundRequest, keyof typeof MEMBER_REFUND_APPEAL_SELECT>>({
   id: true,
   bookingId: true,
   status: true,

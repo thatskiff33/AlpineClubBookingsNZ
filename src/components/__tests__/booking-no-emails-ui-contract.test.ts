@@ -829,24 +829,15 @@ const UNTYPED_REPLIES: Record<string, readonly string[]> = {
 function untypedReplies(ast: ts.SourceFile, isRoute = true): string[] {
   const found: string[] = [];
   let importsTyped = false;
-  // A body written out by hand reaches the typed response as text, so its type says nothing.
-  const written = new Set<string>();
-  const writesJson = (part: ts.Node): boolean => {
-    let writes = false;
-    eachNode(part, (node) => {
-      writes ||= ts.isPropertyAccessExpression(node) && node.getText(ast) === "JSON.stringify";
-      writes ||= ts.isIdentifier(node) && written.has(node.text);
-    });
-    return writes;
-  };
   const responseNames = new Set(["NextResponse"]);
   eachNode(ast, (node) => {
-    if (ts.isVariableDeclaration(node) && node.initializer && writesJson(node.initializer)) written.add(node.name.getText(ast));
     if (ts.isImportSpecifier(node) && node.propertyName?.text === "NextResponse") responseNames.add(node.name.text);
   });
   eachNode(ast, (node) => {
-    if (ts.isNewExpression(node) && responseNames.has(node.expression.getText(ast)) && node.arguments?.some(writesJson)) {
-      found.push(`writes its body by hand at line ${lineOf(ast, node)}`);
+    // A body given to the constructor is text by then, so its type says nothing.
+    if (ts.isNewExpression(node) && responseNames.has(node.expression.getText(ast))) {
+      const body = node.arguments?.[0];
+      if (body && body.kind !== ts.SyntaxKind.NullKeyword) found.push(`writes its body by hand at line ${lineOf(ast, node)}`);
     }
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const from = node.moduleSpecifier.text;
@@ -936,18 +927,12 @@ describe("a booking route's reply is typed (INV-LOCKOUT-066)", () => {
   it.each([
     ["in the call", "new Typed(JSON.stringify(row), { status: 200 })"],
     ["in a constant first", "(() => { const text = JSON.stringify(row); return new Typed(text); })()"],
-  ])("reports a body written by hand %s, and not an empty or streamed one", (_label, reply) => {
+    ["by a helper", "new Typed(asText(row))"],
+  ])("reports a body written by hand %s, and not an empty one", (_label, reply) => {
+    const typed = `import { NextResponse as Typed } from "${MEMBER_REPLY_MODULE}";\n`;
     const read = (text: string) =>
-      untypedReplies(
-        ts.createSourceFile(
-          "route.ts",
-          `import { NextResponse as Typed } from "${MEMBER_REPLY_MODULE}";\nexport const GET = (row: object, stream: ReadableStream) => ${text};`,
-          ts.ScriptTarget.Latest,
-          true,
-        ),
-      );
+      untypedReplies(ts.createSourceFile("route.ts", `${typed}export const GET = (row: object) => ${text};`, ts.ScriptTarget.Latest, true));
     expect(read(reply)).toEqual([expect.stringContaining("writes its body by hand")]);
     expect(read("new Typed(null, { status: 204 })")).toEqual([]);
-    expect(read("new Typed(stream)")).toEqual([]);
   });
 });

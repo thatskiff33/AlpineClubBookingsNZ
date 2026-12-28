@@ -7,11 +7,7 @@ import {
   memberBookingChangeRequestSelect,
   projectMemberBookingChangeRequest,
 } from "@/lib/booking-change-request-member-view";
-import {
-  BOOKING_CHANGE_REQUEST_CONNECTION_SHAPE,
-  REFUND_APPEAL_CONNECTION_SHAPE,
-} from "@/lib/connection-shapes-bookings";
-import { MEMBER_REFUND_APPEAL_SELECT } from "@/lib/refund-appeal-outcome";
+import { BOOKING_CHANGE_REQUEST_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
 
 /**
  * #2562 — the census behind the member-reachable `BookingChangeRequest` read.
@@ -75,23 +71,14 @@ describe("member BookingChangeRequest column manifest", () => {
 });
 
 /*
-  The website's read and the AI app's shape stay two lists on purpose: a field the
-  website's answer gains must be decided for an AI app, never passed on by default
-  (INV-MCP-006). They carry the same fields today, so one that moves alone fails here.
+  The AI app shape is complete over these columns by type. What it keeps inside the
+  stored `requestedChanges` is not a column, so that part is compared here.
 */
-describe("what a member and their AI app are sent of one request", () => {
-  const fields = (shape: object) => Object.keys(shape).sort();
-
-  it("is the same fields of a change request, down to what was asked", () => {
-    const sent = projectMemberBookingChangeRequest({ ...memberBookingChangeRequestSelect, requestedChanges: { requested: {} } });
-    const asked = (sent.requestedChanges as { requested: object }).requested;
-    const shape = BOOKING_CHANGE_REQUEST_CONNECTION_SHAPE as { requestedChanges: { requested: object } };
-    expect(fields(shape)).toEqual(fields(sent));
-    expect(fields(shape.requestedChanges)).toEqual(fields(sent.requestedChanges!));
-    expect(fields(shape.requestedChanges.requested)).toEqual(fields(asked));
-  });
-
-  it("is the same fields of a refund appeal", () => {
-    expect(fields(REFUND_APPEAL_CONNECTION_SHAPE)).toEqual(fields(MEMBER_REFUND_APPEAL_SELECT));
-  });
+it("sends an AI app the same parts of what was asked as the website", () => {
+  const sent = projectMemberBookingChangeRequest({ requestedChanges: { requested: {} } }) as {
+    requestedChanges: { requested: object };
+  };
+  const shape = BOOKING_CHANGE_REQUEST_CONNECTION_SHAPE as typeof sent;
+  expect(Object.keys(shape.requestedChanges)).toEqual(Object.keys(sent.requestedChanges));
+  expect(Object.keys(shape.requestedChanges.requested).sort()).toEqual(Object.keys(sent.requestedChanges.requested).sort());
 });
