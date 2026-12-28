@@ -1821,6 +1821,30 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await row()).toMatchObject({ convertibleCents: 0 });
     });
 
+    // Two grants, so no waiting request is for the same one: what decides is that a mark and a named deduction never both
+    // answer for money still in Xero on one overpayment.
+    it.each([
+      ["both approved, the deduction first", "deduction", "mark", /^A deduction of a duplicate already names this overpayment/],
+      ["both approved, the mark first", "mark", "deduction", /deduction of this credit is waiting/],
+      ["the deduction asked for as the mark is approved", "mark", "ask", /^A mark says part of this overpayment was sorted in Xero/],
+    ] as const)("race of a mark of one grant and a named deduction of another, %s: only the first to stand answers", async (_name, first, second, refusal) => {
+      await seedOverpayment(30_000);
+      await convert(30_000);
+      await legacyGrant(10_000);
+      const other = `${P}-second`;
+      await legacyGrant(10_000, { id: other, on: "2026-06-21" });
+      const marked = await askMark(10_000);
+      const named = second === "ask" ? null : await askNamed(10_000, { grantRequestId: other });
+      const writers = { mark: () => approve(marked), deduction: () => approve(named!), ask: () => askNamed(10_000, { grantRequestId: other }) };
+      const results = await inKeyOrder([writers[first], writers[second]]);
+      const markStands = second === "ask";
+      expect(results).toMatchObject(first === "mark" && !markStands ? [refusedWith(refusal), { status: "fulfilled" }] : [{ status: "fulfilled" }, refusedWith(refusal)]);
+      expect((await stored(marked)).status).toBe(markStands ? "APPROVED" : "PENDING");
+      expect([await balance(), await convertedFrom()]).toEqual(markStands ? [50_000, 30_000] : [40_000, 20_000]);
+      // The other grant is still asked for, once.
+      expect(await asks()).toEqual(markStands ? [["deduct", 10_000]] : [["resolve in Xero", 10_000], ["deduct", 10_000]]);
+    });
+
     it.each(["conversion", "deduction"] as const)("race with a conversion, %s first: the cents it deducts are never converted again", async (first) => {
       await convertedTwice();
       const requestId = await askNamed(10_000);
