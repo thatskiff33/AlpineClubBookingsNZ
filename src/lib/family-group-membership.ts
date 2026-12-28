@@ -8,7 +8,8 @@ import type { Prisma } from "@prisma/client";
  * `NO KEY UPDATE`, not `UPDATE`: a transaction that writes one `Member` row
  * twice re-checks its `billingFamilyGroupId` foreign key, which reads this row.
  * If that had to wait for the caller, who clears that column next, neither
- * could finish.
+ * could finish. Removing the membership the group is billed to still takes the
+ * row in full, through its foreign key (ALP-1267).
  */
 export async function lockFamilyGroup(
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,

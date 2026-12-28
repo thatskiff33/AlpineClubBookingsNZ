@@ -2927,14 +2927,16 @@ Counterpart analysis — no cycles are possible:
   - The delete removes the memberships and clears `billingFamilyGroupId` before
     it deletes the group. The group's own cascade would reach the join requests
     first, and a request approval and a member merge write those last.
-  - Still open (ALP-1267): the other writers that remove memberships do not take
-    the group row first, so PostgreSQL can end one side of an overlap with a
-    group edit, delete or join. Any writer that writes or locks the `Member` row
-    before it deletes the memberships can deadlock with an edit or delete: an
-    approved cancellation, a bulk deactivation, an approved account deletion and
-    a member merge. Those four and an approved archive can also deadlock when
-    they remove the membership the group is billed to, because the foreign key
-    then writes the group row last.
+  - Still open (ALP-1267), where PostgreSQL can end one side: a group edit or
+    delete removes memberships and then writes `Member`. An approved
+    cancellation, a bulk deactivation and an approved account deletion write
+    `Member` first, and so does a merge that first clears the survivor's link to
+    the duplicate.
+  - Also open there: removing the membership the group is billed to makes the
+    foreign key write the group row in full. A remover that has not taken that
+    row first (those three and an approved archive) can deadlock with an edit,
+    delete or join that holds it. An edit or delete that does so is back to the
+    `UPDATE` strength above, so it can deadlock with an unlink.
   - A caller may hold `member-lifecycle` keys while it waits, because every
     remover that takes one takes it before its delete. A partner claim takes
     both partner keys before its first row, whether or not it forms a partner
