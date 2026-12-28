@@ -143,7 +143,9 @@ vi.mock("@/lib/duplicate-capture-ownership", () => ({
 }));
 
 // #4211: the kept-capture alert's claim, given back when the send throws.
-vi.mock("@/lib/alert-cooldown", () => ({
+vi.mock("@/lib/alert-cooldown", async (importOriginal) => ({
+  // ALP-1248: the real marker writer and hold, over the store below.
+  ...((await importOriginal()) as typeof import("@/lib/alert-cooldown")),
   releaseAlertCooldown: (...args: unknown[]) => mocks.releaseAlertCooldown(...args),
   // #4285 review: a delivered new-capture alert clears its owed marker.
   settleOwedAlert: async ({ key }: { key: string }) => void mocks.owedMarkers.delete(key),
@@ -289,10 +291,10 @@ const tx = {
     findFirst: (...args: unknown[]) =>
       mocks.paymentRecoveryOperationFindFirst(...args),
   },
-  // #4285 review: the owed new-capture alert marker, read by the guard and written by the settle.
+  // #4285 review: the owed new-capture alert marker, held by the guard and written by the settle.
   alertCooldown: {
-    findUnique: async ({ where }: { where: { key: string } }) => (mocks.owedMarkers.has(where.key) ? { key: where.key } : null),
-    upsert: async ({ where }: { where: { key: string } }) => void mocks.owedMarkers.add(where.key),
+    updateMany: async ({ where }: { where: { key: string } }) => ({ count: mocks.owedMarkers.has(where.key) ? 1 : 0 }),
+    createMany: async ({ data }: { data: Array<{ key: string }> }) => void data.forEach((row) => mocks.owedMarkers.add(row.key)),
     // #5240: consuming a saved-card capture's "not yet settled" flag.
     deleteMany: async ({ where }: { where: { key: string } }) => ({ count: mocks.owedMarkers.delete(where.key) ? 1 : 0 }),
   },

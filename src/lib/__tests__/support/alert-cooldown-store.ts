@@ -59,12 +59,14 @@ export function createAlertCooldownStore() {
     else awaiting.delete(key);
   };
   const delegate = {
-    upsert: vi.fn(async ({ where, create }: { where: { key: string }; create: { key: string; lastAlertedAt: Date } }) => {
-      if (!rows.has(where.key)) {
-        rows.set(create.key, create.lastAlertedAt);
-        awaiting.delete(create.key);
+    createMany: vi.fn(async ({ data, skipDuplicates }: { data: Array<{ key: string; lastAlertedAt: Date }>; skipDuplicates?: boolean }) => {
+      const fresh = data.filter((row) => !rows.has(row.key));
+      if (!skipDuplicates && fresh.length < data.length) throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+      for (const row of fresh) {
+        rows.set(row.key, row.lastAlertedAt);
+        awaiting.delete(row.key);
       }
-      return { key: where.key, lastAlertedAt: rows.get(where.key)! };
+      return { count: fresh.length };
     }),
     create: vi.fn(async ({ data }: { data: { key: string; lastAlertedAt: Date } & CooldownData }) => {
       if (rows.has(data.key)) throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });

@@ -2067,6 +2067,8 @@ as `new-capture-later-payment`. Every alert shows what the card still holds: its
 amount less the card refunds recorded against it (`sumRecordedRefundsForCapture`),
 since a refund as account credit is placed on the capture's ledger row while
 the money stays on the card. Any delivered alert for the capture clears the marker. A
+replay that meets that clear part way holds the marker until its settle commits, or
+finds it gone and answers already paid, so a delivered alert is never owed again (ALP-1248). A
 send whose daily cooldown was claimed before a crash waits out that day, so the
 worst case is about 24 hours.
 

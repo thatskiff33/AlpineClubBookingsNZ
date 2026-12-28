@@ -47,7 +47,7 @@ import { StripeDisputeStatus, type StripeDispute } from "@prisma/client";
 
 import { findHeldOnceEverAlertKeys } from "@/lib/admin-alert-once";
 import { sendAdminAlertOnceEverWithTakeover } from "@/lib/admin-alert-once-takeover";
-import { ALERT_ONCE_EVER_WINDOW_MS, claimAlertCooldown, settleOwedAlert } from "@/lib/alert-cooldown";
+import { ALERT_ONCE_EVER_WINDOW_MS, claimAlertCooldown, settleOwedAlert, writeAlertMarker } from "@/lib/alert-cooldown";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
 import { sendAdminStripeDisputeAlert } from "@/lib/email";
@@ -295,8 +295,7 @@ async function applyEvent(row: StripeDispute, snapshot: DisputeSnapshot): Promis
     if (sameSnapshot(current, merged)) return current;
     if (current.status === StripeDisputeStatus.LOST && merged.status === StripeDisputeStatus.WON) {
       // #5061 follow-up: owed until sent, settled by `ensureWonAfterLossAlert`.
-      const key = stripeDisputeWonAfterLossOwedKey(row.stripeDisputeId);
-      await tx.alertCooldown.upsert({ where: { key }, create: { key, lastAlertedAt: new Date() }, update: {} });
+      await writeAlertMarker({ key: stripeDisputeWonAfterLossOwedKey(row.stripeDisputeId), store: tx });
     }
     return tx.stripeDispute.update({ where: { id: row.id }, data: merged });
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
