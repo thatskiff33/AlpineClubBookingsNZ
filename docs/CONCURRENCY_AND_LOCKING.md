@@ -9085,7 +9085,7 @@ pass under their own key.
 | `lockMemberCreditLedger(memberId)` | first statement of the approval transaction, as every adjustment's |
 | Request re-read and status checks | under the member key |
 | `lockXeroCashCreditDocument(id)` | after them, the last key taken; shared with the receipt stamp |
-| Contact | under both keys: the document's saved row, read once by `loadXeroCashCreditBacking`, must name the contact Xero gave, or the officer is asked to refresh the list |
+| Document | under both keys: the saved row read by `loadXeroCashCreditBacking` must match Xero's contact, date and total, or the officer is asked to refresh the list |
 | Cap | under both keys: the same loader reads every lot and slice on the document, whichever member holds it, the slices and the holders before and after the lots until both reads of each agree; a slice whose allocation was stamped after the read began counts as unallocated; approved and pending own-money grants are held back, less deductions of their own credit, read again when a member merge may have committed under them |
 | Claim | the request's guarded PENDING -> APPROVED `updateMany`, then the backed lot; no Xero operation is queued |
 
@@ -9105,18 +9105,14 @@ include the credited member can commit after the holders are read and before
 their lots are: hence the second read of the holders (ALP-1212), which finds
 the merged-away member gone.
 
-**The saved contact.** The loader finds earlier grants, a receipt still being
-recorded and a receipt's duplicate by the contact the last refresh saved, while
-the member and the balance are judged by the reading just taken from Xero. If
-the document moved to another contact in Xero since the refresh, the member
-passed and their earlier grants were not found (ALP-1278). So the caller passes
-the contact it read, and the loader refuses a saved one that differs. The
-refresh takes neither key, but the contact that is checked is the one the grants,
-the pending receipt and the duplicate are then looked for by, so one that commits
-meanwhile cannot come between them. It can move the app's receipt itself, and it
+**The saved document.** The loader checks the contact, date and total against
+the caller's reading before looking for earlier grants, pending receipts and
+possible duplicates (ALP-1278, ALP-1292). The refresh takes neither key, but
+the loader uses the same row for the check and the search, so a refresh that
+commits meanwhile cannot come between them. It can move the app's receipt itself, and it
 never moves a used-up receipt off its old contact, so a receipt is found by its
 saved contact or by the contact now linked to its member. The way out is a
-refresh: the approval is then judged on the new contact. Rejecting needs none. A
+refresh: the approval is then judged on the new details. Rejecting needs none. A
 re-link or merge of members in the app writes neither contact, so it cannot make
 the two differ.
 

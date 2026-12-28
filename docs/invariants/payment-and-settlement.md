@@ -5217,12 +5217,12 @@ call in a transaction).
 - **The request** names the document (`xeroCashCreditId`), no grant account.
   Finance edit; the document's contact must be the member's, its currency
   the club's.
-- **Approval** needs a different admin and reads Xero first; a failed read
-  or outdated saved contact changes nothing. Under the member's credit key,
+- **Approval** by another admin reads Xero first. Read failure or a mismatched
+  contact, date or total changes nothing. Under the member's credit key,
   then the document's (`lockXeroCashCreditDocument`), it refuses more than
   `conversionRoom`: Xero's balance, less converted credit Xero still holds,
-  less earlier own-money grants; none while credit is returning. It writes one
-  backed lot, queuing nothing.
+  less earlier own-money grants; none during returns. It writes one backed
+  lot, queuing nothing.
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
   pending own-money grant (receipt and legacy account-less included) to the
   contact's member on or after the document's date counts net of deductions of
