@@ -882,8 +882,10 @@ describe("createXeroSupplementaryInvoice: the second ask (#3193)", () => {
     const enqueued = mocks.startXeroSyncOperation.mock.calls[0][0];
     const [line] = enqueued.requestPayload.invoices[0].lineItems;
     expect(line.unitAmount).toBe(30);
-    expect(line.description).toContain("already been sent");
-    expect(line.description).toContain("covers the remainder");
+    expect(line.description).toContain("finalised separately");
+    expect(line.description).toContain("does not replace any other invoice");
+    // Beside an attempt an officer marked, the change's own may never have gone (ALP-1225).
+    expect(line.description).not.toContain("already been sent");
     // Plain English about THIS document, with no internal vocabulary and no
     // claim about how the club prices or reviews a change - this is the generic
     // product, and a club's policy is not a hard-coded string.

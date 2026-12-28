@@ -22,8 +22,9 @@ import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementa
  * Xero refused a change's $90.00 invoice, an officer raised it by hand and marked
  * the failed operation, and a $30.00 share settled next. The app billed the
  * change's full $120.00, so the member was asked for $210.00. Every step that
- * could ask for a change's full total asks here first, holding the change's own
- * key, which is the key a mark is written under.
+ * queues a change's full total, or raises a queued request to it, asks here
+ * first, holding the change's own key, which is the key a mark is written under.
+ * An officer's Retry has its own rules (`planSupplementaryInvoiceRetry`).
  *
  * No `server-only`: the booking-vs-Xero repair's command line reaches the enqueue.
  */

@@ -25,6 +25,7 @@ import { readOfficerMarkedMoney } from "@/lib/xero-supplementary-invoice-officer
 import { NOT_QUEUED_MAY_BE_IN_XERO_REASON, NOT_QUEUED_MAY_STILL_GO_REASON, OFFICER_MARKED_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { restateQueuedSupplementaryInvoiceAmount, type SupplementaryInvoiceRestate } from "@/lib/xero-supplementary-invoice-restate";
 import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
+
 /**
  * Single-flights the link-check -> queued-check -> raise-or-create transaction
  * (#3170). All callers, composed lock orders and the transaction client's P2002
@@ -100,9 +101,10 @@ export async function lockSupplementaryInvoiceAnchors(
  *     Or it answered `officer-marked` (ALP-1225): the change's invoice is the
  *     officer's. Then this function itself asks, under the change's key, that what
  *     was billed and marked before comes to exactly the settled total less this
- *     share (`readOfficerMarkedMoney`), and queues nothing where it does not.
- *     Every settled share is therefore billed exactly once: by the change's
- *     invoice if it was in it, by its own invoice if it was not. The shares sum
+ *     share (`readOfficerMarkedMoney`), and queues nothing where it does not: the
+ *     share is then recorded for an officer. Every settled share is therefore
+ *     billed by the app at most once: by the change's invoice if it was in it, by
+ *     its own invoice if it was not. The shares sum
  *     to the derived total by construction, with no figure read back off a sent
  *     invoice and no difference computed from anything the club would have to
  *     guess.

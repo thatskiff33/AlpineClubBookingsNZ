@@ -473,7 +473,9 @@ export type QueuedEditReviewChargeInvoice = {
  * written here, and `finishEditReviewChargeInvoice` kicks it after the commit.
  *
  * A write that fails here rolls the completion back and leaves the task OPEN,
- * which is the point of the pattern: the share never commits without its ask.
+ * which is the point of the pattern. Where the enqueue can take no more (a sent
+ * or claimed invoice, or money an officer marked, ALP-1225) the share commits
+ * without its ask, and `finishEditReviewChargeInvoice` bills or records it next.
  */
 export async function queueEditReviewChargeInvoiceInTransaction({
   bookingId,

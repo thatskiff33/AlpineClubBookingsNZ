@@ -1,8 +1,8 @@
 /**
  * Raising a booking change's queued supplementary invoice in place, so a change
  * still has one invoice when its settled total grows. Kept apart from
- * `xero-supplementary-invoice-enqueue.ts`, the only caller, which takes the
- * per-anchor key first: nothing here takes a lock or imports the enqueue.
+ * `xero-supplementary-invoice-enqueue.ts`, the only caller of the restate, which
+ * takes the per-anchor key first: nothing here takes a lock or imports the enqueue.
  *
  * No `server-only`: the booking-vs-Xero repair's command line reaches the enqueue.
  */

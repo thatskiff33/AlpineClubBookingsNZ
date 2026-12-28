@@ -24,6 +24,7 @@ import {
   type StoredSend,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, isXeroSupplementaryInvoiceKeyForAnchor, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
+import { changeOfShareTask } from "@/lib/xero-supplementary-invoice-officer-marks";
 import {
   ALREADY_ON_ITS_WAY_REASON,
   WAITING_FOR_CARD_PAYMENT_REASON,
@@ -217,6 +218,21 @@ function retryTheOtherReason(source: SupplementaryRetrySource | null, queued: Xe
 }
 
 /**
+ * ALP-1225: the attempt on a share's OWN booking change that an officer resolved
+ * since the share was queued, which says the change's full amount is billed. The
+ * $90.00 was marked, the $30.00 alone was refused, and the officer raised $120.00
+ * by hand: a Retry of the $30.00 would bill $150.00. A resolve from before the
+ * share was queued is one it was billed beside, and stops nothing.
+ */
+async function changeMadeByHandSince(operation: RetriedRow, source: SupplementaryRetrySource | null, db: Prisma.TransactionClient): Promise<{ byHand: XeroSyncOperation; request: SupplementaryRetrySource | null } | null> {
+  const changeId = operation.localModel === "ManualRefundTask" ? await changeOfShareTask(db, operation.localId!) : null;
+  if (!changeId) return null;
+  const { rows } = await readSupplementaryInvoiceAttempts(db, { localModel: "BookingModification", changeIds: [changeId] });
+  const byHand = markedMadeByHand(rows, undefined, source?.row.createdAt ?? operation.createdAt);
+  return byHand ? { byHand, request: requestOf(byHand, rows) } : null;
+}
+
+/**
  * What retrying `operation` does: replay the queued row, rebuild from the
  * booking change, or refuse and say why. Null for a row that is not a
  * supplementary invoice create. Asked when the retry is queued, so Retry and
@@ -233,7 +249,9 @@ function retryTheOtherReason(source: SupplementaryRetrySource | null, queued: Xe
  * wherever a send Xero never answered may have raised its invoice: any other
  * request's, or this one's own once Xero may have forgotten its key (ALP-1154,
  * `unansweredSend`). ALP-1179: this one's own goes again only as it was stored, and
- * no attempt goes once any attempt under its key is marked non-replayable.
+ * no attempt goes once any attempt under its key is marked non-replayable. ALP-1225:
+ * nor one share's own once its change was made by hand since (`changeMadeByHandSince`);
+ * the retry's claim holds the change's key too, and a resolve is refused beside it.
  */
 export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: Prisma.TransactionClient = prisma): Promise<SupplementaryRetryPlan | null> {
   if (!isRetriedCreate(operation)) return null;
@@ -250,6 +268,8 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   // On any change this one bills: a combined invoice and one of its changes' own bill the same money (ALP-1179).
   const byHand = markedMadeByHand(attempts.rows.filter((row) => row.id !== operation.id).sort(newestFirst), source?.row.id, source?.row.createdAt ?? operation.createdAt);
   if (byHand) return refused(withCardUnlessUnpaid(withOtherChanges(MADE_BY_HAND_REASON(byHand.id), changeIds), [source, requestOf(byHand, attempts.rows)]));
+  const changeByHand = await changeMadeByHandSince(operation, source, db);
+  if (changeByHand) return refused(withCardUnlessUnpaid(MADE_BY_HAND_REASON(changeByHand.byHand.id), [source, changeByHand.request]));
 
   if (attempts.links.some(isStandingInvoiceLink)) return refused(withCardUnlessUnpaid(withOtherChanges(ALREADY_IN_XERO_REASON, changeIds), [source]), true);
 

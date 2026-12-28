@@ -1641,6 +1641,19 @@ function latch() {
           expect(await invoicesCents()).toEqual([3_000]);
         });
 
+        it("MUTATION: Xero refused the $30.00 billed alone, and the officer raised the whole $120.00 by hand and resolved the $90.00: a Retry of the $30.00 sends nothing", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+          const share = await settleShare(bookingId, anchor, 3_000);
+          const thirty = await refuseTheShare(share.taskId);
+          expect(await press.Resolve(row)).toEqual(MARKED);
+
+          expect(await refusedRetry(thirty)).toContain(`already marked as made by hand in Xero (operation ${row})`);
+
+          expect(await attemptsOn(share.taskId)).toHaveLength(1);
+          expect(invoicesCents()).toEqual([]);
+        });
+
         it("MUTATION: a queued $100.00 beside a marked $90.00 is not raised to $130.00, by the settlement or by the restate before it", async () => {
           const { bookingId, anchor, row } = await refusedNinety();
           await queueInvoice({ bookingId, anchor, cents: 10_000 });
