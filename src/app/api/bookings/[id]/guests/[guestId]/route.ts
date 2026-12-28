@@ -23,6 +23,7 @@ import {
   sendBookingModifiedEmail,
 } from "@/lib/email";
 import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
+import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
 import { guestRemovalXeroSettlement, queueGuestRemovalXeroSettlement } from "@/lib/booking-guest-removal-xero";
 import logger from "@/lib/logger";
@@ -173,6 +174,9 @@ export async function DELETE(
         today: clubTodayDateOnly,
       }), LOCK1_HOLDER_TRANSACTION_BUDGET
     );
+
+    // ALP-1219: not awaited, and first, so nothing below can lose it.
+    startWaitlistPassForFreedNights(bookingId, result.freedNights, format);
 
     // #2576 §7/§8. Removing the qualifying adult member is the change class the
     // owner names first. A member's removal that would strand another of their

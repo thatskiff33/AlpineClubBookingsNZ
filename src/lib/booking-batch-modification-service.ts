@@ -40,6 +40,8 @@ import {
 // Imported directly, not through the barrel: route tests mock the barrel whole.
 import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
+import { readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
+import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 // Pure readers of the request, imported from their home rather than the barrel
 // so a test that stubs the barrel's pipeline still reads the request for real.
 import {
@@ -2089,6 +2091,7 @@ export async function modifyBookingBatch({
               ? ("REQUEST_CANCELLED" as const)
               : ("TAKEN_OFF" as const),
         })),
+      freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
     } satisfies BatchModificationTransactionResult;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
@@ -2099,6 +2102,9 @@ export async function modifyBookingBatch({
   // owns the commit, so it is handed back as `deferredPostCommit` — no provider
   // call fires inside the still-open approval transaction.
   const runPostCommit = async (): Promise<BatchModificationResponse> => {
+    // ALP-1219: not awaited, and first, so nothing below can lose it.
+    startWaitlistPassForFreedNights(bookingId, result.freedNights, format);
+
     // #2576 §7/§8, FIRST. The edit reconciled the account's other bookings inside
     // the transaction; where an officer's edit took cover away, the bounded
     // re-evaluation committed with it as a queue row. Draining it here is the
