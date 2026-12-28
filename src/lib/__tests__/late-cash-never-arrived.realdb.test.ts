@@ -50,6 +50,7 @@ const { MEMBER_ID, BOOKING_ID, PAYMENT_ID, CORRECTION, clean, bookInvoicedAndCut
 let prisma: PrismaClient;
 /** Read once the database URL is set, never imported above: their modules load the app's Prisma client, which keeps the URL it finds then. */
 let NEVER_ARRIVED_REREAD_SOURCE: string;
+let neverArrivedRereadToldKey: typeof import("@/lib/late-cash-reread").neverArrivedRereadToldKey;
 let MANUAL_REFUND_TASK_REOPEN_ACTION: string;
 let HAND_MADE_DOCUMENT_READ: typeof import("@/lib/xero-hand-made-document").HAND_MADE_DOCUMENT_READ;
 const { ORGANISATION_ID, ownedByOrganisation, organisationUnpaid, deliverCash, deliverPayments, closeHandBackTask, chargedOnTheJournal, cancelledAtPolicy, overlapping, bothOverlapping, ageTheNoticeClaims } = organisationLateCash(PREFIX, fixture, () => prisma);
@@ -222,7 +223,9 @@ const rereadsNow = () =>
   });
 
 async function cleanRereads(): Promise<void> {
-  const keys = (await rereadsNow()).map((event) => event.correlationKey);
+  const events = await rereadsNow();
+  const keys = events.map((event) => event.correlationKey);
+  await prisma.alertCooldown.deleteMany({ where: { key: { in: events.map((event) => neverArrivedRereadToldKey(event.id)) } } });
   await prisma.xeroSyncOperation.deleteMany({ where: { correlationKey: { in: keys } } });
   await prisma.processedWebhookEvent.deleteMany({ where: { eventId: { in: keys }, source: "xero" } });
   await prisma.xeroInboundEvent.deleteMany({ where: { correlationKey: { in: keys } } });
@@ -233,6 +236,20 @@ async function inboundJob(): Promise<unknown> {
   const { processStoredXeroInboundEvents } = await import("@/lib/xero-inbound/event-processing");
   return processStoredXeroInboundEvents({ limit: 50 });
 }
+
+/** A failed reading's wait is over, so the job takes it again. */
+const rereadWaitIsOver = () =>
+  prisma.$executeRaw`UPDATE "XeroInboundEvent" SET "updatedAt" = "updatedAt" - interval '1 day' WHERE "source" = ${NEVER_ARRIVED_REREAD_SOURCE} AND "payload"->>'paymentId' = ${PAYMENT_ID}`;
+
+/** The inbound cron's pass over the alerts still owed (ALP-1223). */
+async function alertCron(): Promise<unknown> {
+  const { retryCashSettlementAlerts } = await import("@/lib/xero-inbound/cash-settlement-alert-retry");
+  return retryCashSettlementAlerts(CLUB_FORMAT_TEST);
+}
+
+/** The reading finished eleven minutes ago: no longer the door's to tell of. */
+const rereadIsNoLongerTheDoors = () =>
+  prisma.xeroInboundEvent.updateMany({ where: { source: NEVER_ARRIVED_REREAD_SOURCE, payload: { path: ["paymentId"], equals: PAYMENT_ID } }, data: { processedAt: new Date(new Date().getTime() - 11 * 60_000) } });
 
 const invoiceId = async () => (await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroInvoiceId: true } })).xeroInvoiceId!;
 
@@ -293,6 +310,7 @@ async function putBack(taskId: string): Promise<unknown> {
   let alert: ReturnType<typeof vi.spyOn>;
   let notice: ReturnType<typeof vi.spyOn>;
   let cancelledEmail: ReturnType<typeof vi.spyOn>;
+  let syncError: ReturnType<typeof vi.spyOn>;
   /** The reading of the invoice from Xero after a close as never arrived: nothing new, unless a test says what is there. */
   let reread: ReturnType<typeof vi.spyOn>;
   /** What Xero lists then, settled for real, in the shape `reconcileXeroInvoice` answers. */
@@ -305,7 +323,7 @@ async function putBack(taskId: string): Promise<unknown> {
     assertSafeKeptSettleRaceDbUrl(RACE_DB_URL);
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = await fixture.open());
-    ({ NEVER_ARRIVED_REREAD_SOURCE } = await import("@/lib/late-cash-reread"));
+    ({ NEVER_ARRIVED_REREAD_SOURCE, neverArrivedRereadToldKey } = await import("@/lib/late-cash-reread"));
     ({ MANUAL_REFUND_TASK_REOPEN_ACTION } = await import("@/lib/manual-refund-task-reopen-audit"));
     ({ HAND_MADE_DOCUMENT_READ } = await import("@/lib/xero-hand-made-document"));
     await prisma.member.upsert({
@@ -322,6 +340,7 @@ async function putBack(taskId: string): Promise<unknown> {
     alert = vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue(DELIVERED as never);
     notice = vi.spyOn(email, "sendAdminLateCashAfterCancelAlert").mockResolvedValue("sent");
     cancelledEmail = vi.spyOn(email, "sendBookingCancelledEmail").mockResolvedValue(undefined as never);
+    syncError = vi.spyOn(email, "sendAdminXeroSyncErrorAlert").mockResolvedValue(DELIVERED as never);
     reread = vi.spyOn(await import("@/lib/xero-inbound/invoice"), "reconcileXeroInvoice").mockResolvedValue({ internetBankingPaymentSync: { invoiceCashIncomplete: false } } as never);
   });
 
@@ -329,6 +348,7 @@ async function putBack(taskId: string): Promise<unknown> {
     alert.mockRestore();
     notice.mockRestore();
     cancelledEmail.mockRestore();
+    syncError.mockRestore();
     reread.mockRestore();
   });
 
@@ -476,10 +496,13 @@ async function putBack(taskId: string): Promise<unknown> {
       rereadFinds(() => deliverPayments([FIRST, REAL]));
       await inboundJob();
       expect(reread).toHaveBeenCalledTimes(1);
-      await prisma.$executeRaw`UPDATE "XeroInboundEvent" SET "updatedAt" = "updatedAt" - interval '1 day' WHERE "source" = ${NEVER_ARRIVED_REREAD_SOURCE} AND "payload"->>'paymentId' = ${PAYMENT_ID}`;
+      await rereadWaitIsOver();
       await inboundJob();
       expect(reread).toHaveBeenCalledTimes(2);
       expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
+      await rereadIsNoLongerTheDoors();
+      await alertCron();
+      expect(syncError).not.toHaveBeenCalled();
       expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
       await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
     });
@@ -492,6 +515,10 @@ async function putBack(taskId: string): Promise<unknown> {
       expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
       expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000]]);
       await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
+      // ALP-1223: the officer was told, so the cron tells nobody.
+      await rereadIsNoLongerTheDoors();
+      await alertCron();
+      expect(syncError).not.toHaveBeenCalled();
 
       await deliverPayments([FIRST, REAL]);
       expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
@@ -514,6 +541,32 @@ async function putBack(taskId: string): Promise<unknown> {
       }
       expect(reread).toHaveBeenCalledTimes(1);
       expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
+      await rereadIsNoLongerTheDoors();
+      await alertCron();
+      expect(syncError).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION READ IN PART LATER: Xero could not be reached at the close, and the job's own retry reads it only in part: the finance admins are told once, by two crons at the same time (ALP-1223)", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await deliverPayments([FIRST, REAL]);
+      reread.mockRejectedValue(new Error("Xero is not connected"));
+      await expect(close(mistakeId, "never-arrived")).resolves.toMatchObject({ invoiceReread: "retrying" });
+      await alertCron();
+      rereadFinds(() => deliverCash({ cents: 30_000, besideUnreadable: true }));
+      await rereadWaitIsOver();
+      await Promise.all([inboundJob(), inboundJob()]);
+      expect(reread).toHaveBeenCalledTimes(2);
+      expect(await rereadsNow()).toMatchObject([{ status: "PROCESSED" }]);
+      expect(await tasksNow()).toHaveLength(1);
+      await alertCron();
+      expect(syncError).not.toHaveBeenCalled();
+
+      await rereadIsNoLongerTheDoors();
+      await Promise.all([alertCron(), alertCron()]);
+      expect(syncError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorMessage: expect.stringMatching(new RegExp(`/bookings/${BOOKING_ID}\\) and choose "Sync from Xero now"`)) }));
+      await alertCron();
+      expect(syncError).toHaveBeenCalledTimes(1);
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
     });
 
     it("CONTROL: a task with no payments recorded stores no reading, so a mistake still in Xero is not read as new money", async () => {

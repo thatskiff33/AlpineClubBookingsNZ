@@ -15,6 +15,7 @@ import {
 } from "./settle-from-cash-notice";
 import { sendOwedKeptFloorAlerts } from "./kept-settle-floor-alert";
 import { sendOwedLateCashNotices } from "./late-cash-notice";
+import { sendNeverArrivedRereadAlerts } from "./never-arrived-reread-alert";
 
 const pendingMarkerWhere = {
   type: BookingEventType.CANCELLED,
@@ -120,5 +121,8 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
       format,
     });
   }
-  return candidates + keptFloorAlertsSent + lateCashNoticesSent;
+  // ALP-1223: an invoice a later run read only in part, on its own once-ever claim. The ten minutes are the door's.
+  // Last, and it logs its own failures, so it can cost neither the alerts above nor this run's inbound cycle.
+  const partReadAlertsSent = await sendNeverArrivedRereadAlerts({ finishedBefore: writtenBefore });
+  return candidates + keptFloorAlertsSent + lateCashNoticesSent + partReadAlertsSent;
 }
