@@ -2020,6 +2020,19 @@ describe("a share that could not join the Xero invoice (#3170 fix round, F2)", (
     });
 
     it.each([
+      ["the ask failed", () => mocks.enqueueXeroSecondSupplementaryInvoiceOperation.mockRejectedValue(new Error("lock wait ran out"))],
+      ["its own earlier request may be in Xero", () => mocks.enqueueXeroSecondSupplementaryInvoiceOperation.mockResolvedValue({ queueOperationId: null, outcome: "short-in-flight", message: "maybe" })],
+    ])("MUTATION: %s: the record still names the mark, and never says the app's invoice was sent", async (_why, arrange) => {
+      arrange();
+      const [record, ...others] = await recordShare(true);
+      expect(others).toEqual([]);
+      expect(record).toMatchObject({ action: "booking.editFinancialReview.chargeShareUncollected", metadata: { secondAsk: "officer-marked" } });
+      expect(record!.details).toMatch(saysLookFirst);
+      expect(record!.details).toContain("or its invoice could not be queued");
+      expect(record!.details).not.toMatch(/already been sent|on its way, or may already be in Xero/);
+    });
+
+    it.each([
       ["a card request already asks for it", false, {}],
       ["the caller holds no single share", true, { shareCents: null }],
     ] as const)("MUTATION: %s: no invoice is asked for, and it is recorded", async (_why, invoiceIsTheAsk, over) => {
