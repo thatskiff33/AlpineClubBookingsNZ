@@ -1416,8 +1416,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **"The money never arrived"** closes one raised by a Xero mistake. In one
   transaction, after the claim: debt withdrawn, receipt 0 (kept captured),
   payment and journal recounted, re-read stored if ids kept. No ids, or part
-  read: officer told to sync. Failed: retried. Refused on other tasks, or a
-  receipt part repaid or unknown.
+  read: officer told to sync. Failed: retried; if part read, finance
+  emailed once. Refused on other tasks, or a receipt part repaid or unknown.
 - **The next full reading** takes the task's cents, or its receipt's if more, off
   the cash while its payments are all listed. Then all is owed, the key gaining
   `:after:` and the task closed last, or that key's holder if never arrived too;
@@ -1430,14 +1430,14 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **Reopening** restores the receipt before reading free cash; refused when
   another task may hold its money (`mayHoldMoneyOf`). For less: a refund
   request's part stays dealt with (`requestTook`), even if closed unpaid: the
-  rest needs a further refund appeal.
+  rest needs another refund appeal.
 - **Older servers**: `late-cash-older-server.ts`,
   `BLUE_GREEN_MIGRATION_SAFETY.tsv`.
 - **Limits.** No backfill. Lowered cents no request took are owed again beside a
   stored figure. A retired clearing note stays unsent. Changed overpayments
   keep their id. Without ids, a reading owes a listed mistake again or hides a
   LATER payment. A receipt above its task leaves a real payment beside the
-  mistake short until it goes. A part-read retry tells nobody.
+  mistake short until it goes.
 - Pinned by `late-cash-*.test.ts`, `listed-cash-ids.test.ts`,
   `xero-inbound-reconcile-operation.test.ts`.
 

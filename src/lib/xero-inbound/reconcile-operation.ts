@@ -97,19 +97,28 @@ export async function startInboundReconcileOperation(
   throw new XeroInboundReconcileInFlightError(correlationKey, held);
 }
 
+type InboundInvoiceAnswer = Partial<Awaited<ReturnType<typeof reconcileXeroInvoice>>>;
+
 /**
- * Whether the finished reconcile of this invoice event read the invoice's cash in full
- * (ALP-1202, `INV-PAY-188`). Asked of the answer stored on its operation row, so it holds
- * whichever run finished the event. No stored answer, or one a server older than the
- * field wrote, is not known to be full.
+ * What the finished reconcile of this invoice event answered, read from its operation row,
+ * so it holds whichever run finished the event. Null when no answer is stored; a server
+ * older than a field left it out.
  */
-export async function inboundInvoiceCashReadInFull(correlationKey: string): Promise<boolean> {
+export async function finishedInboundInvoiceAnswer(correlationKey: string): Promise<InboundInvoiceAnswer | null> {
   const finished = await prisma.xeroSyncOperation.findFirst({
     where: { correlationKey, direction: INBOUND_RECONCILE_DIRECTION, operationType: INBOUND_RECONCILE_OPERATION_TYPE, status: "SUCCEEDED" },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { responsePayload: true },
   });
-  const answer = finished?.responsePayload as Partial<Awaited<ReturnType<typeof reconcileXeroInvoice>>> | null | undefined;
+  return (finished?.responsePayload ?? null) as InboundInvoiceAnswer | null;
+}
+
+/**
+ * Whether the finished reconcile of this invoice event read the invoice's cash in full
+ * (ALP-1202, `INV-PAY-188`). An answer that does not say is not known to be full.
+ */
+export async function inboundInvoiceCashReadInFull(correlationKey: string): Promise<boolean> {
+  const answer = await finishedInboundInvoiceAnswer(correlationKey);
   return answer?.internetBankingPaymentSync?.invoiceCashIncomplete === false;
 }
 
