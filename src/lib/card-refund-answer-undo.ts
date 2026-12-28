@@ -6,14 +6,14 @@
  */
 import type { PaymentRecoveryOperation } from "@prisma/client";
 
-import { heldOnNamedRefunds, type ListedRefund } from "@/lib/card-refund-answer-plan";
+import type { ListedRefund } from "@/lib/card-refund-answer-plan";
 import { madeUnderFormerRequest } from "@/lib/card-refund-earlier-key-refund";
 import { closedMarkerOf } from "@/lib/card-refund-hold-refunds";
-import { otherPiecesOfCut, type CutRow } from "@/lib/card-refund-part-repaid";
+import { otherPiecesOfCut, requestOfSlice, type CutRow } from "@/lib/card-refund-part-repaid";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { type ClubFormat } from "@/lib/club-format";
 import { isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
-import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { isPaymentRecoveryOperationExhausted, isPaymentRecoveryOperationNotTried } from "@/lib/payment-recovery-constants";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { formatCents } from "@/lib/utils";
@@ -36,14 +36,14 @@ export function restNotUndoable(
   const sent = rest.filter((slice) => slice.madeRefundId);
   if (!isOpenCardRefundOperationStatus(row.status)) return sent.length < rest.length && closedMarkerOf(row.lastError) ? CLOSED_ANOTHER_WAY : alreadyGone(centsOf(rest), format);
   if (sent.length > 0) return alreadyGone(centsOf(sent), format);
-  if (row.status === "PENDING" && row.attempts === 0) return null; // queued, and not asked for yet
-  if (!heldOnNamedRefunds(row)) return RESULT_UNKNOWN;
-  // Held before it asked Stripe. An earlier try may have asked, its reply lost.
+  if (isPaymentRecoveryOperationNotTried(row)) return null;
+  if (!isPaymentRecoveryOperationExhausted(row)) return RESULT_UNKNOWN; // another try is coming, and will say
+  // Stopped, so no try is coming: an earlier one may have asked, its reply lost.
   if (listed === null) return REST_UNREADABLE;
   const prefix = cardRefundOperationStripeKeyPrefix(row);
   const made = rest.filter((slice) =>
     listed.some((refund) =>
       refund.paymentTransactionId === slice.paymentTransactionId && isRecordedRefundStatus(refund.status ?? "unknown") && !madeByHand.has(refund.id) &&
-      madeUnderFormerRequest(row, { ...slice, stripeKey: refundSliceStripeIdempotencyKey(prefix, slice) }, refund)));
+      madeUnderFormerRequest(row, requestOfSlice(prefix, slice), refund)));
   return made.length > 0 ? alreadyGone(centsOf(made), format) : null;
 }

@@ -35,6 +35,9 @@ export interface FormerRefundRequest {
   stripeKey: string;
 }
 
+/** `INV-SSOT`: a slice the row still has to send: no refund made it, and its debt has not moved to another row. */
+export const isUnmadeSlice = (slice: Pick<RefundAllocationSlice, "madeRefundId" | "owedAgain">): boolean => !slice.madeRefundId && !slice.owedAgain;
+
 function isFormerRefundRequest(value: unknown): value is FormerRefundRequest {
   if (!value || typeof value !== "object") return false;
   const { paymentTransactionId, amountCents, stripeKey } = value as Record<string, unknown>;

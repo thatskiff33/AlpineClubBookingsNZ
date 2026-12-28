@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appSentCents, chargeOwedOn, landsOn, planPaidBy, planWithoutRefund, slicesPaidBy, type CutRow } from "@/lib/card-refund-part-repaid";
+import { appSentCents, landsOn, planPaidBy, planWithoutRefund, slicesPaidBy, type CutRow } from "@/lib/card-refund-part-repaid";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
@@ -59,7 +59,6 @@ describe("a slice part paid by a hand-made refund (INV-PAY-190)", () => {
   it("the whole debt paid on another charge moves there and remembers its own", () => {
     const plan = planPaidBy(row([owes(8_000)]), [repaid("re_X", 8_000, "charge-2")])!;
     expect(plan).toEqual([{ paymentTransactionId: "charge-2", amountCents: 8_000, madeRefundId: "re_X", cutFrom: [eighty] }]);
-    expect(chargeOwedOn(plan[0]!)).toBe("charge-1");
   });
 
   it("never pays more of a slice than it owes, and never one already paid or owed elsewhere", () => {

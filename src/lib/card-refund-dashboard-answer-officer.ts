@@ -6,7 +6,7 @@
  * the answer in its own transaction (#5535). The match and the automatic writer
  * stay in card-refund-dashboard-answer-store.ts.
  */
-import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { heldOnNamedRefunds, type ListedRefund } from "@/lib/card-refund-answer-plan";
@@ -23,7 +23,7 @@ import {
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
 import { STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
-import { alsoHeldOn, releasedByAnswersIn } from "@/lib/card-refund-hold-refunds";
+import { alsoHeldOn, lastErrorSuggestsStripeMayHaveRefunded, releasedByAnswersIn, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { otherPiecesOfCut, planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import {
@@ -44,6 +44,8 @@ import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { sendDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import logger from "@/lib/logger";
 import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { markPaymentRecoveryOperationFailed } from "@/lib/payment-recovery";
+import { isPaymentRecoveryOperationInFlight, isPaymentRecoveryOperationNotTried } from "@/lib/payment-recovery-constants";
 import { isGroupSettlementRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
@@ -57,7 +59,7 @@ const NOTHING_TO_UNDO = "There is no recorded match of this Stripe refund to und
 const ALREADY = "This Stripe refund already has an answer. Undo that answer first.";
 /** What an Undo reads of each card refund the answer paid. */
 const UNDONE_ROW_SELECT = {
-  id: true, type: true, status: true, attempts: true, amountCents: true, allocationPlan: true, idempotencyKey: true, stripeKeyPrefix: true,
+  id: true, type: true, status: true, attempts: true, nextRetryAt: true, amountCents: true, allocationPlan: true, idempotencyKey: true, stripeKeyPrefix: true,
   bookingId: true, paymentId: true, paymentIntentId: true, paymentTransactionId: true, lastError: true,
 } as const satisfies Prisma.PaymentRecoveryOperationSelect;
 const CLOSED = "This card refund is already closed, so no Stripe refund can be recorded against it. Refresh the list.";
@@ -223,22 +225,22 @@ async function oweOpenRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer
     const moved = await dashboardAnswerDelegate(tx)!.updateMany({ where: { stripeRefundId: answer.stripeRefundId, undoneAt: null, paymentRecoveryOperationId: operation.id }, data: { sliceIndex: at[0] } });
     claimed(moved.count === 1);
   }
-  return holdQueuedRowAgain(tx, prior, operation, format);
+  return isPaymentRecoveryOperationNotTried(operation) ? holdRowAgain(tx, prior, operation, format) : null;
 }
 
-/** A card refund waiting to be sent, never asked for since it was put back in the queue, is held again on the refund whose answer released it. */
-async function holdQueuedRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer, operation: AnsweredOperation, format: ClubFormat): Promise<DashboardAnswerExhaustionAlert | null> {
-  if (operation.status !== "PENDING" || operation.attempts !== 0) return null;
+/** A card refund the app would still send by itself is held again on the refund whose answer let it go. */
+async function holdRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer, operation: AnsweredOperation, format: ClubFormat): Promise<DashboardAnswerExhaustionAlert> {
   const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
   if (!full) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-  const { markPaymentRecoveryOperationFailed } = await import("@/lib/payment-recovery");
-  const message = alsoHeldOn("The Stripe refund link was undone, so automatic retries stay stopped.", prior.stripeRefundId);
+  // A try that timed out may have reached Stripe: the words that say so stay with the row.
+  const mayHaveGone = lastErrorSuggestsStripeMayHaveRefunded(operation.lastError) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : "";
+  const message = alsoHeldOn(`The Stripe refund link was undone, so automatic retries stay stopped.${mayHaveGone}`, prior.stripeRefundId);
   const outcome = await markPaymentRecoveryOperationFailed({
     operation: full,
     message,
     terminal: true,
     nextRetryAt: full.nextRetryAt ?? new Date(0),
-    fromStatuses: [PaymentRecoveryOperationStatus.PENDING],
+    fromStatuses: [operation.status],
     format,
     client: tx,
     deferAlert: true,
@@ -348,10 +350,10 @@ export async function undoDashboardRefundAnswer(input: {
         if (held) exhaustion.push(held);
       }
     }
-    // What the answer put back in the queue without paying any of it waits to hear about the refund again.
+    // What the answer put back in the queue without paying any of it waits to hear about the refund again, tried once already or not:
+    // it is owed whole under the key it was asked for by, so nothing is sent twice.
     for (const row of released) {
-      const held = await holdQueuedRowAgain(tx, prior, row, format);
-      if (held) exhaustion.push(held);
+      if (isPaymentRecoveryOperationInFlight(row)) exhaustion.push(await holdRowAgain(tx, prior, row, format));
     }
     const undone = await table.updateMany({ where: { id: prior.id, undoneAt: null }, data: { undoneAt: new Date() } });
     if (undone.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);

@@ -4,6 +4,7 @@ import { useId } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { willSendWords } from "@/components/admin/dashboard-refund-answer-copy";
 import { useAnswerWords } from "@/components/admin/dashboard-refund-answer-dialog";
 import { useConfirmedAction } from "@/components/admin/dead-card-refund-row-actions";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
@@ -24,7 +25,7 @@ export function AnsweredCardRefundsWaitingList({ rows, canEdit, onDone }: { rows
   async function undo(row: AnsweredRefundWaiting, answer: AnsweredRefundWaiting["answers"][number]) {
     const ok = await action.post(`/api/admin/payments/card-refunds/${row.operationId}/dashboard-answer`, { stripeRefundId: answer.stripeRefundId, answer: "undo", answerId: answer.answerId });
     if (!ok) return;
-    const done = `The answer about Stripe refund ${answer.stripeRefundId} on booking ${row.bookingReference} was undone. Its card refund is on hold again, and nothing was sent.`;
+    const done = `The answer about Stripe refund ${answer.stripeRefundId} on booking ${row.bookingReference} was undone. Its card refund is on hold again, so the app will not send it by itself.`;
     toast.success(done);
     onDone(done);
   }
@@ -44,7 +45,7 @@ export function AnsweredCardRefundsWaitingList({ rows, canEdit, onDone }: { rows
                 </Link>
               </div>
               <div className="text-xs text-muted-foreground">
-                The app will send {words.money(row.sendCents)} to the card {row.sendAt === null ? "at its next run" : `at ${words.time(row.sendAt)}`}. To stop it, undo the answer first.
+                {willSendWords(row.sendCents, row.sendAt, "at its next run", words)}. To stop it, undo the answer first.
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -52,7 +53,6 @@ export function AnsweredCardRefundsWaitingList({ rows, canEdit, onDone }: { rows
                 <ViewOnlyActionButton
                   key={answer.answerId}
                   canEdit={canEdit}
-                  describeReason={false}
                   variant="outline"
                   size="sm"
                   disabled={action.busy}

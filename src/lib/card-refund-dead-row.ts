@@ -83,6 +83,7 @@ export const DEAD_CARD_REFUND_OPERATION_SELECT = {
   allocationPlan: true,
   amountCents: true,
   createdAt: true,
+  updatedAt: true,
   lastError: true,
   stripeKeyPrefix: true,
 } as const satisfies Prisma.PaymentRecoveryOperationSelect;

@@ -265,6 +265,34 @@ function DeadCardRefundsIntro() {
   );
 }
 
+/** One card refund on the list: what is owed, since when, and its ways out. */
+function DeadCardRefundRow(buttons: Parameters<typeof CardRefundRowButtons>[0]) {
+  const { row } = buttons;
+  const format = useClubFormat();
+  const clubTime = useClubTime();
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted p-2">
+      <div>
+        <div className="text-sm font-medium">
+          <Link href={`${adminHref("bookings")}/${row.bookingId}`} className="underline">
+            Booking {row.bookingReference}
+          </Link>
+          {" - "}
+          {row.owedCents === 0 ? "nothing left owed" : `${formatCents(row.owedCents, format)} still owed`}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          {raisedLine(row, clubTime.instantDate(new Date(row.raisedAt)))}
+        </div>
+        {isGroupCardRefund(row) ? (
+          <div className="text-xs text-muted-foreground">This money is the group organiser&apos;s, for the whole amount.</div>
+        ) : null}
+        <LastFailureWarnings row={row} className="text-xs" />
+      </div>
+      <CardRefundRowButtons {...buttons} />
+    </li>
+  );
+}
+
 export function DeadCardRefundsPanel({
   rows,
   waiting = [],
@@ -278,7 +306,6 @@ export function DeadCardRefundsPanel({
 }) {
   const canEdit = useAdminAreaEditAccess("finance");
   const format = useClubFormat();
-  const clubTime = useClubTime();
   const router = useRouter();
   const amountId = useId();
   const noteId = useId();
@@ -477,35 +504,15 @@ export function DeadCardRefundsPanel({
         ) : null}
         <ul className="space-y-2" aria-label={DEAD_CARD_REFUNDS_TITLE}>
           {rows.map((row) => (
-            <li
+            <DeadCardRefundRow
               key={row.operationId}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted p-2"
-            >
-              <div>
-                <div className="text-sm font-medium">
-                  <Link href={`${adminHref("bookings")}/${row.bookingId}`} className="underline">
-                    Booking {row.bookingReference}
-                  </Link>
-                  {" - "}
-                  {row.owedCents === 0 ? "nothing left owed" : `${formatCents(row.owedCents, format)} still owed`}
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {raisedLine(row, clubTime.instantDate(new Date(row.raisedAt)))}
-                </div>
-                {isGroupCardRefund(row) ? (
-                  <div className="text-xs text-muted-foreground">This money is the group organiser&apos;s, for the whole amount.</div>
-                ) : null}
-                <LastFailureWarnings row={row} className="text-xs" />
-              </div>
-              <CardRefundRowButtons
-                row={row}
-                canEdit={canEdit}
-                onPaidAnotherWay={() => open(row)}
-                onTryAgain={() => openOther(setTryAgainId, row)}
-                onNothingLeft={() => openOther(setNothingLeftId, row)}
-                onRecordRefund={() => openOther(setDashboardId, row)}
-              />
-            </li>
+              row={row}
+              canEdit={canEdit}
+              onPaidAnotherWay={() => open(row)}
+              onTryAgain={() => openOther(setTryAgainId, row)}
+              onNothingLeft={() => openOther(setNothingLeftId, row)}
+              onRecordRefund={() => openOther(setDashboardId, row)}
+            />
           ))}
         </ul>
         <AnsweredCardRefundsWaitingList

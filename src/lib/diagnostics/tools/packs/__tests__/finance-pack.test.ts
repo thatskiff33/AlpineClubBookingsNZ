@@ -1240,6 +1240,7 @@ describe("AID-6C finance pack: the recovery scenario catalogue (#4076)", () => {
     lateCaptureRefundPaymentIntentId: "parser of a Stripe key prefix",
     nextRefusedRefundKeySuffix: "Stripe idempotency key suffix",
     organiserChildRefundReasonForKey: "Stripe metadata reason",
+    refundSliceKeySuffixOf: "parser of a Stripe idempotency key suffix (ALP-1203)",
     refundSliceStripeIdempotencyKey: "Stripe idempotency key",
     isStripeKeyOfSenderPrefix: "predicate over Stripe idempotency keys (#4516: which sender built a key)",
     stripeIdempotencyKeyForAskAmount: "Stripe idempotency key",

@@ -133,7 +133,9 @@ export function TryCardAgainDialog({ row, onClose, onDone, focusNotice }: Dialog
           : `The organiser's card will be asked for ${formatCents(owedCents, format)} shortly.`,
       );
     } else {
-      toast.success(`The card will be asked for ${formatCents(owedCents, format)} again shortly.`);
+      // The rest of a card refund an answer cut waits until no earlier try can still be sending the whole.
+      const sendAt = typeof result.sendAt === "string" && new Date(result.sendAt).getTime() - Date.now() > 5_000 ? result.sendAt : null;
+      toast.success(`The card will be asked for ${formatCents(owedCents, format)} again ${sendAt === null ? "shortly" : `at ${clubTime.instantDateTime(new Date(sendAt))}`}.`);
     }
     onDone(`The card refund for booking ${row.bookingReference} will be tried on the card again.`);
     onClose();

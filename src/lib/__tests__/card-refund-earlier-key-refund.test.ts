@@ -154,3 +154,20 @@ describe("a debt owed again on a row of its own", () => {
     expect(holds(rest, [closed], [stamped("re_app", closed)], [], { [PART]: "cancel" })).toEqual([]);
   });
 });
+
+describe("a request the slice stood for before an answer cut it (ALP-1203)", () => {
+  const whole = { paymentTransactionId: "charge", amountCents: 9_000, stripeKey: "modify_dates_refund_cut_charge_9000" };
+  const cut = row("cut", { allocationPlan: [slice({ cutFrom: [whole] })] });
+  const late = (key: string, amount = 9_000) => refund("re_late", { [REFUND_SLICE_KEY_METADATA]: key }, amount);
+
+  it("MUTATION: holds on a refund made under it, in any generation, though its cents are not the slice's", () => {
+    expect(holds(cut, [], [late(whole.stripeKey)])).toEqual(["re_late"]);
+    expect(holds(cut, [], [late(`${whole.stripeKey}_refused1`)])).toEqual(["re_late"]);
+    expect(holds(cut, [], [refund("re_late", cardRefundOperationRefundMetadata(cut), 9_000)])).toEqual(["re_late"]);
+  });
+
+  it("sends on another debt's refund, and on one of other cents that carries no key", () => {
+    expect(holds(cut, [], [late("modify_dates_refund_other_charge_9000")])).toEqual([]);
+    expect(holds(cut, [], [refund("re_late", cardRefundOperationRefundMetadata(cut), 8_000)])).toEqual([]);
+  });
+});

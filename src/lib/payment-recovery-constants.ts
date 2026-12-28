@@ -179,6 +179,11 @@ export function rearmedPaymentRecoveryOperationData(now: Date) {
  * `FAILED` row with no retry time has its attempts spent too: the worker's
  * failure is terminal exactly at the ceiling (`failPaymentRecoveryOperation`).
  */
+/** A row queued to be sent that no worker has taken yet: on these attempts its provider was asked for nothing. A Prisma filter too. */
+export const PAYMENT_RECOVERY_OPERATION_NOT_TRIED = { status: "PENDING", attempts: 0 } as const;
+export const isPaymentRecoveryOperationNotTried = (operation: { status: PaymentRecoveryOperationStatus; attempts: number }): boolean =>
+  operation.status === PAYMENT_RECOVERY_OPERATION_NOT_TRIED.status && operation.attempts === PAYMENT_RECOVERY_OPERATION_NOT_TRIED.attempts;
+
 export function isPaymentRecoveryOperationExhausted(operation: {
   status: PaymentRecoveryOperationStatus | string;
   attempts: number;

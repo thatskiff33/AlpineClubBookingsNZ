@@ -103,6 +103,13 @@ describe("while another refund it is held on has no answer", () => {
   it("a refund of exactly the debt is marked on it at once", () => {
     expect(answer([held("A", 0, ["re_x", "re_y"])], [refund("re_x", OWED), Y], "A")).toMatchObject({ rows: [{ kind: "waits", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }], recordedOn: { operationId: "A", sliceIndex: 0 } });
   });
+
+  it("MUTATION: that debt already paid in full, goodwill for the other closes it, and nothing is queued", () => {
+    const paid = held("A", 0, ["re_x", "re_y"], { allocationPlan: plan(slice(OWED, { madeRefundId: "re_x" })) });
+    expect(answer([paid], [refund("re_x", OWED), Y], null, { about: "re_y", answers: [said("re_x", "A")] })).toEqual({
+      rows: [{ operationId: "A", kind: "close", plan: [slice(OWED, { madeRefundId: "re_x" })], sendCents: 0 }], recordedOn: null,
+    });
+  });
 });
 
 describe("several card refunds on the payment", () => {

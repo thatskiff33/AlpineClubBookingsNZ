@@ -14,6 +14,7 @@ import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refu
 import { handMadeRefundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { isCountedCardRefund, isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
+import { parseRefundAllocationPlan } from "@/lib/refund-allocation-plan";
 
 /** What an answer does to one card refund, as the dialog says it before the answer and again after it. */
 export interface AnswerOutcome {
@@ -90,7 +91,7 @@ function optionFor(debts: DebtsTakenTogether, payment: DeadCardRefundPayment, gi
         operationId: outcome.operationId,
         kind: outcome.kind,
         sendCents: outcome.sendCents,
-        sendAt: sends ? sendAtForScreen(answeredRowDueAt(row, outcome.plan, now), now) : null,
+        sendAt: sends ? sendAtForScreen(answeredRowDueAt(row, outcome.plan ?? parseRefundAllocationPlan(row.allocationPlan), now), now) : null,
         on: answeredRowHeldOn(outcome),
         reason: null,
       };

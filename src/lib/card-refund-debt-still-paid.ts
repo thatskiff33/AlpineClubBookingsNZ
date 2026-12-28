@@ -24,7 +24,7 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { isRowBeingWorked } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
-import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { isUnmadeSlice, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA, sameCardDebt } from "@/lib/refund-slice-evidence";
 
 /**
@@ -401,7 +401,7 @@ export function refundsBeyondDebtsOn({
   keptNothingAt: Date | null;
 }): ReadonlyMap<string, number> {
   // Every slice is made, or its charge has nothing left to refund: nothing is sent, so there is nothing to hold.
-  if (plan ? plan.every((slice) => slice.madeRefundId || slice.owedAgain) : unsentOnLedger.get(operationId) === 0) return new Map();
+  if (plan ? !plan.some(isUnmadeSlice) : unsentOnLedger.get(operationId) === 0) return new Map();
   const rows = payment.recoveryOperations.map((row) => (row.id === operationId && plan ? { ...row, allocationPlan: plan as unknown as Row["allocationPlan"] } : row));
   const now = { ...payment, recoveryOperations: rows };
   const counted = new Map(payment.refunds.filter(isCountedCardRefund).map((refund) => [refund.stripeRefundId, refund]));
@@ -485,7 +485,7 @@ export function refundsBeyondDebtsOn({
     const row = rows.find((each) => each.id === operation.id)!;
     if (row.id === operationId) continue;
     const unsent = slices.map((slice, sliceIndex) =>
-      Math.min(slice.madeRefundId || slice.owedAgain ? 0 : unsentSliceCents(slice), room.get(at(row.id, sliceIndex)) ?? slice.amountCents, unsentOnLedger.get(row.id) ?? slice.amountCents));
+      Math.min(isUnmadeSlice(slice) ? unsentSliceCents(slice) : 0, room.get(at(row.id, sliceIndex)) ?? slice.amountCents, unsentOnLedger.get(row.id) ?? slice.amountCents));
     let cents = isOpen(row) ? unsent.reduce((sum, each) => sum + each, 0) : (kept.get(row.id) ?? 0);
     for (const id of refundsToCheckIn(row.lastError)) {
       const takes = Math.min(cents, spare.get(id) ?? 0);

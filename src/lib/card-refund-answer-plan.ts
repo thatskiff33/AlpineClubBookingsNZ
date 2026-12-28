@@ -22,14 +22,13 @@ import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { madeUnderFormerRequest } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
-import { landsOn, planPaidBy, planToCut, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
+import { landsOn, planPaidBy, planToCut, requestOfSlice, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { cardRefundSliceFailedRefundIds, isCountedCardRefund, isOpenCardRefundOperationStatus, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted, PAYMENT_RECOVERY_STALE_PROCESSING_MS } from "@/lib/payment-recovery-constants";
-import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
-import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { isUnmadeSlice, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 type Row = PaymentRecoveryOperation;
 
@@ -69,8 +68,7 @@ export interface AnswerPlan {
 export type AnswerRefusal = "debt-changed" | "still-trying" | "being-sent" | "resends-failure" | "made-before-debt" | "whole-only";
 
 const resendsFailure = (row: Row) => (slice: RefundAllocationSlice) => cardRefundSliceFailedRefundIds(row, slice).length > 0;
-const unmade = (slice: RefundAllocationSlice) => !slice.madeRefundId && !slice.owedAgain;
-const centsOf = (plan: readonly RefundAllocationSlice[]) => plan.filter(unmade).reduce((sum, slice) => sum + slice.amountCents, 0);
+const centsOf = (plan: readonly RefundAllocationSlice[]) => plan.filter(isUnmadeSlice).reduce((sum, slice) => sum + slice.amountCents, 0);
 const stored = (plan: readonly RefundAllocationSlice[]) => plan as unknown as Row["allocationPlan"];
 
 /** Whether the row is one an officer's answer can settle by itself: stopped, on the payment's own charges, held on refunds it names. */
@@ -93,10 +91,7 @@ export const debtsRefundCouldRepay = (debts: DebtsTakenTogether, stripeRefundId:
 /** The app's own refunds of a whole slice this row would cut or close: made, listed by Stripe, and marked on nothing. */
 function lateOwnRefunds(row: Row, plan: readonly RefundAllocationSlice[], bare: boolean, listed: readonly ListedRefund[], marked: ReadonlySet<string>): string[] {
   const prefix = cardRefundOperationStripeKeyPrefix(row);
-  const requests = plan.filter(unmade).map(({ paymentTransactionId, amountCents, ...slice }) => ({
-    paymentTransactionId, amountCents,
-    stripeKey: bare ? prefix : refundSliceStripeIdempotencyKey(prefix, { paymentTransactionId, amountCents, ...slice }),
-  }));
+  const requests = plan.filter(isUnmadeSlice).map((slice) => requestOfSlice(prefix, slice, bare));
   return listed
     .filter((refund) => isRecordedRefundStatus(refund.status ?? "unknown") && !marked.has(refund.id))
     .filter((refund) => requests.some((request) => request.paymentTransactionId === refund.paymentTransactionId && madeUnderFormerRequest(row, request, refund)))
@@ -105,7 +100,7 @@ function lateOwnRefunds(row: Row, plan: readonly RefundAllocationSlice[], bare: 
 
 /** When a row settled now is sent: at once, but for the rest of a cut slice, which waits until no worker can still be sending the whole. */
 export function answeredRowDueAt(row: { updatedAt: Date }, plan: readonly RefundAllocationSlice[] | null, now: Date): Date {
-  if (!plan?.some((slice) => unmade(slice) && slice.cutFrom)) return now;
+  if (!plan?.some((slice) => isUnmadeSlice(slice) && slice.cutFrom)) return now;
   return new Date(Math.max(now.getTime(), row.updatedAt.getTime() + PAYMENT_RECOVERY_STALE_PROCESSING_MS));
 }
 
@@ -158,6 +153,11 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
     };
     if (settled.has(row.id)) {
       const falls = refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now, dashboardRefundAnswers: answers }, operationId: row.id, plan: cut?.plan ?? null, listed: listedById });
+      if (falls.size === 0 && cut && !cut.bare && !cut.plan.some(isUnmadeSlice)) {
+        // An earlier answer's refund paid it all, and it only waited to hear about this one.
+        add({ operationId: row.id, kind: "close", plan: cut.plan, sendCents: 0 });
+        continue;
+      }
       if (falls.size === 0) {
         add({ operationId: row.id, kind: "release", plan: null, sendCents: cut && !cut.bare ? centsOf(cut.plan) : (debts.unsentOnLedger.get(row.id) ?? row.amountCents) });
         continue;
@@ -179,7 +179,7 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
       }
       const late = lateOwnRefunds(row, cut!.plan, cut!.bare, listed, refundIdsMarkedOnRows(now));
       if (late.length > 0) add({ operationId: row.id, kind: "late", plan: null, sendCents: 0, on: late });
-      else add({ operationId: row.id, kind: plan.some(unmade) ? "part" : "close", plan, sendCents: centsOf(plan) });
+      else add({ operationId: row.id, kind: plan.some(isUnmadeSlice) ? "part" : "close", plan, sendCents: centsOf(plan) });
       continue;
     }
     const waits = held.has(row.id) || (row === named && heldOnNamedRefunds(row)) ? waitingFor(row) : [];
@@ -192,7 +192,7 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
     if (!isOpenCardRefundOperationStatus(row.status) || slicesPaidBy(row.allocationPlan, given.stripeRefundId).length > 0) continue;
     const whole: RepaidCents = { stripeRefundId: given.stripeRefundId, paymentTransactionId: given.paymentTransactionId, cents: given.amountCents };
     if (landsOn(row, [whole], resendsFailure(row))) return { refusal: "resends-failure" };
-    const exact = cut && !cut.bare && cut.plan.some((slice) => unmade(slice) && slice.paymentTransactionId === whole.paymentTransactionId && slice.amountCents === whole.cents);
+    const exact = cut && !cut.bare && cut.plan.some((slice) => isUnmadeSlice(slice) && slice.paymentTransactionId === whole.paymentTransactionId && slice.amountCents === whole.cents);
     if (waits.length > 0) {
       add({ operationId: row.id, kind: "waits", plan: exact ? planPaidBy(row, [whole]) : null, sendCents: 0, for: waits });
       continue;

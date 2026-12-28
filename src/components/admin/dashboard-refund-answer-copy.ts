@@ -23,6 +23,10 @@ export function debtName(debt: AnswerDebt, debts: readonly AnswerDebt[], words: 
 
 const stripeRefunds = (ids: readonly string[]) => `Stripe ${ids.length === 1 ? "refund" : "refunds"} ${ids.join(", ")}`;
 
+/** `INV-SSOT`: what an answer sends, and when. No time given: `atOnce` says when. */
+export const willSendWords = (sendCents: number, sendAt: string | null, atOnce: string, words: AnswerWords): string =>
+  `The app will send ${words.money(sendCents)} to the card ${sendAt === null ? atOnce : `at ${words.time(sendAt)}`}`;
+
 function outcomeSentence(outcome: AnswerOutcome, which: string, words: AnswerWords): string {
   const subject = which === "" ? "This card refund" : `The ${which}`;
   const forIt = which === "" ? "" : ` for the ${which}`;
@@ -30,7 +34,7 @@ function outcomeSentence(outcome: AnswerOutcome, which: string, words: AnswerWor
   switch (outcome.kind) {
     case "release":
     case "part":
-      return `The app will send ${words.money(outcome.sendCents)} to the card ${outcome.sendAt === null ? "now" : `at ${words.time(outcome.sendAt)}`}${forIt}.`;
+      return `${willSendWords(outcome.sendCents, outcome.sendAt, "now", words)}${forIt}.`;
     case "close":
       return `${subject} is fully repaid, so it closes and nothing is sent.`;
     case "marked":

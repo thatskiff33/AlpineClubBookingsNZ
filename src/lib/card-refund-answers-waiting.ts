@@ -3,13 +3,13 @@
  * out the time a worker could still be sending the whole, and meanwhile is on no other Stuck States list: this one says what goes and
  * when, and is where the answer can be undone first. Reads only.
  */
-import { PaymentRecoveryOperationStatus } from "@prisma/client";
 import { sendAtForScreen } from "@/lib/card-refund-answer-options";
 import { liveAnswersOnPayments } from "@/lib/card-refund-dashboard-answer-store";
 import { reArmWouldSendCents } from "@/lib/card-refund-dead-row";
 import { RELEASED_BY_ANSWERS, releasedByAnswersIn } from "@/lib/card-refund-hold-refunds";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
+import { PAYMENT_RECOVERY_OPERATION_NOT_TRIED } from "@/lib/payment-recovery-constants";
 import { prisma } from "@/lib/prisma";
 
 export interface AnsweredRefundWaiting {
@@ -25,7 +25,7 @@ export interface AnsweredRefundWaiting {
 
 export async function listAnsweredRefundsWaiting(now: Date = new Date()): Promise<AnsweredRefundWaiting[]> {
   const operations = await prisma.paymentRecoveryOperation.findMany({
-    where: { AND: [CARD_REFUND_OPERATION_WHERE, { status: PaymentRecoveryOperationStatus.PENDING, attempts: 0, lastError: { startsWith: RELEASED_BY_ANSWERS } }] },
+    where: { AND: [CARD_REFUND_OPERATION_WHERE, { ...PAYMENT_RECOVERY_OPERATION_NOT_TRIED, lastError: { startsWith: RELEASED_BY_ANSWERS } }] },
     include: { paymentTransaction: true },
     orderBy: [{ nextRetryAt: "asc" }, { id: "asc" }],
   });

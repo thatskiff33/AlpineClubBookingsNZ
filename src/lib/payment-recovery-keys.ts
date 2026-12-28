@@ -213,11 +213,16 @@ export function refundSliceStripeIdempotencyKey(prefix: string, slice: { payment
   const key = `${prefix}_${slice.paymentTransactionId}_${slice.amountCents}`;
   return slice.stripeKeySuffix ? `${key}_${slice.stripeKeySuffix}` : key;
 }
-/** #5535 (`INV-PAY-147`): whether this is a key the builder above gives the slice under this prefix, in any generation. */
-export function isRefundSliceKeyOfAnyGeneration(key: string, prefix: string, slice: { paymentTransactionId: string; amountCents: number }): boolean {
+/** The suffix in a key the builder above gives the slice under this prefix: "" for its first generation, null where the key is not the slice's. */
+export function refundSliceKeySuffixOf(key: string, prefix: string, slice: { paymentTransactionId: string; amountCents: number }): string | null {
   const first = refundSliceStripeIdempotencyKey(prefix, { paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents });
-  return key === first || (key.startsWith(`${first}_`) && isRefusedRefundKeySuffix(key.slice(first.length + 1)));
+  if (key === first) return "";
+  const suffix = key.startsWith(`${first}_`) ? key.slice(first.length + 1) : null;
+  return isRefusedRefundKeySuffix(suffix) ? suffix : null;
 }
+/** #5535 (`INV-PAY-147`): whether this is a key the builder above gives the slice under this prefix, in any generation. */
+export const isRefundSliceKeyOfAnyGeneration = (key: string, prefix: string, slice: { paymentTransactionId: string; amountCents: number }): boolean =>
+  refundSliceKeySuffixOf(key, prefix, slice) !== null;
 /** #4516 (`INV-SSOT`): a Stripe key the sender with this prefix built: its one keyed request, or any slice's (above). */
 export function isStripeKeyOfSenderPrefix(key: string, prefix: string): boolean {
   return key === prefix || key.startsWith(`${prefix}_`);

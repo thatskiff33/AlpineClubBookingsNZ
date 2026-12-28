@@ -14,7 +14,7 @@
  */
 import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
-import { answeredRowDueAt, answerRecordedOn, heldOnNamedRefunds, planAnswer, type AnsweredRow, type AnswerPlan, type AnswerRefusal, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
+import { answerRecordedOn, heldOnNamedRefunds, planAnswer, type AnsweredRow, type AnswerPlan, type AnswerRefusal, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import { paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
@@ -31,6 +31,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { dashboardRefundRefusedAdvice } from "@/lib/dashboard-refund-match-note";
 import logger from "@/lib/logger";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { runPaymentRecoveryOperationNow } from "@/lib/payment-recovery";
 import { capturedStripeTransactions } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 
@@ -102,7 +103,7 @@ export function answerCannotStand(payment: DeadCardRefundPayment, stripeRefundId
 export const answeredRowHeldOn = (row: AnsweredRow): string[] => (row.kind === "waits" ? row.for : row.kind === "held" || row.kind === "late" ? row.on : []);
 
 /** What an answer sends to the card, over every row it settles. */
-export const answerSendsCents = (rows: readonly { sendCents: number }[]): number => rows.reduce((sum, row) => sum + row.sendCents, 0);
+const answerSendsCents = (rows: readonly { sendCents: number }[]): number => rows.reduce((sum, row) => sum + row.sendCents, 0);
 
 /**
  * Reads the payment's debts under the caller's locks and says what the answer does. Throws where nothing may be recorded.
@@ -149,7 +150,7 @@ export async function settleAnsweredRows(
         processingStartedAt: null,
         lastError: closedAfterHold(row.lastError, NOTHING_LEFT_OWED_MARKER),
       }));
-      await auditSettled(tx, row, stripeRefundId, actingMemberId, `Card refund closed with nothing left owed: Stripe refund ${stripeRefundId} was recorded as repaying it`);
+      await auditSettled(tx, row, stripeRefundId, actingMemberId, `Card refund closed with nothing left owed, after an officer's answer about Stripe refund ${stripeRefundId}`);
     } else if (outcome.kind === "held" || outcome.kind === "late") {
       const outside = outcome.on.filter((id) => (listed ?? []).some((refund) => refund.id === id && madeOutsideApp(refund)));
       const hold = outcome.kind === "late" ? new AppRefundBeforeResendError(outcome.on) : new RefundsBeyondDebtsBeforeResendError([...outcome.on], outside);
@@ -169,16 +170,14 @@ export async function settleAnsweredRows(
       settled.push(kept);
       continue;
     }
-    const sendAt = answeredRowDueAt(row, outcome.plan, now);
     // As the database keeps it, which is what the re-arm compares.
     const { allocationPlan } = await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: row.id }, select: { allocationPlan: true } });
     try {
-      const { owedCents } = await rearmDeadCardRefundRow(tx, {
+      const { owedCents, sendAt } = await rearmDeadCardRefundRow(tx, {
         operationId: row.id,
         expectedOwedCents: outcome.sendCents,
         actingMemberId,
         read: { allocationPlan, listed: listed ?? [] },
-        sendAt,
         releasedBy: releasedByAnswersAbout([...new Set([stripeRefundId, ...refundsToCheckIn(row.lastError)])]),
         summary: `Card refund released by an officer's answer about Stripe refund ${stripeRefundId}. Stripe is checked before anything is sent.`,
       });
@@ -239,6 +238,5 @@ export async function recordAnswersOnTheirSlices(tx: Prisma.TransactionClient, {
 export async function sendAnsweredRows(rows: readonly SettledRow[], format: ClubFormat): Promise<void> {
   const due = rows.filter((row) => row.sendAt !== null && row.sendAt <= new Date());
   if (due.length === 0) return;
-  const { runPaymentRecoveryOperationNow } = await import("@/lib/payment-recovery");
   for (const row of due) await runPaymentRecoveryOperationNow(row.operationId, format);
 }

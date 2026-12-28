@@ -23,14 +23,22 @@ export const COUNT_EVERYTHING_BEFORE_PAYING =
   "The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund.";
 
 /** #5535: which of the refunds a hold names the app did not make; nothing where it made them all. */
+const MADE_OUTSIDE_APP = " Made outside the app, not by it: ";
 export const madeOutsideAppSentence = (stripeRefundIds: readonly string[]): string =>
-  stripeRefundIds.length === 0 ? "" : ` Made outside the app, not by it: ${stripeRefundIds.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`;
+  stripeRefundIds.length === 0 ? "" : `${MADE_OUTSIDE_APP}${stripeRefundIds.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`;
+
+/** The refunds listed straight after these words, up to the full stop. */
+function idsListedAfter(words: string, text: string): string[] {
+  const at = text.indexOf(words);
+  const named = at < 0 ? null : /^([\w-]+(?:, [\w-]+)*)\./.exec(text.slice(at + words.length));
+  return named ? named[1]!.split(", ") : [];
+}
 
 /** Of the refunds a held row names, the ones an officer can say what they were for: a hold for the app's own refund, or for a payment's debts taken together, says which it did not make. */
 export function handMadeRefundsToCheckIn(lastError: string | null): string[] {
   const named = refundsToCheckIn(lastError);
   if (!heldOnAppRefund(lastError) && !heldOnRefundsBeyondDebts(lastError)) return named;
-  const outside = / Made outside the app, not by it: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError!)?.[1]?.split(", ") ?? [];
+  const outside = idsListedAfter(MADE_OUTSIDE_APP, lastError!);
   return named.filter((id) => outside.includes(id));
 }
 
@@ -116,8 +124,7 @@ export const releasedByAnswersAbout = (stripeRefundIds: readonly string[]): stri
 
 /** Those refunds, or none where no answer released it. */
 export function releasedByAnswersIn(lastError: string | null): string[] {
-  const named = /^Released by an officer's answer about Stripe: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError ?? "");
-  return named ? named[1]!.split(", ") : [];
+  return lastError?.startsWith(RELEASED_BY_ANSWERS) ? idsListedAfter(RELEASED_BY_ANSWERS, lastError) : [];
 }
 
 /** The refunds a held row's last failure names, and so it still does once closed (`closedAfterHold`); none when it failed any other way, or an older release held it. */

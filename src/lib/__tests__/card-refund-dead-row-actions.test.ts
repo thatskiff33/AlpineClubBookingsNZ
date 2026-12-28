@@ -363,7 +363,7 @@ describe("Try the card again (decision 5)", () => {
       data: rearmedPaymentRecoveryOperationData(expect.any(Date) as unknown as Date),
     });
     expect(mocks.claim.mock.calls[0]?.[0]).toMatchObject({ data: { status: "PENDING", attempts: 0, lastError: null, processingStartedAt: null, succeededAt: null } });
-    expect(result).toEqual({ operationId: "op-1", bookingId: "b-1", paymentId: "p-1", owedCents: 15_000 });
+    expect(result).toEqual({ operationId: "op-1", bookingId: "b-1", paymentId: "p-1", owedCents: 15_000, sendAt: new Date() });
   });
 
   it("MUTATION: audits it under payment, keeping what the row said before", async () => {

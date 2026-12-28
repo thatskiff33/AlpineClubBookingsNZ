@@ -4,6 +4,7 @@ import { PaymentRecoveryOperationStatus, PaymentSource, type Prisma } from "@pri
 
 import { createAuditLog } from "@/lib/audit";
 import { bookingOwner } from "@/lib/booking-owner";
+import { answeredRowDueAt } from "@/lib/card-refund-answer-plan";
 import {
   DeadCardRefundActionError,
   deadCardRefundStillOwed,
@@ -219,6 +220,8 @@ export interface TryCardAgainResult {
   bookingId: string;
   paymentId: string;
   owedCents: number;
+  /** When the runner may first take it. */
+  sendAt: Date;
 }
 
 /** Re-arm a dead card refund so the runner asks the card again. See the module comment. */
@@ -234,14 +237,13 @@ export async function tryDeadCardRefundAgain(input: TryCardAgainInput): Promise<
 /**
  * The half of that under the locks, which an officer's answer about a hand-made refund runs too (ALP-1203,
  * `card-refund-answer-settlement.ts`): every refusal and the claim are one rule for whoever puts a dead card refund back in the queue
- * (`INV-SSOT`). It takes the locks itself. `sendAt` is when the runner may first take it.
+ * (`INV-SSOT`), and when it may first be sent is read here too (`answeredRowDueAt`). It takes the locks itself.
  */
 export async function rearmDeadCardRefundRow(
   tx: Prisma.TransactionClient,
   input: TryCardAgainInput & {
     /** Stripe's refunds on the row's charges, with the plan they were read for. */
     read: { allocationPlan: unknown; listed: readonly ListedStripeRefund[] } | null;
-    sendAt?: Date;
     summary?: string;
     /** What the queued row says of why it was released (`releasedByAnswersAbout`). */
     releasedBy?: string;
@@ -299,9 +301,10 @@ export async function rearmDeadCardRefundRow(
     );
   }
 
+  const sendAt = answeredRowDueAt(operation, parseRefundAllocationPlan(operation.allocationPlan), new Date());
   const claimed = await tx.paymentRecoveryOperation.updateMany({
     where: deadRowClaimWhere(operation),
-    data: { ...rearmedPaymentRecoveryOperationData(input.sendAt ?? new Date()), lastError: input.releasedBy ?? null },
+    data: { ...rearmedPaymentRecoveryOperationData(sendAt), lastError: input.releasedBy ?? null },
   });
   if (claimed.count === 0) throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
 
@@ -331,7 +334,7 @@ export async function rearmDeadCardRefundRow(
     },
     tx,
   );
-  return { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, owedCents: owed.owedCents };
+  return { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, owedCents: owed.owedCents, sendAt };
 }
 
 export const STRIPE_UNREADABLE =

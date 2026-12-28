@@ -42,6 +42,7 @@ let db: PrismaClient;
 // Loaded in `beforeAll`, never at the top of the file: the harness imports many suites into one module graph.
 let store: typeof import("@/lib/card-refund-dashboard-answer-store");
 let deadRow: typeof import("@/lib/card-refund-dead-row");
+let deadRowActions: typeof import("@/lib/card-refund-dead-row-actions");
 let transactions: typeof import("@/lib/payment-transactions");
 let recovery: typeof import("@/lib/payment-recovery");
 let notes: typeof import("@/lib/recorded-card-refund-notes");
@@ -251,6 +252,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
     ({ prisma: db } = await import("@/lib/prisma"));
     store = await import("@/lib/card-refund-dashboard-answer-store");
     deadRow = await import("@/lib/card-refund-dead-row");
+    deadRowActions = await import("@/lib/card-refund-dead-row-actions");
     transactions = await import("@/lib/payment-transactions");
     recovery = await import("@/lib/payment-recovery");
     notes = await import("@/lib/recorded-card-refund-notes");
@@ -467,6 +469,51 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       await undo(a, x);
       await expectAskedAgain(paid, a, x, before);
       expect(provider.asked).toEqual([]);
+    });
+
+    it("goodwill, after a try that never reached Stripe: it is held again, and goodwill once more sends it once", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      const before = await planOf(a.id);
+      stopsAfterCommit();
+      await answer(paid, a, x, { paysNone: true });
+      provider.answers.down = true;
+      expect(await run(a)).toBe("failed");
+      await undo(a, x);
+      await expectAskedAgain(paid, a, x, before);
+      expect(await run(a)).toBe("not-claimed");
+      provider.answers.down = false;
+      await answer(paid, a, x, { paysNone: true });
+      expect([provider.asked, provider.out(), await stillOwed(paid, a.id)]).toEqual([[keyOf(a, OWED)], OWED + HAND, 0]);
+    });
+
+    it("goodwill, after a try whose reply was lost: it is held again, still says Stripe may have made it, and is never sent twice", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      stopsAfterCommit();
+      await answer(paid, a, x, { paysNone: true });
+      provider.answers.lost = 1;
+      expect(await run(a)).toBe("failed");
+      await undo(a, x);
+      const { status, lastError } = await rowOf(a.id);
+      expect([status, refundsToCheckIn(lastError)]).toEqual(["FAILED", [x.id]]);
+      expect(lastError).toContain(STRIPE_MAY_HAVE_REFUNDED_BEFORE);
+      await answer(paid, a, x, { paysNone: true });
+      await run(a);
+      expect(provider.out()).toBe(OWED + HAND);
+    });
+
+    it("a card refund Stripe gave up on, never held: the $80.00 is owed on it again, and nothing is sent", async () => {
+      const { paid, provider, a } = await owedOne();
+      const before = await planOf(a.id);
+      await dead(a.id);
+      const x = provider.dashboard("X", 2, HAND);
+      clock(3);
+      await webhook(paid, [x]);
+      clock(60);
+      expect(await answer(paid, a, x)).toEqual([]);
+      expect([(await rowOf(a.id)).status, await stillOwed(paid, a.id)]).toEqual(["FAILED", REST]);
+      await undo(a, x);
+      expect([(await rowOf(a.id)).status, await planOf(a.id), await stillOwed(paid, a.id), provider.asked]).toEqual(["FAILED", before, OWED, []]);
+      expect(await questions(x)).toMatchObject([{ answered: false }]);
     });
 
     it("a superseded payment's refund that kept no plan keeps none again", async () => {
@@ -742,6 +789,36 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(await answer(paid, a, x, given)).toMatchObject([{ sendCents: "paysNone" in given ? OWED : REST }]);
     });
 
+    it("the card refund owes another figure than the officer saw", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      const before = await written(paid, x, a);
+      for (const paysNone of [false, true]) {
+        await expect(officer.answerDashboardRefund({ operationId: a.id, stripeRefundId: x.id, actingMemberId: names.officerId, expectedOwedCents: OWED - 1, paysNone })).rejects.toThrow("changed while you were settling it");
+      }
+      expect([await written(paid, x, a), provider.asked]).toEqual([before, []]);
+    });
+
+    it("the refund is one the app made itself, which nobody is asked about", async () => {
+      const { paid, provider, a } = await heldOnFifty();
+      const own = provider.app("own", 5, 1_000, `modify_dates_refund_${paid.id}-gone_${paid.charge.id}_1000`);
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: paid.paymentId, paymentTransactionId: paid.charge.id, refunds: [own] });
+      const before = await written(paid, own, a);
+      for (const paysNone of [false, true]) await expect(answer(paid, a, own, { paysNone })).rejects.toThrow("not waiting for an answer");
+      expect([await written(paid, own, a), provider.asked]).toEqual([before, []]);
+    });
+
+    it("Stripe cannot say who made a refund nobody was asked about, even where the answer would send nothing", async () => {
+      const { paid, provider, a } = await owedOne();
+      const x = provider.dashboard("X", 2, OWED + 1_000);
+      await heldAt(4, provider, a, [x]);
+      clock(60);
+      expect(await questions(x)).toEqual([]);
+      const before = await written(paid, x, a);
+      stripeRaceHooks.listRefunds = vi.fn(async () => { throw new Error("Stripe is down"); });
+      await expect(answer(paid, a, x)).rejects.toThrow("could not be read just now");
+      expect([await written(paid, x, a), provider.asked]).toEqual([before, []]);
+    });
+
     it("the officer was told another figure", async () => {
       const { paid, provider, a, x } = await heldOnFifty();
       const before = await written(paid, x, a);
@@ -877,6 +954,42 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       clock(33);
       expect([await recovery.runPaymentRecoveryOperationNow(a.id, format), provider.asked]).toEqual(["not-claimed", []]);
       clock(34);
+      expect(await recovery.runPaymentRecoveryOperationNow(a.id, format)).toBe("succeeded");
+      await expectRestSentOnce(paid, provider, a);
+    });
+
+    it("goodwill for a refund made after the cut: what is left of the cut waits its 30 minutes too", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      const y = provider.dashboard("Y", 61, 1_000);
+      clock(62);
+      await webhook(paid, [y]);
+      expect(await run(a)).toBe("failed");
+      await changedAt(a, 62);
+      clock(70);
+      expect(await answer(paid, a, y, { paysNone: true })).toMatchObject([{ kind: "release", sendCents: REST, sendAt: new Date(seconds(92) * 1000) }]);
+      expect(provider.asked).toEqual([]);
+      clock(92);
+      expect(await recovery.runPaymentRecoveryOperationNow(a.id, await clubFormat.getClubFormat())).toBe("succeeded");
+      expect([provider.asked, provider.out()]).toEqual([[keyOf(a, REST)], OWED + 1_000]);
+    });
+
+    it("Try the card again on a card refund an answer cut waits as long", async () => {
+      const { paid, provider, a } = await owedOne();
+      await dead(a.id);
+      const x = provider.dashboard("X", 2, HAND);
+      clock(3);
+      await webhook(paid, [x]);
+      clock(14);
+      await answer(paid, a, x);
+      await changedAt(a, 14);
+      clock(24);
+      expect(await deadRowActions.tryDeadCardRefundAgain({ operationId: a.id, expectedOwedCents: REST, actingMemberId: names.officerId })).toMatchObject({ owedCents: REST, sendAt: new Date(seconds(44) * 1000) });
+      const format = await clubFormat.getClubFormat();
+      clock(43);
+      expect([await recovery.runPaymentRecoveryOperationNow(a.id, format), provider.asked]).toEqual(["not-claimed", []]);
+      clock(44);
       expect(await recovery.runPaymentRecoveryOperationNow(a.id, format)).toBe("succeeded");
       await expectRestSentOnce(paid, provider, a);
     });

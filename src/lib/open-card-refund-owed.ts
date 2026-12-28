@@ -17,7 +17,7 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
-import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { isUnmadeSlice, parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /**
  * #3372 (owner, 7 Oct 2026: "count in both"): CARD REFUNDS STARTED BUT NOT YET
@@ -351,7 +351,7 @@ export function sliceTakes(
   refund: Pick<RecordedCardRefundRow, "paymentTransactionId" | "amountCents">,
   leftCents: number,
 ): boolean {
-  if (slice.madeRefundId || slice.owedAgain || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
+  if (!isUnmadeSlice(slice) || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
   if (slice.filledCents >= slice.amountCents) return false;
   return slice.exact
     ? leftCents === refund.amountCents && refund.amountCents === slice.amountCents

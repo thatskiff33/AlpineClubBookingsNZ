@@ -1093,7 +1093,7 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
       expect(list()).toHaveTextContent("The app will send $30.00 to the card at 2:35 pm. To stop it, undo the answer first.");
       respond(200, { success: true, rows: [] });
       fireEvent.click(undoIt());
-      const said = "The answer about Stripe refund re_nine on booking BK-0009 was undone. Its card refund is on hold again, and nothing was sent.";
+      const said = "The answer about Stripe refund re_nine on booking BK-0009 was undone. Its card refund is on hold again, so the app will not send it by itself.";
       await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(said));
       expect(mocks.fetch).toHaveBeenCalledWith(
         "/api/admin/payments/card-refunds/op-9/dashboard-answer",

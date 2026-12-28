@@ -272,6 +272,18 @@ describe("the runner's made refund", () => {
       }),
     ).resolves.toBe("re_earlier");
   });
+
+  it("MUTATION: is never the refund an officer said a person made by hand (ALP-1203)", async () => {
+    await expect(
+      refundPlanOrRetryRefusals({
+        operation: held,
+        plan: [{ ...first, madeRefundId: "re_hand" }, second],
+        format: CLUB_FORMAT_TEST,
+        madeByHand: new Set(["re_hand"]),
+        refund: async () => ({ refunds: [made(second, "re_second")] }),
+      }),
+    ).resolves.toBe("re_second");
+  });
 });
 
 // #4117: the runner alerts once per refused slice - when a slice is first moved
