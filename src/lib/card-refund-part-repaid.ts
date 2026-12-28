@@ -7,7 +7,8 @@
  *
  * THE KEYS. The rest is sent under the key its own cents build (`<prefix>_<charge>_<cents>`), so asking twice makes one refund.
  * Two pieces of one plan never share a key: the hand-paid piece, which nothing sends, takes the next suffix where it would clash
- * with the rest, and the rest takes one only where a request of the row's own already stands on that key.
+ * with the rest, and the rest takes one only where a request of the row's own stands on that key, or stood there before it was cut:
+ * an Undo puts that request back.
  *
  * THE ORDER OF THE SLICES. The rest keeps the slice's place and each hand-paid piece goes to the end, so the slice any other answer
  * names stays where that answer says it is. Pure: the settlement and the Undo read and write under the Payment row's lock.
@@ -59,6 +60,10 @@ export const requestOfSlice = (prefix: string, slice: RefundAllocationSlice, bar
   stripeKey: bare ? prefix : refundSliceStripeIdempotencyKey(prefix, slice),
 });
 
+/** The key each slice stands on, and those it stood on before it was cut, which an Undo can put it back on. */
+const keysTakenBy = (prefix: string, slices: readonly RefundAllocationSlice[]): string[] =>
+  slices.flatMap((slice) => [refundSliceStripeIdempotencyKey(prefix, slice), ...(slice.cutFrom ?? []).map((former) => former.stripeKey)]);
+
 /** The slice on the first key of its cents that nothing else stands on. */
 function onFreeKey(prefix: string, slice: RefundAllocationSlice, taken: ReadonlySet<string>): RefundAllocationSlice {
   let next = without(slice, "stripeKeySuffix");
@@ -75,7 +80,7 @@ function payFromSlice(prefix: string, plan: readonly RefundAllocationSlice[], ba
     return plan.map((each, at) => (at === index ? { ...each, madeRefundId: refund.stripeRefundId } : each));
   }
   const cutFrom = [...(slice.cutFrom ?? []), requestOfSlice(prefix, slice, bare)];
-  const taken = new Set([...plan.flatMap((each, at) => (at === index ? [] : [refundSliceStripeIdempotencyKey(prefix, each)])), ...cutFrom.map((each) => each.stripeKey)]);
+  const taken = new Set([...keysTakenBy(prefix, plan.filter((_, at) => at !== index)), ...cutFrom.map((each) => each.stripeKey)]);
   const paid = { paymentTransactionId: refund.paymentTransactionId, amountCents: cents, madeRefundId: refund.stripeRefundId, cutFrom };
   if (whole) return plan.map((each, at) => (at === index ? { ...onFreeKey(prefix, { ...each, ...paid }, taken) } : each));
   const rest = onFreeKey(prefix, { ...slice, amountCents: slice.amountCents - cents, cutFrom }, taken);
@@ -177,7 +182,7 @@ export function planWithoutRefund(row: CutRow, refundId: string): { plan: Refund
     // The cents one of its earlier requests asked for: that request is put back.
     const again = formers.findIndex((former) => former.amountCents === amountCents && former.paymentTransactionId === whole.paymentTransactionId);
     const keeps = rest === undefined ? at : Math.min(at, rest);
-    const others = plan.flatMap((slice, index) => (index === at || index === rest ? [] : [refundSliceStripeIdempotencyKey(prefix, slice)]));
+    const others = keysTakenBy(prefix, plan.filter((_, index) => index !== at && index !== rest));
     const grown = freed(again > 0
       ? requestAgain(prefix, plan[keeps]!, formers[again]!, formers.slice(0, again))
       : onFreeKey(prefix, { ...without(plan[keeps]!, "madeRefundId"), paymentTransactionId: whole.paymentTransactionId, amountCents, cutFrom: formers }, new Set([...others, ...formers.map((each) => each.stripeKey)])));

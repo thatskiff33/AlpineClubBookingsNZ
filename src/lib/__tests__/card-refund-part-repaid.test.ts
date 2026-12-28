@@ -91,6 +91,30 @@ describe("undoing it (INV-PAY-190)", () => {
     expect(planWithoutRefund({ ...row(plan), allocationPlan: cut }, "re_X")).toEqual({ plan, owed: plan });
   });
 
+  // X pays the $60.00 slice whole from another charge. Then $60.00 is what Y leaves of the $70.00 slice, or what Y pays of it.
+  it.each([
+    ["the rest", "charge-1", repaid("re_Y", 1_000, "charge-4")],
+    ["the hand-paid piece", "charge-2", repaid("re_Y", 6_000)],
+  ])("%s never takes a key another slice stood on before it was cut, so an Undo leaves no two on one", (_piece, second, y) => {
+    const start = row([owes(6_000), owes(7_000, second)]);
+    const cut = planPaidBy(start, [repaid("re_X", 6_000, "charge-3"), y])!;
+    const left = planWithoutRefund({ ...start, allocationPlan: cut }, "re_X").plan!;
+    expect(left[0]).toEqual(owes(6_000));
+    expect(new Set(keys(left)).size).toBe(left.length);
+    // Undoing both puts back what was there.
+    expect(planWithoutRefund({ ...start, allocationPlan: left }, "re_Y").plan).toEqual(start.allocationPlan);
+  });
+
+  it("nor does the rest an Undo makes larger", () => {
+    // Z paid all of the $60.00 slice, then X and Y part of the $70.00 one. Undoing X leaves $60.00 of that.
+    const start = row([owes(6_000), owes(7_000)]);
+    const cut = planPaidBy(start, [repaid("re_Z", 6_000, "charge-3"), repaid("re_X", 2_000, "charge-4"), repaid("re_Y", 1_000, "charge-4")])!;
+    const withoutX = planWithoutRefund({ ...start, allocationPlan: cut }, "re_X").plan!;
+    expect(withoutX.find((slice) => !slice.madeRefundId)!.amountCents).toBe(6_000);
+    const left = planWithoutRefund({ ...start, allocationPlan: withoutX }, "re_Z").plan!;
+    expect(new Set(keys(left)).size).toBe(left.length);
+  });
+
   it("two refunds pay one slice: undoing either leaves the other's piece, and undoing both restores the slice", () => {
     const start = row([owes(8_000)]);
     const cut = planPaidBy(start, [repaid("re_X", 5_000, "charge-2"), repaid("re_Y", 2_000)])!;
