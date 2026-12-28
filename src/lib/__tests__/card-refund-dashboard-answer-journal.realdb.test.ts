@@ -1875,6 +1875,15 @@ const unanswered = async (debt: Debt) => {
       expect(await appOwes(debt)).toBe(HAND);
     });
 
+    it("$25.00 of goodwill: it applies to nothing, and the whole $80.00 is sent and applied", async () => {
+      const { debt, kept, made } = await owing();
+      const x = made("X", 2_500);
+      await held(debt, [debt], [x]);
+      await says(debt, x, true);
+      expect(kept.map((each) => each.amount)).toEqual([2_500, OWED]);
+      expect([await applied(x), await census(debt), await total(debt), await appOwes(debt)]).toEqual([[], ["UNAPPLIED_CARD_REFUND"], { paid: OWED, reserved: 0 }, 0]);
+    });
+
     it("$50.00 repaid it and $30.00 was goodwill: nothing goes after the first answer, and $30.00 after the second", async () => {
       const { debt, kept, made } = await owing();
       const [x, y] = [made("X", HAND), made("Y", REST)];

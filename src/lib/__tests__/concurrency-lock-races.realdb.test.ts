@@ -439,6 +439,11 @@ import "./card-refund-dashboard-answer-journal.realdb.test";
 // again or taking money another debt already used. Skipped unless
 // RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-1085-` fixtures.
 import "./card-refund-earlier-key.realdb.test";
+// ALP-1203 reuses it to prove an officer's answer about a hand-made refund sends
+// the rest of a held card refund once and no more: two workers, two officers, an
+// answer against a send, the Undo, and the refund failing later. Skipped unless
+// RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-1203-` fixtures.
+import "./card-refund-part-repaid.realdb.test";
 // ALP-1129 reuses it to prove a card refund is held, not sent, when the payment's
 // other refunds already come to more than the debts they were for, and is sent
 // when nothing has paid it, each writer it can race waiting on the payment row.

@@ -29,7 +29,8 @@ import {
 } from "@/components/admin/dead-card-refunds-panel";
 import { xeroRefundNotePromise } from "@/components/admin/dead-card-refunds-xero-copy";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
-import type { AnswerOutcome } from "@/lib/card-refund-answer-options";
+import type { DashboardRefundPanelChoice } from "@/components/admin/dead-card-refund-row-actions";
+import type { AnswerOption, AnswerOutcome } from "@/lib/card-refund-answer-options";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
 import { describeRefundMethod } from "@/lib/xero-refund-method";
 import { servedAdminPathname } from "@/lib/admin-hubs";
@@ -993,7 +994,7 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
   const owed = { operationId: "op-1", amountCents: 15_000, raisedAt: "2026-06-20T00:00:00.000Z", closed: false };
   const other = { ...owed, operationId: "op-2", amountCents: 8_000 };
   const does = (overrides: Partial<AnswerOutcome> = {}): AnswerOutcome => ({ operationId: "op-1", kind: "part", sendCents: 3_000, sendAt: null, on: [], reason: null, ...overrides });
-  const asked = {
+  const asked: DashboardRefundPanelChoice & { options: AnswerOption[] } = {
     ...choice,
     amountCents: 12_000,
     options: [
@@ -1060,7 +1061,7 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
   it("MUTATION: ALP-1203: a refreshed row changes the words and the figure sent, and a choice it no longer offers is dropped", () => {
     const { view, dialog } = openAnswer();
     fireEvent.click(within(dialog).getByRole("button", thisOne));
-    const refreshed = (options: typeof asked.options) =>
+    const refreshed = (options: AnswerOption[]) =>
       view.rerender(<DeadCardRefundsPanel rows={[row({ dashboardRefunds: [{ ...asked, options }], answerDebts: [owed, other] })]} bankNoteWording={BANK_NOTE_WORDING} />);
     refreshed([{ ...asked.options[0]!, rows: [does({ sendCents: 1_000 })] }]);
     expect(within(dialog).getByRole("status")).toHaveTextContent("The app will send $10.00 to the card now.");
