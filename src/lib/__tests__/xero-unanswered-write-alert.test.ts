@@ -11,12 +11,14 @@ import { xeroClaim } from "./helpers/xero-claim";
 const mocks = vi.hoisted(() => ({ write: vi.fn(), row: vi.fn(), alert: vi.fn(async () => true), repeated: vi.fn(async () => undefined) }));
 const store = { xeroSyncOperation: { updateMany: mocks.write, findUniqueOrThrow: mocks.row, findUnique: mocks.row } };
 vi.mock("@/lib/prisma", () => ({
-  prisma: { $transaction: async (run: (tx: typeof store) => unknown) => run(store), xeroSyncOperation: { updateManyAndReturn: async ({ data }: { data: object }) => [{ ...(await mocks.row()), ...data }] } },
+  prisma: { $transaction: async (run: (tx: typeof store) => unknown) => run(store), xeroSyncOperation: { findUnique: mocks.row, updateManyAndReturn: async ({ data }: { data: object }) => [{ ...(await mocks.row()), ...data }] } },
 }));
 vi.mock("@/lib/admin-alert-once-replayable", () => ({ sendReplayableAdminAlertOnceEver: mocks.alert }));
 vi.mock("@/lib/xero-hardening", () => ({ maybeNotifyXeroRepeatedFailure: mocks.repeated }));
 
 import { XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
+import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
+import { alertUnansweredXeroWrite } from "@/lib/xero-unanswered-write-alert";
 import { completeXeroSyncOperation, failXeroSyncOperation } from "@/lib/xero-sync";
 
 const cut = () => new XeroRequestTimedOutError(60_000, true);
@@ -79,5 +81,35 @@ describe("one alert for each money document Xero never answered for (ALP-1198)",
     await fail(over, error);
     expect(mocks.alert).not.toHaveBeenCalled();
     expect(mocks.repeated).toHaveBeenCalledTimes(1);
+  });
+
+  describe("once for each document, whichever row sent it", () => {
+    /** Each row by its own id, as the database holds them. */
+    const store = (...rows: Array<Partial<XeroSyncOperation>>) =>
+      mocks.row.mockImplementation(async ({ where }: { where: { id: string } }) => rows.map(operation).find((row) => row.id === where.id) ?? null);
+    const told = async (over: Partial<XeroSyncOperation>) => {
+      mocks.alert.mockClear();
+      await alertUnansweredXeroWrite(operation({ status: "FAILED", lastErrorCode: "XERO_WRITE_UNANSWERED", ...over }));
+      return (mocks.alert.mock.calls[0] as unknown as [{ key: string }])[0].key;
+    };
+    const first = { id: "op-1", entityType: "CREDIT_NOTE", correlationKey: "note:v1" };
+
+    it("a refund note's retry has a row and a key of its own, and a Retry row names the original: one key for all", async () => {
+      store(first);
+      expect(await told(first)).toBe("xero-write-unanswered:note:v1");
+      expect(await told({ ...first, id: "op-2", correlationKey: "note:v2", requestPayload: { retryOfOperationId: "op-1" } })).toBe("xero-write-unanswered:note:v1");
+      expect(await told({ ...first, id: "op-3", operationType: "CREATE", correlationKey: buildXeroOperationRequeueCorrelationKey("op-1") })).toBe("xero-write-unanswered:note:v1");
+    });
+
+    it("a payment after the document is told once more, and another document has its own key", async () => {
+      store();
+      expect(await told({ ...first, status: "PARTIAL" })).toBe("xero-write-unanswered:note:v1:after");
+      expect(await told({ ...first, id: "op-9", correlationKey: "other:v1" })).toBe("xero-write-unanswered:other:v1");
+    });
+
+    it("an original that cannot be read is told again rather than not at all", async () => {
+      mocks.row.mockRejectedValue(new Error("database gone"));
+      expect(await told({ ...first, id: "op-2", correlationKey: "note:v2", requestPayload: { retryOfOperationId: "op-1" } })).toBe("xero-write-unanswered:note:v2");
+    });
   });
 });
