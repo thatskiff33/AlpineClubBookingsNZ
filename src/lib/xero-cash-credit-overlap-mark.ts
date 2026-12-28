@@ -155,19 +155,22 @@ export interface OverlapDocument {
   id: string;
   word: string;
   remainingCents: number;
+  /** The contact it was read on, which its saved row must still name; null when Xero no longer holds it open. */
+  xeroContactId: string | null;
   readAt: Date;
 }
 
 /** For a request: the document as the last refresh read it, which is what the page showed. */
 export async function overlapDocumentAtLastRefresh(tx: Prisma.TransactionClient, xeroCashCreditId: string): Promise<OverlapDocument> {
   const row = await xeroCashCreditRow(tx, xeroCashCreditId);
-  return { id: row.id, word: KIND_WORD[row.kind], remainingCents: row.remainingCents, readAt: row.syncedAt };
+  return { id: row.id, word: KIND_WORD[row.kind], remainingCents: row.remainingCents, xeroContactId: row.xeroContactId, readAt: row.syncedAt };
 }
 
 /**
  * For an approval, after its member keys: take the document's key and give the
  * document as Xero was read just before the transaction. One Xero no longer
- * holds open has no balance left, as the queue reads it.
+ * holds open has no balance left, as the queue reads it. {@link overlapAdvice}
+ * refuses one whose saved contact, read under that key, is another.
  */
 export async function lockedOverlapDocument(
   tx: Prisma.TransactionClient,
@@ -177,13 +180,8 @@ export async function lockedOverlapDocument(
 ): Promise<OverlapDocument> {
   if (!reading || reading.xeroCashCreditId !== xeroCashCreditId) throw new MemberCreditValidationError(readFailedMessage);
   await lockXeroCashCreditDocument(tx, xeroCashCreditId);
-  const row = await xeroCashCreditRow(tx, xeroCashCreditId);
-  const word = KIND_WORD[row.kind];
-  // Grants are matched to a document by the snapshot's contact, so a contact changed in Xero is refreshed first.
-  if (reading.document && reading.document.xeroContactId !== row.xeroContactId) {
-    throw new MemberCreditValidationError(`This ${word} now belongs to another contact in Xero. Refresh the list from Xero, then check it again.`);
-  }
-  return { id: row.id, word, remainingCents: reading.document?.remainingCents ?? 0, readAt: reading.readStartedAt };
+  const { kind, document, readStartedAt } = reading;
+  return { id: xeroCashCreditId, word: KIND_WORD[kind], remainingCents: document?.remainingCents ?? 0, xeroContactId: document?.xeroContactId ?? null, readAt: readStartedAt };
 }
 
 /**
@@ -212,7 +210,7 @@ export async function duplicateDeductionWaits(
  * deduction of the duplicate (`INV-SSOT`), or null for one no credit names.
  */
 export async function overlapAdvice(tx: Prisma.TransactionClient, document: OverlapDocument): Promise<{ backing: XeroCashCreditBacking; advice: DuplicateAdvice } | null> {
-  const backing = await documentBackingForOfficer(tx, document.id);
+  const backing = await documentBackingForOfficer(tx, document.id, document.xeroContactId);
   if (!backing) return null;
   const room = conversionRoom(document.remainingCents, backing);
   // The queue's own test (`INV-SSOT`). A booking's use of the document stamped since the reading may or may not be in

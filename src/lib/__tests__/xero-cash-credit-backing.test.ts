@@ -147,6 +147,14 @@ describe("loadXeroCashCreditBacking", () => {
   });
 });
 
+describe("loadXeroCashCreditBacking: a document read on another contact than the saved one (ALP-1278)", () => {
+  it("refuses it, naming the document's kind, and judges one whose saved contact is the one read", async () => {
+    await expect(loadXeroCashCreditBacking(stub([], []), ["P"], { xeroContactId: "contact-2" }))
+      .rejects.toThrow(new XeroCashCreditBackingChangedError("This overpayment now belongs to another contact in Xero. Refresh the list from Xero, then check it again."));
+    expect((await loadXeroCashCreditBacking(stub([], []), ["P"], { xeroContactId: "contact-1" })).get("P")).toBeDefined();
+  });
+});
+
 describe("loadXeroCashCreditBacking: a slice that changes between its reads (#5204 review)", () => {
   const credits = [lot("lot-1", "m1", 3_000, "P")];
 

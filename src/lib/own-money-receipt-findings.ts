@@ -55,25 +55,26 @@ export function receiptUnmatched(document: ReceiptFindingDocument, today: Calend
   return compareCalendarDates(today, due) >= 0;
 }
 
-const FINDING_SELECT = {
+/** What the receipt findings read of a document's saved row. */
+export const RECEIPT_FINDING_SELECT = {
   id: true, kind: true, xeroContactId: true, documentDate: true, totalCents: true, appReceiptMemberCreditId: true, bankReconciled: true,
 } as const satisfies Prisma.XeroCashCreditSelect;
 
 /**
- * Of these documents, the ids of those that look like a second record of an
- * app receipt on their contact. Reads the app's receipts on the same contacts.
+ * Of these documents, as the caller read them, the ids of those that look like
+ * a second record of an app receipt on their contact. Reads the app's receipts
+ * on the same contacts.
  */
 export async function possibleReceiptDuplicateIds(
   db: Pick<Prisma.TransactionClient, "xeroCashCredit">,
-  documentIds: readonly string[],
+  read: readonly ReceiptFindingDocument[],
 ): Promise<Set<string>> {
   const flagged = new Set<string>();
-  if (documentIds.length === 0) return flagged;
-  const documents = await db.xeroCashCredit.findMany({ where: { id: { in: [...documentIds] }, appReceiptMemberCreditId: null, kind: "OVERPAYMENT" }, select: FINDING_SELECT });
+  const documents = read.filter((document) => document.appReceiptMemberCreditId === null && document.kind === "OVERPAYMENT");
   if (documents.length === 0) return flagged;
   const receipts = await db.xeroCashCredit.findMany({
     where: { appReceiptMemberCreditId: { not: null }, xeroContactId: { in: [...new Set(documents.map((document) => document.xeroContactId))] } },
-    select: FINDING_SELECT,
+    select: RECEIPT_FINDING_SELECT,
   });
   for (const document of documents) {
     if (receipts.some((receipt) => looksLikeReceiptDuplicate(receipt, document))) flagged.add(document.id);

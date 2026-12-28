@@ -34,7 +34,8 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 import { CASH_CREDIT_DEDUCTION_WHERE, CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { approvedMarkCents, earlierOwnMoneyGrantsByDocument, overlapMarksByDocument, unmarkedAdviceCents, type DocumentOverlapMark, type EarlierGrant } from "@/lib/xero-cash-credit-earlier-grants";
 import { PENDING_RECEIPT_LOT_WHERE } from "@/lib/own-money-receipt";
-import { possibleReceiptDuplicateIds } from "@/lib/own-money-receipt-findings";
+import { possibleReceiptDuplicateIds, RECEIPT_FINDING_SELECT } from "@/lib/own-money-receipt-findings";
+import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 
 export interface XeroCashCreditBacking {
   /** Free backed credit per member holding a lot on the document. */
@@ -267,7 +268,11 @@ export function namedDeductionCapCents(advice: DuplicateAdvice, duplicate: Dupli
   return Math.max(0, Math.min(duplicate.cents, advice.deductibleCents, freeCents));
 }
 
-/** The document's slices, the holders of its credit or its earlier grants' members kept changing while the backing was read; the caller tries again later. */
+/**
+ * The backing cannot be judged as the records stand, and the message tells the officer what to do: the document's slices,
+ * the holders of its credit or its earlier grants' members kept changing while it was read (try again later), or the
+ * document's saved contact is not the one the caller read (refresh the list).
+ */
 export class XeroCashCreditBackingChangedError extends Error {
   override readonly name = "XeroCashCreditBackingChangedError";
 }
@@ -317,18 +322,25 @@ const sliceStamp = (slices: readonly BackingSlice[]) =>
  * earlier grants that may be its money. A document no credit names backs
  * nothing. Throws {@link XeroCashCreditBackingChangedError} when its slices
  * keep changing under the read, or member merges keep moving its credit or its
- * earlier grants.
+ * earlier grants, or when a document's saved contact is not `xeroContactId`.
  *
  * `allocatedSince`: a slice whose allocation was recorded at or after this
  * instant still counts as unallocated. The conversion passes the moment it
  * began reading the document from Xero, so an allocation that landed after
  * that read (and so is still in the balance it read) is never counted twice
  * as room to convert.
+ *
+ * `xeroContactId`: the contact the caller read the document on. A member's
+ * earlier grants, a receipt still being recorded and a receipt's duplicate are
+ * all found through the document's SAVED contact, so against a balance and
+ * member judged by another contact they would be missed (ALP-1278,
+ * `INV-PAY-173`). One read of the row is both checked and matched by, so a
+ * refresh that commits during this read cannot come between the two.
  */
 export async function loadXeroCashCreditBacking(
   db: Prisma.TransactionClient,
   xeroCashCreditIds: readonly string[],
-  options: { allocatedSince?: Date } = {},
+  options: { allocatedSince?: Date; xeroContactId?: string } = {},
 ): Promise<Map<string, XeroCashCreditBacking>> {
   const byDocument = new Map(xeroCashCreditIds.map((id) => [id, emptyBacking()] as const));
   if (xeroCashCreditIds.length === 0) return byDocument;
@@ -372,10 +384,14 @@ export async function loadXeroCashCreditBacking(
       _sum: { amountCents: true },
     }),
     overlapMarksByDocument(db, ids),
-    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true, totalCents: true, appReceiptMemberCreditId: true } }),
+    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: RECEIPT_FINDING_SELECT }),
   ]);
+  const moved = options.xeroContactId === undefined ? undefined : documents.find((document) => document.xeroContactId !== options.xeroContactId);
+  if (moved) {
+    throw new XeroCashCreditBackingChangedError(`This ${KIND_WORD[moved.kind]} now belongs to another contact in Xero. Refresh the list from Xero, then check it again.`);
+  }
   const pendingContacts = await contactsWithPendingReceipts(db, documents.map((document) => document.xeroContactId));
-  const duplicates = await possibleReceiptDuplicateIds(db, ids);
+  const duplicates = await possibleReceiptDuplicateIds(db, documents);
   for (const document of documents) {
     const backing = byDocument.get(document.id);
     if (!backing) continue;
