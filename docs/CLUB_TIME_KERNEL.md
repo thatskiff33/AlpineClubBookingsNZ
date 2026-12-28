@@ -387,17 +387,19 @@ rather than reaching for a module kept alive for that purpose.
   day. A test asserting the shifted nights would have passed throughout.
 
   **The same `oldCheckIn` reaches five other places, and none of them cancel:**
-  the roster-date lock key set, the persisted `BookingModification.previousData`,
-  the `booking.modify.admin_override` audit payload, the member's date-change
-  email, and the equality guard that is supposed to refuse a no-op shift. That
-  guard is the sharpest case, because it failed in BOTH directions: it never matched a true no-op, so re-submitting a booking's
-  own dates wrote a change record, mailed the member and offered the nights to
-  the waitlist — and it falsely matched a legitimate one-day-earlier shift,
-  which was refused with "The booking already has these dates". Because the
-  writer re-reads the booking under `pg_advisory_xact_lock(1)`, the same guard is
-  what makes two concurrent identical shifts idempotent; before the fix the loser
-  wrote a second phantom modification instead. **Pin what the wrong value
-  REACHES, not the one derived quantity that happens to be self-correcting.**
+  the roster-date lock key set, the persisted
+  `BookingModification.previousData`, the `booking.modify.admin_override` audit
+  payload, the member's date-change email, and the equality guard that is
+  supposed to refuse a no-op shift. That guard is the sharpest case, because it
+  failed in BOTH directions: it never matched a true no-op, so re-submitting a
+  booking's own dates wrote a change record, mailed the member and offered the
+  nights to the waitlist — and it falsely matched a legitimate one-day-earlier
+  shift, which was refused with "The booking already has these dates". Because
+  the writer re-reads the booking under `pg_advisory_xact_lock(1)`, the same
+  guard is what makes two concurrent identical shifts idempotent; before the
+  fix the loser wrote a second phantom modification instead. **Pin what the
+  wrong value REACHES, not the one derived quantity that happens to be
+  self-correcting.**
 
   **The lock keys are the example to copy, and the reason a contract test did
   not catch this.** `rosterOperationalDayRange(oldCheckIn, oldCheckOut)` builds
