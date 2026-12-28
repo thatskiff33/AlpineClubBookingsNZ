@@ -7080,17 +7080,19 @@ with the detection, and the Stripe refund executes after commit under the
 shared `duplicate_capture_refund_<bookingId>_<pi>` key prefix the recovery cron
 replays.
 
-A kept capture's owed-alert marker (an `AlertCooldown` row) is written under
-that lock but cleared outside it: `settleOwedAlert` is one autocommit
-`deleteMany` once an alert is delivered, and holds nothing else. So `lock(1)`
-does not order the two, and the row does (ALP-1248). Before a replay is judged
+A kept capture's owed-alert marker (an `AlertCooldown` row) is written by the
+settle under that lock, or by the payments cron's promotion after it wins the
+delete of the capture's "not yet settled" flag, and cleared under neither:
+`settleOwedAlert` is one autocommit `deleteMany` once an alert is delivered, and
+holds nothing else. So `lock(1)` does not order the write and the clear, and the
+row does (ALP-1248). Before a replay is judged
 already told or not, `holdAlertMarker` updates its standing marker to itself:
 the clear then waits for the settle to commit, or has already won and the
 replay is told as already paid. `writeAlertMarker` is one `INSERT ... ON
 CONFLICT DO NOTHING`, never an `upsert` with an empty `update`, which Prisma
 runs as separate statements that throw P2025 when the row goes between them.
-The settle takes the capture's "not yet settled" flag before its marker, as the
-cron's promotion does, so the two rows have one order. No advisory key is added.
+The settle takes the flag before the marker, as the promotion does, so the two
+rows have one order. No advisory key is added.
 
 Relatedly, the auto-charge cron's pre-charge sweep that cancels
 superseded /pay link intents (#1992 Option 1) is a plain Stripe call strictly
