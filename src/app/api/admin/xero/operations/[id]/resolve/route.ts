@@ -20,12 +20,12 @@ import {
 import { answerReversalResolve } from "@/lib/xero-resolve-reversal-invoice";
 import { offeredHandMadeNoteNumber, RESOLVE_NOTE_NOT_ASKED_MESSAGE } from "@/lib/bank-refund-void-follow-up-copy";
 import {
-  claimResolvedInXeroMark,
   findRetryOverlappingMark,
   resolvePrecheckRefusal,
   retryRunningRefusal,
-  withdrawResolvedInXeroMark,
 } from "@/lib/xero-operation-resolve-guards";
+import { markResolvedInXero } from "@/lib/xero-resolve-mark";
+import { readAttemptsBeside } from "@/lib/xero-supplementary-invoice-mark";
 
 export async function POST(
   request: NextRequest,
@@ -107,6 +107,7 @@ export async function POST(
     if (!operation) {
       return NextResponse.json({ error: "Xero operation not found." }, { status: 404 });
     }
+    const beside = await readAttemptsBeside(operation);
 
     // ALP-1102 (`INV-INT-054`): a failed card refund's reversal asks whether its invoice was made.
     const reversal = await answerReversalResolve({ operation, offered: parsed.data, readAt, reason: parsed.data.reason, resolvedById: session.user.id }, { audit, auditFailure });
@@ -159,7 +160,9 @@ export async function POST(
         resolvedAt = result.resolvedAt;
       }
     } else {
-      claimed = await claimResolvedInXeroMark({ id, resolvedAt, reason: parsed.data.reason, resolvedById: session.user.id });
+      const marked = await markResolvedInXero(operation, { id, resolvedAt, reason: parsed.data.reason, resolvedById: session.user.id }, beside);
+      if ("refused" in marked) return refuse(409, marked.refused);
+      claimed = marked.claimed;
     }
     if (!claimed) {
       const current = await prisma.xeroSyncOperation.findUnique({
@@ -173,15 +176,10 @@ export async function POST(
       return refuse(409, "This Xero operation changed while it was being resolved. Reload it and check before resolving.");
     }
 
-    // #3635 decision 3: a queued retry of this operation that the drain has
-    // claimed runs while the operation row still reads FAILED. Checked AFTER
-    // the mark is written: a drain that read the row before the mark landed
-    // had already claimed its queued row, so this read sees it - still RUNNING,
-    // or finished in the moments since (review N4) - and the mark is withdrawn;
-    // a drain that reads after the mark refuses to run.
-    const runningRetry = await findRetryOverlappingMark(id, resolvedAt);
-    if (runningRetry) {
-      if (recordedNote && shape.kind === "asks-number") {
+    // #3635 decision 3: a retry already running, looked for after the mark. `markResolvedInXero` looks for its own; a note's takes the note back too.
+    if (recordedNote && shape.kind === "asks-number") {
+      const runningRetry = await findRetryOverlappingMark(id, resolvedAt);
+      if (runningRetry) {
         const withdrawn = await withdrawRecordedNoteOrAlert({
           operationId: id,
           paymentId: shape.paymentId,
@@ -193,8 +191,6 @@ export async function POST(
         });
         return NextResponse.json({ error: withdrawn.message }, { status: withdrawn.status });
       }
-      await withdrawResolvedInXeroMark(id, resolvedAt);
-      return refuse(409, retryRunningRefusal(runningRetry));
     }
 
     // #4421 review (money F1): the recorded note read from Xero once more,

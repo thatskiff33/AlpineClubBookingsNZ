@@ -15,7 +15,8 @@
   **Xero Operations** now shows each operation's id in full, so you can find the
   one a message names, and **Retry Active Failed** lists what it did not queue and
   why. **Mark non-replayable** is refused while the same extra invoice is queued or
-  being sent, as it would not have stopped it.
+  being sent, as it would not have stopped it. Press it on every failed operation
+  for a booking change before you raise that change's invoice by hand.
 
   If this already happened to a booking, its failed invoice is still listed under
   **Xero Operations**. Pressing **Retry** on it now explains how to bill the

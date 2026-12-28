@@ -7487,7 +7487,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
       (call) => call[0] as { details: string },
     );
     // The instruction turns on the uncertainty rather than hiding it.
-    expect(row.details).toContain("waiting for a card payment in Xero Operations. Then check the Xero invoices for this booking");
+    expect(row.details).toMatch(/waiting for a card payment in Xero Operations\. .*press Mark non-replayable on every failed operation for this booking change .* Then check the Xero invoices for this booking/);
     expect(row.details).not.toContain("Raise one by hand for the difference only");
   });
 });
@@ -7767,7 +7767,7 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
     const answer = await ask("mod_1", 12000);
     expect(answer).toMatchObject({ queueOperationId: "op_back", outcome: "short-in-flight" });
     expect(answer.message).toBe((says === "by hand" ? NOT_QUEUED_MAY_BE_IN_XERO_REASON : NOT_QUEUED_MAY_STILL_GO_REASON)("op_back"));
-    expect(NOT_QUEUED_MAY_STILL_GO_REASON("op_back")).toMatch(/may still send an invoice for this booking change by itself, so do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations\. Wait for it to finish, then check Xero/);
+    expect(NOT_QUEUED_MAY_STILL_GO_REASON("op_back")).toMatch(/may still send an invoice for this booking change by itself, so do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations\. Wait for it to finish\. Before you raise anything by hand, press Mark non-replayable on every failed operation for this booking change .* Then check Xero and raise by hand only what is missing/);
     expect(NOT_QUEUED_MAY_BE_IN_XERO_REASON("op_back")).not.toContain("may still send");
     expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
     expect(mocks.updateManyOperation).not.toHaveBeenCalled();

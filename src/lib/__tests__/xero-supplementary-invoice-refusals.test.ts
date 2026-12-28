@@ -66,4 +66,29 @@ describe("a stopped extra invoice, as the officer reads it (ALP-1125, INV-PAY-18
   it("does not send the officer away from an unanswered invoice believing the app will send no other", () => {
     expect(refusals.MAY_BE_IN_XERO_REASON(OPERATION_ID)).not.toMatch(/will not send another/);
   });
+
+  // ALP-1179: a Retry pressed while they look could otherwise still send the app's own beside theirs.
+  it.each(REASONS.filter(([, reason]) => /by hand (?:in Xero|only|for)|raising one by hand|invoice by hand/.test(reason)))("%s says to mark the change's failed operations before raising anything by hand", (_name, reason) => {
+    expect(reason).toMatch(/^.*Before you raise anything by hand, press Mark non-replayable on every failed operation for (?:this|those) booking changes?/);
+  });
+
+  it("puts the mark before the look in Xero, and the resolve last", () => {
+    const said = ["press Mark non-replayable", "Then check Xero", "raise by hand only what is missing", "Once the full amount is billed, mark every failed operation"].map((step) => refusals.RAISE_ONLY_WHAT_IS_MISSING.indexOf(step));
+    expect(said.every((at) => at >= 0)).toBe(true);
+    expect([...said].sort((left, right) => left - right)).toEqual(said);
+  });
+
+  it("MUTATION: says what a mark does not stop: an amount settled later can still be billed at the change's full total", () => {
+    for (const said of [refusals.MARK_BEFORE_RAISING, refusals.MARK_BEFORE_RAISING_FOR_CHANGES]) {
+      expect(said).toContain("so that none of them can be sent again beside yours");
+      expect(said).toMatch(/An amount settled later on (?:the same change|one of them) can still be billed at the full total of the change, so check Xero for what the app sent\.$/);
+    }
+    for (const reason of Object.values(REASONS).map(([, text]) => text)) expect(reason).not.toMatch(/the app cannot send (?:one|its own)/);
+  });
+
+  it("keeps the Retry of a row whose way out is a Retry", () => {
+    for (const reason of [refusals.RETRY_THE_OTHER_REASON(OPERATION_ID, "larger"), refusals.CLAIM_ENDED_REASON, refusals.GATE_NOT_PASSED_REASON, refusals.CHANGED_MEANWHILE_REASON]) expect(reason).not.toContain("non-replayable");
+    expect(refusals.ALREADY_IN_XERO_REASON).toContain("mark nothing non-replayable for that");
+    expect(refusals.MARK_BEFORE_RAISING).toContain("Leave a PARTIAL one");
+  });
 });

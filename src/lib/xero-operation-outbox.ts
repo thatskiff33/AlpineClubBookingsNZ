@@ -29,6 +29,7 @@ import {
   upsertXeroObjectLink,
 } from "@/lib/xero-sync";
 import { holdsRecordedXeroSuccess, NOT_A_XERO_REPAIR_CLAIM, ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { MAY_RUN_AGAIN } from "@/lib/xero-operation-resolution";
 import {
   createXeroInvoiceForBooking,
   updateXeroBookingInvoiceForBooking,
@@ -2453,10 +2454,9 @@ export async function processQueuedXeroOutboxOperations(options?: {
         // deliberately BEFORE the subscription-charge error exposure below, so a genuinely un-attempted operation leaves
         // its charge exactly as the enqueue left it (QUEUED / INVOICE_CREATED, errors cleared), which is the truth.
         //
-        // #5228: "the same queued work" means the queued request. The refund
-        // note, booking and group invoices (and others) saved their execution
-        // request over it before the refused call; left so, the next pass could
-        // not claim or send the row and skipped it for ever. The give-back keeps
+        // #5228: "the same queued work" means the queued request. The refund note, booking and group invoices
+        // (and others) saved their execution request over it before the refused call; left so, the next pass
+        // could not claim or send the row and skipped it for ever. The give-back keeps
         // a request that is still a queued one for the row's queue type (a
         // handler's checkpoint), else lays `claimedRequest` back over what the
         // handler recorded, in the same guarded write; with neither, the row
@@ -2466,8 +2466,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
           where: {
             // #4373/#4687: RUNNING or self-failed FAILED only under this dispatch's own claim, never a later one's (`INV-INT-029`).
             AND: [{ status: { in: ["RUNNING", "FAILED"] }, startedAt: outcomeClaim.startedAt }],
-            // Never revive a row an officer resolved (#3635, `INV-INT-025`), nor a repair's marked claim (#4356).
-            manuallyResolvedAt: null,
+            // Never revive a row an officer resolved (#3635, `INV-INT-025`) or marked non-replayable (ALP-1179), nor a repair's marked claim (#4356).
+            ...MAY_RUN_AGAIN,
             ...NOT_A_XERO_REPAIR_CLAIM,
           },
           data: UNCLAIMED,
