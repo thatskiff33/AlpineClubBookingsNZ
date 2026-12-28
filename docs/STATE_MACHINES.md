@@ -3876,7 +3876,8 @@ Deactivation stops new offers at that lodge, including as an alternate
 Unless silenced, they may still receive and can accept offers at open lodges
 they named. With none open, or with a promo code (never offered at another
 lodge, `canOfferAtAnotherLodge`), offers pause. Deactivation does not withdraw
-a live offer. A same-lodge confirm does not read `Lodge.active`, so that offer
+a live offer whose email went; one never sent is put back by the owed-notice
+sweep (ALP-1221, below). A same-lodge confirm does not read `Lodge.active`, so that offer
 can still be accepted until it expires. A cross-lodge confirm refuses a
 deactivated offered lodge and reverts the entry to `WAITLISTED`.
 
@@ -3954,7 +3955,7 @@ that first attempt, sends the offer email (only when it was never sent), it
 restarts the window first: a full window from the sweep's own clock, capped
 at the start of the check-in date in the club's time zone (owner decision D6)
 and never earlier than the deadline in force, in its own lock(1) and
-lodge-key transaction whose claim is guarded on the status, the offer's
+lodge-keys transaction whose claim is guarded on the status, the offer's
 `waitlistOfferedAt` and its original deadline. So each offer is restarted at
 most once; a later sweep sends with the deadline then in force. Then it sends,
 stating that deadline. An offer whose deadline passed unread but which the
@@ -3968,6 +3969,21 @@ before the restart, outside its transaction), no offer email goes and the
 officers are alerted instead; with the booking's "No emails", the email is
 recorded as withheld, which counts as told.
 
+An offer never sent whose offered lodge has since been switched off is not
+sent either (ALP-1221). The offered lodge is the booking's own when the offer
+names no other; a closed own lodge does not stop an offer at an open one. The
+same transaction, which also holds the offered lodge's key, puts the entry back
+to `WAITLISTED` with the cross-lodge confirm's own revert
+(`revertOfferToWaitlisted`). It keeps `createdAt`, so its original place
+(`INV-CAP-041`). It is not a lapse: no "offer expired" email, officers' alert
+or re-offer pass, and `INV-CAP-042` does not apply. Both owed notices clear, the
+officers' because the offer has moved on. If the row changed under the revert,
+it throws and the notice stays owed for the next sweep. **Stated limits:** the
+first attempt, right after the offer commits, does not read `Lodge.active`; nor
+does the retry job's replay of an offer email that was tried and `FAILED`; and
+an address that cannot be emailed is found before this check, so that offer
+stays as it is and the officers are alerted.
+
 ```text
 WAITLIST_OFFERED, offer email owed -> first attempt sends -> window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email told -> cleared, window unchanged
@@ -3976,6 +3992,7 @@ WAITLIST_OFFERED, offer email owed -> any reading, past the cut-off too: email n
 WAITLIST_OFFERED, offer email owed -> sweep: email undeliverable, or the address cannot be emailed -> officers alerted once, window unchanged
 WAITLIST_OFFERED, offer email owed -> any send returns, row not told -> officers alerted once (or kept while the retry cron has it)
 WAITLIST_OFFERED, offer email owed -> sweep: never sent -> restart once (lock(1) + lodge, guarded) -> send with the deadline in force
+WAITLIST_OFFERED, offer email owed -> sweep: never sent, offered lodge switched off -> WAITLISTED in its original place, nothing sent, both notices cleared
 WAITLIST_OFFERED, offer email owed -> sweep: under the waitlist wait left -> officers alerted once, nothing sent
 WAITLIST_OFFERED, offer email owed -> sweep: restart claim lost (confirmed, expired, re-offered) -> nothing sent
 WAITLIST_OFFERED, offer email never told -> expires -> WAITLISTED, no "offer expired" email, one officers' alert

@@ -62,7 +62,9 @@ which by definition that booking is not. See
    paused. They pause when the member chose no other open lodge, and when the
    entry has a promo code or a working-bee discount, because such an entry is
    never offered at another lodge. **No emails** pauses all offers. The original
-   join time still counts when the lodge reopens.
+   join time still counts when the lodge reopens. An offer made just before the
+   lodge was deactivated, whose email the app never tried to send, is not sent:
+   the entry goes back to its original place.
 
    "May" is deliberate: when a bed frees at the other lodge, the member is
    offered it only if they are allowed to book there and that lodge has rates
