@@ -14,7 +14,7 @@
  */
 import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
-import { answerRecordedOn, answersOnceGiven, heldOnNamedRefunds, planAnswer, type AnsweredRow, type AnswerPlan, type AnswerRefusal, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
+import { answerRecordedOn, answersOnceGiven, planAnswer, type AnsweredRow, type AnswerPlan, type AnswerRefusal, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import { paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
 import { claimed, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_PAYMENT_SELECT, DeadCardRefundActionError, rearmRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
@@ -250,9 +250,8 @@ export async function recordAnswersOnTheirSlices(tx: Prisma.TransactionClient, {
   for (const answer of debts.payment.dashboardRefundAnswers) {
     const debtId = answer.paymentRecoveryOperationId;
     if (!answer.answered || debtId === null || answer.sliceIndex !== null) continue;
-    const named = rows.find((row) => row.id === debtId);
-    const on = answerRecordedOn(rows, answer.stripeRefundId, debtId, named !== undefined && heldOnNamedRefunds(named));
-    if (on.sliceIndex === null || on.operationId !== debtId) continue;
+    const on = answerRecordedOn(rows, answer.stripeRefundId, debtId);
+    if (on.sliceIndex === null) continue;
     const written = await table.updateMany({
       where: { stripeRefundId: answer.stripeRefundId, undoneAt: null, answered: true, paymentRecoveryOperationId: debtId },
       data: { paymentRecoveryOperationId: on.operationId, sliceIndex: on.sliceIndex },

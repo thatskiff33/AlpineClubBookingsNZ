@@ -16,7 +16,8 @@
 import type { PaymentRecoveryOperationType } from "@prisma/client";
 
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
-import { nextRefusedRefundKeySuffix, refundSliceKeySuffixOf, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { refundSliceKeySuffixOf, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { onFreeKey as firstFreeKey } from "@/lib/refund-slice-retry-key";
 import { isUnmadeSlice, parseRefundAllocationPlan, type FormerRefundRequest, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /** A card refund row as its plan is cut: what its keys are built from, and what it owes. */
@@ -66,9 +67,7 @@ const keysTakenBy = (prefix: string, slices: readonly RefundAllocationSlice[]): 
 
 /** The slice on the first key of its cents that nothing else stands on. */
 function onFreeKey(prefix: string, slice: RefundAllocationSlice, taken: ReadonlySet<string>): RefundAllocationSlice {
-  let next = without(slice, "stripeKeySuffix");
-  while (taken.has(refundSliceStripeIdempotencyKey(prefix, next))) next = { ...next, stripeKeySuffix: nextRefusedRefundKeySuffix(next.stripeKeySuffix) };
-  return next;
+  return firstFreeKey(prefix, without(slice, "stripeKeySuffix"), (key) => taken.has(key));
 }
 
 /** Marks the slice with the refund, of whose cents it takes `cents`: whole where that is all of it, cut in two where it is part. */

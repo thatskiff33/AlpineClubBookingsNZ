@@ -2,6 +2,12 @@ import { nextRefusedRefundKeySuffix, refundSliceStripeIdempotencyKey } from "@/l
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
+export function onFreeKey(prefix: string, slice: RefundAllocationSlice, taken: (key: string) => boolean): RefundAllocationSlice {
+  let next = slice;
+  while (taken(refundSliceStripeIdempotencyKey(prefix, next))) next = { ...next, stripeKeySuffix: nextRefusedRefundKeySuffix(next.stripeKeySuffix) };
+  return next;
+}
+
 /**
  * A refused slice's next unused key. Equal halves of a cut share a charge and cents, so their suffixes must stay distinct.
  * Keep the whole original plan reserved, including made slices, and add each fresh allocation before moving another slice.
@@ -18,10 +24,6 @@ export function nextRefusedRefundSliceKeySuffix(slice: RefundAllocationSlice, re
       suffix = each.stripeKeySuffix;
     }
   }
-  let tail: string;
-  do {
-    suffix = nextRefusedRefundKeySuffix(suffix);
-    tail = refundSliceStripeIdempotencyKey("", { ...slice, stripeKeySuffix: suffix });
-  } while (former.some((request) => request.stripeKey.endsWith(tail)));
-  return suffix;
+  const retry = { ...slice, stripeKeySuffix: nextRefusedRefundKeySuffix(suffix) };
+  return onFreeKey("", retry, (tail) => former.some((request) => request.stripeKey.endsWith(tail))).stripeKeySuffix!;
 }

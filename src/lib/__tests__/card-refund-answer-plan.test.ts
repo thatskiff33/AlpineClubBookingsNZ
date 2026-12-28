@@ -212,12 +212,11 @@ describe("which slice the answer is recorded on", () => {
   const marked = (id: string) => ({ id, allocationPlan: plan(slice(REST), slice(HAND, { madeRefundId: "re_x" })) });
 
   it("the named debt's own, before another's", () => {
-    expect(answerRecordedOn([marked("B"), marked("A")], "re_x", "A", false)).toEqual({ operationId: "A", sliceIndex: 1 });
+    expect(answerRecordedOn([marked("B"), marked("A")], "re_x", "A")).toEqual({ operationId: "A", sliceIndex: 1 });
   });
 
-  it("the first its cents paid where the named debt took none, but not while that debt still waits", () => {
-    expect(answerRecordedOn([marked("B"), row("A", 0)], "re_x", "A", false)).toEqual({ operationId: "B", sliceIndex: 1 });
-    expect(answerRecordedOn([marked("B"), row("A", 0)], "re_x", "A", true)).toEqual({ operationId: "A", sliceIndex: null });
+  it("keeps the original debt when only the rest fell on another row", () => {
+    expect(answerRecordedOn([marked("B"), row("A", 0)], "re_x", "A")).toEqual({ operationId: "A", sliceIndex: null });
   });
 });
 

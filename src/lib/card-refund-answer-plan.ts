@@ -155,7 +155,7 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
       if (outcome.kind === "close") becomes(row.id, { status: "SUCCEEDED" });
       if (outcome.kind === "held" || outcome.kind === "late") becomes(row.id, { lastError: refundsToCheckSentence(outcome.on) });
     };
-    const remainder = carried.has(row.id) && isOpenCardRefundOperationStatus(row.status) && !held.has(row.id);
+    const remainder = row !== named && carried.has(row.id) && isOpenCardRefundOperationStatus(row.status) && !held.has(row.id);
     if (settled.has(row.id) || remainder) {
       const falls = refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now, dashboardRefundAnswers: answers }, operationId: row.id, plan: cut?.plan ?? null, listed: listedById });
       if (remainder && !falls.size) continue;
@@ -221,15 +221,13 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
   }
 
   if (!named) return { rows: outcomes, recordedOn: null };
-  const stillHeld = outcomes.some((row) => row.operationId === named.id && (row.kind === "waits" || row.kind === "held" || row.kind === "late"));
-  return { rows: outcomes, recordedOn: answerRecordedOn(now, given.stripeRefundId, named.id, stillHeld) };
+  return { rows: outcomes, recordedOn: answerRecordedOn(now, given.stripeRefundId, named.id) };
 }
 
 /**
- * The slice an answer that names this debt is recorded on, once its cents have fallen: one of the debt's own, or, where none of its
- * cents were needed there, the first they paid. None while the debt still waits for another answer, or where no held row took them.
+ * Keep the named debt even when another row took the remaining cents. Otherwise the next reading loses what the bank close kept.
  */
-export function answerRecordedOn(rows: readonly Pick<Row, "id" | "allocationPlan">[], stripeRefundId: string, debtId: string, stillHeld: boolean): { operationId: string; sliceIndex: number | null } {
-  const marks = rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ sliceIndex }) => ({ operationId: row.id, sliceIndex })));
-  return marks.find((mark) => mark.operationId === debtId) ?? (stillHeld ? undefined : marks[0]) ?? { operationId: debtId, sliceIndex: null };
+export function answerRecordedOn(rows: readonly Pick<Row, "id" | "allocationPlan">[], stripeRefundId: string, debtId: string): { operationId: string; sliceIndex: number | null } {
+  const named = rows.find((row) => row.id === debtId);
+  return { operationId: debtId, sliceIndex: slicesPaidBy(named?.allocationPlan, stripeRefundId)[0]?.sliceIndex ?? null };
 }
