@@ -66,7 +66,7 @@ export function isUnansweredXeroCreate(row: {
  * key, or a retry that names its original) raised it or was resolved by hand,
  * or an officer's retry of it succeeded.
  */
-async function firstUnsettled(
+export async function firstUnsettledUnansweredCreate(
   rowsWhere: Prisma.XeroSyncOperationWhereInput,
   db: OperationReader,
   counts: (row: XeroSyncOperation) => boolean = () => true,
@@ -125,12 +125,12 @@ export async function findUnansweredCreateHolding(
     return note && { id: note.id, sameDocument: note.group.has(operation.id), refundNoteOf: operation.localId };
   }
   if (isGroupInvoice(operation)) {
-    const invoice = await firstUnsettled(groupSettlementInvoiceCreateRowsWhere(operation.localId), db, (row) => row.xeroObjectId === null);
+    const invoice = await firstUnsettledUnansweredCreate(groupSettlementInvoiceCreateRowsWhere(operation.localId), db, (row) => row.xeroObjectId === null);
     return invoice && { id: invoice.id, sameDocument: invoice.group.has(operation.id), refundNoteOf: null };
   }
   if (!operation.correlationKey) return null;
   const { correlationKey, entityType, operationType } = operation;
-  const copy = await firstUnsettled({ correlationKey, entityType, operationType }, db);
+  const copy = await firstUnsettledUnansweredCreate({ correlationKey, entityType, operationType }, db);
   return copy && { id: copy.id, sameDocument: true, refundNoteOf: null };
 }
 
@@ -154,7 +154,7 @@ export async function findEarlierGroupInvoiceSending(operation: HeldOperation, d
 /** The payment's oldest refund note Xero never answered for and nobody has settled, or null. */
 export async function findUnansweredRefundNote(paymentId: string, db: OperationReader = prisma) {
   // A row that names its note is a note Xero made: what went unanswered came after it.
-  return firstUnsettled(paymentRefundNoteCreateRowsWhere(paymentId), db, (row) => row.xeroObjectId === null && isPaymentRefundNoteCreateRow(row));
+  return firstUnsettledUnansweredCreate(paymentRefundNoteCreateRowsWhere(paymentId), db, (row) => row.xeroObjectId === null && isPaymentRefundNoteCreateRow(row));
 }
 
 /**

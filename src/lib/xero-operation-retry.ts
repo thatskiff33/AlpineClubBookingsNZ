@@ -41,6 +41,7 @@ import {
   type RetryableOperation,
 } from "@/lib/xero-operation-retry-requeue-payloads";
 import { XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE } from "@/lib/admin-grant-credit-note-payload";
+import { isRemainderNoteCreate, releaseRemainderNote } from "@/lib/xero-remainder-note";
 import { organisationContactDetailsRetryLabel } from "@/lib/organisation-contact-details-payload";
 import { ageUpCreditRetryLabel } from "@/lib/age-up-credit-payload";
 import { ownMoneyOverpaymentRetryLabel } from "@/lib/own-money-overpayment-payload";
@@ -1832,6 +1833,7 @@ export async function retryXeroSyncOperation(
   }
 
   if (operation.entityType === "CREDIT_NOTE" && operation.operationType === "CREATE") {
+    if (isRemainderNoteCreate(operation)) return releaseRemainderNote(operation.id);
     if (operation.localModel === "Payment") {
       const refundCreditNoteRepair = parseRefundCreditNoteRepairInput(operation);
       if (refundCreditNoteRepair) {
@@ -1842,9 +1844,7 @@ export async function retryXeroSyncOperation(
       }
 
       const retryInput = parsePaymentCreditNoteRetryInput(operation);
-      if (!retryInput) {
-        throw new XeroOperationRetryError("Stored credit note payload is incomplete.");
-      }
+      if (!retryInput) throw new XeroOperationRetryError("Stored credit note payload is incomplete.");
 
       if (retryInput.kind === "refund") {
         // F4 (#1354): re-enter delta mode when the payload carries a
@@ -2064,8 +2064,7 @@ export async function retryXeroSyncOperation(
       {
         localModel: operation.localModel ?? undefined,
         localId: operation.localId ?? undefined,
-        createdByMemberId,
-        lookFirst: true,
+        createdByMemberId, lookFirst: true,
       }
     );
 

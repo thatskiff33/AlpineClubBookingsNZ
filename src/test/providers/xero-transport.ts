@@ -284,7 +284,8 @@ export function xeroTransport(fake: XeroFake) {
     const state = fake.snapshot();
     return state.creditNotes.map(n => ({
       ...noteInputs.get(n.creditNoteID),
-      CreditNoteID: n.creditNoteID, Type: "ACCRECCREDIT", CurrencyCode: "NZD", Contact: { ContactID: n.contactID },
+      // ALP-1198: Xero numbers every note; the number an officer reads there and types is this one.
+      CreditNoteID: n.creditNoteID, CreditNoteNumber: `CN-${n.creditNoteID}`, Type: "ACCRECCREDIT", CurrencyCode: "NZD", Contact: { ContactID: n.contactID },
       Status: n.status, Total: n.totalCents / 100, RemainingCredit: n.remainingCreditCents / 100,
       Allocations: state.allocations.filter(a => a.creditNoteID === n.creditNoteID).map(allocationWire),
       Payments: state.payments.filter(p => p.creditNoteID === n.creditNoteID && p.status !== "DELETED").map(paymentWire),
@@ -451,6 +452,11 @@ export function xeroTransport(fake: XeroFake) {
     ...bankTransactionApi(fake, { call, key, one, takeRecalculate }),
     getCreditNote: (...[, id]: Args<"getCreditNote">) =>
       call("CreditNotes", () => ({ CreditNotes: notes().filter(n => n.CreditNoteID === id) })),
+    getCreditNotes: (...[, , where]: Args<"getCreditNotes">) => {
+      const number = /^CreditNoteNumber=="([^"]*)"$/.exec(where ?? "")?.[1];
+      if (number === undefined) throw new Error(`The Xero test transport does not model the credit note list ${where}`);
+      return call("CreditNotes", () => ({ CreditNotes: notes().filter(n => n.CreditNoteNumber === number) }));
+    },
     createCreditNoteAllocation: (...[, id, body, , idempotencyKey]: Args<"createCreditNoteAllocation">) => call("Allocations", () => {
       const input = one(body.allocations);
       const allocation = fake.allocate(key(idempotencyKey), id, input.invoice.invoiceID ?? "", cents(input.amount));

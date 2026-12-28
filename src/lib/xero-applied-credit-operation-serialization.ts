@@ -7,6 +7,7 @@ import {
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { asRecord, readString } from "./xero-json";
 import {
+  ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE,
   GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE,
   GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE,
   XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE,
@@ -225,6 +226,22 @@ export class XeroRefundCreditNoteUnansweredError extends XeroRefundCreditNoteInF
     super(paymentId, unansweredOperationId, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE);
     this.message = `Xero did not answer refund credit note operation ${unansweredOperationId} on payment ${paymentId}, so that note may already be in Xero; this note waits until an officer checks Xero, then retries or resolves ${unansweredOperationId}`;
     this.name = "XeroRefundCreditNoteUnansweredError";
+  }
+}
+
+/**
+ * ALP-1198 (`INV-INT-058`): Xero never answered for the credit note this
+ * booking's credit allocation makes, so it may be there and a second is not
+ * made. The allocation waits in PENDING until an officer settles that note.
+ */
+export class XeroRemainderNoteUnansweredError extends XeroAppliedCreditOperationBusyError {
+  constructor(paymentId: string, unansweredOperationId: string) {
+    super(
+      `Xero did not answer credit note operation ${unansweredOperationId} for the credit applied to payment ${paymentId}, so that credit note may already be in Xero; this allocation waits until an officer checks Xero, then resolves ${unansweredOperationId} with the credit note's number, or retries it if the note is not there`,
+      null,
+      ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE,
+    );
+    this.name = "XeroRemainderNoteUnansweredError";
   }
 }
 

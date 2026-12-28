@@ -180,7 +180,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await queueBookingInvoice();
     await runWorkers();
     const note = noted ? fake.createCreditNote("lot-note", contact(), lotCents).creditNoteID : null;
-    await prisma.memberCredit.create({ data: { memberId: MEMBER, amountCents: lotCents, type: "ADMIN_ADJUSTMENT", description: "Goodwill", xeroCreditNoteId: note, createdAt: new Date(Date.now() - 86_400_000) } });
+    await prisma.memberCredit.create({ data: { memberId: MEMBER, amountCents: lotCents, type: "CANCELLATION_REFUND", description: "Refunded", xeroCreditNoteId: note, createdAt: new Date(Date.now() - 86_400_000) } });
     await prisma.memberCredit.create({ data: { memberId: MEMBER, amountCents: -appliedCents, type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: BOOKING } });
     await queueAppliedCredit();
   }
@@ -217,7 +217,43 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     });
   });
 
+  /** Nothing of this suite's is queued, running or still unanswered. */
+  async function nothingWaiting() {
+    expect(await prisma.xeroSyncOperation.findMany({ where: { id: { notIn: notOurs }, status: { in: ["PENDING", "RUNNING"] } }, select: { queueType: true, entityType: true, operationType: true, lastErrorMessage: true } })).toEqual([]);
+  }
+  const noteNumber = async () => (await xero.session.xero.accountingApi.getCreditNote("", fake.snapshot().creditNotes.at(-1)!.creditNoteID)).body.creditNotes![0]!.creditNoteNumber!;
+
   describe("credit applied to a booking's invoice", () => {
+    it.each(["made", "never-arrived"] as const)("point 3: the note for a 40 dollar credit with none of its own is one note when it was %s", async (answer) => {
+      xero.loseNext("createCreditNotes", answer);
+      await appliedCredit(4_000, 4_000, false);
+      await runWorkers();
+      expect(xero.allLost()).toBe(true);
+      const made = answer === "made" ? [4_000] : [];
+      expect(noteCents()).toEqual(made);
+
+      // The booking's allocation waits, naming the credit note's own operation. Nothing the app does makes another.
+      const note = await unansweredRow();
+      expect(note).toMatchObject({ entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment" });
+      expect(await parentRow()).toMatchObject({ status: "PENDING", lastErrorMessage: expect.stringMatching(new RegExp(`credit note.*${note.id}`)) });
+      await queueAppliedCredit();
+      await runWorkers();
+      expect(noteCents()).toEqual(made);
+
+      if (answer === "made") {
+        expect(await resolve(note.id)).toMatchObject({ status: 400, said: expect.stringMatching(/credit note number/) });
+        expect(await resolve(note.id, await noteNumber())).toMatchObject({ status: 200 });
+      } else {
+        await retry(note.id);
+      }
+      await runWorkers();
+      expect(noteCents()).toEqual([4_000]);
+      expect(allocationCents()).toEqual([4_000]);
+      expect(await stamped()).toBe(fake.snapshot().creditNotes[0]!.creditNoteID);
+      expect((await parentRow()).status).toBe("SUCCEEDED");
+      await nothingWaiting();
+    });
+
     it.each(["made", "never-arrived"] as const)("point 2: 40 dollars of a 100 dollar note is on the invoice once when the allocation was %s", async (answer) => {
       xero.loseNext("createCreditNoteAllocation", answer);
       await appliedCredit(10_000, 4_000, true);

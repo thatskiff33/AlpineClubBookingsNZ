@@ -50,8 +50,9 @@ export const XERO_UNRECORDED_DOCUMENT_ERROR_CODES = [XERO_REFUND_NOTE_UNRECORDED
 export const XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE = "REFUND_NOTE_AWAITING_RESOLVE";
 
 /**
- * An applied-credit allocation is waiting because the grant's own note failed
- * and must be retried. Spacing matches a refund note waiting to be resolved.
+ * An applied-credit allocation is waiting because a credit note it needs, the
+ * grant's own or the one it makes itself (ALP-1198), failed and an officer must
+ * settle it. Spacing matches a refund note waiting to be resolved.
  */
 export const ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE = "ADMIN_GRANT_NOTE_AWAITING_RETRY";
 
