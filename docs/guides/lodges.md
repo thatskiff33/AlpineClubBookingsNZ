@@ -145,8 +145,8 @@ lodge's waitlist, and neither they nor the officers are emailed about the offer.
 
 There are two exceptions. If the app has no address it can email the person at,
 the offer stays open and the officers are emailed instead. If the app had
-already started on the email when it stopped or the sending failed, a retry can
-still send it.
+already started on the email, but it stopped part-way or the sending failed, a
+retry can still send it.
 
 While the lodge is closed, a member can still get an email saying their offer
 expired or their waitlist place is back. It gives the place they keep for when
