@@ -14,10 +14,18 @@ const world = vi.hoisted(() => ({
   committed: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => {
+  const shareOf = (change: string) => ({
+    version: 1, guestMemberId: null, bookingCheckIn: "2026-08-01", bookingCheckOut: "2026-08-03", bookingModificationId: change,
+    occurrence: { bookingId: "booking-1", bookingGuestId: "guest-1", cause: "NO_STORED_NIGHT_PRICES", surrenderedNightDates: [], addedNightDates: ["2026-08-02"], storedEvidence: { guestTotalCents: null, nightPrices: [] } },
+  });
   const tx = {
     xeroSyncOperation: {
       findMany: async ({ where }: { where: { operationType: string; correlationKey: { in: string[] } } }) =>
         world.requeues.filter((row) => row.operationType === where.operationType && where.correlationKey.in.includes(row.correlationKey as string)).map((row) => ({ ...row })),
+    },
+    manualRefundTask: {
+      findMany: async () => [{ id: "share-1", reviewContext: shareOf("edit-1") }, { id: "share-9", reviewContext: shareOf("edit-9") }],
+      findUnique: async ({ where }: { where: { id: string } }) => ({ reviewContext: where.id === "share-1" ? shareOf("edit-1") : null }),
     },
   };
   return { prisma: { ...tx, $transaction: async (run: (client: typeof tx) => Promise<unknown>) => { const answer = await run(tx); world.committed(); return answer; } } };
@@ -72,8 +80,14 @@ it.each(both)("MUTATION: %s takes the keys of every change the invoice bills, wr
   const row = attempt("combined", { requestPayload: primaryInvoiceGapPayload({ coveredCaptures: [], billedChangeIds: ["edit-1", "edit-2"] }) as never });
   await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
   expect(world.lock).toHaveBeenCalledWith(expect.anything(), { bookingId: "", billedChangeIds: ["edit-1", "edit-2"], mayRecordUnnamedCapture: false });
-  expect(world.steps.slice(-4)).toEqual(["look", "keys", "write", "look"]);
+  // A look at the shares' own invoices follows the look at the change's.
+  expect(world.steps.filter((step, at) => step !== world.steps[at - 1]).slice(-4)).toEqual(["look", "keys", "write", "look"]);
   expect(world.committed).toHaveBeenCalledTimes(1);
+});
+
+it.each(both)("MUTATION: %s of one share's own invoice takes the key of its booking change too (ALP-1225)", async (says) => {
+  await expect(mark(attempt("share", { localModel: "ManualRefundTask", localId: "share-1" }), says)).resolves.toEqual({ outcome: "marked" });
+  expect(world.lock).toHaveBeenCalledWith(expect.anything(), { bookingId: "", billedChangeIds: ["share-1", "edit-1"], mayRecordUnnamedCapture: false });
 });
 
 it.each(both)("MUTATION: %s of a row that had moved is lost, whatever stands beside it", async (says) => {
@@ -102,6 +116,16 @@ describe("a send that may still go", () => {
     attempt("larger", { status: "RUNNING", correlationKey: "one-twenty" });
     await expect(mark(row, "one-request")).resolves.toEqual({ outcome: "marked" });
     await expect(mark(row, "made-by-hand")).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "larger" } });
+  });
+
+  it("MUTATION: a share of the same change on an invoice of its own stops only a resolve, and another change's share stops neither (ALP-1225)", async () => {
+    // No key of its own, so only what the mark says keeps the share out of `one-request`.
+    const row = attempt("clicked", { correlationKey: null });
+    attempt("other-share", { status: "PENDING", localModel: "ManualRefundTask", localId: "share-9" });
+    for (const says of both) await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
+    attempt("share", { status: "PENDING", localModel: "ManualRefundTask", localId: "share-1", correlationKey: "thirty" });
+    await expect(mark(row, "one-request")).resolves.toEqual({ outcome: "marked" });
+    await expect(mark(row, "made-by-hand")).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "share" } });
   });
 
   it("MUTATION: a row that never said its key is held to every attempt of its change, since its retry's row has a key and it has none", async () => {

@@ -40,7 +40,7 @@ export function operationRecoveryActions({ prompt, failAction, clearActionError,
   const markNonReplayable = async (operationId: string) => {
     const reason = await prompt({
       title: "Mark this Xero operation non-replayable?",
-      description: "Why is this operation not safe to replay? The app will not send this one again. If you are about to raise a booking change's extra invoice by hand, mark every failed operation for that change first, then check Xero. An amount settled later on that change can still be billed at its full total.",
+      description: "Why is this operation not safe to replay? The app will not send this one again. If you are about to raise a booking change's extra invoice by hand, mark every failed operation for that change first, then check Xero. An amount settled later on that change is billed on an invoice of its own or left to an officer, never added to the part you marked.",
       inputLabel: "Reason",
       defaultValue: "Reviewed from Xero operations dashboard",
       confirmLabel: "Mark non-replayable",

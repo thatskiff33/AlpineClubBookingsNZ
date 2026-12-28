@@ -197,6 +197,8 @@ export interface SupplementaryInvoiceAttempts {
   billedChangeIds: (row: XeroSyncOperation) => string[];
   /** Whether `row` already asks for all of `request`, so nothing more has to be queued. */
   covers: (row: XeroSyncOperation, request: { localId: string; changeIds: readonly string[]; cents: number }) => boolean;
+  /** What `row` bills, as far as it or the request sharing its key says; null where neither does. */
+  cents: (row: XeroSyncOperation) => number | null;
   /** Whether `row`'s own invoice is in Xero and has not been voided or deleted there. */
   standsInXero: (row: XeroSyncOperation) => boolean;
 }
@@ -236,6 +238,7 @@ export async function readSupplementaryInvoiceAttempts(
     rows,
     links,
     billedChangeIds,
+    cents: (row) => centsOf(row, everyRow),
     standsInXero: (row) => reachedXero(row) && links.some((link) => link.localId === row.localId && link.xeroObjectId === row.xeroObjectId && isStandingInvoiceLink(link)),
     covers: (row, request) => {
       if (row.localId !== request.localId) return false;
@@ -306,7 +309,8 @@ export const mayShareKey = (row: KeyedRow, other: KeyedRow) => keyOf(row) === nu
 /**
  * ALP-1179: THE TWO MARKS AN OFFICER CAN PUT ON AN ATTEMPT, and what each stops.
  * A Retry's plan and the last question before every send both ask here, under
- * the keys a mark is written under.
+ * the keys a mark is written under. So does everything that could ask for a
+ * change's full total beside one (`xero-supplementary-invoice-officer-marks.ts`).
  */
 /** The row that says the invoice queued as `queuedId` at `queuedAt` was made by hand: that row itself, or any marked since. */
 export function markedMadeByHand<Row extends Pick<XeroSyncOperation, "id" | "manuallyResolvedAt">>(rows: readonly Row[], queuedId: string | undefined, queuedAt: Date | undefined): Row | undefined {

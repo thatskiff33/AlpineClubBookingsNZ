@@ -8,6 +8,7 @@ import type { ConflictingRetry } from "@/lib/xero-operation-resolve-guards";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-operation-queue";
 import { isActiveAttempt, mayShareKey, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
+import { keysOfAttempt, readShareInvoiceAttempts } from "@/lib/xero-supplementary-invoice-officer-marks";
 import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 
 /**
@@ -44,10 +45,17 @@ class MarkOvertakenError extends Error {
   }
 }
 
-/** Every attempt at the booking changes `operation` bills, and the queued Retries of them. */
-async function attemptsBilling(tx: Prisma.TransactionClient, operation: XeroSyncOperation, billedChangeIds: readonly string[], counts: (row: XeroSyncOperation) => boolean): Promise<Attempt[]> {
+/**
+ * Every attempt a mark that `says` so is held to, and the queued Retries of them.
+ * For `made-by-hand` that is every attempt at the booking changes `operation`
+ * bills, a share's own invoice included (ALP-1225): a change resolved at its full
+ * $120.00 beside a share's queued $30.00 would bill $150.00.
+ */
+async function attemptsBilling(tx: Prisma.TransactionClient, operation: XeroSyncOperation, billedChangeIds: readonly string[], says: Mark["says"]): Promise<Attempt[]> {
   const localModel = operation.localModel as XeroSupplementaryInvoiceAnchorModel;
-  const attempts = (await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds: billedChangeIds })).rows.filter(counts);
+  const own = (await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds: billedChangeIds })).rows;
+  const shares = says === "made-by-hand" && localModel === "BookingModification" ? await readShareInvoiceAttempts(tx, billedChangeIds) : null;
+  const attempts = says === "made-by-hand" ? [...own, ...(shares?.rows ?? [])] : own.filter((row) => mayShareKey(operation, row));
   const queuedRetries = await tx.xeroSyncOperation.findMany({
     where: { operationType: XERO_REQUEUE_OPERATION_TYPE, correlationKey: { in: attempts.map((row) => buildXeroOperationRequeueCorrelationKey(row.id)) } },
     select: { id: true, status: true, startedAt: true, completedAt: true },
@@ -67,7 +75,7 @@ async function changesBilledBy(tx: Prisma.TransactionClient, operation: XeroSync
  * is no supplementary invoice's.
  */
 export async function readAttemptsBeside(operation: XeroSyncOperation): Promise<readonly Attempt[]> {
-  return isRetriedCreate(operation) ? attemptsBilling(prisma, operation, await changesBilledBy(prisma, operation), () => true) : [];
+  return isRetriedCreate(operation) ? attemptsBilling(prisma, operation, await changesBilledBy(prisma, operation), "made-by-hand") : [];
 }
 
 const ranSince = (before: Attempt | undefined, now: Attempt) =>
@@ -92,11 +100,11 @@ export async function markSupplementaryInvoiceAttempt(
     .$transaction(async (tx) => {
       const billedChangeIds = await changesBilledBy(tx, operation);
       // The mark records no payment, so it never needs the booking's key.
-      await lockSupplementaryInvoiceAnchors(tx, { bookingId: "", billedChangeIds, mayRecordUnnamedCapture: false });
+      await lockSupplementaryInvoiceAnchors(tx, { bookingId: "", billedChangeIds: await keysOfAttempt(tx, operation, billedChangeIds), mayRecordUnnamedCapture: false });
       if (!(await mark.write(tx))) return { outcome: "lost" as const };
 
       // LAST: whatever committed before the keys were free, or claimed a queued Retry while the mark was written, is seen here.
-      const now = await attemptsBilling(tx, operation, billedChangeIds, (row) => mark.says === "made-by-hand" || mayShareKey(operation, row));
+      const now = await attemptsBilling(tx, operation, billedChangeIds, mark.says);
       const mayGo = (attempt: Attempt) => isActiveAttempt(attempt) && (mark.says === "made-by-hand" || attempt.status !== "WAITING_PAYMENT");
       const overtaking = now.find(mayGo) ?? now.find((attempt) => ranSince(asRead.get(attempt.id), attempt));
       if (overtaking) throw new MarkOvertakenError(overtaking);

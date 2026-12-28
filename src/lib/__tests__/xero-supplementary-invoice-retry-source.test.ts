@@ -12,7 +12,7 @@ const db = vi.hoisted(() => ({
   operations: [] as Record<string, unknown>[],
   links: [] as Record<string, unknown>[],
   changes: [] as Record<string, unknown>[],
-  lateCaptureTask: null as { id: string } | null,
+  lateCaptureTask: null as { id: string; reviewContext?: unknown } | null,
 }));
 vi.mock("@/lib/prisma", async () => {
   const { matchesWhere } = await import("./support/prisma-where");
@@ -673,6 +673,33 @@ describe("a second ask for one review share", () => {
     await expect(planSupplementaryInvoiceRetry(retried)).resolves.toMatchObject({
       kind: "replay",
       source: { row: { id: "queued-share" }, payload: { priceDiffCents: 3_000, shortfallReviewTaskId: TASK, bookingModificationId: FIRST } },
+    });
+  });
+
+  describe("beside its own booking change (ALP-1225)", () => {
+    const reviewContext = {
+      version: 1, guestMemberId: null, bookingCheckIn: "2026-08-01", bookingCheckOut: "2026-08-03", bookingModificationId: FIRST,
+      occurrence: { bookingId: BOOKING, bookingGuestId: "guest-1", cause: "NO_STORED_NIGHT_PRICES", surrenderedNightDates: [], addedNightDates: ["2026-08-02"], storedEvidence: { guestTotalCents: null, nightPrices: [] } },
+    };
+    const at = (minutes: number) => new Date(QUEUED_AT.getTime() + minutes * 60_000);
+    beforeEach(() => { db.lateCaptureTask = { id: TASK, reviewContext }; });
+
+    it("MUTATION: one resolved since the share was queued says the change is billed in full: the share is not sent", async () => {
+      queued("ninety", FIRST, 9_000, { replayable: false, manuallyResolvedAt: at(60) });
+      share("queued-share");
+      await expect(refusal(retriedShare("retried-share"))).resolves.toContain("already marked as made by hand in Xero (operation ninety)");
+    });
+
+    it("MUTATION: a mark the share was billed beside does not stop it", async () => {
+      queued("resolved-before", FIRST, 5_000, { manuallyResolvedAt: at(0) });
+      queued("set-aside", FIRST, 4_000, { replayable: false });
+      const refused = share("queued-share", { createdAt: at(30) });
+      await expect(planSupplementaryInvoiceRetry(refused)).resolves.toMatchObject({ kind: "replay" });
+    });
+
+    it("another change's resolve says nothing of this share", async () => {
+      queued("other-change", SECOND, 4_000, { manuallyResolvedAt: at(60) });
+      await expect(planSupplementaryInvoiceRetry(share("queued-share"))).resolves.toMatchObject({ kind: "replay" });
     });
   });
 

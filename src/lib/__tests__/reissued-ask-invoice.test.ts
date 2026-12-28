@@ -304,6 +304,7 @@ describe("ALP-1125: the re-issued ask's invoice was not queued, because another 
     ["may be in Xero from a send it never answered", "short-in-flight", null],
     ["is on its way", "short-in-flight", "op_other"],
     ["was already sent", "short-sent", null],
+    ["was marked by an officer", "officer-marked", null],
   ])("MUTATION: another invoice %s: the amount is recorded for an officer", async (_label, outcome, operationId) => {
     notQueued(outcome, operationId);
     expect(await queueReissuedAskSupplementaryInvoice(CALL)).toBe(true);
@@ -316,6 +317,14 @@ describe("ALP-1125: the re-issued ask's invoice was not queued, because another 
     expect(h.audits[0]!.summary).toContain("$30.00");
     expect(h.audits[0]!.details).toMatch(/do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations\. Before you raise anything by hand, press Mark non-replayable on every failed operation for this booking change .* Then check the Xero invoices for this booking\..*bill what is missing by hand\. Where an invoice for it was voided, find out why first: it may have been voided on purpose\. Only once everything owed for this booking change is billed, mark every failed operation for it resolved/);
     expect(h.audits[0]!.details).toContain("already paid this charge by card");
+  });
+
+  it("MUTATION ALP-1225: beside an officer's mark the record names the mark and sends them to Xero first", async () => {
+    notQueued("officer-marked");
+    await queueReissuedAskSupplementaryInvoice(CALL);
+    expect(h.audits[0]).toMatchObject({ metadata: { enqueueOutcome: "officer-marked" } });
+    expect(h.audits[0]!.details).toMatch(/An officer marked an earlier Xero invoice for the same booking change resolved or non-replayable, so that part is theirs to bill, .* Look in Xero first for what was billed by hand\./);
+    expect(h.audits[0]!.details).not.toContain("Another Xero invoice for the same booking change is on its way");
   });
 
   it("MUTATION: the mint and its replay both ask: one record", async () => {
