@@ -63,7 +63,7 @@ const toastInfo = vi.hoisted(() => vi.fn())
 vi.mock("sonner", () => ({ toast: { info: toastInfo } }))
 
 import BookPage from "@/app/(authenticated)/book/page"
-import { BOOKING_ATTEMPT_DIFFERENT_CODE } from "@/lib/booking-create-attempt"
+import { BOOKING_ATTEMPT_DIFFERENT_CODE, BOOKING_CREATE_CONTENDED_CODE } from "@/lib/booking-create-attempt"
 import { DEPENDANT_IDENTITY_UNRESOLVED_CODE } from "@/lib/booking-dependant-identity"
 
 const NIGHT_CENTS = 10_000
@@ -638,10 +638,45 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     expect(screen.getByText("Opening the earlier booking for Alex Member. If it does not open, you will find it under My Bookings.")).toBeInTheDocument()
   })
 
+  it("does not say nothing was saved when a retry is unanswered on the new page", async () => {
+    await reachReview()
+    const release = holdNext("/api/bookings")
+    await press(CONFIRM)
+    cleanup()
+    render(<BookPage />)
+    await screen.findByText("Total")
+    const retry = holdNext("/api/bookings")
+    await press(CONFIRM)
+    expect(sent[1].attempt.key).toBe(sent[0].attempt.key)
+    answers.push(refused("Nothing was saved.", { code: BOOKING_CREATE_CONTENDED_CODE }, 503))
+    await release()
+    expect(toastInfo.mock.calls[0][0]).toContain("Open My Bookings to check before trying again.")
+    expect(toastInfo.mock.calls[0][0]).not.toContain("Nothing was saved")
+    expect(button("Creating booking...")).toBeDisabled()
+    answers.push(saved("PAYMENT_PENDING"))
+    await retry()
+    expect(screen.getByText("Pay 20000 for booking-1")).toBeInTheDocument()
+  })
+
+  it("lets the member open the earlier booking from a refusal after leaving", async () => {
+    await reachReview()
+    const release = holdNext("/api/bookings")
+    await press(CONFIRM)
+    cleanup()
+    answers.push(refused("Open that booking", { code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: "booking-9" }, 409))
+    await release()
+    expect(push).not.toHaveBeenCalled()
+    const { action } = toastInfo.mock.calls[0][1]
+    expect(action?.label).toBe("Open that booking")
+    action.onClick()
+    expect(push).toHaveBeenCalledWith("/bookings/booking-9")
+  })
+
   it.each([
-    ["a full lodge changes nothing on it", full, null],
-    ["a booking that was made still opens", saved("PENDING"), "/bookings/booking-1#payment"],
-  ])("once the member has left and their work is back on the page, %s", async (_name, answer, opened) => {
+    ["a full lodge changes nothing on it", full, null, "The lodge is full."],
+    ["a booking that was made still opens", saved("PENDING"), "/bookings/booking-1#payment", "booking you confirmed"],
+    ["a card booking is announced without moving them", saved("PAYMENT_PENDING"), null, "My Bookings"],
+  ])("once the member has left and their work is back on the page, %s", async (_name, answer, opened, message) => {
     await reachReview()
     const release = holdNext("/api/bookings")
     await press(CONFIRM)
@@ -649,6 +684,7 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     cleanup()
     render(<BookPage />)
     await screen.findByText("Total")
+    vi.mocked(window.scrollTo).mockClear()
     answers.push(answer)
     await release()
     expect(screen.getByText("Total")).toBeInTheDocument()
@@ -656,14 +692,38 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     expect(button("Join Waitlist")).not.toBeInTheDocument()
     expect(button(CONFIRM)).toBeEnabled()
     expect(push.mock.calls).toEqual(opened ? [[opened]] : [])
-    expect(toastInfo).toHaveBeenCalledTimes(opened ? 1 : 0)
+    expect(window.scrollTo).not.toHaveBeenCalled()
+    expect(toastInfo).toHaveBeenCalledTimes(1)
+    expect(toastInfo).toHaveBeenCalledWith(expect.stringContaining(message), { duration: Infinity, closeButton: true })
+    expect(toastInfo.mock.calls[0][0]).toContain(EARLIER)
   })
 
-  it("says nothing of the kind about the booking that was pressed", async () => {
+  it("drops a refusal of the old party when the member edits it", async () => {
     await reachReview()
-    holdNext("/api/bookings")
+    answers.push(refused("Alex cannot book this stay."))
+    await press(CONFIRM)
+    await waitFor(() => expect(errorBox()).toHaveTextContent("Alex cannot book this stay."))
+    await press("Back")
+    await press("Two guests")
+    expectChangedPartyOnGuests()
+  })
+
+  it.each([
+    ["a plain visit", "", " and your booking comes back."],
+    ["a visit that replaces a request", "replaceRequest=req-1", ". What you entered here is not kept, so you will have to enter it again."],
+  ])("gives a way on without calling the unchanged booking an earlier one: %s", async (_name, query, way) => {
+    address.query = query
+    await reachReview()
+    const release = holdNext("/api/bookings")
     await press(CONFIRM)
     expect(button("Creating booking...")).toBeDisabled()
+    expect(
+      screen.getByText(`Waiting for an answer. If none comes within a few minutes, open My Bookings in this tab to see whether it was made. If it was not, open Book a Stay again from there${way}`),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/Still waiting for an answer/)).not.toBeInTheDocument()
+    answers.push(saved("PENDING"))
+    await release()
+    expect(screen.getByText(/Opening your booking/)).toBeInTheDocument()
+    expect(screen.queryByText(/within a few minutes/)).not.toBeInTheDocument()
   })
 })

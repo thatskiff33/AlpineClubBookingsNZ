@@ -311,7 +311,11 @@ function primeTx(booking: Booking) {
   // findUnique #1 = lock-target select {lodgeId}; #2 = the full booking include.
   h.txBookingFindUnique
     .mockResolvedValueOnce({ lodgeId: booking.lodgeId })
-    .mockResolvedValueOnce(booking);
+    .mockResolvedValueOnce(booking)
+    .mockImplementation(async () => makeBooking(
+      formatDateOnly(h.txBookingUpdate.mock.calls[0][0].data.checkIn),
+      formatDateOnly(h.txBookingUpdate.mock.calls[0][0].data.checkOut),
+    ));
   h.txBookingUpdate.mockImplementation(
     ({ data }: { data: Record<string, unknown> }) =>
       Promise.resolve({
@@ -614,9 +618,8 @@ describe("the preview and the apply service read the same date window", () => {
   // `oldCheckIn` by accident — the delta absorbs the same one-day error that
   // produced it — so a test that only checked the shifted nights would have
   // passed throughout. The previous range does NOT survive it, and it is what
-  // the modification history, the audit payload, the waitlist release, the
-  // member's email, the roster-date lock keys and the no-op guard are all built
-  // from.
+  // the modification history, the audit payload, the member's email, the
+  // roster-date lock keys and the no-op guard are all built from.
   //
   // NOT the bed allocations. `reconcileBedAllocationsForBookingWithLodgeLockHeld`
   // destructures only `{ bookingId, db }`, so its `previousRange` argument is
@@ -630,6 +633,13 @@ describe("the preview and the apply service read the same date window", () => {
     expect(await runAdminShift(booking, "2026-07-09")).toEqual(
       previewShift(booking, "2026-07-09"),
     );
+  });
+
+  it("offers only the first night when the shift keeps the other two", async () => {
+    await runAdminShift(makeBooking(), "2026-07-06");
+    expect(h.processWaitlistForDates.mock.calls.map(([range]) => range)).toEqual([
+      { checkIn: D("2026-07-05"), checkOut: D("2026-07-06"), lodgeId: "lodge-1" },
+    ]);
   });
 
   it("releases the waitlist and mails the member the range the preview showed", async () => {
