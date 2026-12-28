@@ -4924,8 +4924,246 @@ describe("processStoredXeroInboundEvents", () => {
     expect(sendAdminPaymentFailureAlert).not.toHaveBeenCalled();
     expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
       expect.objectContaining({ invoiceId: "inv_ib_gate", matchedPayments: 1 }),
-      expect.stringContaining("neither amountPaid nor payments")
+      expect.stringContaining("no readable amountPaid or payments")
     );
+  });
+
+  // An answer with neither payment field and one overpayment with $50 applied:
+  // the $50 is the least that was paid, never the whole.
+  describe("ALP-1224: an applied overpayment beside no payment fields is only a floor", () => {
+    const degraded = { invoicePayments: null, invoiceOverpayments: [{ overpaymentID: "xover_1", appliedAmount: 50, total: 50 }] };
+    const succeeded = { succeeded: 1, failed: 0 };
+    /** ALP-1202: what the reconcile's own answer says of the reading. */
+    const expectReadInPart = () =>
+      expect(mocks.auditLogCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: "xero.invoice.reconciled",
+          metadata: expect.objectContaining({ internetBankingPaymentSync: expect.objectContaining({ invoiceCashIncomplete: true }) }),
+        }),
+      });
+    const review = (overrides: Record<string, unknown> = {}) => ({
+      id: "review_1", bookingId: "booking_ib_cancelled", kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: null, raisedAmountCents: null,
+      status: "OPEN", completedAt: null, completedByMemberId: null, note: null,
+      partPaymentReviewXeroPaidAt: null, partPaymentReviewXeroPaidCents: null, lateCashXeroPaymentIds: [], booking: { memberId: "mem_cancelled" },
+      ...overrides,
+    });
+
+    /** A group's combined invoice, PAID with neither payment field unless `fields` gives them. A null settlement: the one it was raised for has stopped using it. */
+    const mockGroupInvoice = (overpayments: unknown[], settlement: Record<string, unknown> | null, fields: Record<string, unknown> = {}) => {
+      mocks.inboundFindMany.mockResolvedValue([{
+        id: "evt_settle_floor", source: "webhook", eventCategory: "INVOICE", eventType: "UPDATE",
+        resourceId: "inv_settle_floor", correlationKey: "corr_settle_floor", payload: { resourceId: "inv_settle_floor" },
+      }]);
+      mocks.processedCreate.mockResolvedValue({ id: "processed_settle_floor" });
+      mocks.linkFindMany.mockResolvedValue([]);
+      mocks.xeroSyncOperationFindMany.mockResolvedValue([]);
+      mocks.paymentFindMany.mockResolvedValue([]);
+      mocks.subscriptionFindMany.mockResolvedValue([]);
+      mocks.groupSettlementFindFirst.mockResolvedValue(settlement);
+      if (!settlement) {
+        mocks.linkFindFirst.mockImplementation(async ({ where }: { where: { localModel?: string } }) =>
+          where.localModel === "GroupBookingSettlement" ? { localId: "settle_floor" } : null);
+      }
+      mocks.applyGroupSettlementFromInvoice.mockResolvedValue({ outcome: "settled", settledBookingIds: ["child_1"] });
+      mocks.groupSettlementFindUnique.mockResolvedValue({
+        amountCents: 5000,
+        groupBooking: {
+          status: "OPEN",
+          organiserMember: { firstName: "Olive", lastName: "Organiser" },
+          organiserBooking: { checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-03T00:00:00.000Z") },
+        },
+      });
+      const getInvoice = vi.fn().mockResolvedValue({ body: { invoices: [{
+        invoiceID: "inv_settle_floor", invoiceNumber: "INV-SETTLE-FLOOR", date: "2026-07-01", status: "PAID", fullyPaidOnDate: "2026-07-02",
+        contact: { contactID: "contact_1" }, overpayments, lineItems: [{ accountCode: "200" }], ...fields,
+      }] } });
+      mocks.getAuthenticatedXeroClient.mockResolvedValue({ xero: { accountingApi: { getInvoice } }, tenantId: "tenant_1" });
+    };
+
+    it("MUTATION: a live booking is paid, its recorded figure kept, and officers are told", async () => {
+      mockPendingInternetBankingInboundEvent(degraded);
+      mocks.txPaymentTransactionFindMany.mockResolvedValue([
+        { kind: "PRIMARY", source: "INTERNET_BANKING", status: "PENDING", amountCents: 12345, refundedAmountCents: 0 },
+      ]);
+      mocks.paymentTransactionUpdateMany.mockResolvedValue({ count: 1 });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
+        where: { id: "booking_ib_gate", status: "PAYMENT_PENDING" },
+        data: { status: "PAID", draftExpiresAt: null },
+      });
+      expect(mocks.paymentTransactionUpdateMany.mock.calls[0][0].data).not.toHaveProperty("amountCents");
+      expect(sendAdminBankTransferSettlementFigureAlert).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(sendAdminBankTransferSettlementFigureAlert).mock.calls[0][0]).toMatchObject({ keptReason: "cash-incomplete", recordedCents: 12345 });
+      expectReadInPart();
+    });
+
+    it("MUTATION: a cancelled booking is credited the same $50, and the alert says it is unverified", async () => {
+      mockAlreadyCancelledInboundEvent({ ...degraded, paymentStatus: "PENDING", existingCredit: null });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      expect(mocks.memberCreditCreate).toHaveBeenCalledExactlyOnceWith({ data: expect.objectContaining({ amountCents: 5000 }) });
+      expect(vi.mocked(sendAdminPaymentFailureAlert).mock.calls[0][0].errorMessage).toContain("could not be fully verified");
+      expectReadInPart();
+    });
+
+    // The receipt on record is a refund appeal's ceiling: an officer decides it (`INV-PAY-125`).
+    it("MUTATION: a cancelled booking's recorded receipt is kept, not cut to the $50", async () => {
+      mockAlreadyCancelledInboundEvent({ ...degraded, paymentStatus: "PENDING", existingCredit: null });
+      mocks.paymentTransactionUpdateMany.mockResolvedValue({ count: 1 });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      const settled = mocks.paymentTransactionUpdateMany.mock.calls.map(([args]) => args.data).filter((data) => data.status === "SUCCEEDED");
+      expect(settled).toHaveLength(1);
+      expect(settled[0]).not.toHaveProperty("amountCents");
+    });
+
+    it("MUTATION: an organisation is owed the same $50, on a task that names no Xero payments", async () => {
+      mockAlreadyCancelledInboundEvent({ ...degraded, paymentStatus: "PENDING", existingCredit: null, owner: "organisation" });
+      mocks.manualRefundTaskCreate.mockResolvedValueOnce({ id: "hand-back-school" });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      expect(mocks.manualRefundTaskCreate).toHaveBeenCalledExactlyOnceWith({
+        data: expect.objectContaining({ amountCents: 5000, lateCashXeroPaymentIds: [] }),
+        select: { id: true },
+      });
+    });
+
+    it("MUTATION: later cash is not owed on it: the next full reading decides", async () => {
+      mockAlreadyCancelledInboundEvent({
+        ...degraded,
+        paymentStatus: "SUCCEEDED",
+        existingCredit: { id: "credit_existing" },
+        settleRows: [{ kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", reason: "xero_invoice_paid_reconciliation", amountCents: 12345, refundedAmountCents: 0 }],
+      });
+      mocks.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: 2000 } });
+      mocks.manualRefundTaskCreate.mockResolvedValueOnce({ id: "hand-back-later" });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      expect(mocks.manualRefundTaskCreate).not.toHaveBeenCalled();
+      expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
+      expectReadInPart();
+    });
+
+    it("MUTATION: an open review notes the $50 without naming its Xero payments", async () => {
+      mockAlreadyCancelledInboundEvent({ ...degraded, paymentStatus: "PENDING", existingCredit: null, paymentXeroInvoiceId: "inv_ib_cancelled" });
+      mocks.manualRefundTaskFindUnique.mockResolvedValue(review());
+      mocks.manualRefundTaskUpdateMany.mockResolvedValue({ count: 1 });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledWith({
+        where: { id: "review_1", status: "OPEN", partPaymentReviewXeroPaidAt: null },
+        data: expect.objectContaining({ partPaymentReviewXeroPaidCents: 5000, lateCashXeroPaymentIds: [] }),
+      });
+      expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: a closed review noted before is not put back on the queue by it", async () => {
+      mockAlreadyCancelledInboundEvent({ ...degraded, paymentStatus: "PENDING", existingCredit: null, paymentXeroInvoiceId: "inv_ib_cancelled" });
+      mocks.manualRefundTaskFindUnique.mockResolvedValue(review({
+        status: "DISMISSED", completedAt: new Date("2026-06-20T00:00:00.000Z"), completedByMemberId: "treasurer_1",
+        partPaymentReviewXeroPaidAt: new Date("2026-06-19T00:00:00.000Z"), partPaymentReviewXeroPaidCents: 2000,
+      }));
+      mocks.manualRefundTaskUpdateMany.mockResolvedValue({ count: 1 });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: a group is not settled on it, and officers are told the amount could not be read", async () => {
+      mockGroupInvoice(degraded.invoiceOverpayments, { id: "settle_floor", status: "PENDING" });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      expect(mocks.applyGroupSettlementFromInvoice).not.toHaveBeenCalled();
+      expect(sendAdminPaymentFailureAlert).toHaveBeenCalledWith(
+        expect.objectContaining({ errorMessage: expect.stringContaining("could not be read exactly (at least $50.00)") }),
+        CLUB_FORMAT_TEST,
+      );
+    });
+
+    // Money may be sitting on an invoice no settlement is waiting for, so an answer
+    // that proves nothing is read again (`INV-PAY-026`), never dropped without a word.
+    const zeroApplied = [{ overpaymentID: "xover_zero", appliedAmount: 0 }];
+    const groupInvoices: [string, Record<string, unknown> | null][] = [
+      ["its settlement stopped using", null],
+      ["a card had already settled", { id: "settle_floor", status: "SUCCEEDED", stripePaymentIntentId: "pi_group" }],
+      ["is still to settle its group", { id: "settle_floor", status: "PENDING", stripePaymentIntentId: null }],
+    ];
+    it.each(groupInvoices)("MUTATION: a group invoice %s fails its event when no cash was read, to be read again", async (_name, settlement) => {
+      mockGroupInvoice(zeroApplied, settlement);
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 0, failed: 1 });
+
+      expect(mocks.applyGroupSettlementFromInvoice).not.toHaveBeenCalled();
+      expect(mocks.inboundUpdate).toHaveBeenCalledWith({
+        where: { id: "evt_settle_floor" },
+        data: expect.objectContaining({ status: "FAILED", errorMessage: expect.stringContaining("group settlement settle_floor without cash evidence") }),
+      });
+    });
+
+    // ALP-1287: Xero gave a paid total the app cannot read, so an empty payment list proves nothing.
+    it.each(groupInvoices)("MUTATION: a group invoice %s fails its event on a paid total that cannot be read", async (_name, settlement) => {
+      mockGroupInvoice([], settlement, { amountPaid: "50", payments: [] });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 0, failed: 1 });
+
+      expect(mocks.applyGroupSettlementFromInvoice).not.toHaveBeenCalled();
+      expect(mocks.inboundUpdate).toHaveBeenCalledWith({
+        where: { id: "evt_settle_floor" },
+        data: expect.objectContaining({ status: "FAILED", errorMessage: expect.stringContaining("group settlement settle_floor without cash evidence") }),
+      });
+    });
+
+    it.each([
+      ["its settlement stopped using", null, "after the settlement stopped using it"],
+      ["a card had already settled", { id: "settle_floor", status: "SUCCEEDED", stripePaymentIntentId: "pi_group" }, "already been settled by card"],
+    ])("a group invoice %s still tells officers of the money that was read", async (_name, settlement, message) => {
+      mockGroupInvoice(degraded.invoiceOverpayments, settlement);
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      expect(sendAdminPaymentFailureAlert).toHaveBeenCalledWith(
+        expect.objectContaining({ errorMessage: expect.stringContaining(message) }),
+        CLUB_FORMAT_TEST,
+      );
+    });
+
+    it("MUTATION: a group this same invoice already settled has nothing to read again", async () => {
+      mockGroupInvoice(zeroApplied, { id: "settle_floor", status: "SUCCEEDED", stripePaymentIntentId: null });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject(succeeded);
+
+      expect(sendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+    });
+
+    // Read as cash it would credit the whole booking: a $0 document proves none (`INV-PAY-025`).
+    const unreadableTotal = { amountPaid: "0.00" as unknown as number };
+    it.each([
+      ["an overpayment applied at zero beside no payment fields", { invoicePayments: null, invoiceOverpayments: zeroApplied }],
+      ["an overpayment applied at zero beside a paid total that cannot be read", { ...unreadableTotal, invoicePayments: null, invoiceOverpayments: zeroApplied }],
+      ["the same with an empty payment list", { ...unreadableTotal, invoicePayments: [], invoiceOverpayments: zeroApplied }],
+      ["a paid total that cannot be read and an empty payment list (ALP-1287)", { ...unreadableTotal, invoicePayments: [] }],
+    ])("MUTATION: %s credits nothing: the event fails, to be read again", async (_name, fields) => {
+      mockAlreadyCancelledInboundEvent({ ...fields, paymentStatus: "PENDING", existingCredit: null });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 0, failed: 1 });
+
+      expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
+      expect(mocks.paymentTransactionUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.inboundUpdate).toHaveBeenCalledWith({
+        where: { id: "evt_ib_cancelled" },
+        data: expect.objectContaining({ status: "FAILED", errorMessage: expect.stringContaining("cash evidence") }),
+      });
+    });
   });
 
   it("settles when the invoice was cleared by an operator-applied overpayment (#1435)", async () => {
