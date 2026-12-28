@@ -1749,6 +1749,18 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     expect(mocks.logError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ err: broken, taskId: "task-1" }), expect.any(String));
   });
 
+  it("MUTATION: ALP-1223: the invoice was read in full, so there is nothing to add: the door's own failure is passed on, not turned into a 409", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
+    mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
+    mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValueOnce("read");
+    const broken = new Error("connection dropped");
+    const door = closureDoor();
+    door.mockImplementationOnce(async () => { throw broken; });
+
+    await expect(finishing(door)).rejects.toBe(broken);
+    expect(mocks.logError).not.toHaveBeenCalled();
+  });
+
   it("the retry's own refusal is passed through unchanged", async () => {
     const refusal = new Error("This refund has already been dealt with.");
     const door = closureDoor();

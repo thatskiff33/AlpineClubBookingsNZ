@@ -338,7 +338,8 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
   try {
     return await door();
   } catch (error) {
-    if (!invoiceReread && !(error instanceof UnfinishedReopenError)) throw error;
+    // Nothing to add: no reading was due, or it was in full. The door's own failure stands, a busy or broken database included.
+    if ((!invoiceReread || invoiceReread === "read") && !(error instanceof UnfinishedReopenError)) throw error;
     // ALP-1136: the app closed it again, so the officer is told here when its invoice is not read yet, whatever stopped the door: no email may follow (ALP-1223).
     const { message, status } = error instanceof ManualBookingPaymentError ? error : { message: UNFINISHED_REOPEN_RACED_MESSAGE, status: 409 };
     if (!(error instanceof ManualBookingPaymentError || error instanceof UnfinishedReopenError)) logger.error({ err: error, taskId }, "A refund task's door failed after the app closed the task again");
