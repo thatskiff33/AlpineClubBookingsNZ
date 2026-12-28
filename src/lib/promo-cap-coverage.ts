@@ -1,3 +1,4 @@
+import { joinNames } from "@/lib/join-names";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import type { PromoCapCoverage } from "@/lib/promo";
@@ -21,18 +22,6 @@ export interface PromoCoverageNotice {
   retainedNames: string[];
   excludedNames: string[];
   message: string;
-}
-
-/**
- * "Ann", "Ann and Bob", "Ann, Bob and Cal" — the way a person would say it.
- */
-export function joinNames(names: string[]): string {
-  if (names.length === 0) return "";
-  const [firstName] = names;
-  if (names.length === 1 && firstName) return firstName;
-  const lastName = names[names.length - 1];
-  if (!lastName) return "";
-  return `${names.slice(0, -1).join(", ")} and ${lastName}`;
 }
 
 /**

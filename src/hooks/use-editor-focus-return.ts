@@ -84,7 +84,7 @@ function isRadioTabSkips(element: HTMLElement) {
  * roving ARIA radio group. A native radio group gets Tab's own rule instead
  * ({@link isRadioTabSkips}), since every native radio has `tabIndex` 0.
  */
-function isEditableControl(element: Element): element is HTMLElement {
+export function isEditableControl(element: Element): element is HTMLElement {
   if (!isHTMLElement(element)) return false;
   if (!element.matches(EDITABLE_CONTROL_SELECTOR)) return false;
   if (element.matches(":disabled")) return false;
