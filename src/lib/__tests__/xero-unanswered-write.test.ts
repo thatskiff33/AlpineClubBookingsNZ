@@ -80,10 +80,10 @@ describe("a create Xero never answered (ALP-1198)", () => {
     expect(await findUnansweredCreateHolding(copy)).toMatchObject({ id: "first" });
   });
 
-  it("MUTATION: is settled by an officer's retry that succeeded since, not by one that is queued, failed or came before", async () => {
+  it("MUTATION: is settled by an officer's retry that succeeded since, not by one that is queued, failed, came before or was pressed before it was sent", async () => {
     db.rows = [unanswered("first"), requeueOf("first")];
     expect(await findUnansweredCreateHolding(copy)).toBeNull();
-    for (const over of [{ status: "PENDING", completedAt: null }, { status: "FAILED" }, { completedAt: at(0) }]) {
+    for (const over of [{ status: "PENDING", completedAt: null }, { status: "FAILED" }, { completedAt: at(0) }, { createdAt: at(-1) }]) {
       db.rows = [unanswered("first"), requeueOf("first", over)];
       expect(await findUnansweredCreateHolding(copy)).toMatchObject({ id: "first" });
     }
