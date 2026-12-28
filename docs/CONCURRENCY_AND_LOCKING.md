@@ -1640,11 +1640,10 @@ the gap's own invoice still does not stand it raises the treasurer's one
 
 Between the two the check asks whether that task was ever raised for this
 invoice, resolved or not (`findPrimaryInvoiceReviewTask`). If so it queues
-nothing, since the treasurer may have billed the gap by hand; a gap larger than
-any task named raises a further one. **That lookup holds no key**: two checks of
-one booking at once, with the other invoice withdrawn between them, could raise
-the task in one and queue the gap in the other. That
-needs two runs of the same create and a withdrawal in the same moment, and the
+nothing, since the treasurer may have billed the gap by hand. **That lookup
+holds no key**: two checks of one booking at once, with the other invoice
+withdrawn between them, could raise the task in one and queue the gap in the
+other. That needs two runs of the same create and a withdrawal in the same moment, and the
 task raised beside another invoice (`anotherInvoiceForChange`) tells the
 treasurer to wait for an invoice on its way before billing.
 
@@ -1652,7 +1651,7 @@ A mark made after the check is the officer's own act, as for any failed invoice.
 `INV-LOCK-003`), and no Xero call under a key. Proven against real PostgreSQL by
 `primary-invoice-edit-race.realdb.test.ts`: each mark, on the gap's row and on its
 Retry's, a refused row that is then retried, a withdrawn one, one that ended with
-no invoice, and a gap the treasurer was already told of, the same or larger.
+no invoice, and a gap the treasurer was already told of.
 
 ### Supplementary invoice anchor: the change-capture receipt and its planning gate (#3953)
 

@@ -23,7 +23,7 @@
  * is its own, so it neither dedups against nor is counted with the create. It
  * is anchored on the booking (`localModel` `Booking`) so the booking shows it.
  * One per invoice and direction: a re-run of the check finds the first and
- * raises no second, unless the gap is larger than any task named (ALP-1257).
+ * raises no second.
  */
 import type { ClubFormat } from "@/lib/club-format";
 import { storedShortBookingId } from "@/lib/booking-reference";
@@ -32,7 +32,6 @@ import { LOOK_IN_XERO_FIRST, MARK_BEFORE_RAISING_FOR_CHANGES, withCard } from "@
 import { prisma } from "@/lib/prisma";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { formatCents } from "@/lib/utils";
-import { asRecord, readNumber } from "@/lib/xero-json";
 import { PRIMARY_INVOICE_REVIEW_CODES } from "@/lib/xero-operation-error-codes";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
@@ -64,37 +63,24 @@ interface PrimaryInvoiceReviewWording {
   cardAlreadyTaken?: boolean;
 }
 
-/** An invoice of the app's own for one of the changes may still go out: said before the treasurer bills by hand. */
-const WAIT_OR_MARK_FIRST = `If one is on its way, wait for it to finish. ${MARK_BEFORE_RAISING_FOR_CHANGES}`;
-
-/**
- * What the treasurer reads in the panel. Plain figures, no member details.
- * `earlierTaskCents` (ALP-1257) is what an earlier, smaller task for the same
- * invoice named: the app cannot see what was done by hand for it, so that comes
- * before the amount. For a shortfall the app's own invoice for one of the changes
- * may still go out, so it is marked or waited for before anything is billed.
- */
-export function primaryInvoiceReviewMessage(input: PrimaryInvoiceReviewWording & { earlierTaskCents?: number }, format: ClubFormat): string {
-  const text = gapSentence(input, input.earlierTaskCents === undefined ? "no change could carry the difference" : "the app raised no invoice for the difference because of that earlier task", format);
-  const message = input.kind === "UNDERBILLED" && input.cardAlreadyTaken ? withCard(text) : text;
-  if (input.earlierTaskCents === undefined) return message;
-  const earlier = formatCents(Math.abs(input.earlierTaskCents), format);
-  const stillGoing = input.kind === "UNDERBILLED" && !input.anotherInvoiceForChange ? `${WAIT_OR_MARK_FIRST} ` : "";
-  return `An earlier task for this same invoice named ${earlier}. Look in Xero first for what was done by hand for that one, and for any other invoice for those changes: each counts towards the larger amount named here, so do only the rest. ${stillGoing}${message}`;
+/** What the treasurer reads in the panel. Plain figures, no member details. */
+export function primaryInvoiceReviewMessage(input: PrimaryInvoiceReviewWording, format: ClubFormat): string {
+  const text = gapSentence(input, format);
+  return input.kind === "UNDERBILLED" && input.cardAlreadyTaken ? withCard(text) : text;
 }
 
-function gapSentence(input: PrimaryInvoiceReviewWording, whyNotBilled: string, format: ClubFormat): string {
+function gapSentence(input: PrimaryInvoiceReviewWording, format: ClubFormat): string {
   const reference = `Booking ${storedShortBookingId(input.bookingId)}`;
   const amount = formatCents(Math.abs(input.gapCents), format);
   if (input.kind === "UNDERBILLED" && input.keptInvoiceBillsChange) {
     return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices and bill in Xero whatever part of ${amount} that invoice does not already bill, then choose Resolve (fixed in Xero).`;
   }
   if (input.kind === "UNDERBILLED" && input.anotherInvoiceForChange) {
-    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, failed and may still be retried, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. ${LOOK_IN_XERO_FIRST} ${WAIT_OR_MARK_FIRST} Then check Xero for that invoice and bill by hand only whatever part of ${amount} it does not cover. Once that is billed, mark every failed operation for those changes resolved, then choose Resolve (fixed in Xero).`;
+    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, failed and may still be retried, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. ${LOOK_IN_XERO_FIRST} If one is on its way, wait for it to finish. ${MARK_BEFORE_RAISING_FOR_CHANGES} Then check Xero for that invoice and bill by hand only whatever part of ${amount} it does not cover. Once that is billed, mark every failed operation for those changes resolved, then choose Resolve (fixed in Xero).`;
   }
   return input.kind === "OVERBILLED"
     ? `The primary Xero invoice for ${reference} bills ${amount} more than the booking is worth: the booking was changed while the invoice was being raised. ${settledSentence(input.settledBy, format)}Check the invoice and raise a credit note for ${amount} in Xero if one is due, then choose Resolve (fixed in Xero).`
-    : `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and ${whyNotBilled}. Check the invoice and bill ${amount} in Xero if it is due, then choose Resolve (fixed in Xero).`;
+    : `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and no change could carry the difference. Check the invoice and bill ${amount} in Xero if it is due, then choose Resolve (fixed in Xero).`;
 }
 
 /** How the reductions behind an overcharge settled their own money (review M5). */
@@ -125,33 +111,27 @@ function settledSentence(settledBy: ReductionSettlement | undefined, format: Clu
 
 /**
  * ALP-1257: the task already raised for this invoice and direction, RESOLVED OR
- * NOT, that names the most; null where none was. A treasurer once told of a gap
- * may have billed it by hand, which the app cannot see, so the gap check asks
- * this before it queues an invoice of its own.
+ * NOT; null where none was. A treasurer once told of a gap may have billed it by
+ * hand, which the app cannot see, so the gap check asks this before it queues an
+ * invoice of its own.
  */
 export async function findPrimaryInvoiceReviewTask(input: {
   kind: PrimaryInvoiceReviewKind;
   bookingId: string;
   xeroInvoiceId: string;
-}): Promise<{ operationId: string; gapCents: number | null } | null> {
-  const rows = await prisma.xeroSyncOperation.findMany({
+}): Promise<{ id: string } | null> {
+  return prisma.xeroSyncOperation.findFirst({
     where: {
       correlationKey: primaryInvoiceReviewCorrelationKey(input),
       entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE,
       operationType: PRIMARY_INVOICE_REVIEW_OPERATION_TYPE,
     },
-    select: { id: true, requestPayload: true },
+    select: { id: true },
   });
-  const [largest] = rows
-    .map((row) => ({ operationId: row.id, gapCents: readNumber(asRecord(row.requestPayload)?.gapCents) }))
-    .sort((left, right) => Math.abs(right.gapCents ?? 0) - Math.abs(left.gapCents ?? 0) || (left.operationId < right.operationId ? -1 : 1));
-  return largest ?? null;
 }
 
 /**
- * Raises the task, or finds the one an earlier run raised. Returns its id. A gap
- * larger than the one named before raises a further task under the same key, so
- * the difference is never silent (ALP-1257).
+ * Raises the task, or finds the one an earlier run raised. Returns its id.
  *
  * ONE ATOMIC INSERT, written by hand rather than through the operation
  * helpers, because neither fits: `startXeroSyncOperation` cannot write the
@@ -163,16 +143,14 @@ export async function findPrimaryInvoiceReviewTask(input: {
  * helper's would be (`redactSensitiveText`), and the row sets no `xeroObjectUrl`
  * (`xero-object-url-write-guard.test.ts`).
  * Two runs racing past the lookup could each write one; the panel groups rows
- * by correlation key and shows the latest, so a duplicate reads as one task.
+ * by correlation key and shows the latest, so a duplicate reads as one task
+ * until one of the two is resolved: the other then shows on its own, still open.
  */
 export async function raisePrimaryInvoiceReviewTask(
   input: PrimaryInvoiceReviewWording & { xeroInvoiceId: string; figures: Record<string, unknown>; createdByMemberId?: string },
 ): Promise<{ operationId: string; alreadyRaised: boolean }> {
-  const correlationKey = primaryInvoiceReviewCorrelationKey(input);
-  const earlier = await findPrimaryInvoiceReviewTask(input);
-  if (earlier && (earlier.gapCents === null || Math.abs(input.gapCents) <= Math.abs(earlier.gapCents))) {
-    return { operationId: earlier.operationId, alreadyRaised: true };
-  }
+  const existing = await findPrimaryInvoiceReviewTask(input);
+  if (existing) return { operationId: existing.id, alreadyRaised: true };
 
   const now = new Date();
   const created = await prisma.xeroSyncOperation.create({
@@ -183,10 +161,10 @@ export async function raisePrimaryInvoiceReviewTask(
       localModel: "Booking",
       localId: input.bookingId,
       status: "FAILED",
-      correlationKey,
+      correlationKey: primaryInvoiceReviewCorrelationKey(input),
       replayable: false,
       lastErrorCode: PRIMARY_INVOICE_REVIEW_CODES[input.kind],
-      lastErrorMessage: redactSensitiveText(primaryInvoiceReviewMessage({ ...input, earlierTaskCents: earlier?.gapCents ?? undefined }, await getClubFormat())),
+      lastErrorMessage: redactSensitiveText(primaryInvoiceReviewMessage(input, await getClubFormat())),
       requestPayload: sanitizeForJson({
         kind: input.kind,
         bookingId: input.bookingId,

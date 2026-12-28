@@ -6193,7 +6193,7 @@ primary booking invoice create saves its link -> worth gap check (#3980,
   overcharge, or a shortfall no marked edit anchors -> REVIEW operation
     PRIMARY_INVOICE_WORTH_GAP written FAILED, replayable false (Retry
     refused) -> treasurer acts in Xero, then Resolve (fixed in Xero); one per
-    booking, invoice and direction, and a further one for a larger gap
+    booking, invoice and direction
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured
   change its recorded cash does not cover (before its gap check) ->

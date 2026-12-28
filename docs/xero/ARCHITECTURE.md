@@ -5063,10 +5063,9 @@ recorded fee), not its fee alone:
   the panel as an active failure, Retry refuses it, and the treasurer closes it
   with **Resolve (fixed in Xero)** (`INV-INT-025`) once they have acted. Its own
   correlation key, one per booking, invoice and direction, means a re-run
-  raises no second task for the same or a smaller gap, and no invoice or
-  credit-note query mistakes it for a document's operation. The
-  booking-vs-Xero repair pass expects no invoice or note of a marked edit's own
-  (`xero-booking-repair-classify.ts`), so it never
+  raises no second task and no invoice or credit-note query mistakes it for a
+  document's operation. The booking-vs-Xero repair pass expects no invoice or
+  note of a marked edit's own (`xero-booking-repair-classify.ts`), so it never
   raises one beside the task, nor says the invoice "already bills" an edit that
   landed mid-create.
 - **Retry-safe.** A run that dies after saving the link is re-driven through
@@ -5077,11 +5076,9 @@ recorded fee), not its fee alone:
   no invoice, is queued afresh (`readQueuedGapInvoiceCovering`, ALP-1257). No
   other edit's queued figure is raised. A task already raised, resolved or not,
   is found, not raised again, and no invoice is queued after it
-  (`findPrimaryInvoiceReviewTask`): the treasurer may have billed it by hand. A
-  gap larger than any task named raises a further task, which opens with what the
-  earlier one named. Where a card payment the primary did not record holds the
-  whole shortfall, the task says not to ask the member again
-  (`readPrimaryInvoiceGapCash`). `explainXeroFailure` shows the task's message
+  (`findPrimaryInvoiceReviewTask`): the treasurer may have billed it by hand.
+  Where a card payment the primary did not record holds the whole shortfall, the
+  task says not to ask the member again (`readPrimaryInvoiceGapCash`). `explainXeroFailure` shows the task's message
   whole, before it matches any wording (`PRIMARY_INVOICE_REVIEW_CODES`). A run that dies after recording its Stripe
   payment but before saving the link re-creates under the same keys; where the
   invoice Xero returns already

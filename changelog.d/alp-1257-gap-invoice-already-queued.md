@@ -10,9 +10,8 @@
   booking's first invoice operation runs, and one that has finished normally does not
   run again. A failed one that can still be retried is left for its **Retry**, and no
   second invoice is queued beside it. Once the treasurer has been given the task,
-  resolved or not, the app never queues an invoice for that difference; if it is
-  later measured larger, a further task says so. Where the app can tell that a card
-  payment no invoice has recorded holds the whole difference, the task says not to ask
-  the member to pay again. Xero Operations now shows that task's whole message. Extra
+  resolved or not, the app never queues an invoice for that difference. Where the
+  app can tell that a card payment no invoice has recorded holds the whole
+  difference, the task says not to ask the member to pay again. Xero Operations now shows that task's whole message. Extra
   invoices marked before the upgrade get no task on their own: see the after-deploy
   step (ALP-1257).

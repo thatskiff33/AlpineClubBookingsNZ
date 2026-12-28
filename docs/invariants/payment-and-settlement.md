@@ -1867,8 +1867,10 @@ refunded total it corrects).
   primary left, else unpaid. Otherwise, or for an overcharge, one Xero
   Operations task, as where another invoice for an edit went or may go
   (ALP-1125); never an automatic credit note. The gap's own refused invoice
-  keeps it until marked. A task raised, even resolved, bars queuing; a larger
-  gap raises another (ALP-1257).
+  keeps it until marked; one withdrawn, or ended with no invoice, is queued
+  afresh. Once a shortfall's task was raised for that first invoice, even
+  resolved, the app queues none; an officer's Retry of the gap's refused,
+  unmarked invoice is not barred (ALP-1257).
 - **Limits.** `INV-PAY-139` records a card capture of the anchor's ask. Other
   link writers store no figures: an edit just before one is unmeasured;
   a create finding one's link hands any gap to the treasurer. No payment row,

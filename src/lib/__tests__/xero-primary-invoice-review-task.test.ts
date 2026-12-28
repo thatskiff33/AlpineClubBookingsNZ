@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  xeroSyncOperation: { findMany: vi.fn(), create: vi.fn() },
+  xeroSyncOperation: { findFirst: vi.fn(), create: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: mocks.xeroSyncOperation } }));
 vi.mock("@/lib/club-format-settings", async () => {
@@ -30,7 +30,7 @@ import { withCard } from "@/lib/xero-supplementary-invoice-refusals";
 describe("the primary invoice's Xero Operations task (#3980)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.xeroSyncOperation.findMany.mockResolvedValue([]);
+    mocks.xeroSyncOperation.findFirst.mockResolvedValue(null);
     mocks.xeroSyncOperation.create.mockResolvedValue({ id: "op_review" });
   });
 
@@ -65,76 +65,35 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     expect(mocks.xeroSyncOperation.create.mock.calls[0][0].data).not.toHaveProperty("idempotencyKey");
   });
 
-  it("is raised once: a re-run finds the first and writes nothing", async () => {
-    mocks.xeroSyncOperation.findMany.mockResolvedValue([{ id: "op_first", requestPayload: { gapCents: 8_000 } }]);
+  it.each([
+    ["the same gap", 8_000],
+    ["a larger figure", 12_000],
+  ])("is raised once: a re-run with %s finds the first and writes nothing", async (_case, gapCents) => {
+    mocks.xeroSyncOperation.findFirst.mockResolvedValue({ id: "op_first" });
     await expect(
       raisePrimaryInvoiceReviewTask({
         kind: "UNDERBILLED",
         bookingId: "booking_1",
         xeroInvoiceId: "inv_1",
-        gapCents: 8_000,
+        gapCents,
         figures: {},
       }),
     ).resolves.toEqual({ operationId: "op_first", alreadyRaised: true });
-    expect(mocks.xeroSyncOperation.findMany).toHaveBeenCalledWith({
+    expect(mocks.xeroSyncOperation.findFirst).toHaveBeenCalledWith({
       where: {
         correlationKey: "primary-invoice-review:underbilled:booking_1:inv_1",
         entityType: "REVIEW",
         operationType: "PRIMARY_INVOICE_WORTH_GAP",
       },
-      select: { id: true, requestPayload: true },
+      select: { id: true },
     });
     expect(mocks.xeroSyncOperation.create).not.toHaveBeenCalled();
-  });
-
-  describe("a gap checked again after a task was raised (ALP-1257)", () => {
-    const again = (gapCents: number) =>
-      raisePrimaryInvoiceReviewTask({ kind: gapCents < 0 ? "OVERBILLED" : "UNDERBILLED", bookingId: "abcdefgh-1", xeroInvoiceId: "inv_1", gapCents, figures: {} });
-    const raised = (...gaps: Array<number | undefined>) =>
-      mocks.xeroSyncOperation.findMany.mockResolvedValue(gaps.map((gapCents, at) => ({ id: `op_${at + 1}`, requestPayload: gapCents === undefined ? {} : { gapCents } })));
-
-    it.each([
-      ["the same gap", [8_000], 8_000, "op_1"],
-      ["a smaller gap", [8_000], 7_999, "op_1"],
-      ["a gap the larger of two tasks named, whichever was read first", [8_000, 12_000], 12_000, "op_2"],
-      ["a gap the larger of two tasks named, read the other way", [12_000, 8_000], 12_000, "op_1"],
-      ["the same overcharge", [-5_000], -5_000, "op_1"],
-      ["a task that kept no figure", [undefined], 8_000, "op_1"],
-    ] as const)("%s is that task's: nothing is written", async (_case, gaps, gapCents, operationId) => {
-      raised(...gaps);
-      await expect(again(gapCents)).resolves.toEqual({ operationId, alreadyRaised: true });
-      expect(mocks.xeroSyncOperation.create).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      [[8_000], 12_000, "An earlier task for this same invoice named $80.00."],
-      [[8_000, 10_000], 12_000, "An earlier task for this same invoice named $100.00."],
-      [[-5_000], -5_001, "An earlier task for this same invoice named $50.00."],
-    ] as const)("MUTATION: tasks for %j cents do not answer for %i: a further one says what the last named, first", async (gaps, gapCents, opening) => {
-      raised(...gaps);
-      await expect(again(gapCents)).resolves.toEqual({ operationId: "op_review", alreadyRaised: false });
-      const { data } = mocks.xeroSyncOperation.create.mock.calls[0][0];
-      expect(data).toMatchObject({ status: "FAILED", replayable: false, requestPayload: expect.objectContaining({ gapCents }) });
-      expect(data.lastErrorMessage.startsWith(`${opening} Look in Xero first for what was done by hand`)).toBe(true);
-    });
-
-    it("the further task never says that no change could carry the difference", () => {
-      expect(primaryInvoiceReviewMessage({ kind: "UNDERBILLED", bookingId: "abcdefgh-1", gapCents: 12_000, earlierTaskCents: 8_000 }, CLUB_FORMAT_TEST)).toBe(
-        "An earlier task for this same invoice named $80.00. Look in Xero first for what was done by hand for that one, and for any other invoice for those changes: each counts towards the larger amount named here, so do only the rest. If one is on its way, wait for it to finish. Before you raise anything by hand, press Mark non-replayable on every failed operation for those booking changes in Xero Operations, so that none of them can be sent again beside yours. Leave a PARTIAL one: its invoice is already in Xero. An amount settled after that on one of them is billed on an invoice of its own or left to an officer in the booking's history, never added to the part you marked. Check Xero for what the app sent. The primary Xero invoice for Booking abcdefgh bills $120.00 less than the booking is worth: the booking was changed while the invoice was being raised, and the app raised no invoice for the difference because of that earlier task. Check the invoice and bill $120.00 in Xero if it is due, then choose Resolve (fixed in Xero).",
-      );
-    });
-  });
-
-  it("MUTATION ALP-1257: a further shortfall task says once to wait for or mark the app's own invoice first; an overcharge's bills nothing, so it does not", () => {
-    const says = (over: object) => primaryInvoiceReviewMessage({ kind: "UNDERBILLED", bookingId: "abcdefgh-1", gapCents: 5_000, earlierTaskCents: 3_000, ...over }, CLUB_FORMAT_TEST).split("If one is on its way, wait for it to finish. Before you raise anything by hand, press Mark non-replayable").length - 1;
-    expect([says({}), says({ anotherInvoiceForChange: true }), says({ kind: "OVERBILLED", gapCents: -5_000 })]).toEqual([1, 1, 0]);
   });
 
   it.each([
     ["nothing else is out", {}],
     ["another invoice is out", { anotherInvoiceForChange: true }],
     ["a kept late card payment's invoice bills the change", { keptInvoiceBillsChange: true }],
-    ["an earlier task named less", { earlierTaskCents: 5_000 }],
   ])("MUTATION ALP-1257: where a card payment already holds the shortfall and %s, says not to ask the member again", (_case, over) => {
     const task = { kind: "UNDERBILLED" as const, bookingId: "abcdefgh-1", gapCents: 8_000, ...over };
     expect(primaryInvoiceReviewMessage({ ...task, cardAlreadyTaken: true }, CLUB_FORMAT_TEST)).toBe(withCard(primaryInvoiceReviewMessage(task, CLUB_FORMAT_TEST)));
@@ -145,9 +104,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     ["a shortfall", "UNDERBILLED", {}],
     ["another invoice is out", "UNDERBILLED", { anotherInvoiceForChange: true }],
     ["a kept late card payment's invoice bills the change", "UNDERBILLED", { keptInvoiceBillsChange: true }],
-    ["an earlier task named less", "UNDERBILLED", { earlierTaskCents: 5_000 }],
     ["an overcharge", "OVERBILLED", {}],
-    ["a larger overcharge", "OVERBILLED", { earlierTaskCents: -5_000 }],
   ] as const)("MUTATION ALP-1257: the Xero panel shows the whole task and never calls it paid: %s", (_case, kind, over) => {
     for (const cardAlreadyTaken of [false, true]) {
       const message = primaryInvoiceReviewMessage({ kind, bookingId: "abcdefgh-1", gapCents: kind === "UNDERBILLED" ? 8_000 : -8_000, cardAlreadyTaken, ...over }, CLUB_FORMAT_TEST);

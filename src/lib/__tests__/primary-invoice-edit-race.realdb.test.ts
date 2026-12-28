@@ -810,7 +810,7 @@ async function reviewTasks() {
         expect(billedCents()).toEqual([]);
       }, 60_000);
 
-      it("MUTATION: a gap now $50.00 larger is a further task that names the first, once, and still queues nothing", async () => {
+      it("MUTATION: a second check that measures $50.00 more finds that same task, raises no second and queues nothing", async () => {
         const task = await billedByHand();
         const { readPrimaryInvoiceFeeAtLink } = await import("@/lib/xero-primary-invoice-gap-anchors");
         const { atLink, operationId } = (await readPrimaryInvoiceFeeAtLink(BOOKING_ID, INVOICE_ID))!;
@@ -823,9 +823,7 @@ async function reviewTasks() {
 
         await driveAgain();
         await driveAgain();
-        const further = (await reviewTasks()).filter((row) => row.id !== task);
-        expect(further).toMatchObject([{ status: "FAILED", manuallyResolvedAt: null, lastErrorCode: "PRIMARY_INVOICE_UNDERBILLED", requestPayload: { gapCents: GUEST_CENTS + 5_000 } }]);
-        expect(further[0].lastErrorMessage).toMatch(/^An earlier task for this same invoice named \$100\.00\. .*bills \$150\.00 less/);
+        expect(await reviewTasks()).toMatchObject([{ id: task, manuallyResolvedAt: expect.any(Date), requestPayload: { gapCents: GUEST_CENTS } }]);
         expect((await attempts()).map((row) => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
         expect(billedCents()).toEqual([]);
       }, 60_000);

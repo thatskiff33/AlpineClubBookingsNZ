@@ -583,7 +583,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
   }
 
   // ALP-1257: a treasurer once told of this shortfall may have billed it by hand, which the app cannot see, so it is never
-  // queued after that. The same task answers for it, or, for a larger gap than it named, a further one.
+  // queued after that. The same task answers for it.
   if (await findPrimaryInvoiceReviewTask({ kind: "UNDERBILLED", bookingId, xeroInvoiceId: atLink.xeroInvoiceId })) {
     return raiseReview(
       "UNDERBILLED",
