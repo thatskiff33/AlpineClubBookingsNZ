@@ -394,8 +394,11 @@ export async function DELETE(
       );
     }
 
+    const booking = memberBookingReply(result.booking);
+    // A linked guest taking themselves off: the figures are the owner's, not theirs.
+    if (managementRole !== "ADMIN" && session.user.id !== result.memberId) return NextResponse.json({ booking });
     return NextResponse.json({
-      booking: memberBookingReply(result.booking),
+      booking,
       priceDiffCents: result.priceDiffCents,
       refundAmountCents: result.refundAmountCents,
       accountCreditAmountCents: result.accountCreditAmountCents,
@@ -405,9 +408,7 @@ export async function DELETE(
       additionalAmountCents: result.additionalAmountCents,
       billedToOrganiserCents: result.billedToOrganiserCents, // #4299: the organiser was invoiced, not this member
       // The payer is the booking owner. Hand the client secret only to them
-      // (or an admin acting on their behalf); a linked guest self-removing
-      // must not receive a secret for someone else's payment — the owner
-      // completes it from their booking page instead.
+      // (or an admin acting on their behalf).
       additionalPaymentClientSecret:
         session.user.id === result.memberId ||
         authorizationRoleFromAccessRoles(session.user) === "ADMIN"

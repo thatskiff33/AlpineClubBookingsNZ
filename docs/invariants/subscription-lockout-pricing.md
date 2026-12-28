@@ -1108,8 +1108,9 @@ The rules are:
   booking and group-booking route, and each `booking-*` module it imports, takes
   its reply functions from `member-booking-reply.ts`, whose types refuse a body
   naming an officer-only field. A save answers with the booking's id and status
-  and the edit's own figures. `booking-no-emails-ui-contract.test.ts` enforces
-  the page's gating and that import over the AST.
+  and the edit's own figures, or the id and status alone to a guest leaving
+  another member's booking. `booking-no-emails-ui-contract.test.ts` enforces the
+  page's gating and that import over the AST.
 
 ### INV-LOCKOUT-067
 

@@ -134,6 +134,7 @@ function makeResult(overrides: Record<string, unknown> = {}) {
     paymentStatus: "PAID",
     paymentId: "pay_1",
     paymentCustomerId: null,
+    memberId: "m1",
     memberEmail: "m@example.com",
     memberName: "Sam Lee",
     promoRemoved: false,
