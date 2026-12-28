@@ -148,7 +148,7 @@ async function run(debt: { id: string }) {
 }
 /** It failed once and waits for its retry, which takes the reading: nobody is sending it now. A row as raised may be its door's. */
 const waits = (debt: { id: string }) => db.paymentRecoveryOperation.update({ where: { id: debt.id }, data: { status: "FAILED", attempts: 1, nextRetryAt: new Date(seconds(600) * 1000) } });
-const rowOf = (id: string) => db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id }, select: { status: true, allocationPlan: true, lastError: true } });
+const rowOf = (id: string) => db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id }, select: { status: true, allocationPlan: true, lastError: true, updatedAt: true } });
 const stillOwed = async (paid: Paid, id: string) =>
   deadRow.deadCardRefundStillOwed(await db.payment.findUniqueOrThrow({ where: { id: paid.paymentId }, select: deadRow.DEAD_CARD_REFUND_PAYMENT_SELECT }), id).owedCents;
 /** All the payment still owes back by card. */
@@ -784,7 +784,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       });
       const x = provider.dashboard("X", 2, HAND);
       await webhook(paid, [x]);
-      await expect(answer(paid, a, x)).rejects.toThrow("being sent");
+      for (const paysNone of [false, true]) await expect(answer(paid, a, x, { paysNone })).rejects.toThrow("being sent");
       goOn();
       expect(await sending).toBe("succeeded");
       expect([provider.asked, provider.out(), await owedOnPayment(paid)]).toEqual([[keyOf(a, OWED)], OWED + HAND, 0]);

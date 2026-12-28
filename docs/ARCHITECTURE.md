@@ -1207,7 +1207,7 @@ only under the same finance:view gate. Most have an Undo that posts to the same
 `.../dashboard-answer` route: `finance:edit` and a recent sign-in.
 An officer's answer there also settles the card refunds held on that refund
 (ALP-1203, `INV-PAY-190`). `planAnswer` (`src/lib/card-refund-answer-plan.ts`)
-decides, and both the dialog (`answerOptionsFor`) and the write
+decides, and both the dialog (`withAnswerOptions`) and the write
 (`src/lib/card-refund-answer-settlement.ts`) read it, so the officer sees beforehand
 what the app will send. `AnsweredCardRefundsWaitingList` shows what an answer has
 queued and not sent yet (`listAnsweredRefundsWaiting`), each with an Undo.
