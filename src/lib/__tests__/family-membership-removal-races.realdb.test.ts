@@ -94,18 +94,9 @@ const DOORS: Array<{ door: string; memberId: string; prepare: () => Promise<() =
     door: "an accepted invitation",
     memberId: ADULT,
     prepare: async () => {
-      await prisma.familyGroupJoinRequest.create({
-        data: { id: REQUEST, familyGroupId: GROUP, requesterId: PARENT, type: "ADULT_INVITE", invitedMemberId: ADULT },
-        select: { id: true },
-      });
-      const { PUT } = await import("@/app/api/members/family/invitations/route");
+      await requestToFamily({ type: "ADULT_INVITE", invitedMemberId: ADULT });
       return async () => {
-        raceSession.current = { user: { id: ADULT, role: "USER", accessRoles: [], canLogin: true } };
-        const answered = PUT(new NextRequest("http://localhost/api/members/family/invitations", {
-          method: "PUT", body: JSON.stringify({ invitationId: REQUEST, action: "accept" }), headers: { "content-type": "application/json" },
-        }));
-        const response = await answered;
-        expect(response.status, await response.clone().text()).toBe(200);
+        expect(await acceptInvitation()).toBe(200);
         expect(await requestStatus()).toBe("APPROVED");
       };
     },
@@ -152,6 +143,14 @@ const DOORS: Array<{ door: string; memberId: string; prepare: () => Promise<() =
 ];
 
 const OFFICER_SESSION = { user: { id: OFFICER, role: "ADMIN" } };
+
+async function acceptInvitation() {
+  const { PUT } = await import("@/app/api/members/family/invitations/route");
+  raceSession.current = { user: { id: ADULT, role: "USER", accessRoles: [], canLogin: true } };
+  return (await PUT(new NextRequest("http://localhost/api/members/family/invitations", {
+    method: "PUT", body: JSON.stringify({ invitationId: REQUEST, action: "accept" }), headers: { "content-type": "application/json" },
+  }))).status;
+}
 
 async function requestStatus() {
   return (await prisma.familyGroupJoinRequest.findUniqueOrThrow({ where: { id: REQUEST }, select: { status: true } })).status;
@@ -570,6 +569,66 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     expect(await removed).toBe("saved");
     expect(await inFamily(ADULT)).toBe(false);
     expect(await prisma.familyGroup.findUniqueOrThrow({ where: { id: GROUP }, select: { billingMembershipId: true } })).toEqual({ billingMembershipId: null });
+  });
+
+  describe.each(["partner claim", "ADULT_INVITE", "ADULT_REQUEST", "CHILD_REQUEST", "GROUP_CREATE"] as const)("%s into a new family", (door) => {
+    let cancel: () => Promise<unknown>;
+    let join: () => Promise<number>;
+
+    beforeEach(async () => {
+      await prisma.familyGroupMember.deleteMany({ where: door === "GROUP_CREATE" ? { familyGroupId: GROUP } : { memberId: ADULT } });
+      await prisma.member.update({ where: { id: ADULT }, data: {
+        billingFamilyGroupId: null, ageTier: door === "CHILD_REQUEST" ? "CHILD" : "ADULT",
+        canLogin: door !== "ADULT_REQUEST" && door !== "CHILD_REQUEST",
+      } });
+      cancel = await prepareRemover("an approved membership cancellation");
+      if (door === "partner claim") {
+        const claim = await preparePartnerClaim();
+        join = async () => {
+          const result = await claim();
+          return result.ok ? 200 : result.status;
+        };
+      } else if (door === "ADULT_INVITE") {
+        await requestToFamily({ type: door, invitedMemberId: ADULT });
+        join = acceptInvitation;
+      } else {
+        const creating = door === "GROUP_CREATE";
+        await prisma.familyGroupJoinRequest.create({ data: {
+          id: REQUEST, familyGroupId: GROUP, requesterId: creating ? ADULT : PARENT, type: door,
+        } });
+        const { reviewAdminFamilyGroupRequest } = await import("@/lib/admin-family-group-requests-service");
+        join = async () => (await reviewAdminFamilyGroupRequest({
+          adminMemberId: OFFICER,
+          data: { requestId: REQUEST, action: "approve", linkedMemberId: creating ? undefined : ADULT, notifyMember: false },
+        })).init?.status ?? 200;
+      }
+    });
+
+    it("waits for an uncommitted cancellation and rolls back the join", async () => {
+      const removing = gates.hold("after", ({ text, values }) => text.includes("FOR UPDATE NOWAIT") && values.includes(ADULT));
+      const removed = settled(cancel());
+      const pid = await removing.reached;
+      const joined = join();
+      await waitsBehind(pid, joined);
+      removing.release();
+      expect(await removed).toBe("saved");
+      expect(await joined).toBe(door === "ADULT_INVITE" ? 403 : 422);
+      expect(await inFamily(ADULT)).toBe(false);
+      if (door !== "partner claim") expect(await requestStatus()).toBe("PENDING");
+    });
+
+    it("finishes first and the waiting cancellation removes the new membership", async () => {
+      const joining = gates.hold("before", ({ text }) => text.startsWith("UPDATE") &&
+        text.includes(door === "partner claim" ? '"PartnerInviteToken"' : '"FamilyGroupJoinRequest"'));
+      const joined = join();
+      const pid = await joining.reached;
+      const removed = settled(cancel());
+      await waitsBehind(pid, removed);
+      joining.release();
+      expect(await joined).toBe(200);
+      expect(await removed).toBe("saved");
+      expect(await inFamily(ADULT)).toBe(false);
+    });
   });
 
   describe.each(REMOVERS)("$remover takes out the member the family is billed to", ({ prepare, remover }) => {
