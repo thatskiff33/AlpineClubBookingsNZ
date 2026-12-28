@@ -25,6 +25,18 @@ WAITLISTED -> WAITLIST_OFFERED -> CONFIRMED/PAID or WAITLISTED/CANCELLED
 AWAITING_REVIEW -> PENDING or PAYMENT_PENDING (officer approval after quote acceptance, the only writer of this transition, #3415) or CONFIRMED/PAID or CANCELLED
 ```
 
+An unpaid approved request booking stays `PENDING` through an edit that does not
+park it for review, and officer approval releases a parked one to `PENDING`, not
+`PAYMENT_PENDING`, so it keeps its beds and payment deadline (`INV-MOD-013`,
+`INV-MOD-018`; ALP-1255). That release first checks, under the lodge lock, that
+the party still fits its own nights or carries an overbooking stamp
+(`requestBedsAtRelease`). If the lodge no longer has the beds it is released to
+`PAYMENT_PENDING`, which holds none. The officer is told on screen and the audit
+entry records it, unless an admin capacity hold still holds the beds. One an
+older edit had already moved to
+`PAYMENT_PENDING` has no deadline, or has an account-credit election, and is
+released to `PAYMENT_PENDING` as before (`wasParkedAsUnpaidApprovedRequest`).
+
 A status is the booking's lifecycle, never proof of payment (#4069,
 `INV-PAY-159`). `CONFIRMED` can owe a whole bank transfer: the bed-holding
 Internet Banking switch, a saved-card claim mid-charge, or an approved
@@ -232,7 +244,9 @@ review-parked creates, #2265) and the edit path (#2266) — a member editing a
 `DRAFT`, an actor editing an `AWAITING_REVIEW` or `PAYMENT_PENDING` booking.
 The edit refuses to write a positive election onto any other status (notably
 `PENDING`: `charge-saved-method` requires PENDING and consumes no election, so
-no election-bearing booking may ever sit there) and clears it when the edit
+no election-bearing booking may ever sit there; an unpaid approved request is
+refused even when the edit parks it, because its release returns it to
+`PENDING`) and clears it when the edit
 itself settles the booking at $0. Members may edit their own `DRAFT` bookings
 (#2266): a draft edit changes stored numbers only — no capacity claim, no hold
 stamp, no change fee — and the `DRAFT -> PAYMENT_PENDING` / `confirm-draft`
@@ -308,7 +322,10 @@ an accepted-but-unpaid hold is NOT protected against a *capacity reduction* — 
 an admin lowers the lodge capacity for those nights below what is booked, the
 `cron-confirm-pending` job bumps/cancels the still-unpaid hold at its hold
 deadline (no charge). Only an admin capacity cut can reclaim the bed; competing
-member bookings still cannot. The admin "Confirm pending guests" override
+member bookings still cannot. The admin "Confirm pending guests" override is
+hidden, and refused with a 409, on such a booking when money is owed and there is
+no saved card: its beds are already held, and the override would release them
+(ALP-1255). Otherwise the override
 (`/api/admin/bookings/[id]/confirm-pending-guests`) now runs the same
 global `pg_advisory_xact_lock(1)` -> per-lodge capacity-lock -> mutable re-read
 and capacity re-check before flipping a booking to a capacity-holding status on
