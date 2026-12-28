@@ -5,8 +5,9 @@
  * Both routes added the receipt with an empty-update `upsert`, which Prisma runs
  * as a read and then a separate insert. The second request read "no receipt"
  * before the first one's was saved, and its insert failed on the unique key
- * (P2002), a 500. Each case below stops one request just before a write, lets
- * the other run to its answer, and then lets the first go on.
+ * (P2002), a 500. Each "at once" case stops one request just before a write,
+ * lets the other run to its answer, and then lets the first go on. The "one
+ * after the other" cases are plain repeats.
  *
  * Owns and cleans its `race-1265-` rows on the guarded, disposable loopback
  * PostgreSQL (#1881). Only the signed-in member is faked: the notice and its
@@ -59,7 +60,7 @@ const receipts = () => prisma.noticeReadReceipt.findMany({
 });
 const receipt = (readAt: Date, acknowledgedAt: Date | null) => [{ memberId: MEMBER, readAt, acknowledgedAt }];
 
-(RUN ? describe : describe.skip)("a member's receipt for one notice, written twice at once — real PostgreSQL (ALP-1265)", () => {
+(RUN ? describe : describe.skip)("a member's receipt for one notice, written twice at once, on real PostgreSQL (ALP-1265)", () => {
   let gates: ReturnType<typeof gateStatements>;
   /** Hold the next write of this kind to the receipt, just before it is sent. */
   const holdWrite = (verb: "INSERT" | "UPDATE") =>
@@ -103,7 +104,7 @@ const receipt = (readAt: Date, acknowledgedAt: Date | null) => [{ memberId: MEMB
     { held: "open", other: "acknowledge", saved: receipt(LATER, LATER) },
     // The acknowledgement keeps the moment it was pressed, on the receipt the open added.
     { held: "acknowledge", other: "open", saved: receipt(LATER, FIRST) },
-  ] as const)("never opened before: $held is about to add the receipt when $other adds it, and both succeed", async ({ held, other, saved }) => {
+  ] as const)("at once, never opened before: $held is about to add the receipt when $other adds it, and both succeed", async ({ held, other, saved }) => {
     const adding = holdWrite("INSERT");
     const first = press(held, FIRST);
     await adding.reached;
@@ -115,7 +116,7 @@ const receipt = (readAt: Date, acknowledgedAt: Date | null) => [{ memberId: MEMB
     expect(await receipts()).toEqual(saved);
   });
 
-  it("already opened: of two acknowledgements at once, the one saved first keeps its time", async () => {
+  it("at once, already opened: of two acknowledgements, the one saved first keeps its time", async () => {
     expect(await press("open", FIRST)).toBe(200);
     const stamping = holdWrite("UPDATE");
     const first = press("acknowledge", FIRST);
