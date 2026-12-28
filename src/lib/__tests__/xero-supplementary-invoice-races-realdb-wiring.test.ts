@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/** #3971: the required PostgreSQL shards run these proofs with the race flag set. */
+/** ALP-1125: the required PostgreSQL shards run these proofs with the race flag set. */
 const REPO_ROOT = resolve(__dirname, "../../..");
 const read = (path: string) => readFileSync(resolve(REPO_ROOT, path), "utf8");
 

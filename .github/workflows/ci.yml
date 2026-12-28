@@ -1407,11 +1407,6 @@ jobs:
           pnpm exec tsx -e 'import { assertSafeRaceDbUrl } from "./src/lib/__tests__/support/race-db-url"; assertSafeRaceDbUrl(process.env.CONCURRENCY_RACE_DATABASE_URL ?? "", "CI endpoint");'
           printf 'CONCURRENCY_RACE_DATABASE_URL=%s\n' "$CONCURRENCY_RACE_DATABASE_URL" >> "$GITHUB_ENV"
 
-      - name: Migrate dedicated advisory-lock race database
-        env:
-          DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}
-        run: pnpm exec prisma migrate deploy
-
       # #3583: the booking ledger's cut-over gate, run the way the owner runs it
       # (docs/MAINTENANCE.md) over a seeded history: booking histories made by
       # the REAL writers with their lines stripped, in a database of their own on

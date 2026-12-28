@@ -257,7 +257,7 @@ async function supplementaryInvoiceOps() {
  * The booking's newest email of one template, once the door's unawaited send has
  * written it. Polled by hand, not with `vi.waitFor`, for the reason
  * `ib-unlinked-fee-ask.realdb.test.ts` gives: the faked `Date` would advance
- * the frozen clock later suites in this process read.
+ * the frozen clock later cases read.
  */
 async function emailHtml(templateName: string): Promise<string> {
   const started = process.hrtime.bigint();

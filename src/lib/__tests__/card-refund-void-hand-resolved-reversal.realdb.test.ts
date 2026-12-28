@@ -64,7 +64,7 @@ let f: CardRefundVoidRaceFixture;
     });
 
     beforeEach(async () => {
-      // The race harness runs many suites in one file, and one before this leaves the clock half a second on.
+      // A case before this one can leave the clock moved on.
       vi.setSystemTime(FROZEN_AT);
       await f.clear();
       await f.prisma.auditLog.deleteMany({ where: { memberId: OFFICER_ID } });

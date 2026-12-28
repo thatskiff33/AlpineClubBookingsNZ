@@ -8,7 +8,7 @@ const REPO_ROOT = resolve(__dirname, "../../..");
 const read = (path: string) => readFileSync(resolve(REPO_ROOT, path), "utf8");
 
 describe("the late-capture card refund note cap real-database proof stays wired into CI (#5343)", () => {
-  it("runs in a required PostgreSQL shard and listed by the kept-change check, and runs the door and the enqueue", () => {
+  it("runs in a required PostgreSQL shard, is listed by the kept-change check, and runs the door and the enqueue", () => {
     expect(realdbFilesToRun()).toContain("src/lib/__tests__/late-capture-card-refund-note-cap.realdb.test.ts");
     expect(read("scripts/ci/kept-change-realdb.sh")).toContain("src/lib/__tests__/late-capture-card-refund-note-cap.realdb.test.ts");
     const suite = read("src/lib/__tests__/late-capture-card-refund-note-cap.realdb.test.ts");

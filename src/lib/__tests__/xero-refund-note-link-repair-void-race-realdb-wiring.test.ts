@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/** #2901: the required PostgreSQL shards run these proofs with the race flag set. */
+/** ALP-923: the required PostgreSQL shards run these proofs with the race flag set. */
 const REPO_ROOT = resolve(__dirname, "../../..");
 
 describe("the refund-note link repair's void-race proof stays wired into CI (ALP-923)", () => {

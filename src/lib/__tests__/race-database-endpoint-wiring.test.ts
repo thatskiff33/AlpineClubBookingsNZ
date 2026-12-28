@@ -29,24 +29,25 @@ describe.each(["migration-drift", "realdb-all"])("dedicated CI race database end
     expect(publish).toBeGreaterThan(validate);
   });
 
-  it("migrates only after the endpoint is resolved, from the resolved URL", () => {
-    const migrationName = jobId === "realdb-all" ? "Migrate dedicated race database" : "Migrate dedicated advisory-lock race database";
-    const migration = stepBlock(raceJob, migrationName);
-    expect(migration).toContain("DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}");
-    expect(raceJob.indexOf(endpointStepName)).toBeLessThan(raceJob.indexOf(migrationName));
-  });
 });
 
 describe("dedicated CI race database endpoint (#4238)", () => {
   it("keeps every real proof blocking and on the one resolved service", () => {
     expect(job).toContain("name: Migration drift check");
     expect(job).not.toMatch(/continue-on-error:|if:.*always\(/);
-    const migration = stepBlock(job, "Migrate dedicated advisory-lock race database");
-    expect(job.indexOf(endpointStepName)).toBeLessThan(job.indexOf("Migrate dedicated advisory-lock race database"));
-    expect(migration).toContain("DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}");
-    expect(stepBlock(job, "Back-post a seeded booking history and require the census gate")).toContain(
+    // The gate's script creates and migrates a database of its own on that service.
+    const gate = "Back-post a seeded booking history and require the census gate";
+    expect(job.indexOf(endpointStepName)).toBeLessThan(job.indexOf(gate));
+    expect(stepBlock(job, gate)).toContain(
       'run: bash scripts/booking-ledger-seed-gate.sh "${CONCURRENCY_RACE_DATABASE_URL}_ledger_history"',
     );
+  });
+
+  it("migrates the shards' database only after the endpoint is resolved, from the resolved URL", () => {
+    const shards = jobBlock(workflow, "realdb-all");
+    const migrationName = "Migrate dedicated race database";
+    expect(stepBlock(shards, migrationName)).toContain("DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}");
+    expect(shards.indexOf(endpointStepName)).toBeLessThan(shards.indexOf(migrationName));
   });
 
   it.each([55442, 55443, 65535])("retains the existing refusal contract at selected port %i", (port) => {

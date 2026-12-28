@@ -251,7 +251,7 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
     await cleanHistories(db, PREFIX);
     await seedHistoryFixtures(db, PREFIX);
   }, 60_000);
-  // The race harness runs many suites on one clock, so each case hands back the instant it found.
+  // The cases here share one clock, so each hands back the instant it found.
   beforeEach(() => {
     found = new Date();
     clock(0);

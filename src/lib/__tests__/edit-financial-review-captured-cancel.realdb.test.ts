@@ -53,7 +53,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-/** Unconfigured only while this file runs; a pass-through for the rest of the harness. */
+/** Unconfigured only while a case sets it; a pass-through otherwise. */
 const stripeKey = vi.hoisted(() => ({ unconfigured: false }));
 vi.mock("@/lib/stripe-config", async (importOriginal) => {
   const { stripeConfigWithRaceOverrides } = await import("./support/race-stripe-key-override");

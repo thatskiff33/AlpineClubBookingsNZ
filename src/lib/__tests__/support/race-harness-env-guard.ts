@@ -5,7 +5,9 @@
  * With stack ordering this afterAll runs after the suite has restored its
  * own variables. Isolation between files must not conceal a leak within one.
  *
- * One variable is exempt: `DATABASE_URL` pointed at the race database itself.
+ * One variable is exempt: `DATABASE_URL` pointed at the race database itself,
+ * with or without the `application_name` some suites add to tell their sessions
+ * apart.
  * Every suite points the app's Prisma singleton there on purpose, before it
  * connects, and nothing after the suite reads it.
  */
@@ -13,12 +15,15 @@ import { afterAll, expect } from "vitest";
 
 export type EnvSnapshot = Readonly<Record<string, string | undefined>>;
 
+/** A URL without its query string: which database it names, not how it connects. */
+const databaseOf = (url: string | undefined) => url?.split("?")[0];
+
 /** Each variable that differs between two snapshots, by name, sorted. */
 export function envDrift(before: EnvSnapshot, after: EnvSnapshot, raceDbUrl: string): string[] {
   const names = new Set([...Object.keys(before), ...Object.keys(after)]);
   return [...names]
     .filter((name) => before[name] !== after[name])
-    .filter((name) => !(name === "DATABASE_URL" && raceDbUrl !== "" && after[name] === raceDbUrl))
+    .filter((name) => !(name === "DATABASE_URL" && raceDbUrl !== "" && databaseOf(after[name]) === databaseOf(raceDbUrl)))
     .sort();
 }
 

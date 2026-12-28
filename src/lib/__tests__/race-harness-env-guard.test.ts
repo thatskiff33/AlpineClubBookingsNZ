@@ -25,6 +25,9 @@ describe("envDrift", () => {
 
   it("exempts DATABASE_URL only when it points at the race database", () => {
     expect(envDrift({ DATABASE_URL: "postgresql://dummy" }, { DATABASE_URL: RACE }, RACE)).toEqual([]);
+    const tagged = `${RACE}?application_name=race-5553-recorders`;
+    expect(envDrift({ DATABASE_URL: "postgresql://dummy" }, { DATABASE_URL: tagged }, RACE)).toEqual([]);
+    expect(envDrift({ DATABASE_URL: "postgresql://dummy" }, { DATABASE_URL: `${RACE}_other` }, RACE)).toEqual(["DATABASE_URL"]);
     expect(envDrift({ DATABASE_URL: "postgresql://dummy" }, { DATABASE_URL: "postgresql://elsewhere" }, RACE)).toEqual(["DATABASE_URL"]);
     expect(envDrift({ DATABASE_URL: "postgresql://dummy" }, { DATABASE_URL: "" }, "")).toEqual(["DATABASE_URL"]);
   });

@@ -377,8 +377,7 @@ async function editWhileTheCreateRuns({ failing, move = MOVED }: { failing: bool
 /**
  * The member's "Booking Modified" email, once the door's unawaited send has
  * written it. Polled by hand, not with `vi.waitFor`: under the faked `Date` that
- * advances the frozen clock by each interval, and the harness runs later suites
- * in this same process on that clock (INV-INT-038's replay asserts `startedAt`).
+ * advances the frozen clock by each interval, and later cases run on that clock.
  */
 async function modifiedEmailHtml(): Promise<string> {
   const started = process.hrtime.bigint();

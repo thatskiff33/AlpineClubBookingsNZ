@@ -228,6 +228,7 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
 
     let admin: PgClient;
     let roleUrl: string;
+    let diagnosticsUrlBefore: string | undefined;
     let databaseName: string;
     let adminRole: string;
     /**
@@ -388,7 +389,7 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
       );
       expect(
         credentialTable.rows[0]?.present,
-        'The privilege proof needs the schema deployed — run `pnpm exec prisma migrate deploy` against CONCURRENCY_RACE_DATABASE_URL first (CI does this in the "Migrate dedicated advisory-lock race database" step).',
+        'The privilege proof needs the schema deployed — run `pnpm exec prisma migrate deploy` against CONCURRENCY_RACE_DATABASE_URL first (CI does this in the "Migrate dedicated race database" step).',
       ).toBe(true);
 
       for (const table of [GRANTED_TABLE, WRITABLE_TABLE, UNGRANTED_TABLE]) {
@@ -415,6 +416,7 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
       // and the restricted diagnostics URL. `getDiagnosticsDatabase` refuses when
       // they name the same role, which is the case this separation avoids.
       process.env.DATABASE_URL = RACE_DB_URL;
+      diagnosticsUrlBefore = process.env.AI_DIAGNOSTICS_DATABASE_URL;
       process.env.AI_DIAGNOSTICS_DATABASE_URL = roleUrl;
       ({
         getDiagnosticsDatabase,
@@ -445,6 +447,8 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
       if (typeof closeDiagnosticsDatabase === "function") {
         await cleanupStep("close diagnostics pool", closeDiagnosticsDatabase);
       }
+      if (diagnosticsUrlBefore === undefined) delete process.env.AI_DIAGNOSTICS_DATABASE_URL;
+      else process.env.AI_DIAGNOSTICS_DATABASE_URL = diagnosticsUrlBefore;
 
       // Release any transaction/SET ROLE state on the suite client, then close it.
       // Cleanup uses a new superuser connection so a failed test cannot leave this

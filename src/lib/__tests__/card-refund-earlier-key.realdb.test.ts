@@ -325,7 +325,7 @@ async function resentTwice(debt: Debt) {
     await seedHistoryFixtures(db, PREFIX);
   }, 60_000);
   // Every refund here is made before the app's clock, so a row raised for one's failure is raised after them all.
-  // The race harness runs many suites on one clock, so each case hands back the instant it found.
+  // The cases here share one clock, so each hands back the instant it found.
   let found: Date;
   beforeEach(() => {
     found = new Date();

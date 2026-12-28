@@ -188,6 +188,18 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     );
   });
 
+  it("lets nothing above a step make it pass without running (ALP-1137)", () => {
+    // MUTATION: a `defaults.run.shell` of `bash -c "true {0}"` on the workflow or the job, the same
+    // `shell:` on a step, or a `BASH_ENV` that exits first would each leave the shard green with no
+    // suite run and no report checked. Nothing in ci.yml needs either.
+    const { jobs, defaults } = parseWorkflowYaml(ci);
+    const parsed = jobs[JOB] as WorkflowJob;
+    expect(defaults, "ci.yml has workflow-level `defaults:`").toBeUndefined();
+    expect(parsed.defaults, `${JOB} has job-level \`defaults:\``).toBeUndefined();
+    expect(parsed.steps?.filter((step) => "shell" in step)).toEqual([]);
+    expect(withoutComments(ci)).not.toContain("BASH_ENV");
+  });
+
   it("downloads no history, and nothing a shard runs calls git (ALP-1232)", () => {
     // MUTATION (ALP-1232): `fetch-depth: 0` on the checkout fails with "the checkout sets
     // `fetch-depth: 0`"; `execFileSync("git", …)` in a shard's suite, or in a script one
