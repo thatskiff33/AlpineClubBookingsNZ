@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { requireActiveSessionUser } from "@/lib/session-guards";
+import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import logger from "@/lib/logger";
@@ -95,23 +96,9 @@ export async function PUT(req: NextRequest) {
   if (action === "accept") {
     // Add the member to the family group and update the invitation
     await prisma.$transaction(async (tx) => {
-      await tx.familyGroupMember.upsert({
-        where: {
-          familyGroupId_memberId: {
-            familyGroupId: invitation.familyGroupId,
-            memberId: session.user.id,
-          },
-        },
-        create: {
-          familyGroupId: invitation.familyGroupId,
-          memberId: session.user.id,
-        },
-        update: {},
-        // The result is discarded, so narrow the implicit RETURNING to the id
-        // (house rule from #2130): an unnarrowed write names every scalar of
-        // the model, which is how a draining old colour hits Postgres 42703 on
-        // a column a contract migration has just dropped.
-        select: { id: true },
+      await ensureFamilyGroupMember(tx, {
+        familyGroupId: invitation.familyGroupId,
+        memberId: session.user.id,
       });
 
       await tx.familyGroupJoinRequest.update({

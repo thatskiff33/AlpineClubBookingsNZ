@@ -62,7 +62,9 @@ export function isPostgresLockNotAvailable(
 /**
  * Prisma's interactive-transaction contention codes: P2028 (its `maxWait` or
  * `timeout` ran out, or the transaction had already closed) and P2034 (a write
- * conflict or deadlock). Nothing the transaction wrote was committed.
+ * conflict or deadlock). Nothing the transaction wrote was committed. A raw
+ * statement that loses the same way arrives as P2010, with the driver adapter
+ * naming the conflict underneath (ALP-1253), so that counts too.
  *
  * The one reading (#4656): the linked date move, the refund-note create's
  * record, `waitlist-confirm/route.ts`, `admin/site-style/route.ts`, the
@@ -73,7 +75,11 @@ export function isPostgresLockNotAvailable(
  * `P2002`.
  */
 export function isTransactionContention(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
+  const { code, meta } = (error ?? {}) as {
+    code?: unknown;
+    meta?: { driverAdapterError?: { cause?: { kind?: unknown } } };
+  };
+  if (code === "P2010") return meta?.driverAdapterError?.cause?.kind === "TransactionWriteConflict";
   return code === "P2028" || code === "P2034";
 }
 

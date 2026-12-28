@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AgeTier } from "@prisma/client";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import { UNUSABLE_PLACEHOLDER_PASSWORD_HASH } from "@/lib/password-hashing";
+import { ensureFamilyGroupMember, lockFamilyGroup } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import type { reviewFamilyGroupRequestSchema } from "@/lib/admin-membership-api/family-groups";
@@ -948,6 +949,15 @@ export async function reviewAdminFamilyGroupRequest(params: {
           affectedMemberId = created.id;
         }
 
+        // Before the member's own row is written below, never after: this can
+        // wait for a family edit that goes on to update that row (ALP-1253).
+        if (request.type !== "REMOVAL_REQUEST") {
+          await ensureFamilyGroupMember(tx, {
+            familyGroupId: request.familyGroupId,
+            memberId: affectedMemberId,
+          });
+        }
+
         if (request.type === "CHILD_REQUEST" && childMemberForParentLink) {
           if (
             requesterForParentLink.active === false ||
@@ -1059,6 +1069,7 @@ export async function reviewAdminFamilyGroupRequest(params: {
         }
 
         if (request.type === "REMOVAL_REQUEST") {
+          await lockFamilyGroup(tx, request.familyGroupId);
           await tx.familyGroupMember.deleteMany({
             where: {
               familyGroupId: request.familyGroupId,
@@ -1071,22 +1082,6 @@ export async function reviewAdminFamilyGroupRequest(params: {
           await tx.member.updateMany({
             where: { id: affectedMemberId, billingFamilyGroupId: request.familyGroupId },
             data: { billingFamilyGroupId: null },
-          });
-        } else {
-          await tx.familyGroupMember.upsert({
-            where: {
-              familyGroupId_memberId: {
-                familyGroupId: request.familyGroupId,
-                memberId: affectedMemberId,
-              },
-            },
-            create: {
-              familyGroupId: request.familyGroupId,
-              memberId: affectedMemberId,
-            },
-            update: {},
-            // Result discarded — narrow the implicit RETURNING (#2130 house rule).
-            select: { id: true },
           });
         }
 
