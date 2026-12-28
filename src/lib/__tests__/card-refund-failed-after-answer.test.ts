@@ -4,7 +4,7 @@ import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants"
 
 /**
  * ALP-1203 (INV-PAY-190): what is owed again when a hand-made refund fails after an officer said what it repaid. The rows it is
- * then owed on are proved on PostgreSQL in `card-refund-part-repaid.realdb.test.ts`.
+ * then owed on are proved with the journal and census in `card-refund-dashboard-answer-journal.realdb.test.ts`.
  */
 const X = "re_X";
 const cutFrom = [{ paymentTransactionId: "charge-1", amountCents: 8_000, stripeKey: "key" }];
@@ -31,12 +31,31 @@ describe("a hand-made refund that fails after its answer", () => {
     ["its row is being sent", { status: "PROCESSING" }],
     ["its row stopped trying to send the rest", stopped],
   ])("owes its own cents on a row of its own where %s", (_when, over) => {
-    expect(failedAfterAnswer([row([{ paymentTransactionId: "charge-1", amountCents: 3_000, cutFrom }, marked()], over)], answer(), X)).toEqual({ owes: "own-row", cents: 5_000, madeBy: "debt" });
+    expect(failedAfterAnswer([row([{ paymentTransactionId: "charge-1", amountCents: 3_000, cutFrom }, marked()], over)], answer(), X)).toEqual({ owes: "own-row", slices: [
+      { paymentTransactionId: "charge-1", amountCents: 5_000, madeByOperationId: "debt" },
+    ] });
   });
 
-  it("owes the sum once where it paid two card refunds, against the one the officer named", () => {
+  it("keeps each debt's share where it paid two card refunds, even when the officer named the second", () => {
     const rows = [row([marked(8_000)], { id: "first" }), row([marked(2_000)])];
-    expect(failedAfterAnswer(rows, answer(), X)).toEqual({ owes: "own-row", cents: 10_000, madeBy: "debt" });
+    expect(failedAfterAnswer(rows, answer(), X)).toEqual({ owes: "own-row", slices: [
+      { paymentTransactionId: "charge-1", amountCents: 8_000, madeByOperationId: "first" },
+      { paymentTransactionId: "charge-1", amountCents: 2_000, madeByOperationId: "debt" },
+    ] });
+  });
+
+  it("keeps separate slices of one debt on their charges and leaves unrelated or sent slices alone", () => {
+    const rows = [row([
+      marked(6_000),
+      marked(2_000, { paymentTransactionId: "charge-2" }),
+      marked(3_000, { madeRefundId: "re_app" }),
+      { paymentTransactionId: "charge-2", amountCents: 4_000 },
+    ]), row([marked(1_000)], { id: "other" })];
+    expect(failedAfterAnswer(rows, answer(), X)).toEqual({ owes: "own-row", slices: [
+      { paymentTransactionId: "charge-1", amountCents: 6_000, madeByOperationId: "debt" },
+      { paymentTransactionId: "charge-2", amountCents: 2_000, madeByOperationId: "debt" },
+      { paymentTransactionId: "charge-1", amountCents: 1_000, madeByOperationId: "other" },
+    ] });
   });
 
   it("leaves the slice to its own row where that row still waits for an officer", () => {

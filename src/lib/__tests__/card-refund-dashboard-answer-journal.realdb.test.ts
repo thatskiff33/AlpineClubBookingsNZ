@@ -1894,6 +1894,7 @@ const unanswered = async (debt: Debt) => {
 
     it("$100.00 for two $80.00 debts: one journal answers both, $80.00 and $20.00, and the app's $60.00 pays the rest", async () => {
       const { debt, rows, kept, made } = await owing(["second"]);
+      await db.paymentRecoveryOperation.update({ where: { id: rows[1]!.operationId }, data: { createdAt: new Date(RAISED_AT.getTime() + 1_000) } });
       const x = made("X", 10_000);
       await held(debt, rows, [x]);
       await says(debt, x);
@@ -1904,6 +1905,21 @@ const unanswered = async (debt: Debt) => {
       x.status = "failed";
       await statusSync.recordRefusedCardRefund({ ...x } as never);
       expect([await census(debt), await total(debt), await appOwes(debt)]).toEqual([[], { paid: 6_000, reserved: 0 }, 10_000]);
+      const raised = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${x.id}` } });
+      expect(raised).toMatchObject({ status: "PENDING", attempts: 5, amountCents: 10_000, allocationPlan: [
+        { paymentTransactionId: debt.row.id, amountCents: OWED, madeByOperationId: debt.operationId },
+        { paymentTransactionId: debt.row.id, amountCents: 2_000, madeByOperationId: rows[1]!.operationId },
+      ] });
+      const state = await db.$transaction((tx) => readMemberMoneyApplicationState(tx, debt.id));
+      const families = memberMoneyApplicationTotals(state).families;
+      expect(families.get(memberMoneyEventKeys.refundObligation("cancellation", debt.id))).toMatchObject({ paid: 0, reserved: 0 });
+      expect(families.get(memberMoneyEventKeys.refundObligation("modification", `${debt.id}_second`))).toMatchObject({ paid: 6_000, reserved: 0 });
+      const posted = await events(debt);
+      await statusSync.recordRefusedCardRefund({ ...x } as never);
+      expect(await row(raised.id)).toEqual(raised);
+      expect([await events(debt), await census(debt), await total(debt), await appOwes(debt)]).toEqual([posted, [], { paid: 6_000, reserved: 0 }, 10_000]);
+      expect(await runs(raised.id)).toBe("failed");
+      expect(kept.map((each) => each.amount)).toEqual([10_000, 6_000]);
     });
 
     it("MUTATION: $80.00 that repaid a card refund of two parts, $60.00 and $20.00: a send of either part is refused", async () => {
