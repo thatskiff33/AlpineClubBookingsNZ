@@ -1582,10 +1582,11 @@ lock of its transaction, and no Xero call under it. Who asks it:
   review charge's own caller after its commit, which held nothing and took no key
   before, it now opens one short transaction under the change's key;
 - **the late-capture requeue**, under the keys it already holds;
-- **the mark** of a second ask's own row takes that share's change key as well as
-  the task's, sorted, so it excludes the readers above. A mark of a change's row
-  holds that key already, and a resolve of one is refused while a share's own
-  invoice for that change is queued or running.
+- **the mark, and the Retry claim,** of a second ask's own row each take that
+  share's change key as well as the task's, sorted (`keysOfAttempt`), so they
+  exclude the readers above. A mark of a change's row holds that key already, and
+  a resolve of one is refused while a share's own invoice for that change is
+  queued or running.
 
 All of them sort through `lockSupplementaryInvoiceAnchors`, so two holders of a
 change's key and a task's key cannot cross. A request queued BEFORE the mark is not

@@ -1619,6 +1619,28 @@ function latch() {
           expect(await marking).toEqual(MARKED);
         });
 
+        it("MUTATION: a Retry of a share's own refused invoice waits for the change's key, so a resolve that holds it finds no Retry it cannot see", async () => {
+          const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+          const { bookingId, anchor, row } = await refusedNinety();
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+          const share = await settleShare(bookingId, anchor, 3_000);
+          const thirty = await refuseTheShare(share.taskId);
+          const holding = latch();
+          opened.push(holding.open);
+          const blocker = prisma.$transaction(async (tx) => {
+            await lockSupplementaryInvoiceAnchor(tx, anchor);
+            await holding.wait();
+          });
+          await holding.arrived;
+          const retrying = retry(thirty);
+          await waitingForAKey(1);
+          expect(await attemptsOn(share.taskId)).toHaveLength(1);
+          holding.open();
+          await blocker;
+          expect(await retrying).toMatchObject({ succeeded: 1 });
+          expect(await invoicesCents()).toEqual([3_000]);
+        });
+
         it("MUTATION: a queued $100.00 beside a marked $90.00 is not raised to $130.00, by the settlement or by the restate before it", async () => {
           const { bookingId, anchor, row } = await refusedNinety();
           await queueInvoice({ bookingId, anchor, cents: 10_000 });

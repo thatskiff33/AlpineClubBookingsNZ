@@ -100,6 +100,16 @@ export async function changeOfShareTask(tx: Prisma.TransactionClient, reviewTask
   return parseEditFinancialReviewContext(task?.reviewContext)?.bookingModificationId ?? null;
 }
 
+/**
+ * The keys a mark or a Retry of `operation` takes: the changes it bills and, for
+ * one share's own invoice, that share's change too. What the change may still
+ * bill, and whether it may be resolved, turns on the share's invoice as well.
+ */
+export async function keysOfAttempt(tx: Prisma.TransactionClient, operation: Pick<XeroSyncOperation, "localModel" | "localId">, billedChangeIds: readonly string[]): Promise<readonly string[]> {
+  const changeId = operation.localModel === "ManualRefundTask" ? await changeOfShareTask(tx, operation.localId!) : null;
+  return changeId ? [...billedChangeIds, changeId] : billedChangeIds;
+}
+
 export interface OfficerMarkedMoney {
   /** The attempt that carries the mark. */
   operationId: string;
