@@ -7,9 +7,7 @@
  *
  * Xero is a fake provider at the client seam (`getAuthenticatedXeroClient`,
  * `callXeroApi`), installed with `vi.spyOn` for this describe only and restored
- * after it, NOT with a module-level `vi.mock`: this file is imported into the
- * shared race harness, where a second `vi.mock` of the same module would replace
- * the #3836 suite's fake. It keeps each credit note's allocations (including the outside
+ * after it. It keeps each credit note's allocations (including the outside
  * spend), honours idempotency keys, and REFUSES an allocation beyond a note's
  * remaining credit with Xero's own wording. Everything else is real: the ledger,
  * the slices, the allocation engine, the lock protocol and the audit log. The
