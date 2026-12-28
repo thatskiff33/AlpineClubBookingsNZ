@@ -18,8 +18,9 @@ full booking state machine is in
 
 Your unfinished booking stays in this browser tab when you visit your profile
 or refresh the page. Return to **Book** to continue with your lodge, dates,
-party and notes. Prices and family details are checked again, and you choose
-your payment method again at the review step. If the dates are no longer valid,
+party and notes. Prices and family details are checked again. If you edit the
+guests while the family list loads, you stay on that step until you press
+**Continue**. Choose your payment method again at the review step. If the dates are no longer valid,
 choose new ones; your party stays. If the dates could not be checked, choose the
 same ones again and each guest's own nights are kept. Use **Start again** to discard restored work.
 Submitting, joining the waitlist, saving a draft, sending an exception request
@@ -209,6 +210,13 @@ about the booking you pressed the button for, not the changed one. A refusal
 says which guests and dates it is about and leaves your change alone, and no
 waitlist offer is made for the changed booking. If the booking was made, it opens
 and says it is the one you confirmed: your change is not part of it.
+
+**If the answer takes a few minutes**, open **My Bookings** in the same tab
+to check before trying again. If you leave Book a Stay for another club page
+and the answer arrives there, a notice tells you about a refusal or a booking
+awaiting card payment. Open the booking in **My Bookings** to pay. If you
+asked a Booking Officer and got no answer, check **My booking-rule requests**
+there before sending the request again.
 
 ### 4. Pay (or wait for review)
 
