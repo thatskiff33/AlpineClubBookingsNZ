@@ -103,7 +103,7 @@ function stripe(paid: Paid) {
     ({ id: `re_${paid.id}_${id}`, object: "refund", currency: "nzd", status: "succeeded", payment_intent: paid.charge.intentId, metadata: {}, ...over }) as Stripe.Refund;
   stripeRaceHooks.refund = async (args) => {
     const key = args.idempotencyKey ?? "";
-    if (answers.down) throw new Error("socket hang up before the request");
+    if (answers.down) throw new Error("Too many requests hit the API too quickly.");
     asked.push(key);
     let made = kept.find((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA] === key);
     if (!made) {
@@ -456,7 +456,13 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect([row.status, refundsToCheckIn(row.lastError), await stillOwed(paid, a.id)]).toEqual(["FAILED", [x.id], 6_000]);
       const [named] = await questions(y);
       expect((row.allocationPlan as Array<{ madeRefundId?: string; amountCents: number }>)[named!.sliceIndex!]).toMatchObject({ madeRefundId: y.id, amountCents: 2_000 });
-      await answer(paid, a, x, { paysNone: true });
+      // What the second refund cut still waits its 30 minutes, which the Undo began again.
+      await changedAt(a, 60);
+      clock(70);
+      expect(await answer(paid, a, x, { paysNone: true })).toMatchObject([{ kind: "release", sendCents: 6_000, sendAt: new Date(seconds(90) * 1000) }]);
+      expect(provider.asked).toEqual([]);
+      clock(90);
+      expect(await recovery.runPaymentRecoveryOperationNow(a.id, await clubFormat.getClubFormat())).toBe("succeeded");
       expect([provider.asked, await stillOwed(paid, a.id), provider.out()]).toEqual([[keyOf(a, 6_000)], 0, OWED + HAND]);
     });
 
@@ -471,7 +477,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(provider.asked).toEqual([]);
     });
 
-    it("goodwill, after a try that never reached Stripe: it is held again, and goodwill once more sends it once", async () => {
+    it("goodwill, after a try Stripe turned away: it is held again, and goodwill once more sends it once", async () => {
       const { paid, provider, a, x } = await heldOnFifty();
       const before = await planOf(a.id);
       stopsAfterCommit();
@@ -509,7 +515,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       clock(3);
       await webhook(paid, [x]);
       clock(60);
-      expect(await answer(paid, a, x)).toEqual([]);
+      expect(await answer(paid, a, x)).toMatchObject([{ kind: "marked", sendCents: 0 }]);
       expect([(await rowOf(a.id)).status, await stillOwed(paid, a.id)]).toEqual(["FAILED", REST]);
       await undo(a, x);
       expect([(await rowOf(a.id)).status, await planOf(a.id), await stillOwed(paid, a.id), provider.asked]).toEqual(["FAILED", before, OWED, []]);
@@ -812,7 +818,8 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       const x = provider.dashboard("X", 2, OWED + 1_000);
       await heldAt(4, provider, a, [x]);
       clock(60);
-      expect(await questions(x)).toEqual([]);
+      // Recorded by a version that asked no question about it.
+      await db.cardRefundDashboardAnswer.deleteMany({ where: { stripeRefundId: x.id } });
       const before = await written(paid, x, a);
       stripeRaceHooks.listRefunds = vi.fn(async () => { throw new Error("Stripe is down"); });
       await expect(answer(paid, a, x)).rejects.toThrow("could not be read just now");

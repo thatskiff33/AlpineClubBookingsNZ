@@ -9790,7 +9790,9 @@ Payment row, `planAnswer` reads the payment's rows, refunds and answers once and
 decides each row: sent whole, closed, cut so the rest is sent, or still held.
 `settleAnsweredRows` then writes each by one compare-and-set on status, attempts
 and the plan read (a new hold's words are guarded on the words read). A row sent
-goes through `rearmDeadCardRefundRow`, the claim "Try the card again" makes. One
+goes through `rearmDeadCardRefundRow`, the claim "Try the card again" makes, which
+reads the time it is due under the locks. A row whose rest is sent takes two writes:
+the cut, then that claim on the cut plan. One
 lost write rolls the whole answer back, so no row is settled by an answer that was
 not recorded. The runner is started after the commit (`sendAnsweredRows`), and
 makes every check it makes for any row. No new advisory key, tier or order
@@ -9819,8 +9821,11 @@ makes every check it makes for any row. No new advisory key, tier or order
 - **The Undo** puts every slice the answer cut back whole. It is refused once the rest
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the
   row and, where an earlier try may have asked, from a list Stripe gave before them. A
-  row still queued goes back on hold on a guard of `PENDING` and no attempts, so a
-  runner that claims it first makes the Undo lose.
+  row the answer released goes back on hold wherever the app would still send it by
+  itself, queued or waiting to retry, on a guard of the status, attempts and plan
+  read. So a runner that claims it first makes the Undo lose. The rest of
+  a cut refund goes back on hold only while it was never tried; after a try the Undo
+  is refused until the tries have stopped and Stripe shows no refund for it.
 
 `card-refund-part-repaid.realdb.test.ts` overlaps an answer with a second one and
 with the runner on real PostgreSQL.

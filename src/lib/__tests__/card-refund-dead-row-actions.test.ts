@@ -366,6 +366,17 @@ describe("Try the card again (decision 5)", () => {
     expect(result).toEqual({ operationId: "op-1", bookingId: "b-1", paymentId: "p-1", owedCents: 15_000, sendAt: new Date() });
   });
 
+  it("MUTATION: asks for the rest of a refund an answer cut no sooner than 30 minutes after the row last changed (ALP-1203)", async () => {
+    const updatedAt = new Date(Date.now() - 10 * 60_000);
+    const due = new Date(updatedAt.getTime() + 30 * 60_000);
+    const cut = PLAN.map((slice) => ({ ...slice, cutFrom: [{ paymentTransactionId: slice.paymentTransactionId, amountCents: 20_000, stripeKey: ["whole", "20000"].join("_") }] }));
+    mocks.preReadOperation.mockResolvedValue({ paymentId: "p-1", paymentTransactionId: null, allocationPlan: cut });
+    mocks.findOperation.mockResolvedValue(deadOperation({ allocationPlan: cut, updatedAt }));
+    mocks.findPayment.mockResolvedValue(payment([deadOperation({ allocationPlan: cut, updatedAt })]));
+    expect(await tryAgain()).toMatchObject({ sendAt: due });
+    expect(mocks.claim).toHaveBeenCalledWith(expect.objectContaining({ data: rearmedPaymentRecoveryOperationData(due) }));
+  });
+
   it("MUTATION: audits it under payment, keeping what the row said before", async () => {
     await tryAgain();
     expect(mocks.createAuditLog).toHaveBeenCalledWith(

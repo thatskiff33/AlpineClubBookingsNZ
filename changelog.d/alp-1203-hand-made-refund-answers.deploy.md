@@ -13,7 +13,7 @@ If you have to go back to the version before this one:
 3. Then go back.
 4. On the older version, do not answer or undo **Record the Stripe refund** on any card refund that was answered on this one. Wait until this version is running again.
 
-If you went back with one still waiting, the older version sends the right amount: the rest, once. It does not check first whether Stripe made the whole refund after all, and its emails and booking history can show the whole amount. If the hand-made refund fails later, it can ask to send that part again. So check what the member has had in Stripe before you pay anything more on that booking.
+If you went back with one still waiting, the older version sends the right amount: the rest, once. It does not check first whether Stripe made the whole refund after all, and its emails and booking history can show the whole amount. If the hand-made refund fails later, it can ask to send that part again. If Stripe refused the rest while the older version was running, do not undo that row's answer afterwards, on either version: settle it with **Paid another way** or **Try the card again**. So check what the member has had in Stripe before you pay anything more on that booking.
 
 ## How to check it worked
 

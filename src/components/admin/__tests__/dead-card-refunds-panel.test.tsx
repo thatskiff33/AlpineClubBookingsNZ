@@ -754,6 +754,14 @@ describe("#4368: Try the card again (decision 5)", () => {
     await waitFor(() => expect(document.activeElement).toBe(notice));
   });
 
+  it("MUTATION: says when, where the rest of a refund an answer cut waits its time (ALP-1203)", async () => {
+    render(<DeadCardRefundsPanel rows={[row()]} bankNoteWording={BANK_NOTE_WORDING} />);
+    fireEvent.click(tryAgainButton());
+    respond(200, { success: true, sendAt: "2099-01-05T01:00:00.000Z" });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Try the card again" }));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/^The card will be asked for \$150\.00 again at .*2099.*\.$/)));
+  });
+
   it("shows a 409 in the dialog and refreshes the list beneath it", async () => {
     render(<DeadCardRefundsPanel rows={[row()]} bankNoteWording={BANK_NOTE_WORDING} />);
     fireEvent.click(tryAgainButton());
