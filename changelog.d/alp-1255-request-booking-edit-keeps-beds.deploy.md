@@ -17,8 +17,8 @@ A booking marked **Confirmed (Unpaid)** needs nothing.
   bookings took its beds, approving it warns you on screen and leaves it **Payment
   Pending** with no beds, so follow the first step.
 
-If **Hold capacity** answers "Hold beyond capacity?", someone else has those
-beds. What to do depends on the other party:
+If **Hold capacity** answers "Hold beyond capacity?", the lodge does not have
+enough free beds, usually because another party has them. What to do depends on the other party:
 
 - It has paid, and the lodge can sleep both: choose **Hold and overbook**.
 - It has not paid: do not overbook. That protects only the booking you hold, and

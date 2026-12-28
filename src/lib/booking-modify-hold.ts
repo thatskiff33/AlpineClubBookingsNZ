@@ -36,8 +36,8 @@ export function wasParkedAsUnpaidApprovedRequest(booking: {
  * ALP-1255 (`INV-MOD-013`): what approving its review does with the beds of a
  * booking parked in AWAITING_REVIEW. `"kept"`: an unpaid approved request whose
  * party still fits its own nights, or which an officer let in over capacity, so
- * it is released to PENDING. `"taken"`: such a request whose beds someone else
- * now holds, so it is released to PAYMENT_PENDING, which holds none unless an
+ * it is released to PENDING. `"taken"`: such a request whose beds the lodge
+ * no longer has, so it is released to PAYMENT_PENDING, which holds none unless an
  * admin capacity hold does. `"none"`: any other parked booking. The caller holds
  * the lodge's capacity lock, so the answer stays true until it commits.
  */
