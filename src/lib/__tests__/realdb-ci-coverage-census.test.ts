@@ -170,6 +170,10 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     expect(step.indexOf("exit 1", emptyGuard)).toBeLessThan(step.indexOf("pnpm exec vitest run"));
     expect(step).toContain('mapfile -t files <<< "$files_text"');
     expect(step).toMatch(/pnpm exec vitest run [^\n]*--reporter=json [^\n]*"\$\{files\[@\]\}"/);
+    // The after-file guards register when setup imports them, once per isolated file (#5679):
+    // a shared worker would keep them for its first file only.
+    expect(step).not.toMatch(/--no-isolate|--isolate[= ]false|--poolOptions/);
+    expect(readFileSync(join(REPO_ROOT, "vitest.config.mts"), "utf8")).not.toMatch(/\bisolate\s*:/);
     expect(step).not.toMatch(/\n\s+if:/);
     expect(job).not.toMatch(/continue-on-error:/);
     expect(job).not.toMatch(/\n {4}if:/);

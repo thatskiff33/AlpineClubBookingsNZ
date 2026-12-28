@@ -585,8 +585,8 @@ The member-merge sweep checks its supplied lodge keys without requiring global.
 The export census prevents an unchecked entrypoint from being added, and
 `lock-held-writer-refusal.test.ts` proves each writer checks the lodge its own
 rows sit in. The real-PostgreSQL proof of the probe,
-`bed-allocation-lock-held.realdb.test.ts`, runs in the required migration
-drift job; `advisory-key-held.realdb.test.ts` holds each key on a second
+`bed-allocation-lock-held.realdb.test.ts`, runs in a required
+real-PostgreSQL shard; `advisory-key-held.realdb.test.ts` holds each key on a second
 connection and proves all three checks refuse it.
 
 ### Fresh reads after waiting on locks

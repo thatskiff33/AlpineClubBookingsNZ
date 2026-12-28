@@ -28,7 +28,7 @@ export async function assertNoForeignPendingXeroOperations(
   const foreign = pending.filter((row) => row.localId === null || !owned.has(row.localId));
   if (foreign.length > 0) {
     throw new Error(
-      `#4234: race-harness suites leaked PENDING Xero operations; clean them in the owning suite's teardown: ${JSON.stringify(foreign)}`,
+      `#4234: PENDING Xero operations were left on this database, by this file or an earlier one in its shard (see localId); clean them in the owning suite's teardown: ${JSON.stringify(foreign)}`,
     );
   }
 }
