@@ -1401,7 +1401,7 @@ async function reviewGroupCreateRequest(params: {
           select: { id: true },
         });
 
-        const refusal = joinRequestError("GROUP_CREATE", await lockFamilyJoiner(tx, request.requesterId));
+        const refusal = joinRequestError("GROUP_CREATE", await lockFamilyJoiner(tx, request.requesterId, partner?.id));
         if (refusal) throw new ReviewRequestError(refusal);
         await tx.familyGroupJoinRequest.update({
           where: { id: requestId },

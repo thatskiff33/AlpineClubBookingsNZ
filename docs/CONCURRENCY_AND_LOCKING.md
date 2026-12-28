@@ -2944,6 +2944,11 @@ Counterpart analysis — no cycles are possible:
     old value. Recheck that door's eligibility on the locked row and throw to
     roll back the join on refusal. A dependant link deliberately permits an
     inactive target.
+  - Another member those later inserts name (who sent the partner invitation,
+    or the partner a new family invites) goes to `lockFamilyJoiner` too, which
+    takes that row `FOR KEY SHARE` before the joiner's. Deleting that member's
+    account holds their row and then clears the email link on the joiner's, so
+    the other order is a deadlock.
   - The group row comes before the caller's `Member` row and before the claimed
     invite token, because the edit goes on to the first and the delete to both.
   - The strength is `NO KEY UPDATE` because a transaction that writes one
@@ -3003,7 +3008,9 @@ Counterpart analysis — no cycles are possible:
     for the rows a claim writes.
   - An approved cancellation takes no such key: landing between a caller's
     insert and its commit, its hosting `Member FOR UPDATE NOWAIT` can be
-    refused, and the officer tries again.
+    refused, and the officer tries again. A bulk deactivation and an account
+    deletion can be refused the same way by an invitation accept or a partner
+    claim, which take no member-lifecycle key.
   - `family-membership-removal-races.realdb.test.ts` proves the orders.
 - Within the member-lifecycle family the approval acquires multiple keys in
   sorted order, matching the same-family rule above.

@@ -1,6 +1,6 @@
 import type { Member, Prisma } from "@prisma/client";
 
-/** The rule for a member who joins by their own account: an invitation or a join request. */
+/** The rule for a member who joins by their own account: an invitation, or a join request when filed and when approved. */
 export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin"> | undefined) {
   return member?.active && member.canLogin;
 }
@@ -12,10 +12,21 @@ export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin">
  *
  * A cancellation, deactivation, deletion or archive may not have committed yet,
  * and does not know about this membership. `FOR SHARE` waits for its write of
- * `active` and then reads what it saved; a plain read, or the foreign key check
- * behind the insert, would not.
+ * `active` and then reads what was saved: a plain read, or the foreign key
+ * check behind the insert, would not wait for that write.
+ *
+ * `otherMemberId` is another member whose row the caller's later inserts name,
+ * such as who sent the invitation. Their row is taken FIRST. A deletion of
+ * their account holds it and goes on to clear the email link on the joiner's
+ * row, so a join that held the joiner and then asked for the other would be a
+ * deadlock.
  */
-export async function lockFamilyJoiner(tx: Pick<Prisma.TransactionClient, "$queryRaw">, memberId: string) {
+export async function lockFamilyJoiner(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "$queryRaw">,
+  memberId: string,
+  otherMemberId?: string,
+) {
+  if (otherMemberId) await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${otherMemberId} FOR KEY SHARE`;
   const [member] = await tx.$queryRaw<Pick<Member, "active" | "canLogin" | "ageTier" | "archivedAt">[]>`
     SELECT "active", "canLogin", "ageTier", "archivedAt" FROM "Member" WHERE "id" = ${memberId} FOR SHARE`;
   return member;

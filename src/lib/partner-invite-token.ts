@@ -215,7 +215,7 @@ export async function claimPartnerInviteToken(params: {
       familyGroupId: token.familyGroupId,
       memberId: member.id,
     }));
-    if (!isActiveLoginAdultMember(await lockFamilyJoiner(tx, member.id))) throw new IneligibleClaimerError();
+    if (!isActiveLoginAdultMember(await lockFamilyJoiner(tx, member.id, token.createdById))) throw new IneligibleClaimerError();
 
     // Single-use guard: only the first caller flips confirmedAt from null. A
     // claim that loses throws, which takes back the join above.
