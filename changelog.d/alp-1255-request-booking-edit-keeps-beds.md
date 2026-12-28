@@ -7,6 +7,9 @@
   change removes a guest or a night. The same now holds when an officer approves
   such a booking after its changes were sent for review.
 
+  Correcting a name on any booking an officer knowingly let in over capacity no
+  longer forgets that decision, so the booking is not cancelled for it later.
+
   **Confirm pending guests now** no longer appears on such a booking while money
   is owed and there is no saved card to charge, because it would have released
   the beds. Pressed from a page that was already open, it says the beds are

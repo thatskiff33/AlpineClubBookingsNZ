@@ -51,6 +51,7 @@ import {
 import { creditGiveBackHistory } from "@/lib/booking-credit-give-back-marker";
 import { requestIsOtherLodgeRateElectionOnly } from "@/lib/booking-other-lodge-rate";
 import { classifyModificationRequest } from "@/lib/booking-edit-price-class";
+import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { linkModificationToOutstandingChangeRequest } from "@/lib/booking-change-request-linkage";
 import { getDefaultLodgeId } from "@/lib/lodges";
@@ -1529,14 +1530,14 @@ export async function modifyBookingBatch({
     // (#2265). Evaluated against the POST-lifecycle status, so an edit that
     // parked the booking for review still stores the election (create-flow
     // parity) and an edit that settled it at $0 drops the now-moot request.
-    // The write itself rides the booking update below, inside this
-    // lock(1)-holding transaction — every consumer of the column serialises
-    // on the same lock, so no guarded claim is needed here.
+    // An unpaid approved request is judged as the PENDING its release restores
+    // (ALP-1255). The write rides the booking update below; every consumer of
+    // the column takes the same lock(1), so no guarded claim is needed here.
     let creditElectionCentsUpdate: number | null | undefined;
     try {
       creditElectionCentsUpdate = resolveCreditElectionUpdate({
         requestedCents: input.applyCreditCents,
-        status: lifecycle.newStatus,
+        status: isUnpaidApprovedRequestBooking({ status: booking.status, isRequestConverted: Boolean(booking.originBookingRequest) }) ? booking.status : lifecycle.newStatus,
         organiserSettled: booking.organiserSettled,
         hasCapturedPayment: hasCapturedPayment(booking.payment),
         settledAtZeroDollars: lifecycle.zeroDollarAutoPaid,
@@ -1574,17 +1575,15 @@ export async function modifyBookingBatch({
         adminReviewNotes: guestPlan.reviewUpdate.adminReviewNotes,
         adminReviewedById: guestPlan.reviewUpdate.adminReviewedById,
         adminReviewedAt: guestPlan.reviewUpdate.adminReviewedAt,
-        // Persisted capacity override (#1771): this batch modification
-        // re-evaluates capacity against the new nights/guests
-        // (capacityOverridden from calculateModifiedPricing), so
-        // RECONCILE the marker — stamp when admitted over capacity behind a
-        // confirm, and CLEAR any prior stamp when the change moved the booking
-        // back within capacity, so a stale flag can't suppress a legitimate
-        // cancel on the new nights later.
-        capacityOverriddenAt: capacityOverridden ? new Date() : null,
-        capacityOverriddenByMemberId: capacityOverridden
-          ? actor.id
-          : null,
+        // Persisted capacity override (#1771): calculateModifiedPricing checked
+        // capacity against the new nights/guests, so RECONCILE the marker —
+        // stamp when admitted over capacity behind a confirm, CLEAR a prior
+        // stamp when the change fits, so a stale flag can't suppress a
+        // legitimate cancel later. A price-preserving edit (a name, a credit
+        // election) checked nothing, so it leaves the marker alone (ALP-1255).
+        ...(pricePreservingModification
+          ? {}
+          : { capacityOverriddenAt: capacityOverridden ? new Date() : null, capacityOverriddenByMemberId: capacityOverridden ? actor.id : null }),
         // #2266: the stored credit election (#2265). A conditional spread so
         // an edit that carried no credit input leaves the column untouched.
         ...(creditElectionCentsUpdate !== undefined

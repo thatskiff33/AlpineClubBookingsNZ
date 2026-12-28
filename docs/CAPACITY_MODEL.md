@@ -952,7 +952,8 @@ never needs clearing. The date and batch modification services (#1668) instead
 **reconcile** the marker: they re-run the capacity check against the new range,
 so they re-stamp when the new nights are still an admin-confirmed overbook and
 **clear** any prior stamp when the modification moved the booking back within
-capacity. Without that clear, a booking overbooked on its old nights and then
+capacity. A batch edit that only corrects a name or saves a credit choice checks
+no capacity, so it leaves the stamp alone (ALP-1255). Without that clear, a booking overbooked on its old nights and then
 modified to an in-capacity range would keep a stale flag that wrongly suppressed
 a legitimate cancel once the new nights filled. The marker is **not** cleared on
 cancel — a cancelled booking never re-enters a re-check, so the audit fact is

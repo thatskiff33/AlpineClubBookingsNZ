@@ -28,7 +28,9 @@ AWAITING_REVIEW -> PENDING or PAYMENT_PENDING (officer approval after quote acce
 An unpaid approved request booking stays `PENDING` through an edit that does not
 park it for review, and officer approval releases a parked one to `PENDING`, not
 `PAYMENT_PENDING`, so it keeps its beds and payment deadline (`INV-MOD-013`,
-`INV-MOD-018`; ALP-1255).
+`INV-MOD-018`; ALP-1255). One an older edit had already moved to
+`PAYMENT_PENDING` has no deadline, or has an account-credit election, and is
+released to `PAYMENT_PENDING` as before (`wasParkedAsUnpaidApprovedRequest`).
 
 A status is the booking's lifecycle, never proof of payment (#4069,
 `INV-PAY-159`). `CONFIRMED` can owe a whole bank transfer: the bed-holding
@@ -237,7 +239,9 @@ review-parked creates, #2265) and the edit path (#2266) — a member editing a
 `DRAFT`, an actor editing an `AWAITING_REVIEW` or `PAYMENT_PENDING` booking.
 The edit refuses to write a positive election onto any other status (notably
 `PENDING`: `charge-saved-method` requires PENDING and consumes no election, so
-no election-bearing booking may ever sit there) and clears it when the edit
+no election-bearing booking may ever sit there; an unpaid approved request is
+refused even when the edit parks it, because its release returns it to
+`PENDING`) and clears it when the edit
 itself settles the booking at $0. Members may edit their own `DRAFT` bookings
 (#2266): a draft edit changes stored numbers only — no capacity claim, no hold
 stamp, no change fee — and the `DRAFT -> PAYMENT_PENDING` / `confirm-draft`

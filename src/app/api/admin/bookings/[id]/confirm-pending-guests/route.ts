@@ -434,8 +434,7 @@ export async function POST(
         parentBooking: locked.parentBooking,
       });
       if (!lockedCard) {
-        // The card the pre-lock read saw is gone (replaced mid-flight, or
-        // retired). Nothing is claimed; a retry takes the no-card branch.
+        // The card read before the lock is gone. Nothing is claimed; a retry takes the no-card branch.
         return {
           error: "The saved card is no longer available for this booking" as const,
           status: 409,

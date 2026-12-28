@@ -269,6 +269,8 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     await expectBedsKept(booking);
   });
 
+  // Set up by hand: a member's whole-lodge request is approved as CONFIRMED, so
+  // no door reaches this today. It proves an all-member party keeps its beds.
   it("every placeholder of a member's whole-lodge request linked to a member", async () => {
     await setHold({ enabled: true });
     const booking = await approvedBooking(SEPTEMBER);
@@ -289,10 +291,46 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     await expectBedsKept(booking);
   });
 
+  it("an officer's confirmed overbooking stays confirmed when a name is corrected", async () => {
+    const booking = await approvedBooking(SEPTEMBER);
+    const marker = { capacityOverriddenAt: day("2026-06-30"), capacityOverriddenByMemberId: OFFICER };
+    await prisma.booking.update({ where: { id: booking.id }, data: marker });
+    await edit(booking, correctedName(booking));
+    expect(await read(booking.id)).toMatchObject(marker);
+    await expectBedsKept(booking);
+  });
+
+  /** The requester, who has a login by now, edits a party with no adult, so it parks for review. */
+  async function requesterEdit(booking: Approved, extra: BatchModifyInput = {}) {
+    await prisma.member.update({ where: { id: booking.memberId! }, data: { canLogin: true } });
+    return edit(
+      booking,
+      { ...correctedName(booking), memberReviewJustification: "Their parents are next door.", ...extra },
+      { id: booking.memberId!, role: Role.USER },
+    );
+  }
+
+  it("a booking an older edit left without beds goes back to PAYMENT_PENDING from review, not to a PENDING that never expires", async () => {
+    const booking = await approvedBooking(SEPTEMBER, "YOUTH");
+    await prisma.booking.update({ where: { id: booking.id }, data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null } });
+    await requesterEdit(booking);
+    expect(await read(booking.id)).toMatchObject({ status: "AWAITING_REVIEW", nonMemberHoldUntil: null });
+
+    expect((await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(booking))).status).toBe(200);
+    expect(await read(booking.id)).toMatchObject({ status: "PAYMENT_PENDING", nonMemberHoldUntil: null });
+    expect(await holdsBeds(booking.id)).toBe(false);
+  });
+
+  it("an edit that parks it cannot also save account credit, which PENDING never spends", async () => {
+    const booking = await approvedBooking(SEPTEMBER, "YOUTH");
+    await expect(requesterEdit(booking, { applyCreditCents: 1_000 })).rejects.toMatchObject({ status: 400 });
+    expect(await read(booking.id)).toMatchObject({ creditElectionCents: null });
+    await expectBedsKept(booking);
+  });
+
   it("a requester's edit that parks it for review, and the officer's release", async () => {
     const booking = await approvedBooking(SEPTEMBER, "YOUTH");
-    await prisma.member.update({ where: { id: booking.memberId! }, data: { canLogin: true } });
-    await edit(booking, { ...correctedName(booking), memberReviewJustification: "Their parents are next door." }, { id: booking.memberId!, role: Role.USER });
+    await requesterEdit(booking);
     expect(await read(booking.id)).toMatchObject({ status: "AWAITING_REVIEW", nonMemberHoldUntil: booking.nonMemberHoldUntil });
     expect(await holdsBeds(booking.id)).toBe(true);
 

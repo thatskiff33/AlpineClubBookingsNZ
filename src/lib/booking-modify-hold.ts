@@ -10,6 +10,26 @@ import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
 
+/**
+ * ALP-1255 (`INV-MOD-013`): whether a review took this booking out of the
+ * PENDING an unpaid approved request keeps, and so its release puts it back. An
+ * older edit may already have moved it to PAYMENT_PENDING, with no beds; that
+ * cleared its deadline, and only there can a credit election be saved
+ * (`INV-PAY-003`). Such a booking is released to PAYMENT_PENDING again: PENDING
+ * would never expire without a deadline, and never spends an election.
+ */
+export function wasParkedAsUnpaidApprovedRequest(booking: {
+  originBookingRequest: { id: string } | null;
+  nonMemberHoldUntil: Date | null;
+  creditElectionCents: number | null;
+}): boolean {
+  return (
+    Boolean(booking.originBookingRequest) &&
+    booking.nonMemberHoldUntil !== null &&
+    booking.creditElectionCents === null
+  );
+}
+
 type EditedBookingHold = {
   newStatus: BookingStatus;
   newNonMemberHoldUntil: Date | null;

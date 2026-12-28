@@ -207,16 +207,21 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
 
   // ALP-1255 (`INV-MOD-013`): PENDING is the status that keeps its beds.
   it.each([
-    ["an approved request's booking to PENDING", "AWAITING_REVIEW", { id: "request_1" }, "PENDING"],
-    ["any other parked booking to PAYMENT_PENDING", "AWAITING_REVIEW", null, "PAYMENT_PENDING"],
-    ["a paid request booking nowhere", "PAID", { id: "request_1" }, undefined],
-  ])("releases %s, leaving any deadline alone", async (_what, status, originBookingRequest, released) => {
+    ["an approved request's booking to PENDING", "AWAITING_REVIEW", { originBookingRequest: { id: "request_1" } }, "PENDING"],
+    ["any other parked booking to PAYMENT_PENDING", "AWAITING_REVIEW", {}, "PAYMENT_PENDING"],
+    ["a request booking with no deadline left to PAYMENT_PENDING", "AWAITING_REVIEW", { originBookingRequest: { id: "request_1" }, nonMemberHoldUntil: null }, "PAYMENT_PENDING"],
+    ["a request booking with credit to spend to PAYMENT_PENDING", "AWAITING_REVIEW", { originBookingRequest: { id: "request_1" }, creditElectionCents: 1_000 }, "PAYMENT_PENDING"],
+    ["a paid request booking nowhere", "PAID", { originBookingRequest: { id: "request_1" } }, undefined],
+  ])("releases %s, leaving any deadline alone", async (_what, status, row, released) => {
     mocks.bookingFindUnique.mockResolvedValue({
       id: "b1",
       memberId: "m1",
       adminReviewStatus: "PENDING",
       status,
-      originBookingRequest,
+      originBookingRequest: null,
+      nonMemberHoldUntil: new Date("2026-07-10"),
+      creditElectionCents: null,
+      ...row,
       member: { email: "member@example.com", firstName: "Alex" },
       checkIn: new Date("2026-07-01"),
       checkOut: new Date("2026-07-03"),
