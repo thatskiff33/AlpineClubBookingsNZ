@@ -29,10 +29,12 @@ export interface HandMadeNoteExpectation {
   xeroInvoiceId: string | null;
   /** The booking owner's Xero contact, used when the payment has no invoice. */
   ownerXeroContactId: string | null;
+  /** What the note stands for: a refund, or a member's account credit (ALP-1198), which floats on the member's own contact. */
+  records?: "refund" | "credit";
 }
 
 /** How this check's refusals name the note. */
-export const refundNoteAsked = (number: string) => ({ number, kind: "credit note", purpose: "record this refund" }) as const;
+export const refundNoteAsked = (number: string, records: HandMadeNoteExpectation["records"] = "refund") => ({ number, kind: "credit note", purpose: `record this ${records}` }) as const;
 
 /** The parts of a Xero credit note the check below reads. */
 export interface CheckableRefundNote {
@@ -63,28 +65,31 @@ export async function checkRefundNoteAgainstPayment(input: {
   format: ClubFormat;
 }): Promise<VerifiedHandMadeRefundNote> {
   const { number, note, expectation } = input;
-  const asked = refundNoteAsked(number);
+  const records = expectation.records ?? "refund";
+  const asked = refundNoteAsked(number, records);
   if (String(note.type ?? "") !== "ACCRECCREDIT") {
-    throw new ManualBookingPaymentError(`Credit note ${number} is not a sales credit note in Xero, so it does not record a refund to a member.`, 409);
+    throw new ManualBookingPaymentError(`Credit note ${number} is not a sales credit note in Xero, so it does not record a ${records} to a member.`, 409);
   }
   if (!input.expectedContactId) {
     // Final review, security low 2: say why nothing could be compared.
     throw new ManualBookingPaymentError(
       expectation.xeroInvoiceId
         ? `Credit note ${number} cannot be checked: this booking's Xero invoice has no contact to check it against.`
-        : `Credit note ${number} cannot be checked: this payment has no Xero invoice and the booking's owner has no Xero contact, so there is no Xero contact to check it against.`,
+        : records === "credit"
+          ? `Credit note ${number} cannot be checked: the member has no Xero contact, so there is no Xero contact to check it against.`
+          : `Credit note ${number} cannot be checked: this payment has no Xero invoice and the booking's owner has no Xero contact, so there is no Xero contact to check it against.`,
       409,
     );
   }
   if (note.contact?.contactID !== input.expectedContactId) {
-    throw new ManualBookingPaymentError(`Credit note ${number} is for a different contact in Xero than this booking's invoice, so it does not record this refund.`, 409);
+    throw new ManualBookingPaymentError(`Credit note ${number} is for a different contact in Xero than ${expectation.xeroInvoiceId || records === "refund" ? "this booking's invoice" : "this member"}, so it does not record this ${records}.`, 409);
   }
   const allocatedElsewhere = (note.allocations ?? []).some((allocation) => {
     const invoiceId = allocation.invoice?.invoiceID;
     return Boolean(invoiceId) && invoiceId !== expectation.xeroInvoiceId && !input.allowedInvoiceIds?.has(invoiceId!);
   });
   if (allocatedElsewhere) {
-    throw new ManualBookingPaymentError(`Credit note ${number} is allocated to another invoice in Xero, so it does not record this refund.`, 409);
+    throw new ManualBookingPaymentError(`Credit note ${number} is allocated to another invoice in Xero, so it does not record this ${records}.`, 409);
   }
   await refuseHandMadeDocumentInAnotherCurrency(asked, note, input.paymentInvoice);
   const amountCents = providerAmountToCents(note.total);

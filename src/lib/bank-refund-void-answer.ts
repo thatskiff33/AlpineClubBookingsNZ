@@ -162,7 +162,7 @@ export async function verifyHandMadeRefundNote(
   }
   const { document: note, status } = theLiveHandMadeDocument(
     creditNotes.map((found) => ({ document: found, id: found.creditNoteID, number: found.creditNoteNumber, status: found.status })),
-    refundNoteAsked(number),
+    refundNoteAsked(number, input.records),
   );
   return checkRefundNoteAgainstPayment({ number, note, status, expectedContactId, paymentInvoice, expectation: input, format: input.format });
 }

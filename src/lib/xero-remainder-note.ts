@@ -40,6 +40,12 @@ export function isRemainderNoteCreate<Row extends { entityType: string; operatio
   );
 }
 
+/** The note's amount, which its key carries (`remainderNoteKey`). */
+export function remainderNoteCents(row: { correlationKey: string | null }): number | null {
+  const cents = Number(row.correlationKey?.split(":").at(-2));
+  return Number.isInteger(cents) && cents > 0 ? cents : null;
+}
+
 /** The remainder note this payment already has, if any. */
 export async function existingRemainderNoteId(paymentId: string): Promise<string | null> {
   const link = await prisma.xeroObjectLink.findFirst({

@@ -20,7 +20,7 @@ type HandMadeDocumentKind = "credit note" | "invoice";
 interface HandMadeDocumentAsked {
   number: string;
   kind: HandMadeDocumentKind;
-  purpose: "record this refund" | "reverse this refund";
+  purpose: "record this refund" | "record this credit" | "reverse this refund";
 }
 
 const named = ({ kind, number }: HandMadeDocumentAsked) => `${kind === "invoice" ? "Invoice" : "Credit note"} ${number}`;

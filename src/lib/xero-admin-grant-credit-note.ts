@@ -2,7 +2,7 @@
  * Creates the Xero credit note for one approved manual grant and stamps that
  * credit row (#4431). The outbox calls this. Approval only queues the row.
  */
-import { CreditType } from "@prisma/client";
+import { CreditType, type Prisma } from "@prisma/client";
 import { CreditNote } from "xero-node";
 import { ADMIN_GRANT_CREDIT_NOTE_ROLE } from "@/lib/admin-grant-credit-note";
 import { buildAdminGrantCreditNotePayload, type AdminGrantCreditNotePayload } from "@/lib/admin-grant-credit-note-payload";
@@ -23,12 +23,13 @@ import { completeXeroSyncOperation, failXeroSyncOperation, upsertXeroObjectLink 
  * not overwrite. The same id is success, so a replay after a crash between
  * the stamp and the link finishes the link.
  */
-async function stampAdminGrantCreditNote(
+export async function stampAdminGrantCreditNote(
   creditId: string,
   amountCents: number,
   noteId: string,
+  db: Pick<Prisma.TransactionClient, "memberCredit"> = prisma,
 ): Promise<void> {
-  const stamped = await prisma.memberCredit.updateMany({
+  const stamped = await db.memberCredit.updateMany({
     where: {
       id: creditId,
       type: CreditType.ADMIN_ADJUSTMENT,
@@ -38,7 +39,7 @@ async function stampAdminGrantCreditNote(
     data: { xeroCreditNoteId: noteId },
   });
   if (stamped.count === 1) return;
-  const row = await prisma.memberCredit.findUnique({
+  const row = await db.memberCredit.findUnique({
     where: { id: creditId },
     select: { type: true, amountCents: true, xeroCreditNoteId: true },
   });
