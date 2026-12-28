@@ -342,6 +342,7 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
   const { supported } = getXeroOperationRetryMeta(row);
   return explainXeroFailure({
     message: row.lastErrorMessage, code: row.lastErrorCode, entityType: row.entityType, operationType: row.operationType,
+    documentInXero: row.status === "PARTIAL",
     unansweredRow: { ...row, supported, ...resolveCreditNotePrompt(row, false) },
   }).nextStep;
 }
@@ -390,6 +391,27 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     await h.nothingWaiting();
     const { firstUnsettledUnansweredCreate } = await import("@/lib/xero-unanswered-write");
     expect(await firstUnsettledUnansweredCreate(h.ours(), h.prisma)).toBeNull();
+  });
+
+  it.each(["made", "never-arrived"] as const)("a booking invoice's card payment, %s: the officer settles exactly one payment", async (answer) => {
+    await linkedContact();
+    await h.bookingOfTwoNights(h.BOOKING, 20_000, { status: "PAID" });
+    await h.prisma.payment.create({ data: { id: h.PAYMENT, bookingId: h.BOOKING, amountCents: 20_000, source: "STRIPE", status: "SUCCEEDED" } });
+    h.xero.loseNext("createPayment", answer);
+    await h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
+    await h.runWorkers();
+    expect(h.xero.allLost()).toBe(true);
+    const row = await h.prisma.xeroSyncOperation.findFirstOrThrow({ where: { ...h.ours(), entityType: "INVOICE", status: "PARTIAL" } });
+    expect(row.lastErrorCode).toBe("XERO_WRITE_UNANSWERED");
+    expect(await nextStep(row)).toMatch(/already in Xero.*Check the invoice.*Resolve.*Retry/);
+    expect(await h.toldOf()).toHaveLength(1);
+    expect(h.paymentCents()).toEqual(answer === "made" ? [20_000] : []);
+    if (answer === "made") expect(await h.resolve(row.id)).toMatchObject({ status: 200 });
+    else await h.retry(row.id);
+    await h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
+    await h.runWorkers();
+    expect([h.invoiceCents(), h.paymentCents()]).toEqual([[20_000], [20_000]]);
+    await h.nothingWaiting();
   });
 
   // The note was made, so no copy of it is held back, but its unanswered allocation was sent under another key than the repair's.
