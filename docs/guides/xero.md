@@ -702,16 +702,17 @@ step with the app**. Deducting the duplicate from the grant's credit releases
 exactly that much to convert (#5682).
 
 - If the grant was for this payment, the member already has the credit: do
-  not convert the document, and resolve it in Xero. Once it is resolved, the
-  entry may ask for a deduction: unless the member was paid it back, do not
-  deduct for it, mark it as sorted in Xero
-  ([below](#marking-an-overlap-as-sorted-in-xero)).
+  not convert the document, and resolve it in Xero without paying it to the
+  member. Once it is resolved, the entry may ask for a deduction: unless the
+  member now has the money twice, do not deduct for it, mark it as sorted in
+  Xero ([below](#marking-an-overlap-as-sorted-in-xero)).
 - If it is a request still waiting for approval, the member does not have
   that money yet, and a request from before #5527 can no longer be approved:
   reject it. If it was for this payment, convert what the page then offers;
   if it was for other money, ask for it again choosing where it arrived.
 - If the grant was for other money, the app cannot release the hold: apply
-  the document by hand in Xero, as before.
+  the document by hand in Xero, as before. Do not, if an ordinary deduction of
+  a duplicate left the amount here (see "Cases to watch", below).
 
 **A member's own money is now a receipt the app records** (#5527). Since
 #5527 an officer who credits a member's own money (an overpayment, or a
@@ -777,8 +778,11 @@ merged member's credit came from.
 **Out of step with the app.** Above the table the page lists each document
 whose credit in the app no longer matches Xero:
 
-- credit from it was **deducted in the app** while Xero still holds the money:
-  refund it or use it in Xero, or convert it again;
+- credit from it was **deducted in the app** while Xero still holds the money.
+  Check the member's credit history first. If they already have the money,
+  because the deduction took off a duplicate or its credit was put back since,
+  resolve it in Xero without paying it to them. Otherwise refund it or use it in
+  Xero, or convert it again;
 - Xero holds **less than the app's credit** from it (refunded, voided or applied
   by hand in Xero, or nothing left at all): check it in Xero before the member
   spends that credit;
@@ -787,40 +791,53 @@ whose credit in the app no longer matches Xero:
 - an **earlier ordinary grant may be the same money** (above), in up to two
   parts, each with its own amount:
   - the part **held back from conversion**: if an approved grant was for this
-    document, the member already has that money, so do not convert it and
-    resolve it in Xero. Once it is resolved there, Xero holds less, so the
-    same cents may read as a part beyond the hold-back: unless the member was
-    paid them back, do not deduct for them,
+    document, the member already has that money, so do not convert it, and
+    resolve it in Xero without paying it to them. Once it is resolved there,
+    Xero holds less, so the same cents may read as a part beyond the
+    hold-back: unless the member now has them twice, do not deduct for them,
     [mark them as sorted in Xero](#marking-an-overlap-as-sorted-in-xero).
-    For other money, apply that part by hand in Xero. A request **still
+    For other money, apply that part by hand in Xero, unless an ordinary
+    deduction of a duplicate left it here
+    (see "Cases to watch", below). A request **still
     waiting for approval** is not their money yet and can no longer be
     approved: reject it; if it was for this document, convert what the page
     then offers; if it was for other money, ask for it again choosing where it
     arrived;
   - any part of the grant **beyond the hold-back**, up to the credit converted
     from the document that is still in the app: if an approved grant was for
-    this document, the same money may be credited twice, so deduct that amount
-    once. If finance already resolved the held-back part in Xero, and the
-    member was not paid it back, do not deduct: mark it as sorted. A waiting
-    request from before #5527 cannot be approved, so reject it; for other
-    money, nothing needs changing there.
+    this document, the same money may be credited twice, so
+    [deduct the duplicate](#deducting-a-duplicate-by-name) once. If finance
+    already resolved the held-back part in Xero, and the member does not have the
+    money twice, do not deduct: mark it as sorted. A waiting request from before #5527
+    cannot be approved, so reject it; for other money, nothing needs changing
+    there;
+  - a part **already deducted in the app as a duplicate**: finance only has to
+    resolve that amount in Xero, without paying it to the member. Do not
+    convert or deduct it again.
   Approved grants and waiting requests are listed as separate parts, each with
   its own amount. Waiting requests are counted first as the part beyond the
   hold-back, since they can only be rejected, so the deduct advice never covers
   money the member paid. After a part-conversion the hold-back alone may cover
   the grant; the page then gives no advice to deduct.
 
-  **What a deduction takes, and when the part clears.** A deduction takes the
-  member's other credit first (credit with no note, then credit-note credit,
-  corrected in Xero) and converted credit last. The part beyond the hold-back
-  clears by itself once the deduction comes off either:
+  **What clears the part beyond the hold-back.** It clears by itself when:
 
-  - **the grant's own credit.** The duplicate is gone, and the grant then
-    counts for that much less. For example, $300 was overpaid and converted,
-    and $100 of the same money was also granted. Deduct $100 and the member
-    holds $300, with nothing listed;
-  - **credit converted from this document.** That amount moves into the
-    held-back part, with no **deducted in the app** entry for it.
+  - **Deduct the duplicate** is approved for it. That takes only credit
+    converted from this document;
+  - an ordinary deduction, asked for on the member's **Account Credit** card,
+    comes off **the grant's own credit**. The grant then counts for that much
+    less. For example, $300 was overpaid and converted, and $100 of the same
+    money was also granted. Deduct $100 and the member holds $300, with nothing
+    listed;
+  - an ordinary deduction comes off **credit converted from this document**.
+    That amount moves into the held-back part, with no **deducted in the app**
+    entry for it;
+  - two officers [mark it as sorted in Xero](#marking-an-overlap-as-sorted-in-xero).
+
+  An ordinary deduction does not say what it is for. It takes the member's
+  other credit first (credit with no note, then credit-note credit, corrected
+  in Xero) and converted credit last, oldest first. It can miss the duplicate,
+  so use **Deduct the duplicate** for one.
 
   A deduction whose Xero correction is still queued ends the advice at once,
   but releases nothing to convert until the correction completes. If it is
@@ -831,10 +848,20 @@ whose credit in the app no longer matches Xero:
   approved, before finance settles the held-back part in Xero. For example,
   $400 was overpaid, $100 of it was granted and $200 converted. The page offers
   $100 and holds back $100. If the held $100 is settled in Xero first, the
-  $100 left to convert is held back in its place. It then offers
-  nothing, and a mark is not offered either, because nothing asks for a
-  deduction. The member is owed that last $100: finance can only apply it by
-  hand in Xero.
+  $100 left to convert is held back in its place and the page offers nothing.
+  The member is still owed that last $100. To put it right:
+
+  1. Undo the $100 settled in Xero, then click **Refresh from Xero**.
+  2. Convert the $100 the page now offers, and have it approved.
+  3. Settle the held $100 in Xero again, and refresh.
+  4. Mark it as sorted in Xero. The member ends with $400.
+
+  If it cannot be undone, finance applies the last $100 by hand in Xero for the
+  member. If the settled $100 was refunded to them, they already have their $400
+  ($300 credit and $100 paid back), so nothing more is owed: finance settles the
+  last $100 in Xero without paying it to them. Either way the page may then ask
+  for a $100 deduction. Do not deduct: mark it as sorted. A mark never releases
+  money to convert, because the app cannot tell these cases apart.
 
   Cases to watch:
 
@@ -843,27 +870,35 @@ whose credit in the app no longer matches Xero:
     the advice falls and the room to convert rises by that much too. Check the
     member's credit history before converting what is released.
   - A credit note that pays for more than one credit does not say whose cents
-    were deducted, so a deduction on it does not lower the grant. The entry
-    stays listed: check the credit history and do not deduct again.
-  - Converted credit is taken oldest first, so when the grant is spent a
-    deduction can come off credit converted from another document. That
-    document may then be listed as deducted in the app, and this entry stays.
-    Do not deduct again, and do not convert the other document again on the
-    strength of it: either would leave the member with the wrong credit.
-  - A deduction can also come off the member's other credit, such as an older
-    goodwill credit with its own credit note, because that is taken first. The
-    member's balance is then right, but the grant and the converted credit are
-    both still whole, so this entry stays. Do not deduct again.
+    were deducted, so an ordinary deduction on it does not lower the grant. The
+    entry stays listed: see the next point.
+  - If an ordinary deduction already took the duplicate off the member's other
+    credit, the entry stays listed although their balance is right. Do not deduct
+    again. Mark the duplicate as sorted in Xero, giving the deduction as the
+    reason; the second officer checks the deduction in the member's credit
+    history. The mark does not record why it was made, so if a held-back part
+    is settled in Xero later, the page asks for that much more to be deducted:
+    count this deduction first, and mark the held-back part too. If a duplicate
+    on this document was already deducted by name, no mark is taken: see
+    [one duplicate dealt with both ways](#when-one-document-needs-both).
+    If that deduction came off credit converted from another document,
+    that document lists the amount as held back, or as deducted in the app. Do
+    not convert it again on the strength of that. Resolve the amount there in
+    Xero, without paying it to the member or using it for something they owe.
+  - After a grant is answered, a later ordinary deduction for another reason,
+    such as a refund or a fee, can be listed as held back or as already
+    deducted as a duplicate. Check the credit history. If it was for a refund,
+    that amount can be paid to them. If it was for a fee, apply it to that fee
+    in Xero.
+  - An ordinary deduction off a grant that a mark, money settled in Xero or
+    **Deduct the duplicate** already answered can, when the member also has a
+    second duplicated grant, make the page ask for too much. Check the credit
+    history before deducting.
   - A grant with no Xero receipt or credit note of its own can stay listed when
     one deduction took both credit-note credit and the grant's credit, was
     cancelled, and was then made again. The credit the cancellation gave back
     counts as newer credit, so the second deduction can look as if it came off
     that. Check the credit history and do not deduct again.
-  - A grant for more than the document can stay listed after the right
-    deduction. For example, $50 was overpaid and converted, and one $100 grant
-    covered it and $50 of other money. Once $50 is deducted the member holds
-    the right $100, but the $50 left on the grant still looks like the
-    overpayment. Check the credit history and do not deduct again.
   - A grant made before grants named an account has no Xero receipt or credit
     note of its own. The app works out which of the member's deductions came
     off it from the order of the member's credit now, oldest first. That can
@@ -887,6 +922,163 @@ whose credit in the app no longer matches Xero:
   Only a deduction of converted credit beyond the part is listed as deducted
   in the app, and exactly that much can be converted again.
 
+#### Deducting a duplicate by name
+
+Use **Deduct the duplicate** when an approved grant and credit converted from
+this document are the same money, and the member still holds that converted
+credit (#5682). The grant may already be spent. The deduction
+takes only credit converted from this document, never the member's other credit.
+
+For example, a member has $500 converted from an older overpayment and $300
+from a newer one, and was also granted $100 of the newer one, which they have
+spent. The app holds $800, but $700 is right. An ordinary $100 deduction would
+come off the older overpayment and leave the advice standing. This one leaves
+$500 and $200.
+
+1. Check the member's credit history. The app cannot tell whether an ordinary
+   deduction off the member's other credit, or money settled in Xero, already
+   dealt with the duplicate. If one dealt with all of it, do not deduct again:
+   mark it as sorted. If money settled in Xero dealt with only part, mark that
+   part first, then deduct the rest. If an ordinary deduction dealt with only
+   part, follow [When one document needs both](#when-one-document-needs-both).
+   Money paid back to the member, or used by hand in Xero for something they owe,
+   does not deal with it while they still have it twice.
+2. Under the advice, find the grant and click **Deduct the duplicate**. The
+   amount starts at the most it can take. That is the least of what still reads
+   as credited twice for that grant, the page's advice to deduct, and what the
+   member has left of this document's credit. Give a reason and click **Send
+   for approval**.
+3. A different finance officer approves or rejects it under **Manual Credit
+   Approvals** or on the member's **Account Credit** card. It shows the grant
+   and the document, and, from the last refresh, what Xero held, how much had
+   left outside the app, and how much was deducted since the grant without
+   naming a duplicate, counting any since undone in Xero. Reject it if money that
+   left Xero already settled any of the amount. Reject it too if one of those
+   deductions did, unless the reason says the extra will be put back
+   ([why](#when-one-document-needs-both)). If it says Xero holds less than the
+   converted credit still in the app, find out why first: this deduction may not
+   explain that, yet once it is approved the page may stop listing it. If that
+   money was paid back to the member, or used by hand in Xero for something they
+   owe, deduct that much as well, with an ordinary deduction on their
+   **Account Credit** card. Approval reads the document from Xero again.
+4. The document then lists the amount as **already deducted in the app as a
+   duplicate**. First convert anything the page still offers for the document and
+   have it approved: once the amount is resolved in Xero, the page offers less.
+   Finance then resolves it there, before any other part held back. Do not pay it
+   to the member or use it for something they owe: they still have it, as the
+   grant. At the next refresh the entry clears. If that much had already left
+   Xero, the entry clears without this step, or shows as held back.
+
+- **It is refused** when it is for more than the member has left of the
+  document's credit, while credit is being returned to the document, and while
+  a mark on the same grant, or another deduction that may be for the same
+  duplicate, waits for approval. Decide the waiting one first. After a merge,
+  or when two members hold the document's credit, two of these can wait at once
+  and each is refused because of the other: reject one, then ask for it again.
+  Neither button shows for a grant while a mark or a named deduction for it
+  waits.
+- **It is also refused** while a mark on this document names money Xero still
+  holds ([why, and what to do](#when-one-document-needs-both)). While a
+  booking's use of the document's credit is not yet recorded in the app, it can
+  take only the advice less that use, because Xero may already have given that
+  money out. Wait for it to be recorded, refresh, and deduct the rest. If the
+  page lists a problem with that booking's use, fix that first.
+- **If the member was paid back more than it can take**, for example because
+  they have spent some of this document's credit, deduct the rest on their
+  **Account Credit** card.
+- **It answers that grant once, on every document**, as a mark does. Nothing
+  more of this document can be converted because of it. A grant answered here
+  is no longer held back on the member's other documents, so more of those may
+  be convertible.
+- **It cannot be withdrawn once approved.** If it was wrong, apply that amount
+  by hand in Xero for the member.
+- **After merging members**, the request waits on the surviving member and is
+  approved there. If the document's Xero contact is then linked to nobody, the
+  approval is refused until that is fixed.
+
+#### When one document needs both
+
+An ordinary deduction can take one part of a duplicate off the member's other
+credit, and leave another part to deduct by name. If the first part were marked
+and the second deducted by name, finance would settle the second in Xero, and
+the page would read that as the marked money leaving. It would then ask for the
+same money again. So the app refuses whichever comes second, and the page shows
+the reason in place of the button:
+
+- **Marked first**: nothing can be deducted by name while Xero still holds the
+  marked money. If finance has settled it since, click **Refresh from Xero**.
+  If the mark was a mistake, withdraw it.
+- **Deducted by name first**: a mark can cover only money that has left Xero
+  beyond that deduction, such as a held-back part finance settles later.
+
+To finish, answer the rest by name, then put back what was taken twice:
+
+1. If you marked it because of the ordinary deduction, withdraw that mark.
+2. Click **Deduct the duplicate** for what the page asks, even if that is more
+   than is left of the duplicate. In the reason, say that you are following these
+   steps and will put back the extra. Then have it approved.
+3. Work out what to put back. Add up every deduction for this duplicate: the
+   ordinary one and each one by name. Then take off:
+   - the duplicate itself: the approved grants for this money, plus what was
+     converted from this document, plus any of it paid back to the member or used
+     by hand in Xero for something they owe, less the document's total. It is
+     never more than the converted, paid back and used amounts together
+   - anything already put back.
+
+   What is left was taken twice. If nothing is left, put nothing back. If the
+   answer is below zero, deduct that much with an ordinary deduction. That can
+   happen when the document's credit ran out before the whole duplicate was
+   taken.
+
+   Two things to watch in the sum:
+   - Count credit only once if it was deducted and then converted again, or if
+     the app took it off for a refund, a fee or a booking and finance then
+     settled that in Xero. If both happened to the same credit, count the part
+     that had both once more, as money used.
+   - If a grant was for money on more than one document, first convert what was
+     never converted there and the page now offers, then do one sum for those
+     documents together. Add up their deductions, what was converted from them
+     and their totals, and count the grant once.
+4. Put that amount back:
+   - If the ordinary deduction took credit from another overpayment or
+     prepayment, first convert again there what the page offers, up to what the
+     deduction took from there and never more than the amount to put back. If the
+     page says to convert once something finishes, wait for that.
+   - Add the rest as **Goodwill** credit on the member's **Account Credit**
+     card. In the reason, name the deduction it puts back. That includes what a
+     grant still holds back on the other document, and anything taken from the
+     app's own receipt, which never converts.
+5. Finance resolves the amount deducted by name in Xero, as for any deduction by
+   name. If you added Goodwill credit for another overpayment or prepayment,
+   finance also resolves that much on that one, without paying it to the member.
+
+Use Goodwill even where the deduction took the member's own money. A new
+**Member's own money** grant would count as one more possible duplicate. The
+treasurer can move the amount to another account in Xero.
+
+For example, a member overpaid $400 and holds $100 of goodwill. $300 of the
+overpayment was converted, and $300 of it was also granted. The duplicate is
+$300 plus $300 less $400, so $200. An ordinary $100 deduction took the goodwill.
+The page asks for $200, so deduct $200 by name. The deductions come to $300, so
+put $100 back. The member ends with $500: the $400 they paid and the $100
+goodwill.
+
+The sum is the same if the member has spent some of the converted credit. Say
+they had spent $150 of it, so the page asked for only $150. The deductions then
+come to $250, and $50 is put back.
+
+Two more examples, each with $100 of goodwill and a grant the member has spent:
+
+- **Converted twice.** $300 was overpaid and converted. $50 of it was deducted by
+  mistake and converted again, so the history shows $350 converted. Count $300.
+  $100 of it was also granted, so the duplicate is $100 plus $300 less $300: $100.
+  An ordinary $100 deduction took the goodwill, and $100 was deducted by name. Put
+  $100 back. The member ends with $300.
+- **One grant, two overpayments.** $500 and $300 were overpaid and converted, and
+  one $400 grant covered $200 of each. The duplicate is $400 plus $800 less $800:
+  $400. $200 was deducted by name on each, and an ordinary $100 deduction took the
+  goodwill, so $500 in all. Put $100 back. The member ends with $500.
+
 #### Marking an overlap as sorted in Xero
 
 When finance has already settled the held-back money by hand in Xero, nothing
@@ -896,9 +1088,14 @@ $100 of it was granted as ordinary credit and the other $200 converted.
 Finance then settles the last $100 in Xero. The page asks for $100 to be
 deducted, but the member rightly holds $300. Mark it instead (#5682).
 
-Mark it only if the member does not hold the money twice. If the $100 was
-also paid back to the member, that is a real duplicate, even if the member has
-spent the grant itself: deduct the credit, and do not mark it.
+Mark it only if the member no longer has the money twice, counting anything
+paid back to them or used by hand in Xero for something they owe. That is so
+when finance settled it in Xero in any other way, or when an ordinary deduction
+already took the duplicate off the member's other credit. If the deduction came
+off credit converted from this same document, the page asks only for what is
+still held twice, so deduct that. If the $100 above was paid back to the member,
+they have it twice, even if they have spent the grant itself:
+[deduct the duplicate](#deducting-a-duplicate-by-name), and do not mark it.
 
 1. Under the advice, find the grant and click **Mark as sorted in Xero**. The
    amount starts at the most you can mark. That is the part of the grant beyond
@@ -911,11 +1108,13 @@ spent the grant itself: deduct the credit, and do not mark it.
    Approvals** or on the member's **Account Credit** card, where it shows as
    "No credit is added: overlap sorted in Xero". It also shows what the document
    held at the last refresh, and how much had left it outside the app, beyond
-   the credit converted from it, and is not covered by an approved mark. Check
-   that against Xero before approving. If Xero holds less than the credit
+   the credit converted from it, that no approved mark or deduction of a
+   duplicate accounts for. Check that against Xero before approving. If Xero holds less than the credit
    converted from the document that is still in the app, it says so: a mark does
    not settle that, so find out why first.
-   If less has left than the mark says, first look for a mistaken mark on the
+   If the reason given is an ordinary deduction, nothing need have left Xero:
+   check that deduction in the member's credit history instead.
+   Otherwise, if less has left than the mark says, first look for a mistaken mark on the
    same document to withdraw. If there is none, or what left was a booking's
    use the app has still to record, reject it. Approval reads the document
    from Xero again. It refuses more than can still be marked, and refuses
@@ -927,7 +1126,7 @@ spent the grant itself: deduct the credit, and do not mark it.
 An approved mark adds and deducts no credit, sends nothing to Xero and tells
 the member nothing. It ends the advice to deduct for that much of that grant,
 on every document, and is kept in the audit log. It does not release anything
-to convert: only a deduction does. The member's credit stays as it was.
+to convert. The member's credit stays as it was.
 
 - **To take a mark back**, click **Withdraw** beside it under **Marked as
   sorted in Xero** on the same page, and give a reason. One finance officer is

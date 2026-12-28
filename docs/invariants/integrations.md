@@ -666,19 +666,19 @@ An approved deduction of credit with a Xero credit note corrects that note;
 the member's free credit on it then equals Xero's remaining credit to the
 cent. It never raises a second credit note.
 
-- **Reserved, then corrected.** Approval writes the deduction as write-down rows
-  stamped with the note (`reserveNotedCreditDeduction`) and queues one
-  `ADMIN_CREDIT_DEDUCTION_CORRECTION`. Noteless credit is taken first. A queued
-  grant note refuses the deduction.
+- **Reserved, then corrected.** Approval writes write-down rows stamped with the
+  note (`reserveNotedCreditDeduction`) and queues one
+  `ADMIN_CREDIT_DEDUCTION_CORRECTION`. Noteless credit goes first; one naming a
+  duplicate takes no note (`INV-PAY-187`). A queued grant note refuses others.
 - **Void or bill back, one line per note.** A note is voided only when it funds
   one lot, unused and taken whole. Otherwise an unemailed invoice for only
   the cents taken back, with the note's contact, account and tax basis, is
-  allocated to it. `correctXeroCreditNote` (`xero-credit-note-correction.ts`) is
-  the one helper.
+  allocated to it. One helper: `correctXeroCreditNote`
+  (`xero-credit-note-correction.ts`).
 - **Applied once.** Each write has its own `buildXeroIdempotencyKey`. A
   retry reads the note and finds the invoice by reference before writing. A
   note changed in Xero, or with mixed lines, fails without a write; several
-  are all read before the first write.
+  are read before the first write.
 - **Cancel only when untouched.** Cancel reads the operation, then Xero: no live
   invoice with the reference, and a void line's note not voided. Under the lock
   it claims the operation exactly as read, then the correction, and writes
@@ -693,7 +693,7 @@ cent. It never raises a second credit note.
 
 Pinned by `admin-credit-deduction-plan.test.ts`,
 `admin-credit-deduction-reserve.test.ts`, `xero-credit-note-correction.test.ts`,
-`admin-credit-deduction-lifecycle.test.ts` and, against real PostgreSQL,
+`admin-credit-deduction-lifecycle.test.ts` and, on PostgreSQL,
 `admin-credit-deduction-correction.realdb.test.ts`.
 
 ## One outcome per Xero operation row (#4356)

@@ -44,6 +44,11 @@ export async function lockMemberCreditLedger(
   `;
 }
 
+/** {@link lockMemberCreditLedger} for several members, de-duplicated and in the one sorted order (`INV-LOCK-002`), waiting for each. */
+export async function lockMemberCreditLedgers(memberIds: readonly string[], tx: Pick<Prisma.TransactionClient, "$executeRaw">): Promise<void> {
+  for (const memberId of [...new Set(memberIds)].sort(compareOrdinal)) await lockMemberCreditLedger(memberId, tx);
+}
+
 /**
  * Some member's credit-ledger key was held by another transaction when a caller that must never wait on it
  * tried it (#4517, M5c: member merge). The caller rolls its attempt back and tries again later.

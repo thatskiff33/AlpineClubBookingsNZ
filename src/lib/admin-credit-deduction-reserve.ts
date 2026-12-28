@@ -1,9 +1,10 @@
 /** Reserve a manual deduction on the caller's member-credit ledger lock (#5241). */
 import { CreditType, type MemberCredit, type Prisma } from "@prisma/client";
+import { namedDeductionOf } from "@/lib/admin-credit-grant-account";
 import { adminGrantCreditNoteOperationWhere } from "@/lib/admin-grant-credit-note";
 import { assertNoPendingReceiptLots } from "@/lib/own-money-receipt";
 import { buildAdminCreditDeductionPayload } from "@/lib/admin-credit-deduction-payload";
-import { planAdminCreditDeduction, type CashBackedCredit, type DeductionLine, type DeductionLot } from "@/lib/admin-credit-deduction-plan";
+import { planAdminCreditDeduction, planNamedCreditDeduction, type CashDeductionLot, type CashBackedCredit, type DeductionLine, type DeductionLot } from "@/lib/admin-credit-deduction-plan";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { fundingLotWhere } from "@/lib/xero-applied-credit-slice-lookup";
@@ -27,6 +28,9 @@ export interface DeductionRequest {
   description: string;
   requestedById: string;
   approvedById: string;
+  /** ALP-1205: set together on a deduction that names the duplicate it is for (`namedDeductionOf`). */
+  overlapGrantRequestId?: string | null;
+  overlapXeroCashCreditId?: string | null;
 }
 
 export async function writeNotelessCreditDeduction(
@@ -55,18 +59,14 @@ export interface DeductionReserveRow {
   slices?: DeductionLine["slices"];
 }
 
-/**
- * Called only after the request's PENDING -> APPROVED guarded claim, in that
- * transaction and under lockMemberCreditLedger. Writes insert-only reserve rows;
- * the outbox alone corrects Xero, outside the transaction.
- */
-export async function reserveNotedCreditDeduction(
-  tx: Prisma.TransactionClient,
-  request: DeductionRequest,
-): Promise<{ credit: MemberCredit; correctionId: string | null; rows: DeductionReserveRow[] }> {
-  if (request.amountCents >= 0) throw new MemberCreditValidationError("Only deductions can be reserved.");
+/** Which of the member's free credit the deduction takes. */
+async function planDeduction(tx: Prisma.TransactionClient, request: DeductionRequest): Promise<ReturnType<typeof planAdminCreditDeduction>> {
   const loaded = (await loadFreeCreditLots(tx, [request.memberId])).get(request.memberId);
   const free = loaded?.lots ?? [];
+  const cashLots: CashDeductionLot[] = free.flatMap((lot) => (lot.xeroCashCreditId ? [{ memberCreditId: lot.memberCreditId, xeroCashCreditId: lot.xeroCashCreditId, remainingCents: lot.remainingCents }] : []));
+  // ALP-1205: it takes one document's credit and no other, so a note or receipt still being raised for other credit is nothing to wait for.
+  const named = namedDeductionOf(request);
+  if (named) return { notelessCents: 0, lines: [], cashLines: [planNamedCreditDeduction(-request.amountCents, named.xeroCashCreditId, cashLots)] };
   const notelessIds = free.filter((lot) => !lot.xeroCreditNoteId).map((lot) => lot.memberCreditId);
   if (notelessIds.length > 0) {
     const queued = await tx.xeroSyncOperation.findFirst({
@@ -101,11 +101,21 @@ export async function reserveNotedCreditDeduction(
   // #5204: the balance's overpayment-backed cents are what the backed lots still hold free, plus
   // cents on their way back from a cancelled booking. Cents held on a booking left the balance
   // with their applied row, and the row a restore wrote carries no backing of its own.
-  const cash: CashBackedCredit = {
-    lots: free.flatMap((lot) => (lot.xeroCashCreditId ? [{ memberCreditId: lot.memberCreditId, xeroCashCreditId: lot.xeroCashCreditId, remainingCents: lot.remainingCents }] : [])),
-    returningCents: cashReturning._sum.returningCents ?? 0,
-  };
-  const plan = planAdminCreditDeduction(-request.amountCents, balance._sum.amountCents ?? 0, cash, lots);
+  const cash: CashBackedCredit = { lots: cashLots, returningCents: cashReturning._sum.returningCents ?? 0 };
+  return planAdminCreditDeduction(-request.amountCents, balance._sum.amountCents ?? 0, cash, lots);
+}
+
+/**
+ * Called only after the request's PENDING -> APPROVED guarded claim, in that
+ * transaction and under lockMemberCreditLedger. Writes insert-only reserve rows;
+ * the outbox alone corrects Xero, outside the transaction.
+ */
+export async function reserveNotedCreditDeduction(
+  tx: Prisma.TransactionClient,
+  request: DeductionRequest,
+): Promise<{ credit: MemberCredit; correctionId: string | null; rows: DeductionReserveRow[] }> {
+  if (request.amountCents >= 0) throw new MemberCreditValidationError("Only deductions can be reserved.");
+  const plan = await planDeduction(tx, request);
   let firstCredit: MemberCredit | undefined;
   const rows: DeductionReserveRow[] = [];
   const writeCredit = async (amountCents: number, backing: { noteId?: string; xeroCashCreditId?: string } = {}) => {

@@ -138,7 +138,8 @@ const CASH_CREDIT_QUEUE_FIELDS = {
     member: { id: true, name: true },
     problems: { kind: true, bookingId: true, cents: true, message: true, operationId: true },
     mismatches: { kind: true, cents: true, message: true, parts: { cents: true, message: true,
-      grants: { requestId: true, memberId: true, grantedOn: true, amountCents: true, markableCents: true } } },
+      grants: { requestId: true, memberId: true, grantedOn: true, amountCents: true, duplicateCents: true, markableCents: true, markLimitReason: true,
+        deductible: { memberId: true, cents: true }, deductionLimitReason: true, waitingDeductionCents: true } } },
     convertibleCents: true,
     convertLimitedBy: true,
     // #5682: marks that an earlier grant's overlap was sorted in Xero, waiting or in force.
