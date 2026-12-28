@@ -16,7 +16,7 @@ import { raisedDebtKey, requestOfSlice } from "@/lib/card-refund-part-repaid";
 import { centsMadeBySlice } from "@/lib/card-refund-raised-debts";
 import { slicesOwedAgainOf } from "@/lib/card-refund-slices-known";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
-import { isCountedCardRefund, parseRefundAllocationPlan, type CardRefundOperationRow, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { cardRefundPaymentBeforeFailure, isCountedCardRefund, parseRefundAllocationPlan, type CardRefundOperationRow, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
@@ -97,17 +97,18 @@ export function withRefundsNamedSinceClose<P extends CardRefundOwedPaymentRow>(p
 
 /**
  * The debts of a row a bank payment closed that this refund, which has failed, was paying with no mark to say so, and the most it can owe of
- * each: first those the close counted it on, then those nothing pays now, one of its own charge and cents before the rest. For the failed-later writer, as the payment stands after the failure.
+ * each: first those the close counted it on, then those the copy above told as paid by it, then those nothing pays. For the failed-later writer.
  */
 export function debtsUnpaidSinceClose(payment: CardRefundOwedPaymentRow, row: CardRefundOperationRow, refundId: string): Array<{ amountCents: number; carriedDebt: string }> {
   const since = sinceClose(payment, row);
-  if (since === null) return [];
-  const failed = payment.refunds.find((refund) => refund.stripeRefundId === refundId);
+  // As the copy told it while it stood: once it has failed, another refund named for the row may be read as paying its debt.
+  const before = sinceClose(cardRefundPaymentBeforeFailure(payment, refundId), row);
+  if (since === null || before === null) return [];
   const debts = since.plan.map((slice, sliceIndex) => {
     const isOwn = slice.countedAtClose === refundId;
-    const amountCents = (isOwn ? since.unowed : since.unpaid)[sliceIndex]!;
-    const isExact = failed !== undefined && sameCardDebt({ ...slice, amountCents }, failed);
-    return { order: isOwn ? 0 : isExact ? 1 : 2, amountCents, carriedDebt: raisedDebtKey(row.idempotencyKey, slice) };
+    const paidCents = before.lands.reduce((cents, each) => (each.refundId === refundId && each.sliceIndex === sliceIndex ? cents + each.cents : cents), 0);
+    const amountCents = isOwn ? since.unowed[sliceIndex]! : paidCents + before.unpaid[sliceIndex]!;
+    return { order: isOwn ? 0 : paidCents > 0 ? 1 : 2, amountCents, carriedDebt: raisedDebtKey(row.idempotencyKey, slice) };
   });
   return debts.sort((a, b) => a.order - b.order).flatMap(({ amountCents, carriedDebt }) => (amountCents > 0 ? [{ amountCents, carriedDebt }] : []));
 }
