@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CreditType, type Prisma } from "@prisma/client";
 import { matchesWhere } from "./support/prisma-where";
+import { NAMED_CREDIT_SHORT_MESSAGE } from "@/lib/admin-credit-deduction-plan";
 import { auditQueuedDeductionApproval, reserveNotedCreditDeduction } from "@/lib/admin-credit-deduction-reserve";
 
 const queue = vi.hoisted(() => vi.fn());
@@ -179,6 +180,46 @@ describe("reserveNotedCreditDeduction", () => {
     await reserveNotedCreditDeduction(state.db, request);
     expect(state.credits[3]).toMatchObject({ amountCents: -600, xeroCashCreditId: "cash-document" });
     expect(state.credits).toHaveLength(4);
+  });
+});
+
+// ALP-1205 (INV-PAY-187): $500 converted from an older overpayment, $300 from a newer one. Every figure is an example.
+describe("a deduction that names the document it takes credit from", () => {
+  const older = credit("older-lot", 50_000, { xeroCashCreditId: "older" });
+  const newer = credit("newer-lot", 30_000, { xeroCashCreditId: "newer" });
+  const named = { ...request, amountCents: -10_000, overlapGrantRequestId: "grant", overlapXeroCashCreditId: "newer" };
+  const taken = (state: ReturnType<typeof store>) => state.credits.filter((row) => row.id.startsWith("reserved")).map((row) => [row.amountCents, row.xeroCashCreditId]);
+
+  it("takes that document's credit, where an ordinary deduction takes the oldest", async () => {
+    const state = store([older, newer]);
+    const result = await reserveNotedCreditDeduction(state.db, named);
+    expect(taken(state)).toEqual([[-10_000, "newer"]]);
+    expect(result).toMatchObject({ correctionId: null, rows: [{ credit: { amountCents: -10_000, xeroCashCreditId: "newer" } }] });
+    const ordinary = store([older, newer]);
+    await reserveNotedCreditDeduction(ordinary.db, { ...named, overlapGrantRequestId: null, overlapXeroCashCreditId: null });
+    expect(taken(ordinary)).toEqual([[-10_000, "older"]]);
+  });
+
+  it("leaves goodwill and credit-note credit alone, and does not wait for a note another credit is still raising", async () => {
+    const goodwill = credit("goodwill", 10_000, { xeroCreditNoteId: "goodwill-note" });
+    const raising = credit("raising", 5_000);
+    const queued = [{ id: "operation", amountCents: 0, localModel: "MemberCredit", localId: "raising", queueType: "ADMIN_GRANT_CREDIT_NOTE", status: "PENDING" }];
+    const state = store([goodwill, raising, newer], [], queued);
+    await reserveNotedCreditDeduction(state.db, named);
+    expect(taken(state)).toEqual([[-10_000, "newer"]]);
+    expect(queue).not.toHaveBeenCalled();
+    await expect(reserveNotedCreditDeduction(store([goodwill, raising, newer], [], queued).db, { ...request, amountCents: -10_000 })).rejects.toThrow(/approve once/);
+  });
+
+  it("refuses when that document's free credit is too little, whatever else the member holds", async () => {
+    const spent = [older, newer, credit("applied", -24_000, { type: CreditType.BOOKING_APPLIED })];
+    const held = { slices: [{ memberCreditId: "newer-lot", heldCents: 24_000, returningCents: 0 }] };
+    const state = store(spent, [], [], held);
+    await expect(reserveNotedCreditDeduction(state.db, named)).rejects.toThrow(NAMED_CREDIT_SHORT_MESSAGE);
+    expect(taken(state)).toEqual([]);
+    const allowed = store(spent, [], [], held);
+    await reserveNotedCreditDeduction(allowed.db, { ...named, amountCents: -6_000 });
+    expect(taken(allowed)).toEqual([[-6_000, "newer"]]);
   });
 });
 

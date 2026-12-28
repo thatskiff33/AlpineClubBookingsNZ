@@ -255,7 +255,7 @@ describe("MemberCreditCard grant account (#4431)", () => {
         id: "req-mark", amountCents: 10_000, ownMoneyReceiptAccount: null, overlapGrantRequestId: "grant",
         overlapGrantRequest: { amountCents: 10_000, createdAt: "2026-06-19T00:00:00.000Z", reviewedAt: "2026-06-20T00:00:00.000Z" },
         overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01T00:00:00.000Z", totalCents: 30_000 },
-        overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000, xeroShortOfCreditCents: 0 },
+        overlapXeroFigures: { remainingCents: 5_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 25_000, xeroShortOfCreditCents: 0, unnamedDeductionsSinceGrantCents: null },
       })],
     })} />);
     expect(screen.getByRole("cell", { name: "$100.00" })).not.toHaveClass("text-success-11");
@@ -263,6 +263,23 @@ describe("MemberCreditCard grant account (#4431)", () => {
     expect(screen.queryByText(GRANT_ACCOUNT_MISSING_MESSAGE)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(onReviewAdjustment).toHaveBeenCalledWith("req-mark", "APPROVE");
+  });
+
+  // ALP-1205: a deduction of a duplicate says which document's credit it takes, and for which grant.
+  it("shows a deduction of a duplicate with the grant and the document it names", () => {
+    render(<MemberCreditCard {...props({
+      showAdjustmentForm: false,
+      pendingAdjustmentRequests: [pending({
+        id: "req-named", amountCents: -10_000, grantAccount: null, ownMoneyReceiptAccount: null, overlapGrantRequestId: "grant",
+        overlapGrantRequest: { amountCents: 10_000, createdAt: "2026-06-19T00:00:00.000Z", reviewedAt: "2026-06-20T00:00:00.000Z" },
+        overlapXeroCashCredit: { kind: "OVERPAYMENT", documentDate: "2026-06-01T00:00:00.000Z", totalCents: 30_000 },
+        overlapXeroFigures: { remainingCents: 30_000, readAt: "2026-06-30T00:00:00.000Z", leftOutsideAppCents: 0, xeroShortOfCreditCents: 0, unnamedDeductionsSinceGrantCents: 0 },
+      })],
+    })} />);
+    expect(screen.getByRole("cell", { name: "-$100.00" })).toHaveTextContent("-$100.00");
+    expect(screen.getByText(/^Deducts a duplicate, only from the Xero overpayment or prepayment it names/)).toBeInTheDocument();
+    expect(screen.getByText(/^Takes \$100\.00 only from credit converted from the Xero overpayment of \$300\.00 dated .*, as the duplicate of the grant of \$100\.00 on /)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
   });
 });
 

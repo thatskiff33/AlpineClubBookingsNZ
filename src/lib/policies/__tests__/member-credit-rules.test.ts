@@ -5,6 +5,7 @@ import {
   calculateAppliedCreditAmount,
   calculateRestoredCreditAmount,
   formatAdjustmentAmount,
+  NAMED_DEDUCTION_NEEDS_NEGATIVE_AMOUNT_MESSAGE,
   OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE,
   resolveAdjustmentSource,
   validateAdjustmentAmount,
@@ -138,6 +139,20 @@ describe("member credit policy rules", () => {
       overlapXeroCashCreditId: "overpayment-row",
     });
     expect(() => resolveAdjustmentSource(-2500, { sortedInXero: names })).toThrow(OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE);
+  });
+
+  it("stores the same two names for a deduction of a duplicate, and refuses one that is not a negative amount (ALP-1205)", () => {
+    const names = { grantRequestId: "grant-1", xeroCashCreditId: "overpayment-row" };
+    expect(resolveAdjustmentSource(-2500, { duplicateDeduction: names })).toEqual({
+      grantAccount: null,
+      xeroCashCreditId: null,
+      ownMoneyReceiptAccount: null,
+      overlapGrantRequestId: "grant-1",
+      overlapXeroCashCreditId: "overpayment-row",
+    });
+    for (const cents of [0, 2500]) {
+      expect(() => resolveAdjustmentSource(cents, { duplicateDeduction: names })).toThrow(NAMED_DEDUCTION_NEEDS_NEGATIVE_AMOUNT_MESSAGE);
+    }
   });
 
   it("formats signed adjustment amounts consistently", () => {

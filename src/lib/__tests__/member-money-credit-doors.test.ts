@@ -4,6 +4,7 @@
  * a skip leaves the event key unused, and a cap refusal is not caught.
  * What PostgreSQL stores is `member-money-credit-writers.realdb.test.ts`.
  */
+import type { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
@@ -47,10 +48,22 @@ vi.mock("@/lib/member-money/internal/post", async (importOriginal) => ({
   postMemberMoneyEvent: vi.fn(async () => {}),
   reverseMemberMoneyJournal: vi.fn(async () => {}),
 }));
-vi.mock("@/lib/member-credit-ledger-lock", async (importOriginal) => ({
-  ...((await importOriginal()) as typeof import("@/lib/member-credit-ledger-lock")),
-  lockMemberCreditLedger: vi.fn(async () => {}),
-}));
+vi.mock("@/lib/member-credit-ledger-lock", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/member-credit-ledger-lock");
+  const lockMemberCreditLedger = vi.fn(async (_memberId: string, _tx: unknown) => {});
+  return {
+    ...actual,
+    lockMemberCreditLedger,
+    // The real helper chooses and orders the members; each key it takes is recorded on the one spy.
+    lockMemberCreditLedgers: (memberIds: readonly string[], tx: unknown) =>
+      actual.lockMemberCreditLedgers(memberIds, {
+        $executeRaw: (async (_sql: TemplateStringsArray, _namespace: Prisma.Sql, member: Prisma.Sql) => {
+          await lockMemberCreditLedger(String(member.values[0]), tx);
+          return 1;
+        }) as never,
+      }),
+  };
+});
 vi.mock("@/lib/member-money/internal/application-read", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/internal/application-read")),
   readMemberMoneyApplicationState: vi.fn(async () => ({ sources: [], obligations: [], applications: [], reservations: [] })),
