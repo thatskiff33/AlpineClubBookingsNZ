@@ -1,5 +1,5 @@
 import { CreditType } from "@prisma/client";
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
 import { requireActiveSessionUser } from "@/lib/session-guards";
@@ -28,7 +28,7 @@ import {
   organiserChildCancelBasis,
 } from "@/lib/organiser-child-refund";
 import { clubFormatValues } from "@/lib/club-format-server";
-import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
+import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { CANCEL_PREVIEW_CONNECTION_SHAPE } from "@/lib/connection-shapes";
 import { paidCancelPreviewAnswer, unpaidCancelPreviewAnswer } from "@/lib/cancel-preview-answer";
 import {

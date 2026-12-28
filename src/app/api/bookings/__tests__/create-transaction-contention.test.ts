@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { addDaysDateOnly, formatDateOnly } from "@/lib/date-only";
 import { clubToday, dateOnlyInstantOf, requireClubTimeZone } from "@/lib/club-time";
+import {
+  expectNoOfficerOnlyFields,
+  OFFICER_ONLY_BOOKING_VALUES,
+} from "@/lib/__tests__/support/officer-only-booking-fields";
 
 /*
   #4933: a create that runs out of its lock(1) budget, or loses a write
@@ -511,5 +515,36 @@ describe("POST /api/bookings answers with the saved booking when a notice fails 
       { err: expect.objectContaining({ message: "connection lost" }), bookingId: "booking-1" },
       expect.any(String),
     );
+  });
+});
+
+describe("POST /api/bookings answers with the saved booking's id and status (INV-LOCKOUT-066)", () => {
+  const row = (status: string) => ({
+    ...OFFICER_ONLY_BOOKING_VALUES,
+    id: "booking-1",
+    status,
+    finalPriceCents: 12_000,
+    guests: [{ ...OFFICER_ONLY_BOOKING_VALUES, id: "guest-1", memberId: "target-m1" }],
+  });
+
+  it.each([
+    { path: "confirmed", status: "PAYMENT_PENDING", body: {} },
+    { path: "draft", status: "DRAFT", body: { draft: true } },
+    { path: "waitlisted", status: "WAITLISTED", body: { waitlist: true } },
+  ])("$path: carries no officer-only field", async ({ path, status, body }) => {
+    h.createConfirmedBooking.mockResolvedValue(
+      path === "waitlisted"
+        ? { type: "capacityExceeded", fullNights: ["2026-07-31"] }
+        : { type: "created", booking: row(status) },
+    );
+    h.createDraftBooking.mockResolvedValue(row(status));
+    h.createWaitlistedBooking.mockResolvedValue({ booking: row(status), position: 1 });
+
+    const res = await POST(makeRequest(body));
+
+    expect(res.status).toBe(201);
+    const reply = await res.json();
+    expect(reply).toEqual({ id: "booking-1", status });
+    expectNoOfficerOnlyFields(reply);
   });
 });

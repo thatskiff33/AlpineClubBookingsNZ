@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { auth } from "@/lib/auth";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
@@ -18,7 +18,6 @@ import {
   GROUP_BOOKING_JOIN_STATUS_CONNECTION_SHAPE,
   GROUP_BOOKING_SUMMARY_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes-groups";
-import { connectionJson } from "@/lib/mcp-connection-request";
 import logger from "@/lib/logger";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 

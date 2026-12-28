@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { hasAdminAccess } from "@/lib/access-roles";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { auth } from "@/lib/auth";
@@ -12,7 +12,7 @@ import { requireActiveSessionUser } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { requestedRoomUpdateSchema } from "@/lib/booking-detail-edit-schemas";
 import { REQUESTED_ROOM_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
+import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 
 /*
  * The member's requested room. Also the AI app actions `set_my_requested_room`
