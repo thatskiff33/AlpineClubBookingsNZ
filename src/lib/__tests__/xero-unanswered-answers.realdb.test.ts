@@ -23,6 +23,20 @@ vi.mock("@/lib/xero-operation-resolve-guards", async (actual) => {
   const guards = await actual<typeof import("@/lib/xero-operation-resolve-guards")>();
   return { ...guards, findRetryOverlappingMark: async (...asked: Parameters<typeof guards.findRetryOverlappingMark>) => beside.retry ?? guards.findRetryOverlappingMark(...asked) };
 });
+/** What the claim's credit writes found: whether the member's credit ledger was locked under them (`INV-LOCK-002`). */
+const ledger = vi.hoisted(() => ({ held: [] as boolean[] }));
+vi.mock("@/lib/xero-account-credit-note-stamp", async (actual) => {
+  const stamps = await actual<typeof import("@/lib/xero-account-credit-note-stamp")>();
+  const { assertMemberCreditLedgerLockHeld } = await import("@/lib/member-credit-ledger-lock");
+  return {
+    ...stamps,
+    // The claim's last read before it writes, inside its transaction.
+    accountCreditNoteHeld: async (...[noteId, tx]: Parameters<typeof stamps.accountCreditNoteHeld>) => {
+      if (tx) ledger.held.push(await assertMemberCreditLedgerLockHeld(tx as never, h.MEMBER, "recording a member's credit note").then(() => true, () => false));
+      return stamps.accountCreditNoteHeld(noteId, tx);
+    },
+  };
+});
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 vi.mock("@/lib/schedule-after-response", async () => (await import("./support/after-response-double")).afterResponseDouble());
 
@@ -313,6 +327,22 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.nothingWaiting();
     });
 
+    it("point 6: the officers are told once when the same 40 dollar note goes unanswered twice", async () => {
+      h.xero.loseNext("createCreditNotes", "never-arrived");
+      await appliedCredit(4_000, 4_000, false);
+      await h.runWorkers();
+      const first = await h.unansweredRow();
+      h.xero.loseNext("createCreditNotes", "never-arrived");
+      await h.retry(first.id);
+      await h.runWorkers();
+      expect(h.xero.allLost()).toBe(true);
+      const second = await h.unansweredRow();
+      expect(second.id).not.toBe(first.id);
+      // The Retry that let the first go does not settle the one sent after it: the allocation still waits, for that one.
+      expect(await parentRow()).toMatchObject({ status: "PENDING", lastErrorMessage: expect.stringContaining(second.id) });
+      expect(await h.toldOf()).toEqual([first.correlationKey]);
+    });
+
     it.each(BOTH_ANSWERS)("point 2: 40 dollars of a 100 dollar note is on the invoice once when the allocation was %s", async (answer) => {
       h.xero.loseNext("createCreditNoteAllocation", answer);
       await appliedCredit(10_000, 4_000, true);
@@ -405,6 +435,58 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect([h.noteCents(), h.allocationCents()]).toEqual([[4_000], [4_000]]);
       expect(await backing(creditId)).toBe(h.fake.snapshot().creditNotes[0]!.creditNoteID);
       await h.nothingWaiting();
+    });
+
+    it("point 9: the member's credit ledger is locked while the note is recorded on their credit", async () => {
+      const { row } = await grantUnanswered();
+      ledger.held = [];
+      expect(await h.resolve(row.id, await h.noteNumber())).toMatchObject({ status: 200 });
+      expect(ledger.held).toEqual([true]);
+    });
+
+    it("point 4: the member's other 40 dollar note, refunded in cash or part used, is refused, and the right number is then taken", async () => {
+      const { row, creditId, contact } = await grantUnanswered();
+      const right = await h.noteNumber();
+      const spent = h.fake.createCreditNote("spent", contact, 4_000).creditNoteID;
+      h.fake.payCreditNote("cash", spent, 4_000);
+      expect(await h.resolve(row.id, await h.noteNumber())).toMatchObject({ status: 409, said: expect.stringMatching(/already been refunded or used in Xero/) });
+      await untouched(row.id, creditId);
+
+      const partRefunded = h.fake.createCreditNote("part", contact, 4_000).creditNoteID;
+      h.fake.payCreditNote("part-cash", partRefunded, 1);
+      expect(await h.resolve(row.id, await h.noteNumber())).toMatchObject({ status: 409, said: expect.stringMatching(/already been refunded or used in Xero/) });
+      await untouched(row.id, creditId);
+
+      expect(await h.resolve(row.id, right)).toMatchObject({ status: 200 });
+      expect(await backing(creditId)).toBe(h.fake.snapshot().creditNotes[0]!.creditNoteID);
+    });
+
+    it("point 8: a grant whose credit already names its note asks for no number, and its Retry finishes it with no second note", async () => {
+      const { row, creditId } = await grantUnanswered();
+      const noteId = h.fake.snapshot().creditNotes[0]!.creditNoteID;
+      const { resolveCreditNotePrompt } = await import("@/lib/xero-resolve-refund-note");
+      const { findMemberCreditNotesOnRecord } = await import("@/lib/xero-resolve-member-credit-note");
+      const prompt = async () => {
+        const now = await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id } });
+        return resolveCreditNotePrompt(now, false, (await findMemberCreditNotesOnRecord([now])).has(now.id));
+      };
+      expect(await prompt()).toMatchObject({ resolveAsksCreditNoteNumber: true, resolveCreditNoteAmountCents: 4_000 });
+
+      await h.prisma.memberCredit.update({ where: { id: creditId }, data: { xeroCreditNoteId: noteId } });
+      const says = /already has this credit note's number.*Press Retry to finish this operation/;
+      expect(await prompt()).toEqual({ resolveAsksCreditNoteNumber: false, resolveCreditNoteAmountCents: null, resolveCreditNoteBacksCredit: true, resolveRefusal: expect.stringMatching(says) });
+      expect(await h.resolve(row.id)).toMatchObject({ status: 409, said: expect.stringMatching(says) });
+      expect(await h.resolve(row.id, await h.noteNumber())).toMatchObject({ status: 409, said: expect.stringMatching(says) });
+
+      h.xero.forget();
+      await h.retry(row.id);
+      expect([h.noteCents(), h.xero.sent]).toEqual([[4_000], []]);
+      expect(await backing(creditId)).toBe(noteId);
+      await h.nothingWaiting();
+
+      // Resolved instead, before the app asked for the number: nothing is left to say.
+      await h.prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { status: "FAILED", xeroObjectId: null, xeroObjectNumber: null, manuallyResolvedAt: new Date(), manuallyResolvedReason: "In Xero", manuallyResolvedById: h.OFFICER } });
+      expect(await prompt()).toMatchObject({ resolveAsksCreditNoteNumber: false, resolveRefusal: null });
     });
 
     it("point 4: a note for other cents, or one that backs another credit, is refused and nothing is recorded", async () => {

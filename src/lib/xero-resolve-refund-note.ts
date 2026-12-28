@@ -43,7 +43,7 @@ import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
 import { unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
-import { memberCreditNoteRecord } from "@/lib/xero-resolve-member-credit-note";
+import { memberCreditNoteAlreadyOnRecord, memberCreditNoteRecord } from "@/lib/xero-resolve-member-credit-note";
 import {
   findQueuedLiveCopy,
   findRetryOverlappingMark,
@@ -128,11 +128,13 @@ export function refundNoteResolveShape(row: RefundNoteResolveRow): RefundNoteRes
  * row: whether it asks for the note's number and for what amount (review,
  * money F6), or why it will be refused (review, money F2) - including a row a
  * later run superseded, which the list reads for the page
- * (`findSupersededRefundNoteRowIds`) and passes in.
+ * (`findSupersededRefundNoteRowIds`) and passes in, and one whose credit already
+ * has its note on record (`findMemberCreditNotesOnRecord`), which asks nothing.
  */
 export function resolveCreditNotePrompt(
-  row: RefundNoteResolveRow & Parameters<typeof unansweredInvoiceResolveRefusal>[0],
+  row: RefundNoteResolveRow & { manuallyResolvedAt: Date | null } & Parameters<typeof unansweredInvoiceResolveRefusal>[0],
   superseded = false,
+  creditNoteOnRecord = false,
 ): {
   resolveAsksCreditNoteNumber: boolean;
   resolveCreditNoteAmountCents: number | null;
@@ -142,6 +144,9 @@ export function resolveCreditNotePrompt(
 } {
   const credit = memberCreditNoteRecord(row);
   const shape = refundNoteResolveShape(row);
+  if (credit && creditNoteOnRecord) {
+    return { resolveAsksCreditNoteNumber: false, resolveCreditNoteAmountCents: null, resolveCreditNoteBacksCredit: true, resolveRefusal: row.manuallyResolvedAt ? null : memberCreditNoteAlreadyOnRecord(false) };
+  }
   const asks = credit ?? (shape.kind === "asks-number" && !superseded ? shape : null);
   const refused = shape.kind === "asks-number" && superseded ? RESOLVE_NOTE_SUPERSEDED_MESSAGE : null;
   return {

@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_NOTE_ROLE } from "@/lib/xero-applied-credit-link-roles";
 import { XeroRemainderNoteUnansweredError } from "@/lib/xero-applied-credit-operation-serialization";
 import { buildXeroIdempotencyKey } from "@/lib/xero-sync";
@@ -25,7 +26,7 @@ const remainderNoteCreatesWhere = (paymentId: string) =>
     operationType: "CREATE",
     localModel: "Payment",
     localId: paymentId,
-    correlationKey: { startsWith: `payment:${paymentId}:${KEY_PART}:` },
+    correlationKey: exactPrefix(`payment:${paymentId}:${KEY_PART}:`),
   }) satisfies Prisma.XeroSyncOperationWhereInput;
 
 export function isRemainderNoteCreate<Row extends { entityType: string; operationType: string; localModel: string | null; localId: string | null; correlationKey: string | null }>(

@@ -1,8 +1,10 @@
 import type { ClubFormat } from "@/lib/club-format";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { exactProviderAmountToCents, providerAmountToCents } from "@/lib/money-provider-amount";
 import { formatCents } from "@/lib/utils";
+import { xeroAllocationsOf } from "@/lib/xero-credit-note-outside-spend";
 import { refuseHandMadeDocumentInAnotherCurrency, wrongHandMadeAmountMessage } from "@/lib/xero-hand-made-document";
+import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
 import { xeroInstant } from "@/lib/xero-provider-dates";
 
 /** A hand-made note as Xero reported it, checked. Carried into the completion's transaction. */
@@ -44,7 +46,23 @@ export interface CheckableRefundNote {
   currencyCode?: unknown;
   updatedDateUTC?: unknown;
   contact?: { contactID?: string };
-  allocations?: Array<{ invoice?: { invoiceID?: string } }>;
+  allocations?: Array<{ invoice?: { invoiceID?: string }; amount?: unknown; isDeleted?: boolean }>;
+  payments?: Array<{ status?: unknown }>;
+  remainingCredit?: unknown;
+}
+
+/**
+ * ALP-1198: whether a note still holds everything a member's credit needs of it: no cash refund on it, and
+ * nothing gone but what is on this booking's own invoice. Account credit is spent from the note, so one with
+ * less left backs nothing. A remaining amount Xero did not say, or not in whole cents, is not taken as whole.
+ */
+function holdsItsWholeCredit(note: CheckableRefundNote, totalCents: number, ownInvoiceId: string | null): boolean {
+  if (note.payments?.some((payment) => isLiveXeroPaymentStatus(payment.status))) return false;
+  const onOwnInvoice = xeroAllocationsOf(note.allocations)
+    .filter((allocation) => allocation.invoiceId === ownInvoiceId)
+    .reduce((cents, allocation) => cents + allocation.cents, 0);
+  const remaining = exactProviderAmountToCents(note.remainingCredit);
+  return remaining !== null && remaining >= totalCents - onOwnInvoice;
 }
 
 /**
@@ -103,6 +121,9 @@ export async function checkRefundNoteAgainstPayment(input: {
         ? `at most ${formatCents(expectation.expectedAmountCents, input.format)}`
         : formatCents(expectation.expectedAmountCents, input.format);
     throw new ManualBookingPaymentError(wrongHandMadeAmountMessage(asked, amountCents, expected, input.format), 409);
+  }
+  if (records === "credit" && !holdsItsWholeCredit(note, amountCents, expectation.xeroInvoiceId)) {
+    throw new ManualBookingPaymentError(`Credit note ${number} has already been refunded or used in Xero, in whole or in part, so it cannot stand behind this credit. Find the credit note that still has the whole amount left on it.`, 409);
   }
   return {
     creditNoteId: note.creditNoteID!, creditNoteNumber: number, amountCents, status: input.status, total: note.total!,

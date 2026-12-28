@@ -536,6 +536,20 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     await h.nothingWaiting();
   });
 
+  it("point 6: a refund's credit note that goes unanswered twice is told to the officers once", async () => {
+    await refundedByBank(5_000);
+    h.xero.loseNext("createCreditNotes", "never-arrived");
+    await h.outbox.enqueueXeroRefundCreditNoteOperation(h.PAYMENT, 5_000, { refundMethod: "internet-banking" });
+    await h.runWorkers();
+    const first = await h.unansweredRow();
+    h.xero.loseNext("createCreditNotes", "never-arrived");
+    await h.retry(first.id);
+    expect(h.xero.allLost()).toBe(true);
+    const unanswered = await h.prisma.xeroSyncOperation.findMany({ where: { ...h.ours(), entityType: "CREDIT_NOTE", operationType: "CREATE", lastErrorCode: "XERO_WRITE_UNANSWERED" } });
+    expect(unanswered, "Retry sends a refund note on a row of its own").toHaveLength(2);
+    expect(await h.toldOf()).toEqual([first.correlationKey]);
+  });
+
   // The note was made, so no copy of it is held back, but its unanswered allocation was sent under another key than the repair's.
   it.each(["made", "never-arrived"] as const)("the allocation of an edit's credit note, %s: the officer's Retry leaves one of 30 dollars", async (answer) => {
     await invoicedBooking();
@@ -546,7 +560,7 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     expect(h.xero.allLost()).toBe(true);
     const row = await h.prisma.xeroSyncOperation.findFirstOrThrow({ where: { ...h.ours(), entityType: "CREDIT_NOTE" } });
     expect(row).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED" });
-    expect(await h.toldOf()).toEqual([row.id]);
+    expect(await h.toldOf()).toEqual([`${row.correlationKey}:after`]);
     expect([h.noteCents(), h.allocationCents()]).toEqual([[3_000], answer === "made" ? [3_000] : []]);
     await h.retry(row.id);
     expect([h.noteCents(), h.allocationCents()]).toEqual([[3_000], [3_000]]);

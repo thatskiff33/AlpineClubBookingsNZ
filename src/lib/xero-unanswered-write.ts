@@ -135,6 +135,7 @@ export async function firstUnsettledUnansweredCreate(
         status: "SUCCEEDED",
         correlationKey: { in: document.map((other) => buildXeroOperationRequeueCorrelationKey(other.id)) },
         completedAt: { gte: new Date(endedAt(row)) },
+        createdAt: { gte: row.createdAt }, // One pressed before this row was sent let an earlier one go.
       },
       select: { id: true },
     });

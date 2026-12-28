@@ -98,6 +98,7 @@ export async function createAdminGrantCreditNote(input: {
         amountCents: true,
         type: true,
         description: true,
+        xeroCreditNoteId: true,
       },
     });
     if (
@@ -127,9 +128,11 @@ export async function createAdminGrantCreditNote(input: {
       },
       select: { xeroObjectId: true, xeroObjectNumber: true },
     });
-    if (existing?.xeroObjectId) {
-      await stampAdminGrantCreditNote(credit.id, payload.amountCents, existing.xeroObjectId);
-      await finishGrantNote(syncOperation, credit.id, existing.xeroObjectId, existing.xeroObjectNumber);
+    // ALP-1198: a credit that already names its note, whose link was never written, gets no second one.
+    const madeNoteId = existing?.xeroObjectId ?? credit.xeroCreditNoteId;
+    if (madeNoteId) {
+      await stampAdminGrantCreditNote(credit.id, payload.amountCents, madeNoteId);
+      await finishGrantNote(syncOperation, credit.id, madeNoteId, existing?.xeroObjectNumber ?? null);
       return;
     }
 

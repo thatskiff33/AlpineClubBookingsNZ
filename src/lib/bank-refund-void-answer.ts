@@ -168,7 +168,7 @@ export async function verifyHandMadeRefundNote(
 }
 
 /** The booking owner's own Xero contact, read through the one owner accessor (`INV-SSOT-005`). */
-function bookingOwnerXeroContactId(booking: {
+export function bookingOwnerXeroContactId(booking: {
   member: { xeroContactId: string | null } | null;
   organisation: { name: string; xeroContactId: string | null } | null;
 }): string | null {

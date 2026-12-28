@@ -47,8 +47,8 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
   const bookingIds = async () => (await prisma.booking.findMany({ where: { memberId: MEMBER }, select: { id: true } })).map((row) => row.id);
 
   const alertKeys = { OR: [{ key: { startsWith: "xero-write-unanswered:" } }, { key: { startsWith: "once-ever-owed:xero-write-unanswered:" } }] };
-  /** The operations the officers were told of, each once: the alert's claim, or its stored copy where nobody could be sent it yet. */
-  const toldOf = async () => [...new Set((await prisma.alertCooldown.findMany({ where: alertKeys })).map((row) => row.key.split(":").at(-1)!))];
+  /** The documents the officers were told of, each once: the alert's claim, or its stored copy where nobody could be sent it yet. */
+  const toldOf = async () => [...new Set((await prisma.alertCooldown.findMany({ where: alertKeys })).map((row) => row.key.split("xero-write-unanswered:")[1]!))];
 
   async function clean() {
     await prisma.alertCooldown.deleteMany({ where: alertKeys });

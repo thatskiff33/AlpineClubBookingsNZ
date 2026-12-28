@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { ADMIN_GRANT_CREDIT_NOTE_ROLE } from "@/lib/admin-grant-credit-note";
 import { readAdminGrantCreditNotePayload } from "@/lib/admin-grant-credit-note-payload";
-import { readPaymentHandMadeNoteExpectation, reconcileHandMadeNoteAfterRecording, verifyHandMadeRefundNote } from "@/lib/bank-refund-void-answer";
+import { bookingOwnerXeroContactId, readPaymentHandMadeNoteExpectation, reconcileHandMadeNoteAfterRecording, verifyHandMadeRefundNote } from "@/lib/bank-refund-void-answer";
 import { EXAMPLE_CREDIT_NOTE_NUMBER, handMadeNoteAlreadyRecordedMessage, offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 import { bookingOwner } from "@/lib/booking-owner";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -82,7 +82,7 @@ export function memberCreditNoteRecord(row: Row): NoteRecord | null {
 const NUMBER_NEEDED = `This credit note backs a member's account credit. Look for it in Xero and type its credit note number (for example ${EXAMPLE_CREDIT_NOTE_NUMBER}), so the app can check it and record which note it is.`;
 const NOT_THERE = " If it is not in Xero, press Retry instead and the app makes it.";
 const NOT_THERE_RESOLVED = " If it is not in Xero, make one there for the same amount and give its number.";
-const alreadyOnRecord = (resolved: boolean) =>
+export const memberCreditNoteAlreadyOnRecord = (resolved: boolean) =>
   `The app already has this credit note's number, so nothing was recorded. ${resolved ? "There is nothing more to do here." : "Press Retry to finish this operation: it does not make another note."}`;
 const NO_LONGER_NEEDED = "This booking no longer needs this credit note, so it was not recorded. Void it in Xero if it is there, then press Retry: nothing more is sent.";
 const RETRY_RAN = "A retry of this credit note ran while you were resolving it, and it may have made one in Xero. Nothing was recorded. Wait for it to finish and check Xero before resolving again.";
@@ -97,10 +97,10 @@ async function creditOwner(record: NoteRecord, db: Reader): Promise<{ memberId: 
     return credit && { memberId: credit.memberId, xeroContactId: credit.member.xeroContactId, bookingId: null };
   }
   const payment = record.paymentId
-    ? await db.payment.findUnique({ where: { id: record.paymentId }, select: { booking: { include: { member: true, organisation: { select: { name: true } } } } } })
+    ? await db.payment.findUnique({ where: { id: record.paymentId }, select: { booking: { include: { member: true, organisation: { select: { name: true, xeroContactId: true } } } } } })
     : null;
   const memberId = payment ? bookingOwner(payment.booking).memberId : null;
-  return payment && memberId ? { memberId, xeroContactId: payment.booking.member?.xeroContactId ?? null, bookingId: payment.booking.id } : null;
+  return payment && memberId ? { memberId, xeroContactId: bookingOwnerXeroContactId(payment.booking), bookingId: payment.booking.id } : null;
 }
 
 /** The note as Xero holds it, checked: the amount, the currency and the contact this row's create sent it to. */
@@ -151,7 +151,7 @@ async function recordMemberCreditNote(input: { operationId: string; note: Verifi
     if (!row || !record || record.localId !== input.record.localId || record.amountCents !== note.amountCents) return refuse(CHANGED);
     if (await findRetryRunningOrSince(operationId, input.readAt, tx)) return refuse(RETRY_RAN);
     if (await findQueuedLiveCopy(row, tx)) return refuse(QUEUED_LIVE_COPY_REFUSAL);
-    if (await linkOnRecord(record, tx)) return refuse(alreadyOnRecord(row.manuallyResolvedAt !== null));
+    if (await noteOnRecord(record, tx)) return refuse(memberCreditNoteAlreadyOnRecord(row.manuallyResolvedAt !== null));
     if (record.backs === "remainder" && !(await bookingStillNeedsNote(record.localId, tx))) return refuse(NO_LONGER_NEEDED);
     const recordedByRow = await tx.xeroSyncOperation.findFirst({ where: { ...creditNoteCreateRowsRecordingWhere(note.creditNoteId), id: { not: operationId } }, select: { id: true } });
     // A link this record's own withdrawn mark retired is taken back below; any other says the note is something else's.
@@ -180,10 +180,23 @@ async function recordMemberCreditNote(input: { operationId: string; note: Verifi
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
-/** The note the app already has on record for this document, whose create adopts it. One raised for its own review never does. */
-function linkOnRecord(record: NoteRecord, db: Pick<Prisma.TransactionClient, "xeroObjectLink">) {
-  if (record.backs === "edit" && record.ownForReview) return null;
-  return db.xeroObjectLink.findFirst({ where: { ...sameRecord(record), active: true }, select: { id: true } });
+/** Whether the app already has this document's note on record, whose create adopts it. One raised for its own review never does. */
+async function noteOnRecord(record: NoteRecord, db: Pick<Prisma.TransactionClient, "xeroObjectLink" | "memberCredit">): Promise<boolean> {
+  if (record.backs === "edit" && record.ownForReview) return false;
+  if (await db.xeroObjectLink.findFirst({ where: { ...sameRecord(record), active: true }, select: { id: true } })) return true;
+  if (record.backs !== "grant") return false;
+  // A grant's create finds its note through the credit too, which names it before the link does.
+  return (await db.memberCredit.findFirst({ where: { id: record.localId, xeroCreditNoteId: { not: null } }, select: { id: true } })) !== null;
+}
+
+/** The rows of one page of the Xero operations list whose note is already on record, so that Resolve asks for no number (`resolveCreditNotePrompt`). */
+export async function findMemberCreditNotesOnRecord(operations: Array<Row & { id: string }>): Promise<Set<string>> {
+  const onRecord = new Set<string>();
+  for (const operation of operations) {
+    const record = memberCreditNoteRecord(operation);
+    if (record && (await noteOnRecord(record, prisma))) onRecord.add(operation.id);
+  }
+  return onRecord;
 }
 
 /** The allocation that makes a remainder note stops once the booking's credit is applied, given back or settled by its cancel. */
@@ -230,7 +243,7 @@ export async function answerMemberCreditNoteResolve(
   };
   const precheck = await resolvePrecheckRefusal(operation);
   if (precheck) return refuse(409, precheck);
-  if (await linkOnRecord(record, prisma)) return refuse(409, alreadyOnRecord(operation.manuallyResolvedAt !== null));
+  if (await noteOnRecord(record, prisma)) return refuse(409, memberCreditNoteAlreadyOnRecord(operation.manuallyResolvedAt !== null));
   if (!number) return refuse(400, NUMBER_NEEDED + (operation.manuallyResolvedAt ? NOT_THERE_RESOLVED : NOT_THERE));
 
   let note: VerifiedHandMadeRefundNote;
