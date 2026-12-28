@@ -32,6 +32,7 @@ import { prisma } from "@/lib/prisma";
 import { readSettlingPaymentIntentId } from "@/lib/payment-settler";
 import { cancelPaymentIntentIfCancellableWithResult, getPaymentIntent, processRefund } from "@/lib/stripe";
 import { assertCaptureNotDisputed } from "@/lib/stripe-dispute-hold";
+import { readAppSent } from "@/lib/card-refund-app-sent";
 import { isPaymentIntentCancelConfirmed } from "@/lib/card-intent-retirement";
 import {
   findPaymentTransactionByIntentId,
@@ -2105,7 +2106,7 @@ async function processRefundSupersededPaymentOperation(
     bookingId: operation.bookingId,
     paymentId: operation.paymentId,
     paymentIntentId: operation.paymentIntentId,
-    refundedAmountCents: plan.reduce((sum, slice) => sum + slice.amountCents, 0),
+    refundedAmountCents: (await readAppSent(prisma, plan)).cents,
   });
   if (reported === "in-flight") return waitOnSupersededRefundReport(operation, format);
   await completePaymentRecoveryOperation(operation);
@@ -2297,9 +2298,10 @@ async function processBookingModificationRefundOperation(
   // Round 7 (#4104): any other row notes a late capture's refund, and one its slice sent again for a failure noted on its
   // own record (the slice marked made with it) - `charge.refunded`'s rule for the same refund (`queueAnsweringRefundNotes`).
   const notesEachRefund = refundRequestRecoveryNotesEachRefund(operation);
-  const notes = { paymentId: operation.paymentId, operationId: operation.id, notesEachRefund, plan, cardPart: isRefundRequestRefundRecoveryKey(operation.idempotencyKey) }; // #5877 M2
+  const sent = await readAppSent(prisma, plan); // ALP-1203 (`INV-PAY-190`): never what an officer said was refunded by hand
+  const notes = { paymentId: operation.paymentId, operationId: operation.id, notesEachRefund, plan, appSentCents: sent.cents, cardPart: isRefundRequestRefundRecoveryKey(operation.idempotencyKey) }; // #5877 M2
   const lost: { mark?: ReadonlyArray<RefundAllocationSlice> } = {}; // ALP-1006 fix round 3: the close is debug only if this lost
-  const refundId = await replayNotingEachRefund(notes, (send) => refundPlanOrRetryRefusals({ operation, plan, format, markLost: (marked) => (lost.mark = marked), refund: (allocation) =>
+  const refundId = await replayNotingEachRefund(notes, (send) => refundPlanOrRetryRefusals({ operation, plan, format, madeByHand: sent.madeByHand, markLost: (marked) => (lost.mark = marked), refund: (allocation) =>
     send(() => refundPaymentTransactions({
       format,
       paymentId: operation.paymentId,
@@ -2324,10 +2326,10 @@ async function processBookingModificationRefundOperation(
   // #4145: the capacity race's and a member cancel's REFUNDED event, the same
   // way, for what the plan refunded, in the close's own transaction.
   if (isBookingCancellationRecovery || operation.idempotencyKey.startsWith(CAPACITY_CLAIM_FAILED_REFUND_RECOVERY_PREFIX)) {
-    const refunded = { bookingId: operation.bookingId, amountCents: plan.reduce((sum, slice) => sum + slice.amountCents, 0) };
+    const refunded = { bookingId: operation.bookingId, amountCents: sent.cents };
     const close = (tx: Prisma.TransactionClient) => completePaymentRecoveryOperation(operation, { store: tx, lossExpected: true });
     await (isBookingCancellationRecovery
-      ? closeCancellationRefundAfterReplay({ ...refunded, format }, close)
+      ? closeCancellationRefundAfterReplay({ ...refunded, part: sent.part, format }, close)
       : closeCapacityRaceRefundRecordingEvent({ ...refunded, actorMemberId: null }, close));
     return;
   }
@@ -2343,7 +2345,7 @@ async function processBookingModificationRefundOperation(
       const settledPaymentIntentId = await readSettlingPaymentIntentId(prisma, operation.paymentId);
       await recordDuplicateCaptureRefundEvent({
         bookingId: operation.bookingId,
-        amountCents: operation.amountCents,
+        amountCents: sent.part ? sent.cents : operation.amountCents,
         duplicatePaymentIntentId,
         settledPaymentIntentId: settledPaymentIntentId === duplicatePaymentIntentId ? null : settledPaymentIntentId,
       });
@@ -2357,8 +2359,7 @@ async function processBookingModificationRefundOperation(
   // inline success whose close was lost is not recorded twice.
   if (isLateCaptureRefundStripeKeyPrefix(operation.stripeKeyPrefix)) {
     if (await completePaymentRecoveryOperation(operation, { lossExpected: true })) {
-      const amountCents = plan.reduce((sum, slice) => sum + slice.amountCents, 0);
-      await finishApprovedLateCaptureRefundAfterReplay({ ...operation, amountCents, refundId });
+      await finishApprovedLateCaptureRefundAfterReplay({ ...operation, amountCents: sent.cents, refundId });
     }
     return;
   }

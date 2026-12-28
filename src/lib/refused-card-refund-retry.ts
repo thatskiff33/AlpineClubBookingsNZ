@@ -591,7 +591,7 @@ export async function settledDoorCloseWon(operationId: string, marked: ReadonlyA
  * (`markResentSlices`); otherwise moves what it refused to fresh keys and throws, so the
  * attempt fails and is retried (or, retries spent, dies owed).
  *
- * Returns the refund of the plan's first slice - one made beside an earlier
+ * Returns the refund of the first slice the app itself pays - one made beside an earlier
  * refusal (`madeRefundId`), or the one Stripe answered now - as the inline
  * doors read theirs (`refunds[0]`), so a record the runner writes names it
  * (#4126).
@@ -601,6 +601,7 @@ export async function refundPlanOrRetryRefusals({
   plan,
   format,
   refund,
+  madeByHand,
   markLost,
 }: {
   operation: Pick<PaymentRecoveryOperation, "id" | "processingStartedAt" | "bookingId" | "paymentIntentId" | "idempotencyKey">;
@@ -608,6 +609,8 @@ export async function refundPlanOrRetryRefusals({
   format: ClubFormat;
   /** Sends the slices still to send (`refundPaymentTransactions` with them as the allocation). */
   refund: (plan: RefundAllocationSlice[]) => Promise<{ refunds: ReadonlyArray<AnsweredRefund> }>;
+  /** Refunds an officer said were made by hand (`readAppSent`, `INV-PAY-190`): a record of what the app sent never names one. */
+  madeByHand?: ReadonlySet<string>;
   markLost?: (marked: ReadonlyArray<RefundAllocationSlice>) => void; // ALP-1006 fix round 3: a settled door's row's lost mark
 }): Promise<string | null> {
   // Alerted for each slice refused on its first key, once this attempt moved it.
@@ -648,7 +651,8 @@ export async function refundPlanOrRetryRefusals({
     // slice's key, and a marked slice is not sent again.
     const lost = await markResentSlices(operation, plan, answered, isSettledPrePersistedDoorKey(operation.idempotencyKey));
     if (lost) markLost?.(lost);
-    return plan[0]?.madeRefundId ?? answered[0]?.refundId ?? null;
+    const [first] = plan.filter((slice) => !madeByHand?.has(slice.madeRefundId ?? ""));
+    return first?.madeRefundId ?? answered[0]?.refundId ?? plan[0]?.madeRefundId ?? null;
   }
   await alertIfFirst(await moveRefusedSlicesOrMarkResent(operation, plan, answered), answered);
   throw new Error(refusedRefundMessage(refusedRefundCents(refused), format));
