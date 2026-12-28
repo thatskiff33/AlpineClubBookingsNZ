@@ -215,7 +215,7 @@ export interface AdjustmentSourceFields {
   ownMoneyReceiptAccount?: OwnMoneyReceiptAccount | null;
   xeroCashCreditId?: string | null;
   xeroCashCredit?: { kind: XeroCashCreditKind } | null;
-  /** #5682: the grant's request a mark names. */
+  /** #5682: the grant's request a mark, or a deduction of the duplicate it left, names. */
   overlapGrantRequestId?: string | null;
 }
 
@@ -225,13 +225,18 @@ export const creditGrantedAt = <T>(grant: { reviewedAt: T | null; createdAt: T }
 /** #5682: what the approval screens show as the account of a mark that an overlap was sorted in Xero. */
 export const OVERLAP_MARK_SOURCE_LABEL = "No credit is added: overlap sorted in Xero";
 
+/** How money that left a Xero document by hand reached the member again, so it settles no duplicate: the words every screen and refusal use (`INV-SSOT`). */
+export const REACHED_MEMBER_AGAIN_TEXT = "paid back to the member or used by hand in Xero for something they owe";
+
 /**
  * #5682: when a mark is right, on every screen that asks for or approves one
- * (`INV-PAY-187`): it follows "Mark it" or "Approve". Money paid back to a
- * member as well as credited is a real duplicate, which is deducted.
+ * (`INV-PAY-187`): it follows "Mark it" or "Approve". The app cannot see an
+ * unnamed deduction's reason or who a Xero refund went to, so the officer says.
+ * Other credit, because a deduction off the same overpayment leaves the page
+ * asking only for what is still held twice, and a mark would leave it so.
  */
 export const OVERLAP_MARK_WHEN_TEXT =
-  "only if finance already settled this money in Xero and the member does not hold it twice. If the member was paid it back, deduct the credit instead, even if the grant itself was spent.";
+  `only if the member no longer has this money twice, counting anything ${REACHED_MEMBER_AGAIN_TEXT}: finance settled it in Xero in any other way, or an ordinary deduction already took the duplicate off the member's other credit. If they still have it twice, deduct the credit instead, even if the grant itself was spent.`;
 
 /**
  * Whether a request is such a mark: it names a grant's request, for a positive
@@ -246,6 +251,44 @@ export function adjustmentIsOverlapMark(request: Pick<AdjustmentSourceFields, "a
 export const OVERLAP_MARK_WHERE = { overlapGrantRequestId: { not: null }, amountCents: { gt: 0 } } as const;
 
 /**
+ * ALP-1205: whether a request is a deduction that names the grant's request
+ * and the Xero document it is for, which it takes only from credit converted
+ * from that document. The one definition (`INV-SSOT`);
+ * {@link NAMED_DEDUCTION_WHERE} is the same test as a query.
+ */
+export function adjustmentIsNamedDeduction(request: Pick<AdjustmentSourceFields, "amountCents" | "overlapGrantRequestId">): boolean {
+  return Boolean(request.overlapGrantRequestId) && request.amountCents < 0;
+}
+
+/** {@link adjustmentIsNamedDeduction} as a query filter. */
+export const NAMED_DEDUCTION_WHERE = { overlapGrantRequestId: { not: null }, amountCents: { lt: 0 } } as const;
+
+/** The grant's request and the document a request names, a mark or a deduction. */
+export interface OverlapNames {
+  grantRequestId: string;
+  xeroCashCreditId: string;
+}
+
+/** A stored request as {@link overlapMarkOf} and {@link namedDeductionOf} read its two names. */
+interface StoredOverlapNames {
+  amountCents: number;
+  overlapGrantRequestId?: string | null;
+  overlapXeroCashCreditId?: string | null;
+}
+
+const storedNames = ({ overlapGrantRequestId, overlapXeroCashCreditId }: StoredOverlapNames): OverlapNames | null =>
+  overlapGrantRequestId && overlapXeroCashCreditId ? { grantRequestId: overlapGrantRequestId, xeroCashCreditId: overlapXeroCashCreditId } : null;
+
+/** What a stored request that is a mark names, or null when it is any other kind of request. */
+export const overlapMarkOf = (request: StoredOverlapNames): OverlapNames | null => adjustmentIsOverlapMark(request) ? storedNames(request) : null;
+
+/** What a stored request that is a named deduction names, or null when it is any other kind of request. */
+export const namedDeductionOf = (request: StoredOverlapNames): OverlapNames | null => adjustmentIsNamedDeduction(request) ? storedNames(request) : null;
+
+/** What the approval screens show as the account of such a deduction. */
+export const NAMED_DEDUCTION_SOURCE_LABEL = "Deducts a duplicate, only from the Xero overpayment or prepayment it names";
+
+/**
  * A positive request stored with neither an account nor a document, and no
  * mark that an overlap was sorted in Xero: it cannot be approved. The approval refuses it and the screens withhold Approve on it.
  */
@@ -258,24 +301,16 @@ function adjustmentIsLegacyOwnMoneyGrant(request: AdjustmentSourceFields): boole
   return request.amountCents > 0 && request.grantAccount === "MEMBER_OWN_MONEY";
 }
 
-/**
- * #5682: a deduction that names a grant's request. This version writes none
- * and cannot say which credit one comes off, so it never approves one a newer
- * version stored while both were running. Rejecting it is still allowed.
- */
-export const NAMED_DEDUCTION_UNSUPPORTED_MESSAGE =
-  "This deduction names the grant it comes off, which this version of the app cannot approve yet. Reload the page and try again shortly.";
-
 /** Why a request cannot be approved, or null when it can: the approval refuses it and the screens withhold Approve on it. */
 export function adjustmentApprovalBlock(request: AdjustmentSourceFields): string | null {
   if (adjustmentAwaitsAccount(request)) return GRANT_ACCOUNT_MISSING_MESSAGE;
   if (adjustmentIsLegacyOwnMoneyGrant(request)) return LEGACY_OWN_MONEY_GRANT_MESSAGE;
-  if (request.overlapGrantRequestId && !adjustmentIsOverlapMark(request)) return NAMED_DEDUCTION_UNSUPPORTED_MESSAGE;
   return null;
 }
 
 /** What the approval screens show as a request's account: the account, the document, or why it cannot be approved. */
 export function adjustmentSourceLabel(request: AdjustmentSourceFields): string | null {
+  if (adjustmentIsNamedDeduction(request)) return NAMED_DEDUCTION_SOURCE_LABEL;
   if (request.amountCents <= 0) return null;
   if (adjustmentIsOverlapMark(request)) return OVERLAP_MARK_SOURCE_LABEL;
   if (request.xeroCashCredit) return XERO_CASH_CREDIT_SOURCE_LABEL[request.xeroCashCredit.kind];

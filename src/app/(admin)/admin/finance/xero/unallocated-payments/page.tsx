@@ -27,7 +27,7 @@ import { xeroWriteSentence } from "../../_lib/xero-refusals";
 import { XERO_CASH_CREDIT_KIND_WORD, xeroCashCreditKindLabel } from "@/lib/xero-cash-credit-kind-words";
 import type { XeroCashCreditQueue, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
 import { ConvertToCredit } from "./_components/convert-to-credit";
-import { MarkSortedInXero, OverlapMarkList, queueOverlapMarks } from "./_components/overlap-marks";
+import { DuplicateGrantActions, OverlapMarkList, queueOverlapMarks } from "./_components/overlap-marks";
 
 /** What `GET /api/admin/xero/cash-credits` sends: the server's own shapes, with the instant as JSON text. */
 type QueueRow = XeroCashCreditQueueRow;
@@ -63,7 +63,7 @@ function contactLinkName(row: QueueRow, format: ClubFormat) {
  * owner decision 3). It is outside the table so a narrow screen never clips the
  * message. Finance edit can convert a linked member's document into credit,
  * for a second officer to approve (`ConvertToCredit`), and say the same way
- * that a possible duplicate was already sorted in Xero (`MarkSortedInXero`).
+ * that a possible duplicate was already sorted in Xero (`DuplicateGrantActions`).
  */
 export default function XeroUnallocatedPaymentsPage() {
   const format = useClubFormat();
@@ -221,7 +221,7 @@ export default function XeroUnallocatedPaymentsPage() {
                           {": "}
                           {part.message}
                           {part.grants && part.grants.length > 0 ? (
-                            <MarkSortedInXero row={row} grants={part.grants} canEdit={canEdit} format={format} onDone={saved} onFailed={failAction} />
+                            <DuplicateGrantActions row={row} grants={part.grants} canEdit={canEdit} format={format} onDone={saved} onFailed={failAction} />
                           ) : null}
                         </li>
                       ))}

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/ui/money-input";
 import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import type { OverlapNames } from "@/lib/admin-credit-grant-account";
 import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { readApiObjectOrEmpty } from "@/lib/api-error-message";
 import type { ClubFormat } from "@/lib/club-format";
@@ -17,8 +18,10 @@ import { formatCentsPlain } from "@/lib/utils";
 /**
  * A button that opens an amount and a reason, and sends them as a two-person
  * credit request (`POST /api/admin/members/[id]/credits`): a conversion of a
- * document, or a mark that an overlap was sorted in Xero. `source` is what the
- * request names; a different finance officer approves it.
+ * document, a mark that an overlap was sorted in Xero, or a deduction of a
+ * duplicate (ALP-1205), whose amount is entered as a positive figure and sent as
+ * a negative one. `source` is what the request names; a different finance
+ * officer approves it.
  */
 export function CreditRequestForm({
   openLabel,
@@ -40,7 +43,7 @@ export function CreditRequestForm({
   openLabel: string;
   groupLabel: string;
   memberId: string;
-  source: { xeroCashCreditId: string } | { sortedInXero: { grantRequestId: string; xeroCashCreditId: string } };
+  source: { xeroCashCreditId: string } | { sortedInXero: OverlapNames } | { duplicateDeduction: OverlapNames };
   maxCents: number;
   overMaxMessage: string;
   initialReason: string;
@@ -91,7 +94,7 @@ export function CreditRequestForm({
       const res = await fetch(`/api/admin/members/${memberId}/credits`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amountCents: cents, description: reason.trim(), idempotencyKey, ...source }),
+        body: JSON.stringify({ amountCents: "duplicateDeduction" in source ? -cents : cents, description: reason.trim(), idempotencyKey, ...source }),
       });
       const body = await readApiObjectOrEmpty(res);
       if (!res.ok) {

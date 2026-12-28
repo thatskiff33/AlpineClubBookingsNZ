@@ -5,7 +5,7 @@ import { matchesWhere } from "./support/prisma-where";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { backedCentsXeroHolds, conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, marksStillInXeroCents, namedDeductionCapCents, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { unmarkedAdviceCents } from "@/lib/xero-cash-credit-earlier-grants";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 
@@ -206,8 +206,8 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
   it("holds an earlier grant back from conversion, and names it as the limit", async () => {
     // A $300 transfer granted as own money, and the same $300 still open in Xero.
     const backing = (await loadXeroCashCreditBacking(stub([], [], { members, grants: [grants[0]!] }), ["P"])).get("P")!;
-    expect(conversionRoom(30_000, backing)).toEqual({ cents: 0, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents: 30_000 });
-    expect(conversionRoom(50_000, backing)).toEqual({ cents: 20_000, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents: 50_000 });
+    expect(conversionRoom(30_000, backing)).toEqual({ cents: 0, limitedBy: "EARLIER_OWN_MONEY_GRANT", balanceCents: 30_000, unconvertedCents: 30_000 });
+    expect(conversionRoom(50_000, backing)).toEqual({ cents: 20_000, limitedBy: "EARLIER_OWN_MONEY_GRANT", balanceCents: 50_000, unconvertedCents: 50_000 });
   });
 });
 
@@ -324,12 +324,14 @@ describe("duplicateAdvice: the one figure for cents a grant may have credited tw
     freeCentsByMember: new Map([["m1", 30_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: grants, overlapMarks: [], appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
   });
   const advice = (remainingCents: number, b: XeroCashCreditBacking) => duplicateAdvice(conversionRoom(remainingCents, b), b);
+  /** With no mark, deduction or booking in the way, all of the advice can be deducted by name or marked. */
+  const unlimited = (approvedCents: number) => ({ approvedCents, pendingCents: 0, deductibleCents: approvedCents, deductionLimit: null, markLimited: false, namedHeldCents: 0 });
 
   it("names each approved grant with the most of it that can be the duplicate, and counts pending requests first", () => {
     const a = earlierGrant(20_000, { requestId: "a" });
     const b = earlierGrant(5_000, { requestId: "b" });
     // $250 of grants, $100 not converted: $150 may be held twice, at most $150 of it from a and $50 from b.
-    expect(advice(40_000, converted([a, b]))).toEqual({ approvedCents: 15_000, pendingCents: 0, approvedGrants: [{ grant: a, cents: 15_000 }, { grant: b, cents: 5_000 }] });
+    expect(advice(40_000, converted([a, b]))).toEqual({ ...unlimited(15_000), approvedGrants: [{ grant: a, cents: 15_000, markableCents: 15_000 }, { grant: b, cents: 5_000, markableCents: 5_000 }] });
     expect(advice(30_000, converted([a, { ...b, pending: true }]))).toMatchObject({ approvedCents: 20_000, pendingCents: 5_000 });
     // Never more than the converted credit Xero still backs.
     expect(advice(30_000, converted([earlierGrant(90_000)]))).toMatchObject({ approvedCents: 30_000 });
@@ -339,12 +341,12 @@ describe("duplicateAdvice: the one figure for cents a grant may have credited tw
     const grant = earlierGrant(10_000);
     const over = (expectedInXeroCents: number) => ({ freeCentsByMember: new Map([["m1", 5_000]]), expectedInXeroCents });
     // $150 overpaid, $100 granted, $50 converted, and finance settled the $100: all of it can be marked.
-    expect(advice(5_000, converted([grant], over(15_000)))).toEqual({ approvedCents: 5_000, pendingCents: 0, approvedGrants: [{ grant, cents: 10_000 }] });
+    expect(advice(5_000, converted([grant], over(15_000)))).toEqual({ ...unlimited(5_000), approvedGrants: [{ grant, cents: 10_000, markableCents: 10_000 }] });
     // $100 overpaid and $50 settled: the other $50 of the grant really is credited twice, and cannot be marked with it.
-    expect(advice(5_000, converted([grant], over(10_000)))).toEqual({ approvedCents: 5_000, pendingCents: 0, approvedGrants: [{ grant, cents: 5_000 }] });
+    expect(advice(5_000, converted([grant], over(10_000)))).toEqual({ ...unlimited(5_000), approvedGrants: [{ grant, cents: 5_000, markableCents: 5_000 }] });
     // A request that can only be rejected is counted first here too.
     const request = earlierGrant(2_000, { requestId: "request", pending: true });
-    expect(advice(5_000, converted([grant, request], over(17_000)))).toMatchObject({ approvedCents: 3_000, pendingCents: 2_000, approvedGrants: [{ grant, cents: 10_000 }] });
+    expect(advice(5_000, converted([grant, request], over(17_000)))).toMatchObject({ approvedCents: 3_000, pendingCents: 2_000, approvedGrants: [{ grant, cents: 10_000, markableCents: 10_000 }] });
   });
 
   it("counts converted credit Xero no longer holds as short, never as money a mark could settle", () => {
@@ -361,10 +363,213 @@ describe("duplicateAdvice: the one figure for cents a grant may have credited tw
   });
 
   it("judges nothing while credit is returning, for the app's own receipt, or for a grant confirmed to be different money", () => {
-    const none = { approvedCents: 0, pendingCents: 0, approvedGrants: [] };
+    const none = { ...unlimited(0), approvedGrants: [] };
     expect(advice(30_000, converted([earlierGrant(10_000)], { returningCents: 1 }))).toEqual(none);
     expect(advice(30_000, converted([earlierGrant(10_000)], { appReceipt: true }))).toEqual(none);
     expect(advice(30_000, converted([earlierGrant(10_000, { confirmedDifferent: true })]))).toEqual(none);
+  });
+
+  // ALP-1205 (`INV-PAY-187`): one sum that leaves Xero never answers both a mark and a deduction naming a grant.
+  describe("beside a mark or a deduction that names the document", () => {
+    const names = (amountCents: number) => ({ requestId: "r", amountCents, pending: false, document: { id: "D", kind: "OVERPAYMENT" as const, documentDate: null, totalCents: 40_000, remainingCents: 40_000 } });
+
+    it("takes no named deduction while a marked cent is still in Xero, and takes them again once it has left", () => {
+      // $400 overpaid, $300 converted, a $300 grant for the same money: $100 held back, $200 twice. An ordinary $100
+      // deduction took goodwill, and its $100 is marked, though no money left Xero.
+      const grant = earlierGrant(30_000, { marks: [names(10_000)] });
+      const b = converted([grant], { expectedInXeroCents: 30_000, overlapMarks: [{ mark: names(10_000), grant }] });
+      expect(marksStillInXeroCents(conversionRoom(40_000, b), b)).toEqual({ leastCents: 10_000, mostCents: 10_000 });
+      expect(advice(40_000, b)).toMatchObject({ approvedCents: 10_000, deductibleCents: 0, deductionLimit: "MARK_STILL_IN_XERO", markLimited: false });
+      // One cent short of having left still counts.
+      expect(advice(30_001, b)).toMatchObject({ deductibleCents: 0, deductionLimit: "MARK_STILL_IN_XERO" });
+      // Finance settled $100 in Xero: the mark is true now, and the $200 still credited twice can be deducted.
+      expect(advice(30_000, b)).toMatchObject({ approvedCents: 20_000, deductibleCents: 20_000, deductionLimit: null });
+      // A booking's $50 Xero has given out and the app has not recorded must not pass for marked money.
+      const used = { ...b, freeCentsByMember: new Map([["m1", 25_000]]), unallocatedHeldCents: 5_000 };
+      expect(advice(34_999, used)).toMatchObject({ deductibleCents: 0, deductionLimit: "MARK_STILL_IN_XERO" });
+      // Once the marked $100 has left, only that use could make it read as still there. The mark is right, so it is not blamed.
+      expect(marksStillInXeroCents(conversionRoom(30_000, used), used)).toEqual({ leastCents: 0, mostCents: 5_000 });
+      expect(advice(30_000, used)).toMatchObject({ deductibleCents: 0, deductionLimit: "BOOKING_USE_UNRECORDED" });
+    });
+
+    it("once a deduction names the document, lets a mark name only what left Xero beyond it", () => {
+      // The same money, deducted by name first for $100.
+      const grant = earlierGrant(30_000, { adviceCents: 20_000, namedHereCents: 10_000 });
+      const b = converted([grant], { freeCentsByMember: new Map([["m1", 20_000]]), deductedCents: 10_000, expectedInXeroCents: 40_000 });
+      const at = (remainingCents: number, over: Partial<XeroCashCreditBacking> = {}) => {
+        const { approvedCents, markLimited, approvedGrants: [duplicate] } = advice(remainingCents, { ...b, ...over });
+        return { approvedCents, markLimited, cents: duplicate!.cents, markableCents: duplicate!.markableCents };
+      };
+      expect(at(40_000)).toEqual({ approvedCents: 10_000, markLimited: true, cents: 10_000, markableCents: 0 });
+      // The first $100 to leave is the deducted money. Only the held-back $100, going after it, can be marked.
+      expect(at(30_000)).toEqual({ approvedCents: 10_000, markLimited: true, cents: 10_000, markableCents: 0 });
+      expect(at(20_000)).toEqual({ approvedCents: 20_000, markLimited: true, cents: 20_000, markableCents: 10_000 });
+      // $40 of what left may be a booking's use the app has not recorded: that much is not markable yet.
+      expect(at(20_000, { freeCentsByMember: new Map([["m1", 16_000]]), unallocatedHeldCents: 4_000 })).toMatchObject({ markableCents: 6_000 });
+    });
+
+    it("counts none of a booking's unrecorded use as credited twice when deducting by name", () => {
+      // $300 overpaid, $100 granted, $200 converted, $50 on a booking. Nothing is credited twice.
+      const b = converted([earlierGrant(10_000)], { freeCentsByMember: new Map([["m1", 15_000]]), unallocatedHeldCents: 5_000, expectedInXeroCents: 30_000 });
+      expect(advice(30_000, b)).toMatchObject({ approvedCents: 0, deductibleCents: 0, deductionLimit: null });
+      // Xero has given the $50 out and the app has not recorded it: the page reads $50 too high.
+      expect(advice(25_000, b)).toMatchObject({ approvedCents: 5_000, deductibleCents: 0, deductionLimit: "BOOKING_USE_UNRECORDED" });
+      // With $80 of a $180 grant really held twice, the $80 can go now.
+      const twice = { ...b, earlierGrants: [earlierGrant(18_000)] };
+      expect(advice(25_000, twice)).toMatchObject({ approvedCents: 13_000, deductibleCents: 8_000, deductionLimit: "BOOKING_USE_UNRECORDED" });
+    });
+  });
+});
+
+// ALP-1205 (#5682): a deduction that names its grant and its document. Every figure is an example, to the cent.
+describe("a deduction naming the duplicate it is for (INV-PAY-187)", () => {
+  const members = [{ id: "m1", xeroContactId: "contact-1" }, { id: "m2", xeroContactId: "contact-2" }];
+  const document = (id: string, totalCents: number, day: string, xeroContactId = "contact-1"): Row => ({
+    id, kind: "OVERPAYMENT", xeroContactId, documentDate: new Date(`2026-06-${day}T00:00:00.000Z`), totalCents, remainingCents: totalCents, appReceiptMemberCreditId: null, bankReconciled: null,
+  });
+  const naming = (grantId: string, on: Row, cents: number, over: Row = {}): Row => ({
+    id: `${grantId}-names-${String(on.id)}-${cents}`, memberId: "m1", status: "APPROVED", amountCents: -cents, grantAccount: null, overlapGrantRequestId: grantId, overlapXeroCashCreditId: on.id, overlapXeroCashCredit: on, ...over,
+  });
+  const grant = (id: string, amountCents: number, named: Row[] = [], over: Row = {}): Row => ({
+    id, memberId: "m1", status: "APPROVED", amountCents, grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: null, ownMoneyGrantConfirmation: null, approvedCredit: null,
+    reviewedAt: READ_AT, createdAt: READ_AT, overlapMarks: named, ...over,
+  });
+  /** What one document shows: its grants' [room, advice, named here], what it offers to convert, asks to deduct, and holds as already deducted. */
+  async function shown(documents: Row[], credits: Row[], grants: Row[], remaining: Record<string, number> = {}) {
+    const db = { ...stub(credits, [], { members, grants }), xeroCashCredit: { findMany: async ({ where }: { where: unknown }) => documents.filter((row) => matchesWhere(row, where as Row)) } } as unknown as Prisma.TransactionClient;
+    const backings = await loadXeroCashCreditBacking(db, documents.map((row) => row.id as string));
+    return documents.map((row) => {
+      const backing = backings.get(row.id as string)!;
+      const room = conversionRoom(remaining[row.id as string] ?? (row.totalCents as number), backing);
+      const advice = duplicateAdvice(room, backing);
+      return { grants: backing.earlierGrants.map((g) => [g.roomCents, g.adviceCents, g.namedHereCents]), offers: room.cents, deduct: advice.approvedCents, named: advice.namedHeldCents, outside: settledOutsideAppCents(room, backing) };
+    });
+  }
+  const older = document("older", 50_000, "01");
+  const newer = document("newer", 30_000, "10");
+  const taken = (id: string, cents: number, on: Row): Row => lot(id, "m1", -cents, on.id as string);
+
+  it("case 3: answers the advice on every document, and only the one it names still holds the money for finance", async () => {
+    const held = [lot("a", "m1", 50_000, "older"), lot("b", "m1", 30_000, "newer")];
+    expect(await shown([older, newer], held, [grant("g", 10_000)])).toEqual([
+      { grants: [[10_000, 10_000, 0]], offers: 0, deduct: 10_000, named: 0, outside: 0 },
+      { grants: [[10_000, 10_000, 0]], offers: 0, deduct: 10_000, named: 0, outside: 0 },
+    ]);
+    const after = [...held, taken("d", 10_000, newer)];
+    const named = [grant("g", 10_000, [naming("g", newer, 10_000)])];
+    expect(await shown([older, newer], after, named)).toEqual([
+      { grants: [[0, 0, 0]], offers: 0, deduct: 0, named: 0, outside: 0 },
+      { grants: [[10_000, 0, 10_000]], offers: 0, deduct: 0, named: 10_000, outside: 0 },
+    ]);
+    // Finance resolves the $100 in Xero: nothing is asked, nothing is offered, and none of it reads as money a mark could settle.
+    expect((await shown([older, newer], after, named, { newer: 20_000 }))[1]).toEqual({ grants: [[10_000, 0, 10_000]], offers: 0, deduct: 0, named: 0, outside: 0 });
+  });
+
+  it("two grants: answers the one it names, and still asks for the other, before and after finance resolves the first", async () => {
+    const credits = [lot("b", "m1", 30_000, "newer"), taken("d", 10_000, newer)];
+    const grants = [grant("g1", 10_000, [naming("g1", newer, 10_000)]), grant("g2", 10_000)];
+    expect(await shown([newer], credits, grants)).toEqual([{ grants: [[10_000, 0, 10_000], [10_000, 10_000, 0]], offers: 0, deduct: 10_000, named: 10_000, outside: 0 }]);
+    expect(await shown([newer], credits, grants, { newer: 20_000 })).toMatchObject([{ offers: 0, deduct: 10_000, named: 0 }]);
+    const both = [grant("g1", 10_000, [naming("g1", newer, 10_000)]), grant("g2", 10_000, [naming("g2", newer, 10_000)])];
+    const twice = [...credits, taken("d2", 10_000, newer)];
+    expect(await shown([newer], twice, both)).toMatchObject([{ offers: 0, deduct: 0, named: 20_000 }]);
+    expect(await shown([newer], twice, both, { newer: 10_000 })).toMatchObject([{ offers: 0, deduct: 0, named: 0 }]);
+  });
+
+  it("part held back: asks finance for the named cents apart from the held ones, then lets the held ones be marked", async () => {
+    // $400 paid, $300 converted, a $200 grant; $100 named.
+    const paid = document("newer", 40_000, "10");
+    const credits = [lot("b", "m1", 30_000, "newer"), taken("d", 10_000, paid)];
+    const grants = [grant("g", 20_000, [naming("g", paid, 10_000)])];
+    expect(await shown([paid], credits, grants)).toMatchObject([{ grants: [[20_000, 10_000, 10_000]], offers: 0, deduct: 0, named: 10_000 }]);
+    expect(await shown([paid], credits, grants, { newer: 30_000 })).toMatchObject([{ deduct: 0, named: 0, outside: 0 }]);
+    // Both settled in Xero: $100 left outside the app beyond the named cents, and that is what a mark may cover.
+    expect(await shown([paid], credits, grants, { newer: 20_000 })).toMatchObject([{ deduct: 10_000, named: 0, outside: 10_000 }]);
+  });
+
+  it("a second overpayment: gives up the hold there for the cents named on the first", async () => {
+    // $300 converted, $200 not, a $100 grant.
+    const second = document("second", 20_000, "12");
+    expect((await shown([newer, second], [lot("b", "m1", 30_000, "newer")], [grant("g", 10_000)])).map((d) => [d.offers, d.deduct])).toEqual([[0, 10_000], [10_000, 0]]);
+    expect((await shown([newer, second], [lot("b", "m1", 30_000, "newer"), taken("d", 10_000, newer)], [grant("g", 10_000, [naming("g", newer, 10_000)])])).map((d) => [d.offers, d.deduct, d.named])).toEqual([[0, 0, 10_000], [20_000, 0, 0]]);
+  });
+
+  it("a grant for more than the overpayment: once it is all deducted and resolved, nothing is asked", async () => {
+    const small = document("newer", 5_000, "10");
+    const credits = [lot("b", "m1", 5_000, "newer"), taken("d", 5_000, small)];
+    const grants = [grant("g", 10_000, [naming("g", small, 5_000)])];
+    expect(await shown([small], credits, grants)).toMatchObject([{ offers: 0, deduct: 0, named: 5_000 }]);
+    expect(await shown([small], credits, grants, { newer: 0 })).toMatchObject([{ offers: 0, deduct: 0, named: 0 }]);
+  });
+
+  it("LIMIT: offers less once the named cents are resolved in Xero, so the page says to convert first", async () => {
+    // $500 paid, $300 converted, a $100 grant answered here.
+    const paid = document("newer", 50_000, "10");
+    const credits = [lot("b", "m1", 30_000, "newer"), taken("d", 10_000, paid)];
+    const grants = [grant("g", 10_000, [naming("g", paid, 10_000)])];
+    expect(await shown([paid], credits, grants)).toMatchObject([{ offers: 20_000, deduct: 0, named: 10_000 }]);
+    expect(await shown([paid], credits, grants, { newer: 40_000 })).toMatchObject([{ offers: 10_000, deduct: 0, named: 0 }]);
+    expect(await shown([paid], [...credits, lot("c", "m1", 20_000, "newer")], grants, { newer: 40_000 })).toMatchObject([{ offers: 0, deduct: 0, named: 0 }]);
+  });
+
+  it("counts a deduction only once approved, and gives it back when the grant's own credit is deducted too", async () => {
+    const credits = [lot("b", "m1", 30_000, "newer")];
+    expect(await shown([newer], credits, [grant("g", 10_000, [naming("g", newer, 10_000, { status: "PENDING" })])])).toMatchObject([{ grants: [[10_000, 10_000, 0]], deduct: 10_000, named: 0 }]);
+    // $100 named, then $40 of the grant's own credit deducted: $60 is left for the name to answer, and $40 may be converted again.
+    const own = { id: "g-credit", memberId: "m1", amountCents: 10_000, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: "note", xeroCashCreditId: null, openingCreditBatchId: null };
+    const correction = (cents: number) => ({ ...lot("own", "m1", -cents, null), xeroCreditNoteId: "note", approvalRequest: null, outsideSpendConvergedAt: READ_AT, deductionCorrectionLine: { correction: { status: "COMPLETED" } } });
+    const db = [...credits, taken("d", 10_000, newer), { ...lot("g-credit", "m1", 10_000, null), xeroCreditNoteId: "note" }];
+    expect(await shown([newer], [...db, correction(4_000)], [grant("g", 10_000, [naming("g", newer, 10_000)], { approvedCredit: own })]))
+      .toEqual([{ grants: [[6_000, 0, 6_000]], offers: 4_000, deduct: 0, named: 6_000, outside: 0 }]);
+    // Named $60 here and $40 on a second overpayment, then $50 of its own: the $50 left is held once, on the first, whichever documents are read.
+    const second = document("second", 20_000, "12");
+    const both = [grant("g", 10_000, [naming("g", newer, 6_000), naming("g", second, 4_000)], { approvedCredit: own })];
+    const split = [lot("b", "m1", 30_000, "newer"), taken("d", 6_000, newer), lot("s", "m1", 20_000, "second"), taken("e", 4_000, second), db.at(-1)!, correction(5_000)];
+    const [onNewer, onSecond] = [{ grants: [[5_000, 0, 5_000]], offers: 1_000, deduct: 0, named: 5_000, outside: 0 }, { grants: [[0, 0, 0]], offers: 4_000, deduct: 0, named: 0, outside: 0 }];
+    expect(await shown([newer, second], split, both)).toEqual([onNewer, onSecond]);
+    expect(await shown([second], split, both)).toEqual([onSecond]);
+  });
+
+  it("LIMIT: also ends the warning that Xero holds less than the converted credit, which its second officer is told", async () => {
+    // $500 converted, a $100 grant, and $100 already paid back to the member: naming the grant answers one $100, not both.
+    const paid = document("newer", 50_000, "10");
+    const held = [lot("b", "m1", 50_000, "newer")];
+    const shortCents = async (credits: Row[], grants: Row[]) => {
+      const db = { ...stub(credits, [], { members, grants }), xeroCashCredit: { findMany: async () => [paid] } } as unknown as Prisma.TransactionClient;
+      return xeroShortOfCreditCents(40_000, (await loadXeroCashCreditBacking(db, ["newer"])).get("newer")!);
+    };
+    expect(await shortCents(held, [grant("g", 10_000)])).toBe(10_000);
+    const after = [...held, taken("d", 10_000, paid)];
+    const named = [grant("g", 10_000, [naming("g", paid, 10_000)])];
+    expect(await shortCents(after, named)).toBe(0);
+    expect(await shown([paid], after, named, { newer: 40_000 })).toEqual([{ grants: [[10_000, 0, 10_000]], offers: 0, deduct: 0, named: 0, outside: 0 }]);
+  });
+
+  it("keeps the money deducted from a document held there after its contact is linked to someone else", async () => {
+    // The overpayment now belongs to m2's contact. The $100 already deducted from it must not be offered for conversion again.
+    const moved = document("newer", 30_000, "10", "contact-2");
+    const credits = [lot("b", "m1", 30_000, "newer"), taken("d", 10_000, moved)];
+    expect(await shown([moved], credits, [grant("g", 10_000, [naming("g", moved, 10_000)])])).toEqual([{ grants: [[10_000, 0, 10_000]], offers: 0, deduct: 0, named: 10_000, outside: 0 }]);
+    // Nor when it is linked to nobody at all.
+    const unlinked = { ...moved, xeroContactId: "nobody" };
+    expect(await shown([unlinked], credits, [grant("g", 10_000, [naming("g", unlinked, 10_000)])])).toMatchObject([{ offers: 0, named: 10_000 }]);
+    // A grant of m1's that names nothing here is still not this contact's.
+    expect(await shown([moved], [lot("b", "m1", 30_000, "newer")], [grant("g", 10_000)])).toMatchObject([{ grants: [], offers: 0, deduct: 0 }]);
+  });
+});
+
+describe("namedDeductionCapCents: the most a named deduction takes (INV-PAY-187)", () => {
+  it("is the least of the grant's open cents, what the document lets deductions take and the free credit, and never below nothing", () => {
+    const cap = (grantCents: number, deductibleCents: number, freeCents: number) =>
+      namedDeductionCapCents(
+        { approvedCents: 90_000, pendingCents: 0, approvedGrants: [], deductibleCents, deductionLimit: null, markLimited: false, namedHeldCents: 0 },
+        { grant: earlierGrant(grantCents), cents: grantCents, markableCents: grantCents }, freeCents);
+    // Two duplicates on one document: the advice and the free credit cover both, the grant only itself.
+    expect(cap(5_000, 15_000, 30_000)).toBe(5_000);
+    // A mark may name more of the grant than reads as credited twice; a deduction may not.
+    expect(cap(30_000, 4_000, 10_000)).toBe(4_000);
+    expect(cap(10_000, 10_000, 6_000)).toBe(6_000);
+    expect(cap(10_000, 10_000, -1)).toBe(0);
   });
 });
 
@@ -374,16 +579,16 @@ describe("conversionRoom: the one room-to-convert rule (#5204 review, INV-SSOT)"
   });
 
   it("is the whole balance with nothing converted, and none while any credit is returning", () => {
-    expect(conversionRoom(5_000, undefined)).toEqual({ cents: 5_000, limitedBy: null, unconvertedCents: 5_000 });
-    expect(conversionRoom(5_000, backing())).toEqual({ cents: 5_000, limitedBy: null, unconvertedCents: 5_000 });
-    expect(conversionRoom(5_000, backing({ returningCents: 1 }))).toEqual({ cents: 0, limitedBy: "RETURNING", unconvertedCents: 5_000 });
+    expect(conversionRoom(5_000, undefined)).toEqual({ cents: 5_000, limitedBy: null, balanceCents: 5_000, unconvertedCents: 5_000 });
+    expect(conversionRoom(5_000, backing())).toEqual({ cents: 5_000, limitedBy: null, balanceCents: 5_000, unconvertedCents: 5_000 });
+    expect(conversionRoom(5_000, backing({ returningCents: 1 }))).toEqual({ cents: 0, limitedBy: "RETURNING", balanceCents: 5_000, unconvertedCents: 5_000 });
   });
 
   it("takes off the converted credit Xero still holds, then earlier grants", () => {
     const converted = backing({ freeCentsByMember: new Map([["m1", 1_000]]), unallocatedHeldCents: 500 });
-    expect(conversionRoom(5_000, converted)).toEqual({ cents: 3_500, limitedBy: "ALREADY_CREDIT", unconvertedCents: 3_500 });
-    expect(conversionRoom(5_000, { ...converted, earlierGrants: earlierGrants(3_000) })).toEqual({ cents: 500, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents: 3_500 });
-    expect(conversionRoom(1_000, converted)).toEqual({ cents: 0, limitedBy: "ALREADY_CREDIT", unconvertedCents: 0 });
+    expect(conversionRoom(5_000, converted)).toEqual({ cents: 3_500, limitedBy: "ALREADY_CREDIT", balanceCents: 5_000, unconvertedCents: 3_500 });
+    expect(conversionRoom(5_000, { ...converted, earlierGrants: earlierGrants(3_000) })).toEqual({ cents: 500, limitedBy: "EARLIER_OWN_MONEY_GRANT", balanceCents: 5_000, unconvertedCents: 3_500 });
+    expect(conversionRoom(1_000, converted)).toEqual({ cents: 0, limitedBy: "ALREADY_CREDIT", balanceCents: 1_000, unconvertedCents: 0 });
   });
 });
 
@@ -414,13 +619,13 @@ describe("the app's own receipts (#5527)", () => {
   it("never converts the overpayment the app created for a credit, even once the credit is deducted", async () => {
     const credits = [lot("receipt-lot", "m1", 9_000, "R"), { ...lot("deduction", "m1", -9_000, "R") }];
     const backing = (await loadXeroCashCreditBacking(withDocuments([receiptDocument], credits), ["R"])).get("R")!;
-    expect(conversionRoom(9_000, backing)).toEqual({ cents: 0, limitedBy: "APP_RECEIPT", unconvertedCents: 9_000 });
+    expect(conversionRoom(9_000, backing)).toEqual({ cents: 0, limitedBy: "APP_RECEIPT", balanceCents: 9_000, unconvertedCents: 9_000 });
   });
 
   it("converts nothing on the contact while a credit's receipt is still being recorded", async () => {
     const pendingLot = { ...lot("waiting", "m1", 5_000, null), approvalRequest: { ownMoneyReceiptAccount: "STRIPE_BANK" } };
     const backing = (await loadXeroCashCreditBacking(withDocuments([DOCUMENTS[0]!], [pendingLot]), ["P"])).get("P")!;
-    expect(conversionRoom(9_000, backing)).toEqual({ cents: 0, limitedBy: "RECEIPT_PENDING", unconvertedCents: 9_000 });
+    expect(conversionRoom(9_000, backing)).toEqual({ cents: 0, limitedBy: "RECEIPT_PENDING", balanceCents: 9_000, unconvertedCents: 9_000 });
   });
 
   it("holds back a like overpayment near an app receipt's date, and not one outside the window or for other cents", async () => {

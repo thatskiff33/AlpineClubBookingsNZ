@@ -5222,8 +5222,9 @@ call in a transaction).
   its own credit ([INV-PAY-187]). A legacy own-money request is no
   longer approved. The app's own receipts are [INV-PAY-174]'s: never
   converted, and nothing on the contact converts while one is unrecorded.
-- **A deduction may take backed credit** (owner decision 3): last, as a
-  document-stamped row; nothing goes to Xero. Returning cents are not
+- **A deduction may take backed credit** (owner decision 3): last, or only the
+  document it names ([INV-PAY-187]), as a document-stamped row; nothing goes to
+  Xero. Returning cents are not
   deductible; no request both corrects a note and takes backed credit.
 - **Out of step is shown, never fixed** (`xero-cash-credit-mismatches.ts`,
   from `conversionRoom`): app less than Xero after a deduction beyond a
@@ -5570,39 +5571,37 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-187
 
-**Related:** **`INV-PAY-173`** (converting), **`INV-INT-045`** (an officer's
-deduction).
+**Related:** **`INV-PAY-173`**, **`INV-INT-045`**.
 
-- **Advice to deduct a duplicated grant ends when the duplicate is deducted, or
-  when two officers say it was sorted in Xero** (#5682; owner, 26 Dec 2026).
-- **An earlier grant counts net of deductions of its own credit that still
-  stand** (`xero-cash-credit-grant-deductions.ts`), in hold-back and advice.
-  Spent, voided or shared-note cents still count. A queued correction ends the
+- **Advice to deduct a duplicated grant ends when it is deducted, or when two
+  officers say it was sorted in Xero** (#5682; owner, 26 Dec 2026).
+- **An earlier grant counts net of standing deductions of its own credit**
+  (`xero-cash-credit-grant-deductions.ts`), in hold-back and advice.
+  Spent, voided or shared-note cents count. A queued correction ends the
   advice but frees no room; one undone does neither.
-- **A mark** names an approved grant, a document and an amount, through
-  `INV-PAY-173`'s two-person approval. Its cap (`duplicateAdvice`) is the
-  grant's cents that may have left Xero outside the app, together at least the
-  advice, at a fresh reading (`readingIsSettled`). It is refused while a
-  deduction for the member, or a holder of the document's converted credit,
-  waits.
-- **A mark moves no money**: no credit, journal entry, Xero operation or member
-  notice; an audit row each step. It ends advice for that grant on every
-  document, never frees room.
-- **One finance officer withdraws a mark**, with a reason; that only brings
-  advice back. A deduction naming
-  a grant is never stored or approved.
-- **Limits.** A deduction for another reason frees the same room. The advice
-  can stay after a deduction off another document's converted credit or the
-  member's other credit, for a grant larger than the document, or when a
-  noteless grant's mixed deduction was cancelled and redone; other credit can
-  move a noteless grant's deductions. Returned outside spending counts against a
-  note's deductions; an undo offset by unmirrored outside spending is
-  missed. Held cents settled before the rest is
-  converted lose that room, unmarkable: convert first. An unstamped booking use
-  reads the advice high.
+- **A mark and a named deduction** each name an approved grant, document and
+  amount, need two officers, cap at a fresh settled reading, and end advice for
+  those cents of that grant everywhere. Neither passes while another request
+  may answer the duplicate.
+- **Cents leaving Xero answer one of them** (`duplicateAdvice`): no named
+  deduction while Xero still holds marked cents; beside one, a mark covers only
+  cents that left beyond it. Refusals say what to do.
+- **A named deduction** is final, and takes only the document's converted
+  credit: at most the member's free credit and the advice less a booking's
+  unrecorded use.
+- **A mark writes only its audit row**. Neither frees room on its document.
+  Alone, a mark caps at the grant's cents that may have left Xero outside the
+  app, together at least the advice. One officer withdraws it, with a reason.
+- **Limits.** An ordinary deduction for another reason frees room too; one
+  off other credit leaves the advice. After a grant is answered, deducting it
+  can raise a second grant's advice. A noteless grant's deductions can move
+  with other credit or a mixed one redone. Returned outside spending
+  counts against a note's deductions; an undo offset by unmirrored spending is
+  missed. Held cents settled before converting the rest lose that room.
 - Pinned by `xero-cash-credit-duplicate-warnings.realdb.test.ts`,
+  `xero-cash-credit-duplicate-model.test.ts`,
   `xero-cash-credit-mismatches.test.ts`, `xero-cash-credit-backing.test.ts`,
-  `member-credit.test.ts` and `admin-member-credit-routes.test.ts`.
+  `member-credit.test.ts`, `admin-member-credit-routes.test.ts`.
 
 ## INV-PAY-189
 

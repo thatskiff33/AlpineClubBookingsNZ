@@ -27,10 +27,14 @@ interface OverlapMarkActionProps {
 
 /**
  * #5682 (`INV-PAY-187`): beside the advice to deduct, each grant it may come
- * from and a control to say finance already sorted that overlap in Xero. It
- * asks for the same two-person approval as a credit, and adds none.
+ * from and the two ways to answer it. "Deduct the duplicate" (ALP-1205) takes
+ * credit converted from this document only. "Mark as sorted in Xero" says
+ * finance already settled the overlap there, and changes no credit. Both ask
+ * for the same two-person approval as a credit, and while one waits neither is
+ * offered, because the second would answer the same money again. A button that would be
+ * refused is left out, with the reason and what to do instead in its place.
  */
-export function MarkSortedInXero({ row, grants, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & {
+export function DuplicateGrantActions({ row, grants, canEdit, format, onDone, onFailed }: OverlapMarkActionProps & {
   row: XeroCashCreditQueueRow;
   grants: readonly XeroCashCreditDuplicateGrant[];
 }) {
@@ -40,33 +44,67 @@ export function MarkSortedInXero({ row, grants, canEdit, format, onDone, onFaile
     <ul className="mt-2 space-y-2">
       {grants.map((grant) => {
         const grantText = `${formatCents(grant.amountCents, format)} granted on ${formatStayDateOrNull(grant.grantedOn, format)}`;
-        const waitingCents = row.overlapMarks.reduce((sum, mark) => sum + (mark.pending && mark.grantRequestId === grant.requestId ? mark.amountCents : 0), 0);
+        const names = { grantRequestId: grant.requestId, xeroCashCreditId: row.id };
+        const waitingMarkCents = row.overlapMarks.reduce((sum, mark) => sum + (mark.pending && mark.grantRequestId === grant.requestId ? mark.amountCents : 0), 0);
         return (
           <li key={grant.requestId} className="space-y-1">
-            <p>Already sorted in Xero? {grantText}, up to {formatCents(grant.markableCents, format)} of it.</p>
-            {waitingCents > 0 ? (
-              <p>A mark for {formatCents(waitingCents, format)} is waiting for a different finance officer in Manual Credit Approvals.</p>
+            <p>{grantText}, up to {formatCents(grant.duplicateCents, format)} of it may be the same money.</p>
+            {waitingMarkCents > 0 ? (
+              <p>A mark for {formatCents(waitingMarkCents, format)} is waiting for a different finance officer in Manual Credit Approvals.</p>
+            ) : grant.waitingDeductionCents > 0 ? (
+              <p>A deduction of {formatCents(grant.waitingDeductionCents, format)} for this duplicate is waiting for a different finance officer in Manual Credit Approvals.</p>
             ) : (
-              <CreditRequestForm
-                openLabel="Mark as sorted in Xero"
-                groupLabel={`Mark the overlap with ${grantText} as sorted in Xero`}
-                memberId={grant.memberId}
-                source={{ sortedInXero: { grantRequestId: grant.requestId, xeroCashCreditId: row.id } }}
-                maxCents={grant.markableCents}
-                overMaxMessage={`At most ${formatCents(grant.markableCents, format)} of this grant can be marked.`}
-                initialReason={`Sorted in Xero on the ${documentText}`}
-                refusalFallback="Could not send the mark for approval."
-                sentWhat="the mark was sent for approval"
-                sentMessage={(cents) => `Mark that ${formatCents(cents, format)} was sorted in Xero sent for approval. A different finance officer approves it in Manual Credit Approvals.`}
-                canEdit={canEdit}
-                format={format}
-                onRequested={onDone}
-                onFailed={onFailed}
-              >
-                <p className="text-xs">
-                  {`Mark it ${OVERLAP_MARK_WHEN_TEXT} A different finance officer must approve it. No credit is added or deducted, and nothing more can be converted.`}
-                </p>
-              </CreditRequestForm>
+              <>
+                {grant.deductionLimitReason ? <p className="max-w-prose">{grant.deductionLimitReason}</p>
+                  : grant.deductible ? null : <p>The member holds no unspent credit converted from this {word}, so there is nothing to deduct here now.</p>}
+                {grant.markLimitReason ? <p className="max-w-prose">{grant.markLimitReason}</p> : null}
+                <div className="flex flex-wrap items-start gap-2">
+                  {grant.deductible ? (
+                    <CreditRequestForm
+                      openLabel="Deduct the duplicate"
+                      groupLabel={`Deduct the duplicate of ${grantText}`}
+                      memberId={grant.deductible.memberId}
+                      source={{ duplicateDeduction: names }}
+                      maxCents={grant.deductible.cents}
+                      overMaxMessage={`At most ${formatCents(grant.deductible.cents, format)} of the credit converted from this ${word} can be deducted for this grant.`}
+                      initialReason={`Duplicate of the ${documentText}`}
+                      refusalFallback="Could not send the deduction for approval."
+                      sentWhat="the deduction was sent for approval"
+                      sentMessage={(cents) => `Deduction of ${formatCents(cents, format)} sent for approval. A different finance officer approves it in Manual Credit Approvals.`}
+                      canEdit={canEdit}
+                      format={format}
+                      onRequested={onDone}
+                      onFailed={onFailed}
+                    >
+                      <p className="max-w-prose text-xs">
+                        {`Takes credit only from this ${word}, never the member's other credit. Do not use it for any part of this duplicate that was settled in Xero and the member does not have twice, or that was already deducted, unless this page says to deduct it and then put back the extra: if so, say that in the reason. A different finance officer must approve it. Afterwards finance resolves the same amount in Xero, without paying it to the member.`}
+                      </p>
+                    </CreditRequestForm>
+                  ) : null}
+                  {grant.markableCents > 0 ? (
+                    <CreditRequestForm
+                      openLabel="Mark as sorted in Xero"
+                      groupLabel={`Mark the overlap with ${grantText} as sorted in Xero`}
+                      memberId={grant.memberId}
+                      source={{ sortedInXero: names }}
+                      maxCents={grant.markableCents}
+                      overMaxMessage={`At most ${formatCents(grant.markableCents, format)} of this grant can be marked.`}
+                      initialReason={`Sorted in Xero on the ${documentText}`}
+                      refusalFallback="Could not send the mark for approval."
+                      sentWhat="the mark was sent for approval"
+                      sentMessage={(cents) => `Mark that ${formatCents(cents, format)} was sorted in Xero sent for approval. A different finance officer approves it in Manual Credit Approvals.`}
+                      canEdit={canEdit}
+                      format={format}
+                      onRequested={onDone}
+                      onFailed={onFailed}
+                    >
+                      <p className="max-w-prose text-xs">
+                        {`Mark it ${OVERLAP_MARK_WHEN_TEXT} A different finance officer must approve it. No credit is added or deducted, and nothing more can be converted.`}
+                      </p>
+                    </CreditRequestForm>
+                  ) : null}
+                </div>
+              </>
             )}
           </li>
         );
@@ -95,7 +133,7 @@ export function OverlapMarkList({ marks, canEdit, format, onDone, onFailed }: Ov
     <section aria-labelledby="xero-unallocated-payments-marks" className="space-y-2">
       <h2 id="xero-unallocated-payments-marks" className="text-sm font-medium">Marked as sorted in Xero</h2>
       <p className="text-sm text-muted-foreground">
-        Finance said some or all of an earlier grant was already dealt with in Xero. Once a mark is approved, this page stops asking for the marked amount to be deducted. A mark still waiting for approval changes nothing yet. Withdraw a mark made by mistake.
+        Finance said some or all of an earlier grant was already dealt with, in Xero or by an ordinary deduction. Once a mark is approved, this page stops asking for the marked amount to be deducted. A mark still waiting for approval changes nothing yet. Withdraw a mark made by mistake.
       </p>
       <ul className="space-y-2">
         {marks.map((mark) => (
