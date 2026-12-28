@@ -18,7 +18,9 @@ request that is still waiting for approval.
 In v0.15.0 that page only lists what Xero holds and refreshes it. It does not say
 what was already deducted this way, and such an amount still shows there as not
 yet applied. Finance resolves that amount in Xero. So after going back, do not
-add it to the member as credit again, and do not deduct it again.
+add it to the member as credit again, and do not deduct it again. A build made
+after v0.15.0 but before this change may ask for that amount to be deducted
+again: do not.
 
 ## How to check it worked
 

@@ -232,9 +232,11 @@ export const REACHED_MEMBER_AGAIN_TEXT = "paid back to the member or used by han
  * #5682: when a mark is right, on every screen that asks for or approves one
  * (`INV-PAY-187`): it follows "Mark it" or "Approve". The app cannot see an
  * unnamed deduction's reason or who a Xero refund went to, so the officer says.
+ * Other credit, because a deduction off the same overpayment leaves the page
+ * asking only for what is still held twice, and a mark would leave it so.
  */
 export const OVERLAP_MARK_WHEN_TEXT =
-  `only if the member no longer has this money twice, counting anything ${REACHED_MEMBER_AGAIN_TEXT}: finance settled it in Xero in any other way, or an ordinary deduction already took the duplicate off. If they still have it twice, deduct the credit instead, even if the grant itself was spent.`;
+  `only if the member no longer has this money twice, counting anything ${REACHED_MEMBER_AGAIN_TEXT}: finance settled it in Xero in any other way, or an ordinary deduction already took the duplicate off the member's other credit. If they still have it twice, deduct the credit instead, even if the grant itself was spent.`;
 
 /**
  * Whether a request is such a mark: it names a grant's request, for a positive

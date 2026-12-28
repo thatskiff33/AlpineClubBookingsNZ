@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { backedCentsXeroHolds, conversionRoom, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { OVERLAP_MARK_WHEN_TEXT } from "@/lib/admin-credit-grant-account";
+import { deductByNameThenPutBack, markLimitMessage, namedDeductionLimitMessage } from "@/lib/xero-cash-credit-duplicate-limits";
 import { xeroCashCreditMismatches, type XeroCashCreditMismatchDocument } from "@/lib/xero-cash-credit-mismatches";
 import { planAdminCreditDeduction } from "@/lib/admin-credit-deduction-plan";
 import { earlierGrant, earlierGrants } from "./support/earlier-grants";
@@ -255,7 +258,43 @@ describe("xeroCashCreditMismatches", () => {
   it("says the deduction it offers takes only this document's credit, and never to deduct again for one already made", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierGrants: earlierGrants(10_000) }), contacts);
     expect(flag!.parts![0]!.message).toMatch(/takes only credit converted from this overpayment, never the member's other credit, and a second officer approves it\. Finance then resolves the same amount in Xero, without paying it to the member\./);
-    expect(flag!.parts![0]!.message).toMatch(/If an ordinary deduction already took it off, do not deduct it again either: mark it as sorted in Xero, giving that deduction as the reason, and if it came off another overpayment or prepayment, resolve the amount on that one in Xero, without paying it to the member or using it for something they owe\./);
+    expect(flag!.parts![0]!.message).toMatch(/If an ordinary deduction already took it off the member's other credit, do not deduct it again either: mark it as sorted in Xero, giving that deduction as the reason, and if it came off another overpayment or prepayment, resolve the amount on that one in Xero, without paying it to the member or using it for something they owe\./);
+  });
+
+  // ALP-1205: an officer works out how much of the member's credit to put back from these words alone.
+  it("says what to put back as one sum, the sum first, and the guide gives the same rules with every step", () => {
+    expect(deductByNameThenPutBack("overpayment")).toBe(
+      'use "Deduct the duplicate" for anything the page still asks for. Once that is approved, work out what to put back. '
+      + "Put back = every deduction for this duplicate, less the duplicate, less anything already put back. "
+      + "The duplicate = the approved grants for this money + what was converted from this overpayment + any of it paid back to the member or used by hand in Xero for something they owe, less this overpayment's total. "
+      + "It is never more than the converted, paid back and used amounts together. "
+      + "Count credit only once if it was deducted and then converted again, or if the app took it off for a refund, a fee or a booking and finance then settled that in Xero. "
+      + "If a grant was for money on more than one document, first convert what was never converted there and the page now offers, then do one sum for those documents together. "
+      + "If the answer is below zero, deduct that much with an ordinary deduction. "
+      + "Otherwise put it back as Goodwill credit, except what an ordinary deduction took from another overpayment or prepayment and the page offers to convert again there. "
+      + 'The steps are under "When one document needs both" in the Xero guide.',
+    );
+    const guide = readFileSync("docs/guides/xero.md", "utf8");
+    const section = guide.slice(guide.indexOf("#### When one document needs both\n"), guide.indexOf("#### Marking an overlap as sorted in Xero\n")).replace(/\s+/g, " ");
+    for (const rule of [
+      "It is never more than the converted, paid back and used amounts together",
+      "Count credit only once if it was deducted and then converted again, or if the app took it off for a refund, a fee or a booking and finance then settled that in Xero.",
+      "If a grant was for money on more than one document, first convert what was never converted there and the page now offers, then do one sum for those documents together.",
+      "If the answer is below zero, deduct that much with an ordinary deduction.",
+      "first convert again there what the page offers, up to what the deduction took from there and never more than the amount to put back. If the page says to convert once something finishes, wait for that.",
+      "finance also resolves that much on that one, without paying it to the member.",
+    ]) expect(section).toContain(rule);
+  });
+
+  // $300 converted, a spent $200 grant and an ordinary $100 deduction off that same credit: the member still has $100 twice.
+  it("calls a mark right for an ordinary deduction only when it came off the member's other credit", () => {
+    expect(OVERLAP_MARK_WHEN_TEXT).toMatch(/, or an ordinary deduction already took the duplicate off the member's other credit\. If they still have it twice, deduct the credit instead/);
+  });
+
+  it("every refusal and entry that needs it says to deduct by name first and then gives that one sum", () => {
+    const told = deductByNameThenPutBack("prepayment");
+    expect(namedDeductionLimitMessage("MARK_STILL_IN_XERO", "prepayment")).toContain(`withdraw it, then ${told}`);
+    expect(markLimitMessage("prepayment")).toContain(`do not mark it: ${told}`);
   });
 
   // ALP-1205: $300 converted, a $100 grant. Every figure is an example.

@@ -8,17 +8,20 @@ import { REACHED_MEMBER_AGAIN_TEXT } from "@/lib/admin-credit-grant-account";
 import type { NamedDeductionLimit } from "@/lib/xero-cash-credit-backing";
 
 /**
- * What an officer puts back once ordinary and named deductions have both been made for one duplicate. One sum, however
- * much the member has spent. Money finance paid back, or used for what the member owes, reached them once more, so it is
- * added before the total comes off: only what a grant covered of it is a duplicate. What a grant still holds back on the
- * other document, and an app receipt, never convert again, so that much is Goodwill credit: an own-money grant would be
- * counted as one more duplicate.
+ * What clears an entry once an ordinary deduction and one by name have both been made for a duplicate. By name first:
+ * until then the grant holds the other document's room back too. Then one sum, however much the member has spent; the
+ * steps for putting it back are in the guide.
+ *
+ * - Money finance paid back, or used for what the member owes, reached them once more, so it is added before the total
+ *   comes off: only what a grant covered of it is a duplicate.
+ * - The credit history shows some money twice: a second conversion of deducted credit, and a refund, fee or booking the
+ *   app took off that finance then settled by hand. Counted twice it reads as more duplicate, and too little goes back.
+ * - A grant can cover money on two documents, and each document alone then takes the whole grant for its own. Money there
+ *   that was never converted is still to reach the member, so it is converted before the sum.
+ * - Goodwill credit, because an own-money grant would be counted as one more duplicate.
  */
-export const putBackMessage = (word: string): string =>
-  `add up every deduction for this duplicate. Take off the duplicate itself and anything already put back. What is left was taken twice, so put it back. The duplicate is the approved grants for this money, plus what was converted from this ${word}, plus any of it ${REACHED_MEMBER_AGAIN_TEXT}, less this ${word}'s total. It is never more than the converted, paid back and used amounts together. Put what was taken twice back as Goodwill credit on the member's Account Credit card. But first, if an ordinary deduction took credit from another overpayment or prepayment, convert again there what this page offers, up to what it took from there and never more than goes back. Wait if the page says to convert once something finishes. Finance resolves on that one in Xero what went back as Goodwill credit instead, without paying it to the member.`;
-
-/** What clears an entry an ordinary deduction left listed, once a mark cannot. By name first: until then the grant holds the other document's room back too. */
-const deductByNameThenPutBack = (word: string): string => `use "Deduct the duplicate" for what this page asks. Once it is approved, ${putBackMessage(word)}`;
+export const deductByNameThenPutBack = (word: string): string =>
+  `use "Deduct the duplicate" for anything the page still asks for. Once that is approved, work out what to put back. Put back = every deduction for this duplicate, less the duplicate, less anything already put back. The duplicate = the approved grants for this money + what was converted from this ${word} + any of it ${REACHED_MEMBER_AGAIN_TEXT}, less this ${word}'s total. It is never more than the converted, paid back and used amounts together. Count credit only once if it was deducted and then converted again, or if the app took it off for a refund, a fee or a booking and finance then settled that in Xero. If a grant was for money on more than one document, first convert what was never converted there and the page now offers, then do one sum for those documents together. If the answer is below zero, deduct that much with an ordinary deduction. Otherwise put it back as Goodwill credit, except what an ordinary deduction took from another overpayment or prepayment and the page offers to convert again there. The steps are under "When one document needs both" in the Xero guide.`;
 
 /** Why a deduction naming a grant can take less than the page's advice, or nothing, now. */
 export const namedDeductionLimitMessage = (limit: NamedDeductionLimit, word: string): string => limit === "MARK_STILL_IN_XERO"

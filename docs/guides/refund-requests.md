@@ -213,8 +213,8 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    A mark that an overlap was **sorted in Xero** changes no credit: approve it
    only if the member no longer has that money twice, counting anything paid
    back to them ([how](xero.md#marking-an-overlap-as-sorted-in-xero)): finance
-   settled it in Xero, or an ordinary deduction already took the duplicate off,
-   which you can check in the member's credit history. If they still have it
+   settled it in Xero, or an ordinary deduction already took the duplicate off
+   the member's other credit, which you can check in their credit history. If they still have it
    twice, reject the mark and
    [deduct the duplicate](xero.md#deducting-a-duplicate-by-name) instead, even
    if the grant itself was spent. A mark and a deduction of a duplicate on one

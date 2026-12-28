@@ -872,8 +872,8 @@ whose credit in the app no longer matches Xero:
   - A credit note that pays for more than one credit does not say whose cents
     were deducted, so an ordinary deduction on it does not lower the grant. The
     entry stays listed: see the next point.
-  - If an ordinary deduction already took the duplicate off other credit, the
-    entry stays listed although the member's balance is right. Do not deduct
+  - If an ordinary deduction already took the duplicate off the member's other
+    credit, the entry stays listed although their balance is right. Do not deduct
     again. Mark the duplicate as sorted in Xero, giving the deduction as the
     reason; the second officer checks the deduction in the member's credit
     history. The mark does not record why it was made, so if a held-back part
@@ -1018,7 +1018,19 @@ To finish, answer the rest by name, then put back what was taken twice:
      never more than the converted, paid back and used amounts together
    - anything already put back.
 
-   What is left was taken twice. If nothing is left, put nothing back.
+   What is left was taken twice. If nothing is left, put nothing back. If the
+   answer is below zero, deduct that much with an ordinary deduction. That can
+   happen when the document's credit ran out before the whole duplicate was
+   taken.
+
+   Two things to watch in the sum:
+   - Count credit only once if it was deducted and then converted again, or if
+     the app took it off for a refund, a fee or a booking and finance then
+     settled that in Xero.
+   - If a grant was for money on more than one document, first convert what was
+     never converted there and the page now offers, then do one sum for those
+     documents together. Add up their deductions, what was converted from them
+     and their totals, and count the grant once.
 4. Put that amount back:
    - If the ordinary deduction took credit from another overpayment or
      prepayment, first convert again there what the page offers, up to what the
@@ -1047,6 +1059,18 @@ The sum is the same if the member has spent some of the converted credit. Say
 they had spent $150 of it, so the page asked for only $150. The deductions then
 come to $250, and $50 is put back.
 
+Two more examples, each with $100 of goodwill and a grant the member has spent:
+
+- **Converted twice.** $300 was overpaid and converted. $50 of it was deducted by
+  mistake and converted again, so the history shows $350 converted. Count $300.
+  $100 of it was also granted, so the duplicate is $100 plus $300 less $300: $100.
+  An ordinary $100 deduction took the goodwill, and $100 was deducted by name. Put
+  $100 back. The member ends with $300.
+- **One grant, two overpayments.** $500 and $300 were overpaid and converted, and
+  one $400 grant covered $200 of each. The duplicate is $400 plus $800 less $800:
+  $400. $200 was deducted by name on each, and an ordinary $100 deduction took the
+  goodwill, so $500 in all. Put $100 back. The member ends with $500.
+
 #### Marking an overlap as sorted in Xero
 
 When finance has already settled the held-back money by hand in Xero, nothing
@@ -1059,7 +1083,9 @@ deducted, but the member rightly holds $300. Mark it instead (#5682).
 Mark it only if the member no longer has the money twice, counting anything
 paid back to them or used by hand in Xero for something they owe. That is so
 when finance settled it in Xero in any other way, or when an ordinary deduction
-already took the duplicate off. If the $100 above was paid back to the member,
+already took the duplicate off the member's other credit. If the deduction came
+off credit converted from this same document, the page asks only for what is
+still held twice, so deduct that. If the $100 above was paid back to the member,
 they have it twice, even if they have spent the grant itself:
 [deduct the duplicate](#deducting-a-duplicate-by-name), and do not mark it.
 
