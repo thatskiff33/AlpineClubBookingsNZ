@@ -14,6 +14,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { formatCents } from "@/lib/utils";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
+import { namesAnotherBooking } from "@/lib/xero-booking-invoice-reference";
 import {
   HAND_MADE_DOCUMENT_READ,
   handMadeDocumentNumberWhere,
@@ -43,12 +44,15 @@ export interface VerifiedHandMadeInvoice {
  * Read the officer's invoice from Xero and check it. No transaction is open.
  * It must be one sales invoice, approved or paid, for exactly the expected
  * cents, in the right currency, for one of `contactIds` or the contact of the
- * booking's own invoice, which it must not itself be. Refuses with a 400/409
- * the officer reads.
+ * booking's own invoice, which it must not itself be. Its reference may be blank
+ * or a person's own words, but may not name another booking of the same member.
+ * Refuses with a 400/409 the officer reads.
  */
 export async function verifyHandMadeInvoice(input: {
   number: string;
   purpose: HandMadeInvoicePurpose;
+  /** The booking the invoice is for. */
+  bookingId: string;
   /** The booking's own Xero invoice, where it has one. */
   bookingInvoiceId: string | null;
   contactIds: ReadonlyArray<string | null | undefined>;
@@ -92,6 +96,7 @@ export async function verifyHandMadeInvoice(input: {
   if (invoice.invoiceID === bookingInvoiceId) throw refuse(`Invoice ${number} is the booking's own invoice, so it does not ${purpose}.`);
   if (contactIds.size === 0) throw refuse(`Invoice ${number} cannot be checked: ${input.noContact}`);
   if (!invoice.contact?.contactID || !contactIds.has(invoice.contact.contactID)) throw refuse(`Invoice ${number} is for a different contact in Xero than this booking, so it does not ${purpose}.`);
+  if (await namesAnotherBooking(invoice.reference, input.bookingId)) throw refuse(`Invoice ${number} is for another booking: its reference in Xero is "${invoice.reference}". So it does not ${purpose}. Check the number. If it is the right invoice, correct its reference in Xero first.`);
   await refuseHandMadeDocumentInAnotherCurrency(asked, invoice, bookingInvoice);
   const amountCents = providerAmountToCents(invoice.total);
   if (amountCents !== input.expectedAmountCents) throw refuse(wrongHandMadeAmountMessage(asked, amountCents, formatCents(input.expectedAmountCents, input.format), input.format));

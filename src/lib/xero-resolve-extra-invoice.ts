@@ -71,11 +71,12 @@ async function resolveExtraInvoice(input: Input): Promise<ResolveAnswer> {
     }
     const asked = askedInvoice(operation.requestPayload);
     if (!asked) return refusedAnswer(409, RESOLVE_INVOICE_NO_REQUEST_MESSAGE);
-    const linkMetadata = await organiserLinkMetadata(operation);
+    const { bookingId, linkMetadata } = await billedBooking(operation);
     const format = await clubFormatValues();
     const invoice = await verifyHandMadeInvoice({
       number,
       purpose: "bill this change",
+      bookingId,
       bookingInvoiceId: null,
       contactIds: [asked.contactId],
       noContact: "what the app sent names no Xero contact to check it against.",
@@ -118,12 +119,12 @@ async function recordAnswer(
   if (marked.outcome === "lost") throw new ManualBookingPaymentError(RESOLVE_INVOICE_CHANGED_MESSAGE, 409);
 }
 
-/** What the worker stores on the link of an extra invoice billed to a group's organiser, whose payment is read by it; undefined for any other. */
-async function organiserLinkMetadata(operation: XeroSyncOperation): Promise<Record<string, unknown> | undefined> {
+/** The booking the extra invoice bills, and what the worker stores on the link of one billed to a group's organiser, whose payment is read by it; undefined for any other. */
+async function billedBooking(operation: XeroSyncOperation): Promise<{ bookingId: string; linkMetadata: Record<string, unknown> | undefined }> {
   const payload = (await findSupplementaryRetrySource(operation))?.payload;
   const booking = payload && (await prisma.booking.findUnique({ where: { id: payload.bookingId }, include: { payment: true } }));
   if (!payload || !booking) throw new ManualBookingPaymentError(RESOLVE_INVOICE_NO_REQUEST_MESSAGE, 409);
   const billing = await resolveOrganiserBilling(prisma, booking);
-  if (!billing) return undefined;
-  return { organiserBilling: true, priceDiffCents: payload.priceDiffCents, changeFeeCents: payload.changeFeeCents, combinedInvoiceId: billing.combinedInvoiceId, bookingId: booking.id };
+  const linkMetadata = billing ? { organiserBilling: true, priceDiffCents: payload.priceDiffCents, changeFeeCents: payload.changeFeeCents, combinedInvoiceId: billing.combinedInvoiceId, bookingId: booking.id } : undefined;
+  return { bookingId: booking.id, linkMetadata };
 }

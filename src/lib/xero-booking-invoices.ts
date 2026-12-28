@@ -8,7 +8,6 @@
  */
 
 import { bookingHasExternalSettlement, externalSettlementSkipReason } from "@/lib/booking-external-settlement";
-import { storedShortBookingId } from "@/lib/booking-reference";
 import {
   Invoice,
   Invoices,
@@ -50,6 +49,7 @@ import {
 } from "./xero-mappings";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { buildInvoiceLineItems } from "@/lib/xero-booking-invoice-lines";
+import { bookingInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { buildPrimaryInvoiceLines } from "@/lib/xero-primary-invoice-lines";
 import { promoAdjustmentLineRecord } from "@/lib/xero-promo-adjustment-lines";
 import { mergeBookingInvoiceLineItemDescriptions } from "@/lib/xero-booking-invoice-line-descriptions";
@@ -531,7 +531,7 @@ export async function createXeroInvoiceForBooking(
     lineItems,
     date: getBookingInvoiceIssueDate(booking),
     dueDate: getBookingInvoiceDueDate(booking, clubZone),
-    reference: `Booking ${storedShortBookingId(bookingId)}`,
+    reference: bookingInvoiceReference(bookingId),
     status: Invoice.StatusEnum.AUTHORISED,
     lineAmountTypes: taxRendering.lineAmountTypes,
   });
@@ -1405,7 +1405,7 @@ export async function updateXeroBookingInvoiceForBooking(
       dueDate:
         currentInvoice.dueDate ??
         getBookingInvoiceDueDate(booking, await readClubTimeZoneOutsideRequest()),
-      reference: currentInvoice.reference ?? `Booking ${storedShortBookingId(bookingId)}`,
+      reference: currentInvoice.reference ?? bookingInvoiceReference(bookingId),
       invoiceNumber: currentInvoice.invoiceNumber,
       // The basis it was issued under; one Xero did not echo is the booking's own (#4632).
       lineAmountTypes: currentInvoice.lineAmountTypes ?? taxRendering.lineAmountTypes,

@@ -105,7 +105,7 @@ async function resolveBookingInvoice({ operation, offered, readAt, resolvedById 
   const number = offeredHandMadeNoteNumber(offered.invoiceNumber);
   const payment = await prisma.payment.findUnique({
     where: { id: operation.localId },
-    select: { id: true, xeroInvoiceNumber: true, ...SETTLED_ANOTHER_WAY_SELECT },
+    select: { id: true, bookingId: true, xeroInvoiceNumber: true, ...SETTLED_ANOTHER_WAY_SELECT },
   });
   if (!payment) return refusedAnswer(409, RESOLVE_INVOICE_CHANGED_MESSAGE);
   // Linked already, by another run or by hand: the booking has its invoice, and the row is marked as any other.
@@ -123,6 +123,7 @@ async function resolveBookingInvoice({ operation, offered, readAt, resolvedById 
     const invoice = await verifyHandMadeInvoice({
       number,
       purpose: "match this request",
+      bookingId: payment.bookingId,
       bookingInvoiceId: null,
       contactIds: [asked.contactId, owner?.ownerXeroContactId],
       noContact: "neither what the app sent nor the booking's owner has a Xero contact to check it against.",

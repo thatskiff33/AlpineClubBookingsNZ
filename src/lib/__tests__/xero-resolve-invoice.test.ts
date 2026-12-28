@@ -10,7 +10,7 @@ import type { XeroSyncOperation } from "@prisma/client";
 const m = vi.hoisted(() => ({
   prisma: {
     payment: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), findFirst: vi.fn() },
-    booking: { findUnique: vi.fn() },
+    booking: { findUnique: vi.fn(), findFirst: vi.fn() },
     xeroSyncOperation: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
     xeroObjectLink: { findFirst: vi.fn() },
     paymentTransaction: { findFirst: vi.fn() },
@@ -80,7 +80,7 @@ const row = (over: Partial<XeroSyncOperation> = {}) =>
 const extra = (over: Partial<XeroSyncOperation> = {}) =>
   row({ queueType: "SUPPLEMENTARY_INVOICE", localModel: "BookingModification", localId: "edit_1", correlationKey: "extra-key", ...over });
 const payment = (over: object = {}) => ({
-  id: "pay_1", xeroInvoiceId: null, xeroInvoiceNumber: null, source: "INTERNET_BANKING", manuallyMarkedPaidAt: null,
+  id: "pay_1", bookingId: "clxaaaaa1111", xeroInvoiceId: null, xeroInvoiceNumber: null, source: "INTERNET_BANKING", manuallyMarkedPaidAt: null,
   booking: { organiserSettled: false, parentBookingId: null, importRow: null }, ...over,
 });
 /** The invoice as Xero answers for its number. */
@@ -184,6 +184,30 @@ describe("a booking's own invoice", () => {
     expect(await answer(row({ lastErrorCode: "400" }))).toBeNull();
     expect(await answer(row({ lastErrorCode: "400" }), { invoiceNumber: "INV-0042" })).toEqual(refused(409, RESOLVE_INVOICE_NOT_ASKED_MESSAGE));
     expect(await answer(row({ lastErrorCode: "400" }), { billedAnotherWay: true })).toEqual(refused(409, RESOLVE_INVOICE_NOT_ASKED_MESSAGE));
+  });
+});
+
+describe("an invoice whose reference names another booking", () => {
+  const anothers = (number: string, reference: string, purpose: string) => `Invoice ${number} is for another booking: its reference in Xero is "${reference}". So it does not ${purpose}. Check the number. If it is the right invoice, correct its reference in Xero first.`;
+  beforeEach(() => {
+    m.prisma.booking.findFirst.mockResolvedValue({ id: "clxbbbbb2222" });
+    m.source.mockResolvedValue({ payload: { bookingId: "clxaaaaa1111", priceDiffCents: 20_000, changeFeeCents: 0 } });
+    m.prisma.booking.findUnique.mockResolvedValue({ id: "clxaaaaa1111", payment: null });
+    m.organiser.mockResolvedValue(null);
+  });
+
+  it.each([
+    ["a booking's own", row(), "match this request"],
+    ["an extra", extra(), "bill this change"],
+  ])("is refused for %s invoice, and nothing is recorded", async (_name, operation, purpose) => {
+    inXero(found({ reference: "Booking clxbbbbb" }));
+    expect(await answer(operation, { invoiceNumber: "INV-0042" })).toEqual(refused(409, anothers("INV-0042", "Booking clxbbbbb", purpose)));
+    nothingWritten();
+  });
+
+  it.each(["Booking clxaaaaa", undefined, "", "Winter stay"])("%j is this booking's, or a person's own words, and is taken", async (reference) => {
+    inXero(found({ reference }));
+    expect(await answer(row(), { invoiceNumber: "INV-0042" })).toMatchObject({ message: bookingInvoiceBeingLinkedMessage("INV-0042") });
   });
 });
 

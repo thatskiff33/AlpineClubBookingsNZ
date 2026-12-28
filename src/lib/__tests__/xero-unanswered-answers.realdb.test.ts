@@ -198,6 +198,33 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect((await bookingPayment()).xeroInvoiceNumber).toBe(right);
     });
 
+    it("MUTATION: two 200 dollar bookings of one member are both unanswered: neither takes the other's invoice, and each is paid by its own money", async () => {
+      const OTHER = "clxother1198b";
+      await h.internetBankingBooking(20_000);
+      h.xero.loseNext("createInvoices", "made");
+      await queueBookingInvoice();
+      await h.runWorkers();
+      const [mine, myNumber] = [await h.unansweredRow(), await h.invoiceNumber()];
+      await h.bookingOfTwoNights(OTHER, 20_000);
+      await h.prisma.payment.create({ data: { id: "race-1198-other-payment", bookingId: OTHER, amountCents: 20_000, source: "INTERNET_BANKING", status: "PENDING" } });
+      h.xero.loseNext("createInvoices", "made");
+      await h.outbox.enqueueXeroBookingInvoiceOperation(OTHER, { invoiceEmailDelivery: null });
+      await h.runWorkers();
+      const theirs = await h.prisma.xeroSyncOperation.findFirstOrThrow({ where: { localId: "race-1198-other-payment", queueType: "BOOKING_INVOICE" } });
+      const theirNumber = await h.invoiceNumber();
+      const theirInvoice = h.fake.snapshot().invoices.at(-1)!.invoiceID;
+      h.fake.payInvoice("their-transfer", theirInvoice, 20_000);
+
+      expect(await h.resolve(mine.id, theirNumber)).toMatchObject({ status: 409, said: expect.stringMatching(/is for another booking: its reference in Xero is "Booking clxother"/) });
+      expect(await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: mine.id } })).toMatchObject({ status: "FAILED", xeroObjectId: null });
+      expect(await h.resolve(theirs.id, theirNumber)).toMatchObject({ status: 200 });
+      expect(await h.resolve(mine.id, myNumber)).toMatchObject({ status: 200 });
+      expect(await h.prisma.payment.findUniqueOrThrow({ where: { bookingId: OTHER } })).toMatchObject({ status: "SUCCEEDED", amountCents: 20_000, xeroInvoiceNumber: theirNumber });
+      expect(await bookingPayment()).toMatchObject({ status: "PENDING", xeroInvoiceNumber: myNumber });
+      expect(h.invoiceCents()).toEqual([20_000, 20_000]);
+      await h.nothingWaiting();
+    });
+
     it("point 1: a named invoice voided before it was linked is forgotten, and the next Retry makes one", async () => {
       await h.internetBankingBooking(20_000);
       h.xero.loseNext("createInvoices", "made");
@@ -322,6 +349,24 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.runWorkers();
       expect(h.invoiceCents()).toEqual([20_000]);
       expect(await h.prisma.xeroObjectLink.count({ where: { localModel: "BookingModification", localId: editId, active: true } })).toBe(0);
+      await h.nothingWaiting();
+    });
+
+    it("MUTATION: another booking's 100 dollar extra invoice is refused by its reference, and one with a person's own words is taken", async () => {
+      await h.internetBankingBooking(20_000);
+      await queueBookingInvoice();
+      await h.runWorkers();
+      h.xero.loseNext("createInvoices", "never-arrived");
+      const editId = await h.priceChanges(30_000);
+      const extra = await h.unansweredRow();
+      await h.bookingOfTwoNights("clxother1198b", 20_000);
+      h.fake.createInvoice("their-extra", h.contact(), 10_000, "Supplementary for booking clxother (original: inv-9)");
+      expect(await h.resolve(extra.id, await h.invoiceNumber())).toMatchObject({ status: 409, said: expect.stringMatching(/another booking.*does not bill this change/) });
+      expect(await h.prisma.xeroObjectLink.count({ where: { localModel: "BookingModification", localId: editId, active: true } })).toBe(0);
+
+      const byHand = h.fake.createInvoice("by-hand", h.contact(), 10_000, "Booking transfer").invoiceID;
+      expect(await h.resolve(extra.id, await h.invoiceNumber())).toMatchObject({ status: 200 });
+      expect(await h.prisma.xeroObjectLink.findFirstOrThrow({ where: { localModel: "BookingModification", localId: editId, active: true } })).toMatchObject({ xeroObjectId: byHand, role: "SUPPLEMENTARY_INVOICE" });
       await h.nothingWaiting();
     });
   });

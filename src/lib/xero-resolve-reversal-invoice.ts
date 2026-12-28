@@ -169,6 +169,7 @@ export async function verifyHandMadeReversalInvoice(input: { paymentId: string; 
   return verifyHandMadeInvoice({
     number: input.invoiceNumber,
     purpose: "reverse this refund",
+    bookingId: target.bookingId,
     bookingInvoiceId: target.xeroInvoiceId,
     contactIds: [target.ownerXeroContactId],
     noContact: "neither this booking's Xero invoice nor its owner has a Xero contact to check it against.",

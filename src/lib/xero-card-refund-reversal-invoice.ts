@@ -34,6 +34,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { hutFeeRefundLine, hutFeeRefundLineCodedAs } from "@/lib/xero-hut-fee-line-codes";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import type { XeroTaxRendering } from "@/lib/xero-tax-rendering";
+import { refundReversalInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import {
   buildXeroIdempotencyKey,
@@ -78,11 +79,6 @@ export {
 
 export function cardRefundReversalDescription(bookingId: string): string {
   return `Failed card refund's money returned to the Stripe account — booking ${storedShortBookingId(bookingId)}`;
-}
-
-/** The close day stays here even when the invoice is dated the next open day. */
-export function cardRefundReversalReference(bookingId: string, closedOn: string): string {
-  return `Failed card refund back in Stripe, booking ${storedShortBookingId(bookingId)}, closed ${closedOn}`;
 }
 
 export function cardRefundReversalInvoiceKey(paymentId: string, closeTaskId: string): string {
@@ -272,7 +268,7 @@ export async function createXeroCardRefundReversalInvoice(
     throw new Error(`Card-refund reversal operation ${syncOperation.id} has no readable queued payload`);
   }
   const { bookingId, paymentId, closeTaskId, amountCents, closedOn } = queued;
-  const reference = cardRefundReversalReference(bookingId, closedOn);
+  const reference = refundReversalInvoiceReference(bookingId, closedOn);
 
   /** Its invoice is on record and voided in Xero: nothing is raised again, or paid. */
   const endVoided = async () => {

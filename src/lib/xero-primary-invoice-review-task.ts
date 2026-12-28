@@ -32,8 +32,8 @@ import { PaymentSource, type Prisma } from "@prisma/client";
 
 import type { ClubFormat } from "@/lib/club-format";
 import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
-import { storedShortBookingId } from "@/lib/booking-reference";
 import { getClubFormat } from "@/lib/club-format-settings";
+import { bookingInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { LOOK_IN_XERO_FIRST, MARK_BEFORE_RAISING_FOR_CHANGES } from "@/lib/xero-supplementary-invoice-refusals";
 import { prisma } from "@/lib/prisma";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
@@ -75,7 +75,7 @@ export function primaryInvoiceReviewMessage(
   },
   format: ClubFormat,
 ): string {
-  const reference = `Booking ${storedShortBookingId(input.bookingId)}`;
+  const reference = bookingInvoiceReference(input.bookingId);
   const amount = formatCents(Math.abs(input.gapCents), format);
   if (input.kind === "UNMATCHED_CASH") {
     return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app counted that ${amount} as part of the card payment and recorded only the rest. It may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that ${amount} on top of the card payment: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
