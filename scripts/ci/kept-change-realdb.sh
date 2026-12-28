@@ -149,6 +149,8 @@ files=(
   src/lib/__tests__/card-refund-debts-covered.realdb.test.ts
   # #5535: a re-send after a dashboard refund fails is held on the app's own refund made under an earlier key.
   src/lib/__tests__/card-refund-earlier-key.realdb.test.ts
+  # ALP-1203: an officer's answer about a hand-made refund closes, releases or part sends the card refunds held on it, once.
+  src/lib/__tests__/card-refund-part-repaid.realdb.test.ts
   # #5473: the journal's GST on supplementary invoices and edit credit notes, over the Xero fake.
   src/test/providers/xero-slice-document-journal-tax.realdb.test.ts
   src/lib/__tests__/xero-tax-override-safeguard.realdb.test.ts
