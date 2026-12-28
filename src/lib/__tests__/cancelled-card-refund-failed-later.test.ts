@@ -364,6 +364,23 @@ describe("readCancelledCardRefund tells only the cancel's part of a row that owe
     expect(await told([row, raisedAgain("re_edit", row, 2_000)], [again("re_edit", 2_000, "failed"), again("re_cancel", 9_000)])).toEqual([{ amountCents: 9_000, state: "settled", madeAt: RETRIED }]);
   });
 
+  it.each([["cancel's", "re_mine", 9_000], ["edit's", "re_edit", 2_000]])("MUTATION: a bank payment closed the row, then the %s own late refund was recorded and failed: the bank paid the cancel's", async (_whose, id, cents) => {
+    closes({ "op-fl-re_hand": { amountCents: 11_000, raisedAmountCents: 11_000 } });
+    const byBank = [{ amountCents: 9_000, state: "paid-another-way", paidBackCents: 9_000, unpaidCents: 0 }];
+    const late = { ...again(id, cents, "failed"), createdAt: new Date(RETRIED.getTime() + 1_000), stripeCreatedAt: RETRIED };
+    for (const [mine, edits] of [[null, null], [id === "re_mine" ? id : null, id === "re_edit" ? id : null]]) {
+      const row = owing(CANCEL, mine!, EDIT, edits!, closedRow);
+      expect(await told([row, raisedAgain(id, row, cents)], [late])).toEqual(byBank);
+      expect(await told([raisedAgain(id, row, cents), row], [late])).toEqual(byBank);
+    }
+  });
+
+  it("MUTATION: with no bank payment, a refund recorded just after its row closed and then failed is owed on the next row", async () => {
+    const row = owing(CANCEL, "re_mine", EDIT, "re_edit", closedRow);
+    const late = { ...again("re_mine", 9_000, "failed"), createdAt: new Date(RETRIED.getTime() + 1_000), stripeCreatedAt: RETRIED };
+    expect(await told([row, raisedAgain("re_mine", row, 9_000)], [late, again("re_edit", 2_000)])).toEqual([{ amountCents: 9_000, state: "stalled" }]);
+  });
+
   it("MUTATION: a refund that counts on the row by its amount, not marked there yet, is the debt's it fills", async () => {
     const stalled = { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS };
     expect(await told([owing(CANCEL, null, EDIT, null, stalled)], [again("re_edit", 2_000)])).toEqual([{ amountCents: 9_000, state: "stalled" }]);
@@ -441,10 +458,15 @@ describe("readCancelledCardRefund tells what the card made of a part close's res
     });
   });
 
-  it("MUTATION: one this app first recorded after a bank payment had closed the rest takes nothing off that payment", async () => {
+  it("MUTATION: one this app first recorded after a bank payment had closed the rest takes nothing off that payment, nor does its failure", async () => {
     const hours = (after: number) => new Date(RETRIED.getTime() + after * 3_600_000);
     const ended = rest({ status: PaymentRecoveryOperationStatus.SUCCEEDED, succeededAt: hours(2), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 3_000 }, { paymentTransactionId: "txn-1", amountCents: 5_000 }] });
     expect(await read("succeeded", ended, [], { ...close, "op-rest": { amountCents: 8_000, raisedAmountCents: 8_000 } }, { stripeCreatedAt: hours(1), createdAt: hours(3) })).toEqual({
+      cardRefundState: "paid-another-way",
+      cardRefundClose: { paidBackCents: 9_000, unpaidCents: 0, madeCents: 0 },
+    });
+    const again = failedLaterRow("re_hand", { amountCents: 5_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 5_000, madeByOperationId: "op-rest" }], attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
+    expect(await read("failed", ended, [again], { ...close, "op-rest": { amountCents: 8_000, raisedAmountCents: 8_000 } }, { stripeCreatedAt: hours(1), createdAt: hours(3) })).toEqual({
       cardRefundState: "paid-another-way",
       cardRefundClose: { paidBackCents: 9_000, unpaidCents: 0, madeCents: 0 },
     });

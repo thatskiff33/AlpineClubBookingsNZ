@@ -1048,6 +1048,13 @@ describe("a failed refund that had paid more than this appeal", () => {
     expect(await read([FIRST, SECOND], { operations: [...both, raised({ ...ended, allocationPlan: plan }), raisedAgain("one", 8_000)], refunds, tasks })).toEqual([[0, 8_000, 0], [1_500, 0, 500]]);
   });
 
+  it("MUTATION: what the closed row is taken to have paid, with no refund to show for it, is not counted on the debt that failed again", async () => {
+    const plan = [owes(8_000, { madeByOperationId: "op-1", madeRefundId: byCard("one", 0).stripeRefundId }), owes(2_000, { madeByOperationId: "op-2" })];
+    const refunds = [gone, byCard("one", 8_000, "failed")];
+    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("again-one", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 3_000, raisedAmountCents: 8_000 }];
+    expect(await read([FIRST, SECOND], { operations: [...both, raised({ ...ended, allocationPlan: plan }), raisedAgain("one", 8_000, ended)], refunds, tasks })).toEqual([[3_000, 0, 5_000], [2_000, 0, 0]]);
+  });
+
   // The row closed with $10.00 of the first's debt paid by bank and the rest left owed, on a row of its own: $70.00 and $20.00.
   describe("on what a part close left owed", () => {
     const partClose = { id: "close", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 1_000, raisedAmountCents: 1_000 };
@@ -1064,6 +1071,30 @@ describe("a failed refund that had paid more than this appeal", () => {
       expect(await read([FIRST, SECOND], onRest(restOwing(null, "two"), { refunds, back: 2_000 }))).toEqual([[1_000, 7_000, 0], [2_000, 0, 0]]);
       const last = { occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("rest", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 3_000, raisedAmountCents: 7_000 };
       expect(await read([FIRST, SECOND], onRest(restOwing(null, "two", ended), { refunds, back: 2_000, tasks: [last] }))).toEqual([[4_000, 0, 4_000], [2_000, 0, 0]]);
+    });
+
+    it("MUTATION: one this app first recorded after the bank payment takes none of it for the second's debt, marked or not, nor once it has failed", async () => {
+      const [made, recorded] = [new Date(AT.getTime() - 1_000), new Date(AT.getTime() + 1_000)];
+      const late = (status: string) => ({ ...byCard("one", 8_000, status), stripeCreatedAt: made, createdAt: recorded });
+      const rest = restOwing(null, null, { amountCents: 2_000, allocationPlan: [owes(2_000, carried(1))] });
+      const marked = [owes(8_000, { madeByOperationId: "op-1", madeRefundId: late("").stripeRefundId }), owes(2_000, { madeByOperationId: "op-2" })];
+      const by = (plan: object, status: string, later: Array<ReturnType<typeof operation>> = []) => ({
+        operations: [...both, raised({ ...ended, createdAt: made, ...plan }), rest, ...later], refunds: [gone, late(status)], refundedAmountCents: status === "failed" ? 0 : 8_000,
+        tasks: [{ ...partClose, amountCents: 8_000, raisedAmountCents: 8_000 }],
+      }) as Parameters<typeof db>[0];
+      for (const plan of [{}, { allocationPlan: marked }]) expect((await read([FIRST, SECOND], by(plan, "succeeded")))[1]).toEqual([0, 2_000, 0]);
+      expect(await read([FIRST, SECOND], by({ allocationPlan: marked }, "failed", [raisedAgain("one", 8_000)]))).toEqual([[8_000, 0, 0], [0, 2_000, 0]]);
+    });
+
+    it("MUTATION: nor does one of the second's debt take any of that bank payment off the first's", async () => {
+      const [made, recorded] = [new Date(AT.getTime() - 1_000), new Date(AT.getTime() + 1_000)];
+      const plan = [owes(8_000, { madeByOperationId: "op-1" }), owes(2_000, { madeByOperationId: "op-2", madeRefundId: byCard("two", 0).stripeRefundId })];
+      const rest = restOwing(null, null, { amountCents: 2_000, allocationPlan: [owes(2_000, carried(1))] });
+      const [one] = await read([FIRST, SECOND], {
+        operations: [...both, raised({ ...ended, createdAt: made, allocationPlan: plan }), rest],
+        refunds: [gone, { ...byCard("two", 2_000), stripeCreatedAt: made, createdAt: recorded }], refundedAmountCents: 2_000, tasks: [{ ...partClose, amountCents: 8_000, raisedAmountCents: 8_000 }],
+      });
+      expect(one).toEqual([8_000, 0, 0]);
     });
 
     it("MUTATION: one that counts there by its amount, not marked yet, is the debt's it fills", async () => {

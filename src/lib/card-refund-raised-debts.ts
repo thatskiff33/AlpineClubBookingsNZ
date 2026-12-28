@@ -46,6 +46,10 @@ export interface RaisedRowLinks {
   carriedFrom: ReadonlyMap<string, string>;
 }
 
+/** Whether this app first recorded a refund after the row closed. Where a bank payment closed it, the bank had paid that debt, whatever became of the refund. */
+export const madeAfterClose = (payment: CardRefundOwedPaymentRow | undefined, row: Pick<RaisedRow, "succeededAt">, refundId: string): boolean =>
+  recordedAfterClose(row, payment?.refunds.find((refund) => refund.stripeRefundId === refundId)?.createdAt ?? null);
+
 /**
  * What the recorded refunds made of a row, by slice, as the owed figure reads them (`attributeRecordedRefunds`): a refund an officer is
  * still to be asked about counts by its amount, with no mark. Once a bank payment closed the row, one recorded after that is none of
@@ -64,9 +68,10 @@ export function centsMadeBySlice(payment: CardRefundOwedPaymentRow | undefined, 
  * The debts a row owes: those a refund has paid since, then those that moved on with a refund that failed too, then those still on it.
  * So what card refunds made of the row counts from its front, and a bank payment from behind both. What a part close or an
  * Undo left owed on a row of its own is read the same way, each slice following the debt it was carried as (`carriedDebt`). Any other
- * row is one debt that came through none. `made` says which are paid (`centsMadeBySlice`).
+ * row is one debt that came through none. `made` says which are paid (`centsMadeBySlice`); a row closed by a bank payment is read as that
+ * payment found it.
  */
-export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }: RaisedRowLinks, made: ReadonlyMap<number, number>): RaisedDebt[] {
+export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }: RaisedRowLinks, made: ReadonlyMap<number, number>, closedByBank = false): RaisedDebt[] {
   const makersOf = (from: RaisedRow, sliceIndex: number, through: readonly string[]): string[] => {
     const slice = parseRefundAllocationPlan(from.allocationPlan)?.[sliceIndex];
     const parentId = carriedFrom.get(from.idempotencyKey);
@@ -90,7 +95,7 @@ export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }:
   const plan = isRaised ? parseRefundAllocationPlan(row.allocationPlan) : null;
   const raisedFor = new Set(rows.map((each) => cardRefundFailedLaterRefundId(each.idempotencyKey)));
   const debts = (plan ?? [{ amountCents: row.amountCents, madeRefundId: undefined }]).map(({ amountCents, madeRefundId }, index): RaisedDebt => {
-    const moved = madeRefundId !== undefined && raisedFor.has(madeRefundId);
+    const moved = madeRefundId !== undefined && raisedFor.has(madeRefundId) && !(closedByBank && madeAfterClose(payment, row, madeRefundId));
     return { amountCents, makers: makersOf(row, index, [row.id]), ...(moved ? { moved } : made.has(index) ? { made: true } : {}) };
   });
   return [...debts.filter((debt) => debt.made), ...debts.filter((debt) => debt.moved), ...debts.filter((debt) => !debt.made && !debt.moved)];
