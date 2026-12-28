@@ -37,11 +37,10 @@ function leastCovering(slices: readonly CardRefundSlice[], cents: number): reado
 
 /**
  * The slices a bank close counted a refund on (`countedAtClose`) that no other refund pays by its amount. One whose refund failed and is owed
- * again on a row of its own is one. Of the rest whose refund pays there no longer, what is known to be the row's (refunds an answer names for
- * it, and failed ones owed again) leaves some cents unpaid. Where it could pay every slice of more than those cents whole, they are such slices
- * too. Refunds of equal amounts then pay as few cents of the rest as cover what is unpaid, whichever was recorded first. Only cents are compared,
- * never which slice each known refund paid: `card-refund-told-since-close.ts` says that. `place` fills the slices from every refund no mark
- * places, but for those it is given.
+ * again on a row of its own is one. Of the rest whose refund pays there no longer, one that a refund named for the row is of exactly, on its
+ * charge, is another: that refund paid it. What is known to be the row's (refunds an answer names for it, and failed ones owed again) leaves
+ * some cents unpaid. Refunds of equal amounts pay as few cents of the other slices as cover those, whichever was recorded first, and always
+ * whole. `place` fills the slices from every refund no mark places, but for those it is given.
  */
 export function slicesClosedToOthers(
   { recoveryOperations, refunds, dashboardRefundAnswers: answers }: { recoveryOperations: readonly CardRefundOperationRow[]; refunds: readonly RecordedCardRefundRow[]; dashboardRefundAnswers: readonly CardRefundLiveAnswerRow[] },
@@ -58,18 +57,23 @@ export function slicesClosedToOthers(
     const owedAgain = slicesOwedAgainOf(recoveryOperations, id);
     const isOwedAgain = (refundId: string | undefined) => owedAgain.some((each) => each.refundId === refundId);
     const stillPays = (refundId: string) => refunds.some((refund) => refund.stripeRefundId === refundId && isRecordedRefundStatus(refund.status)) && stillPaysWhereCounted(answers, refundId, id);
-    const namedCents = refunds.filter((refund) => named.get(refund.stripeRefundId) === id && !raisedFor.has(refund.stripeRefundId)).reduce((cents, refund) => cents + (leftOfMarked.get(refund) ?? refund.amountCents), 0);
+    const known = refunds.filter((refund) => named.get(refund.stripeRefundId) === id && !raisedFor.has(refund.stripeRefundId));
+    const namedCents = known.reduce((cents, refund) => cents + (leftOfMarked.get(refund) ?? refund.amountCents), 0);
     // What a failed refund's row does not owe of the slices it is on, another known one pays.
     const ownCents = refundSliceCents(slices.filter((slice) => isOwedAgain(slice.madeRefundId ?? slice.countedAtClose)));
     const lapsed = slices.filter((slice) => slice.countedAtClose && isUnmadeSlice(slice) && !isOwedAgain(slice.countedAtClose) && !stillPays(slice.countedAtClose));
     for (const slice of slices) if (slice.countedAtClose && isOwedAgain(slice.countedAtClose)) closed.add(slice);
-    return { lapsed, unpaidCents: refundSliceCents(lapsed) + ownCents - namedCents - refundSliceCents(owedAgain.map(({ slice }) => slice)) };
+    const unpaidCents = refundSliceCents(lapsed) + ownCents - namedCents - refundSliceCents(owedAgain.map(({ slice }) => slice));
+    // One a mark spends elsewhere pays none whole. `card-refund-told-since-close.ts` shows the slice an exact one paid by the same rule.
+    for (const refund of known.filter((each) => !leftOfMarked.has(each))) {
+      const own = lapsed.find((slice) => !closed.has(slice) && slice.paymentTransactionId === refund.paymentTransactionId && slice.amountCents === refund.amountCents);
+      if (own && refundSliceCents(lapsed.filter((slice) => slice === own || closed.has(slice))) + unpaidCents <= refundSliceCents(lapsed)) closed.add(own);
+    }
+    return { lapsed, unpaidCents };
   });
   // Newest first, as refunds are placed: one a row leaves can pay an older one.
   for (const { lapsed, unpaidCents } of rows.reverse()) {
     if (lapsed.length === 0) continue;
-    const larger = lapsed.filter((slice) => slice.amountCents > unpaidCents);
-    if (refundSliceCents(larger) + unpaidCents <= refundSliceCents(lapsed)) for (const slice of larger) closed.add(slice);
     const before = operations.flatMap(({ slices }) => slices.map((slice) => ({ slice, filledCents: slice.filledCents })));
     place(closed);
     const open = leastCovering(lapsed.filter((slice) => slice.filledCents > 0), unpaidCents);

@@ -535,7 +535,7 @@ export function attributeRecordedRefunds(
       const candidate = operations[index];
       if (!candidate || !operationWindowTakes(candidate.operation, refund)) continue;
       const open = candidate.slices.filter((each) => !(each.exact && byMarkOnly.has(refund.stripeRefundId)) && !closed.has(each));
-      const slice = open.find((each) => sliceTakes(each, refund, leftCents));
+      const slice = open.find((each) => each.countedAtClose === refund.stripeRefundId && sliceTakes(each, refund, leftCents)) ?? open.find((each) => sliceTakes(each, refund, leftCents));
       for (const taking of slice ? [slice] : slicesPaidInOneSum(candidate.operation, open, refund, leftCents)) {
         const takenCents = Math.min(leftCents, taking.amountCents - taking.filledCents);
         taking.filledCents += takenCents;
