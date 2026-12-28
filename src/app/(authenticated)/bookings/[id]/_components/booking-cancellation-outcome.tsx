@@ -42,7 +42,8 @@ export function BookingCancellationOutcome({
   payment,
   history,
 }: {
-  booking: BookingDetailRecord;
+  /** ALP-1239: these two fields only. The whole booking carries each appeal's reason and note, and a linked guest reads this card. */
+  booking: Pick<BookingDetailRecord, "status" | "payment">;
   money: BoundClubFormat;
   payment: BookingDetailPayment;
   /** ALP-1192: what has become of the latest appeal (`loadBookingDetailHistory`). */
