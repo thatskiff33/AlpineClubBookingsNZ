@@ -595,7 +595,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - The EDIT path may write the election too (#2266), and only onto the statuses
   whose election a consumer will later honour: `DRAFT`, `AWAITING_REVIEW`, and
   `PAYMENT_PENDING` (`resolveCreditElectionUpdate`, evaluated against the
-  POST-lifecycle status of the edit). `PENDING` is deliberately refused even
+  POST-lifecycle status of the edit, except that an unpaid approved request
+  counts as `PENDING` even when parked: `INV-MOD-013` releases it there).
+  `PENDING` is deliberately refused even
   though members can edit PENDING bookings — `charge-saved-method` requires
   `PENDING` and consumes no election, so "no election-bearing booking is ever
   in PENDING" must stay true; the hold release lands the booking in

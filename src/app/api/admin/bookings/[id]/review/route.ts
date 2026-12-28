@@ -14,6 +14,7 @@ import {
   transactionContendedResponse,
 } from "@/lib/transaction-contended-response";
 import { cancelBooking } from "@/lib/booking-cancel";
+import { bedsNotGivenBackNote, requestBedsAtRelease } from "@/lib/booking-modify-hold";
 import {
   sendBookingReviewApprovedEmail,
   sendBookingReviewRejectedEmail,
@@ -53,7 +54,7 @@ async function loadPendingReviewUnderEligibilityLocks(
   const current = await tx.booking.findUnique({
     where: { id: bookingId },
     // #3369: the owner may be an Organisation; bookingOwner() reads both.
-    include: { member: true, organisation: { select: { name: true, email: true } } },
+    include: { member: true, organisation: { select: { name: true, email: true } }, originBookingRequest: { select: { id: true } }, guests: { include: { nights: true } } },
   });
   if (
     !current ||
@@ -164,8 +165,7 @@ export async function PATCH(
   }
   const reviewedAt = new Date();
   const ipAddress = getClientIp(req);
-  // The club's format (#3565), resolved once, before any transaction or
-  // lock below — never per amount and never inside a transaction.
+  // The club's format (#3565), resolved once, before any transaction or lock.
   const format = await clubFormatValues();
 
   // #1790: only record the notify choice when a member email was actually
@@ -175,10 +175,9 @@ export async function PATCH(
     parsed.data.notifyMember === false ? { notifyMember: false } : {};
 
   if (parsed.data.status === "APPROVED") {
-    // Approval can make a live booking operationally eligible for the roster.
-    // Join the roster's global -> immutable-lodge order, then re-read and claim
-    // under those locks so an empty roster partition cannot validate the old
-    // PENDING state and insert after this commit.
+    // Approval can make a live booking eligible for the roster. Join the
+    // roster's global -> immutable-lodge order, then re-read and claim under
+    // those locks so it cannot validate the old PENDING state and insert later.
     const reviewedBooking = await prisma.$transaction(async (tx) => {
       const current = await loadPendingReviewUnderEligibilityLocks(
         tx,
@@ -188,6 +187,7 @@ export async function PATCH(
       if (!current) return null;
 
       const parkedForReview = current.status === BookingStatus.AWAITING_REVIEW;
+      const requestBeds = parkedForReview ? await requestBedsAtRelease(tx, current) : "none";
       const claim = await tx.booking.updateMany({
         where: {
           id: bookingId,
@@ -200,16 +200,16 @@ export async function PATCH(
           adminReviewNotes: parsed.data.adminNotes || null,
           adminReviewedById: session.user.id,
           adminReviewedAt: reviewedAt,
-          // Only a parked pre-payment booking is released toward payment; a
-          // flagged paid/confirmed booking keeps its status (#1100) — the
-          // approval clears the review, never re-opens the payment lifecycle.
+          // Only a parked pre-payment booking is released; a flagged paid one
+          // keeps its status (#1100). PENDING keeps a request's beds (`INV-MOD-013`).
           ...(parkedForReview ? { status: BookingStatus.PAYMENT_PENDING } : {}),
+          ...(requestBeds === "kept" ? { status: BookingStatus.PENDING } : {}),
         },
       });
       if (claim.count !== 1) return null;
 
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
-      return current;
+      return { ...current, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));
     if (reviewedBooking instanceof NextResponse) return reviewedBooking;
 
@@ -253,11 +253,11 @@ export async function PATCH(
       memberDisclosure: parsed.data.adminNotes
         ? { visibility: "member-facing", text: parsed.data.adminNotes }
         : { visibility: "internal" },
-      metadata: { decision: "APPROVED", ...notifyAuditFields },
+      metadata: { decision: "APPROVED", ...reviewedBooking.bedsNote, ...notifyAuditFields },
       ipAddress,
     });
 
-    return NextResponse.json({ success: true, decision: "APPROVED" });
+    return NextResponse.json({ success: true, decision: "APPROVED", ...reviewedBooking.bedsNote });
   }
 
   // A rejected review remains operationally ineligible until cancellation has

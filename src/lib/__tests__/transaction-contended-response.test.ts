@@ -40,7 +40,14 @@ describe("transactionContendedResponse", () => {
     });
   });
 
-  it.each([null, undefined, "P2028", new Error("P2028"), { code: "P2002" }])(
+  // The shape PostgreSQL's 40P01 arrived in from a raw statement (ALP-1253).
+  const rawFailure = (kind: string) => ({ code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "40P01", kind } } } });
+
+  it("makes a raw statement that lost a deadlock retryable too", () => {
+    expect(transactionContendedResponse(rawFailure("TransactionWriteConflict"), "Claim contended")?.status).toBe(503);
+  });
+
+  it.each([null, undefined, "P2028", new Error("P2028"), { code: "P2002" }, { code: "P2010" }, rawFailure("postgres")])(
     "leaves unrelated errors to the caller's existing handling: %s",
     (error) => {
       expect(transactionContendedResponse(error, "Claim contended")).toBeNull();
