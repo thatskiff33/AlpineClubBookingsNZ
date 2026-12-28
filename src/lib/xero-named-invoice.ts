@@ -14,6 +14,7 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 import type { Invoice, LineItem, Payment as XeroPayment, XeroClient } from "xero-node";
 
 import { clubFormatValues } from "@/lib/club-format-server";
+import { getClubFormat } from "@/lib/club-format-settings";
 import logger from "@/lib/logger";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
@@ -23,9 +24,9 @@ import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
 import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
-import { markedEditsAtBuild } from "@/lib/xero-primary-invoice-fee-at-link";
+import { markedEditsAtBuild, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
-import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
+import { raisePrimaryInvoiceReviewTask, type ReviewTaskTransaction } from "@/lib/xero-primary-invoice-review-task";
 import { sanitizeForJson, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { VOIDED_INVOICE_RETRY_STEP } from "@/lib/xero-unanswered-exit";
 
@@ -103,45 +104,98 @@ export function foundInvoiceNeedsNoEmail(invoice: Invoice, booking: { status: st
 /**
  * Whether the invoice was found after its booking was cancelled. What the booking
  * is worth no longer says what the member owes, so no difference is billed: the
- * whole invoice is the treasurer's ({@link finishNamedInvoice}). Decided once,
- * when the link was saved: a cancel after that saw the invoice and cleared it.
- * Asked after the link. One another writer linked has no record, so the booking
- * itself answers.
+ * whole invoice is the treasurer's ({@link raiseFoundAfterCancelTask}). Decided
+ * once, when the link was saved: a cancel after that saw the invoice and cleared
+ * it. Asked after the link. One another writer linked has no record, so the
+ * booking itself answers.
  */
-export async function foundAfterCancel(named: NamedBookingInvoice | null, booking: { id: string; status: string }): Promise<boolean> {
+export async function foundAfterCancel(named: NamedBookingInvoice | null, booking: { id: string; status: string }, db: Pick<Prisma.TransactionClient, "xeroSyncOperation"> = prisma): Promise<boolean> {
   if (!named) return false;
-  const stored = await readPrimaryInvoiceFeeAtLink(booking.id, named.invoiceId);
+  const stored = await readPrimaryInvoiceFeeAtLink(booking.id, named.invoiceId, db);
   return stored ? stored.atLink.bookingCancelledAtLink === true : booking.status === BookingStatus.CANCELLED;
 }
 
+/** A booking cancelled while nobody knew of its invoice: its cancel had no invoice to clear, so all of it is the treasurer's. */
+async function raiseFoundAfterCancelTask(named: NamedBookingInvoice, bookingId: string, createdByMemberId: string | undefined, within?: ReviewTaskTransaction) {
+  await raisePrimaryInvoiceReviewTask({
+    kind: "OVERBILLED",
+    bookingId,
+    xeroInvoiceId: named.invoiceId,
+    gapCents: -named.askedCents,
+    figures: { foundInvoiceOperationId: named.operationId, askedCents: named.askedCents, bookingCancelled: true },
+    cancelledBeforeFound: true,
+    createdByMemberId,
+  }, within);
+}
+
+/** What the link of a named invoice saves beside it, in the link's own transaction. */
+export interface NamedInvoiceAtLink {
+  /** Kept on the row's stored request. */
+  stored: { unmatchedCashOnNamedInvoiceCents?: number };
+  /** Raises the tasks finance needs; `atLink` is null where another run had linked this invoice already. */
+  raiseTasks(tx: Prisma.TransactionClient, atLink: PrimaryInvoiceFeeAtLink | null): Promise<void>;
+  /** Whether the invoice was found after its booking was cancelled; known once the link is saved. */
+  foundCancelled: boolean;
+}
+
 /**
- * After the link, before the row is closed: a booking cancelled while nobody knew
- * of the invoice gets the treasurer's task, because its cancel had no invoice to
- * clear, and money the member has already paid on the invoice in Xero is taken up
- * as an inbound payment is. A failure fails the row, and its Retry comes back
- * here, through the worker's own exit for an invoice already linked. Where the
- * row already carries a fault (`faultOnRow`: its card payment or its email), that
- * fault is what an officer must see, so a failed read here is only logged; the
- * next notice from Xero for this invoice, or an officer's sync of the booking,
- * takes the money up. Safe to run again.
+ * THE TASKS COMMIT WITH THE LINK OR NOT AT ALL. Raised after it, a task that
+ * could not be written failed a row whose invoice was already linked, and that
+ * row's Retry then closed it without the card payment it still owed. Now the
+ * link goes with the task: the row still names its invoice, and its Retry runs
+ * the whole path again, the card payment under its own key. Two tasks: the whole
+ * invoice where the booking was cancelled before anybody knew of it, and cash
+ * already on it that is not the booking's card payment
+ * ({@link unmatchedCashOnNamedInvoice}).
+ */
+export async function namedInvoiceAtLink(
+  named: NamedBookingInvoice,
+  booking: { id: string; status: string },
+  cash: { onInvoiceCents: number; cardPayment: XeroPayment | null },
+  createdByMemberId?: string,
+): Promise<NamedInvoiceAtLink> {
+  const format = await getClubFormat(); // read outside the link's transaction
+  const stored = unmatchedCashOnNamedInvoice(named, cash.onInvoiceCents, cash.cardPayment, booking.id);
+  const saved: NamedInvoiceAtLink = {
+    stored,
+    foundCancelled: false,
+    async raiseTasks(tx, atLink) {
+      saved.foundCancelled = atLink ? atLink.bookingCancelledAtLink === true : await foundAfterCancel(named, booking, tx);
+      if (saved.foundCancelled) await raiseFoundAfterCancelTask(named, booking.id, createdByMemberId, { tx, format });
+      const unmatchedCents = stored.unmatchedCashOnNamedInvoiceCents;
+      if (unmatchedCents) {
+        await raisePrimaryInvoiceReviewTask({
+          kind: "UNMATCHED_CASH",
+          bookingId: booking.id,
+          xeroInvoiceId: named.invoiceId,
+          gapCents: unmatchedCents,
+          figures: { foundInvoiceOperationId: named.operationId, cashOnInvoiceCents: cash.onInvoiceCents },
+          createdByMemberId,
+        }, { tx, format });
+      }
+    },
+  };
+  return saved;
+}
+
+/**
+ * After the link, before the row is closed: money the member has already paid on
+ * the invoice in Xero is taken up as an inbound payment is. A failure fails the
+ * row, and its Retry comes back here, through the worker's own exit for an
+ * invoice already linked. Only that exit gives `foundCancelled`: the link raised
+ * its own task ({@link namedInvoiceAtLink}), but one another writer saved raised
+ * none. Where the row already carries a fault (`faultOnRow`: its card payment or
+ * its email), that fault is what an officer must see, so a failed read here is
+ * only logged; the next notice from Xero for this invoice, or an officer's sync
+ * of the booking, takes the money up. Safe to run again.
  */
 export async function finishNamedInvoice(
   named: NamedBookingInvoice,
-  run: { bookingId: string; paymentId: string; foundCancelled: boolean; faultOnRow?: boolean; createdByMemberId?: string },
+  run: { bookingId: string; paymentId: string; foundCancelled?: boolean; faultOnRow?: boolean; createdByMemberId?: string },
 ): Promise<void> {
-  const { bookingId, paymentId, foundCancelled, createdByMemberId } = run;
+  const { bookingId, paymentId } = run;
   // The task first, and its failure always fails the row: nothing else would ask for it again.
-  if (foundCancelled) {
-    await raisePrimaryInvoiceReviewTask({
-      kind: "OVERBILLED",
-      bookingId,
-      xeroInvoiceId: named.invoiceId,
-      gapCents: -named.askedCents,
-      figures: { foundInvoiceOperationId: named.operationId, askedCents: named.askedCents, bookingCancelled: true },
-      cancelledBeforeFound: true,
-      createdByMemberId,
-    });
-  }
+  if (run.foundCancelled) await raiseFoundAfterCancelTask(named, bookingId, run.createdByMemberId);
   try {
     await upsertXeroObjectLink({
       localModel: "Payment", localId: paymentId, xeroObjectType: "INVOICE", xeroObjectId: named.invoiceId, xeroObjectNumber: named.invoiceNumber,
@@ -159,10 +213,11 @@ export async function finishNamedInvoice(
  * Money already on a named card invoice that is not this booking's own card
  * payment, by its reference: a bank transfer the member made, or a payment
  * someone typed in. The app counts it as the card money it stands in for, so
- * the invoice is not paid twice. Its amount is stored on the row in the link's
- * own save, where no later failure or Retry replaces it.
+ * the invoice is not paid twice, and finance is asked once to check it, since
+ * the member may have paid that much more. Its amount is stored on the row in
+ * the link's own save, where no later failure or Retry replaces it.
  */
-export function unmatchedCashOnNamedInvoice(named: NamedBookingInvoice, cashOnInvoiceCents: number, matched: XeroPayment | null, bookingId: string): { unmatchedCashOnNamedInvoiceCents?: number } {
+function unmatchedCashOnNamedInvoice(named: NamedBookingInvoice, cashOnInvoiceCents: number, matched: XeroPayment | null, bookingId: string): { unmatchedCashOnNamedInvoiceCents?: number } {
   const unmatchedCashOnNamedInvoiceCents = cashOnInvoiceCents - (providerAmountToCents(matched?.amount) ?? 0);
   if (unmatchedCashOnNamedInvoiceCents <= 0) return {};
   logger.warn({ bookingId, invoiceId: named.invoiceId, unmatchedCashOnNamedInvoiceCents }, "The invoice an officer named already held money the app could not match to the booking's card payment; it is counted as that payment (ALP-1198)");

@@ -256,6 +256,7 @@ export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}
 
   const paymentWire = (p: Snapshot["payments"][number]) => ({
     PaymentID: p.paymentID, Amount: p.amountCents / 100, Status: p.status,
+    ...(p.reference === undefined ? {} : { Reference: p.reference }),
     ...(p.invoiceID !== undefined
       ? { PaymentType: "ACCRECPAYMENT", Invoice: { InvoiceID: p.invoiceID } }
       : { PaymentType: "ARCREDITPAYMENT", CreditNote: { CreditNoteID: p.creditNoteID } }),
@@ -263,7 +264,7 @@ export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}
   const pay = (input: Args<"createPayment">[1], idempotencyKey?: string) => {
     const invoiceID = input.invoice?.invoiceID;
     const payment = invoiceID
-      ? fake.payInvoice(key(idempotencyKey), invoiceID, cents(input.amount))
+      ? fake.payInvoice(key(idempotencyKey), invoiceID, cents(input.amount), input.reference)
       : fake.payCreditNote(key(idempotencyKey), input.creditNote?.creditNoteID ?? "", cents(input.amount));
     return { Payments: [paymentWire(payment)] };
   };

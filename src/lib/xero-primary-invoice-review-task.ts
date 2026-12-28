@@ -11,6 +11,9 @@
  *    invoice is there to anchor a supplementary invoice on (or, #4324, the one
  *    there is billed by a kept late capture's own invoice), so nothing can be
  *    billed without a person.
+ *  - UNMATCHED_CASH (ALP-1198, `INV-INT-058`): an invoice an officer named
+ *    already held money that is not the booking's card payment by its
+ *    reference. The app counted it as part of that payment; a person checks.
  *
  * THE TASK IS A `XeroSyncOperation` ROW, written FAILED and not replayable, so
  * it shows in the Xero Operations panel as an active failure with its message,
@@ -25,7 +28,10 @@
  * One per invoice and direction: a re-run of the check finds the first and
  * raises no second.
  */
+import { PaymentSource, type Prisma } from "@prisma/client";
+
 import type { ClubFormat } from "@/lib/club-format";
+import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { LOOK_IN_XERO_FIRST, MARK_BEFORE_RAISING_FOR_CHANGES } from "@/lib/xero-supplementary-invoice-refusals";
@@ -37,7 +43,10 @@ import { sanitizeForJson } from "@/lib/xero-sync";
 export const PRIMARY_INVOICE_REVIEW_ENTITY_TYPE = "REVIEW";
 export const PRIMARY_INVOICE_REVIEW_OPERATION_TYPE = "PRIMARY_INVOICE_WORTH_GAP";
 
-export type PrimaryInvoiceReviewKind = "OVERBILLED" | "UNDERBILLED";
+export type PrimaryInvoiceReviewKind = "OVERBILLED" | "UNDERBILLED" | "UNMATCHED_CASH";
+
+/** The transaction a task commits with, and the club format its caller read before opening it. */
+export type ReviewTaskTransaction = { tx: Prisma.TransactionClient; format: ClubFormat };
 
 /** The task's own key: one per booking, invoice and direction. */
 export function primaryInvoiceReviewCorrelationKey(input: {
@@ -61,11 +70,20 @@ export function primaryInvoiceReviewMessage(
     anotherInvoiceForChange?: boolean;
     /** ALP-1198 (`INV-INT-058`): an invoice Xero never answered for, found there by an officer after the booking was cancelled. */
     cancelledBeforeFound?: boolean;
+    /** With `cancelledBeforeFound`: the card money the club still holds for the booking, which belongs on that invoice. */
+    keptCardCents?: number;
   },
   format: ClubFormat,
 ): string {
   const reference = `Booking ${storedShortBookingId(input.bookingId)}`;
   const amount = formatCents(Math.abs(input.gapCents), format);
+  if (input.kind === "UNMATCHED_CASH") {
+    return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app counted that ${amount} as part of the card payment and recorded only the rest. It may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that ${amount} on top of the card payment: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
+  }
+  if (input.cancelledBeforeFound && input.keptCardCents) {
+    const kept = formatCents(input.keptCardCents, format);
+    return `Xero never answered for the primary invoice of ${reference}, and an officer has since found it there for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept ${kept} of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it; if not, press Retry on this invoice's own operation first. Then credit only what is above ${kept} and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).`;
+  }
   if (input.cancelledBeforeFound) {
     return `Xero never answered for the primary invoice of ${reference}, and an officer has since found it there for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. Check in Xero whether any of it is still due, and void or credit what is not, then choose Resolve (fixed in Xero).`;
   }
@@ -106,6 +124,13 @@ function settledSentence(settledBy: ReductionSettlement | undefined, format: Clu
   return `The change was settled by ${parts.join(", ")}; account for that too. `;
 }
 
+/** The card money the club still holds for a booking, as its Payment records it. */
+async function keptCardCents(db: Pick<Prisma.TransactionClient, "payment">, bookingId: string): Promise<number> {
+  const payment = await db.payment.findUnique({ where: { bookingId }, select: { source: true, status: true, amountCents: true, refundedAmountCents: true } });
+  if (!payment || (payment.source ?? PaymentSource.STRIPE) !== PaymentSource.STRIPE || !isCapturedPaymentStatus(payment.status)) return 0;
+  return Math.max(0, payment.amountCents - payment.refundedAmountCents);
+}
+
 /**
  * Raises the task, or finds the one an earlier run raised. Returns its id.
  *
@@ -120,6 +145,7 @@ function settledSentence(settledBy: ReductionSettlement | undefined, format: Clu
  * (`xero-object-url-write-guard.test.ts`).
  * Two runs racing past the lookup could each write one; the panel groups rows
  * by correlation key and shows the latest, so a duplicate reads as one task.
+ * With `within`, the task commits with its caller's transaction or not at all.
  */
 export async function raisePrimaryInvoiceReviewTask(input: {
   kind: PrimaryInvoiceReviewKind;
@@ -136,9 +162,10 @@ export async function raisePrimaryInvoiceReviewTask(input: {
   /** An invoice found after its booking was cancelled (ALP-1198). */
   cancelledBeforeFound?: boolean;
   createdByMemberId?: string;
-}): Promise<{ operationId: string; alreadyRaised: boolean }> {
+}, within?: ReviewTaskTransaction): Promise<{ operationId: string; alreadyRaised: boolean }> {
+  const db = within?.tx ?? prisma;
   const correlationKey = primaryInvoiceReviewCorrelationKey(input);
-  const existing = await prisma.xeroSyncOperation.findFirst({
+  const existing = await db.xeroSyncOperation.findFirst({
     where: {
       correlationKey,
       entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE,
@@ -148,8 +175,9 @@ export async function raisePrimaryInvoiceReviewTask(input: {
   });
   if (existing) return { operationId: existing.id, alreadyRaised: true };
 
+  const words = input.cancelledBeforeFound ? { ...input, keptCardCents: await keptCardCents(db, input.bookingId) } : input;
   const now = new Date();
-  const created = await prisma.xeroSyncOperation.create({
+  const created = await db.xeroSyncOperation.create({
     data: {
       direction: "OUTBOUND",
       entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE,
@@ -160,7 +188,7 @@ export async function raisePrimaryInvoiceReviewTask(input: {
       correlationKey,
       replayable: false,
       lastErrorCode: `PRIMARY_INVOICE_${input.kind}`,
-      lastErrorMessage: redactSensitiveText(primaryInvoiceReviewMessage(input, await getClubFormat())),
+      lastErrorMessage: redactSensitiveText(primaryInvoiceReviewMessage(words, within?.format ?? (await getClubFormat()))),
       requestPayload: sanitizeForJson({
         kind: input.kind,
         bookingId: input.bookingId,

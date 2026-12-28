@@ -30,6 +30,9 @@ const mocks = vi.hoisted(() => {
     xeroSyncOperation: {
       update: vi.fn(),
       findUnique: vi.fn().mockResolvedValue({ requestPayload: {} }),
+      // ALP-1198: a named invoice's tasks for finance commit with its link; none was raised before.
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: "op_task" }),
       // #4426: a refund note's record claims its row; no row here is resolved by hand.
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
@@ -1619,10 +1622,13 @@ describe("createXeroInvoiceForBooking", () => {
         await expect(run()).rejects.toThrow("Xero down");
         const savedWithLink = () => (mocks.tx.xeroSyncOperation.update.mock.calls.at(-1)![0] as { data: { requestPayload: object } }).data.requestPayload;
         expect(savedWithLink()).toMatchObject({ primaryInvoiceBilledFee: { xeroInvoiceId: "inv_1" }, unmatchedCashOnNamedInvoiceCents: 4_000 });
+        expect(mocks.tx.xeroSyncOperation.create.mock.calls.map(([task]) => (task as { data: object }).data)).toEqual([expect.objectContaining({ lastErrorCode: "PRIMARY_INVOICE_UNMATCHED_CASH", requestPayload: expect.objectContaining({ gapCents: 4_000 }) })]);
+        mocks.tx.xeroSyncOperation.create.mockClear();
         namedInvoice({ amountPaid: 100, amountDue: 0, payments: [{ paymentID: "xpay_run1", amount: 100, reference: "Stripe pi_1" }] });
         await run();
         expect(savedWithLink()).toMatchObject({ primaryInvoiceBilledFee: { xeroInvoiceId: "inv_1" } });
         expect(savedWithLink()).not.toHaveProperty("unmatchedCashOnNamedInvoiceCents");
+        expect(mocks.tx.xeroSyncOperation.create).not.toHaveBeenCalled();
       });
 
       it("bills no difference on an invoice whose booking was cancelled after it was linked, and one that was not cancelled is checked", async () => {

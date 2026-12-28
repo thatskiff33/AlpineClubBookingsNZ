@@ -74,7 +74,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero-booking-invoice-wait";
 import { primaryInvoicePaymentLinks, replayedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
-import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines, unmatchedCashOnNamedInvoice } from "@/lib/xero-named-invoice";
+import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, namedInvoiceAtLink, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines } from "@/lib/xero-named-invoice";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
   bookingMoneyBuildUpFromProjection,
@@ -1030,7 +1030,8 @@ export async function createXeroInvoiceForBooking(
     // same transaction — what the invoice billed, the change fee the payment
     // held at that instant, the booking's worth then and the cash above (#3955
     // review X4, round 4 finding 1; #3980). The gap check and its retry read
-    // only those figures.
+    // only those figures. ALP-1198: a named invoice's tasks for finance commit with them.
+    const namedAtLink = named ? await namedInvoiceAtLink(named, booking, { onInvoiceCents: cashOnNamedInvoiceCents, cardPayment: existingStripePayment }, options?.createdByMemberId) : undefined;
     const feeAtLink = await persistPrimaryInvoiceLink({
       operationId: operationId!,
       paymentId: booking.payment.id,
@@ -1038,7 +1039,7 @@ export async function createXeroInvoiceForBooking(
       billed: primaryInvoiceBilledFee(createdInvoice.invoiceID, createdInvoice.lineItems ?? lineItems),
       built: builtFrom,
       primaryInvoiceCashCents,
-      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, namedByOfficer: named ? unmatchedCashOnNamedInvoice(named, cashOnNamedInvoiceCents, existingStripePayment, bookingId) : undefined,
+      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, namedByOfficer: namedAtLink,
     });
     // #4525 (M13): the Stripe payment's capture receipt, recordable once the link names its capture. One input, so
     // the end of this run and its catch record it under the same key (an earlier run's payment found on the invoice too).
@@ -1070,8 +1071,7 @@ export async function createXeroInvoiceForBooking(
     // anchors, becomes a Xero Operations task for the treasurer.
     // #3980 review C3: a second save of this invoice keeps the first's figures.
     // Review round 2 F6: with no figures stored for it, this run's own are measured.
-    const foundCancelled = await foundAfterCancel(named, booking);
-    const worthGap = foundCancelled ? NO_GAP : feeAtLink
+    const worthGap = namedAtLink?.foundCancelled ? NO_GAP : feeAtLink
       ? await queuePrimaryInvoiceWorthGap({
           bookingId,
           atLink: feeAtLink,
@@ -1146,7 +1146,7 @@ export async function createXeroInvoiceForBooking(
       throw error;
     }
 
-    if (named) await finishNamedInvoice(named, { bookingId, paymentId: booking.payment.id, foundCancelled, faultOnRow: Boolean(paymentWriteError || invoiceEmailError), createdByMemberId: options?.createdByMemberId });
+    if (named) await finishNamedInvoice(named, { bookingId, paymentId: booking.payment.id, faultOnRow: Boolean(paymentWriteError || invoiceEmailError), createdByMemberId: options?.createdByMemberId });
 
     await completeXeroSyncOperation(operationClaim!, {
       status: paymentWriteError || invoiceEmailError ? "PARTIAL" : "SUCCEEDED",

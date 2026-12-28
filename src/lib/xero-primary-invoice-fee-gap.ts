@@ -33,6 +33,7 @@ import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import type { NamedInvoiceAtLink } from "@/lib/xero-named-invoice";
 import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
@@ -259,8 +260,8 @@ export async function persistPrimaryInvoiceLink(input: {
   primaryInvoiceCashCents: number;
   /** The Stripe payment the create itself tried to write: what a repair records (#4010). */
   primaryInvoiceAttemptedCashCents: number;
-  /** ALP-1198: an officer named this invoice, so a cancel may have been told there was none. `lock(1)` orders the two: whichever commits second sees the other. What it holds is kept on the row with the link. */
-  namedByOfficer?: { unmatchedCashOnNamedInvoiceCents?: number };
+  /** ALP-1198: an officer named this invoice, so a cancel may have been told there was none. `lock(1)` orders the two: whichever commits second sees the other. What it holds, and the tasks finance needs for it, commit with the link. */
+  namedByOfficer?: NamedInvoiceAtLink;
 }): Promise<PrimaryInvoiceFeeAtLink | null> {
   return prisma.$transaction(async (tx) => {
     if (input.namedByOfficer) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -268,7 +269,10 @@ export async function persistPrimaryInvoiceLink(input: {
     const fresh = await tx.payment.updateMany({ where: { id: input.paymentId, xeroInvoiceId: null }, data: link });
     if (fresh.count === 0) {
       const current = await tx.payment.findUniqueOrThrow({ where: { id: input.paymentId }, select: { xeroInvoiceId: true } });
-      if (current.xeroInvoiceId === input.billed.xeroInvoiceId) return null;
+      if (current.xeroInvoiceId === input.billed.xeroInvoiceId) {
+        await input.namedByOfficer?.raiseTasks(tx, null);
+        return null;
+      }
       await tx.payment.update({ where: { id: input.paymentId }, data: link });
     }
     const linked = await tx.payment.findUniqueOrThrow({
@@ -304,11 +308,12 @@ export async function persistPrimaryInvoiceLink(input: {
       data: {
         requestPayload: sanitizeForJson({
           ...(asRecord(operation?.requestPayload) ?? {}),
-          ...input.namedByOfficer,
+          ...input.namedByOfficer?.stored,
           [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: atLink,
         }),
       },
     });
+    await input.namedByOfficer?.raiseTasks(tx, atLink);
     return atLink;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }

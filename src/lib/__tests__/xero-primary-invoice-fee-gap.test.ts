@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => {
   const client = {
+    $executeRaw: vi.fn(async () => 0), // `lock(1)`, taken for a named invoice
     payment: mocks.payment,
     memberCredit: mocks.memberCredit,
     bookingModification: mocks.bookingModification,
@@ -572,6 +573,27 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
       data: { xeroInvoiceId: "inv_1", xeroInvoiceNumber: "INV-1" },
     });
     expect(mocks.xeroSyncOperation.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION ALP-1198: a named invoice's tasks for finance are raised with its link, and where another run had linked it already", async () => {
+    storedOperation();
+    const raiseTasks = vi.fn(async () => undefined);
+    const save = () =>
+      persistPrimaryInvoiceLink({
+        operationId: "op_retry", paymentId: "pay_1", xeroInvoiceNumber: "INV-1", billed: primaryInvoiceBilledFee("inv_1", [guestLine]),
+        built: { worthCents: 20_000, lineTotalCents: 20_000 }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0,
+        namedByOfficer: { stored: {}, foundCancelled: false, raiseTasks },
+      });
+    const atLink = await save();
+    expect(raiseTasks.mock.calls).toEqual([[expect.anything(), atLink]]);
+    mocks.payment.updateMany.mockResolvedValue({ count: 0 });
+    mocks.payment.findUniqueOrThrow.mockResolvedValueOnce({ xeroInvoiceId: "inv_1" });
+    await expect(save()).resolves.toBeNull();
+    expect(raiseTasks.mock.calls.at(-1)).toEqual([expect.anything(), null]);
+    // A task that cannot be written undoes the link.
+    mocks.payment.findUniqueOrThrow.mockResolvedValueOnce({ xeroInvoiceId: "inv_1" });
+    raiseTasks.mockRejectedValueOnce(new Error("database gone"));
+    await expect(save()).rejects.toThrow("database gone");
   });
 
   it("MUTATION round 4, finding 1: a fee recorded after the link is never billed by the re-check", async () => {

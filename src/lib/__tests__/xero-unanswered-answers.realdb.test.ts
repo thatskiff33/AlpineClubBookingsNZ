@@ -220,6 +220,92 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     });
   });
 
+  describe("a card booking's invoice, named by an officer", () => {
+    /** A booking of `cents` paid by card, whose invoice Xero made and never answered for. */
+    async function cardBookingUnanswered(cents: number) {
+      await h.bookingOfTwoNights(h.BOOKING, cents, { status: "PAID" });
+      await h.prisma.payment.create({ data: { id: h.PAYMENT, bookingId: h.BOOKING, amountCents: cents, source: "STRIPE", status: "SUCCEEDED", stripePaymentIntentId: "race-1198-intent" } });
+      h.xero.loseNext("createInvoices", "made");
+      await queueBookingInvoice();
+      await h.runWorkers();
+      expect(h.invoiceCents()).toEqual([cents]);
+      return h.unansweredRow();
+    }
+    /** Cancelled, with `refundedCents` of the card money given back and the rest kept. */
+    async function cancelledKeeping(refundedCents: number) {
+      await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { status: "CANCELLED" } });
+      await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { status: "PARTIALLY_REFUNDED", refundedAmountCents: refundedCents } });
+    }
+    /** The database refuses every treasurer's task written while `during` runs. */
+    async function whileTasksCannotBeWritten(during: () => Promise<unknown>) {
+      await h.prisma.$executeRawUnsafe(`CREATE FUNCTION race_1198_no_task() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'race-1198: no task today'; END $$`);
+      await h.prisma.$executeRawUnsafe(`CREATE TRIGGER race_1198_no_task BEFORE INSERT ON "XeroSyncOperation" FOR EACH ROW WHEN (NEW."entityType" = 'REVIEW') EXECUTE FUNCTION race_1198_no_task()`);
+      try {
+        await during();
+      } finally {
+        await h.prisma.$executeRawUnsafe(`DROP TRIGGER race_1198_no_task ON "XeroSyncOperation"`);
+        await h.prisma.$executeRawUnsafe(`DROP FUNCTION race_1198_no_task()`);
+      }
+    }
+    const row = (id: string) => h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } });
+
+    it.each(BOTH_ANSWERS)("MUTATION: a 200 dollar booking cancelled with 100 dollars kept: where its card payment (%s) and then its task both fail, the Retry still puts the 100 dollars on the invoice", async (payment) => {
+      const unanswered = await cardBookingUnanswered(20_000);
+      await cancelledKeeping(10_000);
+      await whileTasksCannotBeWritten(async () => {
+        h.xero.loseNext("createPayment", payment);
+        await h.resolve(unanswered.id, await h.invoiceNumber());
+        await h.runWorkers();
+      });
+      // Nothing half done: the booking has no invoice yet, and the row still names the one it found.
+      expect(await row(unanswered.id)).toMatchObject({ status: "FAILED", xeroObjectId: h.fake.snapshot().invoices[0]!.invoiceID });
+      expect((await bookingPayment()).xeroInvoiceId).toBeNull();
+      expect(await reviewTasks()).toEqual([]);
+
+      await h.retry(unanswered.id);
+      expect(h.paymentCents()).toEqual([10_000]);
+      expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED" });
+      expect((await reviewTasks()).map((task) => task.lastErrorCode)).toEqual(["PRIMARY_INVOICE_OVERBILLED"]);
+      expect(h.invoiceCents()).toEqual([20_000]);
+      await h.nothingWaiting();
+    });
+
+    it("the same booking where only its card payment fails: the row still offers it, and the task says not to void the invoice", async () => {
+      const unanswered = await cardBookingUnanswered(20_000);
+      await cancelledKeeping(10_000);
+      h.xero.loseNext("createPayment", "never-arrived");
+      await h.resolve(unanswered.id, await h.invoiceNumber());
+      await h.runWorkers();
+      expect(await row(unanswered.id)).toMatchObject({ status: "PARTIAL" });
+      expect((await reviewTasks()).map((task) => task.lastErrorMessage)).toEqual([expect.stringMatching(/kept \$100\.00 of the card payment.*do not void the invoice.*credit only what is above \$100\.00/)]);
+
+      await h.retry(unanswered.id);
+      expect(h.paymentCents()).toEqual([10_000]);
+      expect(await reviewTasks()).toHaveLength(1);
+      await h.nothingWaiting();
+    });
+
+    it("MUTATION: a 100 dollar card booking whose named invoice already holds a 40 dollar bank transfer asks finance once to check the 40 dollars", async () => {
+      const unanswered = await cardBookingUnanswered(10_000);
+      const [made] = h.fake.snapshot().invoices;
+      h.fake.payInvoice("bank transfer", made!.invoiceID, 4_000);
+      await whileTasksCannotBeWritten(async () => {
+        await h.resolve(unanswered.id, await h.invoiceNumber());
+        await h.runWorkers();
+      });
+      expect(await reviewTasks()).toEqual([]);
+
+      await h.retry(unanswered.id);
+      expect(h.paymentCents()).toEqual([4_000, 6_000]);
+      expect(await reviewTasks()).toMatchObject([{ status: "FAILED", replayable: false, localId: h.BOOKING, lastErrorCode: "PRIMARY_INVOICE_UNMATCHED_CASH", lastErrorMessage: expect.stringMatching(/^Please check .*already held \$40\.00 .*typed in by hand.*on top of the card payment/), requestPayload: expect.objectContaining({ gapCents: 4_000 }) }]);
+      expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED", requestPayload: expect.objectContaining({ unmatchedCashOnNamedInvoiceCents: 4_000 }) });
+      await queueBookingInvoice();
+      await h.runWorkers();
+      expect(await reviewTasks()).toHaveLength(1);
+      await h.nothingWaiting();
+    });
+  });
+
   describe("a booking change's extra invoice", () => {
     it("point 1: billed another way is recorded, links nothing, and the change is not billed again", async () => {
       await h.internetBankingBooking(20_000);

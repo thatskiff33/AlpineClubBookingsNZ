@@ -646,9 +646,15 @@ async function reviewTasks() {
       { timeout: 30_000 },
     );
     await holding.promise;
+    // Read while the booking still stood, as the worker's own read was.
+    const { namedInvoiceAtLink } = await import("@/lib/xero-named-invoice");
+    const namedByOfficer = await namedInvoiceAtLink(
+      { operationId: operation.id, invoiceId: INVOICE_ID, invoiceNumber: "INV-3980", askedCents: PRICE_CENTS, markedModificationIdsAtBuild: [] },
+      { id: BOOKING_ID, status: "CONFIRMED" }, { onInvoiceCents: 4_000, cardPayment: null },
+    );
     const save = gap.persistPrimaryInvoiceLink({
       operationId: operation.id, paymentId: PAYMENT_ID, xeroInvoiceNumber: "INV-3980", billed: gap.primaryInvoiceBilledFee(INVOICE_ID, []),
-      built: { worthCents: PRICE_CENTS, lineTotalCents: PRICE_CENTS }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0, namedByOfficer: { unmatchedCashOnNamedInvoiceCents: 4_000 },
+      built: { worthCents: PRICE_CENTS, lineTotalCents: PRICE_CENTS }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0, namedByOfficer,
     });
     let queued = 0;
     try {
@@ -663,5 +669,8 @@ async function reviewTasks() {
     expect(await save).toMatchObject({ bookingCancelledAtLink: true });
     // Money the app could not match is kept with the link, not in an answer a later failure replaces.
     expect((await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operation.id } })).requestPayload).toMatchObject({ unmatchedCashOnNamedInvoiceCents: 4_000 });
+    // Both tasks finance needs committed with that link.
+    const tasks = await prisma.xeroSyncOperation.findMany({ where: { entityType: "REVIEW", localId: BOOKING_ID }, orderBy: { lastErrorCode: "asc" }, select: { lastErrorCode: true } });
+    expect(tasks.map((task) => task.lastErrorCode)).toEqual(["PRIMARY_INVOICE_OVERBILLED", "PRIMARY_INVOICE_UNMATCHED_CASH"]);
   }, 60_000);
 });
