@@ -1614,11 +1614,15 @@ describe("createXeroInvoiceForBooking", () => {
         mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0 }));
         namedInvoice({ amountPaid: 40, amountDue: 60, payments: [{ paymentID: "xpay_bank", amount: 40, reference: "bank transfer" }] });
         mocks.xeroClientInstance.accountingApi.createPayment.mockResolvedValue({ body: { payments: [{ paymentID: "xpay_1", amount: 60 }] } });
-        await run();
-        expect(lastCompletion().responsePayload).toMatchObject({ unmatchedCashOnNamedInvoiceCents: 4_000 });
+        // MUTATION: the amount kept in the run's own answer, which this failure replaces.
+        mocks.reconcileXeroInvoice.mockRejectedValueOnce(new Error("Xero down"));
+        await expect(run()).rejects.toThrow("Xero down");
+        const savedWithLink = () => (mocks.tx.xeroSyncOperation.update.mock.calls.at(-1)![0] as { data: { requestPayload: object } }).data.requestPayload;
+        expect(savedWithLink()).toMatchObject({ primaryInvoiceBilledFee: { xeroInvoiceId: "inv_1" }, unmatchedCashOnNamedInvoiceCents: 4_000 });
         namedInvoice({ amountPaid: 100, amountDue: 0, payments: [{ paymentID: "xpay_run1", amount: 100, reference: "Stripe pi_1" }] });
         await run();
-        expect(lastCompletion().responsePayload).not.toHaveProperty("unmatchedCashOnNamedInvoiceCents");
+        expect(savedWithLink()).toMatchObject({ primaryInvoiceBilledFee: { xeroInvoiceId: "inv_1" } });
+        expect(savedWithLink()).not.toHaveProperty("unmatchedCashOnNamedInvoiceCents");
       });
 
       it("bills no difference on an invoice whose booking was cancelled after it was linked, and one that was not cancelled is checked", async () => {

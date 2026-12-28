@@ -648,7 +648,7 @@ async function reviewTasks() {
     await holding.promise;
     const save = gap.persistPrimaryInvoiceLink({
       operationId: operation.id, paymentId: PAYMENT_ID, xeroInvoiceNumber: "INV-3980", billed: gap.primaryInvoiceBilledFee(INVOICE_ID, []),
-      built: { worthCents: PRICE_CENTS, lineTotalCents: PRICE_CENTS }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0, namedByOfficer: true,
+      built: { worthCents: PRICE_CENTS, lineTotalCents: PRICE_CENTS }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0, namedByOfficer: { unmatchedCashOnNamedInvoiceCents: 4_000 },
     });
     let queued = 0;
     try {
@@ -661,5 +661,7 @@ async function reviewTasks() {
     expect(queued).toBe(1);
     expect(invoiceTheCancelSaw).toBeNull();
     expect(await save).toMatchObject({ bookingCancelledAtLink: true });
+    // Money the app could not match is kept with the link, not in an answer a later failure replaces.
+    expect((await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operation.id } })).requestPayload).toMatchObject({ unmatchedCashOnNamedInvoiceCents: 4_000 });
   }, 60_000);
 });

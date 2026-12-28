@@ -159,11 +159,12 @@ export async function finishNamedInvoice(
  * Money already on a named card invoice that is not this booking's own card
  * payment, by its reference: a bank transfer the member made, or a payment
  * someone typed in. The app counts it as the card money it stands in for, so
- * the invoice is not paid twice; its amount goes on the row for the treasurer.
+ * the invoice is not paid twice. Its amount is stored on the row in the link's
+ * own save, where no later failure or Retry replaces it.
  */
-export function unmatchedCashOnNamedInvoice(named: NamedBookingInvoice | null, cashOnInvoiceCents: number, matched: XeroPayment | null, bookingId: string): { unmatchedCashOnNamedInvoiceCents?: number } {
+export function unmatchedCashOnNamedInvoice(named: NamedBookingInvoice, cashOnInvoiceCents: number, matched: XeroPayment | null, bookingId: string): { unmatchedCashOnNamedInvoiceCents?: number } {
   const unmatchedCashOnNamedInvoiceCents = cashOnInvoiceCents - (providerAmountToCents(matched?.amount) ?? 0);
-  if (!named || unmatchedCashOnNamedInvoiceCents <= 0) return {};
+  if (unmatchedCashOnNamedInvoiceCents <= 0) return {};
   logger.warn({ bookingId, invoiceId: named.invoiceId, unmatchedCashOnNamedInvoiceCents }, "The invoice an officer named already held money the app could not match to the booking's card payment; it is counted as that payment (ALP-1198)");
   return { unmatchedCashOnNamedInvoiceCents };
 }

@@ -1038,7 +1038,7 @@ export async function createXeroInvoiceForBooking(
       billed: primaryInvoiceBilledFee(createdInvoice.invoiceID, createdInvoice.lineItems ?? lineItems),
       built: builtFrom,
       primaryInvoiceCashCents,
-      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, namedByOfficer: named !== null,
+      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, namedByOfficer: named ? unmatchedCashOnNamedInvoice(named, cashOnNamedInvoiceCents, existingStripePayment, bookingId) : undefined,
     });
     // #4525 (M13): the Stripe payment's capture receipt, recordable once the link names its capture. One input, so
     // the end of this run and its catch record it under the same key (an earlier run's payment found on the invoice too).
@@ -1116,7 +1116,6 @@ export async function createXeroInvoiceForBooking(
         paymentSkipReason: paymentSkipped ? paymentSkipReason : null,
         // #3955 round 5 (finding 3): the captured cash no document records, or null.
         primaryInvoiceCashShortfall,
-        ...unmatchedCashOnNamedInvoice(named, cashOnNamedInvoiceCents, existingStripePayment, bookingId),
         // #5420: stored under keys the redactor keeps; read back through `readXeroInvoiceOperationOutcome`.
         ...storedXeroInvoiceSendOutcome({
           accepted: invoiceEmailAccepted,

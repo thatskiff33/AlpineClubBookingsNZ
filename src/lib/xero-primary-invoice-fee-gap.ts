@@ -259,8 +259,8 @@ export async function persistPrimaryInvoiceLink(input: {
   primaryInvoiceCashCents: number;
   /** The Stripe payment the create itself tried to write: what a repair records (#4010). */
   primaryInvoiceAttemptedCashCents: number;
-  /** ALP-1198: an officer named this invoice, so a cancel may have been told there was none. `lock(1)` orders the two: whichever commits second sees the other. */
-  namedByOfficer?: boolean;
+  /** ALP-1198: an officer named this invoice, so a cancel may have been told there was none. `lock(1)` orders the two: whichever commits second sees the other. What it holds is kept on the row with the link. */
+  namedByOfficer?: { unmatchedCashOnNamedInvoiceCents?: number };
 }): Promise<PrimaryInvoiceFeeAtLink | null> {
   return prisma.$transaction(async (tx) => {
     if (input.namedByOfficer) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -304,6 +304,7 @@ export async function persistPrimaryInvoiceLink(input: {
       data: {
         requestPayload: sanitizeForJson({
           ...(asRecord(operation?.requestPayload) ?? {}),
+          ...input.namedByOfficer,
           [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: atLink,
         }),
       },
