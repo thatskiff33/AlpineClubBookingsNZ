@@ -6,6 +6,7 @@ import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { refundProvider } from "./support/part-repaid-provider";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 // Real claims, answers, refund recording and re-planning; only Stripe is doubled.
@@ -50,29 +51,6 @@ async function owedEdit(debt: Debt, edit: string) {
   await db.paymentRecoveryOperation.create({ data: { ...row, paymentId: debt.paymentId, paymentIntentId: debt.intentId, amountCents: OWED, allocationPlan: [slice], nextRetryAt: null, createdAt: RAISED_AT } });
   return { id: row.id };
 }
-const listed = (debt: Debt, id: string, overrides: Partial<Stripe.Refund> = {}) =>
-  ({ id: `re_${debt.id}_${id}`, object: "refund", amount: OWED, currency: "nzd", status: "succeeded", created: refundCreatedSeconds, payment_intent: debt.intentId, metadata: {}, ...overrides }) as Stripe.Refund;
-
-function stripe(debt: Debt, { lostReplies = 0, elsewhere = [] as Stripe.Refund[] } = {}) {
-  const made: Stripe.Refund[] = [];
-  const asked: string[] = [];
-  let lost = 0;
-  stripeRaceHooks.refund = async (args) => {
-    const key = args.idempotencyKey ?? "";
-    asked.push(key);
-    let refund = made.find((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA] === key);
-    if (!refund) {
-      refund = listed(debt, `app${made.length + 1}`, { amount: args.amountCents, metadata: args.metadata as Stripe.Metadata, created: refundCreatedSeconds + 10 * made.length });
-      made.push(refund);
-    }
-    if (++lost <= lostReplies) throw new Error("socket hang up");
-    return refund;
-  };
-  const listRefunds = vi.fn(async () => [...made, ...elsewhere]);
-  stripeRaceHooks.listRefunds = listRefunds;
-  return { made, asked, elsewhere, listRefunds };
-}
-
 async function run(operationId: string) {
   await db.paymentRecoveryOperation.update({ where: { id: operationId }, data: { nextRetryAt: RAISED_AT } });
   return recovery.runPaymentRecoveryOperationNow(operationId, await clubFormat.getClubFormat());
@@ -86,16 +64,6 @@ async function webhook(debt: Debt, refunds: Stripe.Refund[]) {
   await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds });
   await store.settleListedDashboardRefunds({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds });
 }
-async function failsTogether(debt: Debt, provider: ReturnType<typeof stripe>, refundIds: readonly string[]) {
-  for (const list of [provider.made, provider.elsewhere]) {
-    list.forEach((refund, at) => {
-      if (refundIds.includes(refund.id)) list[at] = { ...refund, status: "failed" };
-    });
-  }
-  return (await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [...provider.made, ...provider.elsewhere] })).failedLaterDebts;
-}
-const fails = (debt: Debt, provider: ReturnType<typeof stripe>, refundId: string) => failsTogether(debt, provider, [refundId]);
-
 (RUN ? describe : describe.skip)("equal halves of a card refund keep distinct retry keys on PostgreSQL (ALP-1203)", { timeout: 60_000 }, () => {
   beforeAll(async () => {
     const url = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -137,8 +105,10 @@ const fails = (debt: Debt, provider: ReturnType<typeof stripe>, refundId: string
     const debt = await paidByCard();
     const edit = await owedEdit(debt, "halves");
     await db.paymentRecoveryOperation.update({ where: { id: edit.id }, data: { status: "FAILED", attempts: 1 } });
-    const dashboard = listed(debt, "half-by-hand", { amount: OWED / 2 });
-    const provider = stripe(debt, { elsewhere: [dashboard], lostReplies: failure === "failure after a lost answer" ? 1 : 0 });
+    const provider = refundProvider({ id: debt.id, charge: { id: debt.chargeId, intentId: debt.intentId } }, (minute) => refundCreatedSeconds + minute * 60, OWED);
+    const dashboard = provider.dashboard("half-by-hand", 0, OWED / 2);
+    provider.answers.lost = failure === "failure after a lost answer" ? 1 : 0;
+    const appRefunds = () => provider.kept.filter((refund) => refund.metadata?.[REFUND_SLICE_KEY_METADATA]);
     await webhook(debt, [dashboard]);
     expect(await run(edit.id)).toBe("failed");
     await db.paymentRecoveryOperation.update({ where: { id: edit.id }, data: { updatedAt: RAISED_AT } });
@@ -146,18 +116,20 @@ const fails = (debt: Debt, provider: ReturnType<typeof stripe>, refundId: string
     if (failure === "refused answer") {
       stripeRaceHooks.refund = async (args) => {
         const answer = await send(args);
-        if (provider.made.length === 1) {
-          provider.made[0] = { ...provider.made[0]!, status: "failed" };
-          return provider.made[0]!;
+        if (appRefunds().length === 1) {
+          const id = appRefunds()[0]!.id;
+          provider.becomes(id, "failed");
+          return appRefunds()[0]!;
         }
         return answer;
       };
     }
     await officer.answerDashboardRefund({ operationId: edit.id, stripeRefundId: dashboard.id, actingMemberId: names.officerId, expectedOwedCents: OWED, paysNone: false });
-    expect(provider.made).toHaveLength(1);
+    expect(appRefunds()).toHaveLength(1);
     if (failure === "failure after a lost answer") {
-      await webhook(debt, provider.made);
-      await fails(debt, provider, provider.made[0]!.id);
+      await webhook(debt, provider.kept);
+      provider.becomes(appRefunds()[0]!.id, "failed");
+      await webhook(debt, provider.kept);
     }
     // The hand-paid half owns refused1. Retrying the other half must never take its key.
     expect((await rowOf(edit.id)).allocationPlan).toMatchObject([
@@ -171,7 +143,7 @@ const fails = (debt: Debt, provider: ReturnType<typeof stripe>, refundId: string
       refundSliceStripeIdempotencyKey(`modify_dates_refund_${edit.id}`, { paymentTransactionId: debt.chargeId, amountCents: OWED / 2, stripeKeySuffix: "refused2" }),
     ]);
     expect([await refundedCents(debt), await stillOwed(debt, edit.id), await openRows(debt)]).toEqual([OWED, 0, []]);
-    expect(provider.made.map(({ amount, status }) => [amount, status])).toEqual([[OWED / 2, "failed"], [OWED / 2, "succeeded"]]);
+    expect(appRefunds().map(({ amount, status }) => [amount, status])).toEqual([[OWED / 2, "failed"], [OWED / 2, "succeeded"]]);
   });
 
 });
