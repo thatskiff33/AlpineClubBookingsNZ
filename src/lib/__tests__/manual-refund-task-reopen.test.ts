@@ -86,11 +86,13 @@ const mocks = vi.hoisted(() => ({
   refuseIfNewerLateCashTask: vi.fn(),
   newerLateCashTaskMayHoldMoneyOf: vi.fn(),
   rereadInvoiceOfNeverArrivedTask: vi.fn(),
+  logError: vi.fn(),
   queueNeverArrivedReread: vi.fn(),
   withdrawRefundObligation: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/logger", () => ({ default: { error: mocks.logError, warn: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({
   prisma: { $transaction: (...a: unknown[]) => mocks.transaction(...a) },
 }));
@@ -1733,6 +1735,18 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValueOnce("not-read");
 
     await expect(finishing(closureDoor(2))).rejects.toMatchObject({ message: `${UNFINISHED_REOPEN_RACED_MESSAGE} ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`, status: 409 });
+  });
+
+  it("MUTATION: ALP-1223: the same when the door itself breaks after the app closed the task again: the officer still reads what the invoice needs, and the failure is logged", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
+    mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
+    mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValueOnce("not-read");
+    const broken = new Error("connection dropped");
+    const door = closureDoor();
+    door.mockImplementationOnce(async () => { throw broken; });
+
+    await expect(finishing(door)).rejects.toMatchObject({ message: `${UNFINISHED_REOPEN_RACED_MESSAGE} ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`, status: 409 });
+    expect(mocks.logError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ err: broken, taskId: "task-1" }), expect.any(String));
   });
 
   it("the retry's own refusal is passed through unchanged", async () => {

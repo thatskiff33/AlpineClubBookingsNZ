@@ -31,6 +31,7 @@ import {
   MANUAL_PAYMENT_NOTE_MAX,
   normaliseManualPaymentNote,
 } from "@/lib/manual-subscription-payment";
+import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { GROUP_CANCEL_SETTLED_REFUND_EVENT_REASON } from "@/lib/cancel-card-refund-event-reason";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
@@ -324,9 +325,8 @@ export const UNFINISHED_REOPEN_RACED_MESSAGE = "This refund changed while you we
 /**
  * #5355 (review MEDIUM 2): run a closure door, and if it finds a reopen the old colour left unfinished (an OPEN task
  * still carrying its `dismissalOutcome`, `assertNoUnfinishedReopen`, thrown before the door's claim, so the door wrote
- * nothing), finish that reopen in its own transaction and run the door once more, and only once. A second finding
- * means the task was dismissed and put back by an older server again between the finish and the retry: the door has
- * still written nothing, so the officer is told to refresh (409), never shown a server error.
+ * nothing), finish that reopen in its own transaction and run the door once more, only once. A second finding means an
+ * older server dismissed and put the task back again in between: the door still wrote nothing, so the officer is told to refresh (409).
  */
 export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberId: string, door: () => Promise<T>): Promise<T> {
   try {
@@ -338,10 +338,11 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
   try {
     return await door();
   } catch (error) {
-    if (error instanceof UnfinishedReopenError) throw new ManualBookingPaymentError(withNeverArrivedReread(UNFINISHED_REOPEN_RACED_MESSAGE, invoiceReread), 409);
-    // ALP-1136: the door only says the task is closed, so the officer is told here when its invoice is not read yet.
-    if (invoiceReread && error instanceof ManualBookingPaymentError) throw new ManualBookingPaymentError(withNeverArrivedReread(error.message, invoiceReread), error.status);
-    throw error;
+    if (!invoiceReread && !(error instanceof UnfinishedReopenError)) throw error;
+    // ALP-1136: the app closed it again, so the officer is told here when its invoice is not read yet, whatever stopped the door: no email may follow (ALP-1223).
+    const { message, status } = error instanceof ManualBookingPaymentError ? error : { message: UNFINISHED_REOPEN_RACED_MESSAGE, status: 409 };
+    if (!(error instanceof ManualBookingPaymentError || error instanceof UnfinishedReopenError)) logger.error({ err: error, taskId }, "A refund task's door failed after the app closed the task again");
+    throw new ManualBookingPaymentError(withNeverArrivedReread(message, invoiceReread), status);
   }
 }
 
@@ -354,8 +355,7 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
  * close-out reversed; a debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry
  * says so. ALP-1136: a late transfer's receipt gets its cents back too. But where a newer task may hold the same money, which
  * this release's own reopen refuses, the task is closed again as never arrived instead (`recloseReplacedLateCash`), and its
- * invoice is read again after the commit, as after an officer's own such close. Answers what became of that reading, or null
- * when none was due.
+ * invoice is read again after the commit, as after an officer's own such close. Answers what became of it, null if none was due.
  */
 async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<NeverArrivedReread | null> {
   const { journal } = await resolveBookingDoorClock();

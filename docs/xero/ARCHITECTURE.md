@@ -2564,13 +2564,15 @@ the booking once it is out of Xero. An answer that does not give the invoice's
 cash in full decides nothing and is not read again by itself, so the officer is
 told the same (ALP-1202): the settle's stored answer says so
 (`invoiceCashIncomplete`), whether the door's run or the inbound job finished it
-before the door looked. A reading finished later, and still incomplete, is told
-to the finance contacts instead, in one **Xero Sync Error** email
-(`xero-inbound/never-arrived-reread-alert.ts`, ALP-1223). The inbound cron works
-out what is owed from the finished events, ten minutes after each finished and
-for a week; the door that told its officer to sync takes the same once-ever
-claim, so no email follows. Stated limit: the officer's answer lost after that
-claim, or the claim lost after the answer, tells nobody or tells twice.
+before the door looked. A reading finished later, and still incomplete (or
+finished with no answer stored), is told to the finance contacts instead, in one
+**Xero Sync Error** email (`xero-inbound/never-arrived-reread-alert.ts`,
+ALP-1223). The inbound cron works out what is owed from the finished events, ten
+minutes after each finished and for a week; the door that tells its officer to
+sync takes the same once-ever claim first, so no email follows. Stated limits: if
+that claim could not be written, the email goes as well; if the app stops after
+it, before the officer's answer arrives, nobody is told; and the email still goes
+when the invoice was read in full by something else in the meantime.
 While a deploy or a rollback overlaps, a server on the release before can leave such a task in ways this
 release reads for what they are (`late-cash-older-server.ts`; the migration's
 row in `BLUE_GREEN_MIGRATION_SAFETY.tsv` lists each). A payment that stays in Xero after such a close is left out of the next reading; once it is gone, all the cash

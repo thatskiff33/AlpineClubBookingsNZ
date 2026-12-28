@@ -3613,9 +3613,11 @@ mispricing a booking.
 
   A late transfer's stored reading has one such claim for two writers
   (`neverArrivedRereadToldKey`, ALP-1223): the inbound cron's alert takes it
-  before it sends, and the door that told its officer to sync takes it with no
+  before it sends, and the door that tells its officer to sync takes it with no
   mark, so the sweep never gives that one back. Each is one autocommit write
-  after the event's own commit; whichever lands first, the other finds it held.
+  after the event's own commit. A cron that finds it held sends nothing; the door
+  answers its officer whether or not it won, and the cron leaves a reading to it
+  for ten minutes after it finished.
 
   Reconciled with #4709's give-back of an uncertain claim and the takeover
   callers (`admin-alert-once-takeover.ts`): both delete only a row under their

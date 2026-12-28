@@ -32,6 +32,12 @@ export const NEVER_ARRIVED_REREAD_SOURCE = "late-transfer-never-arrived";
 /** The one claim on telling somebody to sync after a stored reading: the door's to its officer, or the inbound cron's alert (ALP-1223). */
 export const neverArrivedRereadToldKey = (eventId: string): string => `${NEVER_ARRIVED_REREAD_SOURCE}-told:${eventId}`;
 
+/** The payment a stored reading's event names, as `queueNeverArrivedReread` writes it. */
+export function paymentIdOfReread(payload: Prisma.JsonValue): string | null {
+  const paymentId = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.paymentId : null;
+  return typeof paymentId === "string" ? paymentId : null;
+}
+
 /** After the close's claim, in its transaction: one event for each close that won. Takes no lock. */
 export async function queueNeverArrivedReread(tx: Prisma.TransactionClient, task: ClosedTask): Promise<QueuedReread> {
   const nothing = { taskId: task.id, eventId: null };

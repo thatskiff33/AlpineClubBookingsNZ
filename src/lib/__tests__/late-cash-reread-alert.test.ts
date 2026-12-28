@@ -119,14 +119,21 @@ describe("a stored reading a later run finished", () => {
     ["read in full", [answered(IN_FULL)]],
     ["an older server's answer, without the field", [answered({ matchedInternetBankingPayments: 1 })]],
     ["an answer with no bank transfer settle in it", [answered({}, { responsePayload: { handled: false } })]],
-    ["no stored answer", []],
-    ["only a failed attempt's answer", [answered(IN_PART, { status: "FAILED" })]],
     ["read in part, then in full by an officer's Replay", [answered(IN_PART), answered(IN_FULL)]],
   ])("MUTATION: %s: nobody is told", async (_name, operations) => {
     db.operations = operations;
     await expect(cron()).resolves.toBe(0);
     expect(mocks.send).not.toHaveBeenCalled();
     expect(db.cooldowns.size).toBe(0);
+  });
+
+  it.each<[string, Row[]]>([
+    ["no stored answer", []],
+    ["only a failed attempt's", [answered(IN_FULL, { status: "FAILED" })]],
+  ])("MUTATION: finished with %s, so never read: the alert goes, by the invoice's Xero id", async (_name, operations) => {
+    db.operations = operations;
+    await expect(cron()).resolves.toBe(1);
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorMessage: expect.stringMatching(/check of invoice xero-invoice-1 did not get all the money/) }));
   });
 
   it.each<[string, Row]>([
@@ -186,7 +193,7 @@ describe("a stored reading a later run finished", () => {
     db.operations = [answered({}, { responsePayload: { invoiceNumber: null, internetBankingPaymentSync: IN_PART } })];
     mocks.paymentFind.mockResolvedValue(payment);
     await cron();
-    expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorMessage: expect.stringMatching(/invoice xero-invoice-1, .* open the booking it is for and choose/) }));
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorMessage: expect.stringMatching(/check of invoice xero-invoice-1 did .* open the booking it is for and choose/) }));
   });
 });
 
