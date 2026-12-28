@@ -35,7 +35,7 @@ export const slicesOwedAgainOf = (rows: ReadonlyArray<{ idempotencyKey: string; 
  * slice one has just paid is no longer unpaid.
  */
 export function accountedForReader(
-  { recoveryOperations, refunds, dashboardRefundAnswers: answers }: { recoveryOperations: readonly CardRefundOperationRow[]; refunds: readonly RecordedCardRefundRow[]; dashboardRefundAnswers?: readonly CardRefundLiveAnswerRow[] },
+  { recoveryOperations, refunds, dashboardRefundAnswers: answers }: { recoveryOperations: readonly CardRefundOperationRow[]; refunds: readonly RecordedCardRefundRow[]; dashboardRefundAnswers: readonly CardRefundLiveAnswerRow[] },
   /** What is left of each refund a slice is marked with. */
   leftOfMarked: ReadonlyMap<RecordedCardRefundRow, number>,
 ): (row: { operation: CardRefundOperationRow; slices: readonly CardRefundSlice[] }, slice: CardRefundSlice) => boolean {
