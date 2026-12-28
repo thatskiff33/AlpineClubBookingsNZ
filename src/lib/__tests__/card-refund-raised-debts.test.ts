@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { failedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
 import { planPaidBy, planWithoutRefund, raisedDebtKey } from "@/lib/card-refund-part-repaid";
-import { centsMade, centsOnDebts, debtsOfRaisedRow, slicesOwingAgain, type RaisedDebt } from "@/lib/card-refund-raised-debts";
+import { centsMadeBySlice, centsMovedOn, centsOnDebts, debtsOfRaisedRow, slicesOwingAgain, type RaisedDebt } from "@/lib/card-refund-raised-debts";
 import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
 import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { onOwnKeys } from "@/lib/refund-slice-retry-key";
@@ -14,7 +14,7 @@ const X = "re_X";
 const slice = (amountCents: number, over: Partial<RefundAllocationSlice> = {}): RefundAllocationSlice => ({ paymentTransactionId: "charge-1", amountCents, ...over });
 const paidByX = (amountCents: number) => slice(amountCents, { madeRefundId: X });
 const row = (id: string, plan: RefundAllocationSlice[], idempotencyKey = `row-key-${id}`) =>
-  ({ id, idempotencyKey, amountCents: plan.reduce((sum, each) => sum + each.amountCents, 0), allocationPlan: plan });
+  ({ id, idempotencyKey, amountCents: plan.reduce((sum, each) => sum + each.amountCents, 0), allocationPlan: plan, succeededAt: null as Date | null });
 const raisedFor = (refundId: string, plan: RefundAllocationSlice[], id = `raised-${refundId}`) => row(id, plan, buildCardRefundFailedLaterRecoveryKey(refundId));
 
 describe("which slices of the raised row owe one card refund's debt again", () => {
@@ -95,7 +95,8 @@ describe("what a part close leaves owed of a raised row", () => {
 
 describe("the debts a row owes and the rows each came through", () => {
   type Row = ReturnType<typeof row>;
-  const debtsOf = (of: Row, rows: Row[], carriedFrom = new Map<string, string>()) => debtsOfRaisedRow(of, { rows: [...rows, of], payment: undefined, carriedFrom });
+  const debtsOf = (of: Row, rows: Row[], carriedFrom = new Map<string, string>()) =>
+    debtsOfRaisedRow(of, { rows: [...rows, of], payment: undefined, carriedFrom }, new Map(of.allocationPlan.flatMap((each, index) => (each.madeRefundId ? [[index, each.amountCents] as const] : []))));
 
   it("each follows its own chain where the refund that paid them again failed too", () => {
     const raised = raisedFor(X, [slice(8_000, { madeByOperationId: "first", madeRefundId: "re_Z" }), slice(2_000, { madeByOperationId: "second", madeRefundId: "re_Z" })]);
@@ -109,7 +110,7 @@ describe("the debts a row owes and the rows each came through", () => {
   it("puts what was paid since first", () => {
     const raised = raisedFor(X, [slice(8_000, { madeByOperationId: "first" }), slice(2_000, { madeByOperationId: "second", madeRefundId: "re_Z" })]);
     expect(debtsOf(raised, [row("first", [paidByX(8_000)]), row("second", [paidByX(2_000)])])).toEqual([
-      { amountCents: 2_000, makers: ["second"], madeRefundId: "re_Z" },
+      { amountCents: 2_000, makers: ["second"], made: true },
       { amountCents: 8_000, makers: ["first"] },
     ]);
   });
@@ -117,8 +118,26 @@ describe("the debts a row owes and the rows each came through", () => {
   it("puts what moved on with a refund that failed too behind what is still paid, and before what is unpaid", () => {
     const raised = raisedFor(X, [slice(1_000, { madeByOperationId: "first" }), slice(2_000, { madeByOperationId: "first", madeRefundId: "re_Z" }), slice(4_000, { madeByOperationId: "first", madeRefundId: "re_Y" })]);
     const debts = debtsOf(raised, [row("first", [paidByX(7_000)]), raisedFor("re_Z", [slice(2_000, { madeByOperationId: raised.id })])]);
-    expect(debts.map(({ amountCents, madeRefundId, moved }) => [amountCents, madeRefundId, moved])).toEqual([[4_000, "re_Y", undefined], [2_000, "re_Z", true], [1_000, undefined, undefined]]);
-    expect(centsMade(debts)).toEqual({ paidCents: 4_000, movedCents: 2_000 });
+    expect(debts.map(({ amountCents, made, moved }) => [amountCents, made, moved])).toEqual([[4_000, true, undefined], [2_000, undefined, true], [1_000, undefined, undefined]]);
+    expect(centsMovedOn(debts)).toBe(2_000);
+  });
+
+  it("puts one a recorded refund counts on first though it is not marked, but for a refund first recorded after a bank payment closed the row", () => {
+    const CLOSED = new Date("2026-06-25T00:00:00.000Z");
+    const plan = [slice(8_000, { madeByOperationId: "first" }), slice(2_000, { madeByOperationId: "second" })];
+    const raised = { ...raisedFor(X, plan), type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 5, stripeKeyPrefix: null, bookingId: "b-1", paymentTransactionId: null, createdAt: new Date("2026-06-20T00:00:00.000Z"), succeededAt: CLOSED };
+    const madeOn = (createdAt: Date) => ({
+      id: "p-1", refundedAmountCents: 2_000, dashboardRefundAnswers: [], transactions: [], recoveryOperations: [raised],
+      refunds: [{ stripeRefundId: "re_Y", paymentTransactionId: "charge-1", amountCents: 2_000, status: "succeeded", stripeCreatedAt: createdAt, createdAt }],
+    }) as never;
+    const inTime = madeOn(new Date("2026-06-24T00:00:00.000Z"));
+    const late = madeOn(new Date("2026-06-26T00:00:00.000Z"));
+    expect(centsMadeBySlice(inTime, raised, true)).toEqual(new Map([[1, 2_000]]));
+    expect(centsMadeBySlice(late, raised, true)).toEqual(new Map());
+    expect(centsMadeBySlice(late, raised)).toEqual(new Map([[1, 2_000]]));
+    expect(centsMadeBySlice(late, { ...raised, id: "another" })).toEqual(new Map());
+    expect(centsMadeBySlice(undefined, raised)).toEqual(new Map());
+    expect(debtsOfRaisedRow(raised, { rows: [raised], payment: inTime, carriedFrom: new Map() }, centsMadeBySlice(inTime, raised)).map(({ amountCents, made }) => [amountCents, made])).toEqual([[2_000, true], [8_000, undefined]]);
   });
 
   it("ends where two rows name each other, and has no chain where no row made the refund", () => {
@@ -139,7 +158,7 @@ describe("the debts a row owes and the rows each came through", () => {
     it("each is the debt it was carried as, in whatever order, through a cut and a second close", () => {
       const rest = restOf(raised, [slice(2_000, debtOf(raised, 1)), slice(7_000, { ...debtOf(raised, 0), madeRefundId: "re_Z" })]);
       expect(debtsOf(rest, [...makers, raised], linked([rest, raised]))).toEqual([
-        { amountCents: 7_000, makers: [raised.id, "first"], madeRefundId: "re_Z" },
+        { amountCents: 7_000, makers: [raised.id, "first"], made: true },
         { amountCents: 2_000, makers: [raised.id, "second"] },
       ]);
       // The row it came off was cut before that close: each piece is still the debt it was cut from.
@@ -156,7 +175,7 @@ describe("the debts a row owes and the rows each came through", () => {
       const rest = restOf(raised, [slice(8_000, debtOf(raised, 0)), slice(2_000, { ...debtOf(raised, 1), madeRefundId: "re_Z" })]);
       const again = raisedFor("re_Z", [slice(2_000, { madeByOperationId: "rest" })]);
       expect(debtsOf(again, [...makers, raised, rest], linked([rest, raised]))).toEqual([{ amountCents: 2_000, makers: ["rest", raised.id, "second"] }]);
-      expect(centsMade(debtsOf(rest, [...makers, raised, again], linked([rest, raised])))).toEqual({ paidCents: 0, movedCents: 2_000 });
+      expect(debtsOf(rest, [...makers, raised, again], linked([rest, raised])).map(({ made, moved }) => [made, moved])).toEqual([[undefined, true], [undefined, undefined]]);
     });
 
     it("is the row's one debt where it names none, and ends at a row that is gone", () => {

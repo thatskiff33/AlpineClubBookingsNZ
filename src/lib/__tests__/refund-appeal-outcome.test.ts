@@ -1066,6 +1066,10 @@ describe("a failed refund that had paid more than this appeal", () => {
       expect(await read([FIRST, SECOND], onRest(restOwing(null, "two", ended), { refunds, back: 2_000, tasks: [last] }))).toEqual([[4_000, 0, 4_000], [2_000, 0, 0]]);
     });
 
+    it("MUTATION: one that counts there by its amount, not marked yet, is the debt's it fills", async () => {
+      expect(await read([FIRST, SECOND], onRest(restOwing(null, null), { refunds: [byCard("two", 2_000)], back: 2_000 }))).toEqual([[1_000, 7_000, 0], [2_000, 0, 0]]);
+    });
+
     it.each([["one", 7_000, [1_000, 7_000, 0], [2_000, 0, 0]], ["two", 2_000, [8_000, 0, 0], [0, 2_000, 0]]] as const)("MUTATION: both paid by card and refund %s failed too: only its debt is owed, under its own appeal", async (name, cents, one, two) => {
       const refunds = [byCard("one", 7_000, name === "one" ? "failed" : "succeeded"), byCard("two", 2_000, name === "two" ? "failed" : "succeeded")];
       const again = raisedAgain(name, cents, { allocationPlan: [owes(cents, { madeByOperationId: "rest" })] });

@@ -22,7 +22,7 @@ import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-const
 import { prisma } from "@/lib/prisma";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
-import { centsMade, centsOnDebts, debtsOfRaisedRow } from "@/lib/card-refund-raised-debts";
+import { centsMadeBySlice, centsOnDebts, debtsOfRaisedRow } from "@/lib/card-refund-raised-debts";
 import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { paidAnotherWayCloseCents } from "@/lib/paid-another-way-close-cents";
 import type { FailedLaterCardRefund, PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
@@ -277,9 +277,13 @@ async function readSinceClosed(
     return { ...place, dated: refund.createdAt.getTime() <= closedAt };
   };
   const pool = [...standings.map(({ row }) => row), ...failed, ...rests];
-  const owing = [...failed, ...rests].map((row) => ({
-    row,
-    debts: debtsOfRaisedRow(row, { rows: pool, payment: paymentOf(row), carriedFrom }).map((debt) => ({ ...debt, place: placeOf(row.id, debt.makers) })),
+  // An undone match's row first: where our own late refund came after a bank payment closed it and then failed, two rows tell that debt.
+  const isUndone = (row: CancelCardRefundRow) => restKind.get(row.id) === "undone-answer";
+  const owing = await Promise.all([...rests.filter(isUndone), ...failed, ...rests.filter((row) => !isUndone(row))].map(async (row) => {
+    const { state, record } = await cardRefundRowState(row, store);
+    const bySlice = centsMadeBySlice(paymentOf(row), row, record !== undefined);
+    const debts = debtsOfRaisedRow(row, { rows: pool, payment: paymentOf(row), carriedFrom }, bySlice).map((debt) => ({ ...debt, place: placeOf(row.id, debt.makers) }));
+    return { row, state, record, debts, made: [...bySlice.values()].reduce((sum, cents) => sum + cents, 0) };
   }));
   const sumOf = (cents: ReadonlyArray<{ amountCents: number }>) => cents.reduce((sum, each) => sum + each.amountCents, 0);
   const debtsOff = (rowId: string, onRest: boolean) => sumOf(owing.filter(({ row }) => restKind.has(row.id) === onRest).flatMap(({ debts }) => debts).filter(({ makers }) => makers[0] === rowId));
@@ -287,13 +291,11 @@ async function readSinceClosed(
   const parts: FailedLaterCardRefund[] = [];
   const stillOwed: Array<NonNullable<PaidAnotherWayClose["stillOwed"]>> = [];
   let madeCents = paidAnotherWay.reduce((sum, { row }) => sum + madeOf(row), 0) + sumOf(owing.flatMap(({ debts }) => debts).filter(({ place }) => place?.first && place.root.record));
-  for (const { row, debts } of owing) {
+  for (const { row, state, record, debts, made } of owing) {
     const places = debts.flatMap(({ place }) => place ?? []);
     if (places.length === 0) continue;
-    const { state, record } = await cardRefundRowState(row, store);
     // The row from its front (`debtsOfRaisedRow`): what the card made of it, what moved on with a refund that failed too, what is
     // its own to say (owed, or closed), and what a part close or an Undo carried off it. Each but the last two is told where it went.
-    const made = restKind.has(row.id) ? madeOf(row) : centsMade(debts).paidCents;
     const behind = made + debtsOff(row.id, false);
     const main = Math.max(0, row.amountCents - behind - debtsOff(row.id, true));
     const told = record ? paidAnotherWayCloseCents(record, main) : undefined;

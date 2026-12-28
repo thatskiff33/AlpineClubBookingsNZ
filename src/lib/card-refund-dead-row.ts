@@ -24,6 +24,7 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
@@ -152,8 +153,8 @@ export function deadCardRefundRowKind(operation: { type: string; idempotencyKey:
  */
 export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operationId: string): DeadCardRefundStillOwed {
   const own = cardRefundSlicesByOperation(payment).find(({ operation }) => operation.id === operationId);
-  const plan = own && raisedForAPerson(own.operation.idempotencyKey) ? parseRefundAllocationPlan(own.operation.allocationPlan) : null;
-  const unsent = (own?.slices ?? []).map((slice, index) => ({ ...slice, planned: plan && plan.length > 1 ? plan[index] : undefined })).filter((slice) => unsentSliceCents(slice) > 0);
+  const plan = own ? parseRefundAllocationPlan(own.operation.allocationPlan) : null;
+  const unsent = (own?.slices ?? []).map((slice, index) => ({ ...slice, carried: own && plan ? carriedDebtOf(own.operation.idempotencyKey, plan, plan[index]) : {} })).filter((slice) => unsentSliceCents(slice) > 0);
   const ownCents = unsent.reduce((sum, slice) => sum + unsentSliceCents(slice), 0);
   return {
     ownCents,
@@ -167,7 +168,7 @@ export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operatio
       paymentTransactionId: slice.paymentTransactionId,
       amountCents: unsentSliceCents(slice),
       ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}),
-      ...(own && slice.planned ? { carriedDebt: raisedDebtKey(own.operation.idempotencyKey, slice.planned) } : {}),
+      ...slice.carried,
     })),
   };
 }
@@ -230,6 +231,11 @@ export function deadCardRefundToSettle(payment: DeadCardRefundPayment, operation
 /** A failed-later row or a still-owed one (a part close's rest, or a closed match undone, #5535): raised dead for a person (`tryCardAgainRefusal`). */
 function raisedForAPerson(idempotencyKey: string): boolean {
   return cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedSource(idempotencyKey) !== null;
+}
+
+/** `INV-SSOT` (ALP-1203): which debt of its row a slice is carried off as, by a part close or an Undo. Nothing where the row owed only one. */
+export function carriedDebtOf(rowKey: string, plan: readonly RefundAllocationSlice[], slice: RefundAllocationSlice | undefined): { carriedDebt?: string } {
+  return slice && plan.length > 1 && raisedForAPerson(rowKey) ? { carriedDebt: raisedDebtKey(rowKey, slice) } : {};
 }
 
 /**

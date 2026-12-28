@@ -388,6 +388,17 @@ describe("what the list and the email say of a match", () => {
       expect(also).toMatchObject({ refusal: null, amountCents: 8_000, closedPlan: [{ amountCents: 3_000, owedAgain: true }, { amountCents: 5_000, owedAgain: true }], owedSlices: [{ amountCents: 3_000 }, { amountCents: 5_000 }], idempotencyKey: "card_refund_still_owed_answer-ans1_op-1" });
     });
 
+    it("MUTATION: says which debt each slice is where the row it leaves owed several debts, and only there", () => {
+      const plan = [["first", 3_000], ["second", 5_000]].map(([madeByOperationId, amountCents]) => ({ paymentTransactionId: "txn-1", amountCents, madeByOperationId, madeRefundId: "re_dash" }));
+      const debts = (allocationPlan: object[], idempotencyKey = "card_refund_still_owed_close-1") => {
+        const undone = closedMatchUndo(payment({ recoveryOperations: [row({ idempotencyKey, allocationPlan: allocationPlan as never })] }), { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash", alsoPaid: true }, { now: NOW, reservedCents: 0, cameOff: [] });
+        return "owedSlices" in undone ? undone.owedSlices.map(({ carriedDebt }) => carriedDebt) : undone;
+      };
+      expect(debts(plan)).toEqual(["card_refund_still_owed_close-1_txn-1_3000", "card_refund_still_owed_close-1_txn-1_5000"]);
+      expect(debts([{ ...plan[0], amountCents: 8_000 }])).toEqual([undefined]);
+      expect(debts(plan, "payment_recovery_modification_refund_mod-1")).toEqual([undefined, undefined]);
+    });
+
     it("MUTATION: refuses once the rest was sent, on a closed row and on one still open, in the Undo's own words", () => {
       for (const over of [{}, openRow]) expect(standing(cutRow(over, "re_app"))).toEqual(refused("$30.00 has already gone back to the card, so this answer cannot be undone."));
     });

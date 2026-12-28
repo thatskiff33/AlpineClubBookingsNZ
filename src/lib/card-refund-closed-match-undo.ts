@@ -9,7 +9,7 @@
  */
 import { refundPlanWithoutMark } from "@/lib/card-refund-dashboard-answer-release";
 import { restByItsRow } from "@/lib/card-refund-answer-undo";
-import { deadCardRefundRowKind, deadCardRefundStillOwed, deadCardRefundToSettle, paidAnotherWayRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { carriedDebtOf, deadCardRefundRowKind, deadCardRefundStillOwed, deadCardRefundToSettle, paidAnotherWayRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { buildCardRefundOwedAfterUndoRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
@@ -266,7 +266,7 @@ export function closedMatchUndo(
   if (paidBy !== null && (folded !== null || paidBy.owedElsewhere.length === 0 || marksAnotherDebtOwed(paidBy))) return { refusal: closedMatchPaidByAnother(paidBy) };
   const owed = folded?.owed ?? [slice];
   const closedPlan = folded?.closed ?? refundPlanWithoutMark(plan, match.stripeRefundId).map((each, index) => (index === sliceIndex ? { ...each, owedAgain: true as const } : each));
-  const amountCents = owed.reduce((sum, each) => sum + each.amountCents, 0);
+  const amountCents = refundSliceCents(owed);
   const owedSlices = owed.map((each): RefundAllocationSlice => ({
     paymentTransactionId: each.paymentTransactionId,
     amountCents: each.amountCents,
@@ -275,6 +275,7 @@ export function closedMatchUndo(
     // For the version before this one, if a deploy is rolled back: it finds a bank close of this row only by its maker, and
     // would else send the member the closed row's own refund again when that one fails. `rowsRaisedFor` skips it here.
     madeByOperationId: operation.id,
+    ...carriedDebtOf(operation.idempotencyKey, closedPlan, each),
     ...paidBy?.mark,
   }));
   const idempotencyKey = buildCardRefundOwedAfterUndoRecoveryKey(match.answerId, match.alsoPaid ? operation.id : undefined);

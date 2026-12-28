@@ -66,7 +66,7 @@
 import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { centsMade, centsOnDebts, debtsOfRaisedRow, type RaisedDebt } from "@/lib/card-refund-raised-debts";
+import { centsMadeBySlice, centsMovedOn, centsOnDebts, debtsOfRaisedRow, type RaisedDebt } from "@/lib/card-refund-raised-debts";
 import { backingOfCardRefundRows } from "@/lib/card-refund-row-unbacked";
 import { carriedToOf, readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
@@ -325,7 +325,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
     for (const row of payment.recoveryOperations) {
       const refundId = cardRefundFailedLaterRefundId(row.idempotencyKey);
       if (refundId === null && !carriedFrom.has(row.idempotencyKey)) continue;
-      const debts = debtsOfRaisedRow(row, { rows: payment.recoveryOperations, payment, carriedFrom });
+      const debts = debtsOfRaisedRow(row, { rows: payment.recoveryOperations, payment, carriedFrom }, centsMadeBySlice(owing, row));
       debtsById.set(row.id, debts);
       if (refundId !== null) failedLater.set(refundId, { row, debts });
     }
@@ -427,7 +427,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       const unsentOf = (operations: ReadonlyArray<{ id: string }>) =>
         operations.reduce((sum, { id }) => sum + share(id, (owedByRow.get(id) ?? 0) - (madeWithin.get(id) ?? 0)), 0);
       const madeOf = (id: string) => cardRefundMadeForOperation(owing, id).madeCents;
-      const behindMade = (id: string) => madeOf(id) + centsMade(debtsById.get(id) ?? []).movedCents;
+      const behindMade = (id: string) => madeOf(id) + centsMovedOn(debtsById.get(id) ?? []);
       const open = rows.filter((row) => row.status !== PaymentRecoveryOperationStatus.SUCCEEDED);
       const audited = unqueued.get(request.id);
       const auditedCents = audited ? unsentOf([audited]) : 0;
