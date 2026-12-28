@@ -5666,6 +5666,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **Stripe is read before the transaction.** Unreadable, an answer that sends
   records nothing. A row "Try the card again" would refuse stays held; the
   answer stands.
+- **No row closes with its rest unsent**, even where its charge holds no more.
 - **The rest, never the whole**, is owed, refunded, journalled, sent to Xero and
   told to the member.
 - **Undo** puts the slice back whole until its rest is sent, or may have been
