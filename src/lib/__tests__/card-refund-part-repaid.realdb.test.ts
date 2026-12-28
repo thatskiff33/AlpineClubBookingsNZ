@@ -437,7 +437,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       const { refundPlanOrRetryRefusals } = await import("@/lib/refused-card-refund-retry");
       const operation = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: f.id } });
       const late = { status: "succeeded", slice: plan[1]!, refundId: "re_late", paymentIntentId: paid.charge.intentId };
-      await refundPlanOrRetryRefusals({ operation: { ...operation, allocationPlan: plan }, plan, format: await clubFormat.getClubFormat(), refund: async () => ({ refunds: [late] }) });
+      await refundPlanOrRetryRefusals({ operation, plan, format: await clubFormat.getClubFormat(), refund: async () => ({ refunds: [late] }) });
       expect(await planOf(f.id)).toEqual([named[0], { ...named[1], madeRefundId: "re_late" }]);
       expect((await rowOf(f.id)).status).toBe("SUCCEEDED");
     });

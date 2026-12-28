@@ -133,6 +133,10 @@ describe("what the failed-later writer reads for it", () => {
     expect((await reads()).owed).toEqual(owes(7_000));
   });
 
+  it("MUTATION: the failed refund takes nothing off its own, though its row still says it went out", async () => {
+    expect((await reads({ refunds: [recorded(X, 7_000)] })).owed).toEqual(owes(7_000));
+  });
+
   it("MUTATION: another refund an officer named it for still pays its share there, and one that has failed does not", async () => {
     const both = [...answer(), ...answer({ stripeRefundId: "re_Y" })];
     const withY = async (cents: number, status?: string) => (await reads({ answers: both, refunds: [recorded(X, 7_000, "failed"), recorded("re_Y", cents, status)] })).owed;
