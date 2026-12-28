@@ -110,9 +110,10 @@ the bank statement shows more money than it is for.
 When you close the task the app reads the invoice from Xero again, so a real
 payment that has already replaced the mistake gets its task straight away. If
 Xero couldn't be reached, the app says it has not finished and tries again by
-itself, even after a restart. It does not tell you if that later try gets only
-part of the answer, so if no new task appears and you still expect a real
-payment, choose **Sync from Xero now** on the booking. If the task is an older
+itself, even after a restart. If that later try gets only part of the answer,
+the finance contacts get one **Xero Sync Error** email, usually within half an
+hour of it: check the invoice in Xero, then open the booking and choose **Sync
+from Xero now**. If the task is an older
 one, raised before the app recorded which payments it was for, the app does not
 read the invoice and says so. Take the mistake out of Xero, then open the
 booking and choose **Sync from Xero now**. If Xero answered but did not say in

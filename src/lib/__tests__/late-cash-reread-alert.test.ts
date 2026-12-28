@@ -31,7 +31,7 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: async ({ where }: { where: { id: string } }) => db.events.find((row) => row.id === where.id) ?? null,
     },
     xeroSyncOperation: {
-      findFirst: async ({ where }: { where: Row }) => db.operations.findLast((row) => matchesWhere(row, where)) ?? null,
+      findFirst: async ({ where }: { where: Row }) => db.operations.filter((row) => matchesWhere(row, where)).at(-1) ?? null,
     },
     alertCooldown: {
       findMany: async ({ where }: { where: Row }) => [...db.cooldowns.values()].filter((row) => matchesWhere(row, where)),
@@ -109,9 +109,10 @@ describe("a stored reading a later run finished", () => {
       errorMessage: expect.stringMatching(/Check the invoice in Xero, then open the booking \(https?:\S+\/bookings\/booking-1\) and choose "Sync from Xero now"\./),
       timestamp: ago(20 * MINUTE),
     });
-    expect(mocks.paymentFind).toHaveBeenCalledExactlyOnceWith({ where: { id: "payment-1" }, select: { bookingId: true } });
     await expect(cron()).resolves.toBe(0);
     expect(mocks.send).toHaveBeenCalledTimes(1);
+    // The next run finds it told before reading anything about it.
+    expect(mocks.paymentFind).toHaveBeenCalledExactlyOnceWith({ where: { id: "payment-1" }, select: { bookingId: true } });
   });
 
   it.each<[string, Row[]]>([
