@@ -616,11 +616,7 @@ describe("bed allocation lock topology", () => {
 
   it("status-guards every cross-lodge waitlist unwind before reconciliation", () => {
     const text = source("src/lib/waitlist-cross-lodge.ts");
-    const revert = between(
-      text,
-      "async function revertOfferToWaitlisted",
-      "const CROSS_LODGE_MINIMUM_STAY_ERROR",
-    );
+    const revert = source("src/lib/waitlist-offer-revert.ts");
     expectInOrder(revert, [
       "booking.updateMany",
       "status: BookingStatus.WAITLIST_OFFERED",

@@ -11,11 +11,13 @@ import {
 
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), count: vi.fn(),
-  cooldownUpdate: vi.fn(), cooldownCreate: vi.fn(), send: vi.fn(), recheck: vi.fn(),
+  cooldownUpdate: vi.fn(), cooldownCreate: vi.fn(), send: vi.fn(), recheck: vi.fn(), readings: vi.fn(), answer: vi.fn(), inboundCycle: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   bookingEvent: { findMany: mocks.findMany, findUnique: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany, count: mocks.count },
-  alertCooldown: { updateMany: mocks.cooldownUpdate, create: mocks.cooldownCreate },
+  alertCooldown: { updateMany: mocks.cooldownUpdate, create: mocks.cooldownCreate, findMany: async () => [] },
+  xeroInboundEvent: { findMany: mocks.readings }, // ALP-1223's readings: `late-cash-reread-alert.test.ts`
+  xeroSyncOperation: { findFirst: mocks.answer },
 } }));
 // The recheck itself is proven in `uncounted-note-excess.test.ts` and against real PostgreSQL; here, what the sender does with it.
 vi.mock("@/lib/xero-inbound/uncounted-note-excess", () => ({ recheckUncountedNoteExcess: mocks.recheck }));
@@ -49,7 +51,7 @@ const delivery = () => raiseCashSettlementAlert({
 });
 const cron = () => runXeroCronTaskList(["inbound"], {
   isModuleEnabled: async () => true, isConnected: async () => true, recordCronRun: vi.fn(),
-  tasks: { runXeroInboundReconciliationCycle: vi.fn().mockResolvedValue({}) },
+  tasks: { runXeroInboundReconciliationCycle: mocks.inboundCycle },
 });
 
 beforeEach(() => {
@@ -80,6 +82,8 @@ beforeEach(() => {
     return { count: 1 };
   });
   mocks.send.mockResolvedValue("sent");
+  mocks.readings.mockResolvedValue([]);
+  mocks.inboundCycle.mockResolvedValue({});
   mocks.recheck.mockImplementation(async (marker) => marker.snapshot);
 });
 
@@ -93,6 +97,21 @@ it("the existing inbound cron retries a failed delivery without another invoice 
   expect(snapshot.alertSentAt).toBe("2026-07-01T00:11:00.000Z");
   await cron();
   expect(mocks.send).toHaveBeenCalledTimes(2);
+});
+
+it.each<[string, () => void]>([
+  ["the finished readings cannot be listed", () => mocks.readings.mockRejectedValue(new Error("connection dropped"))],
+  ["one reading's answer cannot be read", () => {
+    mocks.readings.mockResolvedValue([{ id: "event-1", correlationKey: "key-1", resourceId: "invoice-1", payload: {}, processedAt: new Date("2026-06-30T23:00:00Z") }]);
+    mocks.answer.mockRejectedValue(new Error("connection dropped"));
+  }],
+])("MUTATION (ALP-1223): %s: the settlement-figure alert still goes, before that pass, and the inbound cycle still runs", async (_name, breakPass) => {
+  breakPass();
+  await cron();
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  expect(snapshot.alertSentAt).not.toBeNull();
+  expect(mocks.send.mock.invocationCallOrder[0]).toBeLessThan(mocks.readings.mock.invocationCallOrder[0]!);
+  expect(mocks.inboundCycle).toHaveBeenCalledTimes(1);
 });
 
 it("selects only unsent settlement markers older than the in-flight window", async () => {

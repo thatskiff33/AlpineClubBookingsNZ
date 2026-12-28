@@ -358,15 +358,28 @@ recovers, just before it sends an offer email the first attempt never sent.
 It takes `lock(1)` because every writer of an offer's lifecycle does (the
 offer pass, `expireStaleOffers`, the same-lodge confirm and its revert, the
 cross-lodge confirm's three phases and its reverts, the past-date cancel, the
-admin force-confirm and return to the waitlist), then the booking's own lodge
-key through `acquireLodgeCapacityLock`, the key the expiry and the confirm take
-for the same offer (`INV-LOCK-002`). It re-reads the offer after both and
-claims with one `updateMany` guarded on `WAITLIST_OFFERED`, the offer's
+admin force-confirm and return to the waitlist), then up to two lodge keys
+through `acquireLodgeCapacityLock`, in sorted order (`INV-LOCK-002`): the
+booking's own, which the expiry and the confirm take for the same offer and
+which the revert below needs for its beds, and the offered lodge's (ALP-1221).
+Switching a lodge off holds that lodge's key
+(`src/app/api/admin/lodges/[id]/route.ts`), so the offered lodge cannot close
+between the restart's read of `Lodge.active` and its commit. The booking's lodge
+never changes, and its offered lodge changes only under `lock(1)`, so the ids
+read before the lodge keys still hold after them. It re-reads the offer after
+the keys and claims with one `updateMany` guarded on `WAITLIST_OFFERED`, the offer's
 `waitlistOfferedAt` and its original deadline (`waitlistOfferExpiresAt` of the
 offer time), so it moves a deadline at most once per offer, writing only
 `waitlistOfferExpiresAt` (and Prisma's `updatedAt`). A lost claim writes and
-sends nothing. The club's timezone and the sweep's clock are passed in; no
-settings read, provider call or new key. The "No emails" switch is set
+sends nothing. When the offered lodge is switched off it does not restart: it
+runs the cross-lodge confirm's revert (`revertOfferToWaitlisted`,
+`waitlist-offer-revert.ts`), whose `updateMany` is guarded on the status, the
+offer's fields and `updatedAt` as just read. A lost revert throws, so nothing
+is written and the notice stays owed: an edit outside `lock(1)` may have moved
+only `updatedAt`, leaving the offer live. The club's timezone and the sweep's
+clock are passed in; no provider call or new key, and the one settings read is
+the put-back's: its bed reconciliation asks, through the same transaction,
+whether the bed allocation module is on. The "No emails" switch is set
 without `lock(1)`, so the re-read of it can be stale by a moment: the only
 effect is an extended window for an email then withheld. Whether the owner's
 address can be emailed at all (not a placeholder, not on the email block
@@ -398,7 +411,8 @@ the entry beside the new booking. Each later phase therefore re-reads the row
 under its locks and, when every other column still equals the first phase's
 read, claims on the two columns the restart writes as they now stand
 (`offerSnapshotAcrossWindowRestart`, `waitlist-offer-epoch.ts`). Any other
-change still fails the claim, as before. The same-lodge confirm and the admin
+change still fails the claim, as before, and that includes the restart putting
+an unsent offer back on the waitlist, as an expiry between the phases does. The same-lodge confirm and the admin
 force-confirm and return-to-waitlist routes claim inside the transaction that
 re-read the row, so a restart cannot fall between their read and their claim.
 
@@ -3689,6 +3703,14 @@ mispricing a booking.
   is sent). No advisory key, tier or order (INV-LOCK-001, INV-LOCK-002); this
   entry is the site's registration (INV-LOCK-003). The provider call stays
   after the commit, outside the transaction.
+
+  A late transfer's stored reading has one such claim for two writers
+  (`neverArrivedRereadToldKey`, ALP-1223): the inbound cron's alert takes it
+  before it sends, and the door that tells its officer to sync takes it with no
+  mark, so the sweep never gives that one back. Each is one autocommit write
+  after the event's own commit. A cron that finds it held sends nothing; the door
+  answers its officer whether or not it won, and the cron leaves a reading to it
+  for ten minutes after it finished.
 
   Reconciled with #4709's give-back of an uncertain claim and the takeover
   callers (`admin-alert-once-takeover.ts`): both delete only a row under their
