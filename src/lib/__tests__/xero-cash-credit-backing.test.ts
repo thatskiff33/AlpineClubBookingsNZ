@@ -31,6 +31,8 @@ interface StubOptions {
   grants?: Row[];
   /** Called on each read of the slices, so a test can change them between reads. */
   onSliceRead?: (read: number) => void;
+  /** Called on each read of the holders' lots, so a test can move a lot before it. */
+  onLotRead?: (read: number) => void;
 }
 
 /** Rows as an ascending `orderBy` returns them; as given without one, or for keys these rows leave out. */
@@ -42,6 +44,7 @@ function inOrder(rows: Row[], orderBy: Record<string, "asc">[] | undefined): Row
 
 function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
   let sliceReads = 0;
+  let lotReads = 0;
   const requests = (options.grants ?? []).map((row) => ({ xeroCashCreditId: null, overlapGrantRequestId: null, overlapXeroCashCreditId: null, overlapWithdrawnAt: null, ...row }));
   const pick = (rows: Row[], where: unknown) => rows.filter((row) => matchesWhere(row, where as Record<string, unknown>));
   const sum = (rows: Row[], by: string[], field: string) => {
@@ -52,6 +55,8 @@ function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
   return {
     memberCredit: {
       findMany: async ({ where, distinct, orderBy }: { where: unknown; distinct?: string[]; orderBy?: Record<string, "asc">[] }) => {
+        // Only the read of who holds what asks for distinct members.
+        if (!distinct) options.onLotRead?.(++lotReads);
         const rows = inOrder(pick(credits, where), orderBy);
         return distinct ? [...new Map(rows.map((r) => [r.memberId, { memberId: r.memberId }])).values()] : rows;
       },
@@ -155,6 +160,25 @@ describe("loadXeroCashCreditBacking: a slice that changes between its reads (#52
   it("gives up, changing nothing, when the slices keep changing", async () => {
     const slices = [slice("lot-1", 1_000, null, READ_AT)];
     const db = stub(credits, slices, { onSliceRead: (read) => Object.assign(slices[0]!, { generation: read }) });
+    await expect(loadXeroCashCreditBacking(db, ["P"])).rejects.toBeInstanceOf(XeroCashCreditBackingChangedError);
+  });
+});
+
+describe("loadXeroCashCreditBacking: a holder merged away between its reads (ALP-1212)", () => {
+  it("reads the holders again when a merge moves a lot before the lots are read, so its cents are never missed", async () => {
+    const credits = [lot("lot-1", "lee", 15_000, "P")];
+    const backing = (await loadXeroCashCreditBacking(stub(credits, [], {
+      onLotRead: (read) => {
+        if (read === 1) credits[0]!.memberId = "max";
+      },
+    }), ["P"])).get("P")!;
+    expect([...backing.freeCentsByMember]).toEqual([["max", 15_000]]);
+    expect(backedCentsXeroHolds(backing)).toBe(15_000);
+  });
+
+  it("gives up, changing nothing, when the holders change on every read", async () => {
+    const credits = [lot("lot-1", "lee", 15_000, "P")];
+    const db = stub(credits, [], { onLotRead: (read) => Object.assign(credits[0]!, { memberId: `survivor-${read}` }) });
     await expect(loadXeroCashCreditBacking(db, ["P"])).rejects.toBeInstanceOf(XeroCashCreditBackingChangedError);
   });
 });

@@ -5241,7 +5241,8 @@ call in a transaction).
 - Pinned by `member-credit.test.ts`, `admin-credit-deduction-plan.test.ts`,
   `xero-cash-credit-mismatches.test.ts`,
   `xero-cash-credit-backing.test.ts`,
-  `xero-cash-credit-conversion-race.realdb.test.ts` and
+  `xero-cash-credit-conversion-race.realdb.test.ts`,
+  `xero-cash-credit-holder-merge-race.realdb.test.ts` and
   `xero-cash-credit-own-money-grant.realdb.test.ts`.
 
 ## INV-PAY-174

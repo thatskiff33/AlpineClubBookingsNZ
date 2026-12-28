@@ -9009,7 +9009,7 @@ pass under their own key.
 | `lockMemberCreditLedger(memberId)` | first statement of the approval transaction, as every adjustment's |
 | Request re-read and status checks | under the member key |
 | `lockXeroCashCreditDocument(id)` | after them, the last key taken; shared with the receipt stamp |
-| Cap | under both keys: `loadXeroCashCreditBacking` reads every lot and slice on the document, whichever member holds it, the slices before and after the lots until both reads agree; a slice whose allocation was stamped after the read began counts as unallocated; approved and pending own-money grants are held back |
+| Cap | under both keys: `loadXeroCashCreditBacking` reads every lot and slice on the document, whichever member holds it, the slices and the holders before and after the lots until both reads of each agree; a slice whose allocation was stamped after the read began counts as unallocated; approved and pending own-money grants are held back |
 | Claim | the request's guarded PENDING -> APPROVED `updateMany`, then the backed lot; no Xero operation is queued |
 
 No global or lodge key (`INV-LOCK-001`): nothing here changes a booking or
@@ -9021,12 +9021,19 @@ lowers what the grant holds back (#5682), under the member key, and one whose
 Xero correction is queued frees nothing until it completes; the spend's stamp and the return's clear land after
 their Xero calls, so a stale read is either covered by the stamp-time rule or
 reads Xero low, which only refuses more. An officer's backed deduction
-(`reserveNotedCreditDeduction`, member key) only lowers it. A merge moves rows
-without changing the sum. Registered in `advisory-lock-guard.test.ts`'s scoped
+(`reserveNotedCreditDeduction`, member key) only lowers it. A merge moves the
+credit without changing the sum, but it takes only its two members' credit keys
+(`tryLockMemberCreditLedgers`), never the document's, so one that does not
+include the credited member can commit after the holders are read and before
+their lots are: hence the second read of the holders (ALP-1212), which finds
+the merged-away member gone. Registered in `advisory-lock-guard.test.ts`'s scoped
 inventory (`INV-LOCK-003` registers only global-key sites). Proved against real
 PostgreSQL by `xero-cash-credit-conversion-race.realdb.test.ts`: two approvals
 at once that fit, two that do not (one is refused, nothing is over-converted),
-and an approval that waits while another transaction holds the document key.
+and an approval that waits while another transaction holds the document key;
+and by `xero-cash-credit-holder-merge-race.realdb.test.ts`: a merge committing
+between the two reads, against an approval, a request and the finance page, and
+the same merge refused while either of its members is being credited.
 
 **An own-money grant against a conversion.** All earlier own-money grants,
 including receipt grants, hold back their amount, less deductions of their own
