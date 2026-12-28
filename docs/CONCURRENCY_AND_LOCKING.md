@@ -2945,8 +2945,9 @@ Counterpart analysis — no cycles are possible:
     row `FOR UPDATE` in id order and clears the pointer, then deletes the
     memberships. A dependants link that joins several groups joins them in the
     same id order.
-  - Still open (ALP-1280): those four can deadlock with an unlink from the
-    billed parent they take out. A bulk deactivation or an approved account
+  - Still open (ALP-1280): an approved cancellation or archive can deadlock with
+    an unlink from the billed parent it takes out, and so can an approved
+    account deletion when the dependant uses that parent's email. A bulk deactivation or an approved account
     deletion can deadlock with a claim of an invitation the leaving member sent:
     it holds their `Member` row and waits for the group, and the claim holds the
     group and then names them on the join request. A group first billed to a
