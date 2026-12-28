@@ -1461,12 +1461,17 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   payments, and it alerts the admins when the affected booking is still live
   (an operator cleared the invoice Xero-side while the app still awaits
   payment — nothing else would ever settle or expire that booking). A
-  payload carrying NEITHER cash field fails the inbound event instead of
+  payload with NEITHER cash field, or an unreadable `amountPaid` and no
+  payment left to count (ALP-1287), fails the inbound event instead of
   settling blind or skipping terminally (owner-approved default): the
   FAILED-retry sweep re-fetches the invoice fresh, so transient payload
   degradation self-heals and persistent degradation stays loud and
-  operator-replayable. Canonical single-payment identifier backfill remains
-  with `syncLinkedPaymentInvoiceMetadata`, which runs before the loop.
+  operator-replayable. An overpayment or prepayment listed beside neither
+  field still counts as cash, but the reading is incomplete (ALP-1224); with
+  no readable amount, [INV-PAY-025] sizes the credit. One that comes to $0
+  counts only when everything was read. The rule covers a group invoice its
+  settlement stopped using, or a card settled. Canonical identifier backfill
+  remains with `syncLinkedPaymentInvoiceMetadata`, before the loop.
 
 ## INV-PAY-027
 

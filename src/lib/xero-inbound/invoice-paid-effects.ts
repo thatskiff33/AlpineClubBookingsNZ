@@ -221,7 +221,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     }
 
     if (cashEvidence === "indeterminate") {
-      // A payload carrying neither amountPaid nor payments proves nothing
+      // A payload carrying no readable amountPaid or payments proves nothing
       // either way. Throwing (rather than settling blind or skipping
       // terminally) hands the event to the inbound FAILED-retry machinery,
       // which re-fetches the invoice fresh on every sweep: a transient
@@ -230,10 +230,10 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       // never settles (#1435 owner decision).
       logger.warn(
         { invoiceId, invoiceNumber, matchedPayments: matchedPayments.length },
-        "Xero PAID invoice payload carried neither amountPaid nor payments; refusing to settle Internet Banking payments without cash evidence"
+        "Xero PAID invoice payload carried no readable amountPaid or payments; refusing to settle Internet Banking payments without cash evidence"
       );
       throw new Error(
-        `Xero PAID invoice ${invoiceId} carried neither amountPaid nor payments; refusing to settle ${matchedPayments.length} Internet Banking payment(s) without cash evidence (#1435)`
+        `Xero PAID invoice ${invoiceId} carried no readable amountPaid or payments; refusing to settle ${matchedPayments.length} Internet Banking payment(s) without cash evidence (#1435)`
       );
     }
 
@@ -1789,6 +1789,24 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
   // stays PENDING for the group-settlement reaper's normal expiry handling.
   const cashEvidence = classifyXeroInvoiceCashEvidence(invoice, NO_APP_CASH_ALLOCATIONS); // #5204: credit is never spent on a combined group invoice
   const settlementId = settlement?.id ?? abandonedFor!.localId;
+  // SUCCEEDED alone: "was this settlement applied?", not "has the organiser
+  // paid?" (`organiserHasPaidSettlement`, #3672), which also counts a refund.
+  const alreadySettled = settlement?.status === PaymentStatus.SUCCEEDED;
+  // The Internet Banking path nulls the intent pointer, so an intent on a settled row
+  // means a card paid it (the pre-#3642 card path left the invoice and source behind).
+  const settledByCard = alreadySettled && settlement.stripePaymentIntentId !== null;
+
+  // `INV-PAY-026`: the inbound FAILED-retry machinery reads it again. Only a settlement
+  // this invoice itself already settled has nothing left to decide (ALP-1224).
+  if (cashEvidence === "indeterminate" && (!alreadySettled || settledByCard)) {
+    logger.warn(
+      { invoiceId, settlementId },
+      "Xero PAID group settlement invoice payload carried no readable amountPaid or payments; refusing to settle without cash evidence"
+    );
+    throw new Error(
+      `Xero PAID invoice ${invoiceId} carried no readable amountPaid or payments; refusing to settle group settlement ${settlementId} without cash evidence (#1435)`
+    );
+  }
 
   if (!settlement) {
     // #3642: the club was paid on an invoice it had already retired. Nothing
@@ -1815,15 +1833,9 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
     return result;
   }
 
-  // SUCCEEDED alone: "was this settlement applied?", not "has the organiser
-  // paid?" (`organiserHasPaidSettlement`, #3672), which also counts a refund.
-  if (settlement.status === PaymentStatus.SUCCEEDED) {
-    // Settled by THIS invoice, a re-fetch of the same payment: nothing to do.
-    // Settled by a card: the Internet Banking path nulls the intent pointer,
-    // so an intent on a settled row means a card paid it (the pre-#3642 card
-    // path left the invoice and source behind). The organiser has paid twice,
-    // and before #3642 the second payment was kept without a word.
-    const settledByCard = settlement.stripePaymentIntentId !== null;
+  if (alreadySettled) {
+    // Settled by THIS invoice, a re-fetch of the same payment: nothing to do. Settled by a
+    // card: the organiser has paid twice, and an operator refunds one payment (#3642).
     if (settledByCard && cashEvidence === "cash") {
       logger.error(
         { invoiceId, settlementId },
@@ -1843,18 +1855,6 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
   }
 
   if (cashEvidence !== "cash") {
-    if (cashEvidence === "indeterminate") {
-      // Same durable-deferral rule as the per-payment loop: hand the event
-      // to the inbound FAILED-retry machinery rather than settling blind or
-      // skipping terminally.
-      logger.warn(
-        { invoiceId, settlementId: settlement.id },
-        "Xero PAID group settlement invoice payload carried neither amountPaid nor payments; refusing to settle without cash evidence"
-      );
-      throw new Error(
-        `Xero PAID invoice ${invoiceId} carried neither amountPaid nor payments; refusing to settle group settlement ${settlement.id} without cash evidence (#1435)`
-      );
-    }
     result.skippedNoCashEvidenceSettlements = 1;
     logger.info(
       { invoiceId, settlementId: settlement.id },

@@ -137,6 +137,19 @@ describe("organiser extra adjustment provider execution", () => {
     expect(mocks.createCreditNotes).not.toHaveBeenCalled();
     expect(mocks.updateInvoice).not.toHaveBeenCalled();
   });
+  it("MUTATION: ALP-1224: an applied overpayment with no payment fields is not the whole cash: nothing is credited or voided", async () => {
+    mocks.invoice = { ...mocks.invoice, amountPaid: undefined, overpayments: [{ overpaymentID: "o-1", appliedAmount: 20 }] };
+    await expect(execute(payload(), claim)).rejects.toThrow("amounts are unreadable");
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
+    expect(mocks.updateInvoice).not.toHaveBeenCalled();
+  });
+  it("MUTATION: ALP-1224: nor when the reading before the allocation comes back so: the note stays unallocated for the retry", async () => {
+    const degraded = { ...mocks.invoice, amountPaid: undefined, overpayments: [{ overpaymentID: "o-1", appliedAmount: 20 }] };
+    mocks.getInvoice.mockImplementationOnce(async () => ({ body: { invoices: [mocks.invoice] } })).mockImplementation(async () => ({ body: { invoices: [degraded] } }));
+    await expect(execute(payload(), claim)).rejects.toThrow("amounts are unreadable");
+    expect(mocks.createCreditNotes).toHaveBeenCalledOnce();
+    expect(mocks.createCreditNoteAllocation).not.toHaveBeenCalled();
+  });
   /** A waiver runs with its own row on the booking, as the outbox runs it. */
   const run = async (waiver: OrganiserExtraAdjustmentPayload, operation = claim) => {
     const same = (row: { requestPayload: unknown }) => {
