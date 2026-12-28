@@ -6763,7 +6763,8 @@ FAILED -> PENDING     (ALP-1203 officer answer, goodwill or part repaid, on ever
                        PROCESSING, once closed, for a slice re-sending a failed
                        refund, for a refund marked on another row, or when the
                        owed figure or what would be sent moved; INV-PAY-190)
-FAILED -> SUCCEEDED   (ALP-1203, the same answer, where hand-made refunds paid
+PENDING|FAILED -> SUCCEEDED (ALP-1203, also a balance carried by Undo or a bank
+                       payment, where hand-made refunds paid
                        all of the row: its slices are marked, nothing is sent;
                        INV-PAY-190)
 FAILED -> same        (ALP-1203, the same answer: another refund the row is held on

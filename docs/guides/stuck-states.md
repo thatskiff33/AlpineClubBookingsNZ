@@ -787,11 +787,17 @@ $100.00 refund repaid two of $80.00, the first closes and the app sends $60.00 f
 the second.
 
 **Nothing is sent yet when another Stripe refund is still unexplained.** The app names
-it. Answer that one too: the last answer decides what is sent.
+it. Answer that one too: the last answer decides what is sent. If an answer already
+repays part of the debt, **Paid another way** waits for those answers too. Do not
+pay the full amount by bank transfer.
+
+After **Undo** or a part bank payment, the balance may have its own row. Choose
+the original debt. The app counts the Stripe refund against that balance and
+never sends a balance left by a bank payment to the card.
 
 **The rest of a part-repaid card refund can wait up to 30 minutes** after the app last
 tried it, in case an earlier try is still going through. The app then says the time,
-for example "The app will send $30.00 to the card at 2:35 pm." Until it goes, the
+for example "The app will send $30.00 to the card at 2:35 pm." Until the first try, the
 card refund is under **Waiting to be sent after an answer**.
 
 The row stays on the list, and the app says why, when:
@@ -1206,7 +1212,7 @@ The page has no settings. What it shows:
 | Operator Queue | One row per signal: domain, description, severity, owner, count, and an **Open** link to the fix screen |
 | Generated timestamp | When the dashboard was last computed (shown in the header) |
 | Card refunds Stripe gave up on | Each dead card refund still owed, with **Paid another way** and **Try the card again**, and each one a later Stripe refund covers, with **Nothing left owed**. Shown to Finance view (on a page that needs Support view), settled with Finance edit |
-| Waiting to be sent after an answer | Each card refund an officer's answer put back in the queue that the app has not sent yet, with the amount, the time and **Undo the answer about** the Stripe refund. Shown to Finance view, undone with Finance edit |
+| Waiting to be sent after an answer | Card refunds waiting for their first try after an answer, with the amount, the time and **Undo the answer about** the Stripe refund. Shown to Finance view, undone with Finance edit |
 | Refunds matched automatically | Each Stripe dashboard refund the app matched to a card refund by itself in the last 90 days, with **Undo match** or why it can't be undone. Shown to Finance view, undone with Finance edit |
 | Voided or retired card refund notes to answer | Each card refund whose Xero credit note was voided or retired, with the money waiting on an officer. Shown to Finance view, answered with Finance edit |
 | Card refunds paid back twice | Each refund closed as paid another way that Stripe also refunded to the card afterwards, with both amounts and a **Resolved** action. Shown to Finance view, resolved with Finance edit |

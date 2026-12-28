@@ -9863,7 +9863,11 @@ makes every check it makes for any row. No new advisory key, tier or order
   refund: the second gets a 409. About two refunds holding one row: the second reads
   the first's cents and settles the row, so the rest is sent once.
 - **"Paid another way", "Nothing left owed", "Try the card again"** claim the row on
-  the same guard, so one of them and the answer wins.
+  the same guard, so one of them and the answer wins. The locked bank close and
+  the list both refuse an answered repayment still waiting for its mark. A bank
+  close that won first keeps its share: the answer names the original debt even
+  when the journal posts from marks on other rows. A balance carried by that
+  close or by Undo is marked or closed under the same guard, never re-armed.
 - **A refund failing later** queues on the Payment row. It finds the mark the answer
   left and owes that amount again, or commits first and the answer reads it as not
   counted.

@@ -5653,11 +5653,11 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 - **An officer's answer about a hand-made Stripe refund settles every card refund
   held on it** (ALP-1203; owner, 27 and 28 Dec 2026), oldest first
-  (`planAnswer`). Its cents fall once, on the oldest debt they fit.
+  (`planAnswer`). It pays the named debt, including any carried balance, then others once.
 - **None fall (goodwill):** sent whole, under its old key. **All:** closed, nothing
   sent. **Part:** the slice is cut (`cutFrom`) and the app sends the rest, under a
   key of its own cents.
-- **It waits** while another refund it is held on is unanswered.
+- **It waits** for other answers. No bank close while a repayment awaits its mark.
 - **Only an answer queues a rest.** One left by a part "Paid another way" stays
   on its own row, never sent (`INV-PAY-149`, #4516).
 - **A rest waits** until 30 minutes after the runner last had the row: a slow
@@ -5667,12 +5667,11 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   records nothing. A row "Try the card again" would refuse stays held; the
   answer stands.
 - **No row closes with its rest unsent**, even where its charge holds no more.
-- **The rest, never the whole**, is owed, refunded, journalled, sent to Xero and
-  told to the member.
+- **The rest** adds to the refunded total. History, email and Xero report that addition.
 - **Undo** puts the slice back whole until its rest is sent, or may have been
   (`restNotUndoable`).
 - **Failing later:** goodwill owes nothing; a counted one is owed again once,
-  on a row an officer settles.
+  by debt on one officer row.
 - `lock(1)`, Payment row, then a status-guarded write (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
