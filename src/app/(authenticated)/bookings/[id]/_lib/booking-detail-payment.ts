@@ -19,6 +19,7 @@ import {
   bookingPaymentTaken,
   getNetCollectedCashParts,
 } from "@/lib/payment-net-collected";
+import { latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
 import { savedPaymentMethodForBooking } from "@/lib/saved-payment-method";
 import type { BookingNarrativeState } from "@/lib/booking-narrative";
 import type { BookingDetailRecord } from "./load-booking-detail";
@@ -159,7 +160,8 @@ export function resolveBookingDetailPayment({
   // previously applied credit restored are the owner's money.
   const showHandBackOwedNote = handBackOwedAfterCancellationCents > 0 && canSeeOwnerCredit;
   const showCancellationCreditLines = canSeeOwnerCredit;
-  const latestRefundAppeal = booking.refundRequests[0] ?? null;
+  // ALP-1239: the card is shown to a linked guest too, so it is handed no free text.
+  const latestRefundAppeal = latestRefundAppealSummary(booking.refundRequests);
   // #3827 (`INV-PAY-118`): net of every hand-back still promised back by bank
   // transfer, of the credit minted from late cash and (#4124) of the card
   // refunds still owed - the figure the appeal route caps at.
