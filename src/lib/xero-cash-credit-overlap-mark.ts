@@ -37,7 +37,7 @@ import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSettled, settledOutsideAppCents, XeroCashCreditBackingChangedError, xeroShortOfCreditCents, type DuplicateAdvice, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
-import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading } from "@/lib/xero-cash-credit-conversion";
+import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading, type DocumentReading } from "@/lib/xero-cash-credit-conversion";
 import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { markLimitMessage } from "@/lib/xero-cash-credit-duplicate-limits";
 import { DEDUCTION_NOT_CANCELLED_WHERE } from "@/lib/xero-cash-credit-grant-deductions";
@@ -154,23 +154,21 @@ export async function withOverlapXeroFigures<T extends { id: string; status: Adm
 export interface OverlapDocument {
   id: string;
   word: string;
-  remainingCents: number;
-  /** The contact it was read on, which its saved row must still name; null when Xero no longer holds it open. */
-  xeroContactId: string | null;
+  reading: DocumentReading | null;
   readAt: Date;
 }
 
 /** For a request: the document as the last refresh read it, which is what the page showed. */
 export async function overlapDocumentAtLastRefresh(tx: Prisma.TransactionClient, xeroCashCreditId: string): Promise<OverlapDocument> {
   const row = await xeroCashCreditRow(tx, xeroCashCreditId);
-  return { id: row.id, word: KIND_WORD[row.kind], remainingCents: row.remainingCents, xeroContactId: row.xeroContactId, readAt: row.syncedAt };
+  return { id: row.id, word: KIND_WORD[row.kind], reading: row, readAt: row.syncedAt };
 }
 
 /**
  * For an approval, after its member keys: take the document's key and give the
  * document as Xero was read just before the transaction. One Xero no longer
  * holds open has no balance left, as the queue reads it. {@link overlapAdvice}
- * refuses one whose saved contact, read under that key, is another.
+ * refuses a saved contact, date or total that disagrees under that key.
  */
 export async function lockedOverlapDocument(
   tx: Prisma.TransactionClient,
@@ -181,7 +179,7 @@ export async function lockedOverlapDocument(
   if (!reading || reading.xeroCashCreditId !== xeroCashCreditId) throw new MemberCreditValidationError(readFailedMessage);
   await lockXeroCashCreditDocument(tx, xeroCashCreditId);
   const { kind, document, readStartedAt } = reading;
-  return { id: xeroCashCreditId, word: KIND_WORD[kind], remainingCents: document?.remainingCents ?? 0, xeroContactId: document?.xeroContactId ?? null, readAt: readStartedAt };
+  return { id: xeroCashCreditId, word: KIND_WORD[kind], reading: document, readAt: readStartedAt };
 }
 
 /**
@@ -210,9 +208,9 @@ export async function duplicateDeductionWaits(
  * deduction of the duplicate (`INV-SSOT`), or null for one no credit names.
  */
 export async function overlapAdvice(tx: Prisma.TransactionClient, document: OverlapDocument): Promise<{ backing: XeroCashCreditBacking; advice: DuplicateAdvice } | null> {
-  const backing = await documentBackingForOfficer(tx, document.id, document.xeroContactId);
+  const backing = await documentBackingForOfficer(tx, document.id, document.reading);
   if (!backing) return null;
-  const room = conversionRoom(document.remainingCents, backing);
+  const room = conversionRoom(document.reading?.remainingCents ?? 0, backing);
   // The queue's own test (`INV-SSOT`). A booking's use of the document stamped since the reading may or may not be in
   // its balance, and counting it either way could read the duplicate high: so nothing is judged, as on the page.
   if (!readingIsSettled(room, backing, document.readAt)) {

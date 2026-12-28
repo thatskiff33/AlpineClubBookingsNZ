@@ -56,8 +56,7 @@ export async function lockXeroCashCreditDocument(tx: Prisma.TransactionClient, x
   `;
 }
 
-/** A document reading as the cap uses it: the balance, and the contact and currency it belongs to. */
-type DocumentReading = Pick<XeroCashCreditDocument, "xeroContactId" | "currencyCode" | "remainingCents">;
+export type DocumentReading = Pick<XeroCashCreditDocument, "xeroContactId" | "documentDate" | "totalCents" | "currencyCode" | "remainingCents">;
 
 /**
  * Refuse a conversion of `amountCents` the reading does not allow: another
@@ -81,25 +80,23 @@ async function assertConversionFits(
       `This ${word} is in ${input.reading.currencyCode}, not the club's currency, so it cannot become credit.`,
     );
   }
-  const backing = await documentBackingForOfficer(tx, input.xeroCashCreditId, input.reading.xeroContactId, { allocatedSince: input.allocatedSince });
+  const backing = await documentBackingForOfficer(tx, input.xeroCashCreditId, input.reading, { allocatedSince: input.allocatedSince });
   const room = conversionRoom(input.reading.remainingCents, backing);
   if (input.amountCents <= room.cents) return;
   throw new MemberCreditValidationError(conversionRefusal(word, room, format));
 }
 
 /**
- * One document's backing for an officer's request or approval. `xeroContactId` is the contact the document was read on, and
- * null only when Xero no longer holds it open: its contact is not kept then, and no credit can come from it. A saved contact that is not that one, or credit
- * that kept moving while it was read, is the officer's refusal, with what to do next.
+ * A closed document has no reading to compare and cannot supply new credit.
  */
 export async function documentBackingForOfficer(
   tx: Prisma.TransactionClient,
   xeroCashCreditId: string,
-  xeroContactId: string | null,
+  reading: DocumentReading | null,
   options: { allocatedSince?: Date } = {},
 ): Promise<XeroCashCreditBacking | undefined> {
   try {
-    return (await loadXeroCashCreditBacking(tx, [xeroCashCreditId], { ...options, xeroContactId: xeroContactId ?? undefined })).get(xeroCashCreditId);
+    return (await loadXeroCashCreditBacking(tx, [xeroCashCreditId], { ...options, reading: reading ?? undefined })).get(xeroCashCreditId);
   } catch (error) {
     if (error instanceof XeroCashCreditBackingChangedError) throw new MemberCreditValidationError(error.message);
     throw error;
@@ -130,7 +127,7 @@ function conversionRefusal(word: string, room: ReturnType<typeof conversionRoom>
 export async function xeroCashCreditRow(db: Pick<Prisma.TransactionClient, "xeroCashCredit">, xeroCashCreditId: string) {
   const row = await db.xeroCashCredit.findUnique({
     where: { id: xeroCashCreditId },
-    select: { id: true, kind: true, xeroDocumentId: true, xeroContactId: true, currencyCode: true, remainingCents: true, syncedAt: true },
+    select: { id: true, kind: true, xeroDocumentId: true, xeroContactId: true, documentDate: true, totalCents: true, currencyCode: true, remainingCents: true, syncedAt: true },
   });
   if (!row) throw new MemberCreditValidationError("That Xero overpayment or prepayment was not found. Refresh the list and try again.");
   return row;

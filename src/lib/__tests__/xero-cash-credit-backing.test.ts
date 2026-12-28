@@ -151,9 +151,12 @@ describe("loadXeroCashCreditBacking", () => {
 
 describe("loadXeroCashCreditBacking: a document read on another contact than the saved one (ALP-1278)", () => {
   it("refuses it, naming the document's kind, and judges one whose saved contact is the one read", async () => {
-    await expect(loadXeroCashCreditBacking(stub([], []), ["P"], { xeroContactId: "contact-2" }))
+    const reading = { xeroContactId: "contact-1", documentDate: new Date("2026-06-10T00:00:00Z"), totalCents: 9_000 };
+    await expect(loadXeroCashCreditBacking(stub([], []), ["P"], { reading: { ...reading, xeroContactId: "contact-2" } }))
       .rejects.toThrow(new XeroCashCreditBackingChangedError("This overpayment now belongs to another contact in Xero. Refresh the list from Xero, then check it again."));
-    expect((await loadXeroCashCreditBacking(stub([], []), ["P"], { xeroContactId: "contact-1" })).get("P")).toBeDefined();
+    expect((await loadXeroCashCreditBacking(stub([], []), ["P"], { reading })).get("P")).toBeDefined();
+    await expect(loadXeroCashCreditBacking(stub([], []), ["Q"], { reading: { ...reading, xeroContactId: "contact-2", totalCents: 4_000 } }))
+      .rejects.toThrow(/different date or total/);
   });
 
   it("finds a receipt it may be the second record of by the receipt's saved contact, or by the contact of the member it was for", async () => {

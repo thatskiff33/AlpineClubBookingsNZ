@@ -2240,7 +2240,7 @@ describe("converting a Xero overpayment into credit", () => {
   it("refuses to convert an open overpayment an earlier own-money grant to the member may already have credited", async () => {
     // A $25 transfer: an officer granted it as "Member's own money" (credit note raised), and Xero still holds it as an overpayment.
     xeroReads(2_500);
-    prismaMock.xeroCashCredit.findMany.mockResolvedValue([{ id: "cash-row", xeroContactId: "contact-1", documentDate: new Date("2026-06-10T00:00:00.000Z") }] as never);
+    prismaMock.xeroCashCredit.findMany.mockResolvedValue([{ ...CASH_ROW, documentDate: null, totalCents: 5_000 }] as never);
     prismaMock.member.findMany.mockResolvedValue([{ id: "member-1", xeroContactId: "contact-1" }] as never);
     prismaMock.adminCreditAdjustmentRequest.findMany.mockResolvedValue([
       { memberId: "member-1", amountCents: 2_500, reviewedAt: new Date("2026-06-12T00:00:00.000Z"), createdAt: new Date("2026-06-11T00:00:00.000Z"), overlapMarks: [] },
@@ -2262,24 +2262,25 @@ describe("converting a Xero overpayment into credit", () => {
     }
   });
 
-  // ALP-1278: earlier grants are found by the contact the last refresh saved, so one that is out of date hides them.
-  it("refuses when the contact Xero shows now, the member's own, is not the saved one, however it came to differ", async () => {
+  it.each([
+    ["contact", { xeroContactId: "contact-1" }, "now belongs to another contact"],
+    ["date", { documentDate: new Date("2026-06-10T00:00:00Z") }, "has a different date or total"],
+    ["total", { totalCents: 5_001 }, "has a different date or total"],
+  ] as const)("refuses before claiming if the saved %s differs from Xero, then accepts a matching refresh", async (_, stale, reason) => {
     const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
     prismaMock.member.findUnique.mockResolvedValue({ xeroContactId: "contact-2" });
     xeroReads(4_000, "contact-2");
-    // The row is judged as the backing reads it under the document's key, not as it stood before Xero was read.
-    prismaMock.xeroCashCredit.findUnique.mockResolvedValue({ ...CASH_ROW, xeroContactId: "contact-2" });
-    const saved = (xeroContactId: string) => [{ id: "cash-row", kind: "OVERPAYMENT", xeroContactId, documentDate: null, totalCents: 5_000, appReceiptMemberCreditId: null }] as never;
-    prismaMock.xeroCashCredit.findMany.mockResolvedValue(saved("contact-1"));
+    const saved = { ...CASH_ROW, xeroContactId: "contact-2", documentDate: null, totalCents: 5_000, appReceiptMemberCreditId: null };
+    prismaMock.xeroCashCredit.findUnique.mockResolvedValue(saved);
+    prismaMock.xeroCashCredit.findMany.mockResolvedValue([{ ...saved, ...stale }] as never);
     try {
-      await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver"))
-        .rejects.toThrow("This overpayment now belongs to another contact in Xero. Refresh the list from Xero, then check it again.");
+      const approve = () => reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver");
+      await expect(approve()).rejects.toThrow(`This overpayment ${reason} in Xero. Refresh the list from Xero, then check it again.`);
       expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
       expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
-
-      prismaMock.xeroCashCredit.findMany.mockResolvedValue(saved("contact-2"));
-      await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).resolves.toMatchObject({ decision: "APPROVE" });
+      prismaMock.xeroCashCredit.findMany.mockResolvedValue([saved] as never);
+      await expect(approve()).resolves.toMatchObject({ decision: "APPROVE" });
     } finally {
       prismaMock.xeroCashCredit.findMany.mockResolvedValue([] as never);
     }
@@ -2337,7 +2338,7 @@ describe("converting a Xero overpayment into credit", () => {
 // money. Its cap, races and withdrawal are proved in `xero-cash-credit-duplicate-warnings.realdb.test.ts`.
 describe("a mark that a grant's overlap was sorted in Xero", () => {
   const SYNCED_AT = new Date("2026-06-30T00:00:00.000Z");
-  const CASH_ROW = { id: "cash-row", kind: "OVERPAYMENT", xeroDocumentId: "overpayment-1", xeroContactId: "contact-1", currencyCode: CLUB_FORMAT_TEST.currencyCode, remainingCents: 2_500, syncedAt: SYNCED_AT };
+  const CASH_ROW = { id: "cash-row", kind: "OVERPAYMENT", xeroDocumentId: "overpayment-1", xeroContactId: "contact-1", currencyCode: CLUB_FORMAT_TEST.currencyCode, documentDate: null, totalCents: 5_000, remainingCents: 2_500, syncedAt: SYNCED_AT };
   const names = { grantRequestId: "grant-1", xeroCashCreditId: "cash-row" };
   const mark = pendingRequest({ description: "Refunded in Xero", grantAccount: null, overlapGrantRequestId: "grant-1", overlapXeroCashCreditId: "cash-row" });
   const audited = () => prismaMock.auditLog.create.mock.calls.map((call) => (call[0] as { data: Record<string, string> }).data);
@@ -2353,7 +2354,7 @@ describe("a mark that a grant's overlap was sorted in Xero", () => {
         ? [{ id: "lot-1", memberId: "member-1", amountCents: 2_500, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, openingCreditBatchId: null, xeroCashCreditId: "cash-row" }] : [];
     });
     prismaMock.xeroCashCredit.findUnique.mockResolvedValue(CASH_ROW);
-    prismaMock.xeroCashCredit.findMany.mockResolvedValue([{ id: "cash-row", xeroContactId: "contact-1", documentDate: null, totalCents: 5_000 }] as never);
+    prismaMock.xeroCashCredit.findMany.mockResolvedValue([CASH_ROW] as never);
     prismaMock.member.findMany.mockResolvedValue([{ id: "member-1", xeroContactId: "contact-1" }] as never);
     prismaMock.adminCreditAdjustmentRequest.findFirst.mockResolvedValue(null);
     prismaMock.adminCreditAdjustmentRequest.findMany.mockResolvedValue([
@@ -2361,7 +2362,7 @@ describe("a mark that a grant's overlap was sorted in Xero", () => {
     ] as never);
     prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue(mark);
     prismaMock.adminCreditAdjustmentRequest.updateMany.mockResolvedValue({ count: 1 });
-    mockReadXeroCashCreditDocument.mockResolvedValue({ ...CASH_ROW, totalCents: 5_000, documentDate: null });
+    mockReadXeroCashCreditDocument.mockResolvedValue(CASH_ROW);
   });
   afterEach(() => {
     prismaMock.xeroCashCredit.findMany.mockResolvedValue([] as never);
