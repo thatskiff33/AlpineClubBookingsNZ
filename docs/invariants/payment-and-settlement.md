@@ -1858,21 +1858,22 @@ refunded total it corrects).
   the guests route, the review re-base (against the closure's own read) and
   school naming. Doors mark their history row.
 - **What is measured.** The create reads the booking and its marked edits in
-  one REPEATABLE READ snapshot. Its link save is guarded on the link being
-  unset and stores, in one transaction, what Xero billed, the worth and lines
+  one REPEATABLE READ snapshot. Its link save is guarded on no link and
+  stores, in one transaction, what Xero billed, the worth and lines
   built from, and the worth after the row write. Gap: worth moved since the
   build plus built less billed.
 - **What follows.** A shortfall goes on one signed supplementary invoice
   anchored on the newest marked edit outside the snapshot (and, on a replay,
   after the first create) that moved money and has no review, paid from cash
   the primary left, else unpaid. Otherwise, or for an overcharge, one Xero
-  Operations task, as where another invoice for an edit was or is being sent
-  (ALP-1125); never an automatic credit note.
-- **Limits.** `INV-PAY-139` records a card capture of the anchor's own ask. The
-  other link writers store no figures: an edit just before them is unmeasured,
+  Operations task, as where another invoice for an edit went or may go
+  (ALP-1125); never an automatic credit note. The gap's own refused invoice
+  keeps it until marked (ALP-1257).
+- **Limits.** `INV-PAY-139` records a card capture of the anchor's ask. Other
+  link writers store no figures: an edit just before one is unmeasured,
   and a create finding one's link hands any gap to the treasurer. No payment
   row, no claim.
-- **An unlinked Internet Banking increase** has the door queue the primary
+- **An unlinked Internet Banking increase** queues the primary
   invoice after commit; the claim keeps its fee there once (`INV-PAY-163`).
 - Pinned by `primary-invoice-edit-race.realdb.test.ts`,
   `primary-invoice-claim-call-sites.test.ts`,

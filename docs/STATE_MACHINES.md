@@ -6183,7 +6183,10 @@ primary booking invoice create saves its link -> worth gap check (#3980,
   a second save of the same invoice stores nothing -> re-check from the first's
   shortfall anchored on a marked edit outside the create's snapshot that
   moved money, with no review
-    -> supplementary invoice operation queued PENDING (once per anchor set),
+    -> supplementary invoice operation queued PENDING (once per anchor set:
+       the gap's own is left alone while queued, sent or FAILED and unmarked;
+       CANCELLED, it is queued afresh; marked by an officer, the REVIEW
+       operation below is raised instead, ALP-1257),
        paid from cash the primary left, else unpaid; a later card capture of
        the anchor's own ask is recorded against it by its own receipt (below)
   overcharge, or a shortfall no marked edit anchors -> REVIEW operation
