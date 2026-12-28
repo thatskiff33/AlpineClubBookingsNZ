@@ -5,7 +5,12 @@
   that was paid. A booking is still marked paid, with the amount on record left
   as it was and an email asking an officer to check it. A cancelled booking's
   late transfer is still credited, with a warning that the figure could not be
-  fully verified. A group is no longer settled on such a figure, and money
-  already recorded on an organiser's extra invoice is no longer reversed by it.
-  If the overpayment listed was for $0, nothing is credited and the invoice is
-  read again later. No answer like this has been seen from Xero.
+  fully verified. More money arriving later on such an answer waits for a full
+  reading before anything is owed. A group is no longer settled on it, and
+  officers are told. For an organiser's extra invoice nothing is recorded or
+  reversed: the answer is refused and the invoice read again.
+- **A $0 overpayment no longer counts as a payment when the rest of Xero's
+  answer could not be read (ALP-1224).** The app could credit the booking's full
+  amount on it. A group invoice that was replaced, or whose group had already
+  paid by card, is now read again when Xero's answer shows no payment details,
+  instead of being passed over without a word.

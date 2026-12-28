@@ -24,6 +24,8 @@ describe("an invoice answer with no payment fields (ALP-1224)", () => {
     ["MUTATION: nothing at all was read", {}, { evidence: "indeterminate", knownCents: 0, complete: false }],
     ["MUTATION: an overpayment applied at $0 proves no cash", { overpayments: [overpayment(0)] }, { evidence: "indeterminate", knownCents: 0, complete: false }],
     ["MUTATION: nor does it beside a total that cannot be read", { amountPaid: "50", overpayments: [overpayment(0)] }, { evidence: "indeterminate", knownCents: 0, complete: false }],
+    ["MUTATION: nor one with no applied amount and a total of $0", { overpayments: [overpayment(undefined, { total: 0 })] }, { evidence: "indeterminate", knownCents: 0, complete: false }],
+    ["MUTATION: an overpayment with neither amount readable may be cash", { overpayments: [overpayment(undefined)] }, { evidence: "cash", knownCents: 0, complete: false }],
     ["an overpayment with no applied amount is still cash", { overpayments: [overpayment(undefined, { total: 50 })] }, { evidence: "cash", knownCents: 5_000, complete: false }],
     ["the app's own credit is no cash", { overpayments: [overpayment(50)] }, { evidence: "indeterminate", knownCents: 0, complete: false }, [["o-1", 5_000]]],
   ])("%s", (_name, invoice, expected, appAllocated) => {
@@ -39,8 +41,22 @@ describe("an invoice answer with either payment field stays as it was", () => {
     ["a total of $0, and an overpayment", { amountPaid: 0, overpayments: [overpayment(50)] }, { evidence: "cash", knownCents: 5_000, complete: true }],
     ["MUTATION: a total of $0, and an overpayment applied at $0: the settle's own $0 alert answers", { amountPaid: 0, overpayments: [overpayment(0)] }, { evidence: "cash", knownCents: 0, complete: true }],
     ["MUTATION: no payments listed, and an overpayment applied at $0", { payments: [], overpayments: [overpayment(0)] }, { evidence: "cash", knownCents: 0, complete: true }],
+    ["an overpayment of an unknown applied amount: its total is the most it can be", { amountPaid: 0, overpayments: [overpayment(undefined, { total: 50 })] }, { evidence: "cash", knownCents: 5_000, complete: false }],
     ["an unreadable total beside the payments", { amountPaid: "100", payments: [{ paymentID: "p-1", amount: 100, status: "AUTHORISED" }] }, { evidence: "cash", knownCents: 10_000, complete: false }],
     ["no cash", { amountPaid: 0, payments: [] }, { evidence: "none", knownCents: 0, complete: true }],
+  ])("%s", (_name, invoice, expected, appAllocated) => {
+    expect(read(invoice, appAllocated)).toEqual(expected);
+  });
+});
+
+// Cash that quantifies to nothing and is not fully read is credited at the
+// payment's own amount, so a $0 document may not be the only evidence for it.
+describe("a $0 document never turns a partly read answer into cash (ALP-1224)", () => {
+  it.each<Case>([
+    ["MUTATION: an unreadable total, and no payments listed", { amountPaid: "50", payments: [], overpayments: [overpayment(0)] }, { evidence: "none", knownCents: 0, complete: false }],
+    ["MUTATION: an unreadable total, and only a reversed payment", { amountPaid: "50", payments: [{ paymentID: "p-1", amount: 50, status: "DELETED" }], prepayments: [{ prepaymentID: "r-1", appliedAmount: 0 }] }, { evidence: "none", knownCents: 0, complete: false }],
+    ["MUTATION: a total of $0, and a document with no applied amount and a total of $0", { amountPaid: 0, overpayments: [overpayment(undefined, { total: 0 })] }, { evidence: "none", knownCents: 0, complete: false }],
+    ["a payment that is listed is still cash", { amountPaid: "50", payments: [{ paymentID: "p-1", amount: 50, status: "AUTHORISED" }], overpayments: [overpayment(0)] }, { evidence: "cash", knownCents: 5_000, complete: false }],
   ])("%s", (_name, invoice, expected, appAllocated) => {
     expect(read(invoice, appAllocated)).toEqual(expected);
   });
