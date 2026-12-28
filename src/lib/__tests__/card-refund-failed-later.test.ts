@@ -987,6 +987,28 @@ describe("#5535: a debt refunded twice", () => {
       expect(tx.auditLog.create.mock.calls.map(([args]) => (args as { data: { entityId: string } }).data.entityId)).toEqual(["re_1"]);
     }
   });
+
+  // ALP-1203: a bank payment of 10.00 closed the row counting the app's own 40.00, and an officer named the row for the dashboard 40.00.
+  it("MUTATION: both fail in one delivery on a row a bank payment closed, one of them named for it by an officer: whichever comes first, the 40.00 is owed once", async () => {
+    const answers = [{ stripeRefundId: "re_dash", answered: true, source: "officer", paymentRecoveryOperationId: "op-c", sliceIndex: null }];
+    const close = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way:op-c", createdAt: at(10), amountCents: 1_000, raisedAmountCents: 1_000 };
+    for (const refunds of [[OWN, DASHBOARD], [DASHBOARD, OWN]]) {
+      const rows = [closed("re_1", { amountCents: 5_000, allocationPlan: [slice({ countedAtClose: "re_1" }), slice({ amountCents: 1_000 })] })];
+      const tx = twiceTx(rows, [refundRow("re_1", "failed"), refundRow("re_dash", "failed", 6)], { closedRowIds: ["op-c"] });
+      Object.assign(tx.cardRefundDashboardAnswer, { create: vi.fn(), findMany: vi.fn(async ({ where }: { where: { stripeRefundId?: { in: string[] } } }) => answers.filter((each) => where.stripeRefundId?.in.includes(each.stripeRefundId) ?? true)) });
+      Object.assign(tx.paymentRecoveryOperation, { findUnique: vi.fn(async () => rows[0]) });
+      tx.manualRefundTask = { ...tx.manualRefundTask, findMany: vi.fn(async () => [close]) } as never;
+      tx.paymentRecoveryOperation.createMany = vi.fn(async (args: unknown) => {
+        rows.push(row({ id: "op-new", ...(args as { data: Array<Partial<Row>> }).data[0], createdAt: at(30) }));
+        return { count: 1 };
+      });
+      const { debts } = await keepFailedLaterCardRefundsOwed(tx as never, { paymentId: "pay-1", paymentTransactionId: "txn-1", seen: refunds.map((refund) => ({ refund, kind: "transition" as const })), fallbackPaymentIntentId: "pi_1" });
+      expect(debts).toHaveLength(2);
+      expect(debts).toContainEqual(expect.objectContaining({ outcome: "raised-after-paid-another-way", stripeRefundId: "re_1", amountCents: 4_000 }));
+      expect(debts).toContainEqual(expect.objectContaining({ outcome: "not-resent-answered", stripeRefundId: "re_dash", operationId: null }));
+      expect(tx.paymentRecoveryOperation.createMany).toHaveBeenCalledTimes(1);
+    }
+  });
 });
 
 // #4210 (`INV-PAY-142`; owner, #4361 decision 4): a refund whose row a "Paid

@@ -48,3 +48,12 @@ export function refundsPlacedByMarkOnly(answers: readonly CardRefundLiveAnswerRo
       .map((answer) => answer.stripeRefundId),
   );
 }
+
+/**
+ * Whether a refund a bank payment's close counted on this row (`countedAtClose`) is still taken to have paid there: no officer has since
+ * said it paid another debt, or none of them.
+ */
+export function stillPaysWhereCounted(answers: readonly CardRefundLiveAnswerRow[], stripeRefundId: string, operationId: string): boolean {
+  const debtId = debtsNamedByAnswers(answers).get(stripeRefundId);
+  return debtId === undefined ? !refundsPlacedByMarkOnly(answers).has(stripeRefundId) : debtId === operationId;
+}

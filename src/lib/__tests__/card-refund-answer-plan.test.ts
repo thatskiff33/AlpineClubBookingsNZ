@@ -172,6 +172,15 @@ describe("a debt a bank payment closed while a refund counted on it", () => {
     expect(says({ countedAtClose: "re_x" }, "R2")).toMatchObject({ rows: [{ operationId: "R2", kind: "close", sendCents: 0 }] });
   });
 
+  it("MUTATION: said since to have repaid another card refund, or none, it no longer paid that debt, so a second refund that did has nothing over for the other card refund", () => {
+    const second = (debt: string | null) =>
+      answer([closed({ countedAtClose: "re_x" }), row("Q", 0, { status: "SUCCEEDED" }), held("R2", 1, ["re_y"], { allocationPlan: plan(slice(7_000)), amountCents: 7_000 })], [refund("re_x", 7_000), refund("re_y", 7_000, 11)], "F", { about: "re_y", bankCloses, answers: [said("re_x", debt)] });
+    const sent = (cents: number) => ({ rows: [{ operationId: "R2", sendCents: cents }] });
+    expect(second("Q")).toMatchObject(sent(7_000));
+    expect(second(null)).toMatchObject(sent(7_000));
+    expect(second("F")).toMatchObject(sent(0));
+  });
+
   describe("whose close names no refund: it paid there what nothing else explains, and only the rest falls on the other card refund", () => {
     const superseded = { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1", stripeKeyPrefix: null, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-1", "pi_1") } as const;
     const Y = (minute: number) => refund("re_y", 7_000, minute);

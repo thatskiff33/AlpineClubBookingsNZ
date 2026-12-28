@@ -166,6 +166,16 @@ describe("what the failed-later writer reads for it", () => {
     expect((await reads({ ...second, rows: [names()], refunds: [recorded(X, 7_000, "failed"), recorded(Y, 7_000)], fails: { ...failed(7_000), stripeRefundId: Y } })).owed).toEqual(owes(7_000));
   });
 
+  it("MUTATION: said since to have repaid another debt, or none, the counted refund paid nothing there, so a second one named for it owes it again once it fails", async () => {
+    const yFails = async (x: ReturnType<typeof answer>) => (await reads({ rows: [names()], answers: [...x, ...answer({ stripeRefundId: Y })], refunds: [recorded(X, 7_000), recorded(Y, 7_000)], fails: { ...failed(7_000), stripeRefundId: Y } })).owed;
+    expect(await yFails(answer({ paymentRecoveryOperationId: "another" }))).toEqual(owes(7_000));
+    expect(await yFails(answer({ paymentRecoveryOperationId: null }))).toEqual(owes(7_000));
+    const question = { paymentRecoveryOperationId: null, answered: false };
+    expect(await yFails(answer({ ...question, source: "undo" }))).toEqual(owes(7_000));
+    expect(await yFails(answer({ ...question, source: "automatic" }))).toEqual({ owes: "nothing" });
+    expect(await yFails(answer())).toEqual({ owes: "nothing" });
+  });
+
   it("MUTATION: another refund an officer named it for still pays its share there, and one that has failed does not", async () => {
     const withY = async (cents: number, status?: string) => (await reads({ answers: both, refunds: [recorded(X, 7_000, "failed"), recorded(Y, cents, status)] })).owed;
     expect(await withY(4_000)).toEqual(owes(3_000));
