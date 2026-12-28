@@ -762,6 +762,8 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       await db.paymentRecoveryOperation.update({ where: { id: a.id }, data: { lastError: `${(await rowOf(a.id)).lastError} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` } });
       await changedAt(a, 4);
       expect(await answer(paid, a, x, { told: REST })).toMatchObject([{ kind: "part", sendCents: 0, sendAt: null, reason: expect.stringContaining("Stripe may have made this refund after all") }]);
+      // What its rest would wait out is still counted from when the runner last had it.
+      expect((await rowOf(a.id)).updatedAt).toEqual(new Date(seconds(4) * 1000));
       expect([provider.asked, (await rowOf(a.id)).status, await stillOwed(paid, a.id)]).toEqual([[], "FAILED", REST]);
       expect([await planOf(a.id), await questions(x)]).toMatchObject([[{ amountCents: REST }, { amountCents: HAND, madeRefundId: x.id }], [{ answered: true, paymentRecoveryOperationId: a.id }]]);
     });

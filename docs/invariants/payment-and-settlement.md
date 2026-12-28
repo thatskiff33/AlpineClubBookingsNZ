@@ -5323,8 +5323,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - A PROCESSING debt, or one re-sending a failed refund, stays a
   question. The runner holds on a live answer its plan lacks; INV-PAY-145's
   hold clears once adopted.
-- An officer names the debt or "pays none"; neither re-queues nor closes a row
-  (INV-PAY-149). An answered slice is never sent (INV-MONEY-048).
+- An officer names the debt or "pays none", settling the rows held on it
+  (INV-PAY-190). An answered slice is never sent (INV-MONEY-048).
 - **Owed:** one that "pays none", or was undone, fills a slice only by mark
   (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing, leaves a question. An
@@ -5541,7 +5541,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   taken together, are already covered** (ALP-1129,
   `refundsBeyondDebtsOn`).
 - **A refund counts for a debt only on the debt's own charge and for its exact
-  amount.** Anything else reads as goodwill and covers none (ALP-1203).
+  amount**, or on an officer's word (INV-PAY-190), else is goodwill.
 - **Cover** is one Stripe lists that counts, that no officer said paid none, and
   that is marked or placed on nothing, on this row, on a row bank-closed before it
   was recorded, or on one being sent now.
@@ -5641,3 +5641,39 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `xero-refund-note-undo-retirement.test.ts`,
   `xero-refund-note-undo-retirement.realdb.test.ts` and
   `xero-refund-note-undo-retirement-route.test.ts`.
+
+## INV-PAY-190
+
+**Related: `INV-PAY-145`**, **`INV-PAY-149`**, **`INV-PAY-176`**, **`INV-PAY-186`**.
+
+- **An officer's answer about a hand-made Stripe refund settles every card refund
+  held on it** (ALP-1203; owner, 27 and 28 Dec 2026), oldest first
+  (`planAnswer`). Its cents fall once, on the oldest debt they fit.
+- **None fall (goodwill):** sent whole, under its old key. **All:** closed, nothing
+  sent. **Part:** the slice is cut (`cutFrom`) and the app sends the rest, under a
+  key of its own cents.
+- **It waits** while another refund it is held on is unanswered.
+- **Only an answer queues a rest.** One left by a part "Paid another way" stays
+  on its own row, never sent (`INV-PAY-149`, #4516).
+- **A rest waits** until 30 minutes after the runner last had the row: a slow
+  worker may still send the whole. A late whole refund found first sends nothing,
+  and the row names it.
+- **Stripe is read before the transaction.** Unreadable, an answer that sends
+  records nothing. A row "Try the card again" would refuse stays held; the
+  answer stands.
+- **The rest, never the whole**, is owed, refunded, journalled, sent to Xero and
+  told to the member.
+- **Undo** puts the slice back whole until its rest is sent, or may have been
+  (`restNotUndoable`).
+- **Failing later:** goodwill owes nothing; a counted one is owed again once,
+  on a row an officer settles.
+- `lock(1)`, Payment row, then a status-guarded write (`INV-LOCK-001` to
+  `INV-LOCK-003`).
+- **Limits:**
+  - Nothing is held for an unexplained refund that `INV-PAY-186` reads as goodwill
+    (ALP-1242).
+  - A whole refund Stripe reports only after the rest went is told, not stopped.
+  - Not asked for a group organiser's card.
+- Pinned by `card-refund-answer-plan.test.ts`,
+  `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`
+  and `dead-card-refunds-panel.test.tsx`.

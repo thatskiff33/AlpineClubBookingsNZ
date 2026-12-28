@@ -1184,7 +1184,7 @@ The page also lists the card refunds Stripe gave up on (#3372), each with its
 "Paid another way" close: the list names bookings and money still owed, so the
 page loads it only for `{ area: "finance", level: "view" }`, and the close
 (`DeadCardRefundsPanel` -> `POST /api/admin/payments/card-refunds/[id]/paid-another-way`
-and `.../dashboard-answer`, which records which Stripe refund paid the debt, or
+and `.../dashboard-answer`, which records what a hand-made Stripe refund repaid, or
 undoes that record)
 -> `closeCardRefundPaidAnotherWay`) is gated `finance:edit` in the panel and the
 route, with the section's own finance banner (`INV-PAY-122`). Under the same
@@ -1205,6 +1205,12 @@ Below it, "Refunds matched automatically" (`listDashboardRefundMatches` ->
 Stripe dashboard refunds the app matched to a card refund by itself. It is read
 only under the same finance:view gate. Most have an Undo that posts to the same
 `.../dashboard-answer` route: `finance:edit` and a recent sign-in.
+An officer's answer there also settles the card refunds held on that refund
+(ALP-1203, `INV-PAY-190`). `planAnswer` (`src/lib/card-refund-answer-plan.ts`)
+decides, and both the dialog (`answerOptionsFor`) and the write
+(`src/lib/card-refund-answer-settlement.ts`) read it, so the officer sees beforehand
+what the app will send. `AnsweredCardRefundsWaitingList` shows what an answer has
+queued and not sent yet (`listAnsweredRefundsWaiting`), each with an Undo.
 `src/lib/booking-provider-mismatches.ts` answers the same provider-divergence
 questions for a single booking (paid while the club's records hold no Xero invoice;
 refunded cash no Xero credit note covers, asked of the payments the

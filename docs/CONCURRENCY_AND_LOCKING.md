@@ -9780,8 +9780,50 @@ An officer's answer and its undo (`answerDashboardRefund`,
 `lock(1)` first and then the Payment row, as `lockDeadCardRefundRow` does: a
 Paid another way close of the same debt waits, and one refund cannot pay two
 debts. The answer that names a debt makes the same read of the marks there, and
-is refused (409) for a refund another row is marked with; "paid none of these
-debts" stays open to the officer.
+is refused (409) for a refund another row is marked with; "paid none of them"
+stays open to the officer.
+
+The answer also settles every card refund held on that refund, in the same
+transaction (ALP-1203, `INV-PAY-190`). Stripe's refunds on the payment's charges
+are listed before it opens (`listPaymentRefunds`). Under `lock(1)` and the
+Payment row, `planAnswer` reads the payment's rows, refunds and answers once and
+decides each row: sent whole, closed, cut so the rest is sent, or still held.
+`settleAnsweredRows` then writes each by one compare-and-set on status, attempts
+and the plan read (a new hold's words are guarded on the words read). A row sent
+goes through `rearmDeadCardRefundRow`, the claim "Try the card again" makes. One
+lost write rolls the whole answer back, so no row is settled by an answer that was
+not recorded. The runner is started after the commit (`sendAnsweredRows`), and
+makes every check it makes for any row. No new advisory key, tier or order
+(`INV-LOCK-001`, `INV-LOCK-002`); the site is the answer's, already registered
+(`INV-LOCK-003`). Its counterparts:
+
+- **The runner.** A row being sent (`PROCESSING`) refuses the answer. A runner that
+  claims a row between the read and the write makes the compare-and-set lose, and
+  the officer gets a 409.
+- **A runner that stalled** may still send the whole amount after its claim went
+  stale. The rest of a cut slice is a different amount under a different key, which
+  Stripe would not answer with the first refund. So the rest is due no sooner than
+  30 minutes after the runner last had the row (`answeredRowDueAt`), which is the
+  time a claim takes to go stale. An answer's write keeps the row's own time, so it
+  does not restart that wait; an Undo's does. The preflight then stops the row if the whole
+  went after all (`earlierKeyRefundsToHold`). Limit: a whole refund that Stripe
+  lists only after the rest was sent is told to officers, not prevented.
+- **Two officers, or two answers:** the second waits on `lock(1)`. Two about one
+  refund: the second gets a 409. About two refunds holding one row: the second reads
+  the first's cents and settles the row, so the rest is sent once.
+- **"Paid another way", "Nothing left owed", "Try the card again"** claim the row on
+  the same guard, so one of them and the answer wins.
+- **A refund failing later** queues on the Payment row. It finds the mark the answer
+  left and owes that amount again, or commits first and the answer reads it as not
+  counted.
+- **The Undo** puts every slice the answer cut back whole. It is refused once the rest
+  was sent or asked for (`restNotUndoable`), which it reads under the locks from the
+  row and, where an earlier try may have asked, from a list Stripe gave before them. A
+  row still queued goes back on hold on a guard of `PENDING` and no attempts, so a
+  runner that claims it first makes the Undo lose.
+
+`card-refund-part-repaid.realdb.test.ts` overlaps an answer with a second one and
+with the runner on real PostgreSQL.
 
 The undo also works once the debt's row is closed (#5535, owner decision of
 24 Dec 2026). Under the same `lock(1)` and Payment row it reads the payment
@@ -9796,7 +9838,7 @@ Payment row, so it is read before the undo or waits for it. Limit: one the journ
 does not reserve (it is inactive, or the booking is outside it or has no receipt;
 `lateCaptureSliceFitsFreeCash`) is seen by nothing while it is in flight, so an undo
 then can raise a debt the payment no longer holds once that refund is recorded, and
-the new row reads $0.00. An open row's undo, and "paid none of these debts", judge
+the new row reads $0.00. An open row's undo, and "paid none of them", judge
 under the same locks whether a row would leave the officers' list
 (`openMatchUndoRefusal`, `paysNoneRefusal`), by the list's own condition
 (`deadCardRefundToSettle`). A refund recorded

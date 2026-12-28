@@ -13,8 +13,8 @@ straight to the screen where you fix it. Find it at **Admin → Help & system �
 
 The page is computed on each visit (it shows when it was generated). It is
 read-only apart from the money actions below: settling a card refund Stripe
-gave up on (**Paid another way**, **Try the card again** or **Nothing left
-owed**), undoing a Stripe refund the app matched by itself, picking the refund a
+gave up on (**Paid another way**, **Try the card again**, **Nothing left
+owed** or **Record the Stripe refund**), undoing a Stripe refund the app matched by itself, picking the refund a
 voided bank refund note recorded, and answering a card refund's voided credit
 note, which moves no money. It complements [System Health](health.md) (which watches services)
 by watching **data** — see [`ARCHITECTURE.md`](../ARCHITECTURE.md)
@@ -91,14 +91,10 @@ Never a new dashboard refund. A charge-backed row offers:
   owed** ([Nothing left owed](#nothing-left-owed)).
 - **Record the Stripe refund** - shown when a refund made in the Stripe
   dashboard could have paid this debt and the app will not guess which one
-  (INV-PAY-176). Record that it paid this debt, or that it paid none of these
-  debts. Recording it never closes the row: once nothing is left owed, close it
-  with **Nothing left owed**. Neither choice sends money or puts the row back in
-  the queue. Use **Try the card again** when the member is still owed. **Undo**
-  usually takes back a record shown on the row while the card refund is open, and
-  says why when it can't. After the card refund closes, a record an officer made
-  can't be undone. A match the app made by itself
-  may still be ([below](#undo-a-refund-the-app-matched-by-itself)).
+  (INV-PAY-176). Say which card refund it repaid, or that it repaid none. **Your
+  answer can send money to the card** (ALP-1203): the app works out what is still
+  owed, and sends it
+  ([Say what a Stripe refund was for](#say-what-a-stripe-refund-was-for)).
 
 When the app can tell which card refund a Stripe dashboard refund paid, it
 records that itself, emails the finance officers and lists the match under
@@ -142,8 +138,10 @@ straight away when any of these is true:
 The officers' email and the [audit log](audit-log.md) (under **Payment**) say
 which, and name the Stripe refunds. For a refund stopped since the release that
 added this, the row here and the **Paid another way** window name them too.
-Check the booking and those refunds, then settle anything still owed
-with **Paid another way**.
+Where the row offers **Record the Stripe refund**, use that first
+([Say what a Stripe refund was for](#say-what-a-stripe-refund-was-for)). Otherwise
+check the booking and those refunds, then settle anything still owed with **Paid
+another way**.
 
 **When the refund is one the app made itself, first work out what the member
 has had back in all** (#5535). Add up the refunds on the payment that went
@@ -554,8 +552,9 @@ again, once, and counts in **Refunds owed**. The dialog says when it is not:
 - **If the card refund was still open**, it stays open and goes on owing the
   money, and the app sends nothing for it for now. Once it is listed under
   **Card refunds Stripe gave up on**, choose **Record the Stripe refund** on its
-  row. If no Stripe refund paid this debt, choose **This refund paid none of
-  these debts**. Then use **Try the card again** or **Paid another way**. If the
+  row. If no Stripe refund paid this debt, choose **It paid none of
+  them (goodwill)**, and the app says whether it then sends the card refund. If it
+  does not, use **Try the card again** or **Paid another way**. If the
   app had not tried the card yet, as just after someone clicked **Try the card
   again**, the undo stops it trying, and the officers get the usual **Payment
   failures** email saying so.
@@ -590,12 +589,12 @@ refund paid it after all. Do it before any of that row is paid back: once part o
 it has been, the refund no longer fits it. Then close the row with **Nothing left
 owed**. That is then your own record.
 
-If you recorded **This refund paid none of these debts** by mistake, undo that
-record before any of the debt is paid back. If part of it was paid another way
+If you recorded **It paid none of them (goodwill)** by mistake, undo that
+record before any of the debt is paid back, by the app or by you. If part of it was paid another way
 first, the rest stays listed and can't be closed with **Nothing left owed**. Do
 not pay it. Tell whoever looks after the site.
 
-The app refuses **This refund paid none of these debts** where the payment holds
+The app refuses **It paid none of them (goodwill)** where the payment holds
 nothing more for a card refund it now counts that Stripe refund on, because that
 card refund would then be on no list. The message says to check Stripe and the bank
 for another payment of the debt, and what to do if there is none. Then close the
@@ -636,8 +635,9 @@ to check. Add up what the member has had back, as in
 and compare it with everything they were owed. Then:
 
 - **The row asks which debt a Stripe dashboard refund paid.** Answer that first.
-  If it paid none of them, record that, then use **Try the card again**. That
-  answer is your say-so: the app takes this debt as still owed and sends it.
+  If it paid none of them, record that. That answer is your say-so: the app takes
+  this debt as still owed and sends it
+  ([Say what a Stripe refund was for](#say-what-a-stripe-refund-was-for)).
 - **They have had it all, and the row says nothing left owed.** Close it with
   **Nothing left owed**.
 - **They have had it all, and the row still shows an amount owed.** If part of it
@@ -671,9 +671,9 @@ organiser's card payment. If a member had already been refunded
 twice, check what they have had before you make a change that refunds them again.
 
 A refund counts for a debt only when it was made on the same card charge as that
-debt and for its exact amount. The app reads any other dashboard refund as goodwill
-that covered no debt (ALP-1203). One made after a debt arose still stops that debt
-until someone records what it paid. If a debt was paid a second time that way, say
+debt and for its exact amount, or when an officer said it repaid the debt. The app
+reads any other dashboard refund as goodwill that covered no debt (ALP-1203). One
+made after a debt arose still stops that debt until someone records what it paid. If a debt was paid a second time that way, say
 $50.00 and then $30.00 for an $80.00 debt, or $80.00 on the booking's other card
 charge before the next refund was owed, the app does not see it, and still sends a
 later refund that is owed. Count what the member has had yourself before the next
@@ -695,7 +695,7 @@ another one was for:
   use **Paid another way**.
 - **A dashboard refund of any amount on another card charge of the same booking**,
   made after this debt arose, with nobody having said what it paid. Record that it
-  paid none of these debts, then use **Try the card again**.
+  paid none of them, and the app sends this one.
 
 #### Another card charge the app could not read
 
@@ -759,6 +759,77 @@ left owed** there. If it is never listed, tell whoever looks after the site.
 A match leaves the list when it is undone, when Stripe later fails that refund,
 or after 90 days. Undoing one is recorded in the [audit log](audit-log.md) under
 **Payment**.
+
+### Say what a Stripe refund was for
+
+When a refund made by hand in the Stripe dashboard stops one of the app's card
+refunds, the app needs to know what it was for (ALP-1203). You need **Finance
+edit**, and may be asked to confirm it's you.
+
+1. Under **Card refunds Stripe gave up on**, click **Record the Stripe refund** on
+   the row.
+2. Pick the card refund it repaid, or **It paid none of them (goodwill)**.
+3. Read what the app will do. It says how much it will send to the card and when,
+   before anything is recorded.
+4. Click **Record the answer**.
+
+Say a member is owed $80.00:
+
+- **The hand-made refund was $25.00 of goodwill.** The app sends the $80.00.
+- **It repaid $50.00 of the debt.** The app sends the other $30.00.
+- **It repaid all $80.00.** The app sends nothing and closes the card refund.
+- **It repaid part and was also goodwill.** Pick the card refund it repaid. The app
+  sends only what is left over from the whole of it. If that leaves the member short,
+  pay the difference another way.
+
+What you say about one Stripe refund settles every card refund waiting on it. If one
+$100.00 refund repaid two of $80.00, the first closes and the app sends $60.00 for
+the second.
+
+**Nothing is sent yet when another Stripe refund is still unexplained.** The app names
+it. Answer that one too: the last answer decides what is sent.
+
+**The rest of a part-repaid card refund can wait up to 30 minutes** after the app last
+tried it, in case an earlier try is still going through. The app then says the time,
+for example "The app will send $30.00 to the card at 2:35 pm." Until it goes, the
+card refund is under **Waiting to be sent after an answer**.
+
+The row stays on the list, and the app says why, when:
+
+- the app cannot send it safely, for the same reasons that
+  [Try the card again](#try-the-card-again) is not offered. Your answer stays
+  recorded. Settle what is owed with **Paid another way**, if the row offers it;
+- Stripe shows that the app's own refund went through after all. Nothing is sent.
+  Check it in Stripe.
+
+If the app could not read Stripe, nothing is recorded. Try again in a few minutes.
+
+Where a card refund is still on hold for a Stripe refund you have already answered, the
+window says what that answer would do. Click **Settle it by that answer**.
+
+**To take an answer back,** click **Undo**: on the row, or under **Waiting to be sent
+after an answer**. The card refund goes on hold again for the whole amount. You can do
+this until the app sends the money. After that it says, for example, "$30.00 has
+already gone back to the card, so this answer cannot be undone." You also can't undo
+it while the money is being sent, or while the app does not know whether Stripe sent
+it. Once the card refund has closed, a record you made can't be undone. A match the
+app made by itself may still be
+([above](#undo-a-refund-the-app-matched-by-itself)).
+
+**If Stripe later fails the hand-made refund,** a goodwill one leaves nothing owed. If
+it had repaid a debt, that amount is owed again on a row of its own. The app does not
+send it: check with the member, then use **Paid another way**. The rest that the app
+sent stays sent.
+
+**This is different from a card refund you paid partly by bank.** When you close one
+with **Paid another way** for part of it, the app never sends what is left. That stays
+listed for you to settle.
+
+The app still does not stop a later card refund because of a hand-made refund it
+could not match, as
+[One debt paid twice and another still listed](#one-debt-paid-twice-and-another-still-listed)
+explains. Count what the member has had yourself before you make a change that refunds
+them again.
 
 ### Try the card again
 
@@ -1135,6 +1206,7 @@ The page has no settings. What it shows:
 | Operator Queue | One row per signal: domain, description, severity, owner, count, and an **Open** link to the fix screen |
 | Generated timestamp | When the dashboard was last computed (shown in the header) |
 | Card refunds Stripe gave up on | Each dead card refund still owed, with **Paid another way** and **Try the card again**, and each one a later Stripe refund covers, with **Nothing left owed**. Shown to Finance view (on a page that needs Support view), settled with Finance edit |
+| Waiting to be sent after an answer | Each card refund an officer's answer put back in the queue that the app has not sent yet, with the amount, the time and **Undo the answer about** the Stripe refund. Shown to Finance view, undone with Finance edit |
 | Refunds matched automatically | Each Stripe dashboard refund the app matched to a card refund by itself in the last 90 days, with **Undo match** or why it can't be undone. Shown to Finance view, undone with Finance edit |
 | Voided or retired card refund notes to answer | Each card refund whose Xero credit note was voided or retired, with the money waiting on an officer. Shown to Finance view, answered with Finance edit |
 | Card refunds paid back twice | Each refund closed as paid another way that Stripe also refunded to the card afterwards, with both amounts and a **Resolved** action. Shown to Finance view, resolved with Finance edit |
@@ -1191,6 +1263,8 @@ who can read the membership roll or the club's money.
 | **Answer** on a voided card refund note says another credit note for this payment is on its way to Xero | A new note for the payment is queued or being sent, and could be mistaken for the one you asked for | Wait until it shows as sent on the Xero operations list, then answer again |
 | **Nothing left owed** says "something is owed on this card refund again" | The Stripe refund that covered it failed or was taken back | Check what the member is owed and settle it with **Paid another way** |
 | A row offers no **Try the card again** and says why | Trying the card again could pay the member more than they are owed | Follow what the row says: usually settle it with **Paid another way** |
+| **Record the answer** says the card refund "changed while you were settling it" | Another refund, answer or settlement was recorded since the page loaded, so what the app would send has changed. Nothing was recorded | Read what the app says it will send now, then answer again |
+| **Record the answer** says Stripe's refunds could not be read | Stripe did not answer. Nothing was recorded | Try again in a few minutes |
 | **Mark resolved** says Stripe's refund to the card changed | Stripe refunded the card again since you opened the dialog | Check the new amount with the member before marking it resolved |
 
 ## Related links
