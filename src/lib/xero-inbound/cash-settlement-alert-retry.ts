@@ -89,8 +89,6 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
   const keptFloorAlertsSent = await sendOwedKeptFloorAlerts({ writtenBefore }, format);
   // ALP-1131: the late-cash notice, by the same sender and on the same terms.
   const lateCashNoticesSent = await sendOwedLateCashNotices({ writtenBefore }, format);
-  // ALP-1223: an invoice a later run read only in part, on its own once-ever claim. The ten minutes are the door's.
-  const partReadAlertsSent = await sendNeverArrivedRereadAlerts({ finishedBefore: writtenBefore });
   const rows = await prisma.bookingEvent.findMany({
     where: {
       ...pendingMarkerWhere,
@@ -123,5 +121,8 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
       format,
     });
   }
+  // ALP-1223: an invoice a later run read only in part, on its own once-ever claim. The ten minutes are the door's.
+  // Last, and it logs its own failures, so it can cost neither the alerts above nor this run's inbound cycle.
+  const partReadAlertsSent = await sendNeverArrivedRereadAlerts({ finishedBefore: writtenBefore });
   return candidates + keptFloorAlertsSent + lateCashNoticesSent + partReadAlertsSent;
 }

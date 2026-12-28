@@ -55,7 +55,7 @@ vi.mock("@/lib/xero-inbound/event-processing", () => ({ processStoredXeroInbound
 vi.mock("@/lib/xero-inbound/kept-settle-floor-alert", () => ({ sendOwedKeptFloorAlerts: async () => 0 }));
 vi.mock("@/lib/xero-inbound/late-cash-notice", () => ({ sendOwedLateCashNotices: async () => 0 }));
 
-import { NEVER_ARRIVED_REREAD_SOURCE, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
+import { NEVER_ARRIVED_REREAD_SOURCE, neverArrivedRereadToldKey, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { retryCashSettlementAlerts } from "@/lib/xero-inbound/cash-settlement-alert-retry";
 
 const NOW = new Date("2026-07-01T00:00:00Z");
@@ -171,6 +171,17 @@ describe("a stored reading a later run finished", () => {
   it("MUTATION: a send that fails is tried again by the next run", async () => {
     mocks.send.mockRejectedValueOnce(new Error("mail unavailable"));
     await expect(cron()).resolves.toBe(0);
+    await expect(cron()).resolves.toBe(1);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("MUTATION: one reading that cannot be looked up is logged, the next is still told of, and the next run tells of the first", async () => {
+    db.events = [finishedEvent({ payload: { paymentId: "payment-broken" } }), finishedEvent({ id: "event-2" })];
+    db.operations = [answered(IN_PART), answered(IN_PART, { correlationKey: "key-event-2" })];
+    mocks.paymentFind.mockRejectedValueOnce(new Error("connection dropped"));
+    await expect(cron()).resolves.toBe(1);
+    expect(mocks.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inboundEventId: "event-1" }), expect.any(String));
+    expect([...db.cooldowns.keys()]).toEqual([neverArrivedRereadToldKey("event-2")]);
     await expect(cron()).resolves.toBe(1);
     expect(mocks.send).toHaveBeenCalledTimes(2);
   });
