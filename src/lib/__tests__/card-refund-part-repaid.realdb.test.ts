@@ -723,21 +723,21 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       await expectSettled(paid, provider, [a, b], { sent: [keyOf(b, 6_000)], out: 2 * OWED });
     });
 
-    it("$50.00 for a superseded payment's refund that keeps no plan and waits for another answer: none of it is held against the other card refund", async () => {
-      const { paid, provider, a } = await owedOne();
+    it("$50.00 for a superseded payment's refund that keeps no plan and waits for another answer: none of it stops a card refund owed since", async () => {
+      const paid = await paidByCard();
+      const provider = stripe(paid);
       const { s } = await owesSuperseded(paid);
-      const x = provider.dashboard("X", 2, HAND);
-      clock(3);
-      await webhook(paid, [x]);
-      await heldAt(4, provider, a, [x]);
-      const y = provider.dashboard("Y", 5, 2_000);
-      clock(6);
+      const [x, y] = [provider.dashboard("X", 2, HAND), provider.dashboard("Y", 3, 2_000)];
+      clock(4);
       await webhook(paid, [x, y]);
-      await heldAt(7, provider, s, [x, y]);
+      await heldAt(5, provider, s, [x, y]);
       clock(60);
-      const told = await answer(paid, s, x);
-      expect(told.map(({ operationId, kind, sendCents }) => [operationId === s.id ? "superseded" : "edit", kind, sendCents])).toEqual([["superseded", "waits", 0], ["edit", "release", OWED]]);
-      expect([provider.asked, await stillOwed(paid, a.id)]).toEqual([[keyOf(a, OWED)], 0]);
+      expect(await answer(paid, s, x)).toMatchObject([{ operationId: s.id, kind: "waits" }]);
+      const later = await owes(paid, "later", 61);
+      await waits(later);
+      clock(62);
+      expect(await run(later)).toBe("succeeded");
+      expect([provider.asked, await stillOwed(paid, later.id), await stillOwed(paid, s.id)]).toEqual([[keyOf(later, OWED)], 0, OWED]); // nothing is taken off a row that waits
     });
 
     it("$80.00 made on the payment's other charge: it closes and nothing is sent", async () => {
