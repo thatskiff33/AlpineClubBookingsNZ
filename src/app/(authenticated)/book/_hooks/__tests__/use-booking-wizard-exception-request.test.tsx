@@ -64,13 +64,15 @@ vi.mock("@/components/lodge-select", async (importOriginal) => {
   return { ...actual, useLodgeOptions: () => options };
 });
 
-vi.mock("sonner", () => ({ toast: { info: vi.fn(), success: vi.fn() } }));
+const toastInfo = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { info: toastInfo, success: vi.fn() } }));
 
 import { useBookingWizard } from "@/app/(authenticated)/book/_hooks/use-booking-wizard";
 import { RequestOfficerApprovalCard } from "@/components/booking/request-officer-approval-card";
 import type { RefusalAudience } from "@/hooks/refused-write";
 import { itWordsASharedWrite } from "@/lib/__tests__/support/shared-write-cases";
 import { MEMBER_REQUEST_FORBIDDEN } from "@/lib/member-refusal-copy";
+import { DEPENDANT_IDENTITY_UNRESOLVED_CODE } from "@/lib/booking-dependant-identity";
 
 const MIN_STAY_VIOLATION = {
   reasonCode: "MINIMUM_STAY",
@@ -571,6 +573,97 @@ describe("booking wizard — an exception request the server refuses or never an
 
     const alert = (await screen.findByText("The route's own sentence.")).parentElement;
     expect(alert).toHaveTextContent(nextStep);
+  });
+});
+
+/**
+ * ALP-1163: the card goes with the review step, so once the member has gone back
+ * the page itself has to say what became of the request.
+ */
+describe("booking wizard — a request answered after the booking has changed", () => {
+  const EARLIER = "Jo Member, 11 Jun 2026 to 12 Jun 2026 at Alpine Lodge";
+
+  async function sendThenChange() {
+    let answer!: (reply: Response | Promise<Response>) => void;
+    const reply = new Promise<Response>((resolve) => (answer = resolve));
+    const { result } = await seatedWizard({ create: () => jsonResponse(MIN_STAY_REFUSAL, false, 400), request: () => reply });
+    await act(async () => result.current.handleSubmit());
+    expect(result.current.exceptionOffer).not.toBeNull();
+    let sending!: Promise<unknown>;
+    act(() => {
+      sending = result.current.submitExceptionRequest({ memberMessage: "Back for work.", supersedeRequestId: null }).catch(() => {});
+    });
+    act(() => result.current.setStep("guests"));
+    act(() => result.current.handleGuestsChange([...result.current.guests, { firstName: "Robin", lastName: "Visitor", ageTier: "ADULT", isMember: false }]));
+    return {
+      result,
+      release: (body: Response | Promise<Response>) =>
+        act(async () => {
+          answer(body);
+          await sending;
+        }),
+    };
+  }
+
+  it.each<[string, () => Response | Promise<Response>, string | RegExp]>([
+    ["a refusal", () => jsonResponse({ error: "You already have a request open." }, false, 409), "You already have a request open."],
+    [
+      "a question about the earlier party",
+      () => jsonResponse({ error: "Tell us who Sam is.", code: DEPENDANT_IDENTITY_UNRESOLVED_CODE }, false, 409),
+      "Tell us who Sam is.",
+    ],
+    ["a lost reply", () => Promise.reject(new TypeError("Failed to fetch")), /look for the request under My booking-rule requests before sending it again\.$/],
+  ])("tells %s as being about the earlier request, and moves nobody", async (_name, reply, told) => {
+    const { result, release } = await sendThenChange();
+    act(() => result.current.setStep("dates"));
+    const before = result.current.error;
+    await release(reply());
+    const message = result.current.lateAnswer?.message ?? "";
+    expect(message).toContain(`since you tried to send a request to a Booking Officer for ${EARLIER}, and its buttons act on what it shows now. About that request: `);
+    expect(message).toMatch(told);
+    expect(result.current.step).toBe("dates");
+    expect(result.current.error).toBe(before);
+  });
+
+  it.each([["before", true], ["after", false]])(
+    "does not promise the changed booking back when a request sent in time is answered %s the next press",
+    async (_name, answeredFirst) => {
+      const answers: Array<Response | Promise<Response>> = [jsonResponse(MIN_STAY_REFUSAL, false, 400), new Promise<Response>(() => {})];
+      let answer!: (reply: Response) => void;
+      const reply = new Promise<Response>((resolve) => (answer = resolve));
+      // The second press is never answered.
+      const { result } = await seatedWizard({ create: () => answers.shift() as Response, request: () => reply });
+      await act(async () => result.current.handleSubmit());
+      let sending!: Promise<unknown>;
+      act(() => void (sending = result.current.submitExceptionRequest({ memberMessage: "Back for work.", supersedeRequestId: null })));
+      const sent = () =>
+        act(async () => {
+          answer(REQUEST_CREATED());
+          await sending;
+        });
+      if (answeredFirst) await sent();
+      act(() => void result.current.handleSubmit());
+      if (!answeredFirst) await sent();
+      act(() => result.current.setStep("guests"));
+      await act(async () => result.current.handleGuestsDone());
+      expect(result.current.waitingForEarlier).toContain("What you changed here is not kept");
+      expect(result.current.waitingForEarlier).not.toContain("your changed booking comes back");
+    },
+  );
+
+  it("says it was sent, keeps the changed booking and does not offer to send it again", async () => {
+    const { result, release } = await sendThenChange();
+    const party = result.current.guests;
+    await release(REQUEST_CREATED());
+    expect(toastInfo).toHaveBeenCalledWith(
+      `Your request to a Booking Officer for ${EARLIER}, was sent. Anything you changed on the page after that is not part of it. You can follow it under My booking-rule requests on My Bookings.`,
+      { duration: Infinity, closeButton: true },
+    );
+    expect(result.current.guests).toBe(party);
+    await waitFor(() => expect(window.sessionStorage.getItem("booking-wizard-work")).toContain("Robin"));
+
+    act(() => result.current.handleGuestsChange(party.slice(0, 1)));
+    expect(result.current.exceptionOffer).toBeNull();
   });
 });
 
