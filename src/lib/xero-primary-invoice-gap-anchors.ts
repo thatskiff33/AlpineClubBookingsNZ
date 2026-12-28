@@ -226,9 +226,10 @@ export async function readGapInvoiceOnAnchors(
 export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[], gapCents: number) {
   const asked = { localModel: "BookingModification", changeIds: anchorIds } as const;
   const attempts = await readSupplementaryInvoiceAttempts(prisma, asked);
-  const own = attempts.rows
-    .filter((row) => row.status !== "CANCELLED" && isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)) && (attempts.cents(row) ?? 0) >= gapCents)
-    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+  // At most one: the enqueue queues a gap invoice only where no other of its own is waiting, sent or refused.
+  const own = attempts.rows.filter(
+    (row) => row.status !== "CANCELLED" && isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)) && (attempts.cents(row) ?? 0) >= gapCents,
+  );
   // One on its way or in Xero, by its own row or its Retry's, bills the gap whatever is marked beside it.
   const standing =
     own.find((row) => attempts.rows.some((other) => sharesKey(row, other) && (isActiveAttempt(other) || attempts.standsInXero(other)))) ??

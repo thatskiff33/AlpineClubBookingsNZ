@@ -850,6 +850,7 @@ describe("the primary invoice's worth gap (#3980)", () => {
     const run = () => queuePrimaryInvoiceWorthGap({ bookingId: "booking_1", atLink: increaseAtLink() });
     const RESOLVED = new Date("2026-06-30T02:00:00.000Z");
     const RETRY = { id: "op_retry", queueType: null, requestPayload: { supplementaryRetry: { sourceId: "op_earlier", cents: 8_000, billedChangeIds: ["mod_edit"] } } };
+    const MARKED_OTHER = { id: "op_other", correlationKey: "other", replayable: false };
     const link = { localId: "mod_edit", xeroObjectId: "inv_gap", metadata: null };
 
     it.each([
@@ -860,7 +861,9 @@ describe("the primary invoice's worth gap (#3980)", () => {
       ["in Xero", [{ status: "SUCCEEDED", xeroObjectId: "inv_gap" }], [link]],
       ["refused, and in Xero by its Retry", [{}, { ...RETRY, status: "SUCCEEDED", xeroObjectId: "inv_gap" }], [link]],
       ["in Xero, then marked for its payment", [{ status: "PARTIAL", xeroObjectId: "inv_gap", manuallyResolvedAt: RESOLVED }], [link]],
-      ["in Xero, beside another invoice an officer marked", [{ status: "SUCCEEDED", xeroObjectId: "inv_gap" }, { id: "op_other", correlationKey: "other", replayable: false }], [link]],
+      ["being sent, beside another invoice an officer marked", [{ status: "RUNNING" }, MARKED_OTHER], []],
+      ["in Xero, beside another invoice an officer marked", [{ status: "SUCCEEDED", xeroObjectId: "inv_gap" }, MARKED_OTHER], [link]],
+      ["in Xero by its Retry, beside another invoice an officer marked", [{}, { ...RETRY, status: "SUCCEEDED", xeroObjectId: "inv_gap" }, MARKED_OTHER], [link]],
     ] as const)("the gap's own invoice, %s, is already queued: nothing more is asked for", async (_case, rows, links) => {
       mocks.xeroSyncOperation.findMany.mockResolvedValue(rows.map((over) => gapRow(["mod_edit"], 8_000, over)));
       mocks.xeroObjectLink.findMany.mockResolvedValue(links);
