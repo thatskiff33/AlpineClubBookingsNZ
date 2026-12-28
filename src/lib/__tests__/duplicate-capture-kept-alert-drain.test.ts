@@ -89,6 +89,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/alert-cooldown", async (importOriginal) => ({
   // #5240 review: the flags are listed by the real pager, over the fake flag store's `findMany` below.
   listAllOwedAlertKeys: ((await importOriginal()) as typeof import("@/lib/alert-cooldown")).listAllOwedAlertKeys,
+  writeAlertMarker: ((await importOriginal()) as typeof import("@/lib/alert-cooldown")).writeAlertMarker,
   // Each owed prefix lists only its own markers, as the real listing's `startsWith` does.
   listOwedAlertKeys: async (options: { prefix: string }) =>
     (((await mocks.listOwedAlertKeys(options)) ?? []) as string[]).filter((key) => key.startsWith(options.prefix)),
@@ -220,8 +221,8 @@ vi.mock("@/lib/prisma", () => {
       if (error) throw error;
       return { count: mocks.flags.delete(where.key) ? 1 : 0 };
     },
-    upsert: async ({ where, create }: { where: { key: string }; create: { lastAlertedAt: Date } }) =>
-      void (mocks.owed.has(where.key) || mocks.owed.set(where.key, create.lastAlertedAt)),
+    createMany: async ({ data }: { data: Array<{ key: string; lastAlertedAt: Date }> }) =>
+      data.forEach((row) => mocks.owed.has(row.key) || mocks.owed.set(row.key, row.lastAlertedAt)),
   };
   Object.assign(client, { alertCooldown });
   return {

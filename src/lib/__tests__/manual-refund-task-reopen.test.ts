@@ -73,7 +73,9 @@ const mocks = vi.hoisted(() => ({
   // A booking event after the dismissal: CANCELLED with no reason unless the test says otherwise.
   latestCancellation: null as { occurredAt: Date; type?: string; reason?: string | null } | null,
   dismissalAudit: null as { metadata: Record<string, unknown> } | null,
-  alertCooldownUpsert: vi.fn(),
+  /** ALP-1218: the tasks on the payment, as a put-back for less reads them. */
+  paymentTasks: [] as Array<Record<string, unknown>>,
+  alertCooldownCreateMany: vi.fn(),
   /** ALP-1004: the payment as read under its row lock, when it differs from the task read's snapshot. */
   freshPayment: null as object | null,
   /** ALP-907: a live superseded capture's hold-back on the payment (none unless a test says). */
@@ -170,6 +172,7 @@ import {
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { HAND_BACK_NEVER_ARRIVED_NOT_READ, HAND_BACK_NEVER_ARRIVED_RETRYING, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
+import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
 
 /** Every call the transaction makes, in order, so the LOCK's position is testable. */
@@ -195,6 +198,8 @@ const tx = {
       return mocks.updateMany(...a);
     },
     aggregate: (...a: unknown[]) => mocks.aggregate(...a),
+    // ALP-1218: the payment's tasks, read after the claim by a put-back for less.
+    findMany: async () => (calls.push("findMany"), mocks.paymentTasks),
   },
   memberCredit: {
     aggregate: (...a: unknown[]) => mocks.creditAggregate(...a),
@@ -202,6 +207,7 @@ const tx = {
   // #5197: the dismissal's audit row, then any cancellation after it.
   auditLog: {
     findFirst: async () => mocks.dismissalAudit,
+    findMany: async () => [],
   },
   bookingEvent: {
     findFirst: async ({ where }: { where: EventWhere }) => {
@@ -211,7 +217,7 @@ const tx = {
     },
   },
   alertCooldown: {
-    upsert: (...a: unknown[]) => mocks.alertCooldownUpsert(...a),
+    createMany: (...a: unknown[]) => mocks.alertCooldownCreateMany(...a),
   },
   // `INV-PAY-118`: an appeal task's reopen re-reads the payment after the
   // handed-back sums; echo whatever the task row carried.
@@ -256,6 +262,7 @@ beforeEach(() => {
   mocks.disputes = [];
   mocks.latestCancellation = null;
   mocks.dismissalAudit = null;
+  mocks.paymentTasks = [];
   mocks.executeRaw.mockResolvedValue(1);
   mocks.transaction.mockImplementation(
     async (fn: (store: typeof tx) => Promise<unknown>) => fn(tx),
@@ -577,6 +584,7 @@ describe("reopening a cancellation's own dismissed hand-back (ALP-907, INV-PAY-1
   it("goes back for the $15.00 still free once an appeal approved since has promised $30.00: task, debt and audit all carry it", async () => {
     mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
     mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 3000 } }); // the appeal's open hand-back
+    mocks.paymentTasks = [{ id: "appeal-task", kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", occurrenceKey: refundRequestHandBackOccurrenceKey("request-1"), amountCents: 3000, raisedAmountCents: 3000, createdAt: new Date("2026-06-25T00:00:00.000Z") }];
     mocks.restoreHandBackObligation.mockResolvedValue("reposted");
 
     await expect(reopen()).resolves.toEqual({
@@ -594,11 +602,12 @@ describe("reopening a cancellation's own dismissed hand-back (ALP-907, INV-PAY-1
       bookingId: "booking-1", taskId: "task-1", amountCents: 1500, origin: "OFFICER", actorMemberId: "admin-1",
     }));
     expect(mocks.lowerReopenedHandBackObligation).not.toHaveBeenCalled();
-    // The audit row carries the reopened amount, and both amounts by name.
+    // The audit row carries the reopened amount, both amounts by name, and what the appeal took of the difference (ALP-1218).
     expect(mocks.createAuditLog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       summary: "Dismissed booking money task put back on the queue for less: only that much of its payment's cash is still free",
       metadata: expect.objectContaining({
         amountCents: 1500, raisedAmountCents: 1500, dismissedAmountCents: 2250, reopenedAmountCents: 1500, dismissalOutcome: "RAISED_IN_ERROR",
+        requestTook: [{ taskId: "task-1", requestTaskId: "appeal-task", cents: 750 }],
       }),
     }), tx);
   });
@@ -712,7 +721,8 @@ describe("reopening a cancellation's own dismissed hand-back (ALP-907, INV-PAY-1
 
     await reopen();
 
-    expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany"]);
+    expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany", "findMany"]);
+    // That last read is the audit entry's own (ALP-1218): which request took the lowered part.
     const paymentRowAt = mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]!;
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(paymentRowAt);
     const reads = [
@@ -1327,7 +1337,7 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
       expect(audit).not.toHaveProperty("actorMemberId");
       expect(audit.metadata).toMatchObject({ lateWinDisputeId: "dp_1", dismissedByMemberId: "officer-9" });
       const key = stripeDisputeLateWinReopenKey("dp_1", "task-1");
-      expect(mocks.alertCooldownUpsert).toHaveBeenCalledWith(expect.objectContaining({ where: { key } }));
+      expect(mocks.alertCooldownCreateMany).toHaveBeenCalledWith({ data: [{ key, lastAlertedAt: expect.any(Date) }], skipDuplicates: true });
     });
 
     it("answers a task already open without writing anything", async () => {
@@ -1335,7 +1345,7 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
 
       await expect(lateWin()).resolves.toBe("already-open");
       expect(mocks.updateMany).not.toHaveBeenCalled();
-      expect(mocks.alertCooldownUpsert).not.toHaveBeenCalled();
+      expect(mocks.alertCooldownCreateMany).not.toHaveBeenCalled();
     });
 
     it("MUTATION: refuses when its dispute no longer reads won on the task's payment", async () => {
@@ -1363,7 +1373,7 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
       expect(mocks.updateMany).not.toHaveBeenCalled();
       expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
       expect(mocks.lowerReopenedHandBackObligation).not.toHaveBeenCalled();
-      expect(mocks.alertCooldownUpsert).not.toHaveBeenCalled();
+      expect(mocks.alertCooldownCreateMany).not.toHaveBeenCalled();
     });
 
     it("keeps the officer's other rules: a machine's dismissal is refused", async () => {

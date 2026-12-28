@@ -118,9 +118,10 @@ vi.mock("@/lib/prisma", () => {
       // #5061 follow-up: the won-after-loss owed marker, written with the merge and read and settled after it.
       findUnique: async ({ where }: { where: { key: string } }) =>
         state.heldKeys.has(where.key) ? { key: where.key } : null,
-      upsert: async ({ where, create }: { where: { key: string }; create: { key: string; lastAlertedAt: Date } }) => {
-        if (!state.heldKeys.has(where.key)) state.heldKeys.set(create.key, create.lastAlertedAt);
-        return create;
+      createMany: async ({ data }: { data: Array<{ key: string; lastAlertedAt: Date }> }) => {
+        const fresh = data.filter((row) => !state.heldKeys.has(row.key));
+        for (const row of fresh) state.heldKeys.set(row.key, row.lastAlertedAt);
+        return { count: fresh.length };
       },
       deleteMany: async ({ where }: { where: { key: string; lastAlertedAt?: Date } }) => {
         const held = state.heldKeys.get(where.key);

@@ -1,6 +1,6 @@
 // test seam
 import type { OwnMoneyReceiptAccount } from "@prisma/client";
-import type { AdminCreditGrantAccount } from "@/lib/admin-credit-grant-account";
+import type { AdminCreditGrantAccount, OverlapNames } from "@/lib/admin-credit-grant-account";
 import { isAdminCreditGrantAccount, OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE } from "@/lib/admin-credit-grant-account";
 import { formatCents, formatSignedCents } from "@/lib/utils";
 
@@ -25,7 +25,7 @@ export interface AdminAdjustmentRequestComparison {
   xeroCashCreditId: string | null;
   /** #5527: where a member's own money arrived, for a credit the app records as a receipt. */
   ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null;
-  /** #5682: the grant's request and the document a mark says finance sorted in Xero. */
+  /** #5682: the grant's request and the document a mark says finance sorted in Xero, or a deduction of the duplicate is for. */
   overlapGrantRequestId: string | null;
   overlapXeroCashCreditId: string | null;
 }
@@ -54,15 +54,19 @@ export function assertGrantAccountMatchesAmount(
  * records a receive overpayment there at approval, and no note is raised).
  * A mark that finance sorted a grant's overlap in Xero (#5682) brings no money:
  * it names the grant's request and the document, and adds no credit.
+ *
+ * A deduction usually names nothing. One of a duplicate names the same two
+ * (`INV-PAY-187`): it takes credit converted from that document and no other.
  */
 export type AdminAdjustmentSource =
   | AdminCreditGrantAccount
   | { xeroCashCreditId: string }
   | { ownMoneyReceiptAccount: OwnMoneyReceiptAccount }
-  | { sortedInXero: { grantRequestId: string; xeroCashCreditId: string } }
+  | { sortedInXero: OverlapNames }
+  | { duplicateDeduction: OverlapNames }
   | null;
 
-/** What a request stores of where its money comes from: at most one is set, and a mark's two names go together. */
+/** What a request stores of where its money comes from: at most one is set, and the two overlap names go together. */
 export type StoredAdjustmentSource = Pick<
   AdminAdjustmentRequestComparison,
   "grantAccount" | "xeroCashCreditId" | "ownMoneyReceiptAccount" | "overlapGrantRequestId" | "overlapXeroCashCreditId"
@@ -74,6 +78,10 @@ const NO_SOURCE: StoredAdjustmentSource = {
 
 export const CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE = "A conversion adds credit: enter a positive amount.";
 export const OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE = "A mark says how much was sorted in Xero: enter a positive amount.";
+export const NAMED_DEDUCTION_NEEDS_NEGATIVE_AMOUNT_MESSAGE = "Deducting a duplicate takes credit off: enter a negative amount.";
+
+/** The two names a mark and a deduction of a duplicate store alike; the amount's sign says which of them it is. */
+const namingSource = (names: OverlapNames): StoredAdjustmentSource => ({ ...NO_SOURCE, overlapGrantRequestId: names.grantRequestId, overlapXeroCashCreditId: names.xeroCashCreditId });
 
 /** The account or document a request stores, refusing a source its amount cannot have. */
 export function resolveAdjustmentSource(
@@ -82,7 +90,11 @@ export function resolveAdjustmentSource(
 ): StoredAdjustmentSource {
   if (source !== null && typeof source === "object" && "sortedInXero" in source) {
     if (amountCents <= 0) throw new MemberCreditValidationError(OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE);
-    return { ...NO_SOURCE, overlapGrantRequestId: source.sortedInXero.grantRequestId, overlapXeroCashCreditId: source.sortedInXero.xeroCashCreditId };
+    return namingSource(source.sortedInXero);
+  }
+  if (source !== null && typeof source === "object" && "duplicateDeduction" in source) {
+    if (amountCents >= 0) throw new MemberCreditValidationError(NAMED_DEDUCTION_NEEDS_NEGATIVE_AMOUNT_MESSAGE);
+    return namingSource(source.duplicateDeduction);
   }
   if (source !== null && typeof source === "object" && "ownMoneyReceiptAccount" in source) {
     // #5527: a member's own money is recorded as a receipt into the account it arrived in.

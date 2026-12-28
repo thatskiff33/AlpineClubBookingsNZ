@@ -2,6 +2,7 @@ import "server-only";
 
 import { BookingEventType, BookingStatus, ManualRefundTaskDismissalOutcome, ManualRefundTaskKind, ManualRefundTaskStatus, Prisma } from "@prisma/client";
 
+import { writeAlertMarker } from "@/lib/alert-cooldown";
 import { bookingOwner } from "@/lib/booking-owner";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
 import { refundAppealApprovalCeiling, editHandBackCashCeiling } from "@/lib/edit-refund-hand-back";
@@ -19,7 +20,7 @@ import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/membe
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
 import { MANUAL_REFUND_TASK_DISMISS_ACTION, receiptPutBackMetadata, recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
-import { recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
+import { loweredMetadata, recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
@@ -312,8 +313,7 @@ export async function reopenHandBackAfterLateWin({ taskId, disputeId }: { taskId
     await setTransactionLockTimeout(tx, LATE_WIN_REOPEN_LOCK_TIMEOUT_MS);
     const reopened = await reopenInTransaction(tx, journal, taskId, { by: "late-win", disputeId });
     if (reopened === "already-open") return "already-open";
-    const key = stripeDisputeLateWinReopenKey(disputeId, reopened.task.id);
-    await tx.alertCooldown.upsert({ where: { key }, create: { key, lastAlertedAt: new Date() }, update: {} });
+    await writeAlertMarker({ key: stripeDisputeLateWinReopenKey(disputeId, reopened.task.id), store: tx });
     return "reopened";
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
@@ -552,7 +552,7 @@ async function reopenInTransaction(
           extraMetadata: {
             ...(task.dismissalOutcome ? { dismissalOutcome: task.dismissalOutcome } : {}),
             ...receiptPutBackMetadata(task),
-            ...(forLess ? { dismissedAmountCents: forLess.dismissedCents, reopenedAmountCents: forLess.reopenedCents } : {}),
+            ...(await loweredMetadata(tx, task, forLess)),
           },
         }
       : {

@@ -24,7 +24,7 @@
  * member cannot be converted.
  */
 import type { Prisma, XeroCashCreditKind } from "@prisma/client";
-import { adjustmentIsOverlapMark } from "@/lib/admin-credit-grant-account";
+import { adjustmentIsNamedDeduction } from "@/lib/admin-credit-grant-account";
 import type { ClubFormat } from "@/lib/club-format";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
@@ -38,10 +38,12 @@ const DOCUMENT_LOCK_NAMESPACE = "xero-cash-credit-document";
 /**
  * The per-document key: `hashtext('xero-cash-credit-document'), hashtext(<XeroCashCredit.id>)`.
  * Taken by a conversion's approval, by the approval of a mark that an overlap
- * was sorted in Xero (#5682, `xero-cash-credit-overlap-mark.ts`) and by the
- * stamp of the app's own receipt (#5527, `xero-own-money-overpayment.ts`), each
- * after the member's credit-ledger key, so it is always the last key any of
- * these transactions takes.
+ * was sorted in Xero (#5682, `xero-cash-credit-overlap-mark.ts`), by the
+ * approval of a deduction that names the duplicate it is for (ALP-1205,
+ * `xero-cash-credit-named-deduction.ts`) and by the stamp of the app's own
+ * receipt (#5527, `xero-own-money-overpayment.ts`), each after its members'
+ * credit-ledger keys, so it is always the last key any of these transactions
+ * takes.
  */
 export async function lockXeroCashCreditDocument(tx: Prisma.TransactionClient, xeroCashCreditId: string): Promise<void> {
   await tx.$executeRaw`
@@ -155,12 +157,14 @@ export const CONVERSION_READ_FAILED_MESSAGE =
   "Xero could not be read, so this conversion was not approved. Nothing was changed; try again.";
 export const OVERLAP_MARK_READ_FAILED_MESSAGE =
   "Xero could not be read, so this mark was not approved. Nothing was changed; try again.";
+export const NAMED_DEDUCTION_READ_FAILED_MESSAGE =
+  "Xero could not be read, so this deduction was not approved. Nothing was changed; try again.";
 
 /**
  * Before the approval's transaction: the document a conversion turns into
- * credit, or one finance marks an overlap with as sorted in Xero
- * (`xero-cash-credit-overlap-mark.ts`), read now from Xero. Null for a request
- * that names neither, or one this admin cannot approve for this member as it
+ * credit, one finance marks an overlap with as sorted in Xero
+ * (`xero-cash-credit-overlap-mark.ts`), or one a deduction of the duplicate
+ * names, read now from Xero. Null for a request that names none, or one this admin cannot approve for this member as it
  * stands (the transaction then refuses it with its own message, and Xero is
  * not called). A provider failure refuses the approval, changing nothing.
  */
@@ -174,7 +178,7 @@ export async function readConversionBeforeApproval(
     select: { amountCents: true, xeroCashCreditId: true, overlapGrantRequestId: true, overlapXeroCashCreditId: true, memberId: true, status: true, requestedById: true },
   });
   if (!request) return null;
-  const xeroCashCreditId = request.xeroCashCreditId ?? (adjustmentIsOverlapMark(request) ? request.overlapXeroCashCreditId : null);
+  const xeroCashCreditId = request.xeroCashCreditId ?? request.overlapXeroCashCreditId;
   if (!xeroCashCreditId) return null;
   if (request.memberId !== approval.memberId || request.status !== "PENDING" || request.requestedById === approval.adminId) return null;
   const row = await xeroCashCreditRow(db, xeroCashCreditId);
@@ -183,7 +187,8 @@ export async function readConversionBeforeApproval(
   try {
     document = await readXeroCashCreditDocument(row.kind, row.xeroDocumentId, deps.reader);
   } catch {
-    throw new MemberCreditValidationError(request.xeroCashCreditId ? CONVERSION_READ_FAILED_MESSAGE : OVERLAP_MARK_READ_FAILED_MESSAGE);
+    throw new MemberCreditValidationError(request.xeroCashCreditId ? CONVERSION_READ_FAILED_MESSAGE
+      : adjustmentIsNamedDeduction(request) ? NAMED_DEDUCTION_READ_FAILED_MESSAGE : OVERLAP_MARK_READ_FAILED_MESSAGE);
   }
   return { xeroCashCreditId: row.id, kind: row.kind, xeroDocumentId: row.xeroDocumentId, readStartedAt, document };
 }

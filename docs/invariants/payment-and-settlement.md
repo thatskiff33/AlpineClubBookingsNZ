@@ -1408,32 +1408,34 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 **Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**.
 
-- **A closed late-transfer task stands only for the Xero payments it was raised
-  for** (`late-cash-closed-tasks.ts`). It keeps their ids (full readings only)
-  and its receipt's. None kept: "not recorded".
-- **"The money never arrived"** closes one raised for a Xero mistake. In one
-  transaction, after the claim: debt withdrawn, receipt set to 0 (kept
-  captured), payment and journal recounted, invoice re-read stored if ids kept.
-  No ids, or read in part: officer told to sync. Failed: retried. Refused on
-  other tasks, or a receipt part paid back or unknown.
+- **A closed late-transfer task stands only for its own Xero payments**
+  (`late-cash-closed-tasks.ts`). It keeps their ids (full readings only) and its
+  receipt's, or "not recorded".
+- **"The money never arrived"** closes one raised by a Xero mistake. In one
+  transaction, after the claim: debt withdrawn, receipt 0 (kept captured),
+  payment and journal recounted, re-read stored if ids kept. No ids, or part
+  read: officer told to sync. Failed: retried. Refused on other tasks, or a
+  receipt part repaid or unknown.
 - **The next full reading** takes the task's cents, or its receipt's if more, off
-  the cash while all its payments are listed. Then all is owed, the key gaining
+  the cash while its payments are all listed. Then all is owed, the key gaining
   `:after:` and the task closed last, or that key's holder if never arrived too;
-  `:changed:` and the holder if it, or such a close after it, has a payment
-  gone. If only another recorded payment went, the mistake is owed again.
-- **"Raised in error" stays dealt with for ever**: credit may be by hand. If its
-  payments changed or are unrecorded, finance editors told once
-  (`ib_late_cash_unproved`); again only for a payment no notice listed or,
-  unlisted, a higher total.
-- **Reopening** restores the receipt before free cash is read; refused when
-  another task may hold its money (`mayHoldMoneyOf`).
-- **An older server's writes**: `late-cash-older-server.ts`,
+  `:changed:` and the holder if it, or a later such close, has a payment
+  gone. If only another went, it is owed again.
+- **"Raised in error" stays dealt with for ever**: credit may be by hand.
+  Payments changed or unrecorded: finance editors told once
+  (`ib_late_cash_unproved`); again only for an untold payment or, unlisted,
+  higher total.
+- **Reopening** restores the receipt before reading free cash; refused when
+  another task may hold its money (`mayHoldMoneyOf`). For less: a refund
+  request's part stays dealt with (`requestTook`), even if closed unpaid: the
+  rest needs a further refund appeal.
+- **Older servers**: `late-cash-older-server.ts`,
   `BLUE_GREEN_MIGRATION_SAFETY.tsv`.
-- **Limits.** No backfill. A clearing note the mistake retired is not resent. An
-  overpayment lowered and raised keeps its id. A reading without ids owes a
-  listed mistake again or hides a LATER real payment. A receipt larger than its
-  task leaves a real payment beside the mistake owed short until the mistake
-  goes. A retry read in part tells nobody.
+- **Limits.** No backfill. Lowered cents no request took are owed again beside a
+  stored figure. A retired clearing note stays unsent. Changed overpayments
+  keep their id. Without ids, a reading owes a listed mistake again or hides a
+  LATER payment. A receipt above its task leaves a real payment beside the
+  mistake short until it goes. A part-read retry tells nobody.
 - Pinned by `late-cash-*.test.ts`, `listed-cash-ids.test.ts`,
   `xero-inbound-reconcile-operation.test.ts`.
 
@@ -5220,8 +5222,9 @@ call in a transaction).
   its own credit ([INV-PAY-187]). A legacy own-money request is no
   longer approved. The app's own receipts are [INV-PAY-174]'s: never
   converted, and nothing on the contact converts while one is unrecorded.
-- **A deduction may take backed credit** (owner decision 3): last, as a
-  document-stamped row; nothing goes to Xero. Returning cents are not
+- **A deduction may take backed credit** (owner decision 3): last, or only the
+  document it names ([INV-PAY-187]), as a document-stamped row; nothing goes to
+  Xero. Returning cents are not
   deductible; no request both corrects a note and takes backed credit.
 - **Out of step is shown, never fixed** (`xero-cash-credit-mismatches.ts`,
   from `conversionRoom`): app less than Xero after a deduction beyond a
@@ -5568,39 +5571,37 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-187
 
-**Related:** **`INV-PAY-173`** (converting), **`INV-INT-045`** (an officer's
-deduction).
+**Related:** **`INV-PAY-173`**, **`INV-INT-045`**.
 
-- **Advice to deduct a duplicated grant ends when the duplicate is deducted, or
-  when two officers say it was sorted in Xero** (#5682; owner, 26 Dec 2026).
-- **An earlier grant counts net of deductions of its own credit that still
-  stand** (`xero-cash-credit-grant-deductions.ts`), in hold-back and advice.
-  Spent, voided or shared-note cents still count. A queued correction ends the
+- **Advice to deduct a duplicated grant ends when it is deducted, or when two
+  officers say it was sorted in Xero** (#5682; owner, 26 Dec 2026).
+- **An earlier grant counts net of standing deductions of its own credit**
+  (`xero-cash-credit-grant-deductions.ts`), in hold-back and advice.
+  Spent, voided or shared-note cents count. A queued correction ends the
   advice but frees no room; one undone does neither.
-- **A mark** names an approved grant, a document and an amount, through
-  `INV-PAY-173`'s two-person approval. Its cap (`duplicateAdvice`) is the
-  grant's cents that may have left Xero outside the app, together at least the
-  advice, at a fresh reading (`readingIsSettled`). It is refused while a
-  deduction for the member, or a holder of the document's converted credit,
-  waits.
-- **A mark moves no money**: no credit, journal entry, Xero operation or member
-  notice; an audit row each step. It ends advice for that grant on every
-  document, never frees room.
-- **One finance officer withdraws a mark**, with a reason; that only brings
-  advice back. A deduction naming
-  a grant is never stored or approved.
-- **Limits.** A deduction for another reason frees the same room. The advice
-  can stay after a deduction off another document's converted credit or the
-  member's other credit, for a grant larger than the document, or when a
-  noteless grant's mixed deduction was cancelled and redone; other credit can
-  move a noteless grant's deductions. Returned outside spending counts against a
-  note's deductions; an undo offset by unmirrored outside spending is
-  missed. Held cents settled before the rest is
-  converted lose that room, unmarkable: convert first. An unstamped booking use
-  reads the advice high.
+- **A mark and a named deduction** each name an approved grant, document and
+  amount, need two officers, cap at a fresh settled reading, and end advice for
+  those cents of that grant everywhere. Neither passes while another request
+  may answer the duplicate.
+- **Cents leaving Xero answer one of them** (`duplicateAdvice`): no named
+  deduction while Xero still holds marked cents; beside one, a mark covers only
+  cents that left beyond it. Refusals say what to do.
+- **A named deduction** is final, and takes only the document's converted
+  credit: at most the member's free credit and the advice less a booking's
+  unrecorded use.
+- **A mark writes only its audit row**. Neither frees room on its document.
+  Alone, a mark caps at the grant's cents that may have left Xero outside the
+  app, together at least the advice. One officer withdraws it, with a reason.
+- **Limits.** An ordinary deduction for another reason frees room too; one
+  off other credit leaves the advice. After a grant is answered, deducting it
+  can raise a second grant's advice. A noteless grant's deductions can move
+  with other credit or a mixed one redone. Returned outside spending
+  counts against a note's deductions; an undo offset by unmirrored spending is
+  missed. Held cents settled before converting the rest lose that room.
 - Pinned by `xero-cash-credit-duplicate-warnings.realdb.test.ts`,
+  `xero-cash-credit-duplicate-model.test.ts`,
   `xero-cash-credit-mismatches.test.ts`, `xero-cash-credit-backing.test.ts`,
-  `member-credit.test.ts` and `admin-member-credit-routes.test.ts`.
+  `member-credit.test.ts`, `admin-member-credit-routes.test.ts`.
 
 ## INV-PAY-189
 

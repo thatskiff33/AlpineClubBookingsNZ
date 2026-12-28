@@ -71,7 +71,7 @@ import {
 import { claimAlertCooldownFailOpen, SETTLEMENT_MONEY_ALERT_REPEAT_MS } from "@/lib/alert-cooldown-fail-open";
 import type { ClubFormat } from "@/lib/club-format";
 import { listDuplicateCaptureRefundIntentIds } from "@/lib/duplicate-capture-ownership";
-import { releaseAlertCooldown, settleOwedAlert } from "@/lib/alert-cooldown";
+import { holdAlertMarker, releaseAlertCooldown, settleOwedAlert, writeAlertMarker } from "@/lib/alert-cooldown";
 import type { CancellationRefundNote, DuplicateCaptureKeptReason } from "@/lib/duplicate-capture-kept-note";
 import { sendAdminDuplicateCaptureKeptAlert } from "@/lib/email";
 import logger from "@/lib/logger";
@@ -231,7 +231,8 @@ async function heldOnCard(tx: Prisma.TransactionClient, arriving: { id: string; 
 /**
  * Judge a card capture arriving on a booking already PAID or COMPLETED. The caller has
  * already recorded the capture on its own row and ruled out refund history
- * (#1765); this only reads.
+ * (#1765); this only reads, except that a replay's standing owed marker is
+ * locked, unchanged, until the caller's transaction ends (ALP-1248).
  */
 export async function judgeCaptureOnPaidBooking(
   tx: Prisma.TransactionClient,
@@ -303,11 +304,11 @@ export async function judgeCaptureOnPaidBooking(
     // holds money for (zero cash, full credit, the $0 auto-pay, a group child) -
     // kept whatever its amount, and the admins told.
     if (!input.recordedSettlerId) {
-      const alertOwed = await tx.alertCooldown.findUnique({
-        where: { key: newCaptureAlertOwedKey(input.bookingId, input.paymentIntentId) },
-        select: { key: true },
-      });
-      return input.arrivingAlreadyCaptured && !alertOwed
+      // ALP-1248: a replay's marker is held, not just read: once it is seen standing, a delivered alert's
+      // delete waits for this commit, so the caller cannot write back a marker already answered.
+      const knownAndTold =
+        input.arrivingAlreadyCaptured && !(await holdAlertMarker({ key: newCaptureAlertOwedKey(input.bookingId, input.paymentIntentId), store: tx }));
+      return knownAndTold
         ? { verdict: "keep" }
         : { verdict: "keep_unrecorded_settler", reason: "new-capture", ...(await keptCaptureAlert(tx, readTellingWhere, kept)) };
     }
@@ -365,9 +366,11 @@ export function newCaptureAlertOwedKey(bookingId: string, paymentIntentId: strin
  * leaves a trigger: the capture's next arrival re-alerts while the marker
  * stands (rule 3), and the payments cron drains what nothing re-delivers
  * (`drainOwedNewCaptureAlerts`). Cleared only once an alert is delivered.
- * Under the caller's lock(1), or (#5240, the payments cron's promotion) after
- * winning the flag's guarded delete in the same transaction, so a plain upsert
- * cannot race.
+ * Two writers never race: each is under lock(1), or (#5240, the payments cron's
+ * promotion) won the flag's guarded delete in the same transaction. The DELETE
+ * can: a delivered alert clears the marker under neither. So the write is one
+ * atomic statement (`writeAlertMarker`), and a replay takes hold of the marker
+ * before it decides one is owed (`judgeCaptureOnPaidBooking`, ALP-1248).
  */
 export async function recordNewCaptureAlertOwed(
   tx: Pick<Prisma.TransactionClient, "alertCooldown">,
@@ -375,7 +378,7 @@ export async function recordNewCaptureAlertOwed(
 ): Promise<void> {
   // #5240 review: a promoted flag keeps its reason in its own marker's key.
   const key = reason ? promotedCaptureAlertOwedKey(reason, bookingId, paymentIntentId) : newCaptureAlertOwedKey(bookingId, paymentIntentId);
-  await tx.alertCooldown.upsert({ where: { key }, create: { key, lastAlertedAt: now }, update: {} });
+  await writeAlertMarker({ key, now, store: tx });
 }
 
 /**

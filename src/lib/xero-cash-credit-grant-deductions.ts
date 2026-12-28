@@ -57,6 +57,10 @@ interface DeductedCents {
 /** Whether a deduction is final, for each figure. */
 const settled = (row: DeductedCents) => row.correction === null || row.correction === "COMPLETED";
 const notCancelled = (row: DeductedCents) => row.correction !== "CANCELLED";
+/** `notCancelled`, for a query of the officers' deduction requests. */
+export const DEDUCTION_NOT_CANCELLED_WHERE = {
+  OR: [{ deductionCorrection: { is: null } }, { deductionCorrection: { is: { status: { not: "CANCELLED" } } } }],
+} as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 const sumCents = (rows: readonly DeductedCents[]) => rows.reduce((sum, row) => sum + row.cents, 0);
 
 /** A row that writes a note down (negative) or gives some of it back (positive), and its correction when an officer's deduction wrote it. */

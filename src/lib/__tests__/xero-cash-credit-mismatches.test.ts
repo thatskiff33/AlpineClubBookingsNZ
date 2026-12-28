@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { backedCentsXeroHolds, conversionRoom, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { OVERLAP_MARK_WHEN_TEXT } from "@/lib/admin-credit-grant-account";
+import { DEDUCT_BY_NAME_THEN_PUT_BACK_TEXT, markLimitMessage, namedDeductionLimitMessage } from "@/lib/xero-cash-credit-duplicate-limits";
 import { xeroCashCreditMismatches, type XeroCashCreditMismatchDocument } from "@/lib/xero-cash-credit-mismatches";
 import { planAdminCreditDeduction } from "@/lib/admin-credit-deduction-plan";
 import { earlierGrant, earlierGrants } from "./support/earlier-grants";
@@ -16,8 +19,11 @@ const backing = (overrides: Partial<XeroCashCreditBacking> = {}): XeroCashCredit
   freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, expectedInXeroCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierGrants: [], overlapMarks: [],
   appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...overrides,
 });
-/** The approved grant a duplicate part names, so finance can mark it as sorted in Xero (#5682). */
-const duplicateFrom = (amountCents: number, markableCents = amountCents) => ({ requestId: "grant", memberId: "m1", grantedOn: "2026-06-20", amountCents, markableCents });
+/** The approved grant a duplicate part names, so finance can deduct it, or mark it as sorted in Xero (#5682). */
+const duplicateFrom = (amountCents: number, markableCents = amountCents) => ({
+  requestId: "grant", memberId: "m1", grantedOn: "2026-06-20", amountCents, duplicateCents: markableCents, markableCents, markLimitReason: null,
+  deductible: { memberId: "m1", cents: markableCents }, deductionLimitReason: null, waitingDeductionCents: 0,
+});
 const grantedCents = (b: XeroCashCreditBacking) => b.earlierGrants.reduce((sum, grant) => sum + grant.amountCents, 0);
 const contacts = new Map([["m1", "contact-1"], ["m2", "contact-2"]]);
 const kinds = (doc: XeroCashCreditMismatchDocument, b: XeroCashCreditBacking) =>
@@ -70,7 +76,7 @@ describe("xeroCashCreditMismatches", () => {
   it("flags a grant beside converted credit, though Xero's balance equals the app's", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierGrants: earlierGrants(30_000) }), contacts);
     expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 30_000 });
-    expect(flag!.parts).toEqual([{ cents: 30_000, message: expect.stringMatching(/this much credit converted from this overpayment is also in the app.*deduct this amount/), grants: [duplicateFrom(30_000)] }]);
+    expect(flag!.parts).toEqual([{ cents: 30_000, message: expect.stringMatching(/this much credit converted from this overpayment is also in the app.*use "Deduct the duplicate" once/), grants: [duplicateFrom(30_000)] }]);
   });
 
   // #5204 second delta review, item 2: a part-conversion beside an earlier grant.
@@ -86,7 +92,7 @@ describe("xeroCashCreditMismatches", () => {
     // $300 converted in full, a $100 grant counted since: nothing held back, so all $100 may be held twice.
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierGrants: earlierGrants(10_000) }), contacts);
     expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 10_000 });
-    expect(flag!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/deduct this amount/), grants: [duplicateFrom(10_000)] }]);
+    expect(flag!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/use "Deduct the duplicate" once/), grants: [duplicateFrom(10_000)] }]);
   });
 
   it("never advises a deduction for a grant whose approver confirmed it was different money from this document (#5527)", () => {
@@ -148,7 +154,7 @@ describe("xeroCashCreditMismatches", () => {
       { cents: 10_000, message: expect.stringMatching(/from a request still waiting for approval.*so reject it: if it is for this overpayment, that money is already in the app; if it is for other money, ask for it again choosing the account it arrived in/) },
     ]);
     // No part asks for a deduction, whichever money the request is for: the officer rejects it either way.
-    expect(JSON.stringify(flag!.parts)).not.toMatch(/deduct this amount/);
+    expect(JSON.stringify(flag!.parts)).not.toMatch(/use "Deduct the duplicate" once/);
     // Request for this payment, or for a double card charge (recorded in Xero, outside the app's credit): rejected
     // in both readings, so the member holds $200 converted plus the $100 grant, the $300 they paid.
     const after = { ...before, earlierGrants: earlierGrants(10_000) };
@@ -184,7 +190,7 @@ describe("xeroCashCreditMismatches", () => {
     const holds = (b: XeroCashCreditBacking) => backedCentsXeroHolds(b) + grantedCents(b);
     // $300 converted, then a $100 approved grant counted (after a re-link, say): deduct $100.
     const counted = backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierGrants: earlierGrants(10_000) });
-    expect(xeroCashCreditMismatches(document(30_000), counted, contacts)[0]!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/deduct this amount/), grants: [duplicateFrom(10_000)] }]);
+    expect(xeroCashCreditMismatches(document(30_000), counted, contacts)[0]!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/use "Deduct the duplicate" once/), grants: [duplicateFrom(10_000)] }]);
     // The grant's own credit was already spent, so the deduction reaches the converted credit: a deduction takes
     // other credit first and converted credit last. While the grant's credit is unspent it would take that instead
     // (a correction of the grant's note), leave the converted credit alone, and this entry would stay (#5682).
@@ -237,22 +243,94 @@ describe("xeroCashCreditMismatches", () => {
     // A $300 overpayment, a $100 grant for it, $200 converted: $100 held back, to be resolved in Xero.
     const granted = backing({ freeCentsByMember: new Map([["m1", 20_000]]), earlierGrants: earlierGrants(10_000) });
     expect(xeroCashCreditMismatches(document(30_000), granted, contacts)[0]!.parts).toEqual([
-      { cents: 10_000, message: expect.stringMatching(/resolve this part of the overpayment in Xero\. Once it is resolved there, this entry may ask for a deduction instead: unless the member was paid it back, do not deduct for it, mark it as sorted in Xero\./) },
+      { cents: 10_000, message: expect.stringMatching(/resolve this part of the overpayment in Xero\. Once it is resolved there, this entry may ask for a deduction instead: unless the member now has the money twice, do not deduct for it, mark it as sorted in Xero\./) },
     ]);
     // Finance resolves it: Xero holds $200. The member rightly holds $200 + $100, yet the entry now reads as
     // more than the hold-back covers; its advice says not to deduct again in that case.
     const [after] = xeroCashCreditMismatches(document(20_000), granted, contacts);
     expect(after!.parts).toEqual([
-      { cents: 10_000, message: expect.stringMatching(/^More than the hold-back covers, from an approved grant.*First check the member's credit history\. If finance already resolved the overlap in Xero and the member was not paid it back, do not deduct: mark it as sorted in Xero, and a second officer approves that\..*Otherwise, if the grant was for this overpayment, deduct this amount, or what is left of it, once/), grants: [duplicateFrom(10_000)] },
+      { cents: 10_000, message: expect.stringMatching(/^More than the hold-back covers, from an approved grant.*First check the member's credit history\. If finance already resolved the overlap in Xero and the member does not have the money twice, do not deduct: mark it as sorted in Xero, and a second officer approves that\..*Otherwise, if the grant was for this overpayment, use "Deduct the duplicate" once/), grants: [duplicateFrom(10_000)] },
     ]);
     expect(backedCentsXeroHolds(granted) + grantedCents(granted)).toBe(30_000);
   });
 
-  // PR #5641 fifth review, item A, and #5682: what a deduction takes, and what clears the entry.
-  it("says a deduction takes other credit first, when the entry clears, and not to deduct twice off another payment's credit", () => {
+  // PR #5641 fifth review, item A, and #5682: what a deduction takes, and what to do about one already made.
+  it("says the deduction it offers takes only this document's credit, and never to deduct again for one already made", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierGrants: earlierGrants(10_000) }), contacts);
-    expect(flag!.parts![0]!.message).toMatch(/A deduction takes other credit first and converted credit last, oldest first: this clears once it has come off that grant's own credit, or off credit converted from this overpayment\./);
-    expect(flag!.parts![0]!.message).toMatch(/If this amount, or part of it, was already deducted for this overpayment, do not deduct that again: it can stay listed, for example when the deduction came off credit converted from another overpayment or prepayment, or off the member's other credit, or when the grant was for more than this overpayment\. .*deduct this amount, or what is left of it, once /);
+    expect(flag!.parts![0]!.message).toMatch(/takes only credit converted from this overpayment, never the member's other credit, and a second officer approves it\. Finance then resolves the same amount in Xero, without paying it to the member\./);
+    expect(flag!.parts![0]!.message).toMatch(/If an ordinary deduction already took it off the member's other credit, do not deduct it again either: mark it as sorted in Xero, giving that deduction as the reason, and if it came off another overpayment or prepayment, resolve the amount on that one in Xero, without paying it to the member or using it for something they owe\./);
+  });
+
+  // ALP-1205: an officer works out how much of the member's credit to put back from these words and the guide alone.
+  it("says what to put back as one sum, and the guide it names gives every rule and step", () => {
+    expect(DEDUCT_BY_NAME_THEN_PUT_BACK_TEXT).toBe(
+      'use "Deduct the duplicate" for anything the page still asks for. Once that is approved, work out what to put back, using the steps under "When one document needs both" in the Xero guide. '
+      + "Put back = every deduction for this duplicate, less the duplicate, less anything already put back. "
+      + "The guide says how to work out the duplicate, what to count only once, what to convert first, and what to do if the answer is below zero. "
+      + "Put it back as Goodwill credit, unless the guide says to convert it again.",
+    );
+    const guide = readFileSync("docs/guides/xero.md", "utf8");
+    const section = guide.slice(guide.indexOf("#### When one document needs both\n"), guide.indexOf("#### Marking an overlap as sorted in Xero\n")).replace(/\s+/g, " ");
+    for (const rule of [
+      "the duplicate itself: the approved grants for this money, plus what was converted from this document, plus any of it paid back to the member or used by hand in Xero for something they owe, less the document's total.",
+      "It is never more than the converted, paid back and used amounts together",
+      "If both happened to the same credit, count the part that had both once more, as money used.",
+      // The approver's words tell them to reject a second deduction unless the reason says this.
+      "In the reason, say that you are following these steps and will put back the extra.",
+      "Count credit only once if it was deducted and then converted again, or if the app took it off for a refund, a fee or a booking and finance then settled that in Xero.",
+      "If a grant was for money on more than one document, first convert what was never converted there and the page now offers, then do one sum for those documents together.",
+      "If the answer is below zero, deduct that much with an ordinary deduction.",
+      "first convert again there what the page offers, up to what the deduction took from there and never more than the amount to put back. If the page says to convert once something finishes, wait for that.",
+      "finance also resolves that much on that one, without paying it to the member.",
+    ]) expect(section).toContain(rule);
+  });
+
+  // $300 converted, a spent $200 grant and an ordinary $100 deduction off that same credit: the member still has $100 twice.
+  it("calls a mark right for an ordinary deduction only when it came off the member's other credit", () => {
+    expect(OVERLAP_MARK_WHEN_TEXT).toMatch(/, or an ordinary deduction already took the duplicate off the member's other credit\. If they still have it twice, deduct the credit instead/);
+  });
+
+  it("every refusal and entry that needs it says to deduct by name first and then gives that one sum", () => {
+    expect(namedDeductionLimitMessage("MARK_STILL_IN_XERO", "prepayment")).toContain(`withdraw it, then ${DEDUCT_BY_NAME_THEN_PUT_BACK_TEXT}`);
+    expect(markLimitMessage("prepayment")).toContain(`do not mark it: ${DEDUCT_BY_NAME_THEN_PUT_BACK_TEXT}`);
+  });
+
+  // ALP-1205: $300 converted, a $100 grant. Every figure is an example.
+  describe("a deduction naming the duplicate (INV-PAY-187)", () => {
+    const named = (amountCents: number, pending = false) => ({ requestId: `named-${amountCents}`, amountCents, pending, document: { id: "document", kind: "OVERPAYMENT" as const, documentDate: null, totalCents: 30_000, remainingCents: 30_000 } });
+    const answered = earlierGrant(10_000, { adviceCents: 0, namedHereCents: 10_000, namedDeductions: [named(10_000)] });
+    const after = (over: Partial<XeroCashCreditBacking> = {}) => backing({ freeCentsByMember: new Map([["m1", 20_000]]), deductedCents: 10_000, expectedInXeroCents: 30_000, earlierGrants: [answered], ...over });
+
+    it("once made, asks finance only to resolve that amount in Xero, and nothing at all once they have", () => {
+      expect(xeroCashCreditMismatches(document(30_000), after(), contacts)).toEqual([expect.objectContaining({
+        kind: "EARLIER_OWN_MONEY_GRANT", cents: 10_000,
+        parts: [{ cents: 10_000, message: expect.stringMatching(/^Already deducted in the app as a duplicate\. Do not convert it or deduct it again, and do not pay it to the member, who still has it as the grant\. First convert anything the page still offers for this overpayment and have it approved: once this part is resolved in Xero, the page offers less\. Finance then only has to resolve this amount of the overpayment in Xero/) }],
+      })]);
+      expect(conversionRoom(30_000, after()).cents).toBe(0);
+      expect(xeroCashCreditMismatches(document(20_000), after(), contacts)).toEqual([]);
+      expect(conversionRoom(20_000, after()).cents).toBe(0);
+      // Half resolved: the other half is still asked for.
+      expect(kinds(document(25_000), after())).toEqual([["EARLIER_OWN_MONEY_GRANT", 5_000]]);
+    });
+
+    it("lists what is held back beside it as a part of its own", () => {
+      // $400 paid, a $200 grant, $100 of it named: $100 still held back.
+      const part = after({ expectedInXeroCents: 40_000, earlierGrants: [earlierGrant(20_000, { adviceCents: 10_000, namedHereCents: 10_000, namedDeductions: [named(10_000)] })] });
+      expect(xeroCashCreditMismatches(document(40_000), part, contacts)[0]!.parts!.map((p) => [p.cents, p.message.split(" ").slice(0, 2).join(" ")])).toEqual([[10_000, "Already deducted"], [10_000, "Held back"]]);
+    });
+
+    it("offers it on the member with the most of the document's credit, for no more than they hold, and says what already waits", () => {
+      const offered = (freeCentsByMember: Map<string, number>, grant = earlierGrant(10_000)) => {
+        const found = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember, earlierGrants: [grant] }), contacts).find((m) => m.kind === "EARLIER_OWN_MONEY_GRANT");
+        return found?.parts?.flatMap((p) => p.grants ?? []).map((g) => [g.deductible, g.waitingDeductionCents]);
+      };
+      expect(offered(new Map([["m2", 6_000], ["m1", 24_000]]))).toEqual([[{ memberId: "m1", cents: 10_000 }, 0]]);
+      expect(offered(new Map([["m2", 4_000], ["m1", 4_000]]), earlierGrant(30_000))).toEqual([[{ memberId: "m1", cents: 4_000 }, 0]]);
+      expect(offered(new Map([["m1", 30_000]]), earlierGrant(10_000, { namedDeductions: [named(10_000, true)] }))).toEqual([[{ memberId: "m1", cents: 10_000 }, 10_000]]);
+      // All of it held on bookings: there is nothing to take.
+      const held = backing({ freeCentsByMember: new Map([["m1", 0]]), unallocatedHeldCents: 30_000, expectedInXeroCents: 30_000, earlierGrants: earlierGrants(10_000) });
+      expect(xeroCashCreditMismatches(document(30_000), held, contacts)[0]!.parts![0]!.grants![0]!.deductible).toBeNull();
+    });
   });
 
   it("counts a grant net of what was deducted from its own credit, which clears the advice and frees exactly that room (#5682)", () => {
@@ -263,7 +341,7 @@ describe("xeroCashCreditMismatches", () => {
     expect(kinds(document(30_000), converted(30_000, netOf(10_000)))).toEqual([]);
     // With $200 converted, the grant's deduction frees exactly $100 to convert.
     expect(conversionRoom(30_000, converted(20_000, netOf(0))).cents).toBe(0);
-    expect(conversionRoom(30_000, converted(20_000, netOf(10_000)))).toEqual({ cents: 10_000, limitedBy: "ALREADY_CREDIT", unconvertedCents: 10_000 });
+    expect(conversionRoom(30_000, converted(20_000, netOf(10_000)))).toEqual({ cents: 10_000, limitedBy: "ALREADY_CREDIT", balanceCents: 30_000, unconvertedCents: 10_000 });
     // A deduction whose Xero correction is still queued ends the advice, and frees no room until it completes.
     expect(kinds(document(30_000), converted(30_000, netOf(0, 10_000)))).toEqual([]);
     expect(conversionRoom(30_000, converted(20_000, netOf(0, 10_000))).cents).toBe(0);
@@ -282,7 +360,7 @@ describe("xeroCashCreditMismatches", () => {
     // A mark on one grant leaves another grant's advice alone.
     const both = { ...settled({}), earlierGrants: [earlierGrant(10_000, { marks: [mark(10_000)] }), earlierGrant(5_000, { requestId: "other" })] };
     const [flag] = xeroCashCreditMismatches(document(20_000), both, contacts);
-    expect(flag!.parts).toEqual([{ cents: 5_000, message: expect.stringMatching(/deduct this amount/), grants: [{ ...duplicateFrom(5_000), requestId: "other" }] }]);
+    expect(flag!.parts).toEqual([{ cents: 5_000, message: expect.stringMatching(/use "Deduct the duplicate" once/), grants: [{ ...duplicateFrom(5_000), requestId: "other" }] }]);
     // Xero's balance back at $300: the $100 is held back again by itself, with no advice to deduct, and no room.
     const back = settled({ marks: [mark(10_000)] });
     expect(xeroCashCreditMismatches(document(30_000), back, contacts)[0]!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/^Held back from conversion/) }]);

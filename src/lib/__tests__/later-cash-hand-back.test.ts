@@ -367,6 +367,63 @@ describe("owing a later transfer back (ALP-1117)", () => {
     wroteNothing();
   });
 
+  describe("a task put back for less because an approved request took the rest (ALP-1218)", () => {
+    const own = (cents: number, overrides: Record<string, unknown> = {}) => task(cents, { id: "task-own", occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 36_000, null), reason: "More money.", ...overrides });
+    const request = (id: string, cents: number, status: string) => task(cents, { id, occurrenceKey: refundRequestHandBackOccurrenceKey(id), reason: "Appeal", status, dismissalOutcome: status === "DISMISSED" ? "CLUB_KEEPS" : null });
+    /** One put-back's entry, as the reopen writes it. */
+    const putBack = (entityId: string, ...requestTook: Array<{ taskId?: string; requestTaskId: string; cents: number }>) => ({ ...entry("reopen", { requestTook: requestTook.map((row) => ({ taskId: entityId, ...row })) }), entityId });
+    const took = (cents: number, requestTaskId = "request-1") => ({ requestTaskId, cents });
+
+    beforeEach(() => {
+      // $300 credited beside a receipt kept at the stored figure; $60 more came, and its task went back for $20 since.
+      mocks.creditedCents.mockResolvedValue(30_000);
+      receiptFindMany.mockResolvedValue([receipt(30_000, IB_RECEIPT_KEPT_REASON), receipt(6_000, IB_LATER_CASH_REASON)]);
+      entryFindMany.mockResolvedValue([putBack("task-own", took(4_000))]);
+    });
+
+    it.each([
+      ["open", own(2_000), "OPEN"],
+      ["paid", own(2_000), "COMPLETED"],
+      ["closed", own(2_000), "DISMISSED"],
+      ["closed, and the task paid", own(2_000, { status: "COMPLETED" }), "DISMISSED"],
+      ["open, and the task closed again", own(2_000, { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }), "OPEN"],
+      ["closed, and the task closed again as kept", own(2_000, { status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" }), "DISMISSED"],
+    ])("MUTATION: the request %s: all 60 dollars are dealt with, and a further 10 is owed alone", async (_name, ownTask, status) => {
+      taskFindMany.mockResolvedValue([ownTask, request("request-1", 4_000, status)]);
+      await expect(owe(36_000)).resolves.toBeNull();
+      wroteNothing();
+      await expect(owe(37_000)).resolves.toMatchObject({ cents: 1_000, alreadyHandledCents: 36_000 });
+    });
+
+    it("MUTATION: closed as never arrived since, what the request took from it counts nothing", async () => {
+      taskFindMany.mockResolvedValue([own(2_000, { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: 6_000, lateCashXeroPaymentIds: ["false"] }), request("request-1", 4_000, "DISMISSED")]);
+      receiptFindMany.mockResolvedValue([receipt(30_000, IB_RECEIPT_KEPT_REASON), receipt(0, neverArrivedReceiptReason(IB_LATER_CASH_REASON))]);
+      await expect(owe(36_000, { cash: { knownCents: 36_000, complete: true, listedIds: ["first", "real"] } })).resolves.toMatchObject({ cents: 6_000, alreadyHandledCents: 30_000 });
+    });
+
+    it.each([
+      ["one request, which only the first put-back recorded", [putBack("task-own", took(4_000)), putBack("task-other")], [request("request-1", 4_000, "DISMISSED")], 38_000],
+      ["a request each", [putBack("task-own", took(4_000)), putBack("task-other", took(4_000, "request-2"))], [request("request-1", 4_000, "DISMISSED"), request("request-2", 4_000, "DISMISSED")], 42_000],
+      ["the second put-back naming what the first had lowered too", [putBack("task-own"), putBack("task-other", { taskId: "task-own", ...took(1_000) }, took(3_000))], [request("request-1", 4_000, "DISMISSED")], 38_000],
+      ["one of them put back twice", [putBack("task-own", took(1_000)), putBack("task-own", took(3_000)), putBack("task-other", took(4_000, "request-2"))], [request("request-1", 4_000, "DISMISSED"), request("request-2", 4_000, "OPEN")], 42_000],
+    ])("two tasks put back for 20 dollars each: %s", async (_name, entries, requests, handledCents) => {
+      taskFindMany.mockResolvedValue([own(2_000), own(2_000, { id: "task-other", occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 42_000, null) }), ...requests]);
+      entryFindMany.mockResolvedValue(entries);
+      await expect(owe(50_000)).resolves.toMatchObject({ alreadyHandledCents: handledCents });
+    });
+
+    it("asks for the entries of the cancellation's own tasks, and for none where the payment has no request", async () => {
+      taskFindMany.mockResolvedValue([own(2_000), request("request-1", 4_000, "DISMISSED")]);
+      await owe(37_000);
+      expect(entryFindMany.mock.calls.map(([{ where }]) => where.entityId)).toEqual([{ in: ["task-own"] }]);
+      entryFindMany.mockClear();
+      taskFindMany.mockResolvedValue([own(2_000)]);
+      // Nothing says a request took the $40, so it is owed again: the safe way round.
+      await expect(owe(37_000)).resolves.toMatchObject({ cents: 5_000, alreadyHandledCents: 32_000 });
+      expect(entryFindMany).not.toHaveBeenCalled();
+    });
+  });
+
   it("MUTATION: leaves out what other bookings on the invoice were credited", async () => {
     await expect(owe(30_000, { otherBookingsCents: 10_000 })).resolves.toMatchObject({ cents: 8_000, alreadyHandledCents: 12_000 });
   });

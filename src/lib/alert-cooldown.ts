@@ -215,6 +215,44 @@ export async function markAlertOwed({
 }
 
 /**
+ * ALP-1248: write a marker inside the caller's own transaction, or leave the
+ * one standing with its stamp. One `INSERT ... ON CONFLICT DO NOTHING`, because
+ * a delivered alert deletes its marker (`settleOwedAlert`) under no lock the
+ * writer holds: an `upsert` with an empty `update` reads first and writes
+ * after, so a delete landing in between throws P2025 and rolls the caller back.
+ * (`markAlertOwed` catches the unique violation instead, which inside a
+ * transaction would already have aborted it.)
+ */
+export async function writeAlertMarker({
+  key,
+  now = new Date(),
+  store,
+}: {
+  key: string;
+  now?: Date;
+  store: Pick<Prisma.TransactionClient, "alertCooldown">;
+}): Promise<void> {
+  await store.alertCooldown.createMany({ data: [{ key, lastAlertedAt: now }], skipDuplicates: true });
+}
+
+/**
+ * ALP-1248: does this marker stand - and if so keep it standing until the
+ * caller's transaction ends. Setting the key to itself changes nothing but
+ * takes the row's lock, so a delete that got there first is seen (false), and
+ * one that comes later waits for the caller to commit.
+ */
+export async function holdAlertMarker({
+  key,
+  store,
+}: {
+  key: string;
+  store: Pick<Prisma.TransactionClient, "alertCooldown">;
+}): Promise<boolean> {
+  const { count } = await store.alertCooldown.updateMany({ where: { key }, data: { key } });
+  return count > 0;
+}
+
+/**
  * The owed markers under `prefix` that are due: last marked or attempted at
  * least `retryAfterMs` before `now` (#3635 F1), so an alert nobody can
  * receive is tried at most once per `retryAfterMs`, never every run.

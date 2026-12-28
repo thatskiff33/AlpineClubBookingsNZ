@@ -92,13 +92,16 @@ export async function POST(
     // #5204: a conversion names its Xero overpayment or prepayment instead of an account.
     // #5527: a member's own money names the account it arrived in; the server checks that account is mapped.
     // #5682: a mark that an overlap was sorted in Xero names the grant and the document, and adds no credit.
+    // ALP-1205: a deduction of a duplicate names the same two, and takes only that document's credit.
     const source = parsed.data.sortedInXero
       ? { sortedInXero: parsed.data.sortedInXero }
-      : parsed.data.xeroCashCreditId
-        ? { xeroCashCreditId: parsed.data.xeroCashCreditId }
-        : parsed.data.ownMoneyReceiptAccount
-          ? { ownMoneyReceiptAccount: parsed.data.ownMoneyReceiptAccount }
-          : grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null;
+      : parsed.data.duplicateDeduction
+        ? { duplicateDeduction: parsed.data.duplicateDeduction }
+        : parsed.data.xeroCashCreditId
+          ? { xeroCashCreditId: parsed.data.xeroCashCreditId }
+          : parsed.data.ownMoneyReceiptAccount
+            ? { ownMoneyReceiptAccount: parsed.data.ownMoneyReceiptAccount }
+            : grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null;
     const result = await createAdminAdjustmentRequest(
       id,
       parsed.data.amountCents,
