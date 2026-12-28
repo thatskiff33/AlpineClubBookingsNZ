@@ -658,8 +658,8 @@ export async function createXeroInvoiceForBooking(
     });
 
     const createdInvoice = liveInvoiceFrom(response);
-    // #5208: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws.
-    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: createdInvoice.invoiceID,
+    // #5208: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws. This run sent a named one nothing.
+    if (!named) await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: createdInvoice.invoiceID,
       invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierAttempts });
 
     // Record payment against the invoice in Xero when real funds moved.

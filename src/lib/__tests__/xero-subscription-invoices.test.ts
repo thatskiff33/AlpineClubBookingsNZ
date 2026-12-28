@@ -258,6 +258,10 @@ describe("Xero membership subscription invoice adoption", () => {
     ).toBe(true);
   });
 
+  it("MUTATION (ALP-1198): adopts the charge's own invoice though the member has paid it", () => {
+    expect(subscriptionInvoiceMatchesSnapshot({ invoice: invoice({ status: Invoice.StatusEnum.PAID }), ...snapshot })).toBe(true);
+  });
+
   it.each([
     ["amount mismatch", invoice({ total: 119.99 })],
     ["recipient mismatch", invoice({ contact: { contactID: "other" } })],
@@ -269,7 +273,6 @@ describe("Xero membership subscription invoice adoption", () => {
     ["reference mismatch", invoice({ reference: "manual-reference" })],
     ["draft invoice", invoice({ status: Invoice.StatusEnum.DRAFT })],
     ["submitted invoice", invoice({ status: Invoice.StatusEnum.SUBMITTED })],
-    ["paid invoice", invoice({ status: Invoice.StatusEnum.PAID })],
     ["voided invoice", invoice({ status: Invoice.StatusEnum.VOIDED })],
   ])("rejects %s without provider correction", (_label, providerInvoice) => {
     expect(subscriptionInvoiceMatchesSnapshot({ invoice: providerInvoice, ...snapshot })).toBe(false);

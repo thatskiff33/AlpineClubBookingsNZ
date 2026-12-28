@@ -187,6 +187,7 @@ const mocks = vi.hoisted(() => {
   };
 
   return {
+    reconcileXeroInvoice: vi.fn(async () => undefined),
     prisma,
     tx,
     xeroClientInstance,
@@ -214,6 +215,8 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+// ALP-1198: what taking up a named invoice's payments does is `xero-unanswered-answers.realdb.test.ts`'s.
+vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: mocks.reconcileXeroInvoice }));
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
 vi.mock("xero-node", () => ({
   XeroClient: mocks.XeroClient,
@@ -739,6 +742,8 @@ describe("createXeroInvoiceForBooking", () => {
     it("does not pause when a retry's earlier attempt sent other line tax, though Xero's reply bills the same amounts", async () => {
       // The first attempt went out while paused (or from the release before): no taxAmount. Xero replays that invoice.
       const earlier = [{ description: "Jordan Hartley-Smith - (ADULT, Member) - 2 nights", quantity: 2, unitAmount: 50, taxType: "OUTPUT2", accountCode: "200" }];
+      // ALP-1198: the first read asks whether an officer named the invoice, and nobody did.
+      mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([]);
       mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([{ requestPayload: { invoices: [{ lineItems: earlier }] } }]);
       mocks.prisma.memberMoneyLine.findMany.mockResolvedValueOnce([taxedStayLeg()]);
       xeroReplies(() => 13.03);
@@ -748,6 +753,17 @@ describe("createXeroInvoiceForBooking", () => {
       expect(mocks.tx.xeroTaxOverrideMismatch.create).not.toHaveBeenCalled();
       // The manifest still says the journal and Xero differ.
       expect(manifestRows()).toEqual([expect.objectContaining({ outcome: "CONFLICT", reason: "TAX_CENTS" })]);
+    });
+
+    it("MUTATION (ALP-1198): never judges the GST of an invoice an officer named against lines this run did not send", async () => {
+      const asked = [{ description: "Jordan Hartley-Smith - (ADULT, Member) - 2 nights", quantity: 2, unitAmount: 50, taxType: "OUTPUT2", taxAmount: 13.04, accountCode: "200" }];
+      mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([{ id: "op_1", status: "RUNNING", xeroObjectId: "inv_1", xeroObjectNumber: "INV-1", requestPayload: { invoiceNamedByOfficer: true, invoices: [{ lineItems: asked }] } }]);
+      mocks.prisma.memberMoneyLine.findMany.mockResolvedValueOnce([taxedStayLeg()]);
+      mocks.xeroClientInstance.accountingApi.getInvoice.mockResolvedValueOnce({ body: { invoices: [{ invoiceID: "inv_1", invoiceNumber: "INV-1", status: "AUTHORISED", total: 100, lineItems: [{ ...asked[0], taxAmount: 13.03 }] }] } });
+      await createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_1") });
+      expect(mocks.reconcileXeroInvoice).toHaveBeenCalledWith("inv_1", expect.anything());
+      expect(mocks.xeroClientInstance.accountingApi.createInvoices).not.toHaveBeenCalled();
+      expect(mocks.tx.xeroTaxOverrideMismatch.create).not.toHaveBeenCalled();
     });
 
     it("sends the pre-change request byte for byte while paused or unregistered, then resumes once cleared", async () => {
