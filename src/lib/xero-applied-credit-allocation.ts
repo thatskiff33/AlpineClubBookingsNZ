@@ -150,7 +150,6 @@ async function assertMintMayProceed(
   mintSlices: Parameters<typeof planMintGroups>[0] & Parameters<typeof assertMintSlicesWaitForAdminGrantNotes>[0],
 ): Promise<void> {
   await assertMintSlicesWaitForAdminGrantNotes(mintSlices);
-  if (mintSlices.length > 0) await assertNoUnansweredRemainderNote(paymentId);
   const mintGroups = planMintGroups(mintSlices);
   if (!mintGroups.some((group) => MINT_LINE_CATEGORY_KEYS.has(group.mappingKey))) return;
   if (await existingRemainderNoteId(paymentId)) return;

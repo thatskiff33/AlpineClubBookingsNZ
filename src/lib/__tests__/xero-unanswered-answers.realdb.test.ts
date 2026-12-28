@@ -216,6 +216,36 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(await h.statuses("ALLOCATION", "ALLOCATE")).not.toContain("PENDING");
       expect((await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: parent.id } })).status).toBe("SUCCEEDED");
     });
+
+    it("point 3: a found note the officer already put on the invoice is not allocated to it again", async () => {
+      h.xero.loseNext("createCreditNotes", "made");
+      await appliedCredit(10_000, 4_000, false);
+      await h.runWorkers();
+      const note = await h.unansweredRow();
+      const { invoices, creditNotes } = h.fake.snapshot();
+      h.fake.allocate("by-hand", creditNotes[0]!.creditNoteID, invoices[0]!.invoiceID, 4_000);
+      h.xero.forget();
+      expect(await h.resolve(note.id, await h.noteNumber())).toMatchObject({ status: 200 });
+      await h.runWorkers();
+      expect([h.noteCents(), h.allocationCents()]).toEqual([[4_000], [4_000]]);
+      expect(h.xero.sent).toEqual([]);
+      expect(await stamped()).toBe(creditNotes[0]!.creditNoteID);
+      await h.nothingWaiting();
+    });
+
+    it("point 2: an allocation Xero holds for another slice of the same note, invoice and cents is not taken for this one", async () => {
+      await appliedCredit(10_000, 4_000, true);
+      await h.runWorkers();
+      const { invoices, creditNotes, allocations } = h.fake.snapshot();
+      expect(allocations.map((allocation) => allocation.amountCents)).toEqual([4_000]);
+      const { creditNoteAllocationAlreadyInXero } = await import("@/lib/xero-unrecorded-allocation");
+      const sought = { creditNoteId: creditNotes[0]!.creditNoteID, invoiceId: invoices[0]!.invoiceID, cents: 4_000 };
+      expect(await creditNoteAllocationAlreadyInXero({ ...sought, localId: "another-slice" })).toBe(false);
+      expect(await creditNoteAllocationAlreadyInXero({ ...sought, cents: 3_999, localId: null })).toBe(false);
+      // Xero holds a second one that no slice has recorded: that one is this slice's.
+      h.fake.allocate("second-slice", sought.creditNoteId, sought.invoiceId, 4_000);
+      expect(await creditNoteAllocationAlreadyInXero({ ...sought, localId: "another-slice" })).toBe(true);
+    });
   });
 
   describe("the note behind a member's credit", () => {
