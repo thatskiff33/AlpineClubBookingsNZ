@@ -4,6 +4,7 @@ import { BookingWithheldEmailsBanner } from "@/components/admin/booking-withheld
 import { BookingStripeDisputeNotice } from "@/components/admin/booking-stripe-dispute-notice";
 import { BookingFreshEmailCopiesPanel } from "@/components/admin/booking-fresh-email-copies-panel";
 import { bookingOwner } from "@/lib/booking-owner";
+import { requestBedsAlreadyHeld } from "@/lib/admin-confirm-pending-guests-shapes";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
 import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
@@ -78,7 +79,9 @@ export function BookingAdminToolsSection({
             !isDeleted &&
               booking.status === "PENDING" &&
               booking.hasNonMembers &&
-              booking.nonMemberHoldUntil,
+              booking.nonMemberHoldUntil &&
+              // ALP-1255: the route refuses on the same answer.
+              !requestBedsAlreadyHeld(booking, savedCard),
           )}
           // `savedCard` is the answer the confirm-pending-guests route charges
           // on (#3269, `INV-PAY-053`) and the one the "Save Payment Method" card

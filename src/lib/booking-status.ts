@@ -249,6 +249,22 @@ export function isCapacityHoldingBookingStatus(status: string) {
 }
 
 /**
+ * An approved booking request whose booking nobody has paid for yet: `PENDING`
+ * and the converted booking of a `BookingRequest`. It holds its beds until it is
+ * paid, expires or is cancelled (#1254, `INV-CAP-004`), so an edit or a review
+ * release leaves it `PENDING` (ALP-1255, `INV-MOD-018`).
+ */
+export function isUnpaidApprovedRequestBooking(booking: {
+  status: string;
+  isRequestConverted?: boolean;
+}): boolean {
+  return (
+    booking.status === BookingStatus.PENDING &&
+    Boolean(booking.isRequestConverted)
+  );
+}
+
+/**
  * Per-booking analogue of `capacityHoldingBookingFilter()` (the DB-query form
  * below): does THIS booking consume lodge capacity? (issue #1254). A booking
  * holds when its status is capacity-holding, OR it is PENDING and is the
@@ -270,12 +286,7 @@ export function bookingHoldsCapacity(booking: {
   hasAdminCapacityHold?: boolean;
 }): boolean {
   if (isCapacityHoldingBookingStatus(booking.status)) return true;
-  if (
-    booking.status === BookingStatus.PENDING &&
-    Boolean(booking.isRequestConverted)
-  ) {
-    return true;
-  }
+  if (isUnpaidApprovedRequestBooking(booking)) return true;
   // Admin capacity hold (#1764) is status-scoped to PAYMENT_PENDING (the v1
   // scope): a stale flag on a cancelled/expired booking can never hold, and a
   // booking that later reaches a naturally-holding status is already counted
