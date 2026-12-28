@@ -1602,7 +1602,7 @@ export async function retryXeroSyncOperation(
         for (const [allocated, target] of targets.entries()) {
           // #4259 review F2 (as #4680): each allocation goes only while this run still holds its claim.
           if (!(await holdsXeroOperationClaim(claim))) return { message: lostMessage(allocated) };
-          await xero.allocateCreditNoteToInvoice(repair.creditNoteId, target.invoiceId, target.amountCents, { ...local, role: repair.allocationRole, createdByMemberId });
+          await xero.allocateCreditNoteToInvoice(repair.creditNoteId, target.invoiceId, target.amountCents, { ...local, role: repair.allocationRole, createdByMemberId, lookFirst: true });
         }
         return closeRepairOnClaim(claim, {
           status: "SUCCEEDED",
@@ -2065,6 +2065,7 @@ export async function retryXeroSyncOperation(
         localModel: operation.localModel ?? undefined,
         localId: operation.localId ?? undefined,
         createdByMemberId,
+        lookFirst: true,
       }
     );
 

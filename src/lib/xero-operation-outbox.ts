@@ -2361,6 +2361,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
             role: payload.role,
             createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
             syncOperation: claimed,
+            lookFirst: true,
           }
         );
       } else if (

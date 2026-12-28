@@ -69,6 +69,7 @@ import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { buildSyntheticAllocationId } from "./xero-invoice-helpers";
 import { failAllocation } from "@/lib/xero-credit-note-spent-detail";
+import { allocationWasSentBefore, creditNoteAllocationAlreadyInXero } from "@/lib/xero-unrecorded-allocation";
 import { resolveModificationDocumentLineItems } from "@/lib/xero-modification-line-items";
 import type { CashRefundMethod } from "./xero-invoice-payments";
 import {
@@ -1181,6 +1182,8 @@ export async function allocateCreditNoteToInvoice(
     role?: string;
     createdByMemberId?: string;
     syncOperation?: XeroOperationClaim;
+    /** ALP-1198: a repeat of an allocation first sent under another key, so Xero is asked for it before it is sent. */
+    lookFirst?: boolean;
     appliedCreditContext?: {
       parentOperationId: string | null;
       bookingId: string;
@@ -1237,7 +1240,11 @@ export async function allocateCreditNoteToInvoice(
   }
 
   try {
-    const response = await callXeroApi(
+    // ALP-1198 (`INV-INT-058`): Xero may already hold what an earlier send was never answered for. It is recorded, not sent again.
+    const adopted =
+      (options?.lookFirst || (await allocationWasSentBefore(idempotencyKey, operationClaim!.id))) &&
+      (await creditNoteAllocationAlreadyInXero({ creditNoteId, invoiceId, cents: amountCents, localId: options?.localId ?? null }));
+    const response = adopted ? { body: { adopted, creditNoteId, invoiceId, amountCents } } : await callXeroApi(
       () =>
         xero.accountingApi.createCreditNoteAllocation(
           tenantId,

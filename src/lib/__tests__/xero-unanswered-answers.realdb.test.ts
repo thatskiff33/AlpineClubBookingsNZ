@@ -59,12 +59,13 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const bookings = await bookingIds();
     const own = { startsWith: P };
     await prisma.xeroSyncOperation.deleteMany({ where: { id: { notIn: notOurs } } });
-    await prisma.xeroObjectLink.deleteMany({ where: { localId: own } });
+    await prisma.xeroObjectLink.deleteMany({ where: { OR: [{ localId: own }, { xeroObjectId: { contains: P } }] } });
     await prisma.auditLog.deleteMany({ where: { OR: [{ memberId: { in: [MEMBER, OFFICER] } }, { subjectMemberId: MEMBER }, { targetId: own }] } });
     await prisma.bookingEvent.deleteMany({ where: { bookingId: { in: bookings } } });
     await releaseBookingJournalForTeardown(prisma, bookings);
     await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: { in: bookings } } });
     await prisma.manualRefundTask.deleteMany({ where: { bookingId: { in: bookings } } });
+    await prisma.memberCreditNoteAllocation.deleteMany({ where: { appliedToBookingId: { in: bookings } } });
     await prisma.memberCredit.deleteMany({ where: { memberId: MEMBER } });
     await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: { in: bookings } } } });
     await prisma.payment.deleteMany({ where: { bookingId: { in: bookings } } });
@@ -72,6 +73,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await prisma.bookingGuestNight.deleteMany({ where: { bookingGuest: { bookingId: { in: bookings } } } });
     await prisma.bookingGuest.deleteMany({ where: { bookingId: { in: bookings } } });
     await prisma.booking.deleteMany({ where: { id: { in: bookings } } });
+    // Each test's Xero is new, so the member has no contact in it yet.
+    await prisma.member.updateMany({ where: { id: MEMBER }, data: { xeroContactId: null } });
   }
 
   beforeAll(async () => {
@@ -170,6 +173,22 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     });
     await prisma.payment.create({ data: { id: PAYMENT, bookingId: BOOKING, amountCents: priceCents, source: "INTERNET_BANKING", status: "PENDING" } });
   }
+  const contact = () => fake.snapshot().contacts[0]!.contactID;
+  /** The booking's $200 invoice, raised; then credit applied to it from a lot, which holds a floating note of its own when `noted`. */
+  async function appliedCredit(lotCents: number, appliedCents: number, noted: boolean) {
+    await internetBankingBooking(20_000);
+    await queueBookingInvoice();
+    await runWorkers();
+    const note = noted ? fake.createCreditNote("lot-note", contact(), lotCents).creditNoteID : null;
+    await prisma.memberCredit.create({ data: { memberId: MEMBER, amountCents: lotCents, type: "ADMIN_ADJUSTMENT", description: "Goodwill", xeroCreditNoteId: note, createdAt: new Date(Date.now() - 86_400_000) } });
+    await prisma.memberCredit.create({ data: { memberId: MEMBER, amountCents: -appliedCents, type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: BOOKING } });
+    await queueAppliedCredit();
+  }
+  const queueAppliedCredit = () => outbox.enqueueXeroAppliedCreditAllocationOperation(BOOKING);
+  const allocationCents = () => fake.snapshot().allocations.map((allocation) => allocation.amountCents);
+  const noteCents = () => fake.snapshot().creditNotes.filter((note) => note.status !== "VOIDED").map((note) => note.totalCents);
+  const parentRow = () => prisma.xeroSyncOperation.findFirstOrThrow({ where: { id: { notIn: notOurs }, queueType: "APPLIED_CREDIT_ALLOCATION" }, orderBy: { createdAt: "desc" } });
+  const stamped = async () => (await prisma.memberCredit.findFirstOrThrow({ where: { memberId: MEMBER, type: "BOOKING_APPLIED" } })).xeroCreditNoteId;
   const invoiceCents = () => fake.snapshot().invoices.filter((invoice) => invoice.status !== "VOIDED").map((invoice) => invoice.totalCents);
   const queueBookingInvoice = () => outbox.enqueueXeroBookingInvoiceOperation(BOOKING, { invoiceEmailDelivery: null });
 
@@ -195,6 +214,30 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await runWorkers();
       expect(invoiceCents()).toEqual([20_000]);
       expect(await getBookingInvoiceSyncFault(BOOKING)).toBeNull();
+    });
+  });
+
+  describe("credit applied to a booking's invoice", () => {
+    it.each(["made", "never-arrived"] as const)("point 2: 40 dollars of a 100 dollar note is on the invoice once when the allocation was %s", async (answer) => {
+      xero.loseNext("createCreditNoteAllocation", answer);
+      await appliedCredit(10_000, 4_000, true);
+      await runWorkers();
+      expect(xero.allLost()).toBe(true);
+      expect(allocationCents()).toEqual(answer === "made" ? [4_000] : []);
+
+      // Nothing the app queues by itself sends it again, and Resolve is not the way out.
+      await queueAppliedCredit();
+      await runWorkers();
+      expect(allocationCents()).toEqual(answer === "made" ? [4_000] : []);
+      const parent = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { queueType: "APPLIED_CREDIT_ALLOCATION", status: "FAILED" } });
+      expect(await resolve(parent.id)).toMatchObject({ status: 409 });
+
+      // Either answer: Retry looks in Xero first.
+      await retry(parent.id);
+      expect(allocationCents()).toEqual([4_000]);
+      expect(await stamped()).not.toBeNull();
+      expect(await statuses("ALLOCATION", "ALLOCATE")).not.toContain("PENDING");
+      expect((await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: parent.id } })).status).toBe("SUCCEEDED");
     });
   });
 });
