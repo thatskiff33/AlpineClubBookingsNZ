@@ -621,6 +621,67 @@ const harness = doorCardRefundRace(() => prisma as never, "race-4211-", "ALP-104
       await expectToldOnceEach(race.keptBefore);
     });
 
+    // ALP-1248: the cron took the flag, sent the alert and is about to clear its owed marker as the capture's
+    // arrival judges it. The clearing takes no lock(1), so it can land between any two of the settle's statements
+    // on that marker: `ran` is how many of them have answered when it is let go.
+    it.each([
+      { ran: 0, outcome: "already_paid" },
+      { ran: 1, outcome: "duplicate_capture_kept" },
+      { ran: 2, outcome: "duplicate_capture_kept" },
+    ] as const)("ALP-1248 (forced): the cron clears its delivered alert's marker after $ran of the arriving settle's statements on it - the settle commits, the admins are told once, and nothing stays owed", async ({ ran, outcome }) => {
+      const savedCardIntent = `pi_race_4211_forced_marker_${ran}`;
+      const race = await forcedRaceSetup(savedCardIntent);
+      const markerKey = `duplicate-capture-new-capture-owed:${BOOKING_ID}:${savedCardIntent}`;
+      const { gateStatements } = await import("./support/race-statement-gate");
+      const { isBlocking } = await import("./support/race-lock-waits");
+      const gates = gateStatements();
+      try {
+        const clearing = gates.hold("before", ({ text, values }) => text.startsWith("DELETE") && values.includes(markerKey));
+        const drained = race.drain();
+        await Promise.race([clearing.reached, drained.then((run) => { throw new Error(`the cron never cleared its marker: ${JSON.stringify(run)}`); })]);
+        await expectToldOnceEach(race.keptBefore);
+
+        // Only the arrival speaks of the marker now: the cron is held on the one statement it has left.
+        let seen = 0;
+        const settle = gates.hold(ran === 0 ? "before" : "after", ({ values }) => values.includes(markerKey) && ++seen === Math.max(ran, 1));
+        const arrival = arrive(savedCardIntent).then((settled) => settled.outcome, (error: unknown) => error);
+        const arrivalPid = await Promise.race([settle.reached, arrival.then((early) => { throw new Error(`the arrival never reached the marker: ${String(early)}`); })]);
+        clearing.release();
+        // Let go until it has cleared the marker, or waits for the arrival to finish.
+        let cleared = false;
+        void clearing.finished.then(() => (cleared = true));
+        while (!cleared && !(await isBlocking(prisma, arrivalPid))) await new Promise((resolve) => setTimeout(resolve, 25));
+        settle.release();
+
+        expect(await arrival, "the settle commits").toBe(outcome);
+        expect(await drained).toMatchObject({ promoted: 1, sent: 1 });
+      } finally {
+        gates.restore();
+      }
+      await expectToldOnceEach(race.keptBefore);
+      // A marker left behind would be sent again once the day's cooldown passed.
+      expect(await prisma.alertCooldown.findUnique({ where: { key: markerKey } }), "nothing is still owed").toBeNull();
+    });
+
+    // ALP-1248: the won-after-loss dispute marker and the saved-card flag share the writer, with no hold before it.
+    it("ALP-1248 (forced): a marker deleted while the writer finds it standing never fails the writer's transaction", async () => {
+      const { writeAlertMarker, settleOwedAlert } = await import("@/lib/alert-cooldown");
+      const { gateStatements } = await import("./support/race-statement-gate");
+      const key = `race-alp-1248-marker:${BOOKING_ID}`;
+      await prisma.alertCooldown.create({ data: { key, lastAlertedAt: MINTED_AT } });
+      const gates = gateStatements();
+      try {
+        const written = gates.hold("after", ({ values }) => values.includes(key));
+        const writer = prisma.$transaction((tx) => writeAlertMarker({ key, store: tx })).then(() => "committed", (error: unknown) => error);
+        await written.reached;
+        await settleOwedAlert({ key });
+        written.release();
+        expect(await writer).toBe("committed");
+      } finally {
+        gates.restore();
+      }
+    });
+
     it("#5240 review item 4 (forced): two overlapping cron runs queued on the flag's delete - only the first promotes it", async () => {
       const race = await forcedRaceSetup("pi_race_4211_forced_two_crons");
       const hold = await race.holdFlag();

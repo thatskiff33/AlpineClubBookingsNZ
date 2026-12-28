@@ -24,6 +24,7 @@ import {
   releaseAlertCooldown,
   releaseUnsentAlertCooldown,
   settleOwedAlert,
+  writeAlertMarker,
 } from "@/lib/alert-cooldown";
 import { promotedCaptureAlertOwedKey, recordCaptureAwaitingSettle, UNSETTLED_CAPTURE_PREFIX } from "@/lib/unsettled-capture-marker";
 import { createAlertCooldownFake } from "./helpers/alert-cooldown-fake";
@@ -232,17 +233,14 @@ describe("the once-ever claim's unsent mark (#5255)", () => {
     expect(fake.rows.get("owed:1")).toMatchObject({ lastAlertedAt: T0, replayAlert });
   });
 
-  it("never lists or gives back #5240's owed flags, which are upserted without the mark", async () => {
-    const { store, rows, alertCooldown } = memoryStore();
+  it("never lists or gives back #5240's owed flags, which are written without the mark", async () => {
+    const { store, rows } = memoryStore();
     await claimAlertCooldown({ key: KEY, windowMs: ALERT_ONCE_EVER_WINDOW_MS, now: T0, awaitingSend: true, store });
     // The saved-card settle's flag, and a promoted owed marker written the way `recordNewCaptureAlertOwed` writes it.
     const flagKey = `${UNSETTLED_CAPTURE_PREFIX}pi_1`;
     const promotedKey = promotedCaptureAlertOwedKey("not-recorded", "b1", "pi_1");
     await recordCaptureAwaitingSettle(store, "pi_1", T0);
-    await alertCooldown.upsert({
-      where: { key: promotedKey },
-      create: { key: promotedKey, lastAlertedAt: T0 },
-    });
+    await writeAlertMarker({ key: promotedKey, now: T0, store });
 
     await expect(listStaleUnsentAlertCooldowns({ markedBefore: at(ALERT_ONCE_EVER_WINDOW_MS), store })).resolves.toEqual([
       { key: KEY, lastAlertedAt: T0 },

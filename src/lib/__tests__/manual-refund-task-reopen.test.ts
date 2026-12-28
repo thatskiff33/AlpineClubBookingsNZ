@@ -73,7 +73,7 @@ const mocks = vi.hoisted(() => ({
   // A booking event after the dismissal: CANCELLED with no reason unless the test says otherwise.
   latestCancellation: null as { occurredAt: Date; type?: string; reason?: string | null } | null,
   dismissalAudit: null as { metadata: Record<string, unknown> } | null,
-  alertCooldownUpsert: vi.fn(),
+  alertCooldownCreateMany: vi.fn(),
   /** ALP-1004: the payment as read under its row lock, when it differs from the task read's snapshot. */
   freshPayment: null as object | null,
   /** ALP-907: a live superseded capture's hold-back on the payment (none unless a test says). */
@@ -211,7 +211,7 @@ const tx = {
     },
   },
   alertCooldown: {
-    upsert: (...a: unknown[]) => mocks.alertCooldownUpsert(...a),
+    createMany: (...a: unknown[]) => mocks.alertCooldownCreateMany(...a),
   },
   // `INV-PAY-118`: an appeal task's reopen re-reads the payment after the
   // handed-back sums; echo whatever the task row carried.
@@ -1327,7 +1327,7 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
       expect(audit).not.toHaveProperty("actorMemberId");
       expect(audit.metadata).toMatchObject({ lateWinDisputeId: "dp_1", dismissedByMemberId: "officer-9" });
       const key = stripeDisputeLateWinReopenKey("dp_1", "task-1");
-      expect(mocks.alertCooldownUpsert).toHaveBeenCalledWith(expect.objectContaining({ where: { key } }));
+      expect(mocks.alertCooldownCreateMany).toHaveBeenCalledWith({ data: [{ key, lastAlertedAt: expect.any(Date) }], skipDuplicates: true });
     });
 
     it("answers a task already open without writing anything", async () => {
@@ -1335,7 +1335,7 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
 
       await expect(lateWin()).resolves.toBe("already-open");
       expect(mocks.updateMany).not.toHaveBeenCalled();
-      expect(mocks.alertCooldownUpsert).not.toHaveBeenCalled();
+      expect(mocks.alertCooldownCreateMany).not.toHaveBeenCalled();
     });
 
     it("MUTATION: refuses when its dispute no longer reads won on the task's payment", async () => {
@@ -1363,7 +1363,7 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
       expect(mocks.updateMany).not.toHaveBeenCalled();
       expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
       expect(mocks.lowerReopenedHandBackObligation).not.toHaveBeenCalled();
-      expect(mocks.alertCooldownUpsert).not.toHaveBeenCalled();
+      expect(mocks.alertCooldownCreateMany).not.toHaveBeenCalled();
     });
 
     it("keeps the officer's other rules: a machine's dismissal is refused", async () => {
