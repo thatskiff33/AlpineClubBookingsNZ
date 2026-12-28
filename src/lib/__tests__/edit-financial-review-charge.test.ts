@@ -1959,7 +1959,7 @@ describe("a share that could not join the Xero invoice (#3170 fix round, F2)", (
       .map((call) => call[0] as { action: string; details: string })
       .find((entry) => entry.action === "booking.editFinancialReview.chargeShareUncollected")!;
     expect(details).toMatch(
-      /do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations\. Before you raise anything by hand, press Mark non-replayable on every failed operation for this booking change .* Then check the Xero invoices for this booking against the total above, leaving out any invoice raised for a review share settled after this record: .* If they fall short, bill the difference by hand\. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then would stop a later share joining it\. Record what was done\.$/,
+      /do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations\. Before you raise anything by hand, press Mark non-replayable on every failed operation for this booking change .* Then check the Xero invoices for this booking against the total above, leaving out any invoice raised for a review share settled after this record: .* If they fall short, bill the difference by hand\. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then says that part was billed by hand when it was not\. Record what was done\.$/,
     );
   });
 
