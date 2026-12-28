@@ -39,8 +39,8 @@ const booking = (overrides: Partial<Booking> = {}): Booking => ({
   ...overrides,
 });
 
-const freed = (before: Booking, after: Booking, { isRequestConverted = false, today = TODAY } = {}) =>
-  nightsFreedByEdit(before, after, { isRequestConverted, today });
+const freed = (before: Booking, after: Booking, { isRequestConverted = false, today = TODAY, countsLiveOffer = false } = {}) =>
+  nightsFreedByEdit(before, after, { isRequestConverted, today, countsLiveOffer });
 
 const span = (from: number, to: number) => ({ checkIn: day(from), checkOut: day(to), lodgeId: "lodge-1" });
 
@@ -84,12 +84,15 @@ describe("nightsFreedByEdit", () => {
     }
   });
 
-  it("an offered entry gives up its nights at the lodge they were offered at", () => {
+  it("an officer's shift alone gives back a live offer's nights, at the lodge that offered them", () => {
     const moved = { checkIn: day(12), checkOut: day(15), guests: [stays(12, 15), stays(12, 15)] };
     const offered = { status: "WAITLIST_OFFERED" };
-    expect(freed(booking(offered), booking({ ...offered, ...moved }))).toEqual(span(10, 12));
+    expect(freed(booking(offered), booking({ ...offered, ...moved }))).toBeNull();
+    const shift = { countsLiveOffer: true };
+    expect(freed(booking(offered), booking({ ...offered, ...moved }), shift)).toEqual(span(10, 12));
+    expect(freed(booking({ status: "WAITLISTED" }), booking({ status: "WAITLISTED", ...moved }), shift)).toBeNull();
     const elsewhere = { ...offered, waitlistOfferedLodgeId: "lodge-2" };
-    expect(freed(booking(elsewhere), booking({ ...elsewhere, ...moved }))).toEqual({ ...span(10, 12), lodgeId: "lodge-2" });
+    expect(freed(booking(elsewhere), booking({ ...elsewhere, ...moved }), shift)).toEqual({ ...span(10, 12), lodgeId: "lodge-2" });
   });
 
   it("an edit that leaves the booking in a status that holds no bed frees only the nights that lost a guest", () => {

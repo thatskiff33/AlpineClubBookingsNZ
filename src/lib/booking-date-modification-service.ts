@@ -2006,7 +2006,7 @@ export async function adminShiftBookingDates({
       paymentReference: booking.payment?.reference ?? null,
       paymentSource: booking.payment?.source ?? null,
       lodgeId: booking.lodgeId,
-      freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
+      freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly, { countsLiveOffer: true }),
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 

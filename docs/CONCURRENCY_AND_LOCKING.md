@@ -331,9 +331,9 @@ Guest removals, batch edits, date changes and officer date shifts read the
 booking back at the end of their transaction, under the locks they already hold.
 For a booking that held beds before the edit, they compare the beds it needs on
 each night before and after (`readNightsFreedByEdit`); a status that stops
-holding beds frees none by itself. An entry with a live offer is compared the
-same way, and the nights it gives up go back to the queue at the lodge that
-offered them (ALP-1256). When a kept night lies between freed ones, the answer
+holding beds frees none by itself. An officer shift alone also compares an entry
+with a live offer, and the nights it gives up go back to the queue at the lodge
+that offered them (ALP-1256). When a kept night lies between freed ones, the answer
 names each run of freed nights and the pass considers only entries that want one
 of them. The answer leaves the transaction with the result, and after the commit
 the caller hands it to `startWaitlistPassForFreedNights`. Date changes and

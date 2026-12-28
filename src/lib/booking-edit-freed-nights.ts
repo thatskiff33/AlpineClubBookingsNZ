@@ -41,26 +41,28 @@ function bedsNeededOnNight(booking: BookedParty, night: Date): number {
  *
  * A night before the club's `today` is not counted: nobody can be offered it.
  *
- * Only a booking that held beds before the edit, or was offered some, can free
- * one. An offer holds no bed, but the pass that made it offered them to nobody
- * else, so the nights the entry gives up go back to the queue at the lodge they
- * were offered at, as when an offered booking is cancelled. Whether it still
+ * Only a booking that held beds before the edit can free one. Whether it still
  * holds them after is left out on purpose: an edit can move an unpaid booking to
  * a status that holds none (a corrected name does), and its guests still need
  * their beds. Only a night with fewer guests counts.
+ *
+ * `countsLiveOffer` is for an officer's shift alone: the nights an entry with a
+ * live offer gives up go back to the queue, at the lodge that offered them. An
+ * offer holds no bed (`INV-CAP-011`), so the pass sees the nights it keeps as
+ * free too, and the next person's stay can overlap them.
  */
 export function nightsFreedByEdit(
   before: EditedBooking,
   after: BookedParty,
-  { isRequestConverted, today }: { isRequestConverted: boolean; today: Date },
+  { isRequestConverted, today, countsLiveOffer = false }: { isRequestConverted: boolean; today: Date; countsLiveOffer?: boolean },
 ): FreedBookingNights | null {
   const heldBeds = bookingHoldsCapacity({
     status: before.status,
     isRequestConverted,
     hasAdminCapacityHold: before.adminCapacityHoldAt != null,
   });
-  const wasOffered = before.status === BookingStatus.WAITLIST_OFFERED;
-  if (!heldBeds && !wasOffered) return null;
+  const gaveUpOffer = countsLiveOffer && before.status === BookingStatus.WAITLIST_OFFERED;
+  if (!heldBeds && !gaveUpOffer) return null;
   const freed = eachDateOnlyInRange(before.checkIn, before.checkOut).filter(
     (night) => night >= today && bedsNeededOnNight(after, night) < bedsNeededOnNight(before, night),
   );
@@ -72,7 +74,7 @@ export function nightsFreedByEdit(
   return {
     checkIn: runs[0]!.checkIn,
     checkOut: runs.at(-1)!.checkOut,
-    lodgeId: (wasOffered ? before.waitlistOfferedLodgeId : null) ?? before.lodgeId,
+    lodgeId: (gaveUpOffer ? before.waitlistOfferedLodgeId : null) ?? before.lodgeId,
     ...(runs.length > 1 && { runs }),
   };
 }
@@ -87,6 +89,7 @@ export async function readNightsFreedByEdit(
   tx: Prisma.TransactionClient,
   before: EditedBooking & { id: string },
   today: Date,
+  { countsLiveOffer = false }: { countsLiveOffer?: boolean } = {},
 ): Promise<FreedBookingNights | null> {
   const after = await tx.booking.findUnique({
     where: { id: before.id },
@@ -99,5 +102,5 @@ export async function readNightsFreedByEdit(
     },
   });
   if (!after) return null;
-  return nightsFreedByEdit(before, after, { isRequestConverted: after.originBookingRequest != null, today });
+  return nightsFreedByEdit(before, after, { isRequestConverted: after.originBookingRequest != null, today, countsLiveOffer });
 }

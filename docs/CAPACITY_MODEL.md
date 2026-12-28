@@ -499,9 +499,12 @@ dropped.
 
 **An edit offers only nights on which it needs fewer beds** (ALP-1256).
 Guest removals, batch edits, date changes and officer shifts use
-`readNightsFreedByEdit`. A booking that held beds, or an entry with a live offer,
-can trigger one pass for all the nights it freed from today at the club onwards.
-An unpaid booking that held none frees none. A candidate must overlap at least
+`readNightsFreedByEdit`. A booking that held beds can trigger one pass for all
+the nights it freed from today at the club onwards. One that held none frees
+none, except that an officer shift gives back the nights an entry with a live
+offer no longer wants. An offer holds no capacity (`INV-CAP-011`), so the pass
+sees the nights that entry keeps as free too: the next offer can overlap them,
+and the second to confirm is told the place has gone. A candidate must overlap at least
 one of those nights, not just a night between them. The pass still checks the
 candidate's whole stay, even if it has begun: that is today's behaviour, not a
 recorded club decision. Under ADR-004 an older entry can get the offer at its own
