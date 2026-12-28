@@ -1,7 +1,7 @@
 "use client";
 
 import { useBookingAttemptKey, type AttemptKeyStore } from "@/hooks/use-booking-attempt-key";
-import type { BookingAttemptInput, SavedBookingReply } from "@/lib/booking-create-attempt";
+import { isBusyReply, type BookingAttemptInput, type SavedBookingReply } from "@/lib/booking-create-attempt";
 import { createServerFault, type BookingWrite } from "../_lib/create-server-fault";
 import { readJsonOrNull } from "../_lib/read-json-or-null";
 
@@ -20,7 +20,7 @@ type PressReply =
  * `useBookingAttemptKey` holds, kept in `store` with the member's work.
  * `shown` is what the page was showing when the button was pressed.
  */
-export function useBookingAttempt(store: AttemptKeyStore) {
+export function useBookingAttempt(store: AttemptKeyStore & { hasLeft: () => boolean }) {
   const startPress = useBookingAttemptKey(store);
 
   return async function press(
@@ -38,7 +38,8 @@ export function useBookingAttempt(store: AttemptKeyStore) {
     // A gateway's error page, or a 200 with no booking id. Never `/bookings/undefined`.
     if (!data || (res.ok && typeof data.id !== "string")) return null;
 
-    const otherMayBeSaved = answered({ status: res.status, data });
+    const reply = { status: res.status, data };
+    const otherMayBeSaved = answered(reply) || (store.hasLeft() && isBusyReply(reply));
     if (res.ok) return { booking: data as unknown as SavedBookingReply };
     return { booking: null, data, serverFault: createServerFault(write, res.status, data, otherMayBeSaved) };
   };

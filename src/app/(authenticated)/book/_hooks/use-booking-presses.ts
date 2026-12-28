@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { toast } from "sonner";
+import { useRouter } from "next/navigation";
+import { toast, type Action } from "sonner";
 import { useClubFormat } from "@/components/club-format-provider";
+import { OPEN_EARLIER_BOOKING } from "@/lib/booking-create-attempt";
 import {
   lateRefusal,
   lateRequestSent,
@@ -27,8 +29,8 @@ const OPEN_AGAIN = {
   notKept: "If it was not, open Book a Stay again from there. What you changed here is not kept, so you will have to enter it again.",
 };
 
-export function announceAnswer(message: string) {
-  toast.info(message, { duration: Infinity, closeButton: true });
+export function announceAnswer(message: string, action?: Action) {
+  toast.info(message, { duration: Infinity, closeButton: true, action });
 }
 
 /** What the page is told about a booking it no longer shows. A new object each time, so the same words said twice are two. */
@@ -71,6 +73,7 @@ export function useBookingPresses<Quote>(
   { keepingWork, hasLeft }: { keepingWork: boolean; hasLeft: () => boolean },
 ) {
   const format = useClubFormat();
+  const router = useRouter();
   const [lateAnswer, setLateAnswer] = useState<LateAnswer | null>(null);
   const [waiting, setWaiting] = useState<{ quote: Quote | null; message: string; opening: boolean } | null>(null);
 
@@ -91,8 +94,11 @@ export function useBookingPresses<Quote>(
       isLate: () => !onPage(),
       tellLateRefusal: (reason, earlierBookingId = null) => {
         const message = lateRefusal(reason, action, bookedFor, stay);
-        if (hasLeft()) announceAnswer(message);
-        else setLateAnswer({ message, earlierBookingId });
+        if (!hasLeft()) return setLateAnswer({ message, earlierBookingId });
+        announceAnswer(message, earlierBookingId ? {
+          label: OPEN_EARLIER_BOOKING,
+          onClick: () => router.push(`/bookings/${earlierBookingId}`),
+        } : undefined);
       },
       offerCardPayment: () => {
         if (hasLeft()) {
