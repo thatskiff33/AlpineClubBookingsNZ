@@ -2488,7 +2488,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(text.slice(at("duplicateDeductionWaits"), at("overlapAdvice"))).toContain("tx.adminCreditAdjustmentRequest.findFirst(");
     expect(text.slice(at("overlapAdvice"), at("assertOverlapMarkFits"))).toContain("await documentBackingForOfficer(tx, document.id, document.reading)");
     // The key is taken first: that call is evaluated before the check it is passed to, which reads the saved row in the
-    // backing and refuses one on another contact than Xero showed (ALP-1278).
+    // backing and refuses one whose contact, date or total is not what Xero showed (ALP-1278, ALP-1292).
     inOrder(text.slice(at("lockedOverlapDocument"), at("duplicateDeductionWaits")), [
       "await lockXeroCashCreditDocument(tx, xeroCashCreditId);", "reading: document,",
     ]);

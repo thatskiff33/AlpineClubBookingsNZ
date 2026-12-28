@@ -10,9 +10,9 @@
  * (`conversionRoom`, `xero-cash-credit-backing.ts`): the document's balance in
  * Xero less the credit already converted from it that Xero still holds, less
  * ordinary "member's own money" grants that may already be the same money
- * (`xero-cash-credit-earlier-grants.ts`). Those grants are found through the contact the
- * last refresh saved, so a document read on another contact is refused until the list is
- * refreshed (ALP-1278). A request is checked against the last refresh when
+ * (`xero-cash-credit-earlier-grants.ts`). Those grants are found through the contact and
+ * date the last refresh saved, and an app receipt's second record through its total too, so a
+ * document that reads differently is refused until a refresh (ALP-1278, ALP-1292). A request is checked against the last refresh when
  * it is made. Approval reads the document fresh from Xero, before its
  * transaction, then re-checks under the DOCUMENT'S advisory key
  * ({@link lockXeroCashCreditDocument}), so two approvals of conversions of one

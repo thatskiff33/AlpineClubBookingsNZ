@@ -9163,10 +9163,10 @@ the merge.
 Every reader of the backing gets both merge checks: conversions, marks and named
 deductions, each at request and approval, the finance page, and the adjustment
 request lists (`member-credit.ts`). An officer's request or approval passes its
-contact too (`documentBackingForOfficer`). Only a mark or named deduction whose
+contact, date and total too (`documentBackingForOfficer`). Only a mark or named deduction whose
 document Xero no longer holds open has none to pass, and neither adds credit.
 The finance page and the lists judge only saved rows, so they have no second
-contact to compare. They hold no key; when the reading gives up they still load,
+reading to compare. They hold no key; when the reading gives up they still load,
 without the figures it gives.
 
 Registered in `advisory-lock-guard.test.ts`'s scoped
@@ -9175,7 +9175,8 @@ PostgreSQL by `xero-cash-credit-conversion-race.realdb.test.ts`: two approvals
 at once that fit, two that do not (one is refused, nothing is over-converted),
 and an approval that waits while another transaction holds the document key;
 by `xero-cash-credit-own-money-grant.realdb.test.ts`: an approval whose document
-moved to another contact in Xero, with and without a grant, before and after a refresh;
+moved to another contact in Xero, with and without a grant, or whose date or total was
+corrected there, before and after a refresh;
 and by `xero-cash-credit-holder-merge-race.realdb.test.ts`: a merge committing
 between the two reads, against an approval, a request and the finance page; the
 same merge refused while either of its members is being credited; a merge of an
@@ -9201,7 +9202,7 @@ be approved beside a deduction of the same duplicate.
 | Writer | Locks and claims |
 | --- | --- |
 | Request (`createAdminAdjustmentRequest`) | `lockMemberCreditLedger(memberId)` first, as every adjustment; checked against the last refresh |
-| Approval (`reviewAdminAdjustmentRequest`) | Xero is read before the transaction, no lock held; the member key first; the request re-read; `lockXeroCashCreditDocument(id)` last; no pending deduction for the member or for any holder of the document's converted credit, or that names the grant; a saved contact that is the one Xero gave, as for a conversion; a reading the queue would judge (`readingIsSettled`); no more than `duplicateAdvice` lets a mark name at the fresh balance; then the guarded PENDING -> APPROVED `updateMany` and the audit row |
+| Approval (`reviewAdminAdjustmentRequest`) | Xero is read before the transaction, no lock held; the member key first; the request re-read; `lockXeroCashCreditDocument(id)` last; no pending deduction for the member or for any holder of the document's converted credit, or that names the grant; a saved contact, date and total that are the ones Xero gave, as for a conversion; a reading the queue would judge (`readingIsSettled`); no more than `duplicateAdvice` lets a mark name at the fresh balance; then the guarded PENDING -> APPROVED `updateMany` and the audit row |
 | Withdrawal (`withdrawOverlapMark`) | the member key, then an `updateMany` guarded on APPROVED and not withdrawn, and the audit row. No document key: it frees nothing to convert |
 
 No global or lodge key (`INV-LOCK-001`): no booking or settlement money
@@ -9267,8 +9268,8 @@ when the document's contact was linked to somebody else after it was converted.
 | Approval (`reviewAdminAdjustmentRequest`) | Xero and the grant's member are read before the transaction, no lock held; both member keys, sorted, first; the request re-read; `lockXeroCashCreditDocument(id)` last; the checks below at the fresh balance; then the guarded PENDING -> APPROVED `updateMany`, one backed deduction row, its journal entry and the audit row |
 
 The checks (`assertNamedDeductionFits`): the grant is still on the member whose
-key is held; the document's saved contact is the one Xero gave, as for a
-conversion; no mark on the grant waits; no other deduction waits for either
+key is held; the document's saved contact, date and total are the ones Xero
+gave, as for a conversion; no mark on the grant waits; no other deduction waits for either
 member or for any holder of the document's converted credit, or names the
 grant; no approved mark on the document names money Xero still holds; and the
 amount is within `namedDeductionCapCents`, which leaves out a booking's use the

@@ -271,7 +271,7 @@ export function namedDeductionCapCents(advice: DuplicateAdvice, duplicate: Dupli
 /**
  * The backing cannot be judged as the records stand, and the message tells the officer what to do: the document's slices,
  * the holders of its credit or its earlier grants' members kept changing while it was read (try again later), or the
- * document's saved contact is not the one the caller read (refresh the list).
+ * document's saved contact, date or total is not the one the caller read (refresh the list).
  */
 export class XeroCashCreditBackingChangedError extends Error {
   override readonly name = "XeroCashCreditBackingChangedError";
@@ -322,7 +322,7 @@ const sliceStamp = (slices: readonly BackingSlice[]) =>
  * earlier grants that may be its money. A document no credit names backs
  * nothing. Throws {@link XeroCashCreditBackingChangedError} when its slices
  * keep changing under the read, or member merges keep moving its credit or its
- * earlier grants, or when a document's saved contact is not `xeroContactId`.
+ * earlier grants, or when a document's saved row disagrees with `reading`.
  *
  * `allocatedSince`: a slice whose allocation was recorded at or after this
  * instant still counts as unallocated. The conversion passes the moment it
