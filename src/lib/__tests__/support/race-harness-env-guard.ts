@@ -1,13 +1,13 @@
 /**
- * #4107: THE RACE HARNESS LEAVES `process.env` AS IT FOUND IT.
+ * #4107: A REALDB SUITE LEAVES `process.env` AS IT FOUND IT.
  *
- * Vitest setup snapshots the environment before each former protocol file.
+ * Vitest setup snapshots the environment before every realdb file (#5679).
  * With stack ordering this afterAll runs after the suite has restored its
  * own variables. Isolation between files must not conceal a leak within one.
  *
  * One variable is exempt: `DATABASE_URL` pointed at the race database itself.
  * Every suite points the app's Prisma singleton there on purpose, before it
- * connects, and nothing after the harness reads it.
+ * connects, and nothing after the suite reads it.
  */
 import { afterAll, expect } from "vitest";
 

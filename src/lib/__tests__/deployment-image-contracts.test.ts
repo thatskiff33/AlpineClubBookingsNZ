@@ -833,8 +833,7 @@ describe("deployment image contracts", () => {
       // the same for lint, typecheck and build; each keeps its fail-closed
       // bridge as a step in this required job, which names every one of them
       // (and, since #4907, the real-PostgreSQL job too; since #5670 its four
-      // shards, by `--matrix`; since #5672 the advisory-lock race protocol's own
-      // job, by `--job`, pinned in `race-protocol-ci-job.test.ts`).
+      // shards, by `--matrix`, which since #5679 run every race proof).
       for (const step of [
         "run: node scripts/ci/run-budget-gate.mjs",
         "run: pnpm run db:generate",

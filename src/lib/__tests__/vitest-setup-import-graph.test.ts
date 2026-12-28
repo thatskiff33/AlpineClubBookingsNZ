@@ -28,7 +28,6 @@ const REACHED_BY_SETUP = [
   "scripts/lib/vitest-temp-sweep.ts",
   "src/config/safe-default-config.ts",
   "src/lib/__tests__/helpers/clock.ts",
-  "src/lib/__tests__/helpers/race-proof-files.ts",
   "src/lib/__tests__/support/race-db-url.ts",
   "src/lib/__tests__/support/race-harness-env-guard.ts",
   "src/lib/__tests__/support/race-harness-outbox-guard.ts",

@@ -2303,8 +2303,8 @@ too. The helper accepts only `non-production`: a shared harness never
 declares itself the live site, and never weakens the production containment
 gate to make a suite pass.
 
-For the former protocol group, `vitest.setup.ts` loads
-`src/lib/__tests__/support/race-harness-env-guard.ts` before each file (#4107).
+For every realdb file, `vitest.setup.ts` loads
+`src/lib/__tests__/support/race-harness-env-guard.ts` before the suite (#4107).
 It snapshots `process.env` before the hooks run and checks after teardown. A
 variable left changed, added or removed by any suite fails the run, naming the
 variable. The one exemption is `DATABASE_URL` pointed at the race database,

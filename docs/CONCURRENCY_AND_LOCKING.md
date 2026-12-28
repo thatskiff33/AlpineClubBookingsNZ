@@ -4890,8 +4890,8 @@ edit doors' order, through their own lock helpers, holding the booking row
 before its Payment row makes the merge wait, and both commit; a merge holding
 both makes it wait. The settle-first race deadlocks under the old placement,
 and the door-first race under the Payment-before-booking placement (both
-probed). The suite is a required step of the `migration-drift` job, pinned by
-`review-findings-contracts.test.ts`, as the #2672 merge races are. Pinned by
+probed). The suite runs in a required PostgreSQL shard, held there by
+`race-protocol-ci-job.test.ts`, as the #2672 merge races are. Pinned by
 position in `adult-member-hosting-coverage-lock.test.ts` and by shape in
 `member-merge-execute.test.ts`.
 
@@ -5083,8 +5083,8 @@ Proved against real PostgreSQL by
 `member-merge-change-request-races.realdb.test.ts`,
 `member-merge-policy-exception-races.realdb.test.ts` and
 `member-merge-booking-request-races.realdb.test.ts`; and for the delete
-`member-delete-officer-races.realdb.test.ts`: required steps of the
-`migration-drift` job pinned by `review-findings-contracts.test.ts`. Both
+`member-delete-officer-races.realdb.test.ts`: all run in the required
+PostgreSQL shards, held there by `race-protocol-ci-job.test.ts`. Both
 orders are covered for each writer and each cycle, and each old order that
 formed a cycle deadlocks (probed); the delete's suite also shows a
 Payment-first writer making it refuse at once. The positions are pinned in
@@ -5172,8 +5172,8 @@ So in every such race the writer commits what it recorded, against a duplicate
 who still exists, and merge returns its 409; the operator re-runs the preview.
 No advisory key is added and no writer changes. Merge's order is in "Member
 merge — dual member-lifecycle lock". Proved against real PostgreSQL by
-`member-merge-loser-officer-races.realdb.test.ts` (a required step of the
-`migration-drift` job pinned by `review-findings-contracts.test.ts`): the two
+`member-merge-loser-officer-races.realdb.test.ts` (run in a required
+PostgreSQL shard, held there by `race-protocol-ci-job.test.ts`): the two
 approvals above and the reviewer case, plus a `Cascade` and a `Restrict` row
 written in the window; restoring the single blocking statement deadlocks both
 approvals, and removing the refusal clears the reviewer (both probed). The
@@ -11265,8 +11265,8 @@ and leaves the mark, which costs one more recount at most.
 A failed closing read is reported, not rolled back across earlier commits.
 Registered direct site (`INV-LOCK-003`): `restoreLinksWithoutFollowUp#1`;
 follow-up completions reuse the resolver's registered site. Pinned by
-`xero-refund-note-undo-retirement.realdb.test.ts` and the refund-note race
-contracts in `concurrency-lock-races.realdb.test.ts`.
+`xero-refund-note-undo-retirement.realdb.test.ts` and the other
+`xero-refund-note-*.realdb.test.ts` race suites.
 
 **Upgrade overlap.** A server still on the version before #5678 closes a
 retirement with an unguarded write, so one finishing beside an Undo could

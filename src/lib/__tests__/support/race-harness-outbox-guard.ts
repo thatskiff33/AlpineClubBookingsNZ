@@ -3,7 +3,7 @@
  * indirectly by a cancellation or hand-back. Never drain or delete another
  * suite's rows to make a processor test pass.
  *
- * Imported after the environment guard and before the realdb suites, this
+ * Vitest setup imports this for every realdb file, before its suite (#5679). It
  * registers a root afterAll that runs after their teardown (hooks: "stack").
  * That end-state check alone could miss a leak consumed by a later suite, so
  * every global processor consumer also calls the ownership assertion BEFORE

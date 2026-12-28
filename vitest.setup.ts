@@ -22,7 +22,7 @@ import { beforeEach, expect, inject, vi } from "vitest";
 // file reaches, every test counts as related to (vitest-setup-import-graph.test.ts).
 import { SAFE_DEFAULT_CONFIG } from "@/config/safe-default-config";
 
-import { applyRealdbTimeouts, RESOLVED_TIMEOUTS_KEY } from "./src/lib/__tests__/support/realdb-timeouts";
+import { applyRealdbTimeouts, isRealdbTestFile, RESOLVED_TIMEOUTS_KEY } from "./src/lib/__tests__/support/realdb-timeouts";
 
 // `server-only` is a Next.js guard that throws when a module is imported outside
 // a Server Component. Server-side libraries (e.g. member-photo.ts) legitimately
@@ -176,12 +176,14 @@ if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1") {
     "./src/lib/__tests__/support/realdb-file-serialisation"
   );
   serialiseRealdbFile();
-  const { protocolProofs } = await import("./src/lib/__tests__/helpers/race-proof-files");
-  const file = expect.getState().testPath?.replaceAll("\\", "/");
-  if (protocolProofs.some((proof) => file?.endsWith(`/${proof}`))) {
-    await import("./src/lib/__tests__/support/race-harness-env-guard");
-    await import("./src/lib/__tests__/support/race-harness-outbox-guard");
-  }
+}
+
+// #4107, #4234: a realdb file puts back the environment it changed and leaves no
+// queued Xero work for the next file on this database. Setup hooks run last on the
+// way out (hooks: "stack"), so these check after the file's own teardown (#5679).
+if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && isRealdbTestFile(expect.getState().testPath)) {
+  await import("./src/lib/__tests__/support/race-harness-env-guard");
+  await import("./src/lib/__tests__/support/race-harness-outbox-guard");
 }
 
 // #5407: the alert windows every test shares are cleared before each realdb
