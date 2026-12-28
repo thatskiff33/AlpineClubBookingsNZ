@@ -26,7 +26,8 @@ export async function lockFamilyGroup(
  * makes its `ON DELETE SET NULL` foreign key write the group's row LAST, while
  * an edit, a delete or a join holds that row and waits for the membership:
  * neither can finish. So the pointer is cleared first, which takes the group's
- * row before any membership, the order every other writer uses.
+ * row before any membership, the order every other writer uses. A group first
+ * billed to one of them between the two statements is not covered (ALP-1280).
  *
  * The rows are taken in id order, so two callers that meet on several groups
  * queue instead of crossing. In full (`FOR UPDATE`) at once, because the

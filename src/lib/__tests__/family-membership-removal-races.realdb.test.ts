@@ -279,7 +279,7 @@ async function deactivate(ids: string[]) {
 
 /**
  * The four writers that take a member out of every family they are in. Each
- * takes the adult out, and has written their `Member` row before it does.
+ * takes the adult out, and all but the archive write their `Member` row first.
  */
 const REMOVERS: Array<{ remover: string; prepare: () => Promise<() => Promise<unknown>> }> = [
   {
