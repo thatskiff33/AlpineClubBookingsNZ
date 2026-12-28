@@ -10072,7 +10072,8 @@ close. None of them records which refund it counted, so no check could prove the
 refund unspent, and one that listed today's writers would silently miss the next.
 Every such refund holds the row for an officer. A refund under the row's PRESENT
 key holds it too when another row has already used it (`refundSpentOnAnotherRow`):
-one marked with it, or one closed on it by a release that wrote no mark.
+one marked with it, one whose bank close names it (`countedAtClose`), or one
+closed on it by a release that wrote no mark.
 
 The Payment row is what makes that second check safe. "Nothing left owed" marks
 the refund it closes on, and holds the same row from before its read until its

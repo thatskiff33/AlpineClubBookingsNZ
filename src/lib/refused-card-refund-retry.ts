@@ -553,7 +553,7 @@ async function markResentSlices(
   if (!expected && (await markOnceBankClosed(operation.id, plan, marked))) return null;
   logger[expected ? "debug" : "warn"](
     { operationId: operation.id },
-    "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
+    "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, a bank payment closed it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
   );
   return everyMade ? marked : null;
 }

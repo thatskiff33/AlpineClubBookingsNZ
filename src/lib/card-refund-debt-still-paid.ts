@@ -121,8 +121,8 @@ export function openSliceMadeFor(
 /**
  * What a closed row took from a refund that nothing on it names: its amount, less each slice that says what became of it, what other refunds
  * fill, what the bank paid and the club kept, and what is owed on a row of its own. A close names the refunds it counts (`planAtBankClose`), so
- * this is nothing but where the row keeps no plan, or an earlier release closed it. A refund an officer named the row for is one of those it is
- * shared between (`centsLeftFor`), so it explains nothing here.
+ * this is nothing but where the row keeps no plan, an earlier release closed it, or a refund it names has failed since and no row owes it. A
+ * refund an officer named the row for is one of those it is shared between (`centsLeftFor`), so it explains nothing here.
  */
 export function centsClosedUnexplained(
   payment: Payment,
@@ -131,10 +131,11 @@ export function centsClosedUnexplained(
 ): number {
   const plan = parseRefundAllocationPlan(row.allocationPlan);
   const recordedAt = new Map(payment.refunds.map((refund) => [refund.stripeRefundId, refund.createdAt]));
-  const names = (refundId: string) => (plan ?? []).some((slice) => slice.madeRefundId === refundId || slice.countedAtClose === refundId);
+  const counts = new Set(payment.refunds.filter(isCountedCardRefund).map((refund) => refund.stripeRefundId));
   const paidSince = (refundId: string) => bankCloses.has(row.id) && recordedAfterClose(row, recordedAt.get(refundId) ?? null);
   const explained = (slice: RefundAllocationSlice | undefined) =>
-    slice !== undefined && (slice.owedAgain === true || slice.countedAtClose !== undefined || (slice.madeRefundId !== undefined && !paidSince(slice.madeRefundId)));
+    slice !== undefined && (slice.owedAgain === true || counts.has(slice.countedAtClose ?? "") || (slice.madeRefundId !== undefined && !paidSince(slice.madeRefundId)));
+  const names = (refundId: string) => (plan ?? []).some((slice) => explained(slice) && (slice.madeRefundId === refundId || slice.countedAtClose === refundId));
   let left = row.amountCents - refundSliceCents((plan ?? []).filter(explained)) - (bankCloses.get(row.id)?.paidCents ?? 0) - (keptAtClose.get(row.id) ?? 0);
   // An undone match says so on its slice (`owedAgain`), where the row keeps a plan.
   for (const child of carriedTo.get(row.id) ?? []) if (!plan || cardRefundStillOwedSource(child.idempotencyKey)?.kind === "part-close") left -= child.amountCents;
@@ -144,7 +145,9 @@ export function centsClosedUnexplained(
   }
   const namedDebts = debtsNamedByAnswers(payment.dashboardRefundAnswers);
   attributeRecordedRefunds(payment, (refund, operation, sliceIndex, cents) => {
-    if (operation.id === row.id && namedDebts.get(refund.stripeRefundId) !== row.id && !explained(plan?.[sliceIndex]) && !paidSince(refund.stripeRefundId)) left -= cents;
+    // A slice whose counted refund failed was never another's: an equal refund that fills it now was made for another debt.
+    if (operation.id !== row.id || explained(plan?.[sliceIndex]) || plan?.[sliceIndex]?.countedAtClose) return;
+    if (namedDebts.get(refund.stripeRefundId) !== row.id && !paidSince(refund.stripeRefundId)) left -= cents;
   });
   return Math.max(0, left);
 }
@@ -494,10 +497,9 @@ export function refundsBeyondDebtsOn({
     if (!named && on && on.id !== operationId && !paidLate && !isRowBeingWorked(on)) continue;
     const ends = (named ? planSlices(named) : madeFor(refund)).flatMap((fit) => debtEnds(fit, links)).map((end) => ({ end, paid: paidAt(end, id) }));
     if (!named && ends.length === 0) continue;
-    let left = refund.amountCents - (named ? centsMarkedWith(rows, id) : 0);
-    if (named && bankCloses.has(named.id)) {
-      // What the bank close counted it as paying it did pay there, and the bank did not.
-      left = centsLeftFor(rows, named, refund);
+    // What a bank close counted it as paying it did pay there, and the bank did not.
+    let left = named ? centsLeftFor(rows, named, refund) : refund.amountCents;
+    if (named && (bankCloses.has(named.id) || (!isOpen(named) && parseRefundAllocationPlan(named.allocationPlan) === null))) {
       if (!unexplained.has(named.id)) unexplained.set(named.id, centsClosedUnexplained(now, named, { carriedTo, bankCloses, keptAtClose }));
       for (const holds of [unexplained, kept]) {
         const takes = Math.min(left, holds.get(named.id) ?? 0);

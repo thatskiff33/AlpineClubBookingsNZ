@@ -6,8 +6,8 @@
  * and what the app sent, or still has queued, is not touched. An answer that waited for another one had paid nothing yet, and its
  * card refund still reads as owed in full: whoever was told to wait is told the refund failed (`tellOfHeldRows`).
  *
- * A card refund that had closed before the answer is marked with nothing. What the refund had paid of it is what a bank payment's close
- * says it counted (`countedAtClose`), and what is left unexplained of a row whose close names no refund (`centsClosedUnexplained`).
+ * A card refund that had closed before the answer is marked with nothing. What the refund had paid of it is what nothing explains of that
+ * row once the refund has failed (`centsClosedUnexplained`), less what other refunds an officer named the row for still pay there.
  */
 import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 
@@ -15,7 +15,6 @@ import { cardRefundFailureAlreadyOwed } from "@/lib/card-refund-dashboard-answer
 import { centsClosedUnexplained, centsLeftFor } from "@/lib/card-refund-debt-still-paid";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { debtsNamedByAnswers, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
-import { slicesCountedAtClose } from "@/lib/card-refund-marks";
 import { slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { cardRefundCarriedTo, readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
@@ -45,7 +44,7 @@ const debtNamedFor = (answersBefore: readonly CardRefundLiveAnswerRow[], stripeR
 
 /**
  * What the failure of a refund leaves owing, by the answer that was live before it; null where no officer named a debt for it. Pure.
- * `unexplainedCents`: what the row it named, closed, took from a refund that nothing on it names.
+ * `unexplainedCents`: what the row it named, closed, took from a refund that no longer pays it.
  */
 export function failedAfterAnswer(
   rows: readonly AnsweredDebtRow[],
@@ -56,8 +55,7 @@ export function failedAfterAnswer(
   const debtId = debtNamedFor(answersBefore, stripeRefundId);
   if (debtId === null) return null;
   const named = rows.find((row) => row.id === debtId);
-  const marked = rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ slice }) => ({ row, slice })));
-  const paid = [...marked, ...(named ? slicesCountedAtClose(named, stripeRefundId).map((slice) => ({ row: named, slice })) : [])];
+  const paid: { row: AnsweredDebtRow; slice: RefundAllocationSlice }[] = rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ slice }) => ({ row, slice })));
   const unnamedCents = Math.min(unexplainedCents, amountCents - refundSliceCents(paid.map(({ slice }) => slice)));
   if (named && unnamedCents > 0) paid.push({ row: named, slice: { paymentTransactionId, amountCents: unnamedCents } });
   const [first, ...others] = paid;
@@ -80,14 +78,16 @@ export async function readFailedAfterAnswer(
   if (cardRefundFailureAlreadyOwed(recoveryOperations, refund.stripeRefundId)) return null;
   const named = recoveryOperations.find((row) => row.id === debtId);
   if (!named || isOpenCardRefundOperationStatus(named.status)) return failedAfterAnswer(recoveryOperations, answersBefore, refund);
-  const refunds = await tx.paymentRefund.findMany({
+  const recorded = await tx.paymentRefund.findMany({
     where: { paymentId: payment.id },
     orderBy: RECORDED_CARD_REFUND_ORDER_BY,
     select: { stripeRefundId: true, paymentTransactionId: true, amountCents: true, status: true, createdAt: true, stripeCreatedAt: true },
   });
+  // As it stands now, this refund failed.
+  const refunds = recorded.map((each) => (each.stripeRefundId === refund.stripeRefundId ? { ...each, status: "failed" } : each));
   const closes = { carriedTo: await cardRefundCarriedTo(tx, recoveryOperations), ...(await readCardRefundBankCloses(tx, [named.id])) };
   const debtsNamed = debtsNamedByAnswers(answersBefore);
-  const others = refunds.filter((each) => isCountedCardRefund(each) && each.stripeRefundId !== refund.stripeRefundId && debtsNamed.get(each.stripeRefundId) === named.id);
+  const others = refunds.filter((each) => isCountedCardRefund(each) && debtsNamed.get(each.stripeRefundId) === named.id);
   const unexplained = centsClosedUnexplained({ ...payment, recoveryOperations, refunds, dashboardRefundAnswers: answersBefore }, named, closes);
   // Another refund named for the same row still pays there first, so only what it leaves is owed again.
   return failedAfterAnswer(recoveryOperations, answersBefore, refund, Math.max(0, others.reduce((cents, each) => cents - centsLeftFor(recoveryOperations, named, each), unexplained)));

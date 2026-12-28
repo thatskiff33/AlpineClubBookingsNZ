@@ -162,6 +162,11 @@ describe("a debt a bank payment closed while a refund counted on it", () => {
     expect(says({ countedAtClose: "re_x" }, "F")).toEqual({ rows: [{ operationId: "R2", kind: "release", plan: null, sendCents: 7_000 }], recordedOn: { operationId: "F", sliceIndex: null } });
   });
 
+  it("MUTATION: marked there as well since, it is still taken off once", () => {
+    const both = closed({ countedAtClose: "re_x", madeRefundId: "re_x" });
+    expect(answer([both, other], [refund("re_x", 14_000)], "F", { bankCloses })).toMatchObject({ rows: [{ operationId: "R2", kind: "close", sendCents: 0 }] });
+  });
+
   it("said to have repaid none, the other card refund is sent whole; said to have repaid that one, it closes", () => {
     expect(says({ countedAtClose: "re_x" }, null)).toMatchObject({ rows: [{ operationId: "R2", kind: "release", sendCents: 7_000 }] });
     expect(says({ countedAtClose: "re_x" }, "R2")).toMatchObject({ rows: [{ operationId: "R2", kind: "close", sendCents: 0 }] });
@@ -186,6 +191,11 @@ describe("a debt a bank payment closed while a refund counted on it", () => {
       const S = row("F", 0, { ...superseded, status: "SUCCEEDED", succeededAt: at(20), amountCents: 9_000 });
       expect(sends(S, 7_000)).toEqual([["R2", 7_000]]);
       expect(sends(S, 10_000)).toEqual([["R2", 4_000]]);
+    });
+
+    it("MUTATION: the row keeps no plan and the app closed it, having sent only what its charge had left", () => {
+      const S = row("F", 0, { ...superseded, status: "SUCCEEDED", succeededAt: at(20) });
+      expect(sends(S, HAND, { refunds: [refund("re_app", REST, 12)], bankCloses: new Map() })).toEqual([["R2", 7_000]]);
     });
 
     it("MUTATION: not what the club kept twice, what another refund is marked on, or what its Undo owes again", () => {
@@ -225,6 +235,13 @@ describe("a debt a bank payment closed while a refund counted on it", () => {
     it("MUTATION: what failed on another card refund is no part of it", () => {
       const ofAnother = { ...failedLater, allocationPlan: plan(slice(7_000, { madeByOperationId: "Q" })) };
       expect(sends(closed({}), 7_000, { others: [ofAnother] })).toEqual([["R2", 7_000]]);
+    });
+
+    it("MUTATION: another refund is taken off once where it is marked there, and not at all where it paid another card refund", () => {
+      const twoPaid = row("F", 0, { status: "SUCCEEDED", succeededAt: at(20), amountCents: 16_000, allocationPlan: plan(slice(7_000, { madeRefundId: "re_y" }), slice(7_000), slice(2_000)) });
+      expect(sends(twoPaid, 7_000, { refunds: [Y(5)] })).toEqual([["R2", 7_000]]);
+      const paidByY = row("Q", 0, { status: "SUCCEEDED", amountCents: 7_000, allocationPlan: plan(slice(7_000, { madeRefundId: "re_y" })) });
+      expect(sends(closed({}), 7_000, { others: [paidByY], refunds: [Y(5)] })).toEqual([["R2", 7_000]]);
     });
 
     it("MUTATION: not what is owed on a row of its own since", () => {

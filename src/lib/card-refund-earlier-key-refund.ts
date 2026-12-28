@@ -212,8 +212,8 @@ export function earlierKeyRefundsToHold({
 /**
  * Whether marking this row's slice with a refund made under its own present key
  * would use money another debt has already used: another row's slice is marked
- * with it, or a closed row counted it when it closed and nothing else recorded
- * fills that row. An older release's "Nothing left owed" closed a row on such a
+ * with it, a bank payment's close names it (`countedAtClose`), or a closed row
+ * counted it when it closed and nothing else recorded fills that row. An older release's "Nothing left owed" closed a row on such a
  * refund and marked nothing. An OPEN row the attribution gives it to is not
  * asked: that row still owes, and the refund's own key says whose it is.
  */
