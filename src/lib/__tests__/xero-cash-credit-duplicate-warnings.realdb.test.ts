@@ -1085,7 +1085,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await asks()).toEqual([["held back", 10_000], ["deduct", 10_000]]);
       // Beside the mark this $100.00 would be asked for again once finance resolved it, so none is taken.
       expect(await grantShown()).toMatchObject({ deductible: null, deductionLimitReason: expect.stringMatching(/^A mark says part of this overpayment was sorted in Xero, but Xero still holds that money\./) });
-      await expect(askNamed(10_000)).rejects.toThrow(/^A mark says .* withdraw it, then use "Deduct the duplicate" for anything the page still asks for\. Once that is approved, work out what to put back\. Put back = every deduction for this duplicate, less the duplicate, less anything already put back\./);
+      await expect(askNamed(10_000)).rejects.toThrow(/^A mark says .* withdraw it, then use "Deduct the duplicate" for anything the page still asks for\. Once that is approved, work out what to put back, using the steps under "When one document needs both" in the Xero guide\. Put back = every deduction for this duplicate, less the duplicate, less anything already put back\./);
       await expect(askNamed(1)).rejects.toThrow(/^A mark says/);
       expect(await balance()).toBe(60_000);
 
@@ -1094,7 +1094,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await deductNamed(20_000);
       expect(await balance()).toBe(40_000);
       // $300.00 deducted for a $200.00 duplicate, so $100.00 goes back. The entry that is left says so too.
-      expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/If an ordinary deduction was made for this duplicate too, use "Deduct the duplicate" for anything the page still asks for\. Once that is approved, work out what to put back\. Put back = every deduction for this duplicate, less the duplicate, less anything already put back\./);
+      expect((await row()).mismatches[0]!.parts![0]!.message).toMatch(/If an ordinary deduction was made for this duplicate too, use "Deduct the duplicate" for anything the page still asks for\. Once that is approved, work out what to put back, using the steps under "When one document needs both" in the Xero guide\. Put back = every deduction for this duplicate, less the duplicate, less anything already put back\./);
       await goodwillCredit(`${P}-goodwill-again`);
       // $400.00 paid and $100.00 goodwill.
       expect([await balance(), await asks()]).toEqual([50_000, [["resolve in Xero", 20_000], ["held back", 10_000]]]);
@@ -1158,7 +1158,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await deductNamed(10_000);
       await deduct(10_000);
       expect([await balance(), await convertedFrom(OLDER), await convertedFrom()]).toEqual([60_000, 40_000, 20_000]);
-      await expect(askMark(10_000)).rejects.toThrow(/put it back as Goodwill credit, except what an ordinary deduction took from another overpayment or prepayment and the page offers to convert again there/);
+      await expect(askMark(10_000)).rejects.toThrow(/Put it back as Goodwill credit, unless the guide says to convert it again\.$/);
 
       // The grant holds that room back until the duplicate is answered.
       expect(await row(OLDER)).toMatchObject({ convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" });
@@ -1309,6 +1309,22 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await deductNamed(10_000);
       // $200.00 deducted for the $100.00 duplicate: the $50.00 is in the $300.00 converted already.
       await goodwillCredit(`${P}-goodwill-again`);
+      // $300.00 paid and $100.00 goodwill, less the $50.00 fee and $100.00 spent.
+      expect(await balance()).toBe(25_000);
+    });
+
+    it("a fee's credit converted again by mistake, then settled in Xero: once as converted, and once as used", async () => {
+      const xeroDocumentId = await seedOverpayment(30_000);
+      await convert(30_000);
+      await deduct(5_000);
+      await convert(5_000);
+      await resolveInXero(xeroDocumentId, 5_000);
+      await goodwillCredit();
+      await spendGrant(await legacyGrant(10_000));
+      await deduct(10_000);
+      await deductNamed(10_000);
+      // $200.00 deducted, less a duplicate of $100.00 granted, $300.00 converted and $50.00 used, less $300.00.
+      await goodwillCredit(`${P}-goodwill-again`, 5_000);
       // $300.00 paid and $100.00 goodwill, less the $50.00 fee and $100.00 spent.
       expect(await balance()).toBe(25_000);
     });

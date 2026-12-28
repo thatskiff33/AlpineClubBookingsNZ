@@ -77,7 +77,7 @@ export function DuplicateGrantActions({ row, grants, canEdit, format, onDone, on
                       onFailed={onFailed}
                     >
                       <p className="max-w-prose text-xs">
-                        {`Takes credit only from this ${word}, never the member's other credit. Do not use it if this duplicate was already deducted, or was settled in Xero and the member does not have it twice. A different finance officer must approve it. Afterwards finance resolves the same amount in Xero, without paying it to the member.`}
+                        {`Takes credit only from this ${word}, never the member's other credit. Do not use it for any part of this duplicate that was already deducted, or that was settled in Xero and the member does not have twice. A different finance officer must approve it. Afterwards finance resolves the same amount in Xero, without paying it to the member.`}
                       </p>
                     </CreditRequestForm>
                   ) : null}

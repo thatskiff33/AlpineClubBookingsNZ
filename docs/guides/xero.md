@@ -936,8 +936,9 @@ come off the older overpayment and leave the advice standing. This one leaves
 $500 and $200.
 
 1. Check the member's credit history. The app cannot tell whether an ordinary
-   deduction, or money settled in Xero, already dealt with the duplicate. If
-   one did, do not deduct again: mark it as sorted. Money paid back to the
+   deduction off the member's other credit, or money settled in Xero, already
+   dealt with the duplicate. If one did, do not deduct again: mark it as sorted.
+   If it dealt with only part, deduct the rest. Money paid back to the
    member, or used by hand in Xero for something they owe, does not deal with it
    while they still have it twice.
 2. Under the advice, find the grant and click **Deduct the duplicate**. The
@@ -1026,7 +1027,8 @@ To finish, answer the rest by name, then put back what was taken twice:
    Two things to watch in the sum:
    - Count credit only once if it was deducted and then converted again, or if
      the app took it off for a refund, a fee or a booking and finance then
-     settled that in Xero.
+     settled that in Xero. If both happened to the same credit, count the amount
+     settled in Xero as well, as money used.
    - If a grant was for money on more than one document, first convert what was
      never converted there and the page now offers, then do one sum for those
      documents together. Add up their deductions, what was converted from them

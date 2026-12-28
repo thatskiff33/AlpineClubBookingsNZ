@@ -1,10 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { earlierGrant } from "./support/earlier-grants";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { conversionRoom, duplicateAdvice, namedDeductionCapCents, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
-import { deductByNameThenPutBack } from "@/lib/xero-cash-credit-duplicate-limits";
 import type { DocumentOverlapMark, GrantOverlapMark } from "@/lib/xero-cash-credit-earlier-grants";
 
 /**
@@ -23,7 +23,7 @@ import type { DocumentOverlapMark, GrantOverlapMark } from "@/lib/xero-cash-cred
  * - Following the page always ends: nothing is asked, and the member holds
  *   exactly what is theirs. No entry is left that nobody can clear.
  * - What goes back is worked out from the history alone ({@link History}), by
- *   the rules the officer is told and no others: a rule missing from the words
+ *   the rules the guide gives and no others: a rule missing from the guide
  *   is not followed, and the member then ends with the wrong credit.
  * - A mark is only blamed for money still in Xero when some marked money is,
  *   even while a booking's use is not recorded yet.
@@ -38,8 +38,9 @@ import type { DocumentOverlapMark, GrantOverlapMark } from "@/lib/xero-cash-cred
  */
 const $ = 100;
 
-/** The rules of the sum, each followed only if the officer is told it. */
-const TOLD = deductByNameThenPutBack("overpayment");
+/** The rules of the sum, each followed only if the guide the page sends the officer to states it. */
+const GUIDE = readFileSync("docs/guides/xero.md", "utf8");
+const TOLD = GUIDE.slice(GUIDE.indexOf("#### When one document needs both\n"), GUIDE.indexOf("#### Marking an overlap as sorted in Xero\n")).replace(/\s+/g, " ");
 const RULES = {
   convertedAgainOnce: TOLD.includes("it was deducted and then converted again"),
   settledOnce: TOLD.includes("if the app took it off for a refund, a fee or a booking and finance then settled that in Xero."),
@@ -71,8 +72,9 @@ interface History {
   convertedAgain: number;
   /** Held-back money finance settled by paying the member, who then has it twice. */
   paidBack: number;
-  /** Credit deducted for a fee, which finance then settled in Xero. */
+  /** Credit deducted for a fee, which finance then settled in Xero, or has not yet. */
   feesSettled: number;
+  feesOpen: number;
 }
 
 interface Overpayment extends History {
@@ -90,7 +92,7 @@ interface Overpayment extends History {
 }
 
 const overpayment = (converted: number, unconverted: number, open: number): Overpayment => ({
-  total: converted + unconverted, converted, convertedAgain: 0, paidBack: 0, feesSettled: 0, open, free: converted, ordinaryHere: 0,
+  total: converted + unconverted, converted, convertedAgain: 0, paidBack: 0, feesSettled: 0, feesOpen: 0, open, free: converted, ordinaryHere: 0,
   settled: 0, namedResolved: 0, onBookings: 0, unrecorded: 0, unrecordedLeftXero: false,
 });
 
@@ -150,7 +152,7 @@ class Member {
       });
     });
     const backing: XeroCashCreditBacking = {
-      freeCentsByMember: new Map([["m1", paid.free]]), unallocatedHeldCents: paid.unrecorded, deductedCents: paid.ordinaryHere + paid.feesSettled + this.namedAt(at),
+      freeCentsByMember: new Map([["m1", paid.free]]), unallocatedHeldCents: paid.unrecorded, deductedCents: paid.ordinaryHere + paid.feesSettled + paid.feesOpen + this.namedAt(at),
       expectedInXeroCents: paid.total - this.markedAt(at) - paid.onBookings, lastSliceChangeAt: null, returningCents: 0, earlierGrants,
       overlapMarks: this.marks.filter((mark) => mark.at === at).map((mark): DocumentOverlapMark => ({ mark: overlap(mark.cents), grant: earlierGrants[mark.grant]! })),
       appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false,
@@ -308,7 +310,7 @@ function step(member: Member, random: () => number): string | null {
   const paid = member.documents[at]!;
   const { duplicates } = member.page(at);
   const duplicate = duplicates[Math.floor(random() * duplicates.length)];
-  switch (Math.floor(random() * 9)) {
+  switch (Math.floor(random() * 10)) {
     case 0: {
       const cents = some(Math.min(member.excess, member.goodwill));
       if (cents <= 0) return null;
@@ -340,7 +342,7 @@ function step(member: Member, random: () => number): string | null {
     }
     case 4: {
       // Settling the held-back part before the rest is converted is a stated limit.
-      const cents = paid.open > 0 ? 0 : some(member.openInXero(at));
+      const cents = paid.open > 0 ? 0 : some(member.openInXero(at) - paid.feesOpen);
       if (cents <= 0) return null;
       const settled = member.resolve(at, cents, random() < 0.5);
       const paidBack = random() < 0.3 ? settled : 0;
@@ -360,14 +362,22 @@ function step(member: Member, random: () => number): string | null {
       const cents = some(Math.min(paid.free, 50 * $));
       if (cents <= 0 || member.marks.length > 0) return null;
       paid.free -= cents;
-      paid.feesSettled += cents;
-      return `fee ${cents} off converted credit ${at}, settled in Xero`;
+      const settled = random() < 0.5;
+      paid[settled ? "feesSettled" : "feesOpen"] += cents;
+      return `fee ${cents} off converted credit ${at}, ${settled ? "" : "not "}settled in Xero`;
     }
     case 7: {
       const cents = some(Math.min(member.page(at).offered, paid.ordinaryHere));
       if (cents <= 0) return null;
       member.convertAgain(at, cents);
       return `convert ${cents} of ${at} again`;
+    }
+    case 8: {
+      const cents = paid.feesOpen;
+      if (cents <= 0) return null;
+      paid.feesOpen = 0;
+      paid.feesSettled += cents;
+      return `fee ${cents} of ${at} settled in Xero later`;
     }
     default:
       if (paid.unrecorded === 0) return null;
@@ -387,7 +397,7 @@ function follow(member: Member, log: string[]) {
   for (let round = 0; round < 60; round += 1) {
     for (const { paid, at } of documents) {
       if (paid.unrecorded > 0) member.record(paid);
-      if (paid.open === 0 && (!member.shared || paid.ordinaryHere === 0) && member.openInXero(at) > 0) member.resolve(at, member.openInXero(at), true);
+      if (paid.open === 0 && (!member.shared || paid.ordinaryHere === 0) && member.openInXero(at) > paid.feesOpen) member.resolve(at, member.openInXero(at) - paid.feesOpen, true);
     }
     const pages = documents.map(({ at }) => member.page(at));
     const duplicates = pages.flatMap((page) => page.duplicates);
@@ -452,7 +462,7 @@ function follow(member: Member, log: string[]) {
 
 describe("duplicates answered in any order (INV-PAY-187)", () => {
   it("never asks twice for the same money, never leaves an entry nobody can clear, and the sum the officer is told puts back exactly what is the member's", () => {
-    const seen = { named: 0, limited: 0, marked: 0, putBack: 0, belowZero: 0, sharedPutBack: 0, neverConverted: 0, convertedAgain: 0, twiceInHistory: 0, fee: 0 };
+    const seen = { named: 0, limited: 0, marked: 0, putBack: 0, belowZero: 0, sharedPutBack: 0, neverConverted: 0, convertedAgain: 0, twiceInHistory: 0, fee: 0, feeNotSettled: 0 };
     for (let seed = 1; seed <= 10_000; seed += 1) {
       const random = seeded(seed);
       const member = start(random);
@@ -474,6 +484,8 @@ describe("duplicates answered in any order (INV-PAY-187)", () => {
       const wrong = member.excess - total(member.documents, (paid) => paid.open);
       if (member.namedTotal > 0) {
         expect(wrong, `seed ${seed} short: ${log.join("; ")}`).toBeGreaterThanOrEqual(0);
+        // Converted after the sum, it would reach the member on top of what the sum gave back.
+        for (const at of member.documents.keys()) expect(member.neverConvertedOffer(at), `seed ${seed} never converted, still offered on ${at}: ${log.join("; ")}`).toBe(0);
         if (holds > 0) expect(wrong, `seed ${seed} not settled: ${log.join("; ")}`).toBe(0);
       }
       const did = (text: string) => log.some((line) => line.startsWith(text)) ? 1 : 0;
@@ -487,6 +499,7 @@ describe("duplicates answered in any order (INV-PAY-187)", () => {
       seen.convertedAgain += log.some((line) => /convert(ing)? .*again$/.test(line)) ? 1 : 0;
       seen.twiceInHistory += sums && member.documents.some((paid) => paid.convertedAgain > 0) ? 1 : 0;
       seen.fee += sums && member.documents.some((paid) => paid.feesSettled > 0) ? 1 : 0;
+      seen.feeNotSettled += sums && member.documents.some((paid) => paid.feesOpen > 0) ? 1 : 0;
     }
     // Every kind of ending is reached often, so a quiet pass means something.
     for (const [kind, count] of Object.entries(seen)) expect(count, kind).toBeGreaterThan(100);
