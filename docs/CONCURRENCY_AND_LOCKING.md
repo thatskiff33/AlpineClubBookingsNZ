@@ -2917,12 +2917,19 @@ Counterpart analysis — no cycles are possible:
   member already there it writes nothing, so a removal that follows takes them
   out, whichever commits first. That wait fixes the row order of these four
   callers: the membership insert comes before the caller's `Member` row and
-  before the claimed invite token, because a group edit or delete already holding
-  the membership goes on to those. The group edit makes its own adds before it
-  clears a removed member's `billingFamilyGroupId`, for the same reason. This
-  covers those callers only: a group edit that also renames the group, and an
-  approved cancellation, take their rows in another order and can still deadlock
-  with a group delete or edit (ALP-1267). A caller may hold `member-lifecycle` keys while it waits,
+  before the claimed invite token, because a group edit already holding the
+  membership goes on to the first and a group delete to both. The group edit
+  makes its own adds before it removes anyone or clears their
+  `billingFamilyGroupId`, for the same reason. An insert also holds the
+  `FamilyGroup` row until its caller commits, so the group edit and the group
+  delete both take that row first, before any membership or `Member` row. The
+  delete is that one statement: the foreign keys remove the memberships,
+  requests and invite tokens and clear `billingFamilyGroupId`. Two overlaps can
+  still deadlock with the group edit or delete (ALP-1267): an approved
+  cancellation, which writes the `Member` row before it deletes the memberships;
+  and any other writer that removes or repoints the membership named by the
+  group's `billingMembershipId`, because it goes on from there to the group row.
+  A caller may hold `member-lifecycle` keys while it waits,
   because every remover that takes one takes it before its delete. A partner
   claim takes both partner keys before its first row, whether or not it forms a
   partner link, since a dependant link or a member merge holds them while it

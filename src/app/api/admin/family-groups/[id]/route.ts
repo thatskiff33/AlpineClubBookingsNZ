@@ -190,10 +190,11 @@ export async function PUT(
     const toRemove = currentMemberIds.filter((mid) => !uniqueIds.includes(mid));
     const toAdd = uniqueIds.filter((mid) => !currentMemberIds.includes(mid));
 
-    await prisma.$transaction(async (tx) => {
-      if (name !== undefined) {
-        await tx.familyGroup.update({ where: { id }, data: { name: name.trim() } });
-      }
+    const saved = await prisma.$transaction(async (tx) => {
+      // The group's own row first, renamed or not (ALP-1253): removing its billing membership writes it anyway.
+      // `updatedAt` is set by hand because Prisma sends no UPDATE, so takes no lock, when no field has a value.
+      const group = await tx.familyGroup.updateMany({ where: { id }, data: { name: name?.trim(), updatedAt: new Date() } });
+      if (group.count === 0) return false;
       // Adds first (ALP-1253): this can wait for a dependant link that goes on to write `Member` rows.
       if (toAdd.length > 0) {
         await tx.familyGroupMember.createMany({
@@ -212,7 +213,11 @@ export async function PUT(
           data: { billingFamilyGroupId: null },
         });
       }
+      return true;
     });
+    if (!saved) {
+      return NextResponse.json({ error: "Family group not found" }, { status: 404 });
+    }
   } else if (name !== undefined) {
     await prisma.familyGroup.update({ where: { id }, data: { name: name.trim() } });
   }
@@ -271,20 +276,12 @@ export async function DELETE(
     return NextResponse.json({ error: "Family group not found" }, { status: 404 });
   }
 
-  await prisma.$transaction(async (tx) => {
-    // Delete join table rows (cascade would also handle this, but be explicit)
-    await tx.familyGroupMember.deleteMany({ where: { familyGroupId: id } });
-    // Billing-family removal sweep (#1932, E6): clear any selection pointing at
-    // this group in-transaction. The onDelete:SetNull FK would also cover this
-    // on the delete below, but we NULL explicitly so the sweep is visible and
-    // does not depend solely on the FK.
-    await tx.member.updateMany({
-      where: { billingFamilyGroupId: id },
-      data: { billingFamilyGroupId: null },
-    });
-    // Delete the group (cascades to join requests)
-    await tx.familyGroup.delete({ where: { id } });
-  });
+  // One statement, so the group's own row is locked before anything it owns
+  // (ALP-1253). An add in progress holds that row, so a delete that took the
+  // memberships or a `Member` row first could deadlock with it. The foreign
+  // keys remove the memberships, requests and invitations, and clear every
+  // `billingFamilyGroupId` that chose this family (#1932, E6).
+  await prisma.familyGroup.delete({ where: { id } });
 
   logAudit({
     action: "FAMILY_GROUP_DELETED",

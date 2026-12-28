@@ -5,7 +5,8 @@
   claimed their invite, when an officer linked a dependent, and when an officer
   approved a family request. The two changes now take turns. If the removal
   comes first, the member is added back. If the member was still in the family
-  when they joined, the removal takes them out.
+  when they joined, the removal takes them out. Editing or deleting a family at
+  the same moment as another change to it now waits its turn as well.
 
   Linking, pushing or unlinking a member's Xero contact clears their unbilled
   subscription rows. Doing that while subscription billing was charging one of
