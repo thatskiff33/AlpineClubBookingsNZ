@@ -82,7 +82,8 @@ export function memberCreditNoteRecord(row: Row): NoteRecord | null {
 const NUMBER_NEEDED = `This credit note backs a member's account credit. Look for it in Xero and type its credit note number (for example ${EXAMPLE_CREDIT_NOTE_NUMBER}), so the app can check it and record which note it is.`;
 const NOT_THERE = " If it is not in Xero, press Retry instead and the app makes it.";
 const NOT_THERE_RESOLVED = " If it is not in Xero, make one there for the same amount and give its number.";
-const ALREADY_ON_RECORD = "The app already has this credit note's number, so nothing was recorded. Press Retry to finish this operation: it does not make another note.";
+const alreadyOnRecord = (resolved: boolean) =>
+  `The app already has this credit note's number, so nothing was recorded. ${resolved ? "There is nothing more to do here." : "Press Retry to finish this operation: it does not make another note."}`;
 const NO_LONGER_NEEDED = "This booking no longer needs this credit note, so it was not recorded. Void it in Xero if it is there, then press Retry: nothing more is sent.";
 const RETRY_RAN = "A retry of this credit note ran while you were resolving it, and it may have made one in Xero. Nothing was recorded. Wait for it to finish and check Xero before resolving again.";
 const CHANGED = "This Xero operation changed while it was being resolved. Reload it and check before resolving.";
@@ -150,7 +151,7 @@ async function recordNote(input: { operationId: string; note: VerifiedHandMadeRe
     if (!row || !record || record.localId !== input.record.localId || record.amountCents !== note.amountCents) return refuse(CHANGED);
     if (await findRetryRunningOrSince(operationId, input.readAt, tx)) return refuse(RETRY_RAN);
     if (await findQueuedLiveCopy(row, tx)) return refuse(QUEUED_LIVE_COPY_REFUSAL);
-    if (await linkOnRecord(record, tx)) return refuse(ALREADY_ON_RECORD);
+    if (await linkOnRecord(record, tx)) return refuse(alreadyOnRecord(row.manuallyResolvedAt !== null));
     if (record.backs === "remainder" && !(await bookingStillNeedsNote(record.localId, tx))) return refuse(NO_LONGER_NEEDED);
     const recordedByRow = await tx.xeroSyncOperation.findFirst({ where: { ...creditNoteCreateRowsRecordingWhere(note.creditNoteId), id: { not: operationId } }, select: { id: true } });
     // A link this record's own withdrawn mark retired is taken back below; any other says the note is something else's.
@@ -229,7 +230,7 @@ export async function answerMemberCreditNoteResolve(
   };
   const precheck = await resolvePrecheckRefusal(operation);
   if (precheck) return refuse(409, precheck);
-  if (await linkOnRecord(record, prisma)) return refuse(409, ALREADY_ON_RECORD);
+  if (await linkOnRecord(record, prisma)) return refuse(409, alreadyOnRecord(operation.manuallyResolvedAt !== null));
   if (!number) return refuse(400, NUMBER_NEEDED + (operation.manuallyResolvedAt ? NOT_THERE_RESOLVED : NOT_THERE));
 
   let note: VerifiedHandMadeRefundNote;

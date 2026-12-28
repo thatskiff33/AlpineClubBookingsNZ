@@ -60,7 +60,7 @@ export function ResolvedCreditNoteQuestion({ operation, children }: {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <ToneChip tone="warning" icon={AlertTriangle}>Needs an answer</ToneChip>
-      <p className="text-xs text-muted-foreground">The app does not know this credit note&apos;s number, so the credit cannot be used on an invoice yet.</p>
+      <p className="text-xs text-muted-foreground">The app does not know this credit note&apos;s number, so it cannot use that note when the credit is spent.</p>
       {children}
     </div>
   )

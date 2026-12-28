@@ -897,7 +897,7 @@ export async function deallocateExcessAppliedCreditForBooking(
         // deallocation operation. Two distinct operations on the same
         // note/invoice with the same currentCents->targetCents transition
         // (e.g. reprice down -> re-allocate on reprice up -> reprice down
-        // again, all within Xero's ~24h idempotency-key retention) would
+        // again, all while Xero still remembers a key, about 6 minutes) would
         // otherwise share a key: the second op's recreate would return the
         // first op's cached response and create nothing, under-clearing the
         // invoice by targetCents and fencing cancellation/IB expiry until the

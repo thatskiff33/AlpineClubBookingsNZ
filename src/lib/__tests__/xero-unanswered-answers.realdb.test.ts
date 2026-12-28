@@ -17,6 +17,12 @@ import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
 import { GROUP_INVOICE_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
+/** A retry that started beside the officer's mark, which only a race can make. */
+const beside = vi.hoisted(() => ({ retry: null as null | { id: string; status: string; startedAt: Date | null } }));
+vi.mock("@/lib/xero-operation-resolve-guards", async (actual) => {
+  const guards = await actual<typeof import("@/lib/xero-operation-resolve-guards")>();
+  return { ...guards, findRetryOverlappingMark: async (...asked: Parameters<typeof guards.findRetryOverlappingMark>) => beside.retry ?? guards.findRetryOverlappingMark(...asked) };
+});
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -209,6 +215,95 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(await stamped()).not.toBeNull();
       expect(await h.statuses("ALLOCATION", "ALLOCATE")).not.toContain("PENDING");
       expect((await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: parent.id } })).status).toBe("SUCCEEDED");
+    });
+  });
+
+  describe("the note behind a member's credit", () => {
+    /** An officer's 40 dollar grant, whose note Xero made and never answered for. */
+    async function grantUnanswered() {
+      const contact = h.fake.createContact("contact", "Una Swered").contactID;
+      await h.prisma.member.update({ where: { id: h.MEMBER }, data: { xeroContactId: contact } });
+      const credit = await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: 4_000, type: "ADMIN_ADJUSTMENT", description: "Granted", createdAt: new Date(Date.now() - 86_400_000) } });
+      const { enqueueAdminGrantCreditNote } = await import("@/lib/admin-grant-credit-note");
+      await h.prisma.$transaction((tx) => enqueueAdminGrantCreditNote(tx, { id: credit.id, amountCents: 4_000, mappingKey: "hutFeeRefunds" }));
+      h.xero.loseNext("createCreditNotes", "made");
+      await h.runWorkers();
+      expect(h.noteCents()).toEqual([4_000]);
+      return { creditId: credit.id, contact, row: await h.unansweredRow() };
+    }
+    const backing = async (id: string) => (await h.prisma.memberCredit.findUniqueOrThrow({ where: { id } })).xeroCreditNoteId;
+    const untouched = async (operationId: string, creditId: string) => {
+      expect(await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId } })).toMatchObject({ status: "FAILED", manuallyResolvedAt: null, xeroObjectId: null, xeroObjectNumber: null });
+      expect(await backing(creditId)).toBeNull();
+      expect(await h.prisma.xeroObjectLink.count({ where: { localId: { in: [creditId, h.PAYMENT] }, xeroObjectType: "CREDIT_NOTE", active: true } })).toBe(0);
+    };
+
+    it("point 4: a grant's note resolved before the app asked its number still takes it, and the credit is spent from that one note", async () => {
+      const { row, creditId } = await grantUnanswered();
+      await h.prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { manuallyResolvedAt: new Date(), manuallyResolvedReason: "In Xero", manuallyResolvedById: h.OFFICER } });
+      await h.internetBankingBooking(20_000);
+      await queueBookingInvoice();
+      await h.runWorkers();
+      await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: -4_000, type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: h.BOOKING } });
+      await queueAppliedCredit();
+      await h.runWorkers();
+      expect(await parentRow()).toMatchObject({ status: "PENDING", lastErrorMessage: expect.stringContaining(row.id) });
+
+      expect(await h.resolve(row.id)).toMatchObject({ status: 400, said: expect.stringMatching(/type its credit note number.*make one there for the same amount/) });
+      const { manuallyResolvedAt } = await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id } });
+      expect(await h.resolve(row.id, await h.noteNumber())).toMatchObject({ status: 200 });
+      expect(await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ manuallyResolvedAt, manuallyResolvedReason: "In Xero" });
+      await h.runWorkers();
+      expect([h.noteCents(), h.allocationCents()]).toEqual([[4_000], [4_000]]);
+      expect(await backing(creditId)).toBe(h.fake.snapshot().creditNotes[0]!.creditNoteID);
+      await h.nothingWaiting();
+    });
+
+    it("point 4: a note for other cents, or one that backs another credit, is refused and nothing is recorded", async () => {
+      const { row, creditId, contact } = await grantUnanswered();
+      const right = await h.noteNumber();
+      h.fake.createCreditNote("other", contact, 4_001);
+      expect(await h.resolve(row.id, await h.noteNumber())).toMatchObject({ status: 409, said: expect.stringMatching(/\$40\.01.*\$40\.00/) });
+      await untouched(row.id, creditId);
+
+      const other = await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: 4_000, type: "ADMIN_ADJUSTMENT", description: "Another", xeroCreditNoteId: h.fake.snapshot().creditNotes[0]!.creditNoteID } });
+      expect(await h.resolve(row.id, right)).toMatchObject({ status: 409, said: expect.stringMatching(/already recorded/) });
+      await untouched(row.id, creditId);
+      await h.prisma.memberCredit.delete({ where: { id: other.id } });
+      expect(await h.resolve(row.id, right)).toMatchObject({ status: 200 });
+    });
+
+    it("point 4: a retry that ran while the officer was resolving refuses the number, and one beside the mark takes it back", async () => {
+      const { row, creditId } = await grantUnanswered();
+      const { buildXeroOperationRequeueCorrelationKey } = await import("@/lib/xero-requeue-key");
+      const ran = await h.prisma.xeroSyncOperation.create({ data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "REQUEUE", status: "FAILED", correlationKey: buildXeroOperationRequeueCorrelationKey(row.id), startedAt: new Date(Date.now() + 1_000), completedAt: new Date(Date.now() + 2_000) } });
+      expect(await h.resolve(row.id, await h.noteNumber())).toMatchObject({ status: 409, said: expect.stringMatching(/A retry of this credit note ran while you were resolving it/) });
+      await untouched(row.id, creditId);
+      await h.prisma.xeroSyncOperation.delete({ where: { id: ran.id } });
+
+      beside.retry = { id: "beside", status: "RUNNING", startedAt: new Date() };
+      try {
+        expect(await h.resolve(row.id, await h.noteNumber())).toMatchObject({ status: 409, said: expect.stringMatching(/retry/i) });
+      } finally {
+        beside.retry = null;
+      }
+      await untouched(row.id, creditId);
+      // The mark taken back leaves nothing in the way of the next answer.
+      expect(await h.resolve(row.id, await h.noteNumber())).toMatchObject({ status: 200 });
+      expect(await backing(creditId)).toBe(h.fake.snapshot().creditNotes[0]!.creditNoteID);
+    });
+
+    it("point 4: a note the booking no longer needs is not recorded, and its Retry then makes none", async () => {
+      h.xero.loseNext("createCreditNotes", "made");
+      await appliedCredit(4_000, 4_000, false);
+      await h.runWorkers();
+      const note = await h.unansweredRow();
+      await h.prisma.memberCredit.deleteMany({ where: { memberId: h.MEMBER, type: "BOOKING_APPLIED" } });
+      expect(await h.resolve(note.id, await h.noteNumber())).toMatchObject({ status: 409, said: expect.stringMatching(/no longer needs this credit note.*Void it in Xero.*press Retry/) });
+      h.fake.voidCreditNote(h.fake.snapshot().creditNotes[0]!.creditNoteID);
+      await h.retry(note.id);
+      expect([h.noteCents(), h.allocationCents()]).toEqual([[], []]);
+      await h.nothingWaiting();
     });
   });
 });
