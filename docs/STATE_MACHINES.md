@@ -3888,8 +3888,9 @@ behind it up without writing anything to them. An offered entry is already out
 of the count, so its accept (same-lodge, or the cross-lodge
 `WAITLIST_OFFERED -> CANCELLED` replacement) changes no one's number, and a
 revert to `WAITLISTED` (an expired offer, a capacity-lost or failed confirm,
-return-to-waitlist) puts the entry back at its original join time. Exits still
-write `waitlistPosition: null` until that column is dropped.
+return-to-waitlist, an unsent offer at a switched-off lodge) puts the entry back
+at its original join time. Exits still write `waitlistPosition: null` until that
+column is dropped.
 
 **An expired offer's place goes on down the queue (#5410, `INV-CAP-042`).**
 `expireStaleOffers` reverts each stale `WAITLIST_OFFERED` entry to `WAITLISTED`,
@@ -3980,9 +3981,10 @@ or re-offer pass, and `INV-CAP-042` does not apply. Both owed notices clear, the
 officers' because the offer has moved on. If the row changed under the revert,
 it throws and the notice stays owed for the next sweep. **Stated limits:** the
 first attempt, right after the offer commits, does not read `Lodge.active`; nor
-does the retry job's replay of an offer email that was tried and `FAILED`; and
-an address that cannot be emailed is found before this check, so that offer
-stays as it is and the officers are alerted.
+does the retry job's replay of an offer email that was started and never went,
+whether the send failed or the app stopped before handing it to the mail server
+(ALP-1285); and an address that cannot be emailed is found before this check, so
+that offer stays as it is and the officers are alerted.
 
 ```text
 WAITLIST_OFFERED, offer email owed -> first attempt sends -> window unchanged

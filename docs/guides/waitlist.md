@@ -63,7 +63,7 @@ which by definition that booking is not. See
    entry has a promo code or a working-bee discount, because such an entry is
    never offered at another lodge. **No emails** pauses all offers. The original
    join time still counts when the lodge reopens. An offer made just before the
-   lodge was deactivated, whose email the app never tried to send, is not sent:
+   lodge was deactivated, whose email the app had not started on, is not sent:
    the entry goes back to its original place
    ([with two exceptions](lodges.md#deactivate-a-lodge)).
 
