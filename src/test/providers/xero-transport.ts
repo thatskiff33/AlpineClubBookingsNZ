@@ -453,9 +453,9 @@ export function xeroTransport(fake: XeroFake) {
     getCreditNote: (...[, id]: Args<"getCreditNote">) =>
       call("CreditNotes", () => ({ CreditNotes: notes().filter(n => n.CreditNoteID === id) })),
     getCreditNotes: (...[, , where]: Args<"getCreditNotes">) => {
-      const number = /^CreditNoteNumber=="([^"]*)"$/.exec(where ?? "")?.[1];
-      if (number === undefined) throw new Error(`The Xero test transport does not model the credit note list ${where}`);
-      return call("CreditNotes", () => ({ CreditNotes: notes().filter(n => n.CreditNoteNumber === number) }));
+      const [, field, value] = /^(CreditNoteNumber|Reference)=="([^"]*)"$/.exec(where ?? "") ?? [];
+      if (field === undefined) throw new Error(`The Xero test transport does not model the credit note list ${where}`);
+      return call("CreditNotes", () => ({ CreditNotes: notes().filter((n: Record<string, unknown>) => n[field] === value) }));
     },
     createCreditNoteAllocation: (...[, id, body, , idempotencyKey]: Args<"createCreditNoteAllocation">) => call("Allocations", () => {
       const input = one(body.allocations);

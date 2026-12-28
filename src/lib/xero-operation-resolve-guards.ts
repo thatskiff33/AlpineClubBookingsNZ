@@ -3,6 +3,7 @@
 // route stays a thin handler and the reads have one home.
 import { XERO_ACTIVE_OPERATION_STATUSES } from "./xero-active-operation-statuses";
 import { XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE } from "@/lib/admin-credit-deduction-payload";
+import { XERO_OUTBOX_AGE_UP_CREDIT_TYPE } from "@/lib/age-up-credit-payload";
 import { XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE } from "@/lib/own-money-overpayment-payload";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -11,6 +12,8 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operation-serialization";
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
+import { AGE_UP_CREDIT_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
+import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { isUnansweredXeroCreate, unansweredGroupInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 import { MARK_WHILE_ONE_IS_STUCK_REASON, MARK_WHILE_ONE_RAN_REASON, RESOLVE_WHILE_ONE_MAY_GO_REASON, SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 
@@ -285,6 +288,7 @@ export async function resolvePrecheckRefusal(operation: {
   }
   const groupInvoice = unansweredGroupInvoiceResolveRefusal(operation);
   if (groupInvoice) return groupInvoice;
+  if (operation.queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE && operation.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE) return AGE_UP_CREDIT_RESOLVE_REFUSAL;
   // #3635 review N3: a live copy of the same document queued beside this one
   // would mint a second document after the mark (re-checked under the claim's
   // locks for a recorded note, #4421).

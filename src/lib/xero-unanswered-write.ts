@@ -1,5 +1,6 @@
 import type { Prisma, XeroSyncOperation } from "@prisma/client";
 import { XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
+import { XERO_OUTBOX_AGE_UP_CREDIT_TYPE } from "@/lib/age-up-credit-payload";
 import { XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE } from "@/lib/own-money-overpayment-payload";
 import { prisma } from "@/lib/prisma";
 import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
@@ -43,6 +44,7 @@ const LOOKS_IN_XERO_FIRST: readonly (string | null)[] = [
   XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
   XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE,
+  XERO_OUTBOX_AGE_UP_CREDIT_TYPE,
   ...STRIPE_XERO_QUEUE_TYPES,
 ];
 

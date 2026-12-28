@@ -54,6 +54,11 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: { in: bookings } } });
     await prisma.manualRefundTask.deleteMany({ where: { bookingId: { in: bookings } } });
     await prisma.memberCreditNoteAllocation.deleteMany({ where: { appliedToBookingId: { in: bookings } } });
+    await prisma.memberSubscriptionAgeUpAdjustment.deleteMany({ where: { memberId: MEMBER } });
+    await prisma.membershipSubscriptionChargeCoverage.deleteMany({ where: { charge: { recipientMemberId: MEMBER } } });
+    await prisma.membershipSubscriptionCharge.deleteMany({ where: { recipientMemberId: MEMBER } });
+    await prisma.memberSubscription.deleteMany({ where: { memberId: MEMBER } });
+    await prisma.membershipCancellationRequest.deleteMany({ where: { requestedByMemberId: MEMBER } });
     await prisma.memberCredit.deleteMany({ where: { memberId: MEMBER } });
     await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: { in: bookings } } } });
     await prisma.payment.deleteMany({ where: { bookingId: { in: bookings } } });

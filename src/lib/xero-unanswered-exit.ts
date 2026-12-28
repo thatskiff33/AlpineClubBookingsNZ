@@ -19,6 +19,7 @@ export interface UnansweredCreateRow {
 /** Rows whose Retry looks in Xero for what the earlier send made, and makes nothing twice. */
 const RETRY_LOOKS_FIRST_LOCAL_MODELS: readonly (string | null)[] = [
   "MembershipSubscriptionCharge",
+  "MemberSubscriptionAgeUpAdjustment",
   "PaymentTransaction",
   "StripeXeroPosting",
 ];
@@ -33,6 +34,10 @@ export const GROUP_INVOICE_EXIT =
   `If the invoice is there, void it: the app has no record of it and never sent it to the organiser. If it carries a payment, move that payment first. Then, whether it was there or not, press Retry in background, at least ${GROUP_INVOICE_RETRY_AFTER_MINUTES} minutes after it failed. The app then raises the invoice the group needs now, if it still needs one.`;
 
 export const GROUP_INVOICE_RESOLVE_REFUSAL = `Xero never answered for this group invoice, so it cannot be marked resolved: the app could not match the organiser's payment to it, and a newer invoice for the group could be asked for as well. Check Xero. ${GROUP_INVOICE_EXIT}`;
+
+/** An age-group change's credit is finished only by its worker: a mark would leave the member's credit unsettled for good. */
+export const AGE_UP_CREDIT_RESOLVE_REFUSAL =
+  "Xero never answered for this age-group change credit, so it cannot be marked resolved: the member's credit would never be finished. Press Retry in background instead. The app looks in Xero first, and makes nothing twice.";
 
 /** A group's combined invoice, whose exit is never Resolve. */
 export function isGroupInvoiceCreate(row: UnansweredCreateRow): boolean {
