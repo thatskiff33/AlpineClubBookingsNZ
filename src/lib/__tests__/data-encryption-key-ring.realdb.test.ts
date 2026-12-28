@@ -29,10 +29,9 @@
  * OFF by default, like every `*.realdb.test.ts`: it runs only with
  * `RUN_CONCURRENCY_RACE_TESTS=1` against `CONCURRENCY_RACE_DATABASE_URL`
  * (loopback, port 55442+, the `concurrency_race_1881` marker), and hosted CI
- * runs it through the import in `concurrency-lock-races.realdb.test.ts`. It owns
- * and cleans every `mirotalk` credential row and its audit rows (no other
- * real-PostgreSQL suite writes that namespace), and puts back every environment
- * variable it changes (#4107).
+ * runs it in a PostgreSQL shard. It owns and cleans every `mirotalk` credential
+ * row and its audit rows (no other real-PostgreSQL suite writes that
+ * namespace), and puts back every environment variable it changes (#4107).
  *
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \

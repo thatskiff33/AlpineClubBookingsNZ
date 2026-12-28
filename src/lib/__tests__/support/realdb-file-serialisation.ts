@@ -5,8 +5,7 @@
  * `CONCURRENCY_RACE_DATABASE_URL`, and many are not safe beside each other:
  * trigger DDL takes table-level locks, the global Xero outbox processor and the
  * #4234 ownership guard see other files' rows, and some cases scan whole
- * tables. CI runs them one file per step, and the race harness imports its
- * suites into one serial file, so both always passed. Separate files run in
+ * tables. A shard has isolated workers but one database. Separate files run in
  * parallel on one database failed intermittently instead (6 tests in 2 of 27
  * files on the first local run for #4367).
  *

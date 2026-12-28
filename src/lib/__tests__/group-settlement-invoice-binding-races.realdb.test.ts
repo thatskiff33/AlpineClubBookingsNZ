@@ -20,8 +20,7 @@
  * `pg_blocking_pids` on a fourth), the method the sibling race suites use.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-3642-` fixtures, and restores the club module settings it switches on.
  *
  * #4710 (PR #4708): a stalled CREATE that bound its invoice, was reset and then

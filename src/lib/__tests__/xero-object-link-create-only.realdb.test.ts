@@ -11,9 +11,8 @@
  * existing caller relies on.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-5721-`
- * links (no foreign key, so no other fixture).
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-5721-` links (no foreign key, so no other fixture).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";

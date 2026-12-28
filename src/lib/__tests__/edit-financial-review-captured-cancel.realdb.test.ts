@@ -17,9 +17,8 @@
  * real resolver.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-3835-`
- * fixtures.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-3835-` fixtures.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,7 +53,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-/** Unconfigured only while this file runs; a pass-through for the rest of the harness. */
+/** Unconfigured only while a case sets it; a pass-through otherwise. */
 const stripeKey = vi.hoisted(() => ({ unconfigured: false }));
 vi.mock("@/lib/stripe-config", async (importOriginal) => {
   const { stripeConfigWithRaceOverrides } = await import("./support/race-stripe-key-override");

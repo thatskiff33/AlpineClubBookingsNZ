@@ -1,7 +1,7 @@
 /**
- * Real-PostgreSQL probes for the shared lodge lock introduced by #2701.
- * Imported by concurrency-lock-races.realdb.test.ts; skipped unless its guarded
- * disposable loopback database is explicitly enabled.
+ * Real-PostgreSQL probes for the shared lodge lock introduced by #2701. Run by
+ * a PostgreSQL shard; skipped unless its guarded disposable loopback database
+ * is explicitly enabled.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

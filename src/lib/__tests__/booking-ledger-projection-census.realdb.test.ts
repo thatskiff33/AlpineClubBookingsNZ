@@ -32,8 +32,7 @@
  *     written APPROVED and its hand-back raised by the route's own raiser.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it cleans its own
  * uniquely-namespaced `race-3583-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";
@@ -45,9 +44,6 @@ import type { BookingLedgerCensusReport } from "@/lib/booking-ledger-projection-
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { internetBankingLateCashCreditDescription } from "@/lib/internet-banking-late-cash-credit";
 import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
-
-// #3791's review closures, proved on the same database; imported so CI reaches it.
-import "./booking-ledger-projection-census-reviews.realdb.test";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";

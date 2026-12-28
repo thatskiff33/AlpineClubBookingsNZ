@@ -16,9 +16,8 @@
  * the reduction whose reason names the dispute. A WON dispute restores the
  * normal path: a credit edit credits the member's account and raises no task.
  *
- * Envelope: identical to `concurrency-lock-races.realdb.test.ts`, which imports
- * this file; the describe runs ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`, against
- * a loopback database on port 55442+ named with `concurrency_race_1881`. No
+ * The describe runs ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`, against a
+ * loopback database on port 55442+ named with `concurrency_race_1881`. No
  * Stripe call is made: a refund would go to the harness's one shared
  * `@/lib/stripe` double (`support/stripe-race-double.ts`), which this file
  * makes throw.

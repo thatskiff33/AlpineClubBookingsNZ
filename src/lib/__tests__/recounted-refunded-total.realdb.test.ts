@@ -17,11 +17,10 @@
  * counted, then the price raised from $200 to $250, so $200 of the transfer is
  * the member's and $50 more is asked on a card.
  *
- * Stripe answers through the shared race double and Xero through a fake
- * client, so no provider is called. Ordinary Vitest runs skip the whole file.
- * It reuses the guarded, disposable loopback PostgreSQL
- * `concurrency-lock-races.realdb.test.ts` provisions (#1881), which imports
- * this file so CI reaches it; it cleans its own `race-1068-` fixtures.
+ * Stripe answers through the shared race double and Xero through a fake client,
+ * so no provider is called. Ordinary Vitest runs skip the whole file. It reuses
+ * the guarded, disposable loopback PostgreSQL the shard provisions (#1881); it
+ * cleans its own `race-1068-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

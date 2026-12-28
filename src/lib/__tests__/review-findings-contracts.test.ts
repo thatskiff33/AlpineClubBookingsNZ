@@ -1,3 +1,4 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import {
   mkdtempSync,
   mkdirSync,
@@ -10,7 +11,7 @@ import { tmpdir } from "os";
 import path from "path";
 import { execFile, spawnSync } from "child_process";
 import { describe, expect, it } from "vitest";
-import { jobBlock, RACE_PROTOCOL_JOB_ID, RACE_PROTOCOL_STEP_NAME, stepBlock } from "./helpers/ci-workflow";
+import { jobBlock, stepBlock } from "./helpers/ci-workflow";
 
 // #1881 — the lock/key assertions below scan source with indexOf/toContain. The
 // literal `pg_advisory_xact_lock(1)` also appears in CODE COMMENTS (e.g.
@@ -1079,81 +1080,7 @@ describe("review finding source/schema contracts", () => {
     );
   });
 
-  it("runs the opt-in concurrency race harness against its dedicated CI PostgreSQL service (#1881)", () => {
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    expect(workflow).toContain("concurrency-race-postgres:");
-    expect(workflow).toContain("POSTGRES_DB: concurrency_race_1881");
-    expect(workflow).toContain("127.0.0.1:55442-65535:5432");
-    expect(workflow).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-    expect(workflow).toContain(
-      "CONCURRENCY_RACE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:${{ job.services.concurrency-race-postgres.ports[5432] }}/concurrency_race_1881"
-    );
-    // #5672: the protocol file runs in the job `advisory-lock-races`, scoped here
-    // to that job (a whole-file `indexOf` would also find `migration-drift`'s own
-    // copy of the migrate step and pass with the step moved to a job with no
-    // database behind it). That the job is required through `verify` is pinned in
-    // `race-protocol-ci-job.test.ts`.
-    const job = jobBlock(workflow, RACE_PROTOCOL_JOB_ID);
-    expect(job, `ci.yml has no ${RACE_PROTOCOL_JOB_ID} job`).not.toBe("");
-    const migrateStep = job.indexOf(
-      "name: Migrate dedicated advisory-lock race database"
-    );
-    const raceStep = job.indexOf(`name: ${RACE_PROTOCOL_STEP_NAME}`);
-    expect(migrateStep).toBeGreaterThan(-1);
-    expect(raceStep).toBeGreaterThan(migrateStep);
-    const migrationBlock = job.slice(migrateStep, raceStep);
-    expect(migrationBlock).toContain(
-      "DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}"
-    );
-    expect(migrationBlock).toContain("run: pnpm exec prisma migrate deploy");
-    expect(migrationBlock).not.toContain("drift_main");
-    expect(job).toContain(
-      "pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts"
-    );
-  });
-
   it("runs the member-merge shared-double race suite against the same dedicated PostgreSQL (#2672)", () => {
-    // The #2672 safety case is a set of claims about PostgreSQL's own
-    // behaviour: that merge's WIDENED lodge derivation actually makes a
-    // concurrent `adminShiftBookingDates` queue on a capacity key merge holds
-    // (it used to commit unwaited), and that `BookingGuest.memberId`'s foreign
-    // key actually fences a guest-row insert behind merge's sorted
-    // `Member … FOR UPDATE`, which is the only reason
-    // `assertPartnerShareLodgeCoverageWithLocksHeld` is a fence rather than
-    // another look. `bed-allocation-lifecycle.test.ts` pins the SHAPE of the
-    // query and the EXISTENCE of the refusal against a mock; neither can
-    // establish either property. Only this suite can — and it `describe.skip`s
-    // itself without the harness env vars, so an unwired step turns 550 lines of
-    // headline evidence into a file that can never fail a future PR. That is
-    // exactly the failure mode the job's own #1881 comment forbids ("never let
-    // the opt-in real-Postgres lock harness silently skip in CI"), so the step,
-    // its env and its ordering after the migrate step are pinned here.
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    const migrateStep = workflow.indexOf(
-      "name: Migrate dedicated advisory-lock race database"
-    );
-    const mergeRaceStep = workflow.indexOf(
-      "name: Test member-merge shared-double races against dedicated PostgreSQL"
-    );
-    expect(migrateStep).toBeGreaterThan(-1);
-    expect(
-      mergeRaceStep,
-      "ci.yml no longer runs member-merge-shared-double-races.realdb.test.ts. " +
-        "That suite self-skips without RUN_CONCURRENCY_RACE_TESTS, so removing " +
-        "the step silently un-tests every #2672 lock property."
-    ).toBeGreaterThan(migrateStep);
-    const stepBlock = workflow.slice(
-      mergeRaceStep,
-      workflow.indexOf("      - name:", mergeRaceStep + 1)
-    );
-    expect(stepBlock).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-    expect(stepBlock).not.toContain("CONCURRENCY_RACE_DATABASE_URL:");
-    expect(stepBlock).toContain(
-      "pnpm exec vitest run src/lib/__tests__/member-merge-shared-double-races.realdb.test.ts"
-    );
-
-    // The three cases #2672 added, by name. A rename that loses one of them is
-    // a silent loss of the evidence the fix stands on.
     const suite = readRepoFile(
       "src/lib/__tests__/member-merge-shared-double-races.realdb.test.ts"
     );
@@ -1167,18 +1094,10 @@ describe("review finding source/schema contracts", () => {
     }
   });
 
-  // The member-merge and member-delete race suites that followed #2672, one row
-  // each (#4861). Every row is the #2672 rule: a unit test pins the writer's lock
-  // order against a mock, and only the realdb suite shows PostgreSQL forms no
-  // wait-for cycle. The suite `describe.skip`s itself without the harness env
-  // vars, so its CI step runs after the migrate step with RUN_CONCURRENCY_RACE_TESTS
-  // set and the race URL inherited, and the cases the fix stands on keep their
-  // names: each MUTATION case is one a mutation reddens.
   it.each([
     {
       issue: "#4823",
       suite: "member-merge Payment row",
-      stepName: "Test member-merge Payment row races against dedicated PostgreSQL",
       file: "src/lib/__tests__/member-merge-payment-row-races.realdb.test.ts",
       cases: [
         "MUTATION: a card settle holding the Payment row makes the merge refuse at once, never wait; the settle commits and a re-run merges",
@@ -1190,7 +1109,6 @@ describe("review finding source/schema contracts", () => {
     {
       issue: "#4840",
       suite: "member-merge officer settle",
-      stepName: "Test member-merge officer settle races against dedicated PostgreSQL",
       file: "src/lib/__tests__/member-merge-officer-settle-races.realdb.test.ts",
       cases: [
         "MUTATION: a merge waiting for the duplicate's Member row holds no booking row, so the settle commits and the merge carries it to the survivor",
@@ -1202,7 +1120,6 @@ describe("review finding source/schema contracts", () => {
     {
       issue: "#4853",
       suite: "member-merge policy-exception",
-      stepName: "Test member-merge policy-exception races against dedicated PostgreSQL",
       file: "src/lib/__tests__/member-merge-policy-exception-races.realdb.test.ts",
       cases: [
         "MUTATION: (a) a merge waiting for the officer's Member row holds no booking row, so that officer's approval commits and the merge refuses, keeping the reviewer",
@@ -1215,7 +1132,6 @@ describe("review finding source/schema contracts", () => {
     {
       issue: "#4845",
       suite: "member-merge change-request",
-      stepName: "Test member-merge change-request races against dedicated PostgreSQL",
       file: "src/lib/__tests__/member-merge-change-request-races.realdb.test.ts",
       cases: [
         "MUTATION: (a) a merge waiting for the officer's Member row holds no booking row, so that officer's approval commits and the merge refuses, keeping the reviewer",
@@ -1228,7 +1144,6 @@ describe("review finding source/schema contracts", () => {
     {
       issue: "#4857",
       suite: "member-merge booking-request",
-      stepName: "Test member-merge booking-request races against dedicated PostgreSQL",
       file: "src/lib/__tests__/member-merge-booking-request-races.realdb.test.ts",
       cases: [
         "MUTATION: a merge waiting for the Member rows holds no booking row, so the approval commits without waiting on one",
@@ -1239,7 +1154,6 @@ describe("review finding source/schema contracts", () => {
     {
       issue: "#4850",
       suite: "member hard-delete officer",
-      stepName: "Test member hard-delete officer races against dedicated PostgreSQL",
       file: "src/lib/__tests__/member-delete-officer-races.realdb.test.ts",
       cases: [
         "MUTATION: a delete holding the officer's Member row makes that officer's settle wait at the booking row, never a deadlock",
@@ -1252,7 +1166,6 @@ describe("review finding source/schema contracts", () => {
     {
       issue: "#4855",
       suite: "member-merge loser-officer",
-      stepName: "Test member-merge loser-officer races against dedicated PostgreSQL",
       file: "src/lib/__tests__/member-merge-loser-officer-races.realdb.test.ts",
       cases: [
         "MUTATION: (a) a change-request approval by the duplicate, crediting the survivor, never deadlocks with the merge: the approval commits and the merge refuses, keeping the reviewer",
@@ -1265,7 +1178,6 @@ describe("review finding source/schema contracts", () => {
     {
       issue: "#4876",
       suite: "member-merge moved row",
-      stepName: "Test member-merge moved-row races against dedicated PostgreSQL",
       file: "src/lib/__tests__/member-merge-moved-row-races.realdb.test.ts",
       cases: [
         "(a) a completing hut-leader sign-off holding the signer's key share commits, and the merge commits or refuses cleanly",
@@ -1278,7 +1190,6 @@ describe("review finding source/schema contracts", () => {
     {
       issue: "#4860",
       suite: "member-merge booking row",
-      stepName: "Test member-merge booking-row races against dedicated PostgreSQL",
       file: "src/lib/__tests__/member-merge-booking-row-races.realdb.test.ts",
       cases: [
         "MUTATION: a writer holding the later-inserted booking and then updating the earlier one never deadlocks with the merge: the writer commits and the merge re-points both",
@@ -1291,7 +1202,6 @@ describe("review finding source/schema contracts", () => {
     {
       issue: "#4929",
       suite: "bed-allocation caller-held lock",
-      stepName: "Test bed-allocation caller-held lock checks against dedicated PostgreSQL",
       file: "src/lib/__tests__/bed-allocation-lock-held.realdb.test.ts",
       cases: [
         "recognises signed bigint lodge keys, the right backend and transaction lifetime",
@@ -1299,27 +1209,8 @@ describe("review finding source/schema contracts", () => {
         "refuses reconciliation without global or lodge, and accepts both",
       ],
     },
-  ])("runs the $suite race suite against the same dedicated PostgreSQL ($issue)", ({ issue, stepName, file, cases }) => {
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    const migrateStep = workflow.indexOf(
-      "name: Migrate dedicated advisory-lock race database"
-    );
-    const raceStep = workflow.indexOf(`name: ${stepName}`);
-    expect(migrateStep).toBeGreaterThan(-1);
-    expect(
-      raceStep,
-      `ci.yml no longer runs ${file.split("/").pop()} after the migrate step. ` +
-        "That suite self-skips without RUN_CONCURRENCY_RACE_TESTS, so removing " +
-        `the step silently un-tests the ${issue} lock order.`
-    ).toBeGreaterThan(migrateStep);
-    const stepBlock = workflow.slice(
-      raceStep,
-      workflow.indexOf("      - name:", raceStep + 1)
-    );
-    expect(stepBlock).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-    expect(stepBlock).not.toContain("CONCURRENCY_RACE_DATABASE_URL:");
-    expect(stepBlock).toContain(`pnpm exec vitest run ${file}`);
-
+  ])("runs the $suite race suite against the same dedicated PostgreSQL ($issue)", ({ issue, file, cases }) => {
+    expect(realdbFilesToRun()).toContain(file);
     const suite = readRepoFile(file);
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     for (const caseName of cases) {
@@ -1328,28 +1219,6 @@ describe("review finding source/schema contracts", () => {
   });
 
   it("runs the page-content delete race against a real PostgreSQL in CI (#3852)", () => {
-    // The suite describe.skip's itself without the harness env vars, so an
-    // unwired step would turn the only proof that PostgreSQL gives the loser of
-    // two deletes a P2025 (and the winner the concurrently edited row) into a
-    // file that can never fail. Pins the step, its env and its ordering.
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    const migrateStep = workflow.indexOf(
-      "name: Migrate dedicated advisory-lock race database"
-    );
-    const raceStep = workflow.indexOf(
-      "name: Test page-content delete race against dedicated PostgreSQL"
-    );
-    expect(migrateStep).toBeGreaterThan(-1);
-    expect(raceStep).toBeGreaterThan(migrateStep);
-    const stepBlock = workflow.slice(
-      raceStep,
-      workflow.indexOf("      - name:", raceStep + 1)
-    );
-    expect(stepBlock).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-    expect(stepBlock).not.toContain("CONCURRENCY_RACE_DATABASE_URL:");
-    expect(stepBlock).toContain(
-      "pnpm exec vitest run src/lib/__tests__/page-content-delete-race.realdb.test.ts"
-    );
     const suite = readRepoFile(
       "src/lib/__tests__/page-content-delete-race.realdb.test.ts"
     );
@@ -1357,29 +1226,6 @@ describe("review finding source/schema contracts", () => {
   });
 
   it("proves the SELECT-only diagnostics role against a real PostgreSQL in CI (#2374)", () => {
-    // AID-5's privilege proof is MANDATORY (issue #2374): ADR-007's claims —
-    // no INSERT/UPDATE/DELETE, no DDL, no TEMP, no credential-store read, a
-    // cancelled long query — are claims about PostgreSQL's behaviour that no mock
-    // can establish. The suite describe.skip's itself without the env vars, so a
-    // missing CI step would turn the whole proof into a silent no-op. That is
-    // exactly how the trigger and annotation-strip suites went unrun before, so
-    // this test pins the step, its env, and its ordering after the migrate step.
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    const proofStep = workflow.indexOf(
-      "name: Prove the SELECT-only diagnostics role against dedicated PostgreSQL"
-    );
-    expect(proofStep).toBeGreaterThan(-1);
-    // The proof needs the schema deployed (it asserts IntegrationCredential is
-    // unreadable), so it must run AFTER the race database is migrated.
-    const migrateStep = workflow.indexOf(
-      "name: Migrate dedicated advisory-lock race database"
-    );
-    expect(migrateStep).toBeGreaterThan(-1);
-    expect(proofStep).toBeGreaterThan(migrateStep);
-    expect(workflow.slice(proofStep)).toContain(
-      "pnpm exec vitest run src/lib/__tests__/ai-diagnostics-select-only-role.realdb.test.ts"
-    );
-
     const suite = readRepoFile(
       "src/lib/__tests__/ai-diagnostics-select-only-role.realdb.test.ts"
     );
@@ -1395,34 +1241,6 @@ describe("review finding source/schema contracts", () => {
   });
 
   it("proves the least-privilege database roles against a real PostgreSQL in a required job (#4453)", () => {
-    // The roles' guarantees — no UPDATE or DELETE of a ledger line or audit row
-    // by any route, migrations still run, pg_dump still works — are claims about
-    // PostgreSQL's privilege checks. The realdb-all job could not block a merge
-    // when this was written (#4453 review, O-F7; #4907 later gated it through
-    // `verify`), so the proof has its own step in the required migration-drift
-    // job, after the race database exists.
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    const proofStep = workflow.indexOf(
-      "name: Prove the least-privilege database roles against dedicated PostgreSQL"
-    );
-    expect(proofStep).toBeGreaterThan(-1);
-    const migrateStep = workflow.indexOf(
-      "name: Migrate dedicated advisory-lock race database"
-    );
-    expect(migrateStep).toBeGreaterThan(-1);
-    expect(proofStep).toBeGreaterThan(migrateStep);
-    const driftJob = workflow.indexOf("\n  migration-drift:\n");
-    const nextJob = workflow.indexOf("\n  data-migration-verification:\n");
-    expect(proofStep).toBeGreaterThan(driftJob);
-    expect(proofStep).toBeLessThan(nextJob);
-    const step = workflow.slice(proofStep, workflow.indexOf("\n      - name:", proofStep + 1));
-    expect(step).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-    expect(step).toContain(
-      "pnpm exec vitest run src/lib/__tests__/database-roles.realdb.test.ts"
-    );
-    expect(step).not.toContain("continue-on-error");
-    expect(step).not.toMatch(/\n\s+if:/);
-
     const suite = readRepoFile("src/lib/__tests__/database-roles.realdb.test.ts");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("assertSafeRaceDbUrl");
@@ -1432,32 +1250,6 @@ describe("review finding source/schema contracts", () => {
   });
 
   it("proves the member-money journal's enforcement against a real PostgreSQL in a required job (#4513)", () => {
-    // The verifier's pins are the catalog's deparsed text and the journal's
-    // refusals are PostgreSQL's own; the realdb-all job could not block a merge
-    // when this was written (#4907 later gated it through `verify`), so the
-    // proof has its own step in the required migration-drift job, after the
-    // race database exists.
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    const proofStep = workflow.indexOf(
-      "name: Prove the member-money journal's enforcement against dedicated PostgreSQL"
-    );
-    expect(proofStep).toBeGreaterThan(-1);
-    const migrateStep = workflow.indexOf(
-      "name: Migrate dedicated advisory-lock race database"
-    );
-    expect(proofStep).toBeGreaterThan(migrateStep);
-    const driftJob = workflow.indexOf("\n  migration-drift:\n");
-    const nextJob = workflow.indexOf("\n  data-migration-verification:\n");
-    expect(proofStep).toBeGreaterThan(driftJob);
-    expect(proofStep).toBeLessThan(nextJob);
-    const step = workflow.slice(proofStep, workflow.indexOf("\n      - name:", proofStep + 1));
-    expect(step).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-    expect(step).toContain(
-      "pnpm exec vitest run src/lib/__tests__/member-money-journal.realdb.test.ts"
-    );
-    expect(step).not.toContain("continue-on-error");
-    expect(step).not.toMatch(/\n\s+if:/);
-
     const suite = readRepoFile("src/lib/__tests__/member-money-journal.realdb.test.ts");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("verifyMemberMoneyJournal");
@@ -1474,23 +1266,6 @@ describe("review finding source/schema contracts", () => {
   });
 
   it("proves the member-money posting command against a real PostgreSQL in a required job (#4626)", () => {
-    // Whether a built batch commits is decided by the journal's deferred
-    // checks at COMMIT, as the application role; the realdb-all job could not
-    // block a merge when this was written (#4907 later gated it through
-    // `verify`), so the proof has its own required step.
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    const proofStep = workflow.indexOf("name: Prove the member-money posting command against dedicated PostgreSQL");
-    expect(proofStep).toBeGreaterThan(-1);
-    const journalStep = workflow.indexOf("name: Prove the member-money journal's enforcement against dedicated PostgreSQL");
-    expect(proofStep).toBeGreaterThan(journalStep);
-    expect(proofStep).toBeGreaterThan(workflow.indexOf("\n  migration-drift:\n"));
-    expect(proofStep).toBeLessThan(workflow.indexOf("\n  data-migration-verification:\n"));
-    const step = workflow.slice(proofStep, workflow.indexOf("\n      - name:", proofStep + 1));
-    expect(step).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-    expect(step).toContain("pnpm exec vitest run src/lib/__tests__/member-money-posting.realdb.test.ts");
-    expect(step).not.toContain("continue-on-error");
-    expect(step).not.toMatch(/\n\s+if:/);
-
     const suite = readRepoFile("src/lib/__tests__/member-money-posting.realdb.test.ts");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("createMemberMoneyScratchDatabase");
@@ -1499,15 +1274,6 @@ describe("review finding source/schema contracts", () => {
   });
 
   it("proves the member-money application engine against a real PostgreSQL in a required job (#4691)", () => {
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    const proofStep = workflow.indexOf("name: Prove the member-money application engine against dedicated PostgreSQL");
-    expect(proofStep).toBeGreaterThan(workflow.indexOf("name: Prove the member-money posting command against dedicated PostgreSQL"));
-    expect(proofStep).toBeLessThan(workflow.indexOf("\n  data-migration-verification:\n"));
-    const step = workflow.slice(proofStep, workflow.indexOf("\n      - name:", proofStep + 1));
-    expect(step).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-    expect(step).toContain("pnpm exec vitest run src/lib/__tests__/member-money-applications.realdb.test.ts");
-    expect(step).not.toContain("continue-on-error");
-    expect(step).not.toMatch(/\n\s+if:/);
     const suite = readRepoFile("src/lib/__tests__/member-money-applications.realdb.test.ts");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("reserveMemberMoneyRefund");
@@ -1515,15 +1281,6 @@ describe("review finding source/schema contracts", () => {
   });
 
   it("proves the member-money export manifest against a real PostgreSQL in a required job (#4525)", () => {
-    const workflow = readRepoFile(".github/workflows/ci.yml");
-    const proofStep = workflow.indexOf("name: Prove the member-money export manifest against dedicated PostgreSQL");
-    expect(proofStep).toBeGreaterThan(workflow.indexOf("name: Prove the member-money application engine against dedicated PostgreSQL"));
-    expect(proofStep).toBeLessThan(workflow.indexOf("\n  data-migration-verification:\n"));
-    const step = workflow.slice(proofStep, workflow.indexOf("\n      - name:", proofStep + 1));
-    expect(step).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-    expect(step).toContain("pnpm exec vitest run src/lib/__tests__/member-money-export-manifest.realdb.test.ts");
-    expect(step).not.toContain("continue-on-error");
-    expect(step).not.toMatch(/\n\s+if:/);
     const suite = readRepoFile("src/lib/__tests__/member-money-export-manifest.realdb.test.ts");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("coverage_total_mismatch");

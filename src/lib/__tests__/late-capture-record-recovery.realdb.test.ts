@@ -25,10 +25,10 @@
  *   recovered from Stripe's refund metadata.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-4149-` fixtures. No Stripe call is made: the refund list goes through
- * the harness's one shared `@/lib/stripe` double (`support/stripe-race-double.ts`).
+ * the harness's one shared `@/lib/stripe` double
+ * (`support/stripe-race-double.ts`).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";

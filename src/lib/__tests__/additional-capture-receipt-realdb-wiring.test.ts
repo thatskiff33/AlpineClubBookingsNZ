@@ -1,22 +1,14 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/**
- * #3953: the PostgreSQL proof that a change's card capture gets one Xero
- * receipt self-skips without `RUN_CONCURRENCY_RACE_TESTS`, and hosted CI
- * reaches it only through the race harness's import. Lose the import and the
- * proof silently stops running.
- */
+/** #3953: the required PostgreSQL shards run these proofs with the race flag set. */
 const REPO_ROOT = resolve(__dirname, "../../..");
 
 describe("the change capture receipt proof stays wired into CI (#3953)", () => {
-  it("is imported by the race harness CI runs against a real database", () => {
-    const harness = readFileSync(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-      "utf8",
-    );
-    expect(harness).toContain('import "./additional-capture-receipt.realdb.test";');
+  it("runs in a required PostgreSQL shard", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/additional-capture-receipt.realdb.test.ts");
     const suite = readFileSync(
       resolve(REPO_ROOT, "src/lib/__tests__/additional-capture-receipt.realdb.test.ts"),
       "utf8",
@@ -32,7 +24,7 @@ describe("the change capture receipt proof stays wired into CI (#3953)", () => {
     expect(suite).toContain("an invoice for the change queued after its capture's receipt stored a decision is raised unpaid");
     expect(suite).toContain("a create dead past the staleness threshold blocks neither; a live one blocks both");
     expect(suite).toContain("a retired invoice revived for the capture while its receipt stores a decision is revived unpaid");
-    expect(harness).toContain('import "./additional-capture-receipt-sweep-retry.realdb.test";');
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/additional-capture-receipt-sweep-retry.realdb.test.ts");
     const sweepRetry = readFileSync(
       resolve(REPO_ROOT, "src/lib/__tests__/additional-capture-receipt-sweep-retry.realdb.test.ts"),
       "utf8",
@@ -40,7 +32,7 @@ describe("the change capture receipt proof stays wired into CI (#3953)", () => {
     expect(sweepRetry).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(sweepRetry).toContain("a receipt retried after a crash sends its own payment beside the sweep's equal payment on the primary invoice");
     // #4434: a receipt split across invoices, sent and retried leg by leg.
-    expect(harness).toContain('import "./additional-capture-receipt-legs.realdb.test";');
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/additional-capture-receipt-legs.realdb.test.ts");
     const legs = readFileSync(
       resolve(REPO_ROOT, "src/lib/__tests__/additional-capture-receipt-legs.realdb.test.ts"),
       "utf8",
@@ -49,7 +41,7 @@ describe("the change capture receipt proof stays wired into CI (#3953)", () => {
     expect(legs).toContain("the second leg refused: the Retry sends only the second leg, and a refund names the first leg's invoice");
     expect(legs).toContain("a later leg never adopts the credit-release sweep's payment of the same reference and amount");
     // Round 7: a capture whose ledger row carries no change stamp.
-    expect(harness).toContain('import "./additional-capture-receipt-unattributed.realdb.test";');
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/additional-capture-receipt-unattributed.realdb.test.ts");
     const unattributed = readFileSync(
       resolve(REPO_ROOT, "src/lib/__tests__/additional-capture-receipt-unattributed.realdb.test.ts"),
       "utf8",

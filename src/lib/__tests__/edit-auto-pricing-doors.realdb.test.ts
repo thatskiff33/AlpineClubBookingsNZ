@@ -26,9 +26,8 @@
  *
  * Every case also asserts that no `ManualRefundTask` was written.
  *
- * Envelope: identical to `concurrency-lock-races.realdb.test.ts`, which imports
- * this file; the describe runs ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`, against
- * a loopback database on port 55442+ named with `concurrency_race_1881`.
+ * The describe runs ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`, against a
+ * loopback database on port 55442+ named with `concurrency_race_1881`.
  *
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \

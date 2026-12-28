@@ -1,3 +1,4 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 /**
  * The member dietary/allergy access census (#2941, #3029, `INV-PRIV-022`).
  *
@@ -828,11 +829,7 @@ describe(`member dietary access census (${INVARIANT_ID})`, { timeout: CENSUS_TIM
   it("the real-database omission proof stays wired into the CI harness", () => {
     // It self-skips without RUN_CONCURRENCY_RACE_TESTS, so an unwired file
     // would pass everywhere while proving nothing.
-    const harness = readFileSync(
-      path.join(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-      "utf8",
-    );
-    expect(harness).toContain('import "./member-dietary-omit.realdb.test";');
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/member-dietary-omit.realdb.test.ts");
   });
 
   it("the merge-engine caller list is exact: every listed file still calls it", () => {

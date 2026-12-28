@@ -10,8 +10,7 @@
  * second audit row. A mock can only imitate that queueing; this runs it.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-3372-paw-` fixtures.
  *
  * #3924 round 4 (C1): the close takes the Payment row BEFORE it reads the

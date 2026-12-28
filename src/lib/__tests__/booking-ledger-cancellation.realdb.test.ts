@@ -28,8 +28,7 @@
  *     nothing, and owed reaches zero once its card refund posts (review F4).
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it cleans its own
  * uniquely-namespaced `race-3611-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";

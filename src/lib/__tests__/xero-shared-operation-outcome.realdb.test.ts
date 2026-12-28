@@ -14,14 +14,13 @@
  * Driven through a REAL caller, `createXeroPaymentForInvoice`: its start, its
  * completion with the payment's link, and its failure. Xero is a fake at the
  * client seam (`getAuthenticatedXeroClient`, `callXeroApi`), installed with
- * `vi.spyOn` per test and restored after, never a module-level `vi.mock` (this
- * file is imported into the shared race harness). Each fake `createPayments`
+ * `vi.spyOn` per test and restored after, never a module-level `vi.mock`, so the
+ * real client is back between tests. Each fake `createPayments`
  * call waits on its own gate, so a test holds W inside its Xero call, starts L
  * onto W's row, and then decides which call returns first.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-4356-` fixtures.
  *
  * Review F1 case (a): a PARTIAL invoice repair's claim (`runWithClaimedOriginal`,
@@ -446,7 +445,7 @@ let sync: typeof import("@/lib/xero-sync");
         return { id: operationId, startedAt };
       }
 
-      // Pinned here, not assumed: the shared race harness can leave the clock moved.
+      // Pinned here, not assumed: an earlier case can leave the clock moved.
       beforeEach(() => {
         vi.setSystemTime(at(0));
       });

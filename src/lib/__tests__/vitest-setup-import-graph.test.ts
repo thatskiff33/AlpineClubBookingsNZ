@@ -29,9 +29,12 @@ const REACHED_BY_SETUP = [
   "src/config/safe-default-config.ts",
   "src/lib/__tests__/helpers/clock.ts",
   "src/lib/__tests__/support/race-db-url.ts",
+  "src/lib/__tests__/support/race-harness-env-guard.ts",
+  "src/lib/__tests__/support/race-harness-outbox-guard.ts",
   "src/lib/__tests__/support/realdb-alert-window-reset.ts",
   "src/lib/__tests__/support/realdb-file-serialisation.ts",
   "src/lib/__tests__/support/realdb-timeouts.ts",
+  "src/lib/prisma-adapter.ts",
   "src/lib/xero-sync-error-alert-key.ts",
 ];
 

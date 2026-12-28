@@ -22,9 +22,8 @@
  *   it was queued at, under N1's own row's key, which no fence then refuses.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-4250-`
- * fixtures. No Stripe or Xero call is made.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-4250-` fixtures. No Stripe or Xero call is made.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 

@@ -1,3 +1,4 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import fs, { readFileSync } from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
@@ -271,12 +272,7 @@ describe("bed allocation lock topology", () => {
   });
 
   it("keeps the reviewed-removal PostgreSQL races on the guarded CI harness and production writer entrypoints", () => {
-    const harness = source(
-      "src/lib/__tests__/concurrency-lock-races.realdb.test.ts",
-    );
-    expect(harness).toContain(
-      'import "./bed-allocation-removal-races.realdb.test"',
-    );
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/bed-allocation-removal-races.realdb.test.ts");
 
     const races = source(
       "src/lib/__tests__/bed-allocation-removal-races.realdb.test.ts",

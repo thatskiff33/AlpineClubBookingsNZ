@@ -779,7 +779,7 @@ async function batchRefusal(params: {
     amountOwed = await import("@/lib/booking-amount-owed");
     const xeroQueue = await import("@/lib/xero-booking-edit-settlement");
     const queue = xeroQueue.queueXeroBookingEditSettlement;
-    // Pass-through: the harness imports every suite into one process.
+    // Pass through calls unless the current case installs a double.
     const spy = vi.spyOn(xeroQueue, "queueXeroBookingEditSettlement").mockImplementation((input) => {
       const pending = queue(input);
       if (input.bookingId === BOOKING_ID) pendingXeroWork.push(pending);

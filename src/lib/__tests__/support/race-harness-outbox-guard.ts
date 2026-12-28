@@ -3,7 +3,7 @@
  * indirectly by a cancellation or hand-back. Never drain or delete another
  * suite's rows to make a processor test pass.
  *
- * Imported after the environment guard and before the realdb suites, this
+ * Vitest setup imports this for every realdb file, before its suite (#5679). It
  * registers a root afterAll that runs after their teardown (hooks: "stack").
  * That end-state check alone could miss a leak consumed by a later suite, so
  * every global processor consumer also calls the ownership assertion BEFORE
@@ -28,7 +28,7 @@ export async function assertNoForeignPendingXeroOperations(
   const foreign = pending.filter((row) => row.localId === null || !owned.has(row.localId));
   if (foreign.length > 0) {
     throw new Error(
-      `#4234: race-harness suites leaked PENDING Xero operations; clean them in the owning suite's teardown: ${JSON.stringify(foreign)}`,
+      `#4234: PENDING Xero operations were left on this database, by this file or an earlier one in its shard (see localId); clean them in the owning suite's teardown: ${JSON.stringify(foreign)}`,
     );
   }
 }

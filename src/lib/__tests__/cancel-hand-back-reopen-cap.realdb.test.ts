@@ -18,8 +18,9 @@
  * nothing moves. With nothing promised since the dismissal, or an appeal small enough to leave C's amount free, it
  * goes back as it was dismissed.
  *
- * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
- * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp907-` fixtures.
+ * Ordinary Vitest runs skip the whole file. A PostgreSQL shard runs it and
+ * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own
+ * `race-alp907-` fixtures.
  */
 import { NextRequest } from "next/server";
 import type { PrismaClient } from "@prisma/client";

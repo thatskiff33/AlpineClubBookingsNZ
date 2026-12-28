@@ -7,17 +7,14 @@
  *
  * Xero is a fake provider at the client seam (`getAuthenticatedXeroClient`,
  * `callXeroApi`), installed with `vi.spyOn` for this describe only and restored
- * after it, NOT with a module-level `vi.mock`: this file is imported into the
- * shared race harness, where a second `vi.mock` of the same module would replace
- * the #3836 suite's fake. It keeps each credit note's allocations (including the outside
+ * after it. It keeps each credit note's allocations (including the outside
  * spend), honours idempotency keys, and REFUSES an allocation beyond a note's
  * remaining credit with Xero's own wording. Everything else is real: the ledger,
  * the slices, the allocation engine, the lock protocol and the audit log. The
  * fake is switched on only inside this describe.
  *
- * Envelope: identical to `concurrency-lock-races.realdb.test.ts`, which imports
- * this file; the describe runs ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`, against
- * a loopback database on port 55442+ named with `concurrency_race_1881`.
+ * The describe runs ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`, against a
+ * loopback database on port 55442+ named with `concurrency_race_1881`.
  *
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \

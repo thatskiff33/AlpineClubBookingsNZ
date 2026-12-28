@@ -585,8 +585,8 @@ The member-merge sweep checks its supplied lodge keys without requiring global.
 The export census prevents an unchecked entrypoint from being added, and
 `lock-held-writer-refusal.test.ts` proves each writer checks the lodge its own
 rows sit in. The real-PostgreSQL proof of the probe,
-`bed-allocation-lock-held.realdb.test.ts`, runs in the required migration
-drift job; `advisory-key-held.realdb.test.ts` holds each key on a second
+`bed-allocation-lock-held.realdb.test.ts`, runs in a required
+real-PostgreSQL shard; `advisory-key-held.realdb.test.ts` holds each key on a second
 connection and proves all three checks refuse it.
 
 ### Fresh reads after waiting on locks
@@ -1598,7 +1598,7 @@ Since #3403 (`INV-PAY-140`) the SUPERSEDED-INVOICE MOVE (`followSupersededAskInv
 
 ### Supplementary invoice anchor: why #3170 created the key, the P2002 abort, the short-sent residual and the second ask (#3193)
 
-So no ordering cycle is possible. This enumeration is written to be audited, so a new caller belongs in it before it belongs in the tree. It exists because #3170 made two review settlements of ONE edit contribute to one combined total: both restate first, both find nothing queued, and the queued-operation lookup deduped on a `correlationKey` BUILT FROM THE AMOUNT - so $200 and $30 were two keys, two operations and two invoices. The lookup is now scoped to the anchor, and an operation asking for less is RAISED through `restatePendingSupplementaryInvoiceAmount`, which refuses to lower. Note that `startXeroSyncOperation` runs on this transaction's client, so its P2002 fallback (re-read the winner's row) cannot run here - a unique violation aborts the surrounding transaction. Under this key that fallback is unreachable rather than needed: a concurrent enqueue for the same anchor is serialised behind us and finds our row through the queued-check. Residual, stated: a share settled AFTER the worker has claimed the operation (RUNNING) or after the invoice has been sent cannot join it, so the invoice bills the earlier figure and the difference is collected by hand. The enqueue reports that as `outcome: "short-sent"` (the invoice exists) or `outcome: "short-in-flight"` (the worker has merely claimed the row) and the settlement writes `booking.editFinancialReview.chargeShareUncollected` (leg `xero-invoice`) so an officer can find it - one invoice, never two, and never a silent shortfall. Proven against real PostgreSQL by the "FORCES the two-settlement interleaving" case in `edit-financial-review-races.realdb.test.ts`, which the #1881 harness runs in CI. Since #3193 that stated residual is BILLED rather than collected by hand, and the way it is billed does not add a lock site: `enqueueXeroSecondSupplementaryInvoiceOperation` is a named wrapper over this same enqueue, so the link-check -> queued-check -> write stays the one place that decides whether an ask already has an invoice going out. What widens is the KEYSPACE - the anchor is now the `BookingModification`, or the `ManualRefundTask` whose settled share the invoice bills. A second ask therefore contends with nothing: it is fenced against its own replays and invisible to every read that decides whether the booking change already has an invoice going out, which is what stops the change's own restate raising a $30 follow-on to the $230 combined total on top of an invoice already sent. One read is scoped by PAYLOAD rather than by anchor and so could have seen it - `attachPaymentIntentToWaitingSupplementaryInvoiceOperations`, which matches `requestPayload.bookingModificationId`; since the #3193 fix round it also filters `localModel: "BookingModification"`, so the separation is structural rather than a consequence of the wrapper's call-site flags. It bills that ONE share, never a difference, so two shares settling concurrently after the invoice went out queue two independent invoices for two different amounts rather than two copies of one difference. ONLY `short-sent` buys a second ask (#3193 fix round). A RUNNING row can be returned to PENDING un-attempted by exactly one route - a process-global Xero cooldown refusal, which `processXeroOutbox` un-claims because this claim sent nothing (an operator Requeue, and the repair pass's `REQUEUE_XERO_OPERATION` through the same helper, leave the original FAILED and replay a separate `REQUEUE` row inline; the stale-RUNNING reset writes FAILED) - and the next settlement then raises it to the COMBINED total, unless an earlier claim's send may be in Xero (ALP-1154), which already contains any share billed separately in the meantime. Since the second ask is anchored elsewhere by design, that restate cannot see it and cannot cap itself, so shares of $200/$30/$50 would bill $310 for a $280 edit. `short-in-flight` therefore raises nothing and takes the recorded-shortfall path, and the record tells the officer to compare the booking against Xero rather than to bill.
+So no ordering cycle is possible. This enumeration is written to be audited, so a new caller belongs in it before it belongs in the tree. It exists because #3170 made two review settlements of ONE edit contribute to one combined total: both restate first, both find nothing queued, and the queued-operation lookup deduped on a `correlationKey` BUILT FROM THE AMOUNT - so $200 and $30 were two keys, two operations and two invoices. The lookup is now scoped to the anchor, and an operation asking for less is RAISED through `restatePendingSupplementaryInvoiceAmount`, which refuses to lower. Note that `startXeroSyncOperation` runs on this transaction's client, so its P2002 fallback (re-read the winner's row) cannot run here - a unique violation aborts the surrounding transaction. Under this key that fallback is unreachable rather than needed: a concurrent enqueue for the same anchor is serialised behind us and finds our row through the queued-check. Residual, stated: a share settled AFTER the worker has claimed the operation (RUNNING) or after the invoice has been sent cannot join it, so the invoice bills the earlier figure and the difference is collected by hand. The enqueue reports that as `outcome: "short-sent"` (the invoice exists) or `outcome: "short-in-flight"` (the worker has merely claimed the row) and the settlement writes `booking.editFinancialReview.chargeShareUncollected` (leg `xero-invoice`) so an officer can find it - one invoice, never two, and never a silent shortfall. Proven against real PostgreSQL by the "FORCES the two-settlement interleaving" case in `edit-financial-review-races.realdb.test.ts`, which a PostgreSQL shard runs in CI. Since #3193 that stated residual is BILLED rather than collected by hand, and the way it is billed does not add a lock site: `enqueueXeroSecondSupplementaryInvoiceOperation` is a named wrapper over this same enqueue, so the link-check -> queued-check -> write stays the one place that decides whether an ask already has an invoice going out. What widens is the KEYSPACE - the anchor is now the `BookingModification`, or the `ManualRefundTask` whose settled share the invoice bills. A second ask therefore contends with nothing: it is fenced against its own replays and invisible to every read that decides whether the booking change already has an invoice going out, which is what stops the change's own restate raising a $30 follow-on to the $230 combined total on top of an invoice already sent. One read is scoped by PAYLOAD rather than by anchor and so could have seen it - `attachPaymentIntentToWaitingSupplementaryInvoiceOperations`, which matches `requestPayload.bookingModificationId`; since the #3193 fix round it also filters `localModel: "BookingModification"`, so the separation is structural rather than a consequence of the wrapper's call-site flags. It bills that ONE share, never a difference, so two shares settling concurrently after the invoice went out queue two independent invoices for two different amounts rather than two copies of one difference. ONLY `short-sent` buys a second ask (#3193 fix round). A RUNNING row can be returned to PENDING un-attempted by exactly one route - a process-global Xero cooldown refusal, which `processXeroOutbox` un-claims because this claim sent nothing (an operator Requeue, and the repair pass's `REQUEUE_XERO_OPERATION` through the same helper, leave the original FAILED and replay a separate `REQUEUE` row inline; the stale-RUNNING reset writes FAILED) - and the next settlement then raises it to the COMBINED total, unless an earlier claim's send may be in Xero (ALP-1154), which already contains any share billed separately in the meantime. Since the second ask is anchored elsewhere by design, that restate cannot see it and cannot cap itself, so shares of $200/$30/$50 would bill $310 for a $280 edit. `short-in-flight` therefore raises nothing and takes the recorded-shortfall path, and the record tells the officer to compare the booking against Xero rather than to bill.
 
 ### Composition: lodge admission, deactivation and hut-leader assignments (#2701)
 
@@ -4909,8 +4909,8 @@ edit doors' order, through their own lock helpers, holding the booking row
 before its Payment row makes the merge wait, and both commit; a merge holding
 both makes it wait. The settle-first race deadlocks under the old placement,
 and the door-first race under the Payment-before-booking placement (both
-probed). The suite is a required step of the `migration-drift` job, pinned by
-`review-findings-contracts.test.ts`, as the #2672 merge races are. Pinned by
+probed). The suite runs in a required PostgreSQL shard, held there by
+`race-protocol-ci-job.test.ts`, as the #2672 merge races are. Pinned by
 position in `adult-member-hosting-coverage-lock.test.ts` and by shape in
 `member-merge-execute.test.ts`.
 
@@ -5102,8 +5102,8 @@ Proved against real PostgreSQL by
 `member-merge-change-request-races.realdb.test.ts`,
 `member-merge-policy-exception-races.realdb.test.ts` and
 `member-merge-booking-request-races.realdb.test.ts`; and for the delete
-`member-delete-officer-races.realdb.test.ts`: required steps of the
-`migration-drift` job pinned by `review-findings-contracts.test.ts`. Both
+`member-delete-officer-races.realdb.test.ts`: all run in the required
+PostgreSQL shards, held there by `race-protocol-ci-job.test.ts`. Both
 orders are covered for each writer and each cycle, and each old order that
 formed a cycle deadlocks (probed); the delete's suite also shows a
 Payment-first writer making it refuse at once. The positions are pinned in
@@ -5191,8 +5191,8 @@ So in every such race the writer commits what it recorded, against a duplicate
 who still exists, and merge returns its 409; the operator re-runs the preview.
 No advisory key is added and no writer changes. Merge's order is in "Member
 merge — dual member-lifecycle lock". Proved against real PostgreSQL by
-`member-merge-loser-officer-races.realdb.test.ts` (a required step of the
-`migration-drift` job pinned by `review-findings-contracts.test.ts`): the two
+`member-merge-loser-officer-races.realdb.test.ts` (run in a required
+PostgreSQL shard, held there by `race-protocol-ci-job.test.ts`): the two
 approvals above and the reviewer case, plus a `Cascade` and a `Restrict` row
 written in the window; restoring the single blocking statement deadlocks both
 approvals, and removing the refusal clears the reviewer (both probed). The
@@ -7938,20 +7938,15 @@ by mock call order only.
 
 #### The PostgreSQL race harness: CI wiring and its probes (#1881)
 
-The opt-in PostgreSQL race harness is wired into its own CI job, `advisory-lock-races`
-("Advisory-lock race protocol", #5672), against its own `postgres:16-alpine`
-service on a loopback high port (Docker picks one from 55442 to 65535), database
-`concurrency_race_1881`. Its dedicated-URL, loopback, high-port, and name-marker
-guards remain mandatory; ordinary application databases are never valid targets.
-The job runs `concurrency-lock-races.realdb.test.ts` and nothing else, in parallel
-with `migration-drift`, which keeps the other race suites on a race service of its
-own. It blocks a merge through `verify`'s same-attempt poll (`--job`), not as a
-status context of its own, so it has no job-level `if:`, `needs:` or
-`continue-on-error`; `race-protocol-ci-job.test.ts` pins that. The move changed
-no lock, key, order or test body. No real-PostgreSQL shard (#5670) runs the file
-again (ALP-1137), so this job's last step fails it when the file did not run or
-skipped a test (`check-realdb-ran.mjs --job advisory-lock-races`). The suites the
-harness imports still run one by one in the shards, and a census test holds that.
+Each opt-in race file runs once in a `realdb-all` shard (#5679), including
+`concurrency-lock-races.realdb.test.ts`. Each file has an isolated worker.
+Files take turns on their shard's migrated `concurrency_race_1881` database.
+The loopback, high-port (55442 to 65535) and dedicated-name guards still apply.
+The shard checks its JSON report for missing files and skipped tests. The
+required `verify` poll blocks merge and image publication unless all four
+shards succeed on this attempt. A timing fault now has one chance to surface
+per run rather than two. Force important interleavings within the test.
+
 Alongside scratch-table lock/CAS probes, the harness seeds the migrated
 application schema and races the real group-settlement failure writer against a
 locked PaymentIntent re-point, proving a stale webhook cannot fail the new
@@ -8890,7 +8885,7 @@ finds `delta = 0`; two that race queue on the member key and the second finds th
 first's rows. `real-PostgreSQL` proof: `credit-note-outside-spend-mirror.realdb.test.ts`
 (two mirrors, a mirror and a converge in both orders and at once, a credit writer
 holding the member key, and a writer holding the global key that the mirror does not
-wait for). It is imported into `concurrency-lock-races.realdb.test.ts`. The writers
+wait for). It runs in a required PostgreSQL shard. The writers
 that change a lot's free balance (the allocation engine's plan, a cancel's restore,
 an admin adjustment) take the member key, so the mirror's free-credit and balance
 reads under that key are exact. Since #4517 M5c the write-down posts R22 and the
@@ -11289,8 +11284,8 @@ and leaves the mark, which costs one more recount at most.
 A failed closing read is reported, not rolled back across earlier commits.
 Registered direct site (`INV-LOCK-003`): `restoreLinksWithoutFollowUp#1`;
 follow-up completions reuse the resolver's registered site. Pinned by
-`xero-refund-note-undo-retirement.realdb.test.ts` and the refund-note race
-contracts in `concurrency-lock-races.realdb.test.ts`.
+`xero-refund-note-undo-retirement.realdb.test.ts` and the other
+`xero-refund-note-*.realdb.test.ts` race suites.
 
 **Upgrade overlap.** A server still on the version before #5678 closes a
 retirement with an unguarded write, so one finishing beside an Undo could

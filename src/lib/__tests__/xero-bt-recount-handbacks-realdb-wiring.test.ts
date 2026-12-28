@@ -1,23 +1,14 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/**
- * #4230 (`INV-ADDPAY-021`, `INV-PAY-124`): the real-PostgreSQL pins that a
- * group organiser's hand-back leaves the bank-transfer recount nothing to drop,
- * that the recount never writes the charge rows the #4162 floor keeps, of the
- * later refunds noted on their own records (#4287, #4312) and the alert a
- * refund folded before them raises, and of the deploy note's query,
- * self-skip without `RUN_CONCURRENCY_RACE_TESTS`; hosted CI reaches them only
- * because the race harness imports them. Lose that import and they silently
- * become a no-op while every suite stays green, so the edge is pinned here.
- */
+/** #4230: the required PostgreSQL shards run these proofs with the race flag set. */
 const REPO_ROOT = resolve(__dirname, "../../..");
 
 describe("the bank-transfer recount hand-back pins stay wired into CI (#4230)", () => {
-  it("is imported by the race harness CI runs against a real database", () => {
-    const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
-    expect(harness).toContain('import "./xero-bt-recount-handbacks.realdb.test";');
+  it("runs in a required PostgreSQL shard", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/xero-bt-recount-handbacks.realdb.test.ts");
     const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/xero-bt-recount-handbacks.realdb.test.ts"), "utf8");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("a group organiser's hand-back moves no payment's refunded total");
@@ -30,9 +21,8 @@ describe("the bank-transfer recount hand-back pins stay wired into CI (#4230)", 
     expect(suite).toContain("which void states reach the alert");
   });
 
-  it("#4287's per-refund note proofs (INV-ADDPAY-043) are imported by the race harness too", () => {
-    const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
-    expect(harness).toContain('import "./xero-bt-per-refund-notes.realdb.test";');
+  it("#4287's per-refund note proofs (INV-ADDPAY-043) run in required PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/xero-bt-per-refund-notes.realdb.test.ts");
     const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/xero-bt-per-refund-notes.realdb.test.ts"), "utf8");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("a second cancellation hand-back gets its own note, keyed and sized on its task");
@@ -49,9 +39,8 @@ describe("the bank-transfer recount hand-back pins stay wired into CI (#4230)", 
     expect(suite).toContain("that hand-made note voided in Xero and undone in turn");
   });
 
-  it("#4312's card refund note proofs (INV-ADDPAY-047) are imported by the race harness too", () => {
-    const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
-    expect(harness).toContain('import "./xero-bt-card-refund-notes.realdb.test";');
+  it("#4312's card refund note proofs (INV-ADDPAY-047) run in required PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/xero-bt-card-refund-notes.realdb.test.ts");
     const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/xero-bt-card-refund-notes.realdb.test.ts"), "utf8");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("a refund request's card part: the approval notes each refund it made on its own record");

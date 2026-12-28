@@ -1,10 +1,8 @@
 /**
  * ONE `@/lib/auth` double for the #1881 real-PostgreSQL harness.
  *
- * A `vi.mock` in a file the harness imports is registered for the whole
- * harness process, and the LAST file to register a factory for a module wins
- * (the same trap `stripe-race-double.ts` documents). So every realdb suite that
- * drives a session-gated route registers this same factory and sets the session
+ * Every realdb suite that drives a session-gated route registers this same
+ * factory, as `stripe-race-double.ts` does for Stripe, and sets the session
  * on this one shared holder, which lives on `globalThis` so it is one object
  * even if this module is loaded twice. Signed out (`null`) is the pass-through:
  * no suite's route sees a session unless that suite installs one, and each

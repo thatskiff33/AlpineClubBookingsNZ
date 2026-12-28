@@ -56,9 +56,7 @@
  *   - the proof describe runs ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`;
  *   - it reads ONLY `CONCURRENCY_RACE_DATABASE_URL` and requires a loopback
  *     host, port 55442+, and the dedicated `concurrency_race_1881` marker;
- *   - hosted CI reaches it because `concurrency-lock-races.realdb.test.ts`
- *     imports this file, and `blue-green-ledger-named-controls.test.ts` fails if
- *     that import goes missing, so the proof cannot be silently unplugged.
+ *   - hosted CI runs this file in a required PostgreSQL shard.
  *
  * To run it directly against a throwaway Docker Postgres:
  *   docker run -d --name lt3377-pg -e POSTGRES_USER=postgres \

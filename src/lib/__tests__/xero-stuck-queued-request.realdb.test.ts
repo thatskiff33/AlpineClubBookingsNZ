@@ -18,10 +18,8 @@
  *   them - against a fake Xero (no provider call).
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it (Sekreton's `kept-change-realdb` check runs it
- * too, #5419); it owns and cleans its own `race-5228s-`
- * fixtures.
+ * loopback PostgreSQL the shard provisions (Sekreton's `kept-change-realdb`
+ * check runs it too, #5419); it owns and cleans its own `race-5228s-` fixtures.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

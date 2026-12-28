@@ -60,7 +60,7 @@ export const NEAR_FRACTION = 0.8;
  * suite may use this value: suites use up to 900 s, and the run stops at 30 min.
  */
 const MEASURE_TIMEOUT_MS = 3_600_000;
-// The vitest run's limit: concurrency-lock-races takes about 9 minutes in CI.
+// The vitest run's limit: allow for the slowest cold suite.
 const RUN_TIMEOUT_MS = 30 * 60_000;
 const CACHE_DIRS = ["node_modules/.vitest-cache", "node_modules/.vite", "node_modules/.vite-temp"];
 const ERROR_EXCERPT_CHARS = 300;

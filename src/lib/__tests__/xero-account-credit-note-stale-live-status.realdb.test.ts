@@ -19,8 +19,7 @@
  * member's credit lock, posts nothing from a reading the note's row refused.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it, and the schedule shapes of
+ * loopback PostgreSQL the shard provisions, and the schedule shapes of
  * `xero-refund-note-stale-live-status.realdb.test.ts`; it owns and cleans its
  * own `race-4347-` fixtures.
  */

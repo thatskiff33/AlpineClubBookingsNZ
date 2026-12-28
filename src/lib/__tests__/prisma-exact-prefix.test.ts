@@ -1,3 +1,4 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,11 +28,8 @@ describe("exactPrefix (#4146)", () => {
     },
   );
 
-  it("stays wired into the race harness CI runs against a real database", () => {
-    // The PostgreSQL proof self-skips without the race flag; hosted CI reaches
-    // it only through the harness's import.
-    const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
-    expect(harness).toContain('import "./prisma-exact-prefix.realdb.test";');
+  it("stays wired into the required PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/prisma-exact-prefix.realdb.test.ts");
     const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/prisma-exact-prefix.realdb.test.ts"), "utf8");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("CONTRAST: Prisma's bare startsWith still reads `_` as a wildcard");

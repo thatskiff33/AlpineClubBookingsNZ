@@ -20,8 +20,7 @@
  * after the back-post (#3854 F1, K1, K2).
  *
  * Skipped unless `RUN_CONCURRENCY_RACE_TESTS=1`; it reuses the guarded,
- * disposable loopback PostgreSQL `concurrency-lock-races.realdb.test.ts`
- * provisions (#1881), which imports this file so CI reaches it, and cleans its
+ * disposable loopback PostgreSQL the shard provisions (#1881), and cleans its
  * own `race-3583b-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";

@@ -24,10 +24,9 @@
  *     work against an owner this transaction never locked.
  *
  * Ordinary test runs remain database-free. The suite runs only when
- * `RUN_CONCURRENCY_RACE_TESTS=1`, reads only the guarded race URL, and is registered
- * by `concurrency-lock-races.realdb.test.ts` for the `Advisory-lock race protocol`
- * job's (`advisory-lock-races`) dedicated PostgreSQL service. Its fixtures are namespaced `race-3039-` and cleaned
- * independently of every other suite sharing that database.
+ * `RUN_CONCURRENCY_RACE_TESTS=1`, reads only the guarded race URL, and runs in
+ * a required PostgreSQL shard. Its fixtures are namespaced `race-3039-` and
+ * cleaned independently of every other suite sharing that database.
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

@@ -9,11 +9,10 @@
  * holds the retire back until it is done; and the backfill's `--apply` retires
  * through the same write.
  *
- * Only Xero's client is doubled (synthetic payloads); every link read and
- * write is the real one. Ordinary Vitest runs skip the whole file. It reuses
- * the guarded, disposable loopback PostgreSQL the race harness provisions,
- * which imports this file so CI reaches it; it owns and cleans its own
- * `race-4531-` fixtures.
+ * Only Xero's client is doubled (synthetic payloads); every link read and write
+ * is the real one. Ordinary Vitest runs skip the whole file. It reuses the
+ * guarded, disposable loopback PostgreSQL the race harness provisions; it owns
+ * and cleans its own `race-4531-` fixtures.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
