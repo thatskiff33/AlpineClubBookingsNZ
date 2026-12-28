@@ -9,10 +9,8 @@ import type { FreedNightRange } from "@/lib/waitlist-queue";
 /**
  * Which nights an edit to a booking freed a bed on (ALP-1219).
  *
- * The rule for guest removal and the batch edit: it compares the beds the
- * booking had on each night before the edit with those after. The date-change
- * and date-shift paths do not use it: they send the whole old stay, as a
- * cancellation does.
+ * Guest removals, batch edits, date changes and officer shifts compare the
+ * beds the booking needed on each night before the edit with those after.
  *
  * Limit: it does not know the lodge's custodians. Removing a guest who is also
  * the custodian that night frees no bed, but starts a pass. The pass counts the

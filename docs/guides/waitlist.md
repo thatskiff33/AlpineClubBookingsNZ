@@ -113,16 +113,23 @@ the queue whose whole stay now fits is offered it. One change to a booking makes
 at most one offer, even if it frees several beds. When one save moves several
 linked bookings, each of them can make its own. These changes look for someone to offer:
 
-- a booking is cancelled, or its dates are moved;
+- a booking is cancelled;
 - a booking is edited so that it needs fewer beds on any night: a guest is
-  removed, one guest's nights are cut, or the stay is shortened;
+  removed, one guest's nights are cut, or the stay is shortened or moved;
 - a member added as a guest declines, or does not answer in time, and is taken
   off the booking;
 - an unpaid booking loses its place, or an earlier offer lapses.
 
-An edit that takes nobody off a night, such as correcting a name, sends nothing. The booking
-is saved before anyone is offered the bed, so a problem with the offer never
-undoes the edit.
+Moving a stay from 1 to 4 September to 2 to 5 September frees only the night of
+1 September. Someone waiting just for 3 September will not get that offer, even
+if a bed is available. Simply extending the stay or correcting a name sends
+nothing. The booking is saved first, so a problem with the offer never undoes it.
+
+The search covers the whole club. An older entry at another lodge can get the
+one offer at its own lodge if it has room. An offer **away** from the member's
+chosen lodge requires their opt-in to the lodge where the bed came free.
+An entry can still get an offer after its first night if it overlaps a freed
+night. The waitlist job removes past stays on their checkout day, not on arrival.
 
 These changes free beds but do **not** send an offer, so check the queue
 yourself afterwards: releasing an admin capacity hold or a whole-lodge hold, a

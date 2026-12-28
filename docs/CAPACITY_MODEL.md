@@ -497,6 +497,15 @@ which a hold forces false whatever the bed arithmetic says, so the entry keeps
 its queue position until the hold is released rather than being offered or
 dropped.
 
+**An edit offers only nights on which it needs fewer beds** (ALP-1256).
+Guest removals, batch edits, date changes and officer shifts use
+`readNightsFreedByEdit`. A booking that held beds can trigger one pass for
+all the nights it freed from today at the club onwards. A candidate must
+overlap at least one of those nights, not just a night between them. The pass
+still checks the whole stay, even if it has begun. Under ADR-004 an older entry
+can get the offer at its own open lodge elsewhere in the club. Only an offer at
+another lodge needs an opt-in to that destination.
+
 **A waitlist position is read from the offer order, not stored** (#5402,
 `INV-CAP-041`). Waitlisted and offered entries hold no capacity, so the
 position is not an occupancy figure: it is one plus the opportunities the offer

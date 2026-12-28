@@ -18,6 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import type { BatchModifyInput } from "@/lib/booking-modify";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { frozenTestNow } from "./helpers/clock";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -67,6 +68,7 @@ const WAITING = { [EARLY]: [N1, N2], [MIDDLE]: [N2, N3], [LATE]: [N3, END], [WHO
 
 let prisma: PrismaClient;
 let batches: typeof import("@/lib/booking-batch-modification-service");
+let dates: typeof import("@/lib/booking-date-modification-service");
 let consent: typeof import("@/lib/member-guest-consent-service");
 let waitlist: typeof import("@/lib/waitlist");
 let clubTime: typeof import("@/lib/club-time");
@@ -180,6 +182,7 @@ async function deleteGuest() {
     role = declareEnvironmentRoleForSuite("non-production");
     ({ prisma } = await import("@/lib/prisma"));
     batches = await import("@/lib/booking-batch-modification-service");
+    dates = await import("@/lib/booking-date-modification-service");
     consent = await import("@/lib/member-guest-consent-service");
     waitlist = await import("@/lib/waitlist");
     clubTime = await import("@/lib/club-time");
@@ -226,6 +229,35 @@ async function deleteGuest() {
     } finally {
       raceSession.current = null;
       role?.restore();
+    }
+  });
+
+  it.each(["modifyBookingDates", "adminShiftBookingDates"] as const)("%s skips an older entry for a kept night even when it fits", async (change) => {
+    await seedWaiting(LATE, EARLY);
+    await prisma.lodgeSettings.update({ where: { id: LODGE }, data: { capacity: 3 } });
+    try {
+      await dates[change]({
+        bookingId: BOOKING, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
+        input: { checkIn: "2033-09-02", checkOut: "2033-09-05" },
+      });
+      const freed = await startedPasses();
+      expect(await statusOf(EARLY)).toBe("WAITLIST_OFFERED");
+      expect(await statusOf(LATE)).toBe("WAITLISTED");
+      expect(freed).toEqual([{ checkIn: N1, checkOut: N2, lodgeId: LODGE }]);
+    } finally {
+      await prisma.lodgeSettings.update({ where: { id: LODGE }, data: { capacity: 2 } });
+    }
+  });
+
+  it("keeps an overlapping stay in join order after its first night and before checkout", async () => {
+    await seedWaiting(WHOLE, MIDDLE);
+    await prisma.booking.update({ where: { id: BOOKING }, data: { status: "CANCELLED" } });
+    vi.setSystemTime(N2);
+    try {
+      const pass = await waitlist.processWaitlistForDates({ checkIn: N2, checkOut: N3, lodgeId: LODGE }, CLUB_FORMAT_TEST);
+      expect(pass.offeredBookingId).toBe(WHOLE);
+    } finally {
+      vi.setSystemTime(frozenTestNow());
     }
   });
 
