@@ -14,7 +14,7 @@ import { BookingAdminToolsSection } from "../booking-admin-tools-section";
 type Props = ComponentProps<typeof BookingAdminToolsSection>;
 
 const REQUEST = { originBookingRequest: { id: "request_1" } };
-const CARD = { paymentMethodId: "method", customerId: "customer", source: "own" } as Props["payment"]["savedCard"];
+const CARD: Props["payment"]["savedCard"] = { stripeCustomerId: "customer", stripePaymentMethodId: "method", source: "own" };
 
 function renderSection(booking: Record<string, unknown>, savedCard: Props["payment"]["savedCard"] = null) {
   const props = {

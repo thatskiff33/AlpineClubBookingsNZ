@@ -262,10 +262,8 @@ async function expectBedsKept(booking: Approved): Promise<void> {
 
   it("the other-lodge rate", async () => {
     const booking = await approvedBooking(SEPTEMBER);
-    await edit(booking, {
-      otherLodgeId: OTHER_LODGE, memberOfOtherLodge: true,
-      otherLodgeRateGuests: booking.guests.map((guest) => ({ guestId: guest.id, charged: true })),
-    });
+    await edit(booking, { otherLodgeId: OTHER_LODGE, otherLodgeMemberGuestIds: booking.guests.map((guest) => guest.id) });
+    expect((await read(booking.id)).guests.every((guest) => guest.otherLodgeMember)).toBe(true);
     await expectBedsKept(booking);
   });
 
