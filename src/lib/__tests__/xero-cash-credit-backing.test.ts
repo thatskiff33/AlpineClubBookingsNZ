@@ -224,6 +224,18 @@ describe("loadXeroCashCreditBacking: an earlier grant's member merged between it
     expect(found).toEqual([{ memberId: "lee", roomCents: 10_000, namedHereCents: 10_000 }]);
   });
 
+  it("reads them again when a member with a grant of their own is merged into theirs before the first count", async () => {
+    // Max's $100 grant, all deducted again, becomes Lee's: the deduction answers Lee's older grant, and Max's holds back $100.
+    const grants: Row[] = [leesGrant(), { ...leesGrant(), id: "max-grant", memberId: "max", overlapMarks: [], approvedCredit: { id: "max-lot", xeroCreditNoteId: null, xeroCashCreditId: null, createdAt: AT } }];
+    const credits = [{ ...grantLot }, { ...lot("max-lot", "max", 10_000, null), createdAt: AT }, lot("max-deduction", "max", -10_000, null)];
+    const found = await read(credits, grants, { members: [{ id: "lee", xeroContactId: "contact-1" }], onCreditCount: (count) => {
+      if (count !== 1) return;
+      grants[1]!.memberId = "lee";
+      moveCredit(credits, "max", "lee");
+    } });
+    expect(found.map(({ memberId, roomCents }) => ({ memberId, roomCents }))).toEqual([{ memberId: "lee", roomCents: 0 }, { memberId: "lee", roomCents: 10_000 }]);
+  });
+
   it("gives up, changing nothing, when the grant's member changes on every read", async () => {
     const grants = [leesGrant()];
     const counts: number[] = [];

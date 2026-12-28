@@ -32,9 +32,10 @@ vi.mock("@/lib/prisma", async (importOriginal) => {
   return { ...real, prisma: (await import("./support/race-lock-waits")).withRaceTransactionBudget(real.prisma) };
 });
 
-const { BETWEEN_READS, GRANTS_READ, OWN_LOTS_READ, beforeEveryRead } = vi.hoisted(() => ({
+const { BETWEEN_READS, BEFORE_COUNT, GRANTS_READ, OWN_LOTS_READ, beforeEveryRead } = vi.hoisted(() => ({
   BETWEEN_READS: "holders-read-lots-not-read",
-  GRANTS_READ: "grants-read-deductions-not-read",
+  BEFORE_COUNT: "grants-read-credit-not-counted",
+  GRANTS_READ: "grants-counted-deductions-not-read",
   OWN_LOTS_READ: "grant-members-lots-read-deductions-not-read",
   /** What a case runs at every pass through a slot, where `pauseIn` stops at the first alone. */
   beforeEveryRead: new Map<string, () => Promise<unknown>>(),
@@ -52,8 +53,8 @@ vi.mock("@/lib/xero-applied-credit-lots", async (importOriginal) => {
   };
 });
 /**
- * Two pauses in the earlier grants' read. At `GRANTS_READ` the grants are known and nothing of their members' credit is
- * read. At `OWN_LOTS_READ` those members' lots are read, as the first of their credit, and the deductions from it are not.
+ * Two pauses in the earlier grants' read. At `GRANTS_READ` the grants are known and their members' credit rows counted,
+ * and none of those rows is read. At `OWN_LOTS_READ` those members' lots are read, as the first of their credit, and the deductions from it are not.
  */
 vi.mock("@/lib/xero-cash-credit-grant-deductions", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/xero-cash-credit-grant-deductions");
@@ -292,7 +293,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await balance(NIA)).toBe(25_000);
   });
 
-  it.each([["the grants are read", GRANTS_READ], ["Lee's lots are read", OWN_LOTS_READ]])("still refuses it when Lee, whose key it does not hold, is merged away once %s", async (_when, slot) => {
+  it.each([["the grants are read and counted", GRANTS_READ], ["Lee's lots are read", OWN_LOTS_READ]])("still refuses it when Lee, whose key it does not hold, is merged away once %s", async (_when, slot) => {
     const requestId = await niasDeductionWaits();
 
     const { read, merged } = await readWhileMerged(() => approve(NIA, requestId), slot, MAX, LEE);
@@ -317,6 +318,29 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     // $300 less Lee's $150 and the $100 the named deduction holds back until finance resolves it.
     expect(refusal(read)).toMatch(/Only \$150\.00 of this overpayment can be converted/);
     expect(await convertedCents()).toBe(CONVERTED_CENTS - 10_000);
+  });
+
+  it("the finance page counts the grant a merge brings to the contact's member before their credit is counted", async () => {
+    // Max's later $100 grant was deducted again. Once it is Lee's, that deduction answers Lee's older grant and Max's still holds back $100.
+    await decided(LEE_GRANT, LEE, 10_000, "2026-06-10");
+    await decided(`${P}-max-grant`, MAX, 10_000, "2026-06-20");
+    await deductOwn(MAX, 10_000);
+    const { pauseIn } = await import("./support/member-merge-race");
+    // The count is the one grouped read of credit rows that asks for `_count`.
+    const groupBy = async (args: { _count?: unknown }) => {
+      if (args._count) await pauseIn(BEFORE_COUNT, db);
+      return (db.memberCredit.groupBy as (args: unknown) => unknown)(args);
+    };
+    const memberCredit = new Proxy(db.memberCredit, { get: (target, key) => key === "groupBy" ? groupBy : Reflect.get(target, key) });
+    const paused = new Proxy(db, { get: (target, key) => key === "memberCredit" ? memberCredit : Reflect.get(target, key) });
+    const room = async (reader: typeof db) => (await queue.listXeroCashCreditQueue(reader)).rows.find((row) => row.id === DOCUMENT)?.convertibleCents;
+    expect(await room(db)).toBe(5_000);
+
+    const { read, merged } = await readWhileMerged(() => room(paused), BEFORE_COUNT, LEE, MAX);
+
+    expectFulfilled(merged);
+    expect(read).toEqual({ status: "fulfilled", value: 5_000 });
+    expect(await room(db)).toBe(5_000);
   });
 
   it.each([["the holders", BETWEEN_READS], ["the earlier grants", GRANTS_READ]])("a merge at every read of %s refuses the approval to try again, and changes nothing", async (_what, slot) => {

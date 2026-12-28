@@ -9034,11 +9034,12 @@ document names stays in the reading after the contact is re-linked, so its
 member's key may not be held. A merge that takes that member away leaves their
 deductions unfound, and the advice to deduct is too high. A merge into that
 member can add another member's deduction to a reading that has not seen that
-member's lots, and too little is held back from conversion. So the loader
-counts those members' credit rows before and after the deductions and then
-reads each grant's member again. Any difference throws the reading away
-(`earlierOwnMoneyGrantsByDocument`). Both reads give up after three attempts,
-and the officer is asked to try again.
+member's grants or lots, and too little is held back from conversion. So the
+loader counts those members' credit rows before and after the deductions and
+then runs the same search for grants again. Any difference throws the reading
+away (`earlierOwnMoneyGrantsByDocument`). So does any other new grant, or new
+credit row of those members, which costs one more read. Both reads give up
+after three attempts, and the officer is asked to try again.
 
 The loader's other reads need no second look. The document's deductions, its
 marks and its possible receipt duplicates are found by document. A receipt
@@ -9059,8 +9060,8 @@ and an approval that waits while another transaction holds the document key;
 and by `xero-cash-credit-holder-merge-race.realdb.test.ts`: a merge committing
 between the two reads, against an approval, a request and the finance page; the
 same merge refused while either of its members is being credited; a merge of an
-earlier grant's member, away and into, against a named deduction's approval and
-a conversion's; and a merge at every attempt, which changes nothing of the
+earlier grant's member, away and into, against a named deduction's approval, a
+conversion's and the finance page; and a merge at every attempt, which changes nothing of the
 request.
 
 **An own-money grant against a conversion.** All earlier own-money grants,

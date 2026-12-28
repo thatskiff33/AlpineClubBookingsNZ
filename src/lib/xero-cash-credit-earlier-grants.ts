@@ -183,9 +183,13 @@ const creditRowCounts = async (db: Pick<Prisma.TransactionClient, "memberCredit"
   JSON.stringify((await db.memberCredit.groupBy({ by: ["memberId"], where: { memberId: { in: [...memberIds] } }, _count: { _all: true }, orderBy: { memberId: "asc" } }))
     .map((row) => [row.memberId, row._count._all]));
 
+/** Which grants a read found, and whose each one is. */
+const grantHolders = (grants: readonly { id: string; memberId: string }[]): string => JSON.stringify(grants.map((grant) => [grant.id, grant.memberId]));
+
 /**
  * Per document id, the ordinary grants that may already be its money. Null when
- * a member merge may have committed under the read: the caller reads again.
+ * a member merge may have committed under the read: the caller reads again. Any
+ * other new grant, or credit row of a grant's member, answers null as well.
  */
 export async function earlierOwnMoneyGrantsByDocument(
   db: EarlierGrantDb,
@@ -196,12 +200,16 @@ export async function earlierOwnMoneyGrantsByDocument(
   if (contactIds.length === 0) return byDocument;
   const members = await db.member.findMany({ where: { xeroContactId: { in: contactIds } }, select: { id: true, xeroContactId: true } });
   const documentIds = documents.map((document) => document.id);
-  const grants = await db.adminCreditAdjustmentRequest.findMany({
+  const whichGrants = {
     // The linked members' grants, and those a deduction from one of these documents names: a re-link does not undo it.
     where: { ...EARLIER_OWN_MONEY_GRANT_WHERE, AND: [{ OR: [
       { memberId: { in: members.map((member) => member.id) } },
       { overlapMarks: { some: { ...NAMED_DEDUCTION_WHERE, status: "APPROVED", overlapXeroCashCreditId: { in: documentIds } } } },
     ] }] },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  } satisfies Prisma.AdminCreditAdjustmentRequestFindManyArgs;
+  const grants = await db.adminCreditAdjustmentRequest.findMany({
+    ...whichGrants,
     select: { ...GRANT_OWN_CREDIT_SELECT, status: true, reviewedAt: true, createdAt: true, ownMoneyGrantConfirmation: true,
       // Marks and deductions both name the grant through this relation; the sign says which (`adjustmentIsOverlapMark`).
       overlapMarks: {
@@ -209,21 +217,19 @@ export async function earlierOwnMoneyGrantsByDocument(
         select: LIVE_MARK_SELECT,
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       } },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   if (grants.length === 0) return byDocument;
   // What was deducted from a grant's own credit is found by its member, whose key the caller may not hold: a grant a
   // deduction names stays here after its document's contact is re-linked. So a merge can commit between these reads
-  // (ALP-1212). Of a member merged away it leaves no deduction to find, and the grant counts in full; to one merged
-  // into it can add another member's deduction whose own lot was not read, and the grant holds back too little. The
-  // first shows in the grants' member ids, both in the members' credit rows.
+  // (ALP-1212). Of a member merged away it leaves no deduction to find, and the grant counts in full: the grant's
+  // member id shows it. To one merged into it can add another member's deduction whose own grant or lot was not read,
+  // and too little is held back: the grants found show the first, the count of the members' credit rows the second.
   const grantMemberIds = [...new Set(grants.map((grant) => grant.memberId))];
   const creditRowsBefore = await creditRowCounts(db, grantMemberIds);
   const deductions = await grantOwnDeductions(db, grants);
   const creditRowsAfter = await creditRowCounts(db, grantMemberIds);
-  const grantsNow = await db.adminCreditAdjustmentRequest.findMany({ where: { id: { in: grants.map((grant) => grant.id) } }, select: { id: true, memberId: true } });
-  const memberNow = new Map(grantsNow.map((grant) => [grant.id, grant.memberId] as const));
-  if (creditRowsBefore !== creditRowsAfter || grants.some((grant) => memberNow.get(grant.id) !== grant.memberId)) return null;
+  const grantsNow = await db.adminCreditAdjustmentRequest.findMany({ ...whichGrants, select: { id: true, memberId: true } });
+  if (creditRowsBefore !== creditRowsAfter || grantHolders(grants) !== grantHolders(grantsNow)) return null;
   // The club's calendar, read through the caller's client (it may hold the member's ledger key).
   const zone = await readClubTimeZoneThrough(db);
   const contactByMember = new Map(members.map((member) => [member.id, member.xeroContactId] as const));
