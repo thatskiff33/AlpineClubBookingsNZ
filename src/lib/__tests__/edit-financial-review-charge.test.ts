@@ -2028,7 +2028,7 @@ describe("a share that could not join the Xero invoice (#3170 fix round, F2)", (
       expect(others).toEqual([]);
       expect(record).toMatchObject({ action: "booking.editFinancialReview.chargeShareUncollected", metadata: { secondAsk: "officer-marked" } });
       expect(record!.details).toMatch(saysLookFirst);
-      expect(record!.details).toContain("or its invoice could not be queued");
+      expect(record!.details).toContain("or an invoice for it could not be queued or may already be in Xero");
       expect(record!.details).not.toMatch(/already been sent|on its way, or may already be in Xero/);
     });
 
