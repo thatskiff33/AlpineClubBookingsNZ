@@ -57,9 +57,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     override.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as XeroClient });
     const contactId = fake.createContact(`${P}-contact`, MEMBER_ID).contactID;
     await db.member.update({ where: { id: MEMBER_ID }, data: { xeroContactId: contactId } });
-    const overpaymentId = fake.createCashCredit(`${P}-overpayment`, "OVERPAYMENT", contactId, BALANCE_CENTS, "2026-06-01").cashCreditID;
+    const overpayment = fake.createCashCredit(`${P}-overpayment`, "OVERPAYMENT", contactId, BALANCE_CENTS, "2026-06-01");
     await db.xeroCashCredit.create({
-      data: { id: CASH_ROW_ID, kind: "OVERPAYMENT", xeroDocumentId: overpaymentId, xeroContactId: contactId, currencyCode: "NZD", totalCents: BALANCE_CENTS, remainingCents: BALANCE_CENTS, syncedAt: new Date("2026-07-01T00:00:00.000Z") },
+      data: { id: CASH_ROW_ID, kind: "OVERPAYMENT", xeroDocumentId: overpayment.cashCreditID, xeroContactId: contactId, currencyCode: "NZD", documentDate: new Date(`${overpayment.date}T00:00:00Z`), totalCents: BALANCE_CENTS, remainingCents: BALANCE_CENTS, syncedAt: new Date("2026-07-01T00:00:00.000Z") },
     });
     for (const [index, requestId] of REQUESTS.entries()) {
       await db.adminCreditAdjustmentRequest.create({

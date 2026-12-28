@@ -253,6 +253,16 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect((await written()).request.status).toBe("REJECTED");
   });
 
+  it("a missing saved date allows a request but requires a refresh before approval", async () => {
+    await seedOverpayment();
+    await db.xeroCashCredit.update({ where: { id: CASH_ROW_ID }, data: { documentDate: null } });
+    const { request } = await credit.createAdminAdjustmentRequest(MEMBER_ID, CENTS, "Overpayment", REQUESTER_ID, `${P}-missing-date`, { xeroCashCreditId: CASH_ROW_ID });
+    await expect(approve(request.id)).rejects.toThrow(/Refresh the list from Xero/);
+    await refresh();
+    await approve(request.id);
+    expect(await balance()).toBe(CENTS);
+  });
+
   async function usedReceipt() {
     const lot = await db.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: CENTS, type: "ADMIN_ADJUSTMENT", description: "Receipt" } });
     await db.xeroCashCredit.create({
