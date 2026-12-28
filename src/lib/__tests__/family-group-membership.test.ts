@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ensureFamilyGroupMember, lockFamilyGroup } from "@/lib/family-group-membership";
+import { ensureFamilyGroupMember, leaveEveryFamilyGroup, lockFamilyGroup } from "@/lib/family-group-membership";
 
 const sqlOf = (executeRaw: ReturnType<typeof vi.fn>) =>
   executeRaw.mock.calls.map(([strings, ...values]) => [(strings as string[]).join("?"), ...values]);
@@ -26,6 +26,23 @@ describe("ensureFamilyGroupMember (ALP-1253)", () => {
     expect(createMany.mock.calls).toEqual([
       [{ data: [{ familyGroupId: "group-1", memberId: "member-1" }], skipDuplicates: true }],
     ]);
+  });
+});
+
+describe("leaveEveryFamilyGroup (ALP-1253)", () => {
+  it("takes the billed groups' rows in id order and clears the pointer before it deletes, and says how many memberships went", async () => {
+    const $executeRaw = vi.fn().mockResolvedValue(1);
+    const deleteMany = vi.fn().mockResolvedValue({ count: 3 });
+
+    expect(await leaveEveryFamilyGroup({ $executeRaw, familyGroupMember: { deleteMany } } as never, ["member-2", "member-1"])).toBe(3);
+
+    const [[statement, ...values]] = sqlOf($executeRaw) as [[string, ...unknown[]]];
+    expect(statement.replace(/\s+/g, " ")).toMatch(/ORDER BY family\."id" COLLATE "C" FOR UPDATE OF family \) UPDATE "FamilyGroup" SET "billingMembershipId" = NULL/);
+    // `updatedAt` is not written: the foreign key this stands in for never did.
+    expect(statement).not.toContain("updatedAt");
+    expect(values).toEqual([["member-2", "member-1"]]);
+    expect($executeRaw).toHaveBeenCalledBefore(deleteMany);
+    expect(deleteMany.mock.calls).toEqual([[{ where: { memberId: { in: ["member-2", "member-1"] } } }]]);
   });
 });
 

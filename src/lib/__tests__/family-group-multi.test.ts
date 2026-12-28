@@ -17,7 +17,7 @@ vi.mock("@/lib/prisma", () => ({
       findMany: vi.fn(),
       findUnique: vi.fn(),
       create: vi.fn(),
-      update: vi.fn(),
+      updateMany: vi.fn(),
       delete: vi.fn(),
     },
     familyGroupMember: {
@@ -74,7 +74,7 @@ const mockPrisma = prisma as unknown as {
     findMany: ReturnType<typeof vi.fn>;
     findUnique: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
-    update: ReturnType<typeof vi.fn>;
+    updateMany: ReturnType<typeof vi.fn>;
     delete: ReturnType<typeof vi.fn>;
   };
   familyGroupMember: {
@@ -412,6 +412,25 @@ describe("PUT /api/admin/family-groups/[id]", () => {
   });
 });
 
+// ─── PUT /api/admin/family-groups/[id], the name alone ───────────────────────
+
+describe("PUT /api/admin/family-groups/[id] with only a name (ALP-1253)", () => {
+  it.each([
+    { state: "is still there", count: 1, status: 200 },
+    { state: "was deleted before the save", count: 0, status: 404 },
+  ])("answers $status when the group $state", async ({ count, status }) => {
+    mockPrisma.familyGroup.findUnique.mockResolvedValue({ id: "g1", name: "New name", memberships: [] });
+    mockPrisma.familyGroup.updateMany.mockResolvedValue({ count });
+
+    const req = new NextRequest("http://localhost/api/admin/family-groups/g1", {
+      method: "PUT", body: JSON.stringify({ name: " New name " }), headers: { "Content-Type": "application/json" },
+    });
+    const res = await putFamilyGroup(req, { params: Promise.resolve({ id: "g1" }) });
+    expect(res.status).toBe(status);
+    expect(mockPrisma.familyGroup.updateMany).toHaveBeenCalledWith({ where: { id: "g1" }, data: { name: "New name" } });
+  });
+});
+
 // ─── DELETE /api/admin/family-groups/[id] ─────────────────────────────────────
 
 describe("DELETE /api/admin/family-groups/[id]", () => {
@@ -419,9 +438,8 @@ describe("DELETE /api/admin/family-groups/[id]", () => {
     mockPrisma.familyGroup.findUnique.mockResolvedValue({ id: "g1" });
     const steps: string[] = [];
     const step = (name: string) => vi.fn(async () => { steps.push(name); });
-    const lockGroup = step("lock group");
     const mockTx = {
-      $executeRaw: lockGroup,
+      $executeRaw: vi.fn(async () => { steps.push("lock group"); return 1; }),
       familyGroupMember: { deleteMany: step("memberships") },
       // #1932 E6 billing-family removal sweep.
       member: { updateMany: step("billing choices") },
@@ -436,6 +454,16 @@ describe("DELETE /api/admin/family-groups/[id]", () => {
     const data = await res.json();
     expect(data.success).toBe(true);
     expect(steps).toEqual(["lock group", "memberships", "billing choices", "group"]);
+  });
+
+  it("answers 404 when another officer's delete finished first (ALP-1253)", async () => {
+    mockPrisma.familyGroup.findUnique.mockResolvedValue({ id: "g1" });
+    // Only the lock exists here: nothing may be written once it finds no group.
+    mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({ $executeRaw: vi.fn().mockResolvedValue(0) }));
+
+    const req = new NextRequest("http://localhost/api/admin/family-groups/g1", { method: "DELETE" });
+    const res = await deleteFamilyGroup(req, { params: Promise.resolve({ id: "g1" }) });
+    expect(res.status).toBe(404);
   });
 
   it("returns 404 for missing group", async () => {

@@ -434,7 +434,7 @@ describe("flushMemberSubscriptionHistory (#1944)", () => {
     // Only the legacy/unbilled derived row is reset; the manual-PAID row and the
     // charge-covered row are financial history and survive.
     expect(mocks.subscriptionDeleteMany).toHaveBeenCalledWith({
-      where: { id: { in: ["sub-derived"] } },
+      where: { id: { in: ["sub-derived"] }, manuallyMarkedPaidAt: null },
     });
     expect(mocks.objectLinkUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -463,6 +463,28 @@ describe("flushMemberSubscriptionHistory (#1944)", () => {
     expect(mocks.subscriptionDeleteMany).not.toHaveBeenCalled();
     expect(mocks.objectLinkUpdateMany).not.toHaveBeenCalled();
     expect(result).toMatchObject({ deletedCount: 0, deactivatedLinkCount: 0 });
+  });
+
+  it("keeps a row marked paid by hand after it was read, and leaves that row's Xero link active (ALP-1264)", async () => {
+    mocks.subscriptionFindMany
+      .mockResolvedValueOnce([{ seasonYear: 2025 }, { seasonYear: 2026 }])
+      .mockResolvedValueOnce([
+        { id: "sub-2025", seasonYear: 2025, manuallyMarkedPaidAt: null, chargeCoverage: [] },
+        { id: "sub-2026", seasonYear: 2026, manuallyMarkedPaidAt: null, chargeCoverage: [] },
+      ])
+      // What the delete left behind.
+      .mockResolvedValueOnce([{ id: "sub-2026" }]);
+    mocks.subscriptionDeleteMany.mockResolvedValueOnce({ count: 1 });
+
+    const result = await flushMemberSubscriptionHistory("member-1");
+
+    expect(mocks.subscriptionDeleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ["sub-2025", "sub-2026"] }, manuallyMarkedPaidAt: null },
+    });
+    expect(mocks.objectLinkUpdateMany).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ where: expect.objectContaining({ localId: { in: ["sub-2025"] } }) }),
+    );
+    expect(result).toMatchObject({ deletedCount: 1 });
   });
 
   it("takes every held season's billing key, oldest first, before it reads which rows are unbilled (ALP-1253)", async () => {
@@ -495,7 +517,7 @@ describe("flushMemberSubscriptionHistory (#1944)", () => {
     expect(mocks.lockSeason.mock.invocationCallOrder[1]).toBeLessThan(
       mocks.subscriptionFindMany.mock.invocationCallOrder[1],
     );
-    expect(mocks.subscriptionDeleteMany).toHaveBeenCalledWith({ where: { id: { in: ["sub-2025"] } } });
+    expect(mocks.subscriptionDeleteMany).toHaveBeenCalledWith({ where: { id: { in: ["sub-2025"] }, manuallyMarkedPaidAt: null } });
     expect(result).toMatchObject({ seasonYears: [2026, 2025], deletedCount: 1 });
     // It may wait for a whole confirm, which Prisma's timeout counts.
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), {

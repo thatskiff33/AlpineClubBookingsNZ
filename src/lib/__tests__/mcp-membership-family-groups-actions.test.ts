@@ -17,7 +17,6 @@ const h = vi.hoisted(() => ({
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
-      updateMany: vi.fn(async () => ({ count: 1 })),
       delete: vi.fn(),
     },
     familyGroupMember: { createMany: vi.fn(), deleteMany: vi.fn() },

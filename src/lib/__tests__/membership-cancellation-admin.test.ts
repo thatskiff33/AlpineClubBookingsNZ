@@ -13,8 +13,10 @@ const mocks = vi.hoisted(() => {
       count: vi.fn(),
     },
     familyGroupMember: {
-      deleteMany: vi.fn(),
+      deleteMany: vi.fn(async () => ({ count: 1 })),
     },
+    // `leaveEveryFamilyGroup` clears the billing pointer in SQL (ALP-1253).
+    $executeRaw: vi.fn(async () => 0),
     membershipCancellationRequestParticipant: {
       update: vi.fn(),
       findMany: vi.fn(),
@@ -363,8 +365,9 @@ describe("membership cancellation admin review", () => {
         inheritEmailChoiceId: null,
       }),
     });
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledBefore(mocks.tx.familyGroupMember.deleteMany);
     expect(mocks.tx.familyGroupMember.deleteMany).toHaveBeenCalledWith({
-      where: { memberId: "member-1" },
+      where: { memberId: { in: ["member-1"] } },
     });
     expect(mocks.tx.membershipCancellationRequestParticipant.update).toHaveBeenCalledWith({
       where: { id: "participant-1" },

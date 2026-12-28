@@ -1335,7 +1335,7 @@ describe("member archive lifecycle actions", () => {
       }),
     );
     expect(mockPrisma.familyGroupMember.deleteMany).toHaveBeenCalledWith({
-      where: { memberId: "member-1" },
+      where: { memberId: { in: ["member-1"] } },
     });
     expect(mockPrisma.member.updateMany).toHaveBeenCalledWith({
       where: { parentMemberId: "member-1" },
