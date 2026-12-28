@@ -150,7 +150,8 @@ describe("withXeroRequestTimeLimit, on the wire (ALP-1154)", () => {
       expect((failed as XeroRequestTimedOutError).code).toBe(XERO_WRITE_UNANSWERED_ERROR_CODE);
     });
 
-    it.each([["the caller's shorter limit", 5 * LIMIT_MS, LIMIT_MS], ["the longer one around it", LIMIT_MS, 5 * LIMIT_MS]])("MUTATION: with one limit inside another the first to pass ends the request, and names itself: %s", async (_which, outerMs, innerMs) => {
+    // The other limit is far past this test's own time, so only the first to pass can end it.
+    it.each([["the caller's shorter limit", 60_000, LIMIT_MS], ["the one around it", LIMIT_MS, 60_000]])("MUTATION: with one limit inside another the first to pass ends the request, and names itself: %s", async (_which, outerMs, innerMs) => {
       answer = () => undefined;
       const xero = await client();
       const failed = await withXeroRequestTimeLimit(outerMs, () => withXeroRequestTimeLimit(innerMs, () => create(xero, "one"))).catch((error: unknown) => error);
