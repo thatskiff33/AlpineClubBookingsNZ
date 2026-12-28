@@ -685,8 +685,8 @@ AWAITING_REVIEW does NOT refund credit or auto-$0-pay before an admin approves i
 (F4, #1887), matching booking-create's under-review block on the zero-dollar
 path; the release-from-review transition lands PAYMENT_PENDING, at which point the
 clamp runs. One exception: a booking parked as an unpaid approved request
-(`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds and payment deadline (`INV-MOD-018`; owner decision
-28 Dec 2026, [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
+(`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
+and payment deadline (`INV-MOD-018`; owner decision 28 Dec 2026, [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
 That release has ONE writer, the officer review route. Every edit
 door refuses AWAITING_REVIEW; a linked guest's self-removal does reach a parked
 booking but cannot clear its review, because a no-adult park is all-minor (any

@@ -53,6 +53,13 @@ describe("an unpaid approved request booking", () => {
   it("is only the exception while it is PENDING", async () => {
     expect(await resolve({ ...request, status: "PAYMENT_PENDING" })).toMatchObject({ newStatus: "PAYMENT_PENDING", newNonMemberHoldUntil: null });
   });
+
+  it("parked from PAYMENT_PENDING gets no deadline, even with the hold on", async () => {
+    holdPolicy.mockResolvedValue(HOLD_ON);
+    expect(await resolve({ ...request, status: "PAYMENT_PENDING" }, { parkForReview: true })).toEqual({
+      newStatus: "AWAITING_REVIEW", newNonMemberHoldUntil: null, clearDraftExpiresAt: false,
+    });
+  });
 });
 
 describe("any other PENDING booking", () => {

@@ -310,7 +310,11 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     );
   }
 
-  it("a booking an older edit left without beds goes back to PAYMENT_PENDING from review, not to a PENDING that never expires", async () => {
+  it.each([
+    ["off", false],
+    ["on, with check-in outside the hold days", true],
+  ])("a booking an older edit left without beds goes back to PAYMENT_PENDING from review, with the hold %s", async (_when, enabled) => {
+    await setHold({ enabled });
     const booking = await approvedBooking(SEPTEMBER, "YOUTH");
     await prisma.booking.update({ where: { id: booking.id }, data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null } });
     await requesterEdit(booking);

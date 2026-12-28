@@ -13,10 +13,10 @@ import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decis
 /**
  * ALP-1255 (`INV-MOD-013`): whether a review took this booking out of the
  * PENDING an unpaid approved request keeps, and so its release puts it back. An
- * older edit may already have moved it to PAYMENT_PENDING, with no beds; that
- * cleared its deadline, and only there can a credit election be saved
- * (`INV-PAY-003`). Such a booking is released to PAYMENT_PENDING again: PENDING
- * would never expire without a deadline, and never spends an election.
+ * older edit may already have moved it to PAYMENT_PENDING, with no beds; parked
+ * from there it has no deadline (`resolveEditedBookingHold`), and only there can
+ * a credit election be saved (`INV-PAY-003`). Such a booking is released to
+ * PAYMENT_PENDING again, so it never takes back beds that may have been sold.
  */
 export function wasParkedAsUnpaidApprovedRequest(booking: {
   originBookingRequest: { id: string } | null;
@@ -97,6 +97,12 @@ export async function resolveEditedBookingHold(
     })
   ) {
     return { newStatus, newNonMemberHoldUntil, clearDraftExpiresAt };
+  }
+
+  // One parked from any other status holds no beds to keep, so it gets no
+  // deadline: `wasParkedAsUnpaidApprovedRequest` reads that at its release.
+  if (booking.originBookingRequest && newStatus === BookingStatus.AWAITING_REVIEW) {
+    return { newStatus, newNonMemberHoldUntil: null, clearDraftExpiresAt };
   }
 
   // #2266: a DRAFT never carries a hold — it holds no capacity and owes no
