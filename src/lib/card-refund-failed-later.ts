@@ -430,6 +430,7 @@ async function owedOnOpenRow(
       ...(slice.owedSince === undefined ? {} : { owedSince: slice.owedSince }),
       // `INV-PAY-190`: what it was cut from, so a refund made under that request is still found.
       ...(slice.cutFrom === undefined ? {} : { cutFrom: slice.cutFrom }),
+      ...(slice.carriedDebt === undefined ? {} : { carriedDebt: slice.carriedDebt }),
     };
   });
   // #5535: on a row an Undo raised, a refund of ours that paid the debt before it moved still paid it, now this one has not.

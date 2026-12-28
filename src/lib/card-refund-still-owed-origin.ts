@@ -118,7 +118,11 @@ export async function undoneMatchRowIds(store: CardRefundCarriedFromStore, rows:
  * owed, and each undone match's. A link is read from the row it raised, so a row nothing was carried off has no entry.
  */
 export async function cardRefundCarriedTo<Row extends { id: string; idempotencyKey: string }>(store: CardRefundCarriedFromStore, rows: readonly Row[]): Promise<Map<string, Row[]>> {
-  const from = await readCardRefundCarriedFrom(store, rows.map((row) => row.idempotencyKey));
+  return carriedToOf(rows, await readCardRefundCarriedFrom(store, rows.map((row) => row.idempotencyKey)));
+}
+
+/** `INV-SSOT`: links already read (`readCardRefundCarriedFrom`), forward. */
+export function carriedToOf<Row extends { id: string; idempotencyKey: string }>(rows: readonly Row[], from: ReadonlyMap<string, string>): Map<string, Row[]> {
   const to = new Map<string, Row[]>();
   for (const row of rows) {
     const sourceId = from.get(row.idempotencyKey);

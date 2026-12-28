@@ -4,9 +4,11 @@
  * One hand-made refund can have paid several card refunds, and one row owes them all again. It keeps a slice for each slice that
  * refund was marked on, in the order of those marks (`failedAfterAnswer`), naming the row it came off (`madeByOperationId`). So the
  * first slice alone never says whose the row is: whoever follows a debt to it, or shows what one card refund still owes, asks here.
- * An answer can later cut a slice of the raised row too: its pieces are still that one debt. Pure.
+ * An answer can later cut a slice of the raised row too: its pieces are still that one debt. A part close of it can leave several
+ * debts owed on a row of their own, each slice naming the one it is (`carriedDebt`). An Undo never does: with a failed refund on the
+ * payment it is refused (`CLOSED_MATCH_NOT_CLOSABLE_AGAIN`). Pure.
  */
-import { slicesPaidBy } from "@/lib/card-refund-part-repaid";
+import { raisedDebtKey, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { failedLaterRefundMaker, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
 
@@ -38,24 +40,41 @@ export interface RaisedDebt {
   moved?: true;
 }
 
+/** What a payment's rows say of one another: `carriedFrom` is each still-owed row's link (`readCardRefundCarriedFrom`). */
+export interface RaisedRowLinks {
+  rows: readonly RaisedRow[];
+  payment: CardRefundOwedPaymentRow | undefined;
+  carriedFrom: ReadonlyMap<string, string>;
+}
+
 /**
  * The debts a row owes: those a refund has paid since, then those that moved on with a refund that failed too, then those still on it.
- * So what card refunds made of the row counts from its front, and a bank payment from behind both (`centsMade`). A row no failed
- * refund raised is one debt that came through none.
+ * So what card refunds made of the row counts from its front, and a bank payment from behind both (`centsMade`). What a part close or an
+ * Undo left owed on a row of its own is read the same way, each slice following the debt it was carried as (`carriedDebt`). Any other
+ * row is one debt that came through none.
  */
-export function debtsOfRaisedRow(row: RaisedRow, { rows, payment }: { rows: readonly RaisedRow[]; payment: CardRefundOwedPaymentRow | undefined }): RaisedDebt[] {
+export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }: RaisedRowLinks): RaisedDebt[] {
   const makersOf = (from: RaisedRow, sliceIndex: number, through: readonly string[]): string[] => {
+    const slice = parseRefundAllocationPlan(from.allocationPlan)?.[sliceIndex];
+    const parentId = carriedFrom.get(from.idempotencyKey);
+    if (parentId !== undefined) {
+      const parent = rows.find((each) => each.id === parentId);
+      if (!parent || through.includes(parentId)) return [parentId];
+      // A rest that names none of its row's debts came off a row that owed one.
+      const cameOff = (parseRefundAllocationPlan(parent.allocationPlan) ?? []).findIndex((each) => raisedDebtKey(parent.idempotencyKey, each) === slice?.carriedDebt);
+      return [parentId, ...makersOf(parent, Math.max(0, cameOff), [...through, parentId])];
+    }
     const refundId = cardRefundFailedLaterRefundId(from.idempotencyKey);
     if (refundId === null) return [];
-    const recorded = parseRefundAllocationPlan(from.allocationPlan)?.[sliceIndex]?.madeByOperationId;
-    const makerId = recorded !== undefined ? recorded : failedLaterRefundMaker(payment, refundId, from.allocationPlan);
+    const makerId = slice?.madeByOperationId !== undefined ? slice.madeByOperationId : failedLaterRefundMaker(payment, refundId, from.allocationPlan);
     const maker = rows.find((each) => each.id === makerId);
     if (makerId === null) return [];
     if (!maker || through.includes(makerId)) return [makerId];
     const cameOff = slicesPaidBy(maker.allocationPlan, refundId).find((paid) => slicesOwingAgain(from, maker, refundId, paid.sliceIndex).includes(sliceIndex));
     return [makerId, ...makersOf(maker, cameOff?.sliceIndex ?? 0, [...through, makerId])];
   };
-  const plan = cardRefundFailedLaterRefundId(row.idempotencyKey) === null ? null : parseRefundAllocationPlan(row.allocationPlan);
+  const isRaised = carriedFrom.has(row.idempotencyKey) || cardRefundFailedLaterRefundId(row.idempotencyKey) !== null;
+  const plan = isRaised ? parseRefundAllocationPlan(row.allocationPlan) : null;
   const raisedFor = new Set(rows.map((each) => cardRefundFailedLaterRefundId(each.idempotencyKey)));
   const debts = (plan ?? [{ amountCents: row.amountCents, madeRefundId: undefined }]).map(({ amountCents, madeRefundId }, index): RaisedDebt =>
     ({ amountCents, makers: makersOf(row, index, [row.id]), ...(madeRefundId ? { madeRefundId, ...(raisedFor.has(madeRefundId) ? { moved: true } : {}) } : {}) }));
@@ -82,14 +101,4 @@ export function centsOnDebts<T extends RaisedDebt>(debts: readonly T[], ours: (d
     start = end;
   }
   return sum;
-}
-
-/** The debts still on what a part close left owed of a row, on a row of its own: the last of its cents (`stillOwedRestSlices`). */
-export function debtsLeft(debts: readonly RaisedDebt[], restCents: number): RaisedDebt[] {
-  let skip = debts.reduce((sum, debt) => sum + debt.amountCents, 0) - restCents;
-  return debts.flatMap(({ amountCents, makers }) => {
-    const skipped = Math.min(Math.max(0, skip), amountCents);
-    skip -= skipped;
-    return amountCents > skipped ? [{ amountCents: amountCents - skipped, makers }] : [];
-  });
 }

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readApprovedAppealEvidence, readApprovedAppealOutcomes, readMemberAppealOutcomes, readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
 import { approvedAppealRefundedCents, memberAppealLines, refundAppealOutstandingLines } from "@/lib/refund-request-card-refund-copy";
 import { DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER, NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, buildOrganiserChildAppealRefundKey, buildRefundRequestRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 
@@ -977,6 +978,7 @@ describe("a failed refund that had paid more than this appeal", () => {
     id: "both", idempotencyKey: buildCardRefundFailedLaterRecoveryKey(refundId), amountCents: 10_000,
     allocationPlan: [owes(8_000, { madeByOperationId: "op-1" }), owes(2_000, { madeByOperationId: "op-2" })], ...over,
   });
+  const carried = (index: number) => ({ carriedDebt: raisedDebtKey(raised().idempotencyKey, raised().allocationPlan[index] as never) });
   const gone = { stripeRefundId: refundId, paymentTransactionId: "txn-old", amountCents: 10_000, status: "failed", createdAt: AT, stripeCreatedAt: AT };
   const again = (amountCents: number) => ({ ...gone, stripeRefundId: ["re", "again"].join("_"), amountCents, status: "succeeded" });
   const read = async (appeals: Array<typeof FIRST>, over: Parameters<typeof db>[0]) => {
@@ -999,7 +1001,7 @@ describe("a failed refund that had paid more than this appeal", () => {
     const operations = [first, closed("op-2", buildRefundRequestRefundRecoveryIdempotencyKey("rq-2"), 2_000), raised({ status: "SUCCEEDED", succeededAt: AT })];
     const close = { id: "close", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 5_000 };
     expect(await read([FIRST, SECOND], { operations, tasks: [{ ...close, raisedAmountCents: 10_000 }] })).toEqual([[5_000, 0, 3_000], [0, 0, 2_000]]);
-    const rest = operation({ id: "rest", idempotencyKey: buildCardRefundStillOwedRecoveryKey("close"), amountCents: 5_000, allocationPlan: [owes(3_000), owes(2_000)] });
+    const rest = operation({ id: "rest", idempotencyKey: buildCardRefundStillOwedRecoveryKey("close"), amountCents: 5_000, allocationPlan: [owes(3_000, carried(0)), owes(2_000, carried(1))] });
     expect(await read([FIRST, SECOND], { operations: [...operations, rest], tasks: [{ ...close, raisedAmountCents: 5_000 }] })).toEqual([[5_000, 3_000, 0], [0, 2_000, 0]]);
     // The rest closed too, with $10.00 of it paid: the first's again, and none of the second's.
     const ended = operation({ ...rest, status: "SUCCEEDED", succeededAt: AT });
@@ -1044,6 +1046,34 @@ describe("a failed refund that had paid more than this appeal", () => {
     const refunds = [gone, byCard("one", 8_000, "failed")];
     const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 1_500, raisedAmountCents: 2_000 }];
     expect(await read([FIRST, SECOND], { operations: [...both, raised({ ...ended, allocationPlan: plan }), raisedAgain("one", 8_000)], refunds, tasks })).toEqual([[0, 8_000, 0], [1_500, 0, 500]]);
+  });
+
+  // The row closed with $10.00 of the first's debt paid by bank and the rest left owed, on a row of its own: $70.00 and $20.00.
+  describe("on what a part close left owed", () => {
+    const partClose = { id: "close", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 1_000, raisedAmountCents: 1_000 };
+    const restOwing = (firstBy: string | null, secondBy: string | null, over: object = {}) => operation({
+      id: "rest", idempotencyKey: buildCardRefundStillOwedRecoveryKey("close"), amountCents: 9_000, attempts: 5, nextRetryAt: null,
+      allocationPlan: [[7_000, 0, firstBy], [2_000, 1, secondBy]].map(([cents, index, by]) => owes(cents as number, { ...carried(index as number), ...(by ? { madeRefundId: byCard(by as string, 0).stripeRefundId } : {}) })), ...over,
+    });
+    const onRest = (rest: ReturnType<typeof operation>, over: { refunds?: object[]; later?: Array<ReturnType<typeof operation>>; tasks?: object[]; back?: number } = {}) => ({
+      operations: [...both, raised(ended), rest, ...(over.later ?? [])], tasks: [partClose, ...(over.tasks ?? [])], refunds: [gone, ...(over.refunds ?? [])], refundedAmountCents: over.back ?? 0,
+    }) as Parameters<typeof db>[0];
+
+    it("MUTATION: a refund of the second's debt is the second's, while the rest is owed and once a bank payment closes it", async () => {
+      const refunds = [byCard("two", 2_000)];
+      expect(await read([FIRST, SECOND], onRest(restOwing(null, "two"), { refunds, back: 2_000 }))).toEqual([[1_000, 7_000, 0], [2_000, 0, 0]]);
+      const last = { occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("rest", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 3_000, raisedAmountCents: 7_000 };
+      expect(await read([FIRST, SECOND], onRest(restOwing(null, "two", ended), { refunds, back: 2_000, tasks: [last] }))).toEqual([[4_000, 0, 4_000], [2_000, 0, 0]]);
+    });
+
+    it.each([["one", 7_000, [1_000, 7_000, 0], [2_000, 0, 0]], ["two", 2_000, [8_000, 0, 0], [0, 2_000, 0]]] as const)("MUTATION: both paid by card and refund %s failed too: only its debt is owed, under its own appeal", async (name, cents, one, two) => {
+      const refunds = [byCard("one", 7_000, name === "one" ? "failed" : "succeeded"), byCard("two", 2_000, name === "two" ? "failed" : "succeeded")];
+      const again = raisedAgain(name, cents, { allocationPlan: [owes(cents, { madeByOperationId: "rest" })] });
+      const over = onRest(restOwing("one", "two", ended), { refunds, later: [again], back: 9_000 - cents });
+      expect(await read([FIRST, SECOND], over)).toEqual([one, two]);
+      const { recoveryKeys } = await readApprovedAppealEvidence(db({ amountCents: 30_000, refundRequests: [FIRST, SECOND], ...over }) as never, [FIRST, SECOND]);
+      expect(["rq-1", "rq-2"].filter((id) => recoveryKeys.get(id)?.includes(again.idempotencyKey))).toEqual([name === "one" ? "rq-1" : "rq-2"]);
+    });
   });
 });
 

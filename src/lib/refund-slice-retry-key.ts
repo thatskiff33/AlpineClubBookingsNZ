@@ -8,6 +8,16 @@ export function onFreeKey(prefix: string, slice: RefundAllocationSlice, taken: (
   return next;
 }
 
+/** `INV-PAY-190`: slices of a new row, each on a key of its own: an answer that cuts two debts of one charge and amount, and its Undo, tell them apart by it. */
+export function onOwnKeys(slices: readonly RefundAllocationSlice[]): RefundAllocationSlice[] {
+  const keyed: RefundAllocationSlice[] = [];
+  for (const slice of slices) {
+    const taken = new Set(keyed.map((each) => refundSliceStripeIdempotencyKey("", each)));
+    keyed.push(onFreeKey("", slice, (key) => taken.has(key)));
+  }
+  return keyed;
+}
+
 /**
  * A refused slice's next unused key. Equal halves of a cut share a charge and cents, so their suffixes must stay distinct.
  * Keep the whole original plan reserved, including made slices, and add each fresh allocation before moving another slice.

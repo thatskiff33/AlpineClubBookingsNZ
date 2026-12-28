@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { failedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
-import { planPaidBy, planWithoutRefund } from "@/lib/card-refund-part-repaid";
-import { centsMade, centsOnDebts, debtsLeft, debtsOfRaisedRow, slicesOwingAgain, type RaisedDebt } from "@/lib/card-refund-raised-debts";
+import { planPaidBy, planWithoutRefund, raisedDebtKey } from "@/lib/card-refund-part-repaid";
+import { centsMade, centsOnDebts, debtsOfRaisedRow, slicesOwingAgain, type RaisedDebt } from "@/lib/card-refund-raised-debts";
 import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
-import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { onOwnKeys } from "@/lib/refund-slice-retry-key";
+import { deadCardRefundStillOwed } from "@/lib/card-refund-dead-row";
+import { stillOwedRestSlices } from "@/lib/card-refund-paid-another-way-rest";
+import { buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 
 /** ALP-1203 (INV-PAY-190): one hand-made refund had paid several card refunds and failed, so one row owes them all again. */
 const X = "re_X";
@@ -58,8 +62,40 @@ it("two equal debts raised together stay two through a cut across both and its U
   expect(undone.map(({ amountCents, madeByOperationId, madeRefundId }) => [amountCents, madeByOperationId, madeRefundId])).toEqual([[4_000, "one", undefined], [4_000, "two", undefined]]);
 });
 
+describe("what a part close leaves owed of a raised row", () => {
+  /** As the close carries it: the row's unsent slices, less what the bank paid, on the keys the new row is written with. */
+  const carriedOff = (from: ReturnType<typeof row>, paidCents: number) => {
+    const operation = { ...from, type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 5, nextRetryAt: null, lastError: null, stripeKeyPrefix: from.idempotencyKey, bookingId: "b-1", paymentTransactionId: null, createdAt: new Date("2026-06-20T00:00:00.000Z"), succeededAt: null };
+    const payment = { id: "p-1", status: "SUCCEEDED", amountCents: 50_000, refundedAmountCents: 0, refunds: [], dashboardRefundAnswers: [], recoveryOperations: [operation], transactions: [], creditNotes: [], booking: { manualRefundTasks: [], refundRequests: [] } };
+    const { unsent } = deadCardRefundStillOwed(payment as never, from.id);
+    return onOwnKeys(stillOwedRestSlices(unsent, paidCents, from.amountCents - paidCents));
+  };
+  const raised = raisedFor(X, [slice(4_000, { madeByOperationId: "one" }), slice(4_000, { madeByOperationId: "two", stripeKeySuffix: "refused1" })]);
+
+  it("says which debt each slice is, and not on a row that owed one", () => {
+    expect(carriedOff(raised, 1_000).map(({ amountCents, carriedDebt }) => [amountCents, carriedDebt])).toEqual([
+      [3_000, `${raised.idempotencyKey}_charge-1_4000`], [4_000, `${raised.idempotencyKey}_charge-1_4000_refused1`],
+    ]);
+    expect(carriedOff(raisedFor(X, [slice(8_000, { madeByOperationId: "one" })]), 1_000)).toEqual([slice(7_000)]);
+    expect(carriedOff(row("edit", [slice(4_000), slice(5_000)]), 1_000).some((each) => each.carriedDebt)).toBe(false);
+  });
+
+  it("two equal debts stay two on it through a cut across both and its Undo, each still the debt it was", () => {
+    const plan = carriedOff(raised, 0);
+    const debts = plan.map(({ amountCents, carriedDebt }) => [amountCents, carriedDebt]);
+    expect(new Set(debts.map(([, debt]) => debt)).size).toBe(2);
+    const rest = { ...row("rest", plan, buildCardRefundStillOwedRecoveryKey("close")), type: "REFUND_BOOKING_MODIFICATION" as const, stripeKeyPrefix: null, bookingId: "b-1", paymentTransactionId: null };
+    const cut = planPaidBy(rest, [{ stripeRefundId: "re_Y", paymentTransactionId: "charge-2", cents: 6_000 }])!;
+    expect(cut.reduce((of, { carriedDebt, amountCents }) => of.set(carriedDebt, (of.get(carriedDebt) ?? 0) + amountCents), new Map())).toEqual(new Map(debts.map(([cents, debt]) => [debt, cents])));
+    expect(parseRefundAllocationPlan(JSON.parse(JSON.stringify(cut)))).toEqual(cut);
+    const undone = planWithoutRefund({ ...rest, allocationPlan: cut }, "re_Y")!.plan!;
+    expect(undone.map(({ amountCents, carriedDebt }) => [amountCents, carriedDebt])).toEqual(debts);
+  });
+});
+
 describe("the debts a row owes and the rows each came through", () => {
-  const debtsOf = (of: ReturnType<typeof row>, rows: Array<ReturnType<typeof row>>) => debtsOfRaisedRow(of, { rows: [...rows, of], payment: undefined });
+  type Row = ReturnType<typeof row>;
+  const debtsOf = (of: Row, rows: Row[], carriedFrom = new Map<string, string>()) => debtsOfRaisedRow(of, { rows: [...rows, of], payment: undefined, carriedFrom });
 
   it("each follows its own chain where the refund that paid them again failed too", () => {
     const raised = raisedFor(X, [slice(8_000, { madeByOperationId: "first", madeRefundId: "re_Z" }), slice(2_000, { madeByOperationId: "second", madeRefundId: "re_Z" })]);
@@ -92,6 +128,44 @@ describe("the debts a row owes and the rows each came through", () => {
     expect(debtsOf(raisedFor(X, [slice(1_000, { madeByOperationId: null })]), [])).toEqual([{ amountCents: 1_000, makers: [] }]);
     expect(debtsOf(row("edit", [slice(1_000), slice(2_000)]), [])).toEqual([{ amountCents: 3_000, makers: [] }]);
   });
+
+  describe("on what a part close left owed", () => {
+    const makers = [row("first", [paidByX(8_000)]), row("second", [paidByX(2_000)])];
+    const raised = raisedFor(X, [slice(8_000, { madeByOperationId: "first" }), slice(2_000, { madeByOperationId: "second" })]);
+    const restOf = (from: Row, plan: RefundAllocationSlice[], id = "rest") => row(id, plan, buildCardRefundStillOwedRecoveryKey(`close-${from.id}`));
+    const debtOf = (from: Row, index: number) => ({ carriedDebt: raisedDebtKey(from.idempotencyKey, from.allocationPlan[index]!) });
+    const linked = (...links: Array<readonly [Row, Row]>) => new Map(links.map(([rest, from]) => [rest.idempotencyKey, from.id] as const));
+
+    it("each is the debt it was carried as, in whatever order, through a cut and a second close", () => {
+      const rest = restOf(raised, [slice(2_000, debtOf(raised, 1)), slice(7_000, { ...debtOf(raised, 0), madeRefundId: "re_Z" })]);
+      expect(debtsOf(rest, [...makers, raised], linked([rest, raised]))).toEqual([
+        { amountCents: 7_000, makers: [raised.id, "first"], madeRefundId: "re_Z" },
+        { amountCents: 2_000, makers: [raised.id, "second"] },
+      ]);
+      // The row it came off was cut before that close: each piece is still the debt it was cut from.
+      const whole = `${raised.idempotencyKey}_charge-1_2000`;
+      const cut = { ...raised, allocationPlan: [raised.allocationPlan[0]!, slice(500, { madeByOperationId: "second", cutFrom: [{ ...slice(2_000), stripeKey: whole }] })] };
+      const offCut = restOf(cut, [slice(500, debtOf(cut, 1))]);
+      expect(debtOf(cut, 1)).toEqual(debtOf(raised, 1));
+      expect(debtsOf(offCut, [...makers, cut], linked([offCut, cut]))[0]!.makers).toEqual([raised.id, "second"]);
+      const last = restOf(rest, [slice(1_000, debtOf(rest, 0))], "last");
+      expect(debtsOf(last, [...makers, raised, rest], linked([rest, raised], [last, rest]))).toEqual([{ amountCents: 1_000, makers: ["rest", raised.id, "second"] }]);
+    });
+
+    it("a refund of the rest that failed later goes back through the rest to the card refund it had paid", () => {
+      const rest = restOf(raised, [slice(8_000, debtOf(raised, 0)), slice(2_000, { ...debtOf(raised, 1), madeRefundId: "re_Z" })]);
+      const again = raisedFor("re_Z", [slice(2_000, { madeByOperationId: "rest" })]);
+      expect(debtsOf(again, [...makers, raised, rest], linked([rest, raised]))).toEqual([{ amountCents: 2_000, makers: ["rest", raised.id, "second"] }]);
+      expect(centsMade(debtsOf(rest, [...makers, raised, again], linked([rest, raised])))).toEqual({ paidCents: 0, movedCents: 2_000 });
+    });
+
+    it("is the row's one debt where it names none, and ends at a row that is gone", () => {
+      const owed = raisedFor(X, [slice(8_000, { madeByOperationId: "first" })]);
+      const rest = restOf(owed, [slice(3_000)]);
+      expect(debtsOf(rest, [...makers, owed], linked([rest, owed]))).toEqual([{ amountCents: 3_000, makers: [owed.id, "first"] }]);
+      expect(debtsOf(rest, makers, linked([rest, owed]))).toEqual([{ amountCents: 3_000, makers: [owed.id] }]);
+    });
+  });
 });
 
 describe("what falls on some of a row's debts", () => {
@@ -103,10 +177,5 @@ describe("what falls on some of a row's debts", () => {
       expect([centsOnDebts(debts, of("first"), from, cents), centsOnDebts(debts, of("second"), from, cents)]).toEqual([first, second]);
     }
     expect(centsOnDebts(debts, () => true, 9_000, 4_000)).toBe(4_000);
-  });
-
-  it("is the last of the cents on a part close's rest", () => {
-    expect(debtsLeft(debts, 5_000)).toEqual([{ amountCents: 3_000, makers: ["first"] }, { amountCents: 2_000, makers: ["second"] }]);
-    expect(debtsLeft(debts, 1_500)).toEqual([{ amountCents: 1_500, makers: ["second"] }]);
   });
 });

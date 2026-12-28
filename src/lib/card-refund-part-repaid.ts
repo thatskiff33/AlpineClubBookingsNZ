@@ -81,8 +81,11 @@ function payFromSlice(prefix: string, plan: readonly RefundAllocationSlice[], ba
   const cutFrom = [...(slice.cutFrom ?? []), requestOfSlice(prefix, slice, bare)];
   const taken = new Set([...keysTakenBy(prefix, plan.filter((_, at) => at !== index)), ...cutFrom.map((each) => each.stripeKey)]);
   // Each piece keeps the row the debt came off, so what a raised row owes is still told debt by debt (`card-refund-raised-debts.ts`).
-  const madeBy = slice.madeByOperationId === undefined ? {} : { madeByOperationId: slice.madeByOperationId };
-  const paid = { paymentTransactionId: refund.paymentTransactionId, amountCents: cents, madeRefundId: refund.stripeRefundId, cutFrom, ...madeBy };
+  const from = {
+    ...(slice.madeByOperationId === undefined ? {} : { madeByOperationId: slice.madeByOperationId }),
+    ...(slice.carriedDebt === undefined ? {} : { carriedDebt: slice.carriedDebt }),
+  };
+  const paid = { paymentTransactionId: refund.paymentTransactionId, amountCents: cents, madeRefundId: refund.stripeRefundId, cutFrom, ...from };
   if (whole) return plan.map((each, at) => (at === index ? { ...onFirstFreeKey(prefix, { ...each, ...paid }, taken) } : each));
   const rest = onFirstFreeKey(prefix, { ...slice, amountCents: slice.amountCents - cents, cutFrom }, taken);
   const piece = onFirstFreeKey(prefix, paid, new Set([...taken, refundSliceStripeIdempotencyKey(prefix, rest)]));
@@ -190,6 +193,12 @@ export function planWithoutRefund(row: CutRow, refundId: string): { plan: Refund
     plan = plan.flatMap((slice, index) => (index === keeps ? [grown] : index === at || index === rest ? [] : [slice]));
   }
 }
+
+/**
+ * `INV-SSOT`: which debt of a row raised for a person a slice is, whatever an answer has cut since: the key of the whole slice. Such a
+ * row's own key is the prefix of its Stripe keys (`createStillOwedCardRefundRow`, and the row of a refund that failed later).
+ */
+export const raisedDebtKey = (rowKey: string, slice: RefundAllocationSlice): string => slice.cutFrom?.[0]?.stripeKey ?? refundSliceStripeIdempotencyKey(rowKey, slice);
 
 /** Whether two slices are pieces of one slice an officer's answer cut. */
 const sameCut = (left: RefundAllocationSlice, right: RefundAllocationSlice): boolean =>

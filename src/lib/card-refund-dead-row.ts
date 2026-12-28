@@ -25,6 +25,7 @@ import {
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -111,7 +112,8 @@ export type DeadCardRefundOperation = Prisma.PaymentRecoveryOperationGetPayload<
 }>;
 
 /** #5535: `undoneRefundId` goes with what is left of an undone match's debt, so its cash stays held (`owedBesideSetAsideRefundsByTransaction`). */
-export type UnsentCardRefundSlice = { paymentTransactionId: string; amountCents: number; undoneRefundId?: string };
+/** ALP-1203: `carriedDebt` goes with it off a row that owes several debts, so what pays the rest is told as paying that debt. */
+export type UnsentCardRefundSlice = { paymentTransactionId: string; amountCents: number; undoneRefundId?: string; carriedDebt?: string };
 
 /** What one dead card refund still has to send: its own unsent slices, and what the figures say is owed. */
 export interface DeadCardRefundStillOwed {
@@ -150,7 +152,8 @@ export function deadCardRefundRowKind(operation: { type: string; idempotencyKey:
  */
 export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operationId: string): DeadCardRefundStillOwed {
   const own = cardRefundSlicesByOperation(payment).find(({ operation }) => operation.id === operationId);
-  const unsent = (own?.slices ?? []).filter((slice) => unsentSliceCents(slice) > 0);
+  const plan = own && raisedForAPerson(own.operation.idempotencyKey) ? parseRefundAllocationPlan(own.operation.allocationPlan) : null;
+  const unsent = (own?.slices ?? []).map((slice, index) => ({ ...slice, planned: plan && plan.length > 1 ? plan[index] : undefined })).filter((slice) => unsentSliceCents(slice) > 0);
   const ownCents = unsent.reduce((sum, slice) => sum + unsentSliceCents(slice), 0);
   return {
     ownCents,
@@ -164,6 +167,7 @@ export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operatio
       paymentTransactionId: slice.paymentTransactionId,
       amountCents: unsentSliceCents(slice),
       ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}),
+      ...(own && slice.planned ? { carriedDebt: raisedDebtKey(own.operation.idempotencyKey, slice.planned) } : {}),
     })),
   };
 }

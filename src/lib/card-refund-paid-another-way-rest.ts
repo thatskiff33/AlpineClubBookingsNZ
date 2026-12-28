@@ -45,7 +45,7 @@ export function paidBackRestRefusal(paidBack: PaidBackChoice, rest: PaidBackRest
 /**
  * The slices of what is left after a part close: the unsent slices in the plan's order, less the paid amount from
  * the front, totalling exactly the rest (the owed figure can be capped below the slices, never above). #5535: what is
- * left of an undone match's debt still says so.
+ * left of an undone match's debt still says so; ALP-1203: so does which debt of a row that owed several it is.
  */
 export function stillOwedRestSlices(unsent: ReadonlyArray<UnsentCardRefundSlice>, paidCents: number, restCents: number): RefundAllocationSlice[] {
   const slices: RefundAllocationSlice[] = [];
@@ -57,7 +57,8 @@ export function stillOwedRestSlices(unsent: ReadonlyArray<UnsentCardRefundSlice>
     skip -= skipped;
     const cents = Math.min(left, slice.amountCents - skipped);
     if (cents <= 0 || slice.paymentTransactionId === "") continue;
-    slices.push({ paymentTransactionId: slice.paymentTransactionId, amountCents: cents, ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}) });
+    slices.push({ paymentTransactionId: slice.paymentTransactionId, amountCents: cents, ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}),
+      ...(slice.carriedDebt ? { carriedDebt: slice.carriedDebt } : {}) });
     left -= cents;
   }
   return slices;

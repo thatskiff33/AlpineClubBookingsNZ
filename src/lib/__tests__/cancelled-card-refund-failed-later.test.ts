@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PaymentRecoveryOperationStatus } from "@prisma/client";
 
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /**
  * #4166 (`INV-PAY-134`): `readCancelledCardRefund` finds the cancel's card
@@ -137,8 +139,7 @@ describe("readCancelledCardRefund reads the cancel's refunds that failed later (
   });
 
   // #4516 (round-3 review 1): its row closed in part with the rest still owed on a row of its own
-  // (`card_refund_still_owed_<record>`): that rest is a part of its own, said where it stands, and once a later close
-  // pays it, what that close paid back is the part's too.
+  // (`card_refund_still_owed_<record>`): that rest is a part of its own, said where it stands, or as a later close paid it.
   it("MUTATION: its row closed in part, the rest still owed, says the rest as a part of its own", async () => {
     const closedRow = failedLaterRow("re_cancel", { status: PaymentRecoveryOperationStatus.SUCCEEDED, succeededAt: RETRIED, nextRetryAt: null });
     const restRow = (status: PaymentRecoveryOperationStatus) => asRow({
@@ -162,7 +163,8 @@ describe("readCancelledCardRefund reads the cancel's refunds that failed later (
     rows([cancelRow()], [closedRow], [refund("re_cancel", "failed")]);
     db.findMany.mockResolvedValueOnce([restRow(PaymentRecoveryOperationStatus.SUCCEEDED)]);
     expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([
-      { amountCents: 9_000, state: "paid-another-way", paidBackCents: 9_000, unpaidCents: 0 },
+      { amountCents: 4_000, state: "paid-another-way", paidBackCents: 4_000, unpaidCents: 0 },
+      { amountCents: 5_000, state: "paid-another-way", paidBackCents: 5_000, unpaidCents: 0 },
     ]);
   });
 
@@ -186,11 +188,12 @@ describe("readCancelledCardRefund reads the cancel's refunds that failed later (
       { amountCents: 5_000, state: "settled" },
     ]);
 
-    // Nothing recorded on the rest's slices: the rest is told as neither owed nor made.
+    // Nothing recorded on the rest's slices: its cents come off what the event says was refunded, and are said as neither owed nor made.
     rows([cancelRow()], [closedRow], [refund("re_cancel", "failed")], [restOp]);
     db.findMany.mockResolvedValueOnce([asRow(restOp)]);
     expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([
-      { amountCents: 9_000, state: "paid-another-way", paidBackCents: 4_000, unpaidCents: 0 },
+      { amountCents: 4_000, state: "paid-another-way", paidBackCents: 4_000, unpaidCents: 0 },
+      { amountCents: 5_000, state: "paid-another-way", paidBackCents: 0, unpaidCents: 0 },
     ]);
 
     // A record with no figure on the row: the whole of it paid back.
@@ -366,6 +369,80 @@ describe("readCancelledCardRefund tells only the cancel's part of a row that owe
     closes({ "op-fl-re_hand": { amountCents: 9_000, raisedAmountCents: 11_000 } });
     expect(await told([row, raisedAgain("re_edit", row, 2_000)], [again("re_edit", 2_000, "failed")])).toEqual([{ amountCents: 9_000, state: "paid-another-way", paidBackCents: 9_000, unpaidCents: 0 }]);
   });
+
+  // The row closed with $10.00 of the edit's debt paid by bank and the rest left owed, on a row of its own: $10.00 and the cancel's $90.00.
+  describe("on what a part close left owed", () => {
+    const raised = both(closedRow);
+    const carried = (index: 0 | 1) => ({ carriedDebt: raisedDebtKey(raised.idempotencyKey, (raised.allocationPlan as RefundAllocationSlice[])[index]!) });
+    const restOwing = (editBy: string | null, cancelBy: string | null, extra: Partial<Op> = {}): Op => ({
+      id: "op-rest", idempotencyKey: "card_refund_still_owed_close-fl", status: PaymentRecoveryOperationStatus.PENDING, amountCents: 10_000, createdAt: RETRIED, succeededAt: null,
+      attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null,
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 1_000, ...carried(0), ...(editBy ? { madeRefundId: editBy } : {}) }, { paymentTransactionId: "txn-1", amountCents: 9_000, ...carried(1), ...(cancelBy ? { madeRefundId: cancelBy } : {}) }],
+      ...extra,
+    });
+    const toldOnRest = async (rest: Op, refunds: Refund[], later: Op[] = [], restClose: object | null = null) => {
+      closes({ "op-fl-re_hand": { amountCents: 1_000, raisedAmountCents: 1_000 }, ...(restClose ? { "op-rest": restClose } : {}) });
+      db.findRecord.mockResolvedValue({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `card-refund-paid-another-way:${raised.id}` });
+      rows([cancelRow(PAID)], [raised, ...later], [...failedRefunds, ...refunds], [edit, rest]);
+      db.findMany.mockResolvedValueOnce([asRow(rest)]);
+      return (await readCancelledCardRefund(BOOKING)).cardRefundFailedLater;
+    };
+
+    it("MUTATION: the cancel's debt paid by card there is made, and the edit's never the cancel's, still owed or closed by bank", async () => {
+      expect(await toldOnRest(restOwing(null, null), [])).toEqual([{ amountCents: 9_000, state: "stalled" }]);
+      expect(await toldOnRest(restOwing("re_edit", null), [again("re_edit", 1_000)])).toEqual([{ amountCents: 9_000, state: "stalled" }]);
+      expect(await toldOnRest(restOwing(null, "re_mine"), [again("re_mine", 9_000)])).toEqual([{ amountCents: 9_000, state: "settled" }]);
+      expect(await toldOnRest(restOwing(null, "re_mine", closedRow), [again("re_mine", 9_000)], [], { amountCents: 1_000, raisedAmountCents: 1_000 })).toEqual([{ amountCents: 9_000, state: "settled" }]);
+      expect(await toldOnRest(restOwing("re_edit", null, closedRow), [again("re_edit", 1_000)], [], { amountCents: 4_000, raisedAmountCents: 9_000 }))
+        .toEqual([{ amountCents: 9_000, state: "paid-another-way", paidBackCents: 4_000, unpaidCents: 5_000 }]);
+    });
+
+    it("MUTATION: both paid by card there and one of those refunds failed too: only that debt went on", async () => {
+      const rest = restOwing("re_edit", "re_mine", closedRow);
+      const onto = (id: string, cents: number) => failedLaterRow(id, { amountCents: cents, allocationPlan: [of("op-rest", cents)], attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
+      expect(await toldOnRest(rest, [again("re_edit", 1_000), again("re_mine", 9_000, "failed")], [onto("re_mine", 9_000)])).toEqual([{ amountCents: 9_000, state: "stalled" }]);
+      expect(await toldOnRest(rest, [again("re_edit", 1_000, "failed"), again("re_mine", 9_000)], [onto("re_edit", 1_000)])).toEqual([{ amountCents: 9_000, state: "settled" }]);
+    });
+  });
+});
+
+// The cancel's own row closed with $10.00 paid by bank and $80.00 left owed on a row of its own, which a refund made by hand then part repaid.
+describe("readCancelledCardRefund tells what the card made of a part close's rest", () => {
+  const close = { "op-cancel": { amountCents: 1_000, raisedAmountCents: 1_000 } };
+  const rest = (over: Partial<Op> = {}): Op => ({
+    id: "op-rest", idempotencyKey: "card_refund_still_owed_close-1", status: PaymentRecoveryOperationStatus.PENDING, amountCents: 8_000, createdAt: RETRIED, succeededAt: null, attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
+    allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 3_000 }, { paymentTransactionId: "txn-1", amountCents: 5_000, madeRefundId: "re_hand" }], ...over,
+  });
+  const read = async (refundStatus: string, own: Op, later: Op[] = [], closes: Record<string, object> = close) => {
+    db.findClose.mockImplementation(async ({ where }: { where: { occurrenceKey: { in: string[] } } }) =>
+      closes[Object.keys(closes).find((id) => where.occurrenceKey.in.some((key) => key.split(":")[1] === id)) ?? ""] ?? null);
+    db.findRecord.mockResolvedValue({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way:op-cancel" });
+    rows([cancelRow()], later, [refund("re_hand", refundStatus, RETRIED, 5_000)], [own]);
+    db.findMany.mockResolvedValueOnce([asRow(own)]);
+    return readCancelledCardRefund(BOOKING);
+  };
+  beforeEach(() => vi.resetAllMocks());
+
+  it("MUTATION: only what it did not make is still owed, and a bank payment of the last of it leaves what it made told", async () => {
+    expect(await read("succeeded", rest())).toEqual({
+      cardRefundState: "paid-another-way",
+      cardRefundClose: { paidBackCents: 1_000, unpaidCents: 0, madeCents: 5_000, stillOwed: { amountCents: 3_000, state: "stalled" } },
+    });
+    const ended = rest({ status: PaymentRecoveryOperationStatus.SUCCEEDED, succeededAt: RETRIED });
+    expect(await read("succeeded", ended, [], { ...close, "op-rest": { amountCents: 2_000, raisedAmountCents: 3_000 } })).toEqual({
+      cardRefundState: "paid-another-way",
+      cardRefundClose: { paidBackCents: 3_000, unpaidCents: 1_000, madeCents: 5_000 },
+    });
+  });
+
+  it("MUTATION: that refund failed too: its part is told by the row that owes it, and off the undated part of what was made", async () => {
+    const again = failedLaterRow("re_hand", { amountCents: 5_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 5_000, madeByOperationId: "op-rest" }], attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
+    expect(await read("failed", rest(), [again])).toEqual({
+      cardRefundState: "paid-another-way",
+      cardRefundFailedLater: [{ amountCents: 5_000, state: "stalled", dated: false }],
+      cardRefundClose: { paidBackCents: 1_000, unpaidCents: 0, madeCents: 5_000, stillOwed: { amountCents: 3_000, state: "stalled" } },
+    });
+  });
 });
 
 // #4166 round 2: the writer records which row made the refund (`madeByOperationId`),
@@ -432,10 +509,12 @@ describe("readCancelledCardRefund tells a part whose dashboard-refund match was 
   const undone = [{ paymentTransactionId: "txn-1", amountCents: 9_000, owedAgain: true }];
   const owedAgain = (extra: Partial<Op> = {}): Op => ({
     id: "op-again", idempotencyKey: "card_refund_still_owed_answer-ans1", status: PaymentRecoveryOperationStatus.PENDING, amountCents: 9_000,
-    allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, undoneRefundId: "re_dash" }], createdAt: RETRIED, succeededAt: null,
+    allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: extra.amountCents ?? 9_000, undoneRefundId: "re_dash" }], createdAt: RETRIED, succeededAt: null,
     attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, ...extra,
   });
   const closedAgain = { status: PaymentRecoveryOperationStatus.SUCCEEDED, succeededAt: new Date("2026-06-28T00:00:00.000Z") };
+  /** When the refund a failed-later row was matched to was made: after that row was raised, before the Undo raised the next. */
+  const MATCHED = new Date("2026-06-25T12:00:00.000Z");
   /** The cancel row, its failed-later rows, and the rows its undone matches owe again, as the reader asks for them. */
   function undoneRows(own: Op, failedLater: Op[], again: Op[], refunds: Refund[], closes: Record<string, { amountCents: number; raisedAmountCents: number }> = {}) {
     const ops = [own, ...failedLater, ...again];
@@ -467,7 +546,10 @@ describe("readCancelledCardRefund tells a part whose dashboard-refund match was 
     undoneRows(cancelRow(undone), [], [owedAgain(closedAgain), rest], [refund("re_dash", "succeeded")], {
       "op-again": { amountCents: 5_000, raisedAmountCents: 5_000 }, "op-rest": { amountCents: 3_000, raisedAmountCents: 4_000 },
     });
-    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "paid-another-way", paidBackCents: 8_000, unpaidCents: 1_000 }]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([
+      { amountCents: 5_000, state: "paid-another-way", paidBackCents: 5_000, unpaidCents: 0 },
+      { amountCents: 4_000, state: "paid-another-way", paidBackCents: 3_000, unpaidCents: 1_000 },
+    ]);
 
     const made = owedAgain({ ...closedAgain, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, madeRefundId: "re_again" }] });
     undoneRows(cancelRow(undone), [], [made], [refund("re_dash", "succeeded"), refund("re_again", "succeeded", RETRIED)]);
@@ -493,16 +575,16 @@ describe("readCancelledCardRefund tells a part whose dashboard-refund match was 
 
   it("MUTATION: a failed-later row closed on a dashboard refund whose match was undone is not made again", async () => {
     const retry = failedLaterRow("re_cancel", { ...closedAgain, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, madeByOperationId: "op-cancel", owedAgain: true }] });
-    undoneRows(cancelRow(), [retry], [owedAgain({ idempotencyKey: "card_refund_still_owed_answer-ans2" })], [refund("re_cancel", "failed"), refund("re_dash", "succeeded", RETRIED)]);
+    undoneRows(cancelRow(), [retry], [owedAgain({ idempotencyKey: "card_refund_still_owed_answer-ans2" })], [refund("re_cancel", "failed"), refund("re_dash", "succeeded", MATCHED)]);
     expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "stalled" }]);
   });
 
   it("MUTATION: where that match paid only part of the failed-later row, the rest of it is still made", async () => {
     const plan = [{ paymentTransactionId: "txn-1", amountCents: 6_000, madeByOperationId: "op-cancel", owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 3_000, madeRefundId: "re_rest" }];
     const again = owedAgain({ idempotencyKey: "card_refund_still_owed_answer-ans2", amountCents: 6_000 });
-    undoneRows(cancelRow(), [failedLaterRow("re_cancel", { ...closedAgain, allocationPlan: plan })], [again], [refund("re_cancel", "failed"), refund("re_dash", "succeeded", RETRIED, 6_000), refund("re_rest", "succeeded", RETRIED, 3_000)]);
+    undoneRows(cancelRow(), [failedLaterRow("re_cancel", { ...closedAgain, allocationPlan: plan })], [again], [refund("re_cancel", "failed"), refund("re_dash", "succeeded", MATCHED, 6_000), refund("re_rest", "succeeded", RETRIED, 3_000)]);
     expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([
-      { amountCents: 6_000, state: "stalled" }, { amountCents: 3_000, state: "settled", madeAt: closedAgain.succeededAt },
+      { amountCents: 3_000, state: "settled", madeAt: closedAgain.succeededAt }, { amountCents: 6_000, state: "stalled" },
     ]);
   });
 });

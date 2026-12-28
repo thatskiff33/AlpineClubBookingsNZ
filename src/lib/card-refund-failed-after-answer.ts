@@ -11,9 +11,8 @@ import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
-import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
-import { onFreeKey } from "@/lib/refund-slice-retry-key";
+import { onOwnKeys } from "@/lib/refund-slice-retry-key";
 
 type AnsweredDebtRow = { id: string; status: string; attempts: number; lastError: string | null; allocationPlan: unknown };
 
@@ -39,11 +38,5 @@ export function failedAfterAnswer(rows: readonly AnsweredDebtRow[], answersBefor
   }
   const stopped = isPaymentRecoveryOperationExhausted(first.row) && (refundsToCheckIn(first.row.lastError).length > 0 || !first.slice.cutFrom);
   if (others.length === 0 && stopped) return { owes: "its-slice" };
-  // Two debts of one charge and amount keep a key each: an answer that cuts them, and its Undo, tell the slices apart by it.
-  const slices: RefundAllocationSlice[] = [];
-  for (const { row, slice } of paid) {
-    const taken = new Set(slices.map((each) => refundSliceStripeIdempotencyKey("", each)));
-    slices.push(onFreeKey("", { paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, madeByOperationId: row.id }, (key) => taken.has(key)));
-  }
-  return { owes: "own-row", slices };
+  return { owes: "own-row", slices: onOwnKeys(paid.map(({ row, slice }) => ({ paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, madeByOperationId: row.id }))) };
 }

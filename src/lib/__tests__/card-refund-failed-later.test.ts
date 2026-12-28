@@ -701,6 +701,13 @@ describe("#5535: a re-planned row an Undo raised keeps what it is owed for and s
     expect(await keep({ ...tx, cardRefundDashboardAnswer: answers } as never)).toMatchObject({ debt: { operationId: "op-again" } });
     expect(replan(tx)?.data.allocationPlan).toEqual([{ paymentTransactionId: "txn-1", amountCents: 4_000, stripeKeySuffix: "refused1", failedRefundIds: ["re_1"], ...undone }]);
   });
+
+  it("so does which debt a part close left owed (`INV-PAY-190`)", async () => {
+    const carried = { carriedDebt: "card_refund_failed_later_re_0_txn-1_4000" };
+    const tx = fakeTx({ rows: [row({ id: "op-rest", idempotencyKey: "card_refund_still_owed_close-1", stripeKeyPrefix: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1", ...carried }] })] });
+    expect(await keep(tx)).toMatchObject({ debt: { operationId: "op-rest" } });
+    expect(replan(tx)?.data.allocationPlan).toEqual([{ paymentTransactionId: "txn-1", amountCents: 4_000, stripeKeySuffix: "refused1", failedRefundIds: ["re_1"], ...carried }]);
+  });
 });
 
 // #5535: C sent its own 40.00 and closed on a dashboard refund; an Undo then owed that 40.00 on E. C's refund fails later.

@@ -66,9 +66,9 @@
 import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { centsMade, centsOnDebts, debtsLeft, debtsOfRaisedRow, type RaisedDebt } from "@/lib/card-refund-raised-debts";
+import { centsMade, centsOnDebts, debtsOfRaisedRow, type RaisedDebt } from "@/lib/card-refund-raised-debts";
 import { backingOfCardRefundRows } from "@/lib/card-refund-row-unbacked";
-import { cardRefundCarriedTo } from "@/lib/card-refund-still-owed-origin";
+import { carriedToOf, readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import {
   cardRefundPaidAnotherWayClosesWhere,
@@ -290,13 +290,14 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       : [],
     readAppealHandBacks(db, approved),
   ]);
-  const [audits, carriedTo] = await Promise.all([
+  const [audits, carriedFrom] = await Promise.all([
     db.auditLog.findMany({
       where: { action: "refund-request.approve", targetId: { in: payments.flatMap(({ booking }) => booking.refundRequests.map(({ id }) => id)) } },
       select: { targetId: true, metadata: true, createdAt: true },
     }),
-    cardRefundCarriedTo(db, payments.flatMap((payment) => payment.recoveryOperations)),
+    readCardRefundCarriedFrom(db, payments.flatMap((payment) => payment.recoveryOperations.map((row) => row.idempotencyKey))),
   ]);
+  const carriedTo = carriedToOf(payments.flatMap((payment) => payment.recoveryOperations), carriedFrom);
   const auditOf = new Map(audits.map((audit) => [audit.targetId, audit]));
   const cardParts = new Map<string, number>();
   // The part of each appeal's card debt no record shows made, owed or closed.
@@ -319,9 +320,14 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
     const slicesById = new Map(cardRefundSlicesByOperation(owing).map(({ operation, slices }) => [operation.id, slices]));
     // The row each refund that failed later went on to, and the debts it owes: of the row that made that refund, or of each it had paid.
     const failedLater = new Map<string, { row: (typeof payment.recoveryOperations)[number]; debts: RaisedDebt[] }>();
+    // The debts of each of those rows, and of each row a part close or an Undo carried a debt to.
+    const debtsById = new Map<string, RaisedDebt[]>();
     for (const row of payment.recoveryOperations) {
       const refundId = cardRefundFailedLaterRefundId(row.idempotencyKey);
-      if (refundId !== null) failedLater.set(refundId, { row, debts: debtsOfRaisedRow(row, { rows: payment.recoveryOperations, payment }) });
+      if (refundId === null && !carriedFrom.has(row.idempotencyKey)) continue;
+      const debts = debtsOfRaisedRow(row, { rows: payment.recoveryOperations, payment, carriedFrom });
+      debtsById.set(row.id, debts);
+      if (refundId !== null) failedLater.set(refundId, { row, debts });
     }
     const taken = new Set([...cardRefundsAttributedByOperation(owing).values()].flatMap((refunds) => refunds.map((refund) => refund.stripeRefundId)));
     // What Stripe had made of a row before it was written: the row reads it as unsent, but it is owed no longer, or on a row of its own.
@@ -361,11 +367,15 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       const marked = (parseRefundAllocationPlan(unqueued.get(request.id)?.allocationPlan) ?? []).flatMap((slice) => slice.madeRefundId ?? []);
       const made = [...marked, ...inline.map((refund) => refund.stripeRefundId)];
       const family = new Set([...own, ...made.flatMap((refundId) => owedLater(refundId) ?? [])]);
-      for (const each of family) {
-        // One more row of a refund that failed again, where it had paid this appeal's debt and not only another's beside it.
-        const through = new Set([...family].map(({ id }) => id));
-        for (const { row, debts } of failedLater.values()) if (debts.some(({ makers }) => makers[0] === each.id && makers.every((maker) => through.has(maker)))) family.add(row);
-        for (const next of carriedTo.get(each.id) ?? []) family.add(next);
+      // And each row one of its debts went on to, but not one that owes only another's debt off the same row.
+      const through = new Set([...family].map(({ id }) => id));
+      for (let before = 0; before < family.size; ) {
+        before = family.size;
+        for (const row of payment.recoveryOperations) {
+          if (through.has(row.id) || !debtsById.get(row.id)?.some(({ makers }) => makers.length > 0 && makers.every((maker) => through.has(maker)))) continue;
+          family.add(row);
+          through.add(row.id);
+        }
       }
       rowsByRequest.set(request.id, [...family]);
     }
@@ -378,9 +388,6 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       (carriedTo.get(rowId) ?? []).reduce((sum, row) => sum + row.amountCents, 0);
     const rowToBack = (row: (typeof payment.recoveryOperations)[number]) =>
       ({ row, askedAt: row.createdAt, within: [], short: [], ...askedBefore.get(row.id), movedCents: movedCentsOf(row.id) });
-    const debtsById = new Map([...failedLater.values()].map(({ row, debts }) => [row.id, debts]));
-    // A part close's rest is on a row of its own, reached here too: the map grows as it is read.
-    for (const [id, debts] of debtsById) for (const rest of carriedTo.get(id) ?? []) debtsById.set(rest.id, debtsLeft(debts, rest.amountCents));
     return { appeals, owing, taken, unqueued, slicesById, madeWithin, madeUnattributed, rowsOf, rowToBack, debtsById };
   });
 
