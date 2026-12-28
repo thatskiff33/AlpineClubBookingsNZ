@@ -37,6 +37,10 @@ import { determineSubscriptionStatus } from "@/lib/xero-subscription-invoice-sta
 import { loadMembershipLockoutSettings } from "@/lib/membership-lockout-settings";
 import { owesSubscriptionForAccess } from "@/lib/subscription-lockout-facts";
 import { syncAgeUpTopUpInvoices, withoutAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
+import {
+  lockSubscriptionBillingSeason,
+  SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
+} from "@/lib/subscription-billing-season-lock";
 import { enqueueHostingCoverageReevaluationForMember } from "@/lib/adult-member-hosting-review";
 import { isHostingCoverageParticipantRetry } from "@/lib/adult-member-hosting-queue-participants";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -244,8 +248,21 @@ export async function flushMemberSubscriptionHistory(memberId: string): Promise<
     clubToday(await readClubTimeZoneOutsideRequest()),
   );
   const outcome = await prisma.$transaction(async (tx) => {
-    const subscriptions = await tx.memberSubscription.findMany({
+    // ALP-1253: a billing confirm holds its season's key while it finds a row
+    // and charges it. Taking the key of every season this member has a row for,
+    // oldest first and before anything else here, puts this deletion wholly
+    // before or wholly after a confirm. The rows are then read again, because a
+    // confirm this waited for may just have billed one.
+    const heldSeasons = await tx.memberSubscription.findMany({
       where: { memberId },
+      select: { seasonYear: true },
+      orderBy: { seasonYear: "asc" },
+    });
+    for (const { seasonYear } of heldSeasons) {
+      await lockSubscriptionBillingSeason(tx, seasonYear);
+    }
+    const subscriptions = await tx.memberSubscription.findMany({
+      where: { memberId, seasonYear: { in: heldSeasons.map(({ seasonYear }) => seasonYear) } },
       select: {
         id: true,
         seasonYear: true,
@@ -311,7 +328,7 @@ export async function flushMemberSubscriptionHistory(memberId: string): Promise<
       deletedCount: deletedSubscriptions.count,
       deactivatedLinkCount: deactivatedLinks.count,
     };
-  });
+  }, { timeout: SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS });
   if (outcome.deletedCount > 0) {
     await settleHostingCoverageAfterCommit({ limit: 50 });
   }

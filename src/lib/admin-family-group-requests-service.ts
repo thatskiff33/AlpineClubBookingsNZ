@@ -1,8 +1,9 @@
 import { exactContains } from "@/lib/prisma-exact-prefix";
 import { z } from "zod";
-import type { AgeTier } from "@prisma/client";
+import type { AgeTier, Prisma } from "@prisma/client";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import { UNUSABLE_PLACEHOLDER_PASSWORD_HASH } from "@/lib/password-hashing";
+import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import type { reviewFamilyGroupRequestSchema } from "@/lib/admin-membership-api/family-groups";
@@ -948,6 +949,7 @@ export async function reviewAdminFamilyGroupRequest(params: {
           affectedMemberId = created.id;
         }
 
+        let childParentLinkUpdate: Prisma.MemberUpdateInput | null = null;
         if (request.type === "CHILD_REQUEST" && childMemberForParentLink) {
           if (
             requesterForParentLink.active === false ||
@@ -1038,24 +1040,21 @@ export async function reviewAdminFamilyGroupRequest(params: {
             }
           }
 
-          await tx.member.update({
-            where: { id: childMemberForParentLink.id },
-            data: {
-              ...(!requesterAlreadyLinked
-                ? linkAsSecondary
-                  ? { secondaryParent: { connect: { id: request.requesterId } } }
-                  : { parent: { connect: { id: request.requesterId } } }
-                : {}),
-              inheritParentEmail: Boolean(resolvedInheritEmailFromId),
-              inheritEmailFrom: resolvedInheritEmailFromId
-                ? { connect: { id: resolvedInheritEmailFromId } }
-                : { disconnect: true },
-              // #2716: the CHOICE travels with the pointer on every write.
-              inheritEmailChoice: resolvedInheritEmailFromId
-                ? { connect: { id: resolvedInheritEmailFromId } }
-                : { disconnect: true },
-            },
-          });
+          childParentLinkUpdate = {
+            ...(!requesterAlreadyLinked
+              ? linkAsSecondary
+                ? { secondaryParent: { connect: { id: request.requesterId } } }
+                : { parent: { connect: { id: request.requesterId } } }
+              : {}),
+            inheritParentEmail: Boolean(resolvedInheritEmailFromId),
+            inheritEmailFrom: resolvedInheritEmailFromId
+              ? { connect: { id: resolvedInheritEmailFromId } }
+              : { disconnect: true },
+            // #2716: the CHOICE travels with the pointer on every write.
+            inheritEmailChoice: resolvedInheritEmailFromId
+              ? { connect: { id: resolvedInheritEmailFromId } }
+              : { disconnect: true },
+          };
         }
 
         if (request.type === "REMOVAL_REQUEST") {
@@ -1073,20 +1072,18 @@ export async function reviewAdminFamilyGroupRequest(params: {
             data: { billingFamilyGroupId: null },
           });
         } else {
-          await tx.familyGroupMember.upsert({
-            where: {
-              familyGroupId_memberId: {
-                familyGroupId: request.familyGroupId,
-                memberId: affectedMemberId,
-              },
-            },
-            create: {
-              familyGroupId: request.familyGroupId,
-              memberId: affectedMemberId,
-            },
-            update: {},
-            // Result discarded — narrow the implicit RETURNING (#2130 house rule).
-            select: { id: true },
+          // Before the member's own row is written, never after: this can wait
+          // for a family edit that goes on to update that row (ALP-1253).
+          await ensureFamilyGroupMember(tx, {
+            familyGroupId: request.familyGroupId,
+            memberId: affectedMemberId,
+          });
+        }
+
+        if (childParentLinkUpdate) {
+          await tx.member.update({
+            where: { id: affectedMemberId },
+            data: childParentLinkUpdate,
           });
         }
 

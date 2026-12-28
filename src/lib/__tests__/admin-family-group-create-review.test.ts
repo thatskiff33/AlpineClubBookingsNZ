@@ -736,7 +736,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
       secondaryDependents: [],
     } as any);
 
-    const txUpsert = vi.fn();
+    const txMembershipCreateMany = vi.fn().mockResolvedValue({ count: 1 });
     const txUpdate = vi.fn();
     const txMemberUpdate = vi.fn();
     const txExecuteRaw = vi.fn().mockResolvedValue(undefined);
@@ -798,7 +798,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
           update: txMemberUpdate,
         },
         memberPartnerLink: { findUnique: vi.fn().mockResolvedValue(null) },
-        familyGroupMember: { upsert: txUpsert },
+        familyGroupMember: { createMany: txMembershipCreateMany },
         familyGroupJoinRequest: { update: txUpdate },
       })
     );
@@ -823,11 +823,15 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
       text.includes("member-partner-link:"),
     )).toBe(true);
     expect(lockTexts[4]).toContain("MemberParentPartnerExclusion");
-    expect(txUpsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        // #2520: membership only — no `role` is written any more.
-        create: { familyGroupId: "fg-new", memberId: "child-1" },
-      })
+    expect(txMembershipCreateMany).toHaveBeenCalledWith({
+      // #2520: membership only — no `role` is written any more.
+      data: [{ familyGroupId: "fg-new", memberId: "child-1" }],
+      skipDuplicates: true,
+    });
+    // ALP-1253: the insert can wait for a family edit that then updates this
+    // member's row, so it comes before this save writes that row.
+    expect(txMembershipCreateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      txMemberUpdate.mock.invocationCallOrder[0],
     );
   });
 
@@ -865,7 +869,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
       } as any);
 
       const txMemberUpdate = vi.fn();
-      const txMembershipUpsert = vi.fn();
+      const txMembershipCreateMany = vi.fn().mockResolvedValue({ count: 1 });
       const txRequestUpdate = vi.fn();
       const txPartnerFind = vi.fn().mockResolvedValue({
         id: `link-${status.toLowerCase()}`,
@@ -900,7 +904,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
             update: txMemberUpdate,
           },
           memberPartnerLink: { findUnique: txPartnerFind },
-          familyGroupMember: { upsert: txMembershipUpsert },
+          familyGroupMember: { createMany: txMembershipCreateMany },
           familyGroupJoinRequest: { update: txRequestUpdate },
         }),
       );
@@ -925,7 +929,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
         select: { id: true },
       });
       expect(txMemberUpdate).not.toHaveBeenCalled();
-      expect(txMembershipUpsert).not.toHaveBeenCalled();
+      expect(txMembershipCreateMany).not.toHaveBeenCalled();
       expect(txRequestUpdate).not.toHaveBeenCalled();
       expect(logAudit).not.toHaveBeenCalled();
       expect(sendChildRequestApprovedEmail).not.toHaveBeenCalled();
@@ -947,7 +951,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
     const txMemberUpdate = vi.fn().mockRejectedValue({
       cause: { originalMessage: MEMBER_PARENT_PARTNER_EXCLUSION_DATABASE_MESSAGE },
     });
-    const txMembershipUpsert = vi.fn();
+    const txMembershipCreateMany = vi.fn().mockResolvedValue({ count: 1 });
     const txRequestUpdate = vi.fn();
     mockedPrisma.$transaction.mockImplementation(async (fn: any) => fn({
       $executeRaw: vi.fn().mockResolvedValue(undefined),
@@ -965,7 +969,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
         update: txMemberUpdate,
       },
       memberPartnerLink: { findUnique: vi.fn().mockResolvedValue(null) },
-      familyGroupMember: { upsert: txMembershipUpsert },
+      familyGroupMember: { createMany: txMembershipCreateMany },
       familyGroupJoinRequest: { update: txRequestUpdate },
     }));
 
@@ -976,8 +980,9 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
 
     expect(result.init?.status).toBe(409);
     expect(result.body).toEqual({ error: MEMBER_PARENT_PARTNER_CONFLICT_MESSAGE });
+    // The family insert precedes the refused write (ALP-1253); the refusal
+    // leaves the transaction, so PostgreSQL rolls the insert back with it.
     expect(txMemberUpdate).toHaveBeenCalledTimes(1);
-    expect(txMembershipUpsert).not.toHaveBeenCalled();
     expect(txRequestUpdate).not.toHaveBeenCalled();
     expect(logAudit).not.toHaveBeenCalled();
     expect(sendChildRequestApprovedEmail).not.toHaveBeenCalled();
@@ -1061,7 +1066,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
       } as any);
 
       const txMemberUpdate = vi.fn();
-      const txUpsert = vi.fn();
+      const txMembershipCreateMany = vi.fn().mockResolvedValue({ count: 1 });
       const txRequestUpdate = vi.fn();
       const txPartnerFind = vi.fn();
       mockedPrisma.$transaction.mockImplementation(async (fn: any) =>
@@ -1094,7 +1099,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
             update: txMemberUpdate,
           },
           memberPartnerLink: { findUnique: txPartnerFind },
-          familyGroupMember: { upsert: txUpsert },
+          familyGroupMember: { createMany: txMembershipCreateMany },
           familyGroupJoinRequest: { update: txRequestUpdate },
         })
       );
@@ -1114,7 +1119,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
       );
       expect(txPartnerFind).not.toHaveBeenCalled();
       expect(txMemberUpdate).not.toHaveBeenCalled();
-      expect(txUpsert).not.toHaveBeenCalled();
+      expect(txMembershipCreateMany).not.toHaveBeenCalled();
       expect(txRequestUpdate).not.toHaveBeenCalled();
       expect(logAudit).not.toHaveBeenCalled();
       expect(sendChildRequestApprovedEmail).not.toHaveBeenCalled();

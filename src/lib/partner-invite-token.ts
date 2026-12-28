@@ -1,5 +1,6 @@
 import "server-only";
 
+import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { hashActionToken, isActionTokenFormat } from "@/lib/action-tokens";
 import { logAudit } from "@/lib/audit";
@@ -203,32 +204,12 @@ export async function claimPartnerInviteToken(params: {
       return { outcome: "race_lost" };
     }
 
-    const existingMembership = await tx.familyGroupMember.findUnique({
-      where: {
-        familyGroupId_memberId: {
-          familyGroupId: token.familyGroupId,
-          memberId: member.id,
-        },
-      },
-      select: { id: true },
-    });
-    const alreadyMember = Boolean(existingMembership);
-
-    await tx.familyGroupMember.upsert({
-      where: {
-        familyGroupId_memberId: {
-          familyGroupId: token.familyGroupId,
-          memberId: member.id,
-        },
-      },
-      create: {
-        familyGroupId: token.familyGroupId,
-        memberId: member.id,
-      },
-      update: {},
-      // Result discarded — narrow the implicit RETURNING (#2130 house rule).
-      select: { id: true },
-    });
+    // Asked of the write itself, so a member removed at this moment is never
+    // recorded as already there and then quietly added (ALP-1253).
+    const alreadyMember = !(await ensureFamilyGroupMember(tx, {
+      familyGroupId: token.familyGroupId,
+      memberId: member.id,
+    }));
 
     // Record the join as an already-accepted ADULT_INVITE so the family-group
     // request history mirrors the registered-partner path — but only when we

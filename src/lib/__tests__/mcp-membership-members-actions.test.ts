@@ -23,7 +23,7 @@ const h = vi.hoisted(() => ({
     memberLodgeAccess: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
     lodge: { findMany: vi.fn() },
     auditLog: { create: vi.fn() },
-    familyGroupMember: { upsert: vi.fn() },
+    familyGroupMember: { createMany: vi.fn(async () => ({ count: 1 })) },
     membershipType: { findMany: vi.fn() },
     $transaction: vi.fn(),
   },

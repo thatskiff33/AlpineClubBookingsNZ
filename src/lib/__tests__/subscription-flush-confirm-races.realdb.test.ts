@@ -1,0 +1,235 @@
+/**
+ * Real-PostgreSQL proof of ALP-1253: changing a member's Xero link clears their
+ * unbilled subscription rows (`flushMemberSubscriptionHistory`) at the moment a
+ * billing confirm is charging them.
+ *
+ * The clear-up took no lock, so each case below failed one of the two saves:
+ *
+ * - it deleted the row between the reads the confirm's empty-update `upsert` is
+ *   made of, and the whole confirm rolled back (P2025);
+ * - it deleted a row whose charge the confirm was adding, and either the confirm
+ *   rolled back on the charge's foreign key or the clear-up was refused;
+ * - it chose a row as unbilled just before the confirm billed it, and the
+ *   clear-up failed on that same key.
+ *
+ * It now holds the season key the confirm holds. Whichever goes first, both
+ * save and a billed member keeps the subscription row their charge points to.
+ *
+ * It owns and cleans its `race-1253b-` rows on the guarded, disposable loopback
+ * PostgreSQL (#1881) and restores the club singletons it changes. No case
+ * reaches Xero: a confirm only queues the invoice.
+ */
+import type { PrismaClient } from "@prisma/client";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { untilBlockedBy } from "./support/race-lock-waits";
+import { gateStatements } from "./support/race-statement-gate";
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+/** Longer than Prisma's default 5 s interactive-transaction budget. */
+const PAST_DEFAULT_TRANSACTION_BUDGET_MS = 6_500;
+
+const PREFIX = "race-1253b-";
+const OFFICER = `${PREFIX}officer`;
+const MEMBER = `${PREFIX}member`;
+const TYPE_ID = `${PREFIX}type`;
+const FEE_ID = `${PREFIX}fee`;
+const SEASON_YEAR = 2026;
+const YEAR_END_MONTH = 3;
+const MAPPING_KEY = "subscriptionIncome";
+const FEE_CENTS = 12_000;
+const owned = { startsWith: PREFIX };
+
+let prisma: PrismaClient;
+let billing: typeof import("@/lib/membership-subscription-billing");
+let seasonLock: typeof import("@/lib/subscription-billing-season-lock");
+let sync: typeof import("@/lib/xero-membership-sync");
+let createdMapping = false;
+let priorXeroModule: { xeroIntegration: boolean } | null = null;
+
+async function deleteFixtures() {
+  const charges = await prisma.membershipSubscriptionCharge.findMany({ where: { recipientMemberId: owned }, select: { id: true } });
+  const chargeIds = charges.map((charge) => charge.id);
+  await prisma.auditLog.deleteMany({ where: { OR: [{ memberId: owned }, { subjectMemberId: owned }] } });
+  await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "MembershipSubscriptionCharge", localId: { in: chargeIds } } });
+  await prisma.membershipSubscriptionChargeComponent.deleteMany({ where: { chargeId: { in: chargeIds } } });
+  await prisma.membershipSubscriptionChargeCoverage.deleteMany({ where: { chargeId: { in: chargeIds } } });
+  await prisma.membershipSubscriptionCharge.deleteMany({ where: { id: { in: chargeIds } } });
+  await prisma.memberSubscription.deleteMany({ where: { memberId: owned } });
+  await prisma.seasonalMembershipAssignment.deleteMany({ where: { memberId: owned } });
+  await prisma.membershipAnnualFeeComponent.deleteMany({ where: { membershipAnnualFeeId: FEE_ID } });
+  await prisma.membershipAnnualFee.deleteMany({ where: { id: FEE_ID } });
+  await prisma.membershipType.deleteMany({ where: { id: TYPE_ID } });
+  await prisma.member.deleteMany({ where: { id: owned } });
+}
+
+/** One member who owes this season's fee, with an unbilled row for it. */
+async function seedUnbilledMember() {
+  for (const id of [OFFICER, MEMBER]) {
+    await prisma.member.create({
+      data: { id, email: `${id}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Billing", lastName: id.replace(PREFIX, ""), ageTier: "ADULT" },
+      select: { id: true },
+    });
+  }
+  await prisma.membershipType.create({
+    data: { id: TYPE_ID, key: `${PREFIX}required`, name: "Race 1253 Required", subscriptionBehavior: "REQUIRED" },
+  });
+  await prisma.membershipAnnualFee.create({
+    data: {
+      id: FEE_ID, membershipTypeId: TYPE_ID, ageTier: null, amountCents: FEE_CENTS, billingBasis: "PER_MEMBER", prorationRule: "NONE",
+      effectiveFrom: new Date("2026-04-01T00:00:00.000Z"),
+      components: { create: [{ label: "Subscription", amountCents: FEE_CENTS, prorate: false }] },
+    },
+  });
+  await prisma.seasonalMembershipAssignment.create({ data: { memberId: MEMBER, seasonYear: SEASON_YEAR, membershipTypeId: TYPE_ID } });
+  await prisma.memberSubscription.create({ data: { memberId: MEMBER, seasonYear: SEASON_YEAR, status: "NOT_INVOICED" } });
+}
+
+/** A confirm of the bill an officer is looking at now. */
+async function preparedConfirm() {
+  const preview = await billing.buildSubscriptionBillingPreview({
+    seasonYear: SEASON_YEAR,
+    decisionDate: new Date("2026-07-01T00:00:00.000Z"),
+    memberIds: [MEMBER],
+    yearEndMonth: YEAR_END_MONTH,
+  });
+  expect(preview.entries).toHaveLength(1);
+  return () => billing.confirmSubscriptionBillingPreview({
+    preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH", confirmedByMemberId: OFFICER,
+  });
+}
+
+/** The member's season row and the active charges that point to it. */
+async function billed() {
+  const rows = await prisma.memberSubscription.findMany({
+    where: { memberId: MEMBER },
+    select: { seasonYear: true, chargeCoverage: { where: { releasedAt: null }, select: { charge: { select: { status: true, chargedAmountCents: true } } } } },
+  });
+  return rows.map((row) => ({ seasonYear: row.seasonYear, charges: row.chargeCoverage.map((coverage) => coverage.charge) }));
+}
+
+const BILLED_ONCE = [{ seasonYear: SEASON_YEAR, charges: [{ status: "QUEUED", chargedAmountCents: FEE_CENTS }] }];
+
+/** The outcome of a promise whose rejection may land before it is awaited. */
+const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unknown) => error);
+
+(RUN ? describe : describe.skip)("clearing a member's unbilled subscription rows while billing charges them — real PostgreSQL (ALP-1253)", () => {
+  let gates: ReturnType<typeof gateStatements>;
+
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(RACE_DB_URL, "Subscription flush and confirm race");
+    process.env.DATABASE_URL = RACE_DB_URL;
+    ({ prisma } = await import("@/lib/prisma"));
+    billing = await import("@/lib/membership-subscription-billing");
+    seasonLock = await import("@/lib/subscription-billing-season-lock");
+    sync = await import("@/lib/xero-membership-sync");
+    // INV-INT-040: subscription invoicing refuses while the Xero module is off.
+    priorXeroModule = await prisma.clubModuleSettings.findUnique({ where: { id: "default" }, select: { xeroIntegration: true } });
+    await prisma.clubModuleSettings.upsert({
+      where: { id: "default" }, create: { id: "default", xeroIntegration: true }, update: { xeroIntegration: true }, select: { id: true },
+    });
+    if (!(await prisma.xeroAccountMapping.findUnique({ where: { key: MAPPING_KEY } }))) {
+      await prisma.xeroAccountMapping.create({ data: { key: MAPPING_KEY, code: "203" } });
+      createdMapping = true;
+    }
+  });
+
+  beforeEach(async () => {
+    await deleteFixtures();
+    await seedUnbilledMember();
+    gates = gateStatements();
+  });
+
+  afterEach(() => gates.restore());
+
+  afterAll(async () => {
+    if (!prisma) return;
+    await deleteFixtures();
+    if (createdMapping) await prisma.xeroAccountMapping.deleteMany({ where: { key: MAPPING_KEY } });
+    if (priorXeroModule) await prisma.clubModuleSettings.update({ where: { id: "default" }, data: priorXeroModule, select: { id: true } });
+    else await prisma.clubModuleSettings.deleteMany({ where: { id: "default" } });
+  });
+
+  it("the confirm is part-way through its upsert: the clear-up waits, then keeps the row it billed", async () => {
+    const confirm = await preparedConfirm();
+    // The upsert's own read is the only one that asks for this one member and season by equality.
+    const upserting = gates.hold("after", ({ text, values }) =>
+      text.startsWith("SELECT") && text.includes('FROM "public"."MemberSubscription"') && text.includes('"seasonYear" = ') &&
+      text.includes('"memberId" = ') && values.includes(MEMBER));
+    const confirmed = settled(confirm());
+    const confirmPid = await upserting.reached;
+
+    const flushed = sync.flushMemberSubscriptionHistory(MEMBER);
+    const flushOutcome = settled(flushed);
+    await Promise.race([untilBlockedBy(prisma, [confirmPid]), flushOutcome]);
+    upserting.release();
+
+    expect(await Promise.all([flushOutcome, confirmed])).toEqual(["saved", "saved"]);
+    expect(await flushed).toEqual({ seasonYears: [SEASON_YEAR], deletedCount: 0, deactivatedLinkCount: 0 });
+    expect(await billed()).toEqual(BILLED_ONCE);
+  });
+
+  it.each([
+    ["has just deleted the row", "after"],
+    ["is about to commit the deletion", "before"],
+  ] as const)("the clear-up %s: the confirm waits, then bills on a new row", async (_point, when) => {
+    const confirm = await preparedConfirm();
+    let deleter: number | null = null;
+    const deleting = gates.hold(when, ({ text, pid }) => {
+      const isDelete = text.startsWith("DELETE") && text.includes('"MemberSubscription"');
+      if (isDelete) deleter = pid;
+      return when === "after" ? isDelete : text === "COMMIT" && pid === deleter;
+    });
+    const flushed = settled(sync.flushMemberSubscriptionHistory(MEMBER));
+    const flushPid = await deleting.reached;
+
+    const confirmed = settled(confirm());
+    await untilBlockedBy(prisma, [flushPid]);
+    deleting.release();
+
+    expect(await Promise.all([flushed, confirmed])).toEqual(["saved", "saved"]);
+    expect(await billed()).toEqual(BILLED_ONCE);
+  });
+
+  it("the clear-up has read the row as unbilled but not deleted it: the confirm waits, then bills on a new row", async () => {
+    const confirm = await preparedConfirm();
+    const choosing = gates.hold("after", ({ text }) => text.startsWith("SELECT") && text.includes('FROM "public"."MembershipSubscriptionChargeCoverage"'));
+    const flushed = settled(sync.flushMemberSubscriptionHistory(MEMBER));
+    const flushPid = await choosing.reached;
+
+    const confirmed = settled(confirm());
+    await Promise.race([untilBlockedBy(prisma, [flushPid]), confirmed]);
+    choosing.release();
+
+    expect(await Promise.all([flushed, confirmed])).toEqual(["saved", "saved"]);
+    expect(await billed()).toEqual(BILLED_ONCE);
+  });
+
+  it("a clear-up queued behind the season key for longer than Prisma's default 5 s still commits", async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let held!: (pid: number) => void;
+    const holder = new Promise<number>((resolve) => (held = resolve));
+    const holding = prisma.$transaction(async (tx) => {
+      await seasonLock.lockSubscriptionBillingSeason(tx, SEASON_YEAR);
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      held(pid);
+      await released;
+    }, { timeout: 30_000 });
+    const holderPid = await holder;
+
+    const flushed = settled(sync.flushMemberSubscriptionHistory(MEMBER));
+    await Promise.race([
+      untilBlockedBy(prisma, [holderPid]),
+      flushed.then(() => { throw new Error("the clear-up did not wait for the season key"); }),
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, PAST_DEFAULT_TRANSACTION_BUDGET_MS));
+    release();
+    await holding;
+
+    expect(await flushed).toBe("saved");
+    expect(await billed()).toEqual([]);
+  });
+});

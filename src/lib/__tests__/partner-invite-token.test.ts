@@ -177,29 +177,27 @@ describe("claimPartnerInviteToken", () => {
   ) {
     const txGroupCount = vi.fn().mockResolvedValue(groupCount);
     const txUpdateMany = vi.fn().mockResolvedValue({ count: updateCount });
-    const txMemberFindUnique = vi
+    const txMemberCreateMany = vi
       .fn()
-      .mockResolvedValue(alreadyMember ? { id: "fgm1" } : null);
-    const txMemberUpsert = vi.fn().mockResolvedValue({});
+      .mockResolvedValue({ count: alreadyMember ? 0 : 1 });
     const txRequestCreate = vi.fn().mockResolvedValue({ id: "req1" });
     vi.mocked(prisma.$transaction).mockImplementation(async (fn: unknown) =>
       (fn as (tx: unknown) => Promise<unknown>)({
         partnerInviteToken: { updateMany: txUpdateMany },
         familyGroupMember: {
           count: txGroupCount,
-          findUnique: txMemberFindUnique,
-          upsert: txMemberUpsert,
+          createMany: txMemberCreateMany,
         },
         familyGroupJoinRequest: { create: txRequestCreate },
       })
     );
-    return { txGroupCount, txUpdateMany, txMemberUpsert, txRequestCreate };
+    return { txGroupCount, txUpdateMany, txMemberCreateMany, txRequestCreate };
   }
 
   it("files and accepts an ADULT_INVITE and consumes the token", async () => {
     vi.mocked(prisma.partnerInviteToken.findUnique).mockResolvedValue(tokenRow() as never);
     vi.mocked(prisma.member.findUnique).mockResolvedValue(memberRow() as never);
-    const { txUpdateMany, txMemberUpsert, txRequestCreate } = wireClaimTransaction();
+    const { txUpdateMany, txMemberCreateMany, txRequestCreate } = wireClaimTransaction();
 
     const result = await claimPartnerInviteToken({
       rawToken: RAW_TOKEN,
@@ -216,12 +214,11 @@ describe("claimPartnerInviteToken", () => {
       where: { id: "pit1", confirmedAt: null },
       data: { confirmedAt: NOW },
     });
-    expect(txMemberUpsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        // #2520: membership only — the retired `role` is not written.
-        create: { familyGroupId: "fg1", memberId: "member1" },
-      })
-    );
+    expect(txMemberCreateMany).toHaveBeenCalledWith({
+      // #2520: membership only — the retired `role` is not written.
+      data: [{ familyGroupId: "fg1", memberId: "member1" }],
+      skipDuplicates: true,
+    });
     expect(txRequestCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         familyGroupId: "fg1",
@@ -290,23 +287,23 @@ describe("claimPartnerInviteToken", () => {
   it("rejects a claim into a still-memberless (unapproved) group without consuming the token", async () => {
     vi.mocked(prisma.partnerInviteToken.findUnique).mockResolvedValue(tokenRow() as never);
     vi.mocked(prisma.member.findUnique).mockResolvedValue(memberRow() as never);
-    const { txUpdateMany, txMemberUpsert } = wireClaimTransaction({ groupCount: 0 });
+    const { txUpdateMany, txMemberCreateMany } = wireClaimTransaction({ groupCount: 0 });
 
     const result = await claimPartnerInviteToken({ rawToken: RAW_TOKEN, memberId: "member1" });
     expect(result).toMatchObject({ ok: false, status: 409 });
     // Liveness check is inside the tx and runs before the consume guard.
     expect(txUpdateMany).not.toHaveBeenCalled();
-    expect(txMemberUpsert).not.toHaveBeenCalled();
+    expect(txMemberCreateMany).not.toHaveBeenCalled();
   });
 
   it("treats a lost single-use race as already used and writes nothing", async () => {
     vi.mocked(prisma.partnerInviteToken.findUnique).mockResolvedValue(tokenRow() as never);
     vi.mocked(prisma.member.findUnique).mockResolvedValue(memberRow() as never);
-    const { txMemberUpsert, txRequestCreate } = wireClaimTransaction({ updateCount: 0 });
+    const { txMemberCreateMany, txRequestCreate } = wireClaimTransaction({ updateCount: 0 });
 
     const result = await claimPartnerInviteToken({ rawToken: RAW_TOKEN, memberId: "member1" });
     expect(result).toMatchObject({ ok: false, status: 409 });
-    expect(txMemberUpsert).not.toHaveBeenCalled();
+    expect(txMemberCreateMany).not.toHaveBeenCalled();
     expect(txRequestCreate).not.toHaveBeenCalled();
   });
 

@@ -1549,7 +1549,7 @@ describe("Admin Family Group Join Requests", () => {
         secondaryDependents: [],
       } as any);
 
-      const txUpsert = vi.fn();
+      const txMembershipCreateMany = vi.fn().mockResolvedValue({ count: 1 });
       const txUpdate = vi.fn();
       const txMemberUpdate = vi.fn();
       mockedPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<unknown>) =>
@@ -1610,7 +1610,7 @@ describe("Admin Family Group Join Requests", () => {
             update: txMemberUpdate,
           },
             memberPartnerLink: { findUnique: vi.fn().mockResolvedValue(null) },
-          familyGroupMember: { upsert: txUpsert },
+          familyGroupMember: { createMany: txMembershipCreateMany },
           familyGroupJoinRequest: { update: txUpdate },
         })
       );
@@ -1638,21 +1638,10 @@ describe("Admin Family Group Join Requests", () => {
           inheritEmailChoice: { connect: { id: "parent-1" } },
         }),
       });
-      expect(txUpsert).toHaveBeenCalledWith({
-        where: {
-          familyGroupId_memberId: {
-            familyGroupId: "fg1",
-            memberId: "child-1",
-          },
-        },
-        // #2520: membership only — the retired `role` is not written. `select`
-        // narrows the write's implicit RETURNING (#2130 house rule).
-        create: {
-          familyGroupId: "fg1",
-          memberId: "child-1",
-        },
-        update: {},
-        select: { id: true },
+      expect(txMembershipCreateMany).toHaveBeenCalledWith({
+        // #2520: membership only — the retired `role` is not written.
+        data: [{ familyGroupId: "fg1", memberId: "child-1" }],
+        skipDuplicates: true,
       });
       expect(txUpdate).toHaveBeenCalledWith({
         where: { id: "req-child-1" },
@@ -1725,7 +1714,7 @@ describe("Admin Family Group Join Requests", () => {
               ...extra,
             },
             memberPartnerLink: { findUnique: vi.fn().mockResolvedValue(null) },
-          familyGroupMember: { upsert: vi.fn() },
+          familyGroupMember: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
           familyGroupJoinRequest: { update: vi.fn() },
         })
       );
@@ -1926,7 +1915,7 @@ describe("Admin Family Group Join Requests", () => {
       );
 
       const txMemberCreate = vi.fn().mockResolvedValue({ id: "child-created" });
-      const txUpsert = vi.fn();
+      const txMembershipCreateMany = vi.fn().mockResolvedValue({ count: 1 });
       const txUpdate = vi.fn();
       mockedPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<unknown>) =>
         callback({
@@ -1939,7 +1928,7 @@ describe("Admin Family Group Join Requests", () => {
             // against the four-generation cap before inserting the child.
             findMany: vi.fn().mockResolvedValue([]),
           },
-          familyGroupMember: { upsert: txUpsert },
+          familyGroupMember: { createMany: txMembershipCreateMany },
           familyGroupJoinRequest: { update: txUpdate },
         })
       );
@@ -1978,21 +1967,10 @@ describe("Admin Family Group Join Requests", () => {
         }),
         select: { id: true },
       });
-      expect(txUpsert).toHaveBeenCalledWith({
-        where: {
-          familyGroupId_memberId: {
-            familyGroupId: "fg1",
-            memberId: "child-created",
-          },
-        },
-        // #2520: membership only — the retired `role` is not written. `select`
-        // narrows the write's implicit RETURNING (#2130 house rule).
-        create: {
-          familyGroupId: "fg1",
-          memberId: "child-created",
-        },
-        update: {},
-        select: { id: true },
+      expect(txMembershipCreateMany).toHaveBeenCalledWith({
+        // #2520: membership only — the retired `role` is not written.
+        data: [{ familyGroupId: "fg1", memberId: "child-created" }],
+        skipDuplicates: true,
       });
       expect(txUpdate).toHaveBeenCalledWith({
         where: { id: "req-child-create" },
@@ -2353,7 +2331,7 @@ describe("Admin Family Group Join Requests", () => {
               memberPartnerLink: {
                 findUnique: vi.fn().mockResolvedValue(null),
               },
-            familyGroupMember: { upsert: vi.fn() },
+            familyGroupMember: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
             familyGroupJoinRequest: { update: txUpdate },
           })
         );

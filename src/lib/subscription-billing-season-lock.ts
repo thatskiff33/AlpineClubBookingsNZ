@@ -10,8 +10,8 @@ export const SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS = 60_000;
 
 /**
  * The budget for a transaction that WAITS on the season key — the liability
- * settings save, the post-import clear-up (#5190) and the billing exceptions
- * refresh (#5458). Prisma's timeout counts the wait, so it must outlast a
+ * settings save, the post-import clear-up (#5190), the billing exceptions
+ * refresh (#5458) and the Xero-link history flush (ALP-1253). Prisma's timeout counts the wait, so it must outlast a
  * confirm's whole hold plus the waiter's own work; with the default 5 s an
  * opt-in during a long confirm would fail with P2028. The refresh's own work is
  * a whole-club preview, so a confirm queued behind it can in turn run out of
@@ -28,8 +28,10 @@ export const SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS =
  * re-preview a season, and the liability clear-up
  * (`clearStaleNotRequiredRows`) holds it while it rewrites that season's stale
  * `NOT_REQUIRED` rows, so a confirm either sees the club's liability rule and
- * rows from before a change or from after it — never half of each. Writer index
- * and counterpart analysis: docs/CONCURRENCY_AND_LOCKING.md.
+ * rows from before a change or from after it — never half of each. A flush of a
+ * member's unbilled rows (`flushMemberSubscriptionHistory`) holds it too, so a
+ * confirm never charges a row that is being deleted. Writer index and
+ * counterpart analysis: docs/CONCURRENCY_AND_LOCKING.md.
  */
 export async function lockSubscriptionBillingSeason(
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,

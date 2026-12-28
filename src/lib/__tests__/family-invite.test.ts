@@ -6,7 +6,7 @@ vi.mock("@/lib/prisma", () => ({
     member: { count: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() },
     familyGroup: { findUnique: vi.fn() },
     familyGroupJoinRequest: { findFirst: vi.fn(), create: vi.fn(), findMany: vi.fn(), update: vi.fn() },
-    familyGroupMember: { upsert: vi.fn() },
+    familyGroupMember: { createMany: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -233,13 +233,12 @@ describe("PUT /api/members/family/invitations", () => {
       familyGroup: { id: "g1", name: "Smith Family" },
       requester: { id: "adult1", firstName: "Jane", lastName: "Doe", email: "jane@test.com" },
     } as any);
-    vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
-      const tx = {
-        familyGroupMember: { upsert: vi.fn() },
-        familyGroupJoinRequest: { update: vi.fn() },
-      };
-      return fn(tx);
-    });
+    // ALP-1253: only `createMany`, so a non-atomic upsert cannot come back.
+    const tx = {
+      familyGroupMember: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      familyGroupJoinRequest: { update: vi.fn() },
+    };
+    vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => fn(tx));
     vi.mocked(prisma.member.findUnique).mockResolvedValue({
       firstName: "Bob", lastName: "Smith",
     } as any);
@@ -248,6 +247,10 @@ describe("PUT /api/members/family/invitations", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.message).toMatch(/joined.*Smith Family/i);
+    expect(tx.familyGroupMember.createMany).toHaveBeenCalledWith({
+      data: [{ familyGroupId: "g1", memberId: "adult2" }],
+      skipDuplicates: true,
+    });
   });
 
   it("declines an invitation", async () => {

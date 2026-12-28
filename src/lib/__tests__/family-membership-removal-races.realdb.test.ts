@@ -1,0 +1,241 @@
+/**
+ * Real-PostgreSQL proof of ALP-1253: a family edit that removes a member at the
+ * moment somebody adds them to the same family.
+ *
+ * The four doors that add a member who may already be in the family (an accepted
+ * invitation, a claimed partner invitation, a linked dependant, an approved
+ * child request) used an `upsert` with an empty `update`. Prisma runs that as
+ * separate reads, so a removal committing between them failed the whole save.
+ * Each door is raced against the real family edit in both orders:
+ *
+ * - the add decides first: it saves, then the removal takes the member out;
+ * - the removal runs first: the add waits for it, then puts the member back.
+ *   The member had chosen this family for billing, so the edit still has their
+ *   own row to update after it removed the membership: an add that waited while
+ *   holding that row would be a deadlock.
+ *
+ * Only the session is a double. The suite owns and cleans its `race-1253f-`
+ * rows on the guarded, disposable loopback PostgreSQL (#1881).
+ */
+import { NextRequest } from "next/server";
+import type { PrismaClient } from "@prisma/client";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { issueActionToken } from "@/lib/action-tokens";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { untilBlockedBy } from "./support/race-lock-waits";
+import { raceSession } from "./support/race-session-double";
+import { gateStatements } from "./support/race-statement-gate";
+
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+
+const PREFIX = "race-1253f-";
+const OFFICER = `${PREFIX}officer`;
+const PARENT = `${PREFIX}parent`;
+const ADULT = `${PREFIX}adult`;
+const CHILD = `${PREFIX}child`;
+const GROUP = `${PREFIX}group`;
+const REQUEST = `${PREFIX}request`;
+const owned = { startsWith: PREFIX };
+
+let prisma: PrismaClient;
+
+async function deleteFixtures() {
+  await prisma.auditLog.deleteMany({
+    where: { OR: [{ memberId: owned }, { actorMemberId: owned }, { subjectMemberId: owned }, { targetId: owned }] },
+  });
+  await prisma.emailLog.deleteMany({ where: { to: owned } });
+  await prisma.familyGroup.deleteMany({ where: { id: GROUP } });
+  await prisma.memberAccessRole.deleteMany({ where: { memberId: owned } });
+  await prisma.member.updateMany({ where: { id: owned }, data: { parentMemberId: null, inheritEmailFromId: null, inheritEmailChoiceId: null } });
+  await prisma.member.deleteMany({ where: { id: owned } });
+}
+
+async function seedFamily() {
+  const member = (id: string, ageTier: "ADULT" | "CHILD") =>
+    prisma.member.create({
+      data: {
+        id, email: `${id}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Family", lastName: id.replace(PREFIX, ""),
+        ageTier, active: true, canLogin: ageTier === "ADULT",
+      },
+      select: { id: true },
+    });
+  await member(OFFICER, "ADULT");
+  await prisma.memberAccessRole.create({ data: { memberId: OFFICER, role: "ADMIN" } });
+  await member(PARENT, "ADULT");
+  await member(ADULT, "ADULT");
+  await member(CHILD, "CHILD");
+  await prisma.familyGroup.create({ data: { id: GROUP, name: "Race 1253" }, select: { id: true } });
+  await prisma.familyGroupMember.createMany({
+    data: [PARENT, ADULT, CHILD].map((memberId) => ({ familyGroupId: GROUP, memberId })),
+  });
+  await prisma.member.updateMany({ where: { id: { in: [ADULT, CHILD] } }, data: { billingFamilyGroupId: GROUP } });
+}
+
+/** The doors that add a member to a family. Each resolves once the save has committed. */
+const DOORS: Array<{ door: string; memberId: string; prepare: () => Promise<() => Promise<unknown>> }> = [
+  {
+    door: "an accepted invitation",
+    memberId: ADULT,
+    prepare: async () => {
+      await prisma.familyGroupJoinRequest.create({
+        data: { id: REQUEST, familyGroupId: GROUP, requesterId: PARENT, type: "ADULT_INVITE", invitedMemberId: ADULT },
+        select: { id: true },
+      });
+      const { PUT } = await import("@/app/api/members/family/invitations/route");
+      return async () => {
+        raceSession.current = { user: { id: ADULT, role: "USER", accessRoles: [], canLogin: true } };
+        const answered = PUT(new NextRequest("http://localhost/api/members/family/invitations", {
+          method: "PUT", body: JSON.stringify({ invitationId: REQUEST, action: "accept" }), headers: { "content-type": "application/json" },
+        }));
+        const response = await answered;
+        expect(response.status, await response.clone().text()).toBe(200);
+        expect(await requestStatus()).toBe("APPROVED");
+      };
+    },
+  },
+  {
+    door: "a claimed partner invitation",
+    memberId: ADULT,
+    prepare: async () => {
+      const issued = issueActionToken();
+      await prisma.partnerInviteToken.create({
+        data: {
+          tokenHash: issued.tokenHash, familyGroupId: GROUP, invitedEmail: `${ADULT}@example.invalid`, createdById: PARENT,
+          expiresAt: new Date("2026-08-01T00:00:00.000Z"),
+        },
+      });
+      const { claimPartnerInviteToken } = await import("@/lib/partner-invite-token");
+      return async () => {
+        expect(await claimPartnerInviteToken({ rawToken: issued.token, memberId: ADULT })).toMatchObject({ ok: true });
+      };
+    },
+  },
+  {
+    door: "a linked dependant",
+    memberId: CHILD,
+    prepare: async () => {
+      const { POST } = await import("@/app/api/admin/members/[id]/dependents/link/route");
+      return async () => {
+        raceSession.current = OFFICER_SESSION;
+        const response = await POST(new NextRequest(`http://localhost/api/admin/members/${PARENT}/dependents/link`, {
+          method: "POST", body: JSON.stringify({ memberId: CHILD, addToFamilyGroupIds: [GROUP], inheritEmail: false, disableLogin: false }),
+          headers: { "content-type": "application/json" },
+        }), { params: Promise.resolve({ id: PARENT }) });
+        expect(response.status, await response.clone().text()).toBeLessThan(300);
+        expect(await prisma.member.findUniqueOrThrow({ where: { id: CHILD }, select: { parentMemberId: true } })).toEqual({ parentMemberId: PARENT });
+      };
+    },
+  },
+  {
+    door: "an approved child request",
+    memberId: CHILD,
+    prepare: async () => {
+      await prisma.familyGroupJoinRequest.create({
+        data: { id: REQUEST, familyGroupId: GROUP, requesterId: PARENT, type: "CHILD_REQUEST", childFirstName: "Family", childLastName: "child" },
+        select: { id: true },
+      });
+      const { reviewAdminFamilyGroupRequest } = await import("@/lib/admin-family-group-requests-service");
+      return async () => {
+        const answer = await reviewAdminFamilyGroupRequest({
+          adminMemberId: OFFICER,
+          data: { requestId: REQUEST, action: "approve", linkedMemberId: CHILD, inheritEmailFromId: "", notifyMember: false },
+        });
+        expect(answer.init?.status ?? 200, JSON.stringify(answer.body)).toBe(200);
+        expect(await requestStatus()).toBe("APPROVED");
+      };
+    },
+  },
+];
+
+const OFFICER_SESSION = { user: { id: OFFICER, role: "ADMIN" } };
+
+async function requestStatus() {
+  return (await prisma.familyGroupJoinRequest.findUniqueOrThrow({ where: { id: REQUEST }, select: { status: true } })).status;
+}
+
+/** The officer saves the family without `memberId`: the real admin edit. */
+async function removeFromFamily(memberId: string) {
+  const { PUT } = await import("@/app/api/admin/family-groups/[id]/route");
+  raceSession.current = OFFICER_SESSION;
+  const response = await PUT(new NextRequest(`http://localhost/api/admin/family-groups/${GROUP}`, {
+    method: "PUT", body: JSON.stringify({ memberIds: [PARENT, ADULT, CHILD].filter((id) => id !== memberId) }),
+    headers: { "content-type": "application/json" },
+  }), { params: Promise.resolve({ id: GROUP }) });
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+
+async function inFamily(memberId: string) {
+  return (await prisma.familyGroupMember.count({ where: { familyGroupId: GROUP, memberId } })) === 1;
+}
+
+async function billingFamily(memberId: string) {
+  return (await prisma.member.findUniqueOrThrow({ where: { id: memberId }, select: { billingFamilyGroupId: true } })).billingFamilyGroupId;
+}
+
+/** The outcome of a promise whose rejection may land before it is awaited. */
+const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unknown) => error);
+
+(RUN ? describe : describe.skip)("adding a member while a family edit removes them — real PostgreSQL (ALP-1253)", () => {
+  let gates: ReturnType<typeof gateStatements>;
+
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(RACE_DB_URL, "Family membership removal race");
+    process.env.DATABASE_URL = RACE_DB_URL;
+    ({ prisma } = await import("@/lib/prisma"));
+  });
+
+  beforeEach(async () => {
+    await deleteFixtures();
+    await seedFamily();
+    gates = gateStatements();
+  });
+
+  afterEach(() => {
+    gates.restore();
+    raceSession.current = null;
+  });
+
+  afterAll(async () => {
+    if (prisma) await deleteFixtures();
+  });
+
+  it.each(DOORS)("$door decides first, the removal commits before it saves: it still saves, and the member is out", async ({ memberId, prepare }) => {
+    const add = await prepare();
+    const decided = gates.hold("after", ({ text, values }) =>
+      text.includes('"FamilyGroupMember"') && values.includes(GROUP) && values.includes(memberId));
+    const added = settled(add());
+    await decided.reached;
+
+    await removeFromFamily(memberId);
+    decided.release();
+
+    expect(await added).toBe("saved");
+    expect(await inFamily(memberId)).toBe(false);
+    expect(await billingFamily(memberId)).toBeNull();
+  });
+
+  it.each(DOORS)("the removal runs first, $door waits for it: both save, and the member is back in the family", async ({ memberId, prepare }) => {
+    const add = await prepare();
+    const removing = gates.hold("after", ({ text, values }) =>
+      text.startsWith("DELETE") && text.includes('"FamilyGroupMember"') && values.includes(memberId));
+    const removed = settled(removeFromFamily(memberId));
+    const removalPid = await removing.reached;
+
+    const added = settled(add());
+    await Promise.race([
+      untilBlockedBy(prisma, [removalPid]),
+      added.then((early) => { throw new Error(`the add did not wait for the removal: ${String(early)}`); }),
+    ]);
+    removing.release();
+
+    expect(await removed).toBe("saved");
+    expect(await added).toBe("saved");
+    expect(await inFamily(memberId)).toBe(true);
+    // The removal still cleared the member's billing choice; being added back does not restore it.
+    expect(await billingFamily(memberId)).toBeNull();
+  });
+});
