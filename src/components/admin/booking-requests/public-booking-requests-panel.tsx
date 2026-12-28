@@ -4,7 +4,7 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { adminHref } from "@/lib/admin-hubs";
 import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
-import { approvalResultNotice } from "@/components/admin/booking-requests/approval-result-notice";
+import { approvalResultNotice, STAYS_UNTIL_CLOSED } from "@/components/admin/booking-requests/approval-result-notice";
 import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 import Link from "next/link";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -1296,9 +1296,7 @@ export function PublicBookingRequestsPanel({
       }
       const notice = approvalResultNotice(data, format);
       if (notice.tone === "warning") {
-        // It names bookings to sort out, too much to read before an ordinary
-        // toast closes, so it stays until the officer closes it (ALP-1143).
-        toast.warning(notice.message, { duration: Infinity, closeButton: true });
+        toast.warning(notice.message, STAYS_UNTIL_CLOSED);
       } else {
         toast.success(notice.message);
       }

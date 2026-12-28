@@ -249,6 +249,8 @@ export const EDIT_DOOR_BOOKING_INCLUDE = {
   // `isUnpaidConfirmedWholeLodge` reads them to tell an abandoned card attempt
   // from a capture (`INV-PAY-143`).
   payment: { include: { transactions: { orderBy: [...LEDGER_ROWS_OLDEST_FIRST] } } },
+  // ALP-1255: an unpaid booking that came from an approved request keeps its beds.
+  originBookingRequest: { select: { id: true } },
   // #3369: the owner is a member OR an organisation; read it via bookingOwner().
   member: true,
   organisation: { select: { name: true, email: true } },

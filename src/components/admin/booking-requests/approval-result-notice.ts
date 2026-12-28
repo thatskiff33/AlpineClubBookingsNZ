@@ -18,12 +18,67 @@ type ApprovalAnswer<Type extends AdminBookingRequestApprovalAnswer["type"]> = Ex
 const REASON_NOT_GIVEN = "xero_off";
 
 /**
- * What the officer is told once an approval is saved. A warning only when there
- * are bookings to sort out, or they could not be checked.
+ * What the officer is told once a decision is saved. A warning only when there
+ * is something left to sort out, or it could not be checked.
  */
 export interface ApprovalResultNotice {
   tone: "success" | "warning";
   message: string;
+}
+
+/**
+ * Toast options for a warning. It names something to sort out, too much to read
+ * before an ordinary toast closes, so it stays until the officer closes it
+ * (ALP-1143).
+ */
+export const STAYS_UNTIL_CLOSED = { duration: Infinity, closeButton: true };
+
+/** What the officer is told once a booking's review is approved or rejected. */
+export function bookingReviewNotice(review: {
+  decision: "APPROVED" | "REJECTED";
+  /** False when the officer chose not to email the member. */
+  emailed: boolean;
+  /** The booking's own "No emails" switch, which withholds everything. */
+  noEmails: boolean;
+  /** Approved, but the lodge no longer has enough beds for it (ALP-1255). */
+  bedsNotGivenBack: boolean;
+}): ApprovalResultNotice {
+  const suppressed = suppressedEmailSentence(review);
+  if (review.decision === "APPROVED" && review.bedsNotGivenBack) {
+    const refused = suppressed
+      ? "Payment will be refused until it has beds."
+      : "The approval email says they can pay, but payment will be refused until it has beds.";
+    return {
+      tone: "warning",
+      message: `Booking approved, but the lodge no longer has enough beds for it, so it holds none. ${refused} Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone.${suppressed}`,
+    };
+  }
+  return {
+    tone: "success",
+    message: (review.decision === "APPROVED" ? "Booking approved." : "Booking rejected and cancelled.") + suppressed,
+  };
+}
+
+/**
+ * #1790 honesty: approve sends only the review-approved email, so suppressing it
+ * means no email at all. Reject also triggers the shared cancellation flow,
+ * whose cancellation notice is deliberately always-notify (#1730,
+ * DOMAIN_INVARIANTS), so a suppressed reject only withholds the review-declined
+ * explainer: the member is still emailed.
+ *
+ * #2259: with the switch on, that cancellation notice is withheld too, so "the
+ * member is still emailed" is false. Say nothing was sent at all.
+ */
+function suppressedEmailSentence({
+  decision,
+  emailed,
+  noEmails,
+}: Pick<Parameters<typeof bookingReviewNotice>[0], "decision" | "emailed" | "noEmails">): string {
+  if (noEmails) {
+    return " Emails are off for this booking, so nothing was sent — the withheld messages are listed on the booking.";
+  }
+  if (emailed) return "";
+  return decision === "APPROVED" ? " The member was not emailed." : " The review-declined email was not sent.";
 }
 
 export function approvalResultNotice(
