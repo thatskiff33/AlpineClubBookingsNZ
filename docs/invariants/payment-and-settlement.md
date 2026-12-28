@@ -5655,20 +5655,21 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **An officer's answer about a hand-made Stripe refund settles every card refund
   held on it** (ALP-1203; owner, 27 and 28 Dec 2026), oldest first
   (`planAnswer`). It pays the named debt, including any carried balance, then others once.
-- **None fall (goodwill):** sent whole, under its old key. **All:** closed, nothing
-  sent. **Part:** the slice is cut (`cutFrom`) and the app sends the rest, under a
-  key of its own cents.
+- **None fall (goodwill):** sent whole, old key. **All:** closed, nothing
+  sent. **Part:** the slice is cut (`cutFrom`) and the rest sent, under a
+  key of its cents.
 - **It waits** for other answers. No bank close while a repayment awaits its mark.
-- **Only an answer queues a rest.** One left by a part "Paid another way" stays
-  on its own row, never sent (`INV-PAY-149`, #4516).
+- **A bank close** names the refund counted on each unmarked slice
+  (`countedAtClose`): the bank never paid that slice.
+- **Only an answer queues a rest.** A part "Paid another way" leaves one
+  on its own row, unsent (`INV-PAY-149`, #4516).
 - **A rest waits** until 30 minutes after the runner last had the row: a slow
   worker may still send the whole. A late whole refund found first sends nothing,
   and the row names it.
-- **Stripe is read before the transaction.** Unreadable, an answer that sends
-  records nothing. A row "Try the card again" would refuse stays held; the
-  answer stands.
+- **Stripe is read first.** Unreadable, an answer that sends records nothing.
+  A row "Try the card again" would refuse stays held; the answer stands.
 - **No row closes with its rest unsent**, even where its charge holds no more.
-- **The rest** adds to the refunded total. History, email and Xero report that addition.
+- **The rest** adds to the refunded total; history, email and Xero report it.
 - **Undo** puts the slice back whole until its rest is sent, or may have been
   (`restNotUndoable`).
 - **Failing later:** goodwill owes nothing; a counted one is owed again once,
@@ -5676,9 +5677,9 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - `lock(1)`, Payment row, then a status-guarded write (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
-  - Nothing is held for an unexplained refund that `INV-PAY-186` reads as goodwill
+  - Nothing is held for an unexplained refund `INV-PAY-186` reads as goodwill
     (ALP-1242).
-  - A whole refund Stripe reports only after the rest went is told, not stopped.
+  - A whole refund Stripe reports after the rest went is told, not stopped.
   - Not asked for a group organiser's card.
 - Pinned by `card-refund-answer-plan.test.ts`,
   `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`

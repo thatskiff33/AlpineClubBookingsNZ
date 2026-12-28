@@ -9455,7 +9455,10 @@ order is `lock(1)`, then the Payment row, then the allocation, which takes the
 row it already holds. The claim is a status-guarded
 `updateMany` before any money moves; a lost claim writes nothing. "Paid another
 way" also holds that claim to the `lastError` it read (`INV-PAY-186`), so a row whose
-words a failed refund has since changed is refused. The close's
+words a failed refund has since changed is refused. The same claim, held to the
+plan it read, names on each unmarked slice the refund the owed figure counted
+there (`countedAtClose`, `INV-PAY-190`), so the bank's part stays readable after
+an officer's later answer. The close's
 hand-back task and ledger line are written in the same transaction. When the
 card note covers some of the close (#4369, `INV-PAY-151`), that same
 transaction also inserts two outbox rows — the Stripe reversal invoice and the

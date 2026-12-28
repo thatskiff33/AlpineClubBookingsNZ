@@ -425,10 +425,12 @@ describe("closing a dead card refund as paid another way", () => {
     const made = { paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_made" };
     const [asked, bank] = [5_000, 6_000].map((amountCents) => ({ paymentTransactionId: "txn-1", amountCents }));
     const row = deadOperation({ allocationPlan: [made, asked, bank] });
-    const refund = (stripeRefundId: string, amountCents: number) => ({ stripeRefundId, paymentTransactionId: "txn-1", amountCents, status: "succeeded", createdAt: new Date("2026-06-20T01:00:00.000Z") });
+    // Another row's second slice took a refund too, which is none of this row's.
+    const other = deadOperation({ id: "op-other", idempotencyKey: "booking_modification_refund_recovery_other", allocationPlan: [1_000, 3_000].map((amountCents) => ({ paymentTransactionId: "txn-9", amountCents })) });
+    const refund = (stripeRefundId: string, amountCents: number, charge = "txn-1") => ({ stripeRefundId, paymentTransactionId: charge, amountCents, status: "succeeded", createdAt: new Date("2026-06-20T01:00:00.000Z") });
     const closesOn = async (refunds: object[], amountCents: number) => {
       mocks.findOperation.mockResolvedValue(row);
-      mocks.findPayment.mockResolvedValue(payment(row, { refunds, refundedAmountCents: 15_000 - amountCents, status: "PARTIALLY_REFUNDED" }));
+      mocks.findPayment.mockResolvedValue(payment(row, { recoveryOperations: [row, other], refunds: [...refunds, refund("re_other", 3_000, "txn-9")], amountCents: 40_000, refundedAmountCents: 18_000 - amountCents, status: "PARTIALLY_REFUNDED" }));
       await close(amountCents, "Bank transfer", "full", amountCents);
       return (mocks.claim.mock.lastCall as unknown as [{ data: { allocationPlan?: unknown } }])[0].data.allocationPlan;
     };
