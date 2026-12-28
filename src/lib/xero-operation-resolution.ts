@@ -35,7 +35,7 @@ export const XERO_OPERATION_REASON_MAX = 500;
  * `xero-resolved-in-xero-fences.ts`, `hasInvoiceClearingNote`, and the review
  * charge's done read, `resolvedSupplementaryInvoiceOperationsWhere`, #3947) - a `where`
  * clause cannot call a function, so those stay spelled out (`INV-INT-025`).
- * Every write that runs a row again spreads {@link MAY_RUN_AGAIN}.
+ * The writes that spread {@link MAY_RUN_AGAIN} hold both halves of the rule.
  */
 export function isResolvedInXero(operation: {
   // A string on the admin client, which receives the row as JSON.
@@ -45,12 +45,14 @@ export function isResolvedInXero(operation: {
 }
 
 /**
- * ALP-1179 (`INV-SSOT`): what a FAILED or PARTIAL row must still hold for ANY
- * runner to run it again, as a `where`: no officer has marked it resolved, nor
+ * ALP-1179 (`INV-SSOT`): what a FAILED or PARTIAL row must still hold to be
+ * run again, as a `where`: no officer has marked it resolved, nor
  * non-replayable. In the same guarded write that claims it or puts it back on
  * the queue, so a mark that lands after the read wins. The retry claims, the
  * outbox's cooldown give-back, the refund-note link repair and an organiser note's
- * retake spread it; `rerunnableOperationWhere` widens it to live rows.
+ * retake spread it; `rerunnableOperationWhere` widens it to live rows. Not every
+ * write does yet: a kept late capture's invoice, a refund paid another way and an
+ * applied credit's requeue do not look for a non-replayable mark.
  */
 export const MAY_RUN_AGAIN = { manuallyResolvedAt: null, replayable: true } as const;
 

@@ -934,7 +934,7 @@ somebody to check.
    for. Billing the total is the mistake this row exists to prevent.
 5. Only once the change's full total is billed in Xero, mark every one of those
    failed operations resolved. Do not mark one resolved before then, because that
-   stops the app billing the rest of the change (ALP-1125).
+   stops a Retry of the change's other failed operations (ALP-1125).
 6. Click **Close this item** and say what Xero showed and what you billed. A
    note is required, and it is the only record of how the amount was settled.
 
