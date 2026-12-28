@@ -6,13 +6,14 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ paymentFind: vi.fn(), eventCreate: vi.fn(), eventFind: vi.fn(), processStored: vi.fn(), readInFull: vi.fn(), warn: vi.fn() }));
+const mocks = vi.hoisted(() => ({ paymentFind: vi.fn(), eventCreate: vi.fn(), eventFind: vi.fn(), processStored: vi.fn(), readInFull: vi.fn(), claim: vi.fn(), warn: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroInboundEvent: { findUnique: mocks.eventFind } } }));
 vi.mock("@/lib/logger", () => ({ default: { warn: mocks.warn } }));
 vi.mock("@/lib/xero-inbound/event-processing", () => ({ processStoredXeroInboundEvents: mocks.processStored }));
 vi.mock("@/lib/xero-inbound/reconcile-operation", () => ({ inboundInvoiceCashReadInFull: mocks.readInFull }));
+vi.mock("@/lib/alert-cooldown", () => ({ ALERT_ONCE_EVER_WINDOW_MS: 1, claimAlertCooldown: mocks.claim }));
 
-import { NEVER_ARRIVED_REREAD_SOURCE, queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
+import { NEVER_ARRIVED_REREAD_SOURCE, neverArrivedRereadToldKey, queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
 
 const TASK = { id: "task-1", paymentId: "payment-1", lateCashXeroPaymentIds: ["xero-1", "xero-2"] };

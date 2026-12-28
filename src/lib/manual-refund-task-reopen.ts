@@ -338,7 +338,7 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
   try {
     return await door();
   } catch (error) {
-    if (error instanceof UnfinishedReopenError) throw new ManualBookingPaymentError(UNFINISHED_REOPEN_RACED_MESSAGE, 409);
+    if (error instanceof UnfinishedReopenError) throw new ManualBookingPaymentError(withNeverArrivedReread(UNFINISHED_REOPEN_RACED_MESSAGE, invoiceReread), 409);
     // ALP-1136: the door only says the task is closed, so the officer is told here when its invoice is not read yet.
     if (invoiceReread && error instanceof ManualBookingPaymentError) throw new ManualBookingPaymentError(withNeverArrivedReread(error.message, invoiceReread), error.status);
     throw error;

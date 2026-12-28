@@ -15,7 +15,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   bookingEvent: { findMany: mocks.findMany, findUnique: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany, count: mocks.count },
-  alertCooldown: { updateMany: mocks.cooldownUpdate, create: mocks.cooldownCreate },
+  alertCooldown: { updateMany: mocks.cooldownUpdate, create: mocks.cooldownCreate, findMany: async () => [] },
+  xeroInboundEvent: { findMany: async () => [] }, // ALP-1223's readings: `never-arrived-reread-alert.test.ts`
 } }));
 // The recheck itself is proven in `uncounted-note-excess.test.ts` and against real PostgreSQL; here, what the sender does with it.
 vi.mock("@/lib/xero-inbound/uncounted-note-excess", () => ({ recheckUncountedNoteExcess: mocks.recheck }));
