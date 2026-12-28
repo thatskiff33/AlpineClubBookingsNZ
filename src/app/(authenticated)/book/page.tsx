@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -8,12 +7,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DiscardedChoicesNotice } from "@/components/booking/discarded-choices-notice";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { StatusRegion } from "@/components/status-region";
-import { scrollToError } from "@/hooks/use-scroll-to-feedback";
 import { buildProfilePathWithReturnTo } from "@/lib/internal-return-path";
 import { useHelpWidgetHint } from "@/components/help-widget/help-widget-context";
 import { BookingProgress } from "./_components/booking-progress";
 import { DatesStep } from "./_components/dates-step";
 import { GuestsStep } from "./_components/guests-step";
+import { LateAnswerNotice } from "./_components/late-answer-notice";
+import { WaitlistPrompt } from "./_components/waitlist-prompt";
 import { WaitlistAlternateLodges } from "./_components/waitlist-alternate-lodges";
 import { ReviewStep } from "./_components/review-step";
 import { PayStep } from "./_components/pay-step";
@@ -48,9 +48,10 @@ export default function BookPage() {
     subscriptionInvoiceNumber,
     submitting,
     savingDraft,
-    showWaitlistPrompt,
-    setShowWaitlistPrompt,
-    waitlistFullNights,
+    waitlistPrompt,
+    closeWaitlistPrompt,
+    lateAnswer,
+    waitingForEarlier,
     joiningWaitlist,
     waitlistOnly,
     capacityShortNights,
@@ -184,18 +185,6 @@ export default function BookPage() {
       disabled={joiningWaitlist}
     />
   );
-
-  // #4945: the 409 "fully booked" card is drawn above the step indicator, so a
-  // member who pressed Continue at the foot of the review step would never see
-  // it. Each refused create retires the card before it posts, so every 409 is
-  // a fresh false-to-true arrival here. Deliberately NOT keyed on
-  // `errorAttentionKey`: a Join Waitlist refused from inside this card raises
-  // the error box above it, and that explanation must keep the focus.
-  const waitlistPromptRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!showWaitlistPrompt) return;
-    scrollToError(waitlistPromptRef, { block: "center" });
-  }, [showWaitlistPrompt]);
 
   const exceptionOffered = exceptionOffer !== null;
   const hasErrorActions = hasWizardErrorActions({
@@ -385,93 +374,17 @@ export default function BookPage() {
         }
       />
 
-      {/*
-        The cross-lodge opt-in (ADR-004), built once and rendered on BOTH doors
-        to the waitlist (#2930 fix round): the 409 refusal prompt below, and the
-        review step's primary Join Waitlist, which never raises that prompt.
+      <WaitlistPrompt
+        prompt={waitlistPrompt}
+        onClose={closeWaitlistPrompt}
+        fullLodgeName={lodges.length > 1 ? selectedLodge?.name ?? null : null}
+        lodgeLabel={lodgeLabel}
+        alternateLodges={waitlistAlternateLodges}
+        handleJoinWaitlist={handleJoinWaitlist}
+        joiningWaitlist={joiningWaitlist}
+      />
 
-        #4945: the prompt sits in a permanently mounted polite region, for the
-        same reason the error box above is permanently mounted — a region
-        inserted already populated is missed by some screen-reader/browser
-        pairs. Polite, not an alert: the wizard keeps exactly one assertive
-        region, and the card takes focus as well. Not atomic: a status region
-        is atomic by default, so pressing Join Waitlist (its label changes to
-        "Joining waitlist...") would re-read the whole card.
-
-        The card is a named group, not a bare div: `aria-labelledby` is ignored
-        on an element with no role, so the focused card would have had no name.
-      */}
-      <div
-        role="status"
-        aria-atomic="false"
-        className={showWaitlistPrompt ? undefined : "sr-only"}
-      >
-        {showWaitlistPrompt && (
-          <Card
-            ref={waitlistPromptRef}
-            tabIndex={-1}
-            role="group"
-            aria-labelledby="booking-waitlist-prompt-heading"
-            className="border-cat1-6 bg-cat1-3 outline-none"
-          >
-            <CardContent className="pt-6 space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="rounded-full bg-cat1-3 p-2 mt-0.5">
-                  <svg className="h-5 w-5 text-cat1-11" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                  </svg>
-                </div>
-                <div>
-                  <h2
-                    id="booking-waitlist-prompt-heading"
-                    className="font-semibold text-cat1-11"
-                  >
-                    {lodges.length > 1 && selectedLodge
-                      ? `${selectedLodge.name} is fully booked`
-                      : "Lodge is fully booked"}
-                  </h2>
-                  <p className="text-sm text-cat1-11 mt-1">
-                    {/*
-                      #2930: the server now names every night the party cannot
-                      occupy, INCLUDING the ones a whole-lodge hold blocks. Those
-                      used to be absent from `fullNights` (a held night's available
-                      beds are pinned to 0, never negative, so the old filter
-                      skipped it), which rendered here as the literal sentence
-                      "is at capacity on 0 nights" — a tell that distinguished a
-                      held lodge from a full one in plain sight, and ungrammatical
-                      besides. The empty arm below is now only reachable if the
-                      server sends no list at all, and says nothing about why.
-                    */}
-                    {waitlistFullNights.length === 0
-                      ? `${lodgeLabel} is at capacity on your dates.`
-                      : waitlistFullNights.length === 1
-                        ? `${lodgeLabel} is at capacity on ${waitlistFullNights[0]}.`
-                        : `${lodgeLabel} is at capacity on ${waitlistFullNights.length} of your nights.`}{" "}
-                    You can join the waitlist and we&apos;ll email you when a spot opens up.
-                  </p>
-                </div>
-              </div>
-              {waitlistAlternateLodges}
-              <div className="flex gap-3 justify-end">
-                <Button
-                  variant="outline"
-                  onClick={() => setShowWaitlistPrompt(false)}
-                  disabled={joiningWaitlist}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={handleJoinWaitlist}
-                  disabled={joiningWaitlist}
-                  className="bg-cat1-9 hover:bg-cat1-9"
-                >
-                  {joiningWaitlist ? "Joining waitlist..." : "Join Waitlist"}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-      </div>
+      <LateAnswerNotice answer={lateAnswer} />
 
       <BookingProgress step={step} requiresAdminReview={requiresAdminReviewLocal} />
 
@@ -619,6 +532,10 @@ export default function BookPage() {
           joiningWaitlist={joiningWaitlist}
         />
       )}
+
+      <StatusRegion visible={waitingForEarlier !== null} visibleClassName="text-sm text-muted-foreground">
+        {waitingForEarlier}
+      </StatusRegion>
 
       {/* Step 4: Pay (card path only; #1084). The booking already exists in
           the same state as the old redirect flow, so abandoning this step is

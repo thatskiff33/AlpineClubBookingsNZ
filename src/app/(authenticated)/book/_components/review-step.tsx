@@ -1040,7 +1040,7 @@ export function ReviewStep({
           ) : (
             <Button
               onClick={handleSubmit}
-              disabled={submitting || savingDraft}
+              disabled={submitting || savingDraft || joiningWaitlist}
               size="lg"
               className="w-full sm:w-auto"
             >

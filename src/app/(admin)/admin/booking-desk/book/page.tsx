@@ -49,15 +49,14 @@ import {
   formatClubWeekdayDate,
   parseCalendarDate,
   type ClubDateFormat,
-  formatStayDateOrNull,
 } from "@/lib/club-time";
 
 import { getAdminPage } from "@/lib/admin-hubs";
 import { formatCents } from "@/lib/utils";
 import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
+import { formatLodgeNight, lateRefusal, stayInWords, stillWaitingForEarlier } from "@/lib/late-booking-answer";
 import { isStayNotChecked, stayNotChecked } from "@/lib/stay-check-refusal-copy";
 import {
-  lateRefusal,
   quoteRefusal,
   QUOTE_FAILED,
   type RefusedBookingReply,
@@ -72,13 +71,6 @@ import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
 import { useClubFormat } from "@/components/club-format-provider";
 
 type BookingPaymentMethod = "stripe" | "internet_banking";
-
-// A lodge night held in state as `yyyy-MM-dd`. An empty or malformed value
-// renders as itself rather than throwing while the operator is still choosing
-// dates (#3511: kernel stay-date helper).
-function formatLodgeNight(value: string | null, format: ClubDateFormat): string {
-  return formatStayDateOrNull(value, format) ?? value ?? "";
-}
 
 /** {@link formatLodgeNight}, weekday-bearing — "Thu, 16 Apr 2026". */
 function formatLodgeNightWithWeekday(
@@ -659,9 +651,7 @@ export default function AdminBookPage() {
   ) {
     const { status, data, message } = refusal;
     if (!ownsQuote()) {
-      const stay = `${formatLodgeNight(checkIn, format)} to ${formatLodgeNight(checkOut, format)}${
-        lodges.length > 1 ? ` at ${selectedLodge!.name}` : ""
-      }`;
+      const stay = stayInWords(checkIn, checkOut, lodges.length > 1 ? selectedLodge!.name : null, format);
       showRefusal(lateRefusal(message, press.action, bookedFor, stay), data);
       return;
     }
@@ -1381,8 +1371,7 @@ export default function AdminBookPage() {
       <div role="status">
         {step === "review" && inFlight && !inFlight.onPage && (
           <p className="pb-8 text-sm text-muted-foreground sm:pb-0">
-            Still waiting for an answer about the earlier {inFlight.action === "draft" ? "draft" : "booking"} for{" "}
-            {inFlight.bookedFor}. You cannot confirm or save this one until it arrives.
+            {stillWaitingForEarlier(inFlight.action, inFlight.bookedFor)}
           </p>
         )}
       </div>
