@@ -67,6 +67,7 @@ import { PaymentRecoveryOperationStatus, type Prisma, type PrismaClient } from "
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { centsMadeBySlice, centsMovedOn, centsOnDebts, debtsOfRaisedRow, rowAtBankClose, type RaisedDebt } from "@/lib/card-refund-raised-debts";
+import { withRefundsNamedSinceClose } from "@/lib/card-refund-told-since-close";
 import { backingOfCardRefundRows } from "@/lib/card-refund-row-unbacked";
 import { carriedToOf, readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
@@ -304,7 +305,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
   const cardUnrecorded = new Map<string, number>();
   const approvedAmounts = new Map(approved.map((request) => [request.id, request.approvedAmountCents]));
 
-  const reads = payments.map((payment) => {
+  const reads = payments.map((each) => withRefundsNamedSinceClose(each)).map((payment) => {
     const appeals = payment.booking.refundRequests;
     // Each appeal's card refund: its recovery row, or the operation its audit records.
     const unqueued = new Map<string, CardRefundOperationRow>();

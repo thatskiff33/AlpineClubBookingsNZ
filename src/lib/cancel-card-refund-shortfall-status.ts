@@ -24,6 +24,7 @@ import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { centsMadeBySlice, centsOnDebts, debtsOfRaisedRow, madeAfterClose, rowAtBankClose } from "@/lib/card-refund-raised-debts";
 import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
+import { withRefundsNamedSinceClose } from "@/lib/card-refund-told-since-close";
 import { paidAnotherWayCloseCents } from "@/lib/paid-another-way-close-cents";
 import type { FailedLaterCardRefund, PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
@@ -247,11 +248,14 @@ async function readSinceClosed(
   const read = [...paidAnotherWay.map(({ row }) => row), ...failed, ...rests];
   if (read.length === 0) return { parts: [] };
   const carriedFrom = await readCardRefundCarriedFrom(store, rests.map((row) => row.idempotencyKey));
-  const payments = await store.payment.findMany({
+  const payments = (await store.payment.findMany({
     where: { id: { in: [...new Set(read.map((row) => row.paymentId))] } },
     select: { id: true, status: true, amountCents: true, refundedAmountCents: true, ...netCollectedCardRefundSelect },
-  });
+  })).map(withRefundsNamedSinceClose);
   const paymentOf = (row: CancelCardRefundRow) => payments.find((each) => each.id === row.paymentId);
+  const asTold = (row: CancelCardRefundRow): CancelCardRefundRow => ({ ...row, allocationPlan: paymentOf(row)?.recoveryOperations.find(({ id }) => id === row.id)?.allocationPlan ?? row.allocationPlan });
+  // A refund that paid what a bank payment left unpaid as it closed the row, whenever it was recorded (`withRefundsNamedSinceClose`).
+  const paidBesideBank = (row: CancelCardRefundRow, refundId: string | null) => parseRefundAllocationPlan(asTold(row).allocationPlan)?.some((slice) => slice.countedAtClose === refundId) ?? false;
   // What a row's slices took from the refunds recorded on its payment, by the close's own rule.
   const madeOf = (row: CancelCardRefundRow) => {
     const payment = paymentOf(row);
@@ -274,13 +278,13 @@ async function readSinceClosed(
     const refundId = cardRefundFailedLaterRefundId(failure.idempotencyKey);
     const refund = paymentOf(failure)?.refunds.find((each) => each.stripeRefundId === refundId);
     const closedAt = root.row.succeededAt?.getTime() ?? Number.POSITIVE_INFINITY;
-    if (!refund || (refund.stripeCreatedAt ?? refund.createdAt).getTime() > closedAt) return null;
+    if (!refund || ((refund.stripeCreatedAt ?? refund.createdAt).getTime() > closedAt && !paidBesideBank(root.row, refundId))) return null;
     return { ...place, dated: refund.createdAt.getTime() <= closedAt };
   };
-  const pool = [...standings.map(({ row }) => row), ...failed, ...rests];
+  const pool = [...standings.map(({ row }) => row), ...failed, ...rests].map(asTold);
   // An undone match's row first: where our own late refund came after a bank payment closed it and then failed, two rows tell that debt.
   const isUndone = (row: CancelCardRefundRow) => restKind.get(row.id) === "undone-answer";
-  const raisedRows = await Promise.all([...rests.filter(isUndone), ...failed, ...rests.filter((row) => !isUndone(row))].map(async (row) => ({ row, ...(await cardRefundRowState(row, store)) })));
+  const raisedRows = await Promise.all([...rests.filter(isUndone), ...failed, ...rests.filter((row) => !isUndone(row))].map(async (row) => ({ row: asTold(row), ...(await cardRefundRowState(row, store)) })));
   // A refund first recorded after a bank payment closed its row, then failed: the bank had paid that debt, and the row raised for it tells nothing.
   const paidByBankFirst = (rowId: string, makerId: string | undefined) => {
     const refundId = cardRefundFailedLaterRefundId(failed.find((row) => row.id === rowId)?.idempotencyKey ?? "");
@@ -288,7 +292,7 @@ async function readSinceClosed(
     const isMarked = (row: CancelCardRefundRow) => parseRefundAllocationPlan(row.allocationPlan)?.some((slice) => slice.madeRefundId === refundId) ?? false;
     // Its maker; or, where that is the cancel's row and it did not keep the mark, the row an Undo had moved the debt to.
     const paid = raisedRows.find(({ row }) => row.id === makerId) ?? (pool.some((row) => row.id === makerId && isMarked(row)) ? undefined : raisedRows.find(({ row }) => isMarked(row)));
-    return paid?.record !== undefined && madeAfterClose(paymentOf(paid.row), paid.row, refundId);
+    return paid?.record !== undefined && madeAfterClose(paymentOf(paid.row), paid.row, refundId) && !paidBesideBank(paid.row, refundId);
   };
   const owing = raisedRows.map(({ row, state, record }) => {
     const links = { rows: pool, payment: paymentOf(row), carriedFrom };

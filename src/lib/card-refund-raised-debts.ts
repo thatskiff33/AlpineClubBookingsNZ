@@ -98,16 +98,21 @@ export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }:
   };
   const isRaised = carriedFrom.has(row.idempotencyKey) || cardRefundFailedLaterRefundId(row.idempotencyKey) !== null;
   const plan = isRaised ? parseRefundAllocationPlan(row.allocationPlan) : null;
-  const raisedFor = new Map(rows.map((each) => [cardRefundFailedLaterRefundId(each.idempotencyKey), each]));
-  // A refund counted by its amount may have been sent for another row's debt, which is then the one owed again.
-  const owedFor = (refundId: string) => (parseRefundAllocationPlan(raisedFor.get(refundId)?.allocationPlan) ?? []).some((slice) => slice.madeByOperationId === row.id);
+  const raisedFor = new Set(rows.map((each) => cardRefundFailedLaterRefundId(each.idempotencyKey)));
   const debts = (plan ?? [{ amountCents: row.amountCents, madeRefundId: undefined, countedAtClose: undefined }]).map(({ amountCents, madeRefundId, countedAtClose }, index): RaisedDebt => {
-    const moved = madeRefundId !== undefined ? raisedFor.has(madeRefundId) && !(closedByBank && madeAfterClose(payment, row, madeRefundId)) : countedAtClose !== undefined && owedFor(countedAtClose);
+    const moved = madeRefundId !== undefined ? raisedFor.has(madeRefundId) && !(closedByBank && madeAfterClose(payment, row, madeRefundId)) : countedAtClose !== undefined && centsOwedAgainFor(rows, countedAtClose, row.id) > 0;
     return { amountCents, makers: makersOf(row, index, [row.id]), ...(moved ? { moved } : made.has(index) ? { made: true } : countedAtClose ? { lapsed: true } : {}) };
   });
   const standing = ({ made: isMade, moved, lapsed: hasLapsed }: RaisedDebt) => (isMade ? 0 : moved ? 1 : hasLapsed ? 2 : 3);
   return debts.sort((left, right) => standing(left) - standing(right));
 }
+
+/** What the row raised for a refund that failed later owes of this row's debts. A refund counted by its amount may have been sent for another row's debt, which is then the one owed again. */
+export const centsOwedAgainFor = (rows: readonly PlanRow[], refundId: string, rowId: string): number =>
+  rows
+    .filter((each) => cardRefundFailedLaterRefundId(each.idempotencyKey) === refundId)
+    .flatMap((raised) => parseRefundAllocationPlan(raised.allocationPlan) ?? [])
+    .reduce((cents, slice) => cents + (slice.madeByOperationId === rowId ? slice.amountCents : 0), 0);
 
 /** What of these debts moved on with a refund that failed too. */
 export function centsMovedOn(debts: readonly RaisedDebt[]): number {

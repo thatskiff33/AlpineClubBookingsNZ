@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
+import { withRefundsNamedSinceClose } from "@/lib/card-refund-told-since-close";
+import { cardRefundMadeForOperation, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+
+/**
+ * ALP-1203 (`INV-PAY-190`): X was counted on a slice when a bank payment closed the row, then failed; an officer has named the row for Y.
+ *
+ * MUTATION PROOF. Each case names the guard it holds. The booking page and the appeal screens are proved in their own files.
+ */
+const CLOSED = new Date("2026-06-20T00:00:00.000Z");
+const at = (hours: number) => new Date(CLOSED.getTime() + hours * 3_600_000);
+const slice = (amountCents: number, over: Partial<RefundAllocationSlice> = {}): RefundAllocationSlice => ({ paymentTransactionId: "charge-1", amountCents, ...over });
+const onX = (amountCents: number) => slice(amountCents, { countedAtClose: "re_X" });
+const row = (id: string, plan: RefundAllocationSlice[], over: object = {}) => ({
+  id, idempotencyKey: `row-key-${id}`, type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", paymentTransactionId: null, attempts: 0, nextRetryAt: null, lastError: null,
+  amountCents: plan.reduce((cents, each) => cents + each.amountCents, 0), allocationPlan: plan, createdAt: at(-48), succeededAt: CLOSED as Date | null, ...over,
+});
+const raisedFor = (refundId: string, plan: RefundAllocationSlice[]) =>
+  row(`raised-${refundId}`, plan, { idempotencyKey: buildCardRefundFailedLaterRecoveryKey(refundId), status: "PENDING", attempts: 5, createdAt: at(24), succeededAt: null });
+const refund = (stripeRefundId: string, amountCents: number, hours = 1, status = "succeeded") =>
+  ({ stripeRefundId, amountCents, status, paymentTransactionId: "charge-1", createdAt: at(hours), stripeCreatedAt: at(hours) });
+const X = refund("re_X", 7_000, -24, "failed");
+const namedFor = (stripeRefundId: string, paymentRecoveryOperationId: string | null = "closed") => ({ stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId, sliceIndex: null });
+const payment = (rows: object[], refunds: object[], answers: object[]) =>
+  ({ status: "SUCCEEDED", amountCents: 50_000, refundedAmountCents: 0, recoveryOperations: rows, refunds, dashboardRefundAnswers: answers }) as unknown as CardRefundOwedPaymentRow;
+/** What the closed row's plan says: each slice's cents and the refund it is counted on. */
+const told = (rows: object[], refunds: object[], answers: object[]) =>
+  (parseRefundAllocationPlan(withRefundsNamedSinceClose(payment(rows, refunds, answers)).recoveryOperations[0]!.allocationPlan) ?? [])
+    .map(({ amountCents, countedAtClose }) => [amountCents, countedAtClose ?? null]);
+
+describe("a card refund a bank payment closed, once the refund counted on it has failed", () => {
+  it("MUTATION: shows the slice as paid by the refund an officer named the row for, and by no other", () => {
+    const rows = [row("closed", [onX(7_000), slice(2_000)])];
+    expect(told(rows, [X, refund("re_Y", 7_000)], [namedFor("re_Y")])).toEqual([[7_000, "re_Y"], [2_000, null]]);
+    for (const answers of [[], [namedFor("re_Y", null)], [namedFor("re_Y", "op-other")]]) {
+      expect(told(rows, [X, refund("re_Y", 7_000)], answers)).toEqual([[7_000, "re_X"], [2_000, null]]);
+    }
+    expect(told(rows, [X, refund("re_Y", 7_000, 1, "failed")], [namedFor("re_Y")])).toEqual([[7_000, "re_X"], [2_000, null]]);
+  });
+
+  it("MUTATION: leaves the slice to the refund the close counted while that one stands", () => {
+    expect(told([row("closed", [onX(7_000), slice(2_000)])], [{ ...X, status: "succeeded" }, refund("re_Y", 7_000)], [namedFor("re_Y")])).toEqual([[7_000, "re_X"], [2_000, null]]);
+  });
+
+  it("MUTATION: gives a refund of exactly a slice's cents that slice, whichever was made first", () => {
+    const rows = [row("closed", [onX(5_000), onX(7_000)])];
+    for (const [ofY, ofW] of [[1, 2], [2, 1]]) {
+      expect(told(rows, [X, refund("re_Y", 7_000, ofY), refund("re_W", 5_000, ofW)], [namedFor("re_Y"), namedFor("re_W")])).toEqual([[5_000, "re_W"], [7_000, "re_Y"]]);
+    }
+  });
+
+  it("MUTATION: spends a refund once, across the row's slices and what is already marked with it", () => {
+    const refunds = [X, refund("re_Y", 9_000)];
+    expect(told([row("closed", [onX(5_000), onX(7_000)])], refunds, [namedFor("re_Y")])).toEqual([[5_000, "re_Y"], [3_000, "re_X"], [4_000, "re_Y"]]);
+    // Nor is a slice paid twice over by two of them.
+    expect(told([row("closed", [onX(8_000)])], [X, refund("re_W", 5_000), refund("re_Y", 5_000, 2)], [namedFor("re_W"), namedFor("re_Y")])).toEqual([[5_000, "re_W"], [3_000, "re_Y"]]);
+    const elsewhere = row("other", [slice(6_000, { madeRefundId: "re_Y" })]);
+    expect(told([row("closed", [onX(5_000), onX(7_000)]), elsewhere], refunds, [namedFor("re_Y")])).toEqual([[2_000, "re_X"], [7_000, "re_X"], [3_000, "re_Y"]]);
+  });
+
+  it("MUTATION: cuts a slice paid in part, each piece still told as the one debt", () => {
+    const rows = [row("closed", [onX(9_000), slice(2_000)])];
+    const plan = parseRefundAllocationPlan(withRefundsNamedSinceClose(payment(rows, [X, refund("re_Y", 8_000)], [namedFor("re_Y")])).recoveryOperations[0]!.allocationPlan)!;
+    expect(plan.map(({ amountCents, countedAtClose }) => [amountCents, countedAtClose])).toEqual([[1_000, "re_X"], [2_000, undefined], [8_000, "re_Y"]]);
+    const key = raisedDebtKey("row-key-closed", onX(9_000));
+    expect(plan.map((each) => raisedDebtKey("row-key-closed", each) === key)).toEqual([true, false, true]);
+  });
+
+  it("MUTATION: keeps what the refund the close counted still pays of a slice it has too little left for", () => {
+    const elsewhere = row("other", [slice(4_000, { madeRefundId: "re_X" })], { createdAt: at(-72) });
+    const answers = [namedFor("re_X"), namedFor("re_Y")];
+    const view = withRefundsNamedSinceClose(payment([row("closed", [onX(5_000)]), elsewhere], [{ ...X, status: "succeeded" }, refund("re_Y", 1_000)], answers));
+    expect(parseRefundAllocationPlan(view.recoveryOperations[0]!.allocationPlan)!.map(({ amountCents, countedAtClose, owedAgain }) => [amountCents, countedAtClose, owedAgain ?? false]))
+      .toEqual([[1_000, "re_X", true], [3_000, "re_X", false], [1_000, "re_Y", false]]);
+    expect(cardRefundMadeForOperation(view, "closed").madeCents).toBe(4_000);
+  });
+
+  it("MUTATION: leaves out what the failed refund's own row owes of this row, and not what it owes of another", () => {
+    const refunds = [X, refund("re_Y", 9_000)];
+    const owing = (id: string) => raisedFor("re_X", [slice(1_000, { madeByOperationId: id })]);
+    expect(told([row("closed", [onX(9_000)]), owing("closed")], refunds, [namedFor("re_Y")])).toEqual([[1_000, "re_X"], [8_000, "re_Y"]]);
+    expect(told([row("closed", [onX(9_000)]), owing("op-other")], refunds, [namedFor("re_Y")])).toEqual([[9_000, "re_Y"]]);
+    // It is traced to the first of the slices, and only once.
+    expect(told([row("closed", [onX(1_000), onX(9_000)]), owing("closed")], refunds, [namedFor("re_Y")])).toEqual([[1_000, "re_X"], [9_000, "re_Y"]]);
+  });
+
+  it("MUTATION: touches no slice marked or owed again on its own row", () => {
+    const refunds = [X, refund("re_Y", 7_000), refund("re_Z", 7_000, -24, "failed")];
+    for (const own of [{ madeRefundId: "re_Z" }, { owedAgain: true as const }]) {
+      expect(told([row("closed", [{ ...onX(7_000), ...own }, slice(2_000)])], refunds, [namedFor("re_Y")])).toEqual([[7_000, "re_X"], [2_000, null]]);
+    }
+  });
+
+  describe("and the second refund has failed too", () => {
+    const failed = (cents: number) => refund("re_Y", cents, 1, "failed");
+    const owed = (cents: number, id = "closed") => raisedFor("re_Y", [slice(cents, { madeByOperationId: id })]);
+
+    it("MUTATION: shows the slice as counted on it, so the debt is told by the row raised for it", () => {
+      expect(told([row("closed", [onX(7_000), slice(2_000)]), owed(7_000)], [X, failed(7_000)], [])).toEqual([[7_000, "re_Y"], [2_000, null]]);
+      expect(told([row("closed", [onX(7_000), slice(2_000)]), owed(7_000, "op-other")], [X, failed(7_000)], [])).toEqual([[7_000, "re_X"], [2_000, null]]);
+    });
+
+    it("MUTATION: not where it was of exactly the slice the bank paid, nor where the plan already says what it paid", () => {
+      expect(told([row("closed", [onX(7_000), slice(2_000)]), owed(2_000)], [X, failed(2_000)], [])).toEqual([[7_000, "re_X"], [2_000, null]]);
+      // One another refund is marked on was not the bank's.
+      expect(told([row("closed", [onX(7_000), slice(2_000, { madeRefundId: "re_Z" })]), owed(2_000)], [X, failed(2_000)], [])).toEqual([[5_000, "re_X"], [2_000, null], [2_000, "re_Y"]]);
+      for (const own of [{ madeRefundId: "re_Y" }, { countedAtClose: "re_Y" }]) {
+        expect(told([row("closed", [onX(7_000), slice(3_000, own)]), owed(3_000)], [X, failed(3_000)], [])[0]).toEqual([7_000, "re_X"]);
+      }
+    });
+  });
+
+  it("MUTATION: leaves the stored payment as it is, and gives back one with nothing to show", () => {
+    const stored = payment([row("closed", [onX(9_000)]), raisedFor("re_X", [slice(1_000, { madeByOperationId: "closed" })])], [X, refund("re_Y", 8_000)], [namedFor("re_Y")]);
+    const before = JSON.stringify(stored);
+    withRefundsNamedSinceClose(stored);
+    expect(JSON.stringify(stored)).toBe(before);
+    const plain = payment([row("closed", [slice(9_000)])], [refund("re_Y", 9_000)], [namedFor("re_Y")]);
+    expect(withRefundsNamedSinceClose(plain)).toEqual(plain);
+  });
+});

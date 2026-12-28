@@ -1073,6 +1073,41 @@ describe("a failed refund that had paid more than this appeal", () => {
     expect(await told("succeeded", { paymentRecoveryOperationId: "op-other" })).toEqual(byBank);
   });
 
+  it.each([["first", 8_000, 2_000], ["second", 2_000, 8_000]] as const)("MUTATION: that refund failed and an officer had named the row for another: the %s's debt is paid back by it, or owed on its own row once it fails too", async (which, cents, paid) => {
+    const [before, after] = [new Date(AT.getTime() - 1_000), new Date(AT.getTime() + 1_000)];
+    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: paid, raisedAmountCents: paid }];
+    const counted = { ...byCard("asked", cents, "failed"), stripeCreatedAt: before, createdAt: before };
+    const allocationPlan = [owes(8_000, { madeByOperationId: "op-1" }), owes(2_000, { madeByOperationId: "op-2" })].map((slice) => ({ ...slice, ...(slice.amountCents === cents ? { countedAtClose: counted.stripeRefundId } : {}) }));
+    const closedRow = raised({ ...ended, createdAt: before, allocationPlan });
+    const told = (status: string, amountCents: number, later: Array<ReturnType<typeof operation>> = []) => read([FIRST, SECOND], {
+      operations: [...both, closedRow, ...later], refunds: [gone, counted, { ...byCard("named", amountCents, status), stripeCreatedAt: after, createdAt: after }], tasks, refundedAmountCents: status === "failed" ? 0 : amountCents,
+      dashboardRefundAnswers: status === "failed" ? [] : [{ stripeRefundId: byCard("named", 0).stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: "both", sliceIndex: null }],
+    });
+    const mine = (debt: number[]) => (which === "first" ? [debt, [2_000, 0, 0]] : [[8_000, 0, 0], debt]);
+    expect(await told("succeeded", cents)).toEqual(mine([cents, 0, 0]));
+    // It paid all but $5.00, which the row raised for the first refund owes.
+    expect(await told("succeeded", cents - 500, [raisedAgain("asked", 500)])).toEqual(mine([cents - 500, 500, 0]));
+    expect(await told("failed", cents, [raisedAgain("named", cents)])).toEqual(mine([0, cents, 0]));
+  });
+
+  it("MUTATION: the same on an appeal's own row, and a refund of just the cents nobody paid of it still counts on the older appeal's", async () => {
+    const [before, made, after] = [-2_000, -1_000, 1_000].map((ms) => new Date(AT.getTime() + ms)) as [Date, Date, Date];
+    const old = operation({ ...first, status: "FAILED", succeededAt: null, attempts: 5, nextRetryAt: null, createdAt: before, allocationPlan: [owes(8_000)] });
+    const counted = { ...byCard("asked", 9_500, "failed"), stripeCreatedAt: made, createdAt: made };
+    const own = operation({ ...both[1], amountCents: 10_000, createdAt: before, allocationPlan: [owes(9_500, { countedAtClose: counted.stripeRefundId }), owes(500)] });
+    const appeals = [FIRST, { ...SECOND, approvedAmountCents: 10_000 }];
+    const told = (named: object, over: object = {}, later: Array<ReturnType<typeof operation>> = []) => read(appeals, {
+      operations: [old, own, ...later], refundedAmountCents: 9_500,
+      refunds: [counted, { ...byCard("older", 8_000), stripeCreatedAt: made, createdAt: made }, { ...byCard("named", 1_500), stripeCreatedAt: after, createdAt: after, ...named }],
+      tasks: [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-2", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 500, raisedAmountCents: 500 }],
+      dashboardRefundAnswers: [{ stripeRefundId: byCard("named", 0).stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: "op-2", sliceIndex: null }], ...over,
+    });
+    expect(await told({})).toEqual([[8_000, 0, 0], [2_000, 0, 0]]);
+    expect(await told({ amountCents: 9_500 })).toEqual([[8_000, 0, 0], [10_000, 0, 0]]);
+    const raisedForIt = operation({ ...raisedAgain("named", 9_500), allocationPlan: [owes(9_500, { madeByOperationId: "op-2" })] });
+    expect(await told({ amountCents: 9_500, status: "failed" }, { dashboardRefundAnswers: [], refundedAmountCents: 8_000 }, [raisedForIt])).toEqual([[8_000, 0, 0], [500, 9_500, 0]]);
+  });
+
   it("MUTATION: a refund only a third approval's audit asked for paid none of the row the bank closed", async () => {
     const earlier = (seconds: number) => new Date(AT.getTime() - seconds * 1_000);
     const plan = [owes(8_000)];
