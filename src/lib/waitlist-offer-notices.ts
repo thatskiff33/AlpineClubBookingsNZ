@@ -40,7 +40,8 @@
  * 1. restart the window in its own locked transaction
  *    (`restartWaitlistOfferWindow`): once per offer, and not at all when too
  *    little window would be left (the officers are alerted instead); a lost
- *    claim sends nothing;
+ *    claim sends nothing, and an offer at a lodge switched off since goes back
+ *    on the waitlist there and sends nothing either (ALP-1221);
  * 2. send, stating the deadline in force.
  * A stop between 1 and 2 leaves the window restarted and the marker claimed;
  * the next sweep finds the restarted deadline and sends with it as it stands,
@@ -379,7 +380,7 @@ function auditWindowRestart(notice: WaitlistOfferNotice, previousExpiresAt: Date
  * wait for it, with no restart and no second send; undeliverable, or the address cannot be emailed,
  * tell the officers; never sent, restart the window (once per offer) and send
  * with the deadline in force, or tell the officers when too little window is
- * left. Never throws.
+ * left; or, at a lodge switched off since, send nothing (ALP-1221). Never throws.
  */
 async function sendOfferEmailFromSweep(
   notice: WaitlistOfferNotice,

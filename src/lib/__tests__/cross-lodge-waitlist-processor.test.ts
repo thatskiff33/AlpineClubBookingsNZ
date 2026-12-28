@@ -506,7 +506,7 @@ describe("cross-lodge waitlist source contracts", () => {
 
   it("every revert to WAITLISTED clears the cross-lodge offer fields", () => {
     // Both revert sites in waitlist.ts (confirm capacity-loss, expiry) and
-    // the shared helper in waitlist-cross-lodge.ts must null the offered
+    // the shared helper in waitlist-offer-revert.ts must null the offered
     // lodge and price alongside the offer timestamps.
     const revertBlocks =
       waitlistSource.match(
@@ -517,8 +517,9 @@ describe("cross-lodge waitlist source contracts", () => {
       expect(block).toContain("waitlistOfferedLodgeId: null");
       expect(block).toContain("waitlistOfferedPriceCents: null");
     }
-    expect(crossLodgeSource).toContain("waitlistOfferedLodgeId: null");
-    expect(crossLodgeSource).toContain("waitlistOfferedPriceCents: null");
+    const revertSource = readFileSync(path.join(process.cwd(), "src/lib/waitlist-offer-revert.ts"), "utf8");
+    expect(revertSource).toContain("waitlistOfferedLodgeId: null");
+    expect(revertSource).toContain("waitlistOfferedPriceCents: null");
   });
 
   it("the confirm path re-checks the quoted price and never mutates the entry's lodgeId", () => {

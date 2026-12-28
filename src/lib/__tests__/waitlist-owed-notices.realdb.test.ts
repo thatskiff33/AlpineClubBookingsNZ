@@ -478,6 +478,34 @@ let harnessRole: { restore: () => void } | undefined;
       expect((await rows(ids)).markers).toEqual([]);
     });
 
+    it.each([LODGE_ID, OFFERED_LODGE_ID])("returns an unsent offer at closed %s to its original place without either alert", async (lodgeId) => {
+      const ids = CASES.recovered;
+      await commitOfferThenStop(ids, new Date(new Date().getTime() - 3 * HOUR));
+      await prisma.lodge.upsert({
+        where: { id: lodgeId },
+        create: { id: lodgeId, name: "Race 5433 offered lodge", slug: lodgeId, active: false },
+        update: { active: false },
+      });
+      try {
+        if (lodgeId !== LODGE_ID) {
+          await prisma.booking.update({ where: { id: ids.bookingId }, data: { waitlistOfferedLodgeId: lodgeId, waitlistOfferedPriceCents: 9000 } });
+        }
+        const options = { deliverers: notices.WAITLIST_OFFER_NOTICE_DELIVERERS };
+        await drainOwedNotices(new Date(), options);
+        expect(offerSendsFor(ids)).toHaveLength(0);
+        expect(await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).toMatchObject({
+          status: "WAITLISTED", createdAt: new Date("2026-05-01T09:00:00.000Z"), lodgeId: LODGE_ID,
+          waitlistOfferedAt: null, waitlistOfferExpiresAt: null, waitlistOfferedLodgeId: null, waitlistOfferedPriceCents: null,
+        });
+        expect(await rows(ids)).toEqual({ offerEmails: [], expiredEmails: [], markers: [] });
+        expect((await drainOwedNotices(new Date(), options)).checked).toBe(0);
+        expect(await routineOfferAlertsFor(ids)).toBe(0);
+        expect(await unsentAlertsFor(ids)).toBe(0);
+      } finally {
+        await prisma.lodge.update({ where: { id: lodgeId }, data: { active: true } });
+      }
+    });
+
     it("recovers an offer whose first attempt never started: the sweep restarts the window from its send and sends the offer email exactly once, stating that deadline", async () => {
       const ids = CASES.recovered;
       const offeredAt = new Date(Date.now() - 3 * HOUR);
