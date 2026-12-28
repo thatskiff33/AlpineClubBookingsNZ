@@ -2262,6 +2262,29 @@ describe("converting a Xero overpayment into credit", () => {
     }
   });
 
+  // ALP-1278: earlier grants are found by the contact the last refresh saved, so one that is out of date hides them.
+  it("refuses when the contact Xero shows now, the member's own, is not the saved one, however it came to differ", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    prismaMock.member.findUnique.mockResolvedValue({ xeroContactId: "contact-2" });
+    xeroReads(4_000, "contact-2");
+    // The row is judged as the backing reads it under the document's key, not as it stood before Xero was read.
+    prismaMock.xeroCashCredit.findUnique.mockResolvedValue({ ...CASH_ROW, xeroContactId: "contact-2" });
+    const saved = (xeroContactId: string) => [{ id: "cash-row", kind: "OVERPAYMENT", xeroContactId, documentDate: null, totalCents: 5_000, appReceiptMemberCreditId: null }] as never;
+    prismaMock.xeroCashCredit.findMany.mockResolvedValue(saved("contact-1"));
+    try {
+      await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver"))
+        .rejects.toThrow("This overpayment now belongs to another contact in Xero. Refresh the list from Xero, then check it again.");
+      expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+      expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+      expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+
+      prismaMock.xeroCashCredit.findMany.mockResolvedValue(saved("contact-2"));
+      await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).resolves.toMatchObject({ decision: "APPROVE" });
+    } finally {
+      prismaMock.xeroCashCredit.findMany.mockResolvedValue([] as never);
+    }
+  });
+
   it("refuses when Xero shows the document used up, or now on another contact", async () => {
     const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
     xeroReads(null);

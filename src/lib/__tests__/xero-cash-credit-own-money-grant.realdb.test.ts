@@ -7,7 +7,10 @@
  * Grants approved before #5527 (credit notes) stay protected:
  * - legacy grant, then convert: the conversion is held back, and the queue flags it;
  * - a legacy request still pending: the conversion is held back, and the
- *   request itself can no longer be approved, only rejected and asked again.
+ *   request itself can no longer be approved, only rejected and asked again;
+ * - the overpayment moved to another contact in Xero since the last refresh
+ *   (ALP-1278): the conversion is refused until the list is refreshed, and the
+ *   grant holds it back then.
  *
  * Since #5527 an own-money credit is a receipt the app creates in Xero.
  * Open or converted documents require the approver's recorded confirmation
@@ -81,6 +84,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const people = [...owners, REQUESTER_ID, APPROVER_ID];
     await db.auditLog.deleteMany({ where: { OR: [{ targetId: { in: owners } }, { memberId: { in: people } }, { actorMemberId: { in: people } }] } });
     await db.xeroCashCredit.deleteMany({ where: { id: CASH_ROW_ID } });
+    // A refresh writes nothing once a later one has: each test starts with none.
+    await db.xeroSyncCursor.deleteMany({ where: { resourceType: "XERO_CASH_CREDITS" } });
     await db.xeroAccountMapping.deleteMany({ where: { key: "memberOwnMoneyReceiptAccount" } });
     await db.xeroAccountMapping.create({ data: { key: "memberOwnMoneyReceiptAccount", code: "091" } });
   }
@@ -98,6 +103,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         documentDate: new Date(`${date}T00:00:00.000Z`), totalCents: amountCents, remainingCents: amountCents, syncedAt: new Date("2026-07-01T00:00:00.000Z"),
       },
     });
+    return overpaymentId;
   }
 
   const pending = (
@@ -180,6 +186,80 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await legacyApprovedGrant();
 
     expect((await flags()).mismatches).toEqual([expect.objectContaining({ kind: "EARLIER_OWN_MONEY_GRANT", cents: CENTS })]);
+  });
+
+  /**
+   * ALP-1278: the member's conversion waits while their contact is merged into another in Xero, which takes the
+   * overpayment with it, and they are re-linked to that contact. No refresh has run, so the saved row names the old one.
+   */
+  async function contactMergedInXero(date?: string) {
+    const overpaymentId = await seedOverpayment(MEMBER_ID, date);
+    await pending(CONVERSION_ID, { xeroCashCreditId: CASH_ROW_ID });
+    const mergedInto = fake.createContact(`${P}-merged-into`, MEMBER_ID).contactID;
+    fake.moveCashCredit(overpaymentId, mergedInto);
+    await db.member.update({ where: { id: MEMBER_ID }, data: { xeroContactId: mergedInto } });
+    return mergedInto;
+  }
+  const refresh = () => queue.refreshXeroCashCredits({ now: () => new Date("2026-07-01T01:00:00.000Z") });
+  const written = async () => ({
+    request: await db.adminCreditAdjustmentRequest.findUniqueOrThrow({ where: { id: CONVERSION_ID } }),
+    document: await db.xeroCashCredit.findUniqueOrThrow({ where: { id: CASH_ROW_ID } }),
+    credits: await db.memberCredit.count({ where: { memberId: MEMBER_ID } }),
+    audited: await db.auditLog.count({ where: { OR: [{ targetId: MEMBER_ID }, { memberId: MEMBER_ID }] } }),
+  });
+
+  it("legacy grant, then the overpayment moves to another contact in Xero: refused until a refresh, then refused for the grant", async () => {
+    await legacyApprovedGrant();
+    const mergedInto = await contactMergedInXero();
+    const before = await written();
+    expect(before.request.status).toBe("PENDING");
+
+    await expect(approve(CONVERSION_ID)).rejects.toThrow("This overpayment now belongs to another contact in Xero. Refresh the list from Xero, then check it again.");
+    expect(await written()).toEqual(before);
+
+    expect(await refresh()).toMatchObject({ current: true, written: 1 });
+    expect((await written()).document.xeroContactId).toBe(mergedInto);
+    await expect(approve(CONVERSION_ID)).rejects.toThrow(/None of this overpayment can be converted/);
+    expect((await written()).request).toEqual(before.request);
+    expect(await balance()).toBe(0);
+    expect(await flags()).toMatchObject({ convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" });
+  });
+
+  it("the overpayment moves to another contact in Xero and there is no grant: approved once the list is refreshed", async () => {
+    await contactMergedInXero();
+    await expect(approve(CONVERSION_ID)).rejects.toThrow(/Refresh the list from Xero, then check it again/);
+    expect(await balance()).toBe(0);
+
+    await refresh();
+    await approve(CONVERSION_ID);
+    expect(await balance()).toBe(CENTS);
+  });
+
+  it("a used-up receipt keeps its old contact: a second record of the same money, moved to another contact in Xero, stays held back after the refresh", async () => {
+    // The member's 300.00 was recorded as the app's receipt and spent. The treasurer then recorded the bank line again, two days later.
+    const moved = await contactMergedInXero("2026-07-03");
+    const lot = await db.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: CENTS, type: "ADMIN_ADJUSTMENT", description: "Receipt" } });
+    await db.xeroCashCredit.create({
+      data: {
+        kind: "OVERPAYMENT", xeroDocumentId: `${P}-receipt`, xeroContactId: `${P}-old-contact`, currencyCode: "NZD", documentDate: new Date("2026-07-01T00:00:00.000Z"),
+        totalCents: CENTS, remainingCents: 0, syncedAt: new Date("2026-07-01T00:00:00.000Z"), appReceiptMemberCreditId: lot.id, xeroBankTransactionId: `${P}-bank`, bankReconciled: true,
+      },
+    });
+    await refresh();
+    expect((await written()).document.xeroContactId).toBe(moved);
+    expect((await db.xeroCashCredit.findFirstOrThrow({ where: { appReceiptMemberCreditId: lot.id } })).xeroContactId).toBe(`${P}-old-contact`);
+
+    await expect(approve(CONVERSION_ID)).rejects.toThrow(/Nothing of this overpayment is left to convert/);
+    expect(await db.memberCredit.count({ where: { memberId: MEMBER_ID } })).toBe(1);
+    expect(await flags()).toMatchObject({ convertibleCents: 0, convertLimitedBy: "POSSIBLE_RECEIPT_DUPLICATE" });
+  });
+
+  it("the overpayment moved to another contact in Xero: the request can be rejected without a refresh", async () => {
+    await legacyApprovedGrant();
+    await contactMergedInXero();
+    await credit.reviewAdminAdjustmentRequest(MEMBER_ID, CONVERSION_ID, "REJECT", APPROVER_ID);
+    expect((await written()).request.status).toBe("REJECTED");
+    expect(await balance()).toBe(0);
   });
 
   it("a legacy request still pending holds the conversion back, and can no longer be approved", async () => {
