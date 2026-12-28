@@ -216,6 +216,18 @@ describe("where the debt a refund was for stands now", () => {
     expect(holding([A, paidAgain, B], [failedX, Y, refund("re_z", 7)])).toEqual(["re_y"]);
   });
 
+  it("MUTATION: paid by a refund that had paid another debt too and failed, it is its own slice of the row raised for both", () => {
+    const A3 = closed("A3", 1, 4, "re_x");
+    const paid = [X, Y, refund("re_z", 7)].map((each) => (each.stripeRefundId === "re_x" ? { ...each, status: "failed", amountCents: 8_000 } : each));
+    const [ofA, ofA3] = [slice("re_z", { madeByOperationId: "A" }), slice(undefined, { madeByOperationId: "A3" })];
+    // A was paid again by re_z and A3 is open: re_y is left over where it was A's, and pays A3 where it was A3's.
+    for (const allocationPlan of [[ofA, ofA3], [ofA3, ofA]]) {
+      const both = row("R", 6, { idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_x"), amountCents: 8_000, allocationPlan: allocationPlan as unknown as Prisma.JsonArray });
+      expect(holding([A, A3, both, B], paid, { made: { re_y: sentFor(A) } })).toEqual(["re_y"]);
+      expect(holding([A, A3, both, B], paid, { made: { re_y: sentFor(A3) } })).toEqual([]);
+    }
+  });
+
   it("MUTATION: an undone match moved the debt to its new row; one whose new row is gone cannot be told, so its refund holds", () => {
     const undone = closed("A", 0, 4, undefined, { allocationPlan: [slice(undefined, { owedAgain: true, undoneRefundId: "re_x" })] as unknown as Prisma.JsonArray });
     const next = row("A2", 6, { idempotencyKey: buildCardRefundOwedAfterUndoRecoveryKey("answer-1") });

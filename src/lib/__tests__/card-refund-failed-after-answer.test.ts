@@ -58,6 +58,13 @@ describe("a hand-made refund that fails after its answer", () => {
     ] });
   });
 
+  it("gives two debts of one charge and amount a key each", () => {
+    expect(failedAfterAnswer([row([marked()], { id: "first" }), row([marked()])], answer(), X)).toEqual({ owes: "own-row", slices: [
+      { paymentTransactionId: "charge-1", amountCents: 5_000, madeByOperationId: "first" },
+      { paymentTransactionId: "charge-1", amountCents: 5_000, madeByOperationId: "debt", stripeKeySuffix: "refused1" },
+    ] });
+  });
+
   it("leaves the slice to its own row where that row still waits for an officer", () => {
     expect(failedAfterAnswer([row([marked()], { ...stopped, lastError: HELD })], answer(), X)).toEqual({ owes: "its-slice" });
     expect(failedAfterAnswer([row([marked(8_000, { cutFrom: undefined })], stopped)], answer(), X)).toEqual({ owes: "its-slice" });

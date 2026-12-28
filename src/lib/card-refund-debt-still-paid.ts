@@ -4,6 +4,7 @@ import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { answeredPaidNone, debtsNamedByAnswers, refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { slicesOwingAgain } from "@/lib/card-refund-raised-debts";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 import {
@@ -180,7 +181,7 @@ function debtEnds(fit: FitSlice, links: DebtLinks, through: readonly string[] = 
   if (refundId !== undefined) {
     if (links.counts.has(refundId)) return [{ ...here, by: "refund", refundId }];
     const raised = links.rows.find((each) => each.idempotencyKey === buildCardRefundFailedLaterRecoveryKey(refundId));
-    if (raised) return through.includes(raised.id) ? [{ ...here, by: "lost", refundId }] : follow(planSlices(raised).slice(0, 1));
+    if (raised) return through.includes(raised.id) ? [{ ...here, by: "lost", refundId }] : follow(slicesOwingAgain(raised, row, refundId, fit.sliceIndex).flatMap((index) => planSlices(raised)[index] ?? []));
   }
   const closedAt = links.bankCloses?.get(row.id)?.closedAt;
   if (closedAt) {
@@ -251,19 +252,18 @@ export function failedRefundDebtStillPaid({
   const counts = new Set(payment.refunds.filter(isCountedCardRefund).map((each) => each.stripeRefundId));
   const owedOn = new Set<string>();
   const failingToo = new Set<string>();
-  const standing = (fit: FitSlice): Standing => {
-    const [end] = debtEnds(fit, { rows, counts, setAside: new Set([refund.id]) });
-    if (end?.by === "refund") return "paid";
-    if (end?.by === "unmarked") {
+  const standingAt = (end: DebtEnd): Standing => {
+    if (end.by === "refund") return "paid";
+    if (end.by === "unmarked") {
       if (!isOpen(end.row)) return end.moved || now.has(at(end.row.id, end.sliceIndex)) ? "unclear" : "owed";
       owedOn.add(end.row.id);
       return "paid";
     }
-    if (!end || !("refundId" in end) || end.refundId === undefined || !alsoFailing.has(end.refundId)) return "unclear";
+    if (!("refundId" in end) || end.refundId === undefined || !alsoFailing.has(end.refundId)) return "unclear";
     failingToo.add(end.refundId);
     return "paid";
   };
-  const standings = new Set(fits.map(standing));
+  const standings = new Set(fits.flatMap((fit) => debtEnds(fit, { rows, counts, setAside: new Set([refund.id]) })).map(standingAt));
   if (standings.size > 1 || standings.has("unclear")) return answer("unclear");
   return standings.has("paid") ? answer("paid", owedOn, failingToo) : answer(null);
 }

@@ -17,7 +17,7 @@ import type { PaymentRecoveryOperationType } from "@prisma/client";
 
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { refundSliceKeySuffixOf, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
-import { onFreeKey as firstFreeKey } from "@/lib/refund-slice-retry-key";
+import { onFreeKey } from "@/lib/refund-slice-retry-key";
 import { isUnmadeSlice, parseRefundAllocationPlan, type FormerRefundRequest, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /** A card refund row as its plan is cut: what its keys are built from, and what it owes. */
@@ -65,9 +65,9 @@ export const requestOfSlice = (prefix: string, slice: RefundAllocationSlice, bar
 const keysTakenBy = (prefix: string, slices: readonly RefundAllocationSlice[]): string[] =>
   slices.flatMap((slice) => [refundSliceStripeIdempotencyKey(prefix, slice), ...(slice.cutFrom ?? []).map((former) => former.stripeKey)]);
 
-/** The slice on the first key of its cents that nothing else stands on. */
-function onFreeKey(prefix: string, slice: RefundAllocationSlice, taken: ReadonlySet<string>): RefundAllocationSlice {
-  return firstFreeKey(prefix, without(slice, "stripeKeySuffix"), (key) => taken.has(key));
+/** The slice on the first key of its cents that nothing else stands on, whatever key it had. */
+function onFirstFreeKey(prefix: string, slice: RefundAllocationSlice, taken: ReadonlySet<string>): RefundAllocationSlice {
+  return onFreeKey(prefix, without(slice, "stripeKeySuffix"), (key) => taken.has(key));
 }
 
 /** Marks the slice with the refund, of whose cents it takes `cents`: whole where that is all of it, cut in two where it is part. */
@@ -80,10 +80,12 @@ function payFromSlice(prefix: string, plan: readonly RefundAllocationSlice[], ba
   }
   const cutFrom = [...(slice.cutFrom ?? []), requestOfSlice(prefix, slice, bare)];
   const taken = new Set([...keysTakenBy(prefix, plan.filter((_, at) => at !== index)), ...cutFrom.map((each) => each.stripeKey)]);
-  const paid = { paymentTransactionId: refund.paymentTransactionId, amountCents: cents, madeRefundId: refund.stripeRefundId, cutFrom };
-  if (whole) return plan.map((each, at) => (at === index ? { ...onFreeKey(prefix, { ...each, ...paid }, taken) } : each));
-  const rest = onFreeKey(prefix, { ...slice, amountCents: slice.amountCents - cents, cutFrom }, taken);
-  const piece = onFreeKey(prefix, paid, new Set([...taken, refundSliceStripeIdempotencyKey(prefix, rest)]));
+  // Each piece keeps the row the debt came off, so what a raised row owes is still told debt by debt (`card-refund-raised-debts.ts`).
+  const madeBy = slice.madeByOperationId === undefined ? {} : { madeByOperationId: slice.madeByOperationId };
+  const paid = { paymentTransactionId: refund.paymentTransactionId, amountCents: cents, madeRefundId: refund.stripeRefundId, cutFrom, ...madeBy };
+  if (whole) return plan.map((each, at) => (at === index ? { ...onFirstFreeKey(prefix, { ...each, ...paid }, taken) } : each));
+  const rest = onFirstFreeKey(prefix, { ...slice, amountCents: slice.amountCents - cents, cutFrom }, taken);
+  const piece = onFirstFreeKey(prefix, paid, new Set([...taken, refundSliceStripeIdempotencyKey(prefix, rest)]));
   return [...plan.map((each, at) => (at === index ? rest : each)), piece];
 }
 
@@ -184,7 +186,7 @@ export function planWithoutRefund(row: CutRow, refundId: string): { plan: Refund
     const others = keysTakenBy(prefix, plan.filter((_, index) => index !== at && index !== rest));
     const grown = freed(again > 0
       ? requestAgain(prefix, plan[keeps]!, formers[again]!, formers.slice(0, again))
-      : onFreeKey(prefix, { ...without(plan[keeps]!, "madeRefundId"), paymentTransactionId: whole.paymentTransactionId, amountCents, cutFrom: formers }, new Set([...others, ...formers.map((each) => each.stripeKey)])));
+      : onFirstFreeKey(prefix, { ...without(plan[keeps]!, "madeRefundId"), paymentTransactionId: whole.paymentTransactionId, amountCents, cutFrom: formers }, new Set([...others, ...formers.map((each) => each.stripeKey)])));
     plan = plan.flatMap((slice, index) => (index === keeps ? [grown] : index === at || index === rest ? [] : [slice]));
   }
 }

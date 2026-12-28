@@ -22,11 +22,12 @@ import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-const
 import { prisma } from "@/lib/prisma";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, type CardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
+import { centsOnDebts, debtsOfRaisedRow } from "@/lib/card-refund-raised-debts";
 import { cardRefundStillOwedChain } from "@/lib/card-refund-still-owed-origin";
 import { paidAnotherWayCloseCents } from "@/lib/paid-another-way-close-cents";
 import type { FailedLaterCardRefund, PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { cardRefundMadeForOperation, failedLaterRefundMaker, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { cardRefundMadeForOperation, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 
 type CardRefundRow = { id: string; status: PaymentRecoveryOperationStatus; attempts: number; nextRetryAt: Date | null };
 /**
@@ -313,7 +314,7 @@ async function cancelledCardRefundOf(bookingId: string, own: CancelCardRefundRow
  */
 async function readFailedLaterCardRefunds(
   bookingId: string,
-  standings: ReadonlyArray<{ row: { id: string; succeededAt: Date | null; allocationPlan: unknown }; state: CardRefundState }>,
+  standings: ReadonlyArray<{ row: Pick<CancelCardRefundRow, "id" | "idempotencyKey" | "amountCents" | "succeededAt" | "allocationPlan">; state: CardRefundState }>,
   store: CardRefundStore,
   restsOf: StillOwedRestsOf,
 ): Promise<{ parts: FailedLaterCardRefund[]; madeByRow: Map<string, number> }> {
@@ -339,27 +340,18 @@ async function readFailedLaterCardRefunds(
     select: { id: true, status: true, amountCents: true, refundedAmountCents: true, ...netCollectedCardRefundSelect },
   });
   const paymentOf = (paymentId: string) => payments.find((each) => each.id === paymentId);
-  const madeBy = new Map(
-    failed.map(({ row, refundId }) => [row.id, failedLaterRefundMaker(paymentOf(row.paymentId), refundId, row.allocationPlan)] as const),
-  );
-  // Each failed-later row of this cancel, with the failed refund its cancel row made (the head of its chain).
   // #5535: a refund made on the row owing an undone match again is that cancel row's too.
   const rootOf = new Map(closed.flatMap(({ row }) => [row.id, ...(undoneOf.get(row.id)?.made ?? []).map((each) => each.id)].map((id) => [id, row.id] as const)));
-  const headOf = new Map<string, { root: string; head: (typeof failed)[number] }>();
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const each of failed) {
-      const maker = madeBy.get(each.row.id) ?? null;
-      if (maker === null || headOf.has(each.row.id)) continue;
-      const root = rootOf.get(maker);
-      const found = root !== undefined ? { root, head: each } : headOf.get(maker);
-      if (!found) continue;
-      headOf.set(each.row.id, found);
-      grew = true;
-    }
-  }
-  // A row whose own retry failed later too is told by the row that owes that retry.
-  const last = failed.filter(({ row }) => headOf.has(row.id) && !failed.some((each) => headOf.has(each.row.id) && madeBy.get(each.row.id) === row.id));
+  const chain = [...closed, ...failed].map(({ row }) => row);
+  // Each failed-later row's debts. `INV-PAY-190`: a refund made by hand can have paid several card refunds, so one row can owe more than
+  // this cancel's. Of this cancel's: the cancel row it came off (`root`), and the row raised for the refund that one made (`head`).
+  const failedDebts = failed.map(({ row }) => ({
+    row,
+    debts: debtsOfRaisedRow(row, { rows: chain, payment: paymentOf(row.paymentId) }).map((debt) => {
+      const at = debt.makers.findIndex((id) => rootOf.has(id));
+      return at < 0 ? { ...debt, root: null, head: null } : { ...debt, root: rootOf.get(debt.makers[at]!)!, head: { id: at === 0 ? row.id : debt.makers[at - 1]!, madeByRoot: debt.makers[at] === rootOf.get(debt.makers[at]!) } };
+    }),
+  }));
   const parts: FailedLaterCardRefund[] = [];
   const madeByRow = new Map<string, number>();
   for (const { row, state } of closed) {
@@ -368,39 +360,56 @@ async function readFailedLaterCardRefunds(
     parts.push(...undoneMatchParts(undone, payments));
     if (state === "paid-another-way") madeByRow.set(row.id, undoneMatchCents(row.allocationPlan));
   }
-  for (const { row } of last) {
-    const { root, head } = headOf.get(row.id) as { root: string; head: (typeof failed)[number] };
-    const close = closed.find((each) => each.row.id === root);
-    if (!close) continue;
-    let dated = true;
-    if (close.state === "paid-another-way" && madeBy.get(head.row.id) === root) {
-      // F2: only what that close counted - its made figure and its event - is told, and added back.
-      const refund = paymentOf(head.row.paymentId)?.refunds.find((each) => each.stripeRefundId === head.refundId);
-      const closedAt = close.row.succeededAt?.getTime() ?? Number.POSITIVE_INFINITY;
-      if (!refund || (refund.stripeCreatedAt ?? refund.createdAt).getTime() > closedAt) continue;
-      dated = refund.createdAt.getTime() <= closedAt;
-      madeByRow.set(root, (madeByRow.get(root) ?? 0) + head.row.amountCents);
+  const sumOf = (debts: ReadonlyArray<{ amountCents: number }>) => debts.reduce((sum, debt) => sum + debt.amountCents, 0);
+  const counted = new Set<string>();
+  for (const { row, debts } of failedDebts) {
+    // What was paid of a row and failed later too is told by the row that owes that retry.
+    const movedCents = sumOf(failedDebts.flatMap((each) => each.debts).filter(({ makers }) => makers[0] === row.id));
+    if (movedCents >= row.amountCents) continue;
+    for (const { root, head } of debts.filter((debt, index) => debt.root !== null && debts.findIndex((each) => each.root === debt.root && each.head?.id === debt.head?.id) === index)) {
+      const close = closed.find((each) => each.row.id === root);
+      if (!close || head === null) continue;
+      const isOurs = (debt: (typeof debts)[number]) => debt.root === root && debt.head?.id === head.id;
+      let dated = true;
+      if (close.state === "paid-another-way" && head.madeByRoot) {
+        // F2: only what that close counted - its made figure and its event - is told, and added back.
+        const failure = failed.find((each) => each.row.id === head.id);
+        const refund = failure && paymentOf(failure.row.paymentId)?.refunds.find((each) => each.stripeRefundId === failure.refundId);
+        const closedAt = close.row.succeededAt?.getTime() ?? Number.POSITIVE_INFINITY;
+        if (!refund || (refund.stripeCreatedAt ?? refund.createdAt).getTime() > closedAt) continue;
+        dated = refund.createdAt.getTime() <= closedAt;
+        // Once for the refund, though the rows it went on to can each tell a part of it.
+        if (!counted.has(`${close.row.id}/${head.id}`)) madeByRow.set(close.row.id, (madeByRow.get(close.row.id) ?? 0) + sumOf((failedDebts.find((each) => each.row.id === head.id)?.debts ?? []).filter(isOurs)));
+        counted.add(`${close.row.id}/${head.id}`);
+      }
+      const { state, record } = await cardRefundRowState(row, store);
+      // #4516 (round-3 review 1): a part close's rest still owed is a part of its own, said where it stands; round-4
+      // review 1: one made by card since is a part of its own too, made, by what its slices took.
+      const rests = record ? await restsOf(row.id) : undefined;
+      const owedCents = Math.min(rests?.owed?.amountCents ?? 0, row.amountCents);
+      const restMadeCents = Math.min(madeByRows(rests?.made ?? [], payments), row.amountCents - owedCents);
+      const told = record ? paidAnotherWayCloseCents(record, row.amountCents) : undefined;
+      // #5535: the row closed on a dashboard refund whose match was undone since: that part is told by the row owing it again.
+      const undone = undoneOf.get(row.id);
+      const undoneCents = undone ? undoneMatchCents(row.allocationPlan) : 0;
+      if (undone) parts.push(...undoneMatchParts(undone, payments).map((part) => ({ ...part, ...(dated ? {} : { dated }) })));
+      // This cancel's part of each figure: what is paid from the row's front, what is not from its back (`centsOnDebts`).
+      const ours = (from: number, cents: number) => centsOnDebts(debts, isOurs, from, cents);
+      const restFrom = row.amountCents - owedCents - restMadeCents - undoneCents;
+      const unpaidCents = (told?.unpaidCents ?? 0) + (rests?.unpaidCents ?? 0);
+      const mainCents = ours(movedCents, restFrom - movedCents);
+      if (mainCents > 0) parts.push({
+        amountCents: mainCents,
+        state,
+        ...(dated ? {} : { dated }),
+        ...(state === "settled" ? { madeAt: row.succeededAt } : {}),
+        ...(told ? { paidBackCents: ours(movedCents, told.paidBackCents + (rests?.paidBackCents ?? 0)), unpaidCents: ours(restFrom - unpaidCents, unpaidCents) } : {}),
+      });
+      const oursOwedCents = ours(row.amountCents - owedCents, owedCents);
+      const oursMadeCents = ours(row.amountCents - owedCents - restMadeCents, restMadeCents);
+      if (oursOwedCents > 0 && rests?.owed) parts.push({ amountCents: oursOwedCents, state: rests.owed.state, ...(dated ? {} : { dated }) });
+      if (oursMadeCents > 0) parts.push({ amountCents: oursMadeCents, state: "settled", ...(dated ? {} : { dated }) });
     }
-    const { state, record } = await cardRefundRowState(row, store);
-    // #4516 (round-3 review 1): a part close's rest still owed is a part of its own, said where it stands; round-4
-    // review 1: one made by card since is a part of its own too, made, by what its slices took.
-    const rests = record ? await restsOf(row.id) : undefined;
-    const owedCents = Math.min(rests?.owed?.amountCents ?? 0, row.amountCents);
-    const restMadeCents = Math.min(madeByRows(rests?.made ?? [], payments), row.amountCents - owedCents);
-    const told = record ? paidAnotherWayCloseCents(record, row.amountCents) : undefined;
-    // #5535: the row closed on a dashboard refund whose match was undone since: that part is told by the row owing it again.
-    const undone = undoneOf.get(row.id);
-    const undoneCents = undone ? undoneMatchCents(row.allocationPlan) : 0;
-    if (undone) parts.push(...undoneMatchParts(undone, payments).map((part) => ({ ...part, ...(dated ? {} : { dated }) })));
-    if (undoneCents < row.amountCents) parts.push({
-      amountCents: row.amountCents - owedCents - restMadeCents - undoneCents,
-      state,
-      ...(dated ? {} : { dated }),
-      ...(state === "settled" ? { madeAt: row.succeededAt } : {}),
-      ...(told ? { paidBackCents: told.paidBackCents + (rests?.paidBackCents ?? 0), unpaidCents: told.unpaidCents + (rests?.unpaidCents ?? 0) } : {}),
-    });
-    if (owedCents > 0 && rests?.owed) parts.push({ amountCents: owedCents, state: rests.owed.state, ...(dated ? {} : { dated }) });
-    if (restMadeCents > 0) parts.push({ amountCents: restMadeCents, state: "settled", ...(dated ? {} : { dated }) });
   }
   return { parts, madeByRow };
 }

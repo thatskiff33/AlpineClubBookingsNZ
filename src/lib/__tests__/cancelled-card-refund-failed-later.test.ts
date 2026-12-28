@@ -288,6 +288,51 @@ describe("readCancelledCardRefund reads the cancel's refunds that failed later (
   });
 });
 
+// `INV-PAY-190`: one hand-made refund had paid the cancel's card refund and an edit's, failed, and one row owes both again.
+describe("readCancelledCardRefund tells only the cancel's part of a row that owes another card refund too", () => {
+  const PAID = [{ paymentTransactionId: "txn-1", amountCents: 9_000, madeRefundId: "re_hand" }];
+  const edit: Op = { ...cancelRow(), id: "op-edit", idempotencyKey: "payment_recovery_modification_refund_mod-1", amountCents: 2_000, allocationPlan: [{ ...PAID[0], amountCents: 2_000 }] };
+  const of = (makerId: string, amountCents: number, over: object = {}) => ({ paymentTransactionId: "txn-1", amountCents, madeByOperationId: makerId, ...over });
+  const both = (extra: Partial<Op> = {}) => failedLaterRow("re_hand", { amountCents: 11_000, allocationPlan: [of("op-edit", 2_000), of("op-cancel", 9_000)], ...extra });
+  const closedRow = { status: PaymentRecoveryOperationStatus.SUCCEEDED, succeededAt: RETRIED, nextRetryAt: null };
+  const failedRefunds = [refund("re_hand", "failed", MADE, 11_000)];
+  const closes = (of: Record<string, object>) => db.findClose.mockImplementation(async ({ where }: { where: { occurrenceKey: { in: string[] } } }) =>
+    of[Object.keys(of).find((id) => where.occurrenceKey.in.some((key) => key.split(":")[1] === id)) ?? ""] ?? null);
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.findClose.mockResolvedValue(null);
+  });
+
+  it("MUTATION: on its way, and closed by a part payment that paid the edit's first", async () => {
+    rows([cancelRow(PAID)], [both()], failedRefunds, [edit]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "on-its-way" }]);
+
+    closes({ "op-fl-re_hand": { amountCents: 5_000, raisedAmountCents: 11_000 } });
+    rows([cancelRow(PAID)], [both(closedRow)], failedRefunds, [edit]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "paid-another-way", paidBackCents: 3_000, unpaidCents: 6_000 }]);
+  });
+
+  it("MUTATION: the edit's debt paid again and failed again is not the cancel's, nor does it hide the cancel's", async () => {
+    const first = both({ allocationPlan: [of("op-edit", 2_000, { madeRefundId: "re_again" }), of("op-cancel", 9_000)] });
+    const second = failedLaterRow("re_again", { amountCents: 2_000, allocationPlan: [of(first.id, 2_000)], attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
+    rows([cancelRow(PAID)], [first, second], [...failedRefunds, refund("re_again", "failed", RETRIED, 2_000)], [edit]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "on-its-way" }]);
+  });
+
+  it("MUTATION: the cancel's own row paid another way in part adds back its part of that refund once, though two rows tell it", async () => {
+    const first = both({ allocationPlan: [of("op-edit", 2_000), of("op-cancel", 5_000, { madeRefundId: "re_again" }), of("op-cancel", 4_000)] });
+    const second = failedLaterRow("re_again", { amountCents: 5_000, allocationPlan: [of(first.id, 5_000)], attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
+    closes({ "op-cancel": { amountCents: 1_000, raisedAmountCents: 1_000 } });
+    const cancel = { ...cancelRow([...PAID, { paymentTransactionId: "txn-1", amountCents: 1_000 }]), amountCents: 10_000 };
+    rows([cancel], [first, second], [...failedRefunds, refund("re_again", "failed", RETRIED, 5_000)], [edit]);
+    expect(await readCancelledCardRefund(BOOKING)).toEqual({
+      cardRefundState: "paid-another-way",
+      cardRefundFailedLater: [{ amountCents: 4_000, state: "on-its-way" }, { amountCents: 5_000, state: "stalled" }],
+      cardRefundClose: { paidBackCents: 1_000, unpaidCents: 0, madeCents: 9_000 },
+    });
+  });
+});
+
 // #4166 round 2: the writer records which row made the refund (`madeByOperationId`),
 // and the page prefers that record to matching by amount.
 describe("readCancelledCardRefund prefers the row the writer recorded as the refund's maker (#4166, F1)", () => {

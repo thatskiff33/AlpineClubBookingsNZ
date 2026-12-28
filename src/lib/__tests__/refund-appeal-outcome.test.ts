@@ -965,6 +965,56 @@ describe("two appeals on one payment share its cap (#4117)", () => {
   });
 });
 
+// `INV-PAY-190`: one hand-made refund had paid two card refunds, failed, and one row owes both again.
+describe("a failed refund that had paid more than this appeal", () => {
+  const FIRST = { ...approved, approvedAmountCents: 8_000 };
+  const SECOND = { ...approved, id: "rq-2", approvedAmountCents: 2_000 };
+  const refundId = ["re", "hand"].join("_");
+  const owes = (amountCents: number, over: object = {}) => ({ paymentTransactionId: "txn-old", amountCents, ...over });
+  const closed = (id: string, idempotencyKey: string, amountCents: number) => operation({ id, idempotencyKey, status: "SUCCEEDED", succeededAt: AT, amountCents, allocationPlan: [owes(amountCents, { madeRefundId: refundId })] });
+  const first = closed("op-1", buildRefundRequestRefundRecoveryIdempotencyKey("rq-1"), 8_000);
+  const raised = (over: object = {}) => operation({
+    id: "both", idempotencyKey: buildCardRefundFailedLaterRecoveryKey(refundId), amountCents: 10_000,
+    allocationPlan: [owes(8_000, { madeByOperationId: "op-1" }), owes(2_000, { madeByOperationId: "op-2" })], ...over,
+  });
+  const gone = { stripeRefundId: refundId, paymentTransactionId: "txn-old", amountCents: 10_000, status: "failed", createdAt: AT, stripeCreatedAt: AT };
+  const again = (amountCents: number) => ({ ...gone, stripeRefundId: ["re", "again"].join("_"), amountCents, status: "succeeded" });
+  const read = async (appeals: Array<typeof FIRST>, over: Parameters<typeof db>[0]) => {
+    const outcomes = await readMemberAppealOutcomes(db({ amountCents: 30_000, refundedAmountCents: 0, refunds: [gone], refundRequests: appeals, ...over }) as never, "p-1", appeals);
+    return appeals.map(({ id }) => { const { refundedAmountCents, cardPendingAmountCents, closedUnpaidAmountCents } = outcomes.get(id)!; return [refundedAmountCents, cardPendingAmountCents, closedUnpaidAmountCents]; });
+  };
+
+  it.each([["an edit's", "payment_recovery_modification_refund_mod-1"], ["another appeal's", buildRefundRequestRefundRecoveryIdempotencyKey("rq-2")]])("MUTATION: reads only its own debt beside %s", async (_whose, key) => {
+    const second = closed("op-2", key, 2_000);
+    const appeals = key.includes("rq-2") ? [FIRST, SECOND] : [FIRST];
+    const each = (one: number[], two: number[]) => (appeals.length === 2 ? [one, two] : [one]);
+    expect(await read(appeals, { operations: [first, second, raised()] })).toEqual(each([0, 8_000, 0], [0, 2_000, 0]));
+    // The other debt was paid again: this appeal still owes all of its own.
+    const paidOther = raised({ allocationPlan: [owes(8_000, { madeByOperationId: "op-1" }), owes(2_000, { madeByOperationId: "op-2", madeRefundId: again(0).stripeRefundId })] });
+    expect(await read(appeals, { operations: [first, second, paidOther], refunds: [gone, again(2_000)], refundedAmountCents: 2_000 })).toEqual(each([0, 8_000, 0], [2_000, 0, 0]));
+    expect(await read(appeals, { operations: [first, second, raised({ status: "SUCCEEDED", succeededAt: AT })], refunds: [gone, again(10_000)], refundedAmountCents: 10_000 })).toEqual(each([8_000, 0, 0], [2_000, 0, 0]));
+  });
+
+  it("MUTATION: a part close pays the row's debts in order, and the rest is each appeal's own", async () => {
+    const operations = [first, closed("op-2", buildRefundRequestRefundRecoveryIdempotencyKey("rq-2"), 2_000), raised({ status: "SUCCEEDED", succeededAt: AT })];
+    const close = { id: "close", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 5_000 };
+    expect(await read([FIRST, SECOND], { operations, tasks: [{ ...close, raisedAmountCents: 10_000 }] })).toEqual([[5_000, 0, 3_000], [0, 0, 2_000]]);
+    const rest = operation({ id: "rest", idempotencyKey: buildCardRefundStillOwedRecoveryKey("close"), amountCents: 5_000, allocationPlan: [owes(3_000), owes(2_000)] });
+    expect(await read([FIRST, SECOND], { operations: [...operations, rest], tasks: [{ ...close, raisedAmountCents: 5_000 }] })).toEqual([[5_000, 3_000, 0], [0, 2_000, 0]]);
+    // The rest closed too, with $10.00 of it paid: the first's again, and none of the second's.
+    const ended = operation({ ...rest, status: "SUCCEEDED", succeededAt: AT });
+    const last = { ...close, id: "last", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("rest", { xeroRefundNote: "now" }), amountCents: 1_000, raisedAmountCents: 5_000 };
+    expect(await read([FIRST, SECOND], { operations: [...operations, ended], tasks: [{ ...close, raisedAmountCents: 5_000 }, last] })).toEqual([[6_000, 0, 2_000], [0, 0, 2_000]]);
+  });
+
+  it("MUTATION: what the card had paid again before a part close is the debt's it was paid on", async () => {
+    const plan = [owes(8_000, { madeByOperationId: "op-1" }), owes(2_000, { madeByOperationId: "op-2", madeRefundId: again(0).stripeRefundId })];
+    const operations = [first, closed("op-2", buildRefundRequestRefundRecoveryIdempotencyKey("rq-2"), 2_000), raised({ status: "SUCCEEDED", succeededAt: AT, allocationPlan: plan })];
+    const close = { occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 3_000, raisedAmountCents: 8_000 };
+    expect(await read([FIRST, SECOND], { operations, tasks: [close], refunds: [gone, again(2_000)], refundedAmountCents: 2_000 })).toEqual([[3_000, 0, 5_000], [2_000, 0, 0]]);
+  });
+});
+
 describe("the bank-transfer part", () => {
   it("this request's own OPEN hand-back task is still owed, and a DISMISSED one never went back; another request's is not read", async () => {
     const store = db({
