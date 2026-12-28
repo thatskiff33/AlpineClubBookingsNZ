@@ -133,7 +133,8 @@ import {
   lockRosterDateRangesAndDates,
   rosterOperationalDayRange,
 } from "@/lib/roster-lock";
-import { processWaitlistForDates } from "@/lib/waitlist";
+import { readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
+import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { queueXeroBookingEditSettlement } from "@/lib/xero-booking-edit-settlement";
 import {
   assertProposedCheckInClearsXeroLockDate,
@@ -312,10 +313,8 @@ export async function modifyBookingDates({
   // `clubTimeSettings.findUnique` on a second pooled connection while the global
   // cohort key and the lodge capacity key are both held (`INV-LOCK-004`).
   //
-  // FOUR decisions inside the transaction read this ONE day: the edit policy's
-  // gate, the promotion's validity window, the late-notice change fee's two
-  // day-counts, and the reduction refund's settlement tier. The last three move
-  // money, and two todays on one date change would price it against itself.
+  // The edit policy, promotions, late-notice fee, refund tier and freed nights
+  // all use the same club day, even if midnight passes during the edit.
   const todayAtClub = (await clubTime()).today();
   const clubTodayDateOnly = dateOnlyInstantOf(todayAtClub);
   // The club's format (#3565), journal context (#4627) and year-end (#5259), for the same
@@ -1299,9 +1298,27 @@ export async function modifyBookingDates({
       memberId: bookingOwner(booking).memberId,
       bookingModificationId: bookingModification.id,
       priceLines,
+      freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
     } satisfies DateModificationTransactionResult;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
+  // As the batch edit does: after the payment steps, and even when one throws.
+  return runDateChangeAfterCommitSteps({ bookingId, actorMemberId: actor.id, ipAddress, result, yearEndMonth, format })
+    .finally(() => startWaitlistPassForFreedNights(bookingId, result.freedNights, format));
+}
+
+/** What a date change does once it has committed: its refund and ask, the change-request link, hosting cover, and its notices. */
+async function runDateChangeAfterCommitSteps({
+  bookingId,
+  actorMemberId,
+  ipAddress,
+  result,
+  yearEndMonth,
+  format,
+}: Pick<
+  Parameters<typeof dispatchDatePostTransactionSideEffects>[0],
+  "bookingId" | "actorMemberId" | "ipAddress" | "result" | "format"
+> & { yearEndMonth: number }) {
   const refund = await executeBookingModificationRefund({
     format,
     bookingId,
@@ -1337,7 +1354,7 @@ export async function modifyBookingDates({
 
   await dispatchDatePostTransactionSideEffects({
     bookingId,
-    actorMemberId: actor.id,
+    actorMemberId,
     ipAddress,
     result,
     additionalMint,
@@ -1536,19 +1553,6 @@ async function dispatchDatePostTransactionSideEffects({
   } else {
     // `INV-LOCKOUT-073`: what an Internet Banking change left owing is still asked for.
     void sendSilentEditPaymentRequest({ edit: result, additionalMint, actorMemberId, ipAddress }, format);
-  }
-
-  if (
-    result.oldCheckIn.getTime() !== result.booking.checkIn.getTime() ||
-    result.oldCheckOut.getTime() !== result.booking.checkOut.getTime()
-  ) {
-    processWaitlistForDates({
-      checkIn: result.oldCheckIn,
-      checkOut: result.oldCheckOut,
-      lodgeId: result.booking.lodgeId,
-    }, format).catch((err) =>
-      logger.error({ err, bookingId }, "Failed to process waitlist after date modification"),
-    );
   }
 }
 
@@ -2002,6 +2006,7 @@ export async function adminShiftBookingDates({
       paymentReference: booking.payment?.reference ?? null,
       paymentSource: booking.payment?.source ?? null,
       lodgeId: booking.lodgeId,
+      freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly, { countsLiveOffer: true }),
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
@@ -2077,15 +2082,7 @@ export async function adminShiftBookingDates({
     );
   }
 
-  // Free the old range for the waitlist (unconditional on a change, matching the
-  // standard date path).
-  processWaitlistForDates({
-    checkIn: result.oldCheckIn,
-    checkOut: result.oldCheckOut,
-    lodgeId: result.lodgeId,
-  }, format).catch((err) =>
-    logger.error({ err, bookingId }, "Failed to process waitlist after admin date shift"),
-  );
+  startWaitlistPassForFreedNights(bookingId, result.freedNights, format);
 
   // #2576 §7/§8. An officer's date shift is never refused, so this is the path on
   // which the escalation actually happens: the shift committed a bounded

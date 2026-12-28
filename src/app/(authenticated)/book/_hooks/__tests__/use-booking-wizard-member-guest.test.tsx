@@ -398,6 +398,26 @@ describe("D-8's neutral refusal always renders somewhere (HIGH-1)", () => {
       MEMBER_GUEST_CROSS_FAMILY_REFUSAL_MESSAGE,
     );
   });
+
+  it("drops it once the party is edited, so it does not speak of a guest who has gone (ALP-1254)", async () => {
+    const result = await mountedWizard({
+      create: () => jsonResponse(REFUSAL, false, 403),
+    });
+    await act(async () => {
+      await result.current.handleGuestsDone();
+    });
+    await waitFor(() => expect(result.current.step).toBe("review"));
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+    expect(result.current.memberGuestAddError).not.toBeNull();
+
+    act(() => result.current.setStep("guests"));
+    act(() => result.current.handleGuestsChange(result.current.guests.slice(0, 1)));
+
+    expect(result.current.memberGuestAddError).toBeNull();
+    expect(result.current.error).toBe("");
+  });
 });
 
 describe("the module-off refusal is not shown to a member in the server's words (MEDIUM-4)", () => {

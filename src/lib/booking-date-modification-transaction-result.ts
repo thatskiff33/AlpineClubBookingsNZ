@@ -7,6 +7,7 @@
 // re-exported here so each service keeps one import line.
 import type { PaymentSource, PaymentStatus } from "@prisma/client";
 
+import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import type { ModifiedBooking } from "@/lib/booking-modification-modified-booking";
 import type { BookingModificationPaymentContext } from "@/lib/booking-modification-settlement";
 import type { BookingModificationSettlementMethod } from "@/lib/booking-modify";
@@ -39,6 +40,7 @@ export type DateModificationTransactionResult =
     promoCoverage: PromoCoverageNotice | null;
     choreWarnings: string[];
     datesChanged: boolean;
+    freedNights: FreedBookingNights | null;
     adminOverride: boolean;
     notifyMember: boolean;
     capacityOverridden: boolean;
