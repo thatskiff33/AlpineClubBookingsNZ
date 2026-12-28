@@ -631,13 +631,15 @@ const harness = doorCardRefundRace(() => prisma as never, "race-4211-", "ALP-104
     ] as const)("ALP-1248 (forced): the cron clears its delivered alert's marker after $ran of the arriving settle's statements on it - the settle commits, the admins are told once, and nothing stays owed", async ({ ran, outcome }) => {
       const savedCardIntent = `pi_race_4211_forced_marker_${ran}`;
       const race = await forcedRaceSetup(savedCardIntent);
-      const markerKey = `duplicate-capture-new-capture-owed:${BOOKING_ID}:${savedCardIntent}`;
+      const { newCaptureAlertOwedKey } = await import("@/lib/duplicate-capture-guard");
+      const markerKey = newCaptureAlertOwedKey(BOOKING_ID, savedCardIntent);
       const { gateStatements } = await import("./support/race-statement-gate");
       const { isBlocking } = await import("./support/race-lock-waits");
       const gates = gateStatements();
       try {
         const clearing = gates.hold("before", ({ text, values }) => text.startsWith("DELETE") && values.includes(markerKey));
-        const drained = race.drain();
+        let drainFinished = false;
+        const drained = race.drain().finally(() => (drainFinished = true));
         await Promise.race([clearing.reached, drained.then((run) => { throw new Error(`the cron never cleared its marker: ${JSON.stringify(run)}`); })]);
         await expectToldOnceEach(race.keptBefore);
 
@@ -648,9 +650,7 @@ const harness = doorCardRefundRace(() => prisma as never, "race-4211-", "ALP-104
         const arrivalPid = await Promise.race([settle.reached, arrival.then((early) => { throw new Error(`the arrival never reached the marker: ${String(early)}`); })]);
         clearing.release();
         // Let go until it has cleared the marker, or waits for the arrival to finish.
-        let cleared = false;
-        void clearing.finished.then(() => (cleared = true));
-        while (!cleared && !(await isBlocking(prisma, arrivalPid))) await new Promise((resolve) => setTimeout(resolve, 25));
+        while (!drainFinished && !(await isBlocking(prisma, arrivalPid))) await new Promise((resolve) => setTimeout(resolve, 25));
         settle.release();
 
         expect(await arrival, "the settle commits").toBe(outcome);
