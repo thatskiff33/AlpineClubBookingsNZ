@@ -622,4 +622,44 @@ async function reviewTasks() {
       requestPayload: expect.objectContaining({ priceDiffCents: GUEST_CENTS }),
     });
   }, 60_000);
+
+  it("ALP-1198: the save of an invoice an officer named waits for a cancel that read no invoice, and then records the booking as cancelled", async () => {
+    const operation = await xeroSync.startXeroSyncOperation({
+      direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: PAYMENT_ID,
+      idempotencyKey: `${PAYMENT_ID}:named`, correlationKey: `${PAYMENT_ID}:named`, requestPayload: { invoices: [] },
+    });
+    // The cancel: lock(1), its read of the invoice, and (paused here) its status flip.
+    const holding = deferred();
+    const release = deferred();
+    let holderPid = 0;
+    let invoiceTheCancelSaw: string | null | undefined;
+    const cancel = prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        const rows = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        holderPid = rows[0]?.pid ?? 0;
+        holding.resolve();
+        await release.promise;
+        invoiceTheCancelSaw = (await tx.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroInvoiceId: true } })).xeroInvoiceId;
+        await tx.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+      },
+      { timeout: 30_000 },
+    );
+    await holding.promise;
+    const save = gap.persistPrimaryInvoiceLink({
+      operationId: operation.id, paymentId: PAYMENT_ID, xeroInvoiceNumber: "INV-3980", billed: gap.primaryInvoiceBilledFee(INVOICE_ID, []),
+      built: { worthCents: PRICE_CENTS, lineTotalCents: PRICE_CENTS }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0, namedByOfficer: true,
+    });
+    let queued = 0;
+    try {
+      // MUTATION: without lock(1) the save commits here, behind the cancel's back.
+      queued = await untilQueuedBehind(holderPid);
+    } finally {
+      release.resolve();
+      await cancel;
+    }
+    expect(queued).toBe(1);
+    expect(invoiceTheCancelSaw).toBeNull();
+    expect(await save).toMatchObject({ bookingCancelledAtLink: true });
+  }, 60_000);
 });

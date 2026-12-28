@@ -9,7 +9,8 @@ import logger from "@/lib/logger";
  * of it, taken up now that it is linked, just as the invoice's own notice from
  * Xero would. Those notices came when nothing here matched them. Called with no
  * transaction open. A failure is logged and answered false, never thrown: the
- * link stands, and the next notice or the nightly read takes the money up.
+ * link stands, and the next notice for this invoice, or an officer's sync of the
+ * booking from Xero, takes the money up.
  */
 export async function takeUpPaymentsOnInvoice(invoiceId: string, format: ClubFormat, context: Record<string, unknown>): Promise<boolean> {
   try {

@@ -124,6 +124,12 @@ describe("the invoice an officer named for a booking", () => {
     await expect(finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1", foundCancelled: false, faultOnRow: true })).resolves.toBeUndefined();
   });
 
+  it("fails its row where the treasurer's task cannot be written, whatever fault the row already carries", async () => {
+    // MUTATION: `faultOnRow` swallowing the task's failure too, so nobody is ever told.
+    m.review.mockRejectedValueOnce(new Error("database gone"));
+    await expect(finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1", foundCancelled: true, faultOnRow: true })).rejects.toThrow("database gone");
+  });
+
   it("needs no email where Xero sent it, nothing is due, or the booking is cancelled", () => {
     const confirmed = { status: "CONFIRMED" };
     expect(foundInvoiceNeedsNoEmail({ amountDue: 200 }, confirmed)).toBe(false);

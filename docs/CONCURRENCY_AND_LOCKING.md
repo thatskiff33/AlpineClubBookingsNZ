@@ -10885,7 +10885,8 @@ every lock. The two are ordered on the **Payment row** alone (`INV-PAY-136`):
   reads the row: the same invoice is a second save (a stale-RUNNING reset
   retried, or two runs at once) and stores nothing, so the first save's figures
   stand and the create re-checks from them; a different invoice is overwritten
-  and measured, as before.
+  and measured, as before. Where an officer named the invoice (ALP-1198), the
+  save takes `lock(1)` first: see "The booking invoice an officer names".
 - **Why it holds.** Whichever writes the Payment row second waits for the
   other's commit and then sees it. A claim made first has committed every
   booking write with it, so the save's later read of the booking holds it; a
@@ -11909,7 +11910,14 @@ link as it does for any booking invoice. Its counterpart is the mark-paid door
 first is seen by the other. `nameInvoiceOnRow` refuses a booking paid another way,
 and `assertNoXeroInvoiceEvidence` refuses to mark a booking paid, or to reverse
 that, while an invoice is named and not linked. No new advisory key. Registered
-site `nameInvoiceOnRow#1`. A change's extra invoice takes its mark and its link in the
+site `nameInvoiceOnRow#1`. The worker's save of that link
+(`persistPrimaryInvoiceLink`) takes `lock(1)` before the Payment row too, for a
+named invoice only. A cancel and the hold's expiry read "no invoice, so no
+clearing note" under that key, and could otherwise commit from that read after
+the link was saved, leaving a live invoice nobody was told of. Now the cancel
+commits first and the save records the booking as cancelled, which raises the
+treasurer's task, or it waits and clears the linked invoice. Registered site
+`persistPrimaryInvoiceLink#1`. A change's extra invoice takes its mark and its link in the
 transaction the extra invoice's own keys already guard
 (`markSupplementaryInvoiceAttempt`). Two officers giving one number at the same
 moment, one for a booking and one for a change, hold different locks: the later

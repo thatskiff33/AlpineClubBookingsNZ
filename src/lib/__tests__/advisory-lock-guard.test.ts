@@ -603,6 +603,20 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-002",
   },
   {
+    site: "nameInvoiceOnRow#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1198 (INV-INT-058): 'Resolve by hand' on a booking invoice Xero never answered for writes the invoice an officer named on the unanswered row, for that row's own Retry to link. Its counterpart is recording the booking as paid by hand (settleBookingPaymentInTransaction), which holds the same key: this writer refuses a booking paid another way, and assertNoXeroInvoiceEvidence refuses the mark while an invoice is named and not linked, so whichever commits second sees the first. lock(1) FIRST, then the Payment row (lockPaymentForRefundedTotal), then the row, any retry running or since the read, the payment's invoice and any other record of that invoice re-read, and the guarded claim (id, status, updatedAt, not resolved) last. The Xero check runs before the transaction opens. No new advisory key.",
+    invariant: "INV-LOCK-001",
+  },
+  {
+    site: "persistPrimaryInvoiceLink#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1198 (INV-INT-058): the save of a booking invoice's link, only where an officer named that invoice; an ordinary create takes no advisory key, as before. Its counterparts are the cancel of an unpaid booking (booking-cancel) and the Internet Banking hold's expiry, which read the payment's invoice under this key and decide from it whether a clearing note is owed. An officer's invoice can be old, so a cancel can hold a read of 'no invoice' while the link is saved: neither would then clear it nor tell the treasurer. Under the one key the cancel either commits first, and the save reads the booking CANCELLED and records it (bookingCancelledAtLink), or waits and finds the link. lock(1) FIRST, then the Payment row by the guarded link write, then the booking and the operation row. No provider call inside. No new advisory key.",
+    invariant: "INV-LOCK-001",
+  },
+  {
     site: "claimResolveSayingReversal#1",
     tier: "GLOBAL",
     reason:

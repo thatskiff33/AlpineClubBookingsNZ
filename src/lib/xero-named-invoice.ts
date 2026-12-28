@@ -11,7 +11,7 @@
  * needs besides.
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
-import type { Invoice, LineItem, XeroClient } from "xero-node";
+import type { Invoice, LineItem, Payment as XeroPayment, XeroClient } from "xero-node";
 
 import { clubFormatValues } from "@/lib/club-format-server";
 import logger from "@/lib/logger";
@@ -121,27 +121,16 @@ export async function foundAfterCancel(named: NamedBookingInvoice | null, bookin
  * as an inbound payment is. A failure fails the row, and its Retry comes back
  * here, through the worker's own exit for an invoice already linked. Where the
  * row already carries a fault (`faultOnRow`: its card payment or its email), that
- * fault is what an officer must see, so a failure here is only logged; the next
- * notice from Xero or the nightly read takes the money up. Safe to run again.
+ * fault is what an officer must see, so a failed read here is only logged; the
+ * next notice from Xero for this invoice, or an officer's sync of the booking,
+ * takes the money up. Safe to run again.
  */
 export async function finishNamedInvoice(
   named: NamedBookingInvoice,
   run: { bookingId: string; paymentId: string; foundCancelled: boolean; faultOnRow?: boolean; createdByMemberId?: string },
 ): Promise<void> {
-  try {
-    await finishFoundInvoice(named, run);
-  } catch (error) {
-    if (!run.faultOnRow) throw error;
-    logger.error({ err: error, bookingId: run.bookingId, invoiceId: named.invoiceId }, "Linked the invoice an officer named, but could not finish it; its row already shows another fault (ALP-1198)");
-  }
-}
-
-async function finishFoundInvoice(named: NamedBookingInvoice, { bookingId, paymentId, foundCancelled, createdByMemberId }: Parameters<typeof finishNamedInvoice>[1]): Promise<void> {
-  await upsertXeroObjectLink({
-    localModel: "Payment", localId: paymentId, xeroObjectType: "INVOICE", xeroObjectId: named.invoiceId, xeroObjectNumber: named.invoiceNumber,
-    xeroObjectUrl: buildXeroInvoiceUrl(named.invoiceId), role: "PRIMARY_INVOICE",
-  });
-  // The task first: a read of Xero that fails must not lose it.
+  const { bookingId, paymentId, foundCancelled, createdByMemberId } = run;
+  // The task first, and its failure always fails the row: nothing else would ask for it again.
   if (foundCancelled) {
     await raisePrimaryInvoiceReviewTask({
       kind: "OVERBILLED",
@@ -153,8 +142,30 @@ async function finishFoundInvoice(named: NamedBookingInvoice, { bookingId, payme
       createdByMemberId,
     });
   }
-  const { reconcileXeroInvoice } = await import("@/lib/xero-inbound/invoice");
-  await reconcileXeroInvoice(named.invoiceId, await clubFormatValues());
+  try {
+    await upsertXeroObjectLink({
+      localModel: "Payment", localId: paymentId, xeroObjectType: "INVOICE", xeroObjectId: named.invoiceId, xeroObjectNumber: named.invoiceNumber,
+      xeroObjectUrl: buildXeroInvoiceUrl(named.invoiceId), role: "PRIMARY_INVOICE",
+    });
+    const { reconcileXeroInvoice } = await import("@/lib/xero-inbound/invoice");
+    await reconcileXeroInvoice(named.invoiceId, await clubFormatValues());
+  } catch (error) {
+    if (!run.faultOnRow) throw error;
+    logger.error({ err: error, bookingId, invoiceId: named.invoiceId }, "Linked the invoice an officer named, but could not take up its payments; its row already shows another fault (ALP-1198)");
+  }
+}
+
+/**
+ * Money already on a named card invoice that is not this booking's own card
+ * payment, by its reference: a bank transfer the member made, or a payment
+ * someone typed in. The app counts it as the card money it stands in for, so
+ * the invoice is not paid twice; its amount goes on the row for the treasurer.
+ */
+export function unmatchedCashOnNamedInvoice(named: NamedBookingInvoice | null, cashOnInvoiceCents: number, matched: XeroPayment | null, bookingId: string): { unmatchedCashOnNamedInvoiceCents?: number } {
+  const unmatchedCashOnNamedInvoiceCents = cashOnInvoiceCents - (providerAmountToCents(matched?.amount) ?? 0);
+  if (!named || unmatchedCashOnNamedInvoiceCents <= 0) return {};
+  logger.warn({ bookingId, invoiceId: named.invoiceId, unmatchedCashOnNamedInvoiceCents }, "The invoice an officer named already held money the app could not match to the booking's card payment; it is counted as that payment (ALP-1198)");
+  return { unmatchedCashOnNamedInvoiceCents };
 }
 
 /**

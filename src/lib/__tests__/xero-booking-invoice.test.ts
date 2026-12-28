@@ -1609,6 +1609,50 @@ describe("createXeroInvoiceForBooking", () => {
         cashOnLink(7_000);
       });
 
+      it("keeps the amount it could not match to the card payment on the row, and says nothing of one it could", async () => {
+        // A bank transfer of $40.00 the member made by mistake: counted once, and kept for the treasurer.
+        mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0 }));
+        namedInvoice({ amountPaid: 40, amountDue: 60, payments: [{ paymentID: "xpay_bank", amount: 40, reference: "bank transfer" }] });
+        mocks.xeroClientInstance.accountingApi.createPayment.mockResolvedValue({ body: { payments: [{ paymentID: "xpay_1", amount: 60 }] } });
+        await run();
+        expect(lastCompletion().responsePayload).toMatchObject({ unmatchedCashOnNamedInvoiceCents: 4_000 });
+        namedInvoice({ amountPaid: 100, amountDue: 0, payments: [{ paymentID: "xpay_run1", amount: 100, reference: "Stripe pi_1" }] });
+        await run();
+        expect(lastCompletion().responsePayload).not.toHaveProperty("unmatchedCashOnNamedInvoiceCents");
+      });
+
+      it("bills no difference on an invoice whose booking was cancelled after it was linked, and one that was not cancelled is checked", async () => {
+        const linked = (status: string) => {
+          mocks.prisma.booking.findUnique.mockResolvedValue({ ...cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0, xeroInvoiceId: "inv_1" }), status });
+          const row = { id: "op_1", status: "RUNNING", xeroObjectId: "inv_1", xeroObjectNumber: "INV-1", responsePayload: null };
+          const atLink = { xeroInvoiceId: "inv_1", billedChangeFeeCents: 0, billedTotalCents: 10_000, recordedChangeFeeCentsAtLink: 0, primaryInvoiceCashCents: 0 };
+          mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([{ ...row, requestPayload: { invoiceNamedByOfficer: true } }]);
+          // The link was saved while the booking stood, so the cancel after it had an invoice to clear.
+          mocks.prisma.xeroSyncOperation.findFirst.mockResolvedValue({ ...row, requestPayload: { primaryInvoiceBilledFee: atLink } });
+        };
+        linked("CANCELLED");
+        await expect(run()).resolves.toBe("inv_1");
+        expect(feeGap.recheckPrimaryInvoiceWorthGap).not.toHaveBeenCalled();
+        linked("CONFIRMED");
+        await expect(run()).resolves.toBe("inv_1");
+        expect(feeGap.recheckPrimaryInvoiceWorthGap).toHaveBeenCalledTimes(1);
+        mocks.prisma.xeroSyncOperation.findFirst.mockResolvedValue(null);
+      });
+
+      it("takes lock(1) before its link is written, and an ordinary create takes none", async () => {
+        // A cancel under lock(1) that read "no invoice" must commit before the link, or find it.
+        mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0 }));
+        const globalLocks = () => mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes("pg_advisory_xact_lock(1)"));
+        namedInvoice({ amountPaid: 100, amountDue: 0, payments: [{ paymentID: "xpay_run1", amount: 100, reference: "Stripe pi_1" }] });
+        await run();
+        expect(globalLocks()).toHaveLength(1);
+        mocks.tx.$executeRaw.mockClear();
+        mocks.xeroClientInstance.accountingApi.createInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv_2", invoiceNumber: "INV-2", status: "AUTHORISED", total: 100, amountDue: 100 }] } });
+        mocks.xeroClientInstance.accountingApi.createPayment.mockResolvedValue({ body: { payments: [{ paymentID: "xpay_2", amount: 100 }] } });
+        await expect(run()).resolves.toBe("inv_2");
+        expect(globalLocks()).toHaveLength(0);
+      });
+
       it("records only the rest where part of the card money is on it", async () => {
         mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0 }));
         namedInvoice({ amountPaid: 40, amountDue: 60, payments: [{ paymentID: "xpay_hand", amount: 40, reference: "by hand" }] });

@@ -32,6 +32,7 @@ import { BookingStatus, PaymentSource } from "@prisma/client";
 import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
@@ -258,15 +259,15 @@ export async function persistPrimaryInvoiceLink(input: {
   primaryInvoiceCashCents: number;
   /** The Stripe payment the create itself tried to write: what a repair records (#4010). */
   primaryInvoiceAttemptedCashCents: number;
+  /** ALP-1198: an officer named this invoice, so a cancel may have been told there was none. `lock(1)` orders the two: whichever commits second sees the other. */
+  namedByOfficer?: boolean;
 }): Promise<PrimaryInvoiceFeeAtLink | null> {
   return prisma.$transaction(async (tx) => {
+    if (input.namedByOfficer) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const link = { xeroInvoiceId: input.billed.xeroInvoiceId, xeroInvoiceNumber: input.xeroInvoiceNumber };
     const fresh = await tx.payment.updateMany({ where: { id: input.paymentId, xeroInvoiceId: null }, data: link });
     if (fresh.count === 0) {
-      const current = await tx.payment.findUniqueOrThrow({
-        where: { id: input.paymentId },
-        select: { xeroInvoiceId: true },
-      });
+      const current = await tx.payment.findUniqueOrThrow({ where: { id: input.paymentId }, select: { xeroInvoiceId: true } });
       if (current.xeroInvoiceId === input.billed.xeroInvoiceId) return null;
       await tx.payment.update({ where: { id: input.paymentId }, data: link });
     }
@@ -297,10 +298,7 @@ export async function persistPrimaryInvoiceLink(input: {
       },
       ...(input.built.capturesAtBuild ? capturesRecordedAtLink(input.built.capturesAtBuild, input.primaryInvoiceCashCents) : {}),
     };
-    const operation = await tx.xeroSyncOperation.findUnique({
-      where: { id: input.operationId },
-      select: { requestPayload: true },
-    });
+    const operation = await tx.xeroSyncOperation.findUnique({ where: { id: input.operationId }, select: { requestPayload: true } });
     await tx.xeroSyncOperation.update({
       where: { id: input.operationId },
       data: {
@@ -311,7 +309,7 @@ export async function persistPrimaryInvoiceLink(input: {
       },
     });
     return atLink;
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
 /**
