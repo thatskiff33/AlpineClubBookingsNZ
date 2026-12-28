@@ -62,6 +62,22 @@ export function listedCashIds(invoice: Invoice, appAllocated: AppCashAllocations
   return known.length > 0 && known.length === ids.length ? [...new Set(known)] : null;
 }
 
+/**
+ * The cents paid directly, and whether all of them were read: `amountPaid`, or
+ * the payments not reversed when it cannot be used. With neither field
+ * (ALP-1224), what was paid directly is unknown, not $0. The figure takes both
+ * answers; the evidence shares only `complete` (`INV-SSOT`), and still reads
+ * the two fields itself to say whether they show cash.
+ */
+function readDirectPayments(invoice: Invoice): { cents: number; complete: boolean } {
+  const amountPaidCents = providerAmountToCents(invoice.amountPaid);
+  if (amountPaidCents !== null) return { cents: amountPaidCents, complete: true };
+  if (!Array.isArray(invoice.payments)) return { cents: 0, complete: false };
+  const listed = sumListedXeroPaymentCents(invoice.payments);
+  // A total that is present but unreadable (e.g. a stringly-typed degraded payload) leaves the sum unproven.
+  return { cents: listed.cents, complete: listed.complete && (invoice.amountPaid ?? null) === null };
+}
+
 // A PAID invoice event alone is not cash (#1357/#1435): Xero also reports
 // PAID when a credit note is ALLOCATED against the invoice — allocations
 // accrue to amountCredited, never amountPaid, and the app's own
@@ -76,21 +92,33 @@ export function listedCashIds(invoice: Invoice, appAllocated: AppCashAllocations
 //     allocation of overpayment-backed member credit: that is credit the
 //     member spent, the same zero-cash echo as a clearing note, so a listed
 //     document counts only for what it applies beyond the app's own cents.
+//     A document that comes to $0 is evidence only when everything was read
+//     (ALP-1224): cash that quantifies to nothing and is incomplete would be
+//     credited at the payment's own amount, on no proof of any.
 //  2. `amountPaid` is authoritative when present as a finite number — an
 //     explicit 0 means Xero says no cash arrived, and the payments fallback
 //     must NOT override it (stale entries could linger there).
 //  3. The invoice's actual payment records are the fallback, ignoring
-//     DELETED (reversed) payments.
-//  4. A payload carrying none of these fields is "indeterminate". Both callers
-//     read a fresh getInvoice (this module's reconcile, and the hold-expiry
-//     payment check and cancel-time recognition, #3643), which always carries
-//     the cash fields, so this arm only guards degraded payload shapes; the
-//     hold-expiry check treats it as unreadable, never as unpaid.
+//     DELETED (reversed) payments. With none left to count, they say "none"
+//     only when `amountPaid` is missing: one that is present but unreadable may
+//     be cash (ALP-1287), so the answer is "indeterminate".
+//  4. A payload with neither cash field, and no document that counts, is
+//     "indeterminate" too. Both callers read a fresh getInvoice (this module's
+//     reconcile, and the hold-expiry payment check and cancel-time
+//     recognition, #3643), which always carries the cash fields, so "indeterminate"
+//     only guards degraded payload shapes; the hold-expiry check treats it as
+//     unreadable, never as unpaid.
 export function classifyXeroInvoiceCashEvidence(
   invoice: Invoice,
   appAllocated: AppCashAllocations
 ): XeroInvoiceCashEvidence {
-  const beyondTheAppsOwn = listedCashDocuments(invoice, appAllocated).some(holdsCashBeyondTheAppsOwn);
+  const directRead = readDirectPayments(invoice).complete;
+  const beyondTheAppsOwn = listedCashDocuments(invoice, appAllocated)
+    .filter(holdsCashBeyondTheAppsOwn)
+    .some(({ appliedCents, totalCents }) => {
+      const cents = appliedCents ?? totalCents;
+      return cents === null || cents > 0 || (directRead && appliedCents !== null);
+    });
   if (beyondTheAppsOwn) {
     return "cash";
   }
@@ -100,7 +128,7 @@ export function classifyXeroInvoiceCashEvidence(
   }
   if (Array.isArray(invoice.payments)) {
     const cashPayments = invoice.payments.filter((payment) => !isDeletedXeroPaymentStatus(payment.status));
-    return cashPayments.length > 0 ? "cash" : "none";
+    return cashPayments.length > 0 ? "cash" : directRead ? "none" : "indeterminate";
   }
   return "indeterminate";
 }
@@ -109,7 +137,8 @@ export function classifyXeroInvoiceCashEvidence(
 // companion to the boolean classifier above, used by both credit-minting
 // arms (#1459). `knownCents` is the verified cash floor; `complete` is false
 // when any cash component present on the payload had to be estimated or
-// skipped, so callers can label the figure as unverified.
+// skipped, or the payload carries no field for the direct payments, so
+// callers can label the figure as unverified.
 export type XeroInvoiceCashQuantification = {
   knownCents: number;
   complete: boolean;
@@ -126,7 +155,9 @@ export type XeroInvoiceCashQuantification = {
 // a document (#5204) come off what it applies; with no usable `appliedAmount`
 // such a document contributes nothing and marks the result incomplete. Any present-but-
 // unreadable component marks the result incomplete without discarding the
-// components that did quantify: the known floor stays usable. Both callers
+// components that did quantify: the known floor stays usable. So does a payload
+// with neither `amountPaid` nor `payments` (ALP-1224): what was paid directly is
+// unknown, so its overpayments and prepayments are only a floor. Both callers
 // (this module and #3643's hold payment check) quantify a fresh getInvoice,
 // which always carries the amount fields, so incomplete results only arise
 // from degraded payload shapes; #3643 refuses to record an incomplete figure
@@ -135,23 +166,7 @@ export function quantifyXeroInvoiceCashCents(
   invoice: Invoice,
   appAllocated: AppCashAllocations
 ): XeroInvoiceCashQuantification {
-  let knownCents = 0;
-  let complete = true;
-
-  const amountPaidCents = providerAmountToCents(invoice.amountPaid);
-  if (amountPaidCents !== null) {
-    knownCents += amountPaidCents;
-  } else {
-    if (invoice.amountPaid !== undefined && invoice.amountPaid !== null) {
-      // Present but unreadable (e.g. a stringly-typed degraded payload).
-      complete = false;
-    }
-    if (Array.isArray(invoice.payments)) {
-      const listed = sumListedXeroPaymentCents(invoice.payments);
-      knownCents += listed.cents;
-      complete &&= listed.complete;
-    }
-  }
+  let { cents: knownCents, complete } = readDirectPayments(invoice);
 
   for (const { appliedCents, totalCents, appCents } of listedCashDocuments(invoice, appAllocated)) {
     if (appliedCents !== null) {

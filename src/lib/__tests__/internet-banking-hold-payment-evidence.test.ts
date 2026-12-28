@@ -281,6 +281,37 @@ describe("readHoldPaymentEvidence (#3643)", () => {
     expect(evidence).toMatchObject({ kind: "unreadable" });
   });
 
+  it("MUTATION: ALP-1224: an applied overpayment with no payment fields keeps the hold, its figure unsized", async () => {
+    mocks.getInvoice.mockResolvedValue(invoiceResponse({ amountDue: 250, overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 50 }] }));
+
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "paid", paidCents: 5000, cashComplete: false });
+  });
+
+  it("MUTATION: ALP-1224: an overpayment applied at $0 with no payment fields is unreadable, neither paid nor unpaid", async () => {
+    mocks.getInvoice.mockResolvedValue(invoiceResponse({ amountDue: 300, overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 0 }] }));
+
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "unreadable" });
+  });
+
+  // Unpaid would release the hold and cancel the booking (`INV-PAY-107`).
+  it.each([
+    ["nothing else", {}],
+    ["an overpayment applied at $0", { overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 0 }] }],
+    ["only a reversed payment", { payments: [{ paymentID: "p-1", amount: 50, status: "DELETED" }] }],
+  ])("MUTATION: ALP-1287: a paid total that cannot be read beside %s is unreadable, never unpaid", async (_name, fields) => {
+    mocks.getInvoice.mockResolvedValue(invoiceResponse({ amountPaid: "50", payments: [], amountDue: 250, ...fields }));
+
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "unreadable", notFound: false });
+  });
+
+  it("MUTATION: ALP-1287: such a supplementary invoice leaves the primary's cash unsized", async () => {
+    mocks.findBookingSupplementaryInvoiceIds.mockResolvedValue(["inv_supp"]);
+    mocks.getInvoice.mockImplementation(async (_tenant: string, invoiceId: string) =>
+      invoiceResponse(invoiceId === "inv_supp" ? { amountPaid: "50", payments: [], amountDue: 0 } : { amountPaid: 150, amountDue: 150 }));
+
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "paid", paidCents: 15000, cashComplete: false });
+  });
+
   it("still calls it paid when Xero is down but a payment link is recorded", async () => {
     mocks.linkFindMany.mockResolvedValue([paymentLink()]);
     mocks.getInvoice.mockRejectedValue(new Error("503"));
