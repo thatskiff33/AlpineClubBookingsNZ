@@ -13,6 +13,7 @@ import {
 import { E2E_ADMIN, ROLE_PERSONAS, WAITLISTER } from "./helpers/fixtures";
 import { overrideModules, setModuleSettings } from "./helpers/modules";
 import { cancelMemberBookingsOnDate } from "./helpers/reset";
+import { readSavedBooking } from "./helpers/saved-booking";
 import { linkedMoveStayWindows, stayWindowForAttempt } from "./helpers/stay-dates";
 import { shiftDateOnly } from "../prisma/e2e-fixtures";
 
@@ -530,14 +531,10 @@ test("same-owner cover can be removed with authority and restored by another act
     source.ok(),
     `create the covering booking (${source.status()}): ${await source.text()}`,
   ).toBeTruthy();
-  const sourceBooking = (await source.json()) as {
-    id: string;
-    status: string;
-    memberId: string;
-    createdById: string | null;
-  };
+  const sourceBooking = (await source.json()) as { id: string; status: string };
   createdBookingIds.push(sourceBooking.id);
-  expect(sourceBooking.memberId).toBe(ownerMemberId);
+  const sourceSaved = await readSavedBooking(sourceBooking.id);
+  expect(sourceSaved.memberId).toBe(ownerMemberId);
   // Only genuinely confirmed active attendance may cover (§3), so the premise of
   // the next step is that this booking really reached one of those states.
   expect(
@@ -554,19 +551,13 @@ test("same-owner cover can be removed with authority and restored by another act
     `same-owner cover must allow this booking (${dependent.status()}): ` +
       `${await dependent.text()}`,
   ).toBeTruthy();
-  const dependentBooking = (await dependent.json()) as {
-    id: string;
-    status: string;
-    memberId: string;
-    createdById: string | null;
-    hasNonMembers: boolean;
-    guests: Array<{ isMember: boolean }>;
-  };
+  const dependentBooking = (await dependent.json()) as { id: string; status: string };
   createdBookingIds.push(dependentBooking.id);
-  expect(dependentBooking.memberId).toBe(ownerMemberId);
-  expect(dependentBooking.createdById).not.toBe(sourceBooking.createdById);
-  expect(dependentBooking.hasNonMembers).toBe(true);
-  expect(dependentBooking.guests).toEqual([
+  const dependentSaved = await readSavedBooking(dependentBooking.id);
+  expect(dependentSaved.memberId).toBe(ownerMemberId);
+  expect(dependentSaved.createdById).not.toBe(sourceSaved.createdById);
+  expect(dependentSaved.hasNonMembers).toBe(true);
+  expect(dependentSaved.guests).toEqual([
     expect.objectContaining({ isMember: false }),
   ]);
   expect(
@@ -789,13 +780,9 @@ test("same-owner cover can be removed with authority and restored by another act
     restoredCover.ok(),
     `create replacement cover (${restoredCover.status()}): ${await restoredCover.text()}`,
   ).toBeTruthy();
-  const restoredCoverBooking = (await restoredCover.json()) as {
-    id: string;
-    status: string;
-    memberId: string;
-  };
+  const restoredCoverBooking = (await restoredCover.json()) as { id: string; status: string };
   createdBookingIds.push(restoredCoverBooking.id);
-  expect(restoredCoverBooking.memberId).toBe(ownerMemberId);
+  expect((await readSavedBooking(restoredCoverBooking.id)).memberId).toBe(ownerMemberId);
   expect(["CONFIRMED", "PAID"]).toContain(restoredCoverBooking.status);
 
   const restoredIncidentPage = await adminContext.newPage();

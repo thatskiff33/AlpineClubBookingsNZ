@@ -1,5 +1,5 @@
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
-import { NextRequest, NextResponse } from "next/server";
+import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
 import { repriceBookingPromotions } from "@/lib/booking-promotions";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -1292,8 +1292,7 @@ export async function POST(
     }
 
     return NextResponse.json({
-      booking: result.booking,
-      addedGuests: result.addedGuests,
+      booking: memberBookingReply(result.booking),
       priceDiffCents: result.priceDiffCents,
       additionalAmountCents: result.additionalAmountCents,
       billedToOrganiserCents: result.billedToOrganiserCents, // #4299: the organiser was invoiced, not this member

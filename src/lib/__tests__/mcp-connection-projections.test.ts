@@ -1,7 +1,8 @@
 /**
  * ALP-653 (`INV-MCP-006`): three routes the website already reads send an AI
- * app connection a narrower answer. The website's answer is unchanged; only a
- * request carrying the internal principal header gets the projection.
+ * app connection a narrower answer. The website's answer is unchanged, except
+ * that it is sent the same draft summary; only a request carrying the internal
+ * principal header gets the projection.
  *
  * - `GET /api/members/family` (`get_my_family_group`): id, name, age group,
  *   relationship and whether the person can be booked. No dates of birth,
@@ -61,6 +62,10 @@ import { GET as getFamily } from "@/app/api/members/family/route";
 import { projectForConnection } from "@/lib/connection-projection";
 import { SUBSCRIPTION_STATUS_CONNECTION_SHAPE } from "@/lib/connection-shapes";
 import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
+import {
+  expectNoOfficerOnlyFields,
+  OFFICER_ONLY_BOOKING_VALUES,
+} from "@/lib/__tests__/support/officer-only-booking-fields";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -186,12 +191,17 @@ describe("GET /api/bookings/drafts", () => {
     expect(query.select.guests.select).not.toHaveProperty("dietaryRequirements");
   });
 
-  it("answers the website exactly as before", async () => {
-    h.bookingFindMany.mockResolvedValue([fullDraft]);
-    const res = await getDrafts();
-    const body = await res.json();
-    expect(body.drafts[0].guests[0].dietaryRequirements).toBe("Peanut allergy");
-    expect(h.bookingFindMany.mock.calls[0][0].include).toEqual({ guests: true });
+  it("sends the website the same summary (INV-LOCKOUT-066)", async () => {
+    h.bookingFindMany.mockResolvedValue([{
+      ...OFFICER_ONLY_BOOKING_VALUES,
+      ...fullDraft,
+      guests: [{ ...OFFICER_ONLY_BOOKING_VALUES, ...fullDraft.guests[0] }],
+    }]);
+    const website = await (await getDrafts()).json();
+    h.viaConnection = true;
+    expect(website).toEqual(await (await getDrafts()).json());
+    expect(website.drafts).toHaveLength(1);
+    expectNoOfficerOnlyFields(website);
   });
 });
 

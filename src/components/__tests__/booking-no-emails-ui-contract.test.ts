@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -806,5 +806,133 @@ describe("No emails honesty rule (#2259)", () => {
         `action the officer just performed — the banner the operator guide ` +
         `tells them to rely on.`,
     ).toEqual([]);
+  });
+});
+
+/*
+  The same rule for a route's reply. `member-booking-reply.ts` types the reply
+  functions so a body naming an officer-only field does not compile; this holds
+  every booking route to those functions, a new one included.
+*/
+const MEMBER_REPLY_MODULE = "@/lib/member-booking-reply";
+const MEMBER_REPLY_MODULES = [MEMBER_REPLY_MODULE, "@/lib/member-booking-connection-reply"];
+const UNTYPED_REPLIES: Record<string, readonly string[]> = {
+  "next/server": ["NextResponse"],
+  "@/lib/mcp-connection-request": ["connectionJson", "connectionListJson"],
+};
+
+/**
+ * Every way a route can answer without the typed reply functions; empty when it
+ * cannot. A `src/lib` module only builds a reply if it imports one of them, so it
+ * need not take the typed functions.
+ */
+function untypedReplies(ast: ts.SourceFile, isRoute = true): string[] {
+  const found: string[] = [];
+  let importsTyped = false;
+  const responseNames = new Set(["NextResponse"]);
+  eachNode(ast, (node) => {
+    if (ts.isImportSpecifier(node) && node.propertyName?.text === "NextResponse") responseNames.add(node.name.text);
+  });
+  eachNode(ast, (node) => {
+    // A body given to the constructor is text by then, so its type says nothing.
+    if (ts.isNewExpression(node) && responseNames.has(node.expression.getText(ast))) {
+      const body = node.arguments?.[0];
+      if (body && body.kind !== ts.SyntaxKind.NullKeyword) found.push(`writes its body by hand at line ${lineOf(ast, node)}`);
+    }
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const from = node.moduleSpecifier.text;
+      const bindings = node.importClause?.namedBindings;
+      const names =
+        bindings && ts.isNamedImports(bindings)
+          ? bindings.elements.map((element) => (element.propertyName ?? element.name).text)
+          : null;
+      if (MEMBER_REPLY_MODULES.includes(from)) {
+        importsTyped ||= names?.some((name) => name === "NextResponse" || name === "connectionJson") ?? false;
+      }
+      for (const name of UNTYPED_REPLIES[from] ?? []) {
+        // A namespace or default import reaches every export.
+        if (names === null || names.includes(name)) found.push(`imports ${name} from ${from}`);
+      }
+    }
+    // The global `Response`, and a module loaded by `import()`.
+    if (
+      ts.isIdentifier(node) &&
+      node.text === "Response" &&
+      (ts.isPropertyAccessExpression(node.parent) || ts.isNewExpression(node.parent)) &&
+      node.parent.expression === node
+    ) {
+      found.push(`uses the global Response at line ${lineOf(ast, node)}`);
+    }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const [loaded] = node.arguments;
+      if (loaded && ts.isStringLiteralLike(loaded) && loaded.text in UNTYPED_REPLIES) {
+        found.push(`loads ${loaded.text} at line ${lineOf(ast, node)}`);
+      }
+    }
+  });
+  if (isRoute && !importsTyped) found.push(`takes no reply function from ${MEMBER_REPLY_MODULE}`);
+  return found;
+}
+
+describe("a booking route's reply is typed (INV-LOCKOUT-066)", () => {
+  const routes = ["bookings", "group-bookings"].flatMap((family) =>
+    readdirSync(join(SRC, "app", "api", family), { recursive: true, encoding: "utf8" })
+      .filter((file) => file.split(sep).pop() === "route.ts")
+      .map((file) => join(SRC, "app", "api", family, file)),
+  );
+
+  it("holds every booking and group-booking route to the typed reply functions", () => {
+    expect(routes.length, "route families not found").toBeGreaterThan(35);
+    const offenders = routes.flatMap((file) =>
+      untypedReplies(parse(file)).map((why) => `${relative(SRC, file)}: ${why}`),
+    );
+    expect(offenders).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("holds the booking modules those routes import to the same functions", () => {
+    const helpers = new Set<string>();
+    for (const route of routes) {
+      eachNode(parse(route), (node) => {
+        if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) return;
+        const name = /^@\/lib\/(booking-[^/]+|group-booking[^/]*)$/.exec(node.moduleSpecifier.text)?.[1];
+        const file = name && join(SRC, "lib", `${name}.ts`);
+        if (file && existsSync(file)) helpers.add(file);
+      });
+    }
+    expect(helpers.size, "booking modules not found").toBeGreaterThan(50);
+    expect([...helpers].map((file) => relative(SRC, file))).toContain(join("lib", "booking-create-replay.ts"));
+    const offenders = [...helpers].flatMap((file) =>
+      untypedReplies(parse(file), false).map((why) => `${relative(SRC, file)}: ${why}`),
+    );
+    expect(offenders).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it.each([
+    ["the untyped response", 'import { NextResponse } from "next/server";'],
+    ["it under another name", 'import { NextResponse as Reply } from "next/server";'],
+    ["the whole module", 'import * as server from "next/server";'],
+    ["the untyped projection", 'import { connectionJson } from "@/lib/mcp-connection-request";'],
+    ["the global response", "export const GET = () => Response.json({});"],
+    ["a built response", "export const GET = () => new Response();"],
+    ["a loaded module", 'export const GET = async () => (await import("next/server")).NextResponse.json({});'],
+  ])("reports %s", (_label, line) => {
+    const typed = `import { NextResponse as Typed } from "${MEMBER_REPLY_MODULE}";\n`;
+    const read = (text: string) => untypedReplies(ts.createSourceFile("route.ts", text, ts.ScriptTarget.Latest, true));
+    expect(read(typed)).toEqual([]);
+    expect(read(typed + line)).toHaveLength(1);
+    expect(read("export {};")).toHaveLength(1);
+    expect(untypedReplies(ts.createSourceFile("booking-reply.ts", line, ts.ScriptTarget.Latest, true), false)).toHaveLength(1);
+  });
+
+  it.each([
+    ["in the call", "new Typed(JSON.stringify(row), { status: 200 })"],
+    ["in a constant first", "(() => { const text = JSON.stringify(row); return new Typed(text); })()"],
+    ["by a helper", "new Typed(asText(row))"],
+  ])("reports a body written by hand %s, and not an empty one", (_label, reply) => {
+    const typed = `import { NextResponse as Typed } from "${MEMBER_REPLY_MODULE}";\n`;
+    const read = (text: string) =>
+      untypedReplies(ts.createSourceFile("route.ts", `${typed}export const GET = (row: object) => ${text};`, ts.ScriptTarget.Latest, true));
+    expect(read(reply)).toEqual([expect.stringContaining("writes its body by hand")]);
+    expect(read("new Typed(null, { status: 204 })")).toEqual([]);
   });
 });

@@ -13,6 +13,7 @@ import {
 import { E2E_ADMIN, LOCKED_OUT_MEMBER } from "./helpers/fixtures";
 import { overrideModules, setModuleSettings } from "./helpers/modules";
 import { cancelMemberBookingsOnDate } from "./helpers/reset";
+import { readSavedBooking } from "./helpers/saved-booking";
 import { stayWindowForAttempt } from "./helpers/stay-dates";
 import {
   payWithCard,
@@ -116,7 +117,6 @@ let WINDOW: { checkIn: string; checkOut: string };
 
 /** The on-behalf draft the admin saves, picked up by the later tests. */
 let draftBookingId = "";
-let draftPriceCents = 0;
 
 /** The club's settings as this spec found them, restored in `afterAll`. */
 let moduleSnapshot: Record<string, boolean> | undefined;
@@ -270,32 +270,24 @@ test("an admin can still book on their behalf, and save it for them to pay", asy
     res.status(),
     `on-behalf draft create (${res.status()}): ${await res.text()}`,
   ).toBe(201);
-  const booking = (await res.json()) as {
-    id: string;
-    status: string;
-    finalPriceCents: number;
-  };
+  const booking = (await res.json()) as { id: string; status: string };
   expect(booking.status).toBe("DRAFT");
+  const { finalPriceCents } = await readSavedBooking(booking.id);
   // A PRICED draft is the whole point: a $0 draft has no payment door and only
   // an admin can confirm it (INV-LOCKOUT-070).
-  expect(booking.finalPriceCents).toBeGreaterThan(0);
+  expect(finalPriceCents).toBeGreaterThan(0);
 
   draftBookingId = booking.id;
-  draftPriceCents = booking.finalPriceCents;
 });
 
 test("the member finds it on their dashboard and it carries a pay action", async () => {
   expect(draftBookingId, "the on-behalf draft must have been created").toBeTruthy();
-  // The member's OWN draft list carries it, at the price the admin quoted —
-  // read before the pay step, because paying moves it out of DRAFT.
+  // The member's OWN draft list carries it — read before the pay step, because
+  // paying moves it out of DRAFT. The list carries no price.
   const drafts = await member.get("/api/bookings/drafts");
   expect(drafts.ok(), `GET /api/bookings/drafts (${drafts.status()})`).toBeTruthy();
-  const mine = (
-    (await drafts.json()) as {
-      drafts: Array<{ id: string; finalPriceCents: number }>;
-    }
-  ).drafts.find((row) => row.id === draftBookingId);
-  expect(mine?.finalPriceCents).toBe(draftPriceCents);
+  const listed = (await drafts.json()) as { drafts: Array<{ id: string }> };
+  expect(listed.drafts.map((row) => row.id)).toContain(draftBookingId);
 
   const page = await memberContext.newPage();
   try {

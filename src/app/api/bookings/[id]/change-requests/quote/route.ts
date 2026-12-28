@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { auth } from "@/lib/auth";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -16,7 +16,7 @@ import {
 import { estimateChangeRequestAddedGuests } from "@/lib/booking-change-request-estimate";
 import { checkRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { CHANGE_REQUEST_ESTIMATE_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
+import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 
 /**
  * #4030 Part A: the price estimate an in-progress stay's change-request card

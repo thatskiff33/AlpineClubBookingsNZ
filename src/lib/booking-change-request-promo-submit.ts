@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "@/lib/member-booking-reply";
 import type { Prisma } from "@prisma/client";
 
 import { logAudit } from "@/lib/audit";

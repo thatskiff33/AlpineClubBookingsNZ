@@ -200,9 +200,10 @@ describe("request_booking_change", () => {
       id: "request-1",
       requestedChanges: { requested: { summary: "check-out to 2026-05-24" } },
     });
-    expect(objectKeysAndLeaves(browser).keys.includes("stripePaymentIntentId")).toBe(true);
-    expect(objectKeysAndLeaves(connection).keys.includes("stripePaymentIntentId")).toBe(false);
-    expect(objectKeysAndLeaves(connection).keys.includes("requestedByMemberId")).toBe(false);
+    for (const answer of [browser, connection]) {
+      expect(objectKeysAndLeaves(answer).keys.includes("stripePaymentIntentId")).toBe(false);
+      expect(objectKeysAndLeaves(answer).keys.includes("requestedByMemberId")).toBe(false);
+    }
     expectOfficersAlertedSoDestructive("request_booking_change");
   });
 
@@ -249,7 +250,7 @@ describe("request_booking_exception", () => {
       },
     });
     expect(connection).toMatchObject({ id: "exc-1", proposal: PROPOSAL });
-    expect(browser).toMatchObject({ proposalHash: "sha256:abc" });
+    expect(Object.keys(browser as object).sort()).toEqual(Object.keys(CREATED).filter((key) => key !== "proposalHash").sort());
     expect(connection).not.toHaveProperty("proposalHash");
     expect(h.createNewBookingRequest.mock.calls[0]?.[0]).toMatchObject({ requestedByMemberId: "officer-1" });
     expectOfficersAlertedSoDestructive("request_booking_exception");

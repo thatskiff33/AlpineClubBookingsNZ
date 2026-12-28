@@ -134,6 +134,7 @@ function makeResult(overrides: Record<string, unknown> = {}) {
     paymentStatus: "PAID",
     paymentId: "pay_1",
     paymentCustomerId: null,
+    memberId: "m1",
     memberEmail: "m@example.com",
     memberName: "Sam Lee",
     promoRemoved: false,
@@ -278,6 +279,43 @@ describe("DELETE /api/bookings/[id]/guests/[guestId] refund recovery", () => {
     expect(res.status).toBe(200);
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
     expect(mocks.enqueueBookingModificationRefundRecovery).not.toHaveBeenCalled();
+  });
+});
+
+describe("DELETE guest removal answers each caller with what they may see (INV-LOCKOUT-066)", () => {
+  const removedBy = async (id: string, role: string) => {
+    mocks.auth.mockResolvedValue({ user: { id, role, accessRoles: [{ role }] } });
+    mocks.removeBookingGuestInTransaction.mockResolvedValue(makeResult({ booking: { ...makeResult().booking, status: "PAID" } }));
+    mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [{ refundId: "re_1", status: "succeeded" }] });
+    const res = await DELETE(makeRequest(), { params });
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+
+  it.each([
+    ["a guest who takes themself off", "guest-member", "USER"],
+    ["a Booking Officer who is not a Full Admin", "officer-1", "ADMIN_BOOKINGS"],
+  ])("MUTATION: tells %s which booking it was, and nothing else", async (_label, id, role) => {
+    expect(await removedBy(id, role)).toEqual({ booking: { id: "b1", status: "PAID" } });
+  });
+
+  it.each([
+    ["the owner", "m1", "USER"],
+    ["a Full Admin acting for the owner", "admin-1", "ADMIN"],
+  ])("tells %s what the removal did to the money", async (_label, id, role) => {
+    expect(await removedBy(id, role)).toMatchObject({
+      booking: { id: "b1", status: "PAID" },
+      priceDiffCents: -2000,
+      refundAmountCents: 2000,
+      accountCreditAmountCents: 0,
+      policyRetainedAmountCents: 0,
+      settlementMethod: "card",
+      stripeRefundId: "re_1",
+      additionalAmountCents: 0,
+      additionalPaymentClientSecret: null,
+      promoRemoved: false,
+      choreWarnings: [],
+    });
   });
 });
 

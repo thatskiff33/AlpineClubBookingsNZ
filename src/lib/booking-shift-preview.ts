@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse } from "@/lib/member-booking-reply";
 import { bookingOwner } from "@/lib/booking-owner";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
 import { usesActiveBookingEditLifecycle } from "@/lib/booking-edit-policy";

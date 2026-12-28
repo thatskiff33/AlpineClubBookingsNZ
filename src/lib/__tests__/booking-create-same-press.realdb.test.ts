@@ -396,7 +396,8 @@ async function seedFixtures() {
       const body = ask(randomUUID());
       const first = await press(body);
       const other = await press(body, OTHER_MEMBER);
-      expect(other).toMatchObject({ status: 201, body: { memberId: OTHER_MEMBER } });
+      expect(other.status).toBe(201);
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: other.body.id } })).toMatchObject({ memberId: OTHER_MEMBER });
       expect(other.body.id).not.toBe(first.body.id);
       expect((await world()).bookings).toBe(2);
     });
@@ -805,7 +806,7 @@ async function seedFixtures() {
       const key = randomUUID();
       const body = ask(key, { promoCode: PROMO_CODE }, { quotedPriceCents: 20_000 });
       const first = await press(body);
-      expect(first.body.finalPriceCents).toBe(20_000);
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: first.body.id } })).toMatchObject({ finalPriceCents: 20_000 });
       expectReplayed(first, await press(body), { amountOwedCents: 20_000, hasGroup: false });
       expect(await prisma.promoRedemption.count({ where: { bookingId: first.body.id } })).toBe(1);
       expect((await prisma.promoCode.findUniqueOrThrow({ where: { code: PROMO_CODE } })).currentRedemptions).toBe(1);
