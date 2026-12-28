@@ -550,6 +550,63 @@ describe("a debt a bank close or a failed refund left (ALP-1203)", () => {
     expect(owed([closed({ countedAtClose: "re_z" })], z({ amountCents: 7_000 }), named("re_z", "officer"))).toBe(7_000);
   });
 
+  // Each case: the row a bank payment closed, one equal refund that stands, and an older debt of the same amount.
+  it("MUTATION: what is known of a row's refunds is spent once over the slices its close counted, less what each has paid elsewhere", () => {
+    const answer = (stripeRefundId: string, paymentRecoveryOperationId: string | null) => ({ stripeRefundId, answered: true, source: "officer" as const, paymentRecoveryOperationId, sliceIndex: null });
+    const made = (stripeRefundId: string, amountCents: number, day: number, over: Partial<RecordedCardRefundRow> = {}) => refund({ stripeRefundId, amountCents, createdAt: at(day), ...over });
+    const owed = (plan: object[], olderCents: number, refunds: RecordedCardRefundRow[], dashboardRefundAnswers: ReturnType<typeof answer>[], more: CardRefundOperationRow[] = []) => {
+      const closed = operation({ id: "op-closed", idempotencyKey: "closed", status: "SUCCEEDED", amountCents: 9_000, createdAt: at(12), succeededAt: at(25), allocationPlan: plan as never });
+      const older = operation({ id: "op-older", amountCents: olderCents, allocationPlan: [debt(olderCents)] });
+      return openCardRefundOwedByOperation({ ...payment([older, closed, ...more], refunds), dashboardRefundAnswers }).get("op-older");
+    };
+    const onX = [debt(7_000, { countedAtClose: "re_x" }), debt(2_000)];
+    const [x, e] = [made("re_x", 7_000, 21), made("re_e", 7_000, 20)];
+
+    // The refund an officer named for it was spent on another row, in whole; or what is left of it covers the slice.
+    const paidElsewhere = (cents: number) => [operation({ id: "op-newer", idempotencyKey: "newer", status: "SUCCEEDED", amountCents: cents, createdAt: at(28), succeededAt: at(40), allocationPlan: [debt(cents, { madeRefundId: "re_y" })] })];
+    const answers = [answer("re_y", "op-closed"), answer("re_x", null)];
+    expect(owed(onX, 7_000, [x, e, made("re_y", 7_000, 30)], answers, paidElsewhere(7_000))).toBe(7_000);
+    expect(owed(onX, 7_000, [x, e, made("re_y", 10_000, 30)], answers, paidElsewhere(3_000))).toBe(0);
+
+    // Two slices whose refunds pay them no longer, and one refund named since, of the larger one's cents.
+    const onBoth = [debt(7_000, { countedAtClose: "re_x" }), debt(5_000, { countedAtClose: "re_x2" }), debt(1_000)];
+    const neither = [answer("re_y", "op-closed"), answer("re_x", null), answer("re_x2", null)];
+    for (const plan of [onBoth, [onBoth[1]!, onBoth[0]!, onBoth[2]!]]) {
+      expect(owed(plan, 5_000, [x, made("re_x2", 5_000, 22), made("re_e", 5_000, 20), made("re_y", 7_000, 30)], neither)).toBe(5_000);
+    }
+
+    // Two named since cover the slice together; one of them alone does not.
+    const [part, rest] = [made("re_p", 4_000, 30), made("re_r", 3_000, 31)];
+    expect(owed(onX, 7_000, [x, e, part, rest], [answer("re_p", "op-closed"), answer("re_r", "op-closed"), answer("re_x", null)])).toBe(0);
+    expect(owed(onX, 7_000, [x, e, part, rest], [answer("re_p", "op-closed"), answer("re_r", null), answer("re_x", null)])).toBe(7_000);
+
+    // One named for it that failed is known only by what the row raised for it owes: here, another row's debt; or the slice's own.
+    const failedY = (cents: number, madeByOperationId: string) => [failedLater([debt(cents, { madeByOperationId })], { idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_y") })];
+    const y = made("re_y", 7_000, 30, { status: "failed" });
+    expect(owed(onX, 7_000, [x, e, y], answers, failedY(7_000, "op-newer"))).toBe(7_000);
+    expect(owed(onX, 7_000, [x, e, y], answers, failedY(3_000, "op-closed"))).toBe(7_000);
+    expect(owed(onX, 7_000, [x, e, y], answers, failedY(7_000, "op-closed"))).toBe(0);
+    const inTwo = [failedLater([debt(4_000, { madeByOperationId: "op-closed" }), debt(3_000, { madeByOperationId: "op-closed" })], { idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_y") })];
+    expect(owed(onX, 7_000, [x, e, y], answers, inTwo)).toBe(0);
+
+    // A refund on another slice of the row, marked or counted there, pays this one with what is left beyond that slice, whether it stands or failed.
+    for (const on of ["madeRefundId", "countedAtClose"]) {
+      const beside = (cents: number) => [debt(7_000, { countedAtClose: "re_x" }), debt(cents, { [on]: "re_y" })];
+      expect(owed(beside(7_000), 7_000, [x, e, y], answers, failedY(7_000, "op-closed"))).toBe(7_000);
+      expect(owed(beside(3_000), 7_000, [x, e, y], answers, failedY(10_000, "op-closed"))).toBe(0);
+      expect(owed(beside(7_000), 7_000, [x, e, y, made("re_p", 7_000, 31)], [answer("re_p", "op-closed"), answer("re_x", null)], failedY(3_000, "op-closed"))).toBe(0);
+      expect(owed(beside(7_000), 7_000, [x, e, made("re_y", 7_000, 30)], answers)).toBe(7_000);
+      expect(owed(beside(3_000), 7_000, [x, e, made("re_y", 10_000, 30)], answers)).toBe(0);
+    }
+
+    // A slice marked since, or owed again on a row of its own, takes none of what is known. A mark says whose slice it is before the close does.
+    const beside = (over: object) => [debt(7_000, { countedAtClose: "re_x2", ...over }), debt(7_000, { countedAtClose: "re_x" })];
+    const y7 = made("re_y", 7_000, 30);
+    expect(owed(beside({ owedAgain: true }), 7_000, [x, e, y7], answers)).toBe(0);
+    expect(owed(beside({ madeRefundId: "re_z" }), 7_000, [x, e, made("re_z", 7_000, 26), y7], [...answers, answer("re_z", "op-closed")])).toBe(0);
+    expect(owed(beside({ madeRefundId: "re_y" }), 7_000, [x, e, y], answers, failedY(7_000, "op-closed"))).toBe(7_000);
+  });
+
   it("MUTATION: one refund of all a failed refund's row still owes on the charge pays every debt on it", () => {
     const owed = (plan: object[], cents: number, over: { row?: Partial<CardRefundOperationRow>; answers?: ReturnType<typeof named>; transaction?: string; more?: RecordedCardRefundRow[] } = {}) =>
       openCardRefundOwedCents({ ...payment([failedLater(plan, over.row)], [...(over.more ?? []), refund({ stripeRefundId: "re_v", amountCents: cents, createdAt: at(40), paymentTransactionId: over.transaction ?? "txn-a" })]), dashboardRefundAnswers: over.answers ?? [] });

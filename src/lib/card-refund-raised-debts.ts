@@ -8,9 +8,10 @@
  * debts owed on a row of their own, as an Undo of a match there would, each slice naming the one it is (`carriedDebt`). Pure.
  */
 import { raisedDebtKey, slicesPaidBy } from "@/lib/card-refund-part-repaid";
+import { slicesOwedAgainOf } from "@/lib/card-refund-slices-known";
 import { attributeRecordedRefunds, failedLaterRefundMaker, parseRefundAllocationPlan, recordedAfterClose, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
-import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { refundSliceCents } from "@/lib/refund-allocation-plan";
 
 type PlanRow = { id: string; idempotencyKey: string; allocationPlan: unknown };
 type RaisedRow = PlanRow & { amountCents: number; succeededAt: Date | null };
@@ -108,13 +109,6 @@ export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }:
   const standing = ({ made: isMade, moved, lapsed: hasLapsed }: RaisedDebt) => (isMade ? 0 : moved ? 1 : hasLapsed ? 2 : 3);
   return debts.sort((left, right) => standing(left) - standing(right));
 }
-
-/** The slices of rows raised for refunds that failed later which owe this row's debts, each with the refund. A refund counted by its amount may have been sent for another row's debt, which is then the one owed again. */
-export const slicesOwedAgainOf = (rows: readonly PlanRow[], rowId: string): Array<{ refundId: string; slice: RefundAllocationSlice }> =>
-  rows.flatMap((raised) => {
-    const refundId = cardRefundFailedLaterRefundId(raised.idempotencyKey);
-    return refundId === null ? [] : (parseRefundAllocationPlan(raised.allocationPlan) ?? []).filter((slice) => slice.madeByOperationId === rowId).map((slice) => ({ refundId, slice }));
-  });
 
 /** What the row raised for one such refund owes of this row's debts. */
 export const centsOwedAgainFor = (rows: readonly PlanRow[], refundId: string, rowId: string): number =>

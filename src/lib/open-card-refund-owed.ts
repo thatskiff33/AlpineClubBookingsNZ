@@ -8,11 +8,11 @@ import {
   type BookingPaymentState,
 } from "@/lib/booking-payment-state";
 import { debtsNamedByAnswers, refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
+import { slicesAccountedFor, slicesPaidInOneSum } from "@/lib/card-refund-slices-known";
 import { compareCardRefundOperations, compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import {
   cardRefundFailedLaterRefundId,
   isRowOfFailedCardRefund,
-  isRowRaisedForAPerson,
   cardRefundOperationRefundMetadata,
   isGroupSettlementRefundRecoveryKey,
 } from "@/lib/payment-recovery-keys";
@@ -353,17 +353,6 @@ export function sliceTakes(
     : true;
 }
 
-/**
- * ALP-1203 (`INV-PAY-190`): the slices a refund pays together, where it is of exactly all that a row raised for a person still owes on its
- * charge. Such a row keeps a slice for each debt, and one of several debts is never sent by the app: whoever pays it back may do so in
- * one sum. The dashboard-answer match asks wherever this could come to hold (`couldPayInOneSum`).
- */
-function slicesPaidInOneSum(operation: Pick<CardRefundOperationRow, "idempotencyKey">, slices: readonly CardRefundSlice[], refund: RecordedCardRefundRow, leftCents: number): readonly CardRefundSlice[] {
-  if (!isRowRaisedForAPerson(operation.idempotencyKey) || leftCents !== refund.amountCents) return [];
-  const owing = slices.filter((slice) => isUnmadeSlice(slice) && slice.paymentTransactionId === refund.paymentTransactionId && slice.filledCents < slice.amountCents);
-  return owing.reduce((cents, slice) => cents + slice.amountCents - slice.filledCents, 0) === leftCents ? owing : [];
-}
-
 /** When Stripe made a refund: its own time where recorded, else when the app recorded it. */
 export function stripeMadeAt(refund: Pick<RecordedCardRefundRow, "createdAt" | "stripeCreatedAt">): Date {
   return refund.stripeCreatedAt ?? refund.createdAt;
@@ -450,12 +439,9 @@ export const madeSinceSliceOwed = (rowRaisedAt: Date, owedSince: Date | undefine
  *
  * A MARKED SLICE (`madeRefundId`, #4083, #4102) is filled first, by the
  * recorded refund with exactly that Stripe id, whenever Stripe made it - a
- * pre-persisted door marks it after its inline attempt - and that refund then
- * leaves the pool, so it can fill nothing else (an older row's slice of the
- * same transaction and amount included) but another slice marked with it, up to its own cents (ALP-1203).
- * A marked slice whose refund is not recorded as made stays unfilled, and owed. Each other row fills at most one slice, or all of a row raised for a person that it
- * pays in one sum (`slicesPaidInOneSum`), and goes to the operation raised MOST
- * RECENTLY before it with a slice it fits - so a later operation's own refund,
+ * pre-persisted door marks it after its inline attempt - and that refund then leaves the pool, so it can
+ * fill nothing else (an older row's slice of the same transaction and amount included) but another marked with it. A marked slice whose refund is not recorded as made stays unfilled, and owed. Each other row fills at most one slice, or all of a row raised for a
+ * person that it pays in one sum (`slicesPaidInOneSum`), and goes to the operation raised MOST RECENTLY before it with a slice it fits - so a later operation's own refund,
  * open or closed, is never taken as an older open one's progress. A tie on
  * when rows were raised, or on when refunds were recorded, is broken by one
  * fixed order (`compareCardRefundOperations`, `compareRecordedCardRefunds`,
@@ -470,9 +456,8 @@ export const madeSinceSliceOwed = (rowRaisedAt: Date, owedSince: Date | undefine
  * in the dashboard to settle a dead operation, that is the truth. Unless an
  * officer has said otherwise (#5535, `refundsPlacedByMarkOnly`): a refund whose
  * match was undone, that paid none of the debts, or that they named a debt for, fills no exact slice here but by its mark.
- * A slice a bank close counted a refund on (`countedAtClose`, ALP-1203) takes no other by its amount once that slice is accounted for: an
- * answer names a refund for it, or its failed refund is owed again on a row of its own. An equal one that stands then still pays the debt
- * it paid before. Until then nothing else says who paid that slice, and the debt an equal one leaves is owed.
+ * A slice a bank close counted a refund on (`countedAtClose`, ALP-1203) takes no other by its amount once it is accounted for (`slicesAccountedFor`). An
+ * equal one that stands then still pays the debt it paid before. Until then nothing else says who paid that slice, and the debt an equal one leaves is owed.
  */
 export function cardRefundSlicesByOperation(
   payment: CardRefundOwedPaymentRow,
@@ -511,11 +496,13 @@ export function attributeRecordedRefunds(
     .map((operation) => ({ operation, slices: operationSlices(operation) }))
     .sort((left, right) => compareCardRefundOperations(left.operation, right.operation));
   const lateCentsByOperation = new Map<string, number>();
+  const countLate = (operation: CardRefundOperationRow, refund: RecordedCardRefundRow, cents: number) => {
+    if (recordedAfterClose(operation, refund.createdAt)) lateCentsByOperation.set(operation.id, (lateCentsByOperation.get(operation.id) ?? 0) + cents);
+  };
   const recorded = payment.refunds.filter(isCountedCardRefund);
   // The refunds a slice is marked with, and what is left of each: one can have repaid several debts (`card-refund-part-repaid.ts`).
   const leftOfMarked = new Map<RecordedCardRefundRow, number>();
-  // #4104: a refund Stripe failed later whose debt was handed to a row of its
-  // own (`card_refund_failed_later_<refund>`) is that row's to owe, never this one's.
+  // #4104: a refund Stripe failed later whose debt was handed to a row of its own (`card_refund_failed_later_<refund>`) is that row's to owe, never this one's.
   const handedOver = new Set(
     payment.recoveryOperations.flatMap((operation) => {
       const refundId = cardRefundFailedLaterRefundId(operation.idempotencyKey);
@@ -538,40 +525,25 @@ export function attributeRecordedRefunds(
       slice.filledCents = Math.min(slice.amountCents, left);
       leftOfMarked.set(refund, left - slice.filledCents);
       onFill?.(refund, operation, sliceIndex, slice.filledCents);
-      if (recordedAfterClose(operation, refund.createdAt)) {
-        lateCentsByOperation.set(operation.id, (lateCentsByOperation.get(operation.id) ?? 0) + slice.filledCents);
-      }
+      countLate(operation, refund, slice.filledCents);
     }
   }
   const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
-  // What is known of a row's refunds: those an answer names it for, and those that failed and are owed again on a row of their own.
-  const known = [
-    ...[...named].map(([refundId, operationId]) => ({ operationId, refundId, cents: payment.refunds.find((each) => each.stripeRefundId === refundId)?.amountCents ?? 0 })),
-    ...payment.recoveryOperations.flatMap((raised) => {
-      const refundId = cardRefundFailedLaterRefundId(raised.idempotencyKey);
-      return refundId === null ? [] : (parseRefundAllocationPlan(raised.allocationPlan) ?? []).map((slice) => ({ operationId: slice.madeByOperationId, refundId, cents: slice.amountCents }));
-    }),
-  ];
-  /** Whether one of them accounts for the slice: the refund counted on it, or one of its cents at least that no other slice of the row has. */
-  const accountedFor = (row: { operation: CardRefundOperationRow; slices: CardRefundSlice[] }, slice: CardRefundSlice) =>
-    known.some(({ operationId, refundId, cents }) => operationId === row.operation.id && (refundId === slice.countedAtClose ||
-      (cents >= slice.amountCents && !row.slices.some((other) => other.madeRefundId === refundId || other.countedAtClose === refundId))));
+  const accountedFor = slicesAccountedFor(payment, operations, named, leftOfMarked);
   /** Fills what the refund pays, newest row first; whether it paid anything. */
   const place = (refund: RecordedCardRefundRow): boolean => {
     let leftCents = Math.max(0, refund.amountCents);
     for (let index = operations.length - 1; index >= 0 && leftCents > 0; index -= 1) {
       const candidate = operations[index];
       if (!candidate || !operationWindowTakes(candidate.operation, refund)) continue;
-      const open = candidate.slices.filter((each) => !(each.exact && byMarkOnly.has(refund.stripeRefundId)) && ((each.countedAtClose ?? refund.stripeRefundId) === refund.stripeRefundId || !accountedFor(candidate, each)));
+      const open = candidate.slices.filter((each) => !(each.exact && byMarkOnly.has(refund.stripeRefundId)) && ((each.countedAtClose ?? refund.stripeRefundId) === refund.stripeRefundId || !accountedFor.has(each)));
       const slice = open.find((each) => sliceTakes(each, refund, leftCents));
       for (const taking of slice ? [slice] : slicesPaidInOneSum(candidate.operation, open, refund, leftCents)) {
         const takenCents = Math.min(leftCents, taking.amountCents - taking.filledCents);
         onFill?.(refund, candidate.operation, candidate.slices.indexOf(taking), takenCents);
         taking.filledCents += takenCents;
         leftCents -= takenCents;
-        if (recordedAfterClose(candidate.operation, refund.createdAt)) {
-          lateCentsByOperation.set(candidate.operation.id, (lateCentsByOperation.get(candidate.operation.id) ?? 0) + takenCents);
-        }
+        countLate(candidate.operation, refund, takenCents);
       }
     }
     return leftCents < refund.amountCents;

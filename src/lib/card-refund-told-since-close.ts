@@ -13,7 +13,8 @@
 import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { centsLeftFor } from "@/lib/card-refund-marks";
 import { raisedDebtKey, requestOfSlice } from "@/lib/card-refund-part-repaid";
-import { centsMadeBySlice, slicesOwedAgainOf } from "@/lib/card-refund-raised-debts";
+import { centsMadeBySlice } from "@/lib/card-refund-raised-debts";
+import { slicesOwedAgainOf } from "@/lib/card-refund-slices-known";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { isCountedCardRefund, parseRefundAllocationPlan, type CardRefundOperationRow, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
