@@ -1,4 +1,7 @@
+import type { Invoice } from "xero-node";
+
 import type { ClubFormat } from "@/lib/club-format";
+import { getClubFormat } from "@/lib/club-format-settings";
 import logger from "@/lib/logger";
 
 /**
@@ -17,4 +20,10 @@ export async function takeUpPaymentsOnInvoice(invoiceId: string, format: ClubFor
     logger.error({ err: error, invoiceId, ...context }, "Linked an invoice Xero had already made, but could not read its payments (ALP-1198)");
     return false;
   }
+}
+
+/** The same for an invoice found by its reference and adopted: paid before this run found it, so no later notice from Xero need come. Nothing paid, nothing read. */
+export async function takeUpPaymentsOnAdopted(invoice: Invoice | null, context: Record<string, unknown>): Promise<void> {
+  if (!invoice?.invoiceID || (invoice.amountPaid ?? 0) <= 0) return;
+  await takeUpPaymentsOnInvoice(invoice.invoiceID, await getClubFormat(), context);
 }

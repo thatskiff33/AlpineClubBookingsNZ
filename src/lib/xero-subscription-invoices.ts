@@ -11,8 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { findOrCreateXeroContact } from "@/lib/xero-contacts";
 import { LIVE_XERO_DOCUMENT_STATUSES } from "@/lib/xero-hand-made-document";
-import { takeUpPaymentsOnInvoice } from "@/lib/xero-take-up-payments";
-import { getClubFormat } from "@/lib/club-format-settings";
+import { takeUpPaymentsOnAdopted } from "@/lib/xero-take-up-payments";
 import { xeroWhereEquals } from "@/lib/xero-where";
 import {
   addDaysDateOnly,
@@ -624,15 +623,10 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
     return null;
   }
   if (recorded.kind === "skipped") {
-    await completeXeroSyncOperation(input.syncOperation, {
-      responsePayload: { skipped: true, reason: recorded.reason },
-    });
+    await completeXeroSyncOperation(input.syncOperation, { responsePayload: { skipped: true, reason: recorded.reason } });
     return null;
   }
-  // ALP-1198: paid before this attempt found it, so no later notice from Xero need come.
-  if (adopted && invoiceId && (providerInvoice?.amountPaid ?? 0) > 0) {
-    await takeUpPaymentsOnInvoice(invoiceId, await getClubFormat(), { chargeId: charge.id });
-  }
+  if (adopted) await takeUpPaymentsOnAdopted(providerInvoice, { chargeId: charge.id });
 
   const emailIdempotencyKey = buildXeroIdempotencyKey("membership-charge", charge.id, "invoice-email", invoiceId, "v1");
   /*
