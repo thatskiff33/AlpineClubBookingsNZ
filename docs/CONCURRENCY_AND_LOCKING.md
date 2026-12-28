@@ -10440,6 +10440,13 @@ against the matrix. No advisory key is added, and no order changes
   every writer of one, on either release, holds `lock(1)`, so the newest entry is
   the last act. The reopen and Mark paid read them too, under their `lock(1)`.
   It is a read of committed rows and takes no lock of its own.
+  Where the payment has a refund request's task, the settle also reads what each
+  put-back of the cancellation's own tasks recorded a request took
+  (`readRequestTookCents`, ALP-1218). The put-back that records it reads the
+  payment's tasks and their reopen entries after its claim, under its own
+  `lock(1)` and the Payment row (`loweredMetadata`), so two put-backs on one
+  payment cannot both record the same cents. Reads only: no new key, order or row
+  lock.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
   the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`

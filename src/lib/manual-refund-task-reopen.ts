@@ -19,7 +19,7 @@ import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/membe
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
 import { MANUAL_REFUND_TASK_DISMISS_ACTION, receiptPutBackMetadata, recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
-import { recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
+import { loweredMetadata, recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
@@ -552,7 +552,7 @@ async function reopenInTransaction(
           extraMetadata: {
             ...(task.dismissalOutcome ? { dismissalOutcome: task.dismissalOutcome } : {}),
             ...receiptPutBackMetadata(task),
-            ...(forLess ? { dismissedAmountCents: forLess.dismissedCents, reopenedAmountCents: forLess.reopenedCents } : {}),
+            ...(await loweredMetadata(tx, task, forLess)),
           },
         }
       : {
