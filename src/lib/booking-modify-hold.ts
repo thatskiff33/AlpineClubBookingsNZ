@@ -5,18 +5,20 @@
 import { BookingStatus, type Prisma } from "@prisma/client";
 
 import type { LoadedBookingForLifecycle } from "@/lib/booking-modify-validation";
-import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
+import { bookingHasCapacityOverride, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
+import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/capacity";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
 
 /**
  * ALP-1255 (`INV-MOD-013`): whether a review took this booking out of the
- * PENDING an unpaid approved request keeps, and so its release puts it back. An
- * older edit may already have moved it to PAYMENT_PENDING, with no beds; parked
- * from there it has no deadline (`resolveEditedBookingHold`), and only there can
- * a credit election be saved (`INV-PAY-003`). Such a booking is released to
- * PAYMENT_PENDING again, so it never takes back beds that may have been sold.
+ * PENDING an unpaid approved request keeps. An older edit may already have moved
+ * it to PAYMENT_PENDING, with no beds; parked from there it now gets no deadline
+ * (`resolveEditedBookingHold`), and only there can a credit election be saved
+ * (`INV-PAY-003`). A booking parked before ALP-1255 was deployed can carry a
+ * deadline although its beds were sold, so a true answer here is not proof the
+ * beds are free: `requestBedsAtRelease` checks them before PENDING is restored.
  */
 export function wasParkedAsUnpaidApprovedRequest(booking: {
   originBookingRequest: { id: string } | null;
@@ -28,6 +30,35 @@ export function wasParkedAsUnpaidApprovedRequest(booking: {
     booking.nonMemberHoldUntil !== null &&
     booking.creditElectionCents === null
   );
+}
+
+/**
+ * ALP-1255 (`INV-MOD-013`): what approving its review does with the beds of a
+ * booking parked in AWAITING_REVIEW. `"kept"`: an unpaid approved request whose
+ * party still fits its own nights, or which an officer let in over capacity, so
+ * it is released to PENDING. `"taken"`: such a request whose beds someone else
+ * now holds, so it is released to PAYMENT_PENDING, which holds none. `"none"`:
+ * any other parked booking. The caller holds the lodge's capacity lock, so the
+ * answer stays true until it commits.
+ */
+export async function requestBedsAtRelease(
+  tx: Prisma.TransactionClient,
+  booking: Parameters<typeof wasParkedAsUnpaidApprovedRequest>[0] & {
+    id: string;
+    lodgeId: string;
+    checkIn: Date;
+    checkOut: Date;
+    capacityOverriddenAt: Date | null;
+    guests: CapacityProposedGuest[];
+  },
+): Promise<"kept" | "taken" | "none"> {
+  if (!wasParkedAsUnpaidApprovedRequest(booking)) return "none";
+  if (bookingHasCapacityOverride(booking)) return "kept";
+  // The booking itself is left out of the count: AWAITING_REVIEW holds beds.
+  const { available } = await checkCapacityForGuestRanges(
+    booking.lodgeId, booking.checkIn, booking.checkOut, booking.guests, booking.id, tx,
+  );
+  return available ? "kept" : "taken";
 }
 
 type EditedBookingHold = {

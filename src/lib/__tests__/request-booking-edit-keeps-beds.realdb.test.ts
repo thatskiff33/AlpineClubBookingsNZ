@@ -341,6 +341,38 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     await expectBedsKept(booking);
   });
 
+  /**
+   * What main left behind: its edit moved the booking to PAYMENT_PENDING, which
+   * holds no beds, and a second edit, with the hold on, parked it with a deadline.
+   * `whileUnheld` runs between the two. An edit here writes no such deadline, so
+   * that one column is written by hand.
+   */
+  async function parkedBeforeTheDeploy<T>(whileUnheld: () => Promise<T>) {
+    await setHold({ enabled: true });
+    const booking = await approvedBooking(SEPTEMBER, "YOUTH");
+    await prisma.booking.update({ where: { id: booking.id }, data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null } });
+    const between = await whileUnheld();
+    await requesterEdit(booking);
+    const nonMemberHoldUntil = day("2026-08-25");
+    const row = await prisma.booking.update({ where: { id: booking.id }, data: { nonMemberHoldUntil } });
+    expect(row.status).toBe("AWAITING_REVIEW");
+    return { booking: { ...booking, nonMemberHoldUntil }, between };
+  }
+
+  it("a release never takes back beds that were sold before the deploy", async () => {
+    const { booking: first, between: second } = await parkedBeforeTheDeploy(() => approvedBooking(SEPTEMBER));
+    expect((await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(first))).status).toBe(200);
+    expect(await read(first.id)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
+    expect(await holdsBeds(first.id)).toBe(false);
+    await expectBedsKept(second);
+  });
+
+  it("a release gives back beds that nobody took before the deploy", async () => {
+    const { booking } = await parkedBeforeTheDeploy(async () => undefined);
+    expect((await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(booking))).status).toBe(200);
+    await expectBedsKept(booking);
+  });
+
   it("\"Confirm pending guests now\" with money owing and no saved card is refused and writes nothing", async () => {
     const booking = await approvedBooking(SEPTEMBER);
     const response = await confirmRoute(post("POST", {}), params(booking));

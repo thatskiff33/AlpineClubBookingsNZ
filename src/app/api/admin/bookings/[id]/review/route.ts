@@ -14,7 +14,7 @@ import {
   transactionContendedResponse,
 } from "@/lib/transaction-contended-response";
 import { cancelBooking } from "@/lib/booking-cancel";
-import { wasParkedAsUnpaidApprovedRequest } from "@/lib/booking-modify-hold";
+import { requestBedsAtRelease } from "@/lib/booking-modify-hold";
 import {
   sendBookingReviewApprovedEmail,
   sendBookingReviewRejectedEmail,
@@ -54,7 +54,7 @@ async function loadPendingReviewUnderEligibilityLocks(
   const current = await tx.booking.findUnique({
     where: { id: bookingId },
     // #3369: the owner may be an Organisation; bookingOwner() reads both.
-    include: { member: true, organisation: { select: { name: true, email: true } }, originBookingRequest: { select: { id: true } } },
+    include: { member: true, organisation: { select: { name: true, email: true } }, originBookingRequest: { select: { id: true } }, guests: { include: { nights: true } } },
   });
   if (
     !current ||
@@ -187,6 +187,7 @@ export async function PATCH(
       if (!current) return null;
 
       const parkedForReview = current.status === BookingStatus.AWAITING_REVIEW;
+      const requestBeds = parkedForReview ? await requestBedsAtRelease(tx, current) : "none";
       const claim = await tx.booking.updateMany({
         where: {
           id: bookingId,
@@ -200,16 +201,15 @@ export async function PATCH(
           adminReviewedById: session.user.id,
           adminReviewedAt: reviewedAt,
           // Only a parked pre-payment booking is released; a flagged paid one
-          // keeps its status (#1100). An unpaid approved request goes back to
-          // PENDING, which keeps its beds and deadline (`INV-MOD-013`).
+          // keeps its status (#1100). PENDING keeps a request's beds (`INV-MOD-013`).
           ...(parkedForReview ? { status: BookingStatus.PAYMENT_PENDING } : {}),
-          ...(parkedForReview && wasParkedAsUnpaidApprovedRequest(current) ? { status: BookingStatus.PENDING } : {}),
+          ...(requestBeds === "kept" ? { status: BookingStatus.PENDING } : {}),
         },
       });
       if (claim.count !== 1) return null;
 
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
-      return current;
+      return { ...current, requestBeds };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));
     if (reviewedBooking instanceof NextResponse) return reviewedBooking;
 
@@ -253,7 +253,7 @@ export async function PATCH(
       memberDisclosure: parsed.data.adminNotes
         ? { visibility: "member-facing", text: parsed.data.adminNotes }
         : { visibility: "internal" },
-      metadata: { decision: "APPROVED", ...notifyAuditFields },
+      metadata: { decision: "APPROVED", ...(reviewedBooking.requestBeds === "taken" ? { bedsNotGivenBack: true } : {}), ...notifyAuditFields },
       ipAddress,
     });
 
