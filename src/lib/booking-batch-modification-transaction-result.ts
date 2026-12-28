@@ -6,6 +6,7 @@
 // `INV-SSOT`); it is re-exported here so each service keeps one import line.
 import type { BookingGuest, PaymentSource, PaymentStatus } from "@prisma/client";
 
+import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import type { ModifiedBooking } from "@/lib/booking-modification-modified-booking";
 import type { EditQuotedFigures } from "@/lib/edit-quoted-figures";
 import type { BookingModificationPaymentContext } from "@/lib/booking-modification-settlement";
@@ -131,6 +132,8 @@ export type BatchModificationTransactionResult =
       targetMemberId: string;
       context: "REQUEST_CANCELLED" | "TAKEN_OFF";
     }>;
+    // ALP-1219: the nights a bed came free, for the waitlist pass after commit.
+    freedNights: FreedBookingNights | null;
   };
 
 /**

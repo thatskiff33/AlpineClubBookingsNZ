@@ -34,6 +34,7 @@ import { useSelectionCancellationSchedule } from "./use-selection-cancellation-s
 import { useStayPaymentOptions } from "./use-stay-payment-options";
 import { useWizardWorkPersistence } from "./use-wizard-work-persistence";
 import { useBookingAttempt } from "./use-booking-attempt";
+import { useBookingPresses, type BookingPress } from "./use-booking-presses";
 import type { SavedWizardWork } from "@/lib/booking-wizard-work";
 import { readWorkPartyJoinId, useWorkPartyPrefill } from "./use-work-party-prefill";
 import { fetchStayWorkParties, reconcileWorkPartySelection } from "./stay-work-parties";
@@ -48,11 +49,7 @@ import { hasAccessRole, hasAdminAccess } from "@/lib/access-roles";
 import { earlierBookingFrom, type EarlierBooking } from "@/lib/booking-create-attempt";
 import { isPaymentOwedBookingStatus } from "@/lib/booking-status";
 import { MEMBER_ONBOARDING_CONFIRMED_EVENT } from "@/lib/member-onboarding-events";
-import {
-  GUEST_MEMBER_NOT_ALLOWED_CODE,
-  MEMBER_GUEST_NOT_ADDABLE_CODE,
-} from "@/lib/booking-guests";
-import { MEMBER_GUEST_CROSS_FAMILY_REFUSAL_MESSAGE } from "@/lib/member-guest-refusal";
+import { MEMBER_GUEST_NOT_ADDABLE_CODE } from "@/lib/booking-guests";
 import {
   declarationMatchesACollision,
   DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE,
@@ -77,7 +74,7 @@ import {
   readExceptionOffer,
   type ExceptionOffer,
 } from "@/lib/booking-exception-offer";
-import { bookingWrite } from "@/components/booking-control-refusals";
+import { bookingWrite, EXCEPTION_REQUEST_UNVERIFIED } from "@/components/booking-control-refusals";
 import {
   ExceptionRequestRefusal,
   sendExceptionRequest,
@@ -90,6 +87,7 @@ import {
   getCapacityShortNights,
   type AdvisoryNight,
 } from "../_lib/capacity-advisory";
+import { bookingRefusalMessage } from "../_lib/booking-refusal-message";
 import { BOOKING_WRITE_OUTCOME, CHECK_MY_BOOKINGS } from "../_lib/create-server-fault";
 import { openGroupTrip } from "../_lib/open-group-trip";
 import { readJsonOrNull } from "../_lib/read-json-or-null";
@@ -124,6 +122,8 @@ import {
 const CREATE_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.create, CHECK_MY_BOOKINGS);
 const WAITLIST_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.waitlist, CHECK_MY_BOOKINGS);
 const DRAFT_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.draft, CHECK_MY_BOOKINGS);
+/** A toast that waits to be read: the page it came from has gone, or has moved on. */
+const UNTIL_CLOSED = { duration: Infinity, closeButton: true };
 const QUOTE_UNREADABLE_MESSAGE = "We could not calculate the price. Check your connection and try again.";
 
 interface GuestProfileRequiredMember {
@@ -374,7 +374,7 @@ export function useBookingWizard() {
   /**
    * #4945: one count per failure a member's own press raised — Continue to
    * Payment / Confirm, Join Waitlist, Save as Draft, the guests step's Continue.
-   * The page's error box (not the 409 card, which keys on `showWaitlistPrompt`)
+   * The page's error box (not the 409 card, which keys on `waitlistPrompt`)
    * takes focus and scrolls into view when it moves, so a second press refused
    * with the IDENTICAL sentence still lands the member on the explanation
    * instead of a button that looks dead. Only an action bumps it; a re-quote or
@@ -383,6 +383,18 @@ export function useBookingWizard() {
   const [errorAttentionKey, setErrorAttentionKey] = useState(0);
   function takeErrorAttention() {
     setErrorAttentionKey((key) => key + 1);
+  }
+  function refuse(message: string) {
+    setError(message);
+    takeErrorAttention();
+  }
+  /** A new press is about to be answered: what the last one was refused for goes. */
+  function clearRefusal() {
+    setError("");
+    setErrorPaymentTargets([]);
+    setGuestProfileBlocks([]);
+    setMemberNightConflicts([]);
+    setExceptionOffer(null);
   }
   /**
    * #2701: the member tried to book and no lodge could be determined. Drives
@@ -405,9 +417,13 @@ export function useBookingWizard() {
     reloadLodges();
   }
 
-  function returnToUnresolvedLodge() {
+  function dropPendingDateCheck() {
     dateSelectionSequenceRef.current += 1;
     dateSelectionAbortRef.current?.abort();
+  }
+
+  function returnToUnresolvedLodge() {
+    dropPendingDateCheck();
     changeStep("dates");
     setError(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
     setLodgeUnresolved(true);
@@ -419,8 +435,17 @@ export function useBookingWizard() {
   const [subscriptionInvoiceNumber, setSubscriptionInvoiceNumber] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
-  const [showWaitlistPrompt, setShowWaitlistPrompt] = useState(false);
-  const [waitlistFullNights, setWaitlistFullNights] = useState<string[]>([]);
+  /**
+   * The "lodge is fully booked" prompt, with the price it was raised for. Join
+   * Waitlist sends the party on the page, so the prompt is open only on the
+   * review and only beside that very price (ALP-1163).
+   */
+  const [raisedWaitlistPrompt, setRaisedWaitlistPrompt] = useState<{
+    quote: PriceQuote | null;
+    fullNights: string[];
+  } | null>(null);
+  const waitlistPrompt =
+    step === "review" && raisedWaitlistPrompt?.quote === priceQuote ? raisedWaitlistPrompt : null;
   const [joiningWaitlist, setJoiningWaitlist] = useState(false);
   // Cross-lodge waitlist opt-in (ADR-004): other eligible lodges the member
   // would also accept. Only offered when a second eligible lodge exists.
@@ -589,8 +614,7 @@ export function useBookingWizard() {
     // Fence pending Lodge A responses immediately, before React commits the
     // Lodge B render and its effect updates the same ref.
     activeScopedLodgeIdRef.current = nextLodgeId;
-    dateSelectionSequenceRef.current += 1;
-    dateSelectionAbortRef.current?.abort();
+    dropPendingDateCheck();
     workPartySequenceRef.current += 1;
     workPartyAbortRef.current?.abort();
     setLodgeId(nextLodgeId);
@@ -610,7 +634,6 @@ export function useBookingWizard() {
     // it is discarded here rather than left standing until a response arrives —
     // which, for a lodge the member cannot book, never does.
     setResolvedLodgeCapacity(null);
-    setShowWaitlistPrompt(false);
     // #2930 second fix round: the cross-lodge opt-in names OTHER lodges relative
     // to the one being left, so it belongs to that lodge exactly as the eleven
     // clears around it do. It was safe while the checkboxes lived only inside
@@ -980,6 +1003,13 @@ export function useBookingWizard() {
     onRestore: applyRestoredWork,
   });
   const pressCreate = useBookingAttempt(workPersistence);
+  const { startPress, lateAnswer, waitingForEarlier } = useBookingPresses(watchQuote, {
+    guests,
+    checkIn,
+    checkOut,
+    lodgeName: (lodges.length > 1 && selectedLodge?.name) || null,
+    quote: priceQuote,
+  }, workPersistence.keepingWork);
 
   useEffect(() => {
     fetch("/api/booking-messages")
@@ -1264,40 +1294,6 @@ export function useBookingWizard() {
     ]);
   }
 
-  function handleGuestProfileRequired(data: {
-    error?: string;
-    members?: GuestProfileRequiredMember[];
-  }) {
-    setError(
-      data.error ||
-        "Some member guests need their details completed or confirmed before booking."
-    );
-    setGuestProfileBlocks(data.members || []);
-    setErrorPaymentTargets([]);
-    setMemberNightConflicts([]);
-  }
-
-  function handleMemberNightConflict(data: {
-    error?: string;
-    conflicts?: BookingMemberNightConflict[];
-  }) {
-    // #2250 — the banner carries the SUMMARY only. `data.error` is the
-    // self-contained 409 sentence (summary + next step), and the wizard renders
-    // a per-conflict card underneath that already states the nights, the
-    // booking, the buttons, and this viewer's next step — so using it verbatim
-    // printed the same sentence twice on the single-conflict screen.
-    const conflicts = data.conflicts ?? [];
-    setError(
-      conflicts.length > 0
-        ? buildBookingMemberNightConflictSummary(conflicts, format)
-        : data.error ||
-          "Someone in this party is already booked on one or more of these nights."
-    );
-    setMemberNightConflicts(conflicts);
-    setGuestProfileBlocks([]);
-    setErrorPaymentTargets([]);
-  }
-
   /**
    * The server refused the create over own-dependant identity (#2721).
    *
@@ -1370,92 +1366,97 @@ export function useBookingWizard() {
   function handleBookingApiError(data: Record<string, unknown>, fallback: string, serverFault: string | null = null) {
     // A write's server fault shows its own sentence, whatever the body says (ALP-1082).
     if (serverFault !== null) data = { error: serverFault };
+    const message = bookingRefusalMessage(data, fallback);
     // MG3 (#2308) / D-8. The server collapses every cross-family refusal to one
-    // neutral sentence, and the wizard's job here is to NOT dress it up: the two
-    // detailed branches below are exactly the leaks D-8 forbids for a
-    // cross-family target — `GUEST_PROFILE_REQUIRED` renders the member's name,
-    // which profile fields are blank and whether they hold a login, and
-    // `BOOKING_MEMBER_NIGHT_CONFLICT` renders their booked nights. The server
-    // decides which code a request gets, from MG1's family-boundary computation;
-    // the client renders whatever it is given and never re-derives the choice.
-    // Family-scope adds keep both detailed branches unchanged.
-    if (data.code === MEMBER_GUEST_NOT_ADDABLE_CODE) {
-      const message =
-        typeof data.error === "string" ? data.error : MEMBER_GUEST_CROSS_FAMILY_REFUSAL_MESSAGE;
-      setMemberGuestAddError(message);
-      // WHERE THIS RENDERS, and why the step is consulted (correctness review of
-      // MG3 #2308, HIGH-1). On the guests step the refusal belongs in the find
-      // panel, beside the person the booker was adding (mockup panel 13), and
-      // the page banner is cleared so the same sentence is not shown twice.
-      //
-      // Everywhere else the panel does not exist: `GuestsStep` — the ONLY
-      // renderer of `memberGuestAddError` — is mounted on the guests step alone,
-      // while three of the four callers of this function (create, join-waitlist
-      // and save-draft) run from the REVIEW step. Clearing the banner there
-      // produced a completely silent failure: the Confirm button simply stopped
-      // working, and each further click spent another unit of cross-family
-      // throttle budget until a 429 became the booker's first feedback of any
-      // kind. It is also reachable without a race — `/api/bookings/quote` does
-      // not run the unpaid-subscription check, so a member guest with an unpaid
-      // subscription quotes cleanly and is refused only at Confirm.
-      //
-      // Setting `memberGuestAddError` as well is still right: the guests step
-      // re-opens the panel on it, so stepping back shows the refusal in context.
-      setError(step === "guests" ? "" : message);
-      setGuestProfileBlocks([]);
-      setMemberNightConflicts([]);
-      setErrorPaymentTargets([]);
-      return;
-    }
-    if (data.code === GUEST_MEMBER_NOT_ALLOWED_CODE) {
-      // MEDIUM-4. The club turned the member-guest module off between this page
-      // loading and the booker submitting (or a client sent a member id it was
-      // never offered). The server's refusal is `"Invalid guest member
-      // reference"` — deliberately byte-for-byte what it was before the feature
-      // existed, which MG2 pins by test — so it is a developer-facing string
-      // that must not be shown to a member. The code is what lets the wizard say
-      // something a person can act on without the server changing its wording.
-      setMemberGuestAddError(null);
-      setError(
-        "One of the members on this booking can't be added any more. Refresh the page and try again — if it keeps happening, ask the club.",
-      );
-      setGuestProfileBlocks([]);
-      setMemberNightConflicts([]);
-      setErrorPaymentTargets([]);
-      return;
-    }
-    setMemberGuestAddError(null);
+    // neutral sentence, and the wizard's job here is to NOT dress it up: the
+    // profile blocks and the night conflicts below are exactly the leaks D-8
+    // forbids for a cross-family target — the first renders the member's name,
+    // which profile fields are blank and whether they hold a login, and the
+    // second renders their booked nights. The server decides which code a request
+    // gets, from MG1's family-boundary computation; the client renders whatever
+    // it is given and never re-derives the choice. Family-scope adds keep both.
+    const notAddable = data.code === MEMBER_GUEST_NOT_ADDABLE_CODE;
+    setMemberGuestAddError(notAddable ? message : null);
     if (
       data.code === DEPENDANT_IDENTITY_UNRESOLVED_CODE ||
       data.code === DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE
     ) {
       handleDependantIdentityRefusal(
         data.code === DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE,
-        typeof data.error === "string" ? data.error : fallback,
+        message,
       );
       return;
     }
-    if (data.code === "GUEST_PROFILE_REQUIRED") {
-      handleGuestProfileRequired(data as {
-        error?: string;
-        members?: GuestProfileRequiredMember[];
-      });
-      return;
-    }
-    if (data.code === "BOOKING_MEMBER_NIGHT_CONFLICT") {
-      handleMemberNightConflict(data as {
-        error?: string;
-        conflicts?: BookingMemberNightConflict[];
-      });
-      return;
-    }
-
-    setGuestProfileBlocks([]);
-    setMemberNightConflicts([]);
-    const message = typeof data.error === "string" ? data.error : fallback;
-    setEarlierBooking(earlierBookingFrom(data, message));
-    setError(message);
+    const conflicts =
+      data.code === "BOOKING_MEMBER_NIGHT_CONFLICT"
+        ? ((data.conflicts as BookingMemberNightConflict[] | undefined) ?? [])
+        : [];
+    setMemberNightConflicts(conflicts);
+    setGuestProfileBlocks(
+      data.code === "GUEST_PROFILE_REQUIRED"
+        ? ((data.members as GuestProfileRequiredMember[] | undefined) ?? [])
+        : [],
+    );
     setErrorPaymentTargets(getBookingErrorPaymentTargets(data));
+    setEarlierBooking(earlierBookingFrom(data, message));
+    if (conflicts.length > 0) {
+      // #2250 — the banner carries the SUMMARY only. `data.error` is the
+      // self-contained 409 sentence (summary + next step), and the wizard renders
+      // a per-conflict card underneath that already states the nights, the
+      // booking, the buttons, and this viewer's next step — so using it verbatim
+      // printed the same sentence twice on the single-conflict screen.
+      setError(buildBookingMemberNightConflictSummary(conflicts, format));
+      return;
+    }
+    // WHERE A CROSS-FAMILY REFUSAL RENDERS, and why the step is consulted
+    // (correctness review of MG3 #2308, HIGH-1). On the guests step it belongs in
+    // the find panel, beside the person the booker was adding (mockup panel 13),
+    // and the page banner is cleared so the same sentence is not shown twice.
+    //
+    // Everywhere else the panel does not exist: `GuestsStep` — the ONLY renderer
+    // of `memberGuestAddError` — is mounted on the guests step alone, while
+    // create, join-waitlist and save-draft run from the REVIEW step. Clearing the
+    // banner there produced a completely silent failure: the Confirm button
+    // simply stopped working, and each further click spent another unit of
+    // cross-family throttle budget until a 429 became the booker's first feedback
+    // of any kind. It is also reachable without a race — `/api/bookings/quote`
+    // does not run the unpaid-subscription check, so a member guest with an unpaid
+    // subscription quotes cleanly and is refused only at Confirm.
+    //
+    // `memberGuestAddError` is still set there: the guests step re-opens the panel
+    // on it, so stepping back shows the refusal in context.
+    setError(notAddable && step === "guests" ? "" : message);
+  }
+
+  /** The reply to a press was lost, or could not be read. */
+  function tellUnconfirmed(press: BookingPress, message: string) {
+    if (press.isLate()) press.tellLateRefusal(message);
+    else refuse(message);
+  }
+
+  /**
+   * A press the server refused. True while it is about the booking on the page.
+   * Once late it is only told, and changes nothing else there (ALP-1163).
+   */
+  function tellRefusal(
+    press: BookingPress,
+    { data, serverFault }: { data: Record<string, unknown>; serverFault: string | null },
+    fallback: string,
+  ): boolean {
+    if (press.isLate()) {
+      const message = serverFault ?? bookingRefusalMessage(data, fallback);
+      press.tellLateRefusal(message, earlierBookingFrom(data, message)?.id);
+      return false;
+    }
+    handleBookingApiError(data, fallback, serverFault);
+    takeErrorAttention();
+    return true;
+  }
+
+  /** However late, opening the booking is how the member learns it was made. */
+  function openBooking(press: BookingPress, id: string, hash = "") {
+    if (press.isLate()) toast.info(press.madeInWords, UNTIL_CLOSED);
+    router.push(`/bookings/${id}${hash}`);
   }
 
   async function handleRemoveConflictGuest(conflict: BookingMemberNightConflict) {
@@ -1496,7 +1497,7 @@ export function useBookingWizard() {
 
       // Only the guests step was waiting on a price, for the party at the press.
       if (ownsQuote() && nextConflicts.length === 0 && step === "guests") {
-        void handleGuestsDone();
+        void priceParty();
       }
     } catch {
       setError("Failed to remove you from that booking.");
@@ -1620,7 +1621,7 @@ export function useBookingWizard() {
     }
   }
 
-  async function handleGuestsDone() {
+  async function priceParty() {
     if (!scopedLodgeId) {
       returnToUnresolvedLodge();
       return;
@@ -1629,16 +1630,14 @@ export function useBookingWizard() {
     setGuestProfileBlocks([]);
     setMemberNightConflicts([]);
     if (guests.length === 0) {
-      setError("Add at least one guest");
-      takeErrorAttention();
+      refuse("Add at least one guest");
       return;
     }
 
     // Validate guest names
     for (const g of guests) {
       if (!g.firstName.trim() || !g.lastName.trim()) {
-        setError("All guests must have first and last names");
-        takeErrorAttention();
+        refuse("All guests must have first and last names");
         return;
       }
     }
@@ -1653,16 +1652,14 @@ export function useBookingWizard() {
       any of it is unanswered, in the SAME words the server would refuse in.
     */
     if (dependantIdentity.unresolvedCollisions.length > 0) {
-      setError(DEPENDANT_IDENTITY_UNRESOLVED_MESSAGE);
-      takeErrorAttention();
+      refuse(DEPENDANT_IDENTITY_UNRESOLVED_MESSAGE);
       return;
     }
 
     const guestPayload = buildGuestPayload();
     const stayRangeError = validateGuestStayRanges(guestPayload);
     if (stayRangeError) {
-      setError(stayRangeError);
-      takeErrorAttention();
+      refuse(stayRangeError);
       return;
     }
 
@@ -1799,9 +1796,17 @@ export function useBookingWizard() {
     restoredDatesRef.current = null;
     resumeRestoredDates(restored);
   }, [scopedLodgeId, workPersistence.restoreSettled, subscriptionStatus]);
-  const resumeRestoredQuote = useEffectEvent(() => {
-    void handleGuestsDone().finally(() => setRestoredStepTarget(null));
-  });
+  /**
+   * On to the review, by the member's own Continue or by the resume that stands in
+   * for it. Kept work has then gone as far as it had to, so it is not sent on
+   * again, and it is kept at the step this ends on, refused or not (ALP-1163).
+   */
+  async function handleGuestsDone() {
+    setRestoredRequotePending(false);
+    await priceParty();
+    setRestoredStepTarget(null);
+  }
+  const resumeRestoredQuote = useEffectEvent(() => void handleGuestsDone());
   useEffect(() => {
     if (restoredStepTarget !== null && step === restoredStepTarget) {
       setRestoredStepTarget(null);
@@ -1811,6 +1816,7 @@ export function useBookingWizard() {
     if (!restoredRequotePending) return;
     if (step === "dates") {
       setRestoredRequotePending(false);
+      setRestoredStepTarget(null);
       return;
     }
     // Wait for the family list so the guests-step checks the quote runs behind
@@ -1818,7 +1824,6 @@ export function useBookingWizard() {
     if (step !== "guests" || !(familyMembersLoaded || familyMembersLoadFailed)) {
       return;
     }
-    setRestoredRequotePending(false);
     resumeRestoredQuote();
   }, [restoredRequotePending, step, familyMembersLoaded, familyMembersLoadFailed]);
 
@@ -1888,32 +1893,26 @@ export function useBookingWizard() {
      * not handed a dead control with no reason attached.
      */
     if (!scopedLodgeId) {
-      setError(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
+      refuse(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
       setLodgeUnresolved(true);
-      takeErrorAttention();
       return;
     }
     if (requiresAdminReviewLocal && !memberReviewJustification.trim()) {
-      setError(REVIEW_REASON_MISSING_MESSAGE);
-      takeErrorAttention();
+      refuse(REVIEW_REASON_MISSING_MESSAGE);
       return;
     }
     const guestPayload = buildGuestPayload();
     const stayRangeError = validateGuestStayRanges(guestPayload);
     if (stayRangeError) {
-      setError(stayRangeError);
-      takeErrorAttention();
+      refuse(stayRangeError);
       return;
     }
     setSubmitting(true);
-    setError("");
-    setErrorPaymentTargets([]);
-    setGuestProfileBlocks([]);
-    setMemberNightConflicts([]);
-    setShowWaitlistPrompt(false);
-    // A fresh attempt retires the previous refusal's offer: the payload may have
-    // changed, so the rules the server would freeze may have too (#2562).
-    setExceptionOffer(null);
+    // A fresh attempt retires the previous refusal's offer too: the payload may have
+    // changed, so the rules the server would freeze may have as well (#2562).
+    clearRefusal();
+    setRaisedWaitlistPrompt(null);
+    const press = startPress("confirm");
 
     let navigating = false;
     try {
@@ -1928,8 +1927,7 @@ export function useBookingWizard() {
       );
 
       if (!reply) {
-        setError(CREATE_UNVERIFIED_MESSAGE);
-        takeErrorAttention();
+        tellUnconfirmed(press, CREATE_UNVERIFIED_MESSAGE);
       } else if (reply.booking) {
         const { id, status, replay } = reply.booking;
         workPersistence.stopKeepingWork();
@@ -1951,8 +1949,13 @@ export function useBookingWizard() {
           paymentMethod === "stripe" &&
           isPaymentOwedBookingStatus(status)
         ) {
+          // Asked before the step changes, which itself makes every press late. A
+          // price or a date check still running for the changed booking is dropped.
+          if (press.isLate()) press.tellLateBooking();
+          dropPendingDateCheck();
+          clearRefusal();
           setCreatedBooking({ id, status, amountCents });
-          setStep("pay");
+          changeStep("pay");
           setSubmitting(false);
           // A window scroll, recorded in `DIRECT_SCROLL_EXCLUSIONS` (#4945): the
           // member layout scrolls the document, which `scrollToTop` never does.
@@ -1962,27 +1965,27 @@ export function useBookingWizard() {
         // Land on the payment card when payment is the next step; the hash is a
         // harmless no-op when the card isn't rendered (holds, review, zero due).
         navigating = true;
-        router.push(paymentIsNext ? `/bookings/${id}#payment` : `/bookings/${id}`);
-      } else if (reply.data.code === "CAPACITY_EXCEEDED" && reply.data.canWaitlist) {
-        setShowWaitlistPrompt(true);
-        setWaitlistFullNights((reply.data.fullNights as string[] | undefined) ?? []);
+        openBooking(press, id, paymentIsNext ? "#payment" : "");
+      } else if (reply.data.code === "CAPACITY_EXCEEDED" && reply.data.canWaitlist && !press.isLate()) {
+        setRaisedWaitlistPrompt({
+          quote: priceQuote,
+          fullNights: (reply.data.fullNights as string[] | undefined) ?? [],
+        });
         setWaitlistAlternateLodgeIds([]);
         // No bump: the box is empty; the card takes focus in `page.tsx`.
         setError("");
-      } else {
-        handleBookingApiError(reply.data, "Failed to create booking", reply.serverFault);
+      } else if (tellRefusal(press, reply, "Failed to create booking")) {
         // #2562: the ONE shared rule decides whether this refusal may offer to ask
         // a Booking Officer. It reads the server's own classification and answers
         // null for everything else, so no hard failure can open the door.
         setExceptionOffer(readExceptionOffer(reply.data));
-        takeErrorAttention();
       }
     } catch {
-      setError(CREATE_UNVERIFIED_MESSAGE);
-      takeErrorAttention();
+      tellUnconfirmed(press, CREATE_UNVERIFIED_MESSAGE);
     } finally {
       // Held through `router.push` so the button cannot be pressed twice while
       // the booking page loads; every other ending hands it back (#4942).
+      press.ended(navigating);
       if (!navigating) setSubmitting(false);
     }
   }
@@ -1990,32 +1993,26 @@ export function useBookingWizard() {
   async function handleJoinWaitlist() {
     if (!scopedLodgeId) {
       setStep("dates");
-      setError(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
+      refuse(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
       setLodgeUnresolved(true);
-      takeErrorAttention();
       return;
     }
     if (requiresAdminReviewLocal && !memberReviewJustification.trim()) {
-      setError(REVIEW_REASON_MISSING_WAITLIST_MESSAGE);
-      takeErrorAttention();
+      refuse(REVIEW_REASON_MISSING_WAITLIST_MESSAGE);
       return;
     }
     const guestPayload = buildGuestPayload();
     const stayRangeError = validateGuestStayRanges(guestPayload);
     if (stayRangeError) {
-      setError(stayRangeError);
-      takeErrorAttention();
+      refuse(stayRangeError);
       return;
     }
     setJoiningWaitlist(true);
-    setError("");
-    setErrorPaymentTargets([]);
-    setGuestProfileBlocks([]);
-    setMemberNightConflicts([]);
-    // Cleared but never SET on this path (#2562): an exception request creates or
-    // changes a real booking, so offering it as the answer to a refused
+    // The exception offer is cleared but never SET on this path (#2562): a request
+    // creates or changes a real booking, so offering it as the answer to a refused
     // waitlist join would answer a different question than the member asked.
-    setExceptionOffer(null);
+    clearRefusal();
+    const press = startPress("waitlist");
 
     let navigating = false;
     try {
@@ -2033,20 +2030,18 @@ export function useBookingWizard() {
       );
 
       if (!reply) {
-        setError(WAITLIST_UNVERIFIED_MESSAGE);
-        takeErrorAttention();
+        tellUnconfirmed(press, WAITLIST_UNVERIFIED_MESSAGE);
       } else if (reply.booking) {
         workPersistence.stopKeepingWork();
         navigating = true;
-        router.push(`/bookings/${reply.booking.id}`);
+        openBooking(press, reply.booking.id);
       } else {
-        handleBookingApiError(reply.data, "Failed to join waitlist", reply.serverFault);
-        takeErrorAttention();
+        tellRefusal(press, reply, "Failed to join waitlist");
       }
     } catch {
-      setError(WAITLIST_UNVERIFIED_MESSAGE);
-      takeErrorAttention();
+      tellUnconfirmed(press, WAITLIST_UNVERIFIED_MESSAGE);
     } finally {
+      press.ended(navigating);
       if (!navigating) setJoiningWaitlist(false);
     }
   }
@@ -2054,24 +2049,19 @@ export function useBookingWizard() {
   async function handleSaveAsDraft() {
     if (!scopedLodgeId) {
       setStep("dates");
-      setError(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
+      refuse(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
       setLodgeUnresolved(true);
-      takeErrorAttention();
       return;
     }
     const guestPayload = buildGuestPayload();
     const stayRangeError = validateGuestStayRanges(guestPayload);
     if (stayRangeError) {
-      setError(stayRangeError);
-      takeErrorAttention();
+      refuse(stayRangeError);
       return;
     }
     setSavingDraft(true);
-    setError("");
-    setErrorPaymentTargets([]);
-    setGuestProfileBlocks([]);
-    setMemberNightConflicts([]);
-    setExceptionOffer(null);
+    clearRefusal();
+    const press = startPress("draft");
 
     let navigating = false;
     try {
@@ -2082,8 +2072,7 @@ export function useBookingWizard() {
       );
 
       if (!reply) {
-        setError(DRAFT_UNVERIFIED_MESSAGE);
-        takeErrorAttention();
+        tellUnconfirmed(press, DRAFT_UNVERIFIED_MESSAGE);
       } else if (reply.booking) {
         workPersistence.stopKeepingWork();
         if (groupTrip && groupBookingsEnabled) {
@@ -2091,18 +2080,16 @@ export function useBookingWizard() {
           toast.info("You can open the group trip after confirming your booking.");
         }
         navigating = true;
-        router.push(`/bookings/${reply.booking.id}`);
-      } else {
-        handleBookingApiError(reply.data, "Failed to save draft", reply.serverFault);
+        openBooking(press, reply.booking.id);
+      } else if (tellRefusal(press, reply, "Failed to save draft")) {
         // Same reviewable-refusal door as the confirm path: a draft is refused by
         // the same policy gates, and the member's remedy is the same request.
         setExceptionOffer(readExceptionOffer(reply.data));
-        takeErrorAttention();
       }
     } catch {
-      setError(DRAFT_UNVERIFIED_MESSAGE);
-      takeErrorAttention();
+      tellUnconfirmed(press, DRAFT_UNVERIFIED_MESSAGE);
     } finally {
+      press.ended(navigating);
       if (!navigating) setSavingDraft(false);
     }
   }
@@ -2127,6 +2114,7 @@ export function useBookingWizard() {
       setLodgeUnresolved(true);
       throw new ApiRefusalError(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE);
     }
+    const press = startPress("request");
     try {
       const created = await sendExceptionRequest(
         "/api/bookings/exception-requests",
@@ -2147,10 +2135,21 @@ export function useBookingWizard() {
         // The route acts only for the signed-in member (#5347).
         bookingWrite("member", "newBookingException"),
       );
-      // The proposal is now an officer's to decide; the wizard's copy is done.
-      workPersistence.stopKeepingWork();
+      if (press.isLate()) {
+        // The card that says so has gone from the page (ALP-1163). What the page
+        // shows now was not sent, so it is kept; only this proposal's offer goes.
+        setExceptionOfferState((current) => (current === exceptionOfferState ? null : current));
+        toast.info(press.sentInWords, UNTIL_CLOSED);
+      } else {
+        // The proposal is now an officer's to decide; the wizard's copy is done.
+        workPersistence.stopKeepingWork();
+      }
       return created;
     } catch (err) {
+      if (press.isLate()) {
+        press.tellLateRefusal(refusalMessageOr(err, EXCEPTION_REQUEST_UNVERIFIED));
+        throw err;
+      }
       // #2721: the exception door refuses in the create route's own codes, so it
       // gets the create route's own recovery — re-read the family list and send
       // the member to the step that can draw the question. Reaching it means the
@@ -2327,10 +2326,10 @@ export function useBookingWizard() {
    * sit invisibly true, ready to resurface if the advisory clears again.
    */
   useEffect(() => {
-    if (waitlistOnly && showWaitlistPrompt) {
-      setShowWaitlistPrompt(false);
+    if (waitlistOnly && raisedWaitlistPrompt) {
+      setRaisedWaitlistPrompt(null);
     }
-  }, [showWaitlistPrompt, waitlistOnly]);
+  }, [raisedWaitlistPrompt, waitlistOnly]);
 
   useEffect(() => {
     if (
@@ -2403,9 +2402,10 @@ export function useBookingWizard() {
     subscriptionInvoiceNumber,
     submitting,
     savingDraft,
-    showWaitlistPrompt,
-    setShowWaitlistPrompt,
-    waitlistFullNights,
+    waitlistPrompt,
+    closeWaitlistPrompt: () => setRaisedWaitlistPrompt(null),
+    lateAnswer,
+    waitingForEarlier: step === "review" ? waitingForEarlier : null,
     joiningWaitlist,
     // #2930 advisory surface: what the member is told about a party that will
     // not fit, and whether the realistic outcome is a waitlist place.

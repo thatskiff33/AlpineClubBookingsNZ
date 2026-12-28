@@ -31,6 +31,10 @@ export const WAITLIST_QUEUE_ORDER_BY: Prisma.BookingOrderByWithRelationInput[] =
   { id: "asc" },
 ];
 
+type NightRange = { checkIn: Date; checkOut: Date };
+/** The nights an offer pass is for, with each unbroken run of them when there is a gap between. */
+export type FreedNightRange = NightRange & { runs?: readonly NightRange[] };
+
 /**
  * The offer pass's candidate filter: a `WAITLISTED` entry whose nights overlap
  * the range (half-open: a stay checking out on the range's first night does not
@@ -46,11 +50,11 @@ export const WAITLIST_QUEUE_ORDER_BY: Prisma.BookingOrderByWithRelationInput[] =
  * place goes to the next candidate, and the entry rejoins at its original join
  * time when the switch is cleared. It is not counted in anyone's position
  * meanwhile (owner decision, 22 Nov 2026, #5402; `INV-LOCKOUT-060`).
+ *
+ * ALP-1219: `runs` narrows a range with a gap in it. The one offer of the pass
+ * must not go to an entry that waits only for the nights in between.
  */
-export function waitlistCandidateWhere(range: {
-  checkIn: Date;
-  checkOut: Date;
-}) {
+export function waitlistCandidateWhere(range: FreedNightRange) {
   return {
     status: BookingStatus.WAITLISTED,
     AND: {
@@ -59,6 +63,9 @@ export function waitlistCandidateWhere(range: {
     noEmails: false,
     checkIn: { lt: range.checkOut },
     checkOut: { gt: range.checkIn },
+    ...(range.runs && {
+      OR: range.runs.map((run) => ({ checkIn: { lt: run.checkOut }, checkOut: { gt: run.checkIn } })),
+    }),
   } satisfies Prisma.BookingWhereInput;
 }
 

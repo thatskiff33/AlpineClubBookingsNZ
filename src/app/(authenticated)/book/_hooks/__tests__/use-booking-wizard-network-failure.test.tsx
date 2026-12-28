@@ -394,7 +394,7 @@ describe("handleSubmit's readable capacity refusal still offers the waitlist (#4
     });
 
     expect(result.current.submitting).toBe(false);
-    expect(result.current.showWaitlistPrompt).toBe(true);
+    expect(result.current.waitlistPrompt?.fullNights).toEqual([CHECK_IN]);
     expect(result.current.error).toBe("");
   });
 });
