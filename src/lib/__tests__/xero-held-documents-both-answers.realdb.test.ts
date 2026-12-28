@@ -355,6 +355,7 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     const held = answer === "made" ? [kind.cents] : [];
     expect(kind.documents()).toEqual(held);
     const row = await h.unansweredRow();
+    expect(await h.toldOf(), "the officers are told once, the first time").toHaveLength(1);
 
     // Held: queued again, it is not sent again.
     await kind.queue();

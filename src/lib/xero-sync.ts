@@ -1031,16 +1031,12 @@ export async function completeXeroSyncOperation(
 
   if (operation?.status === "PARTIAL" && options?.alert !== false) {
     try {
+      const { alertUnansweredXeroWrite } = await import("./xero-unanswered-write-alert");
+      await alertUnansweredXeroWrite(operation); // ALP-1198: told the first time (`INV-INT-058`).
       const { maybeNotifyXeroRepeatedFailure } = await import("./xero-hardening");
       await maybeNotifyXeroRepeatedFailure(operation);
     } catch (error) {
-      logger.error(
-        {
-          err: error,
-          operationId,
-        },
-        "Failed to process repeated Xero failure alert for partial operation"
-      );
+      logger.error({ err: error, operationId }, "Failed to process repeated Xero failure alert for partial operation");
     }
   }
 
@@ -1107,16 +1103,12 @@ export async function failXeroSyncOperation(
   if (!operation) return refusedOutcomeWrite(prisma, claim, "FAILED", options ?? {});
 
   try {
+    const { alertUnansweredXeroWrite } = await import("./xero-unanswered-write-alert");
+    await alertUnansweredXeroWrite(operation); // ALP-1198: told the first time (`INV-INT-058`).
     const { maybeNotifyXeroRepeatedFailure } = await import("./xero-hardening");
     await maybeNotifyXeroRepeatedFailure(operation);
   } catch (alertError) {
-    logger.error(
-      {
-        err: alertError,
-        operationId,
-      },
-      "Failed to process repeated Xero failure alert for failed operation"
-    );
+    logger.error({ err: alertError, operationId }, "Failed to process repeated Xero failure alert for failed operation");
   }
 
   return operation;

@@ -565,9 +565,8 @@ function isLegacyContextlessAppliedCreditAllocationChild(
   const payload = asRecord(operation.requestPayload);
   // Before appliedCreditContext was added, the only direct (non-queue-shaped)
   // Payment allocation emitted by the codebase was the #1620 minted-remainder
-  // child. Explicit queueType payloads remain eligible for their normal repair
-  // path, preserving unrelated CREDIT_NOTE_ALLOCATION retries. ALP-1198: a run
-  // rewrites the payload without it, so the row's own column says it too.
+  // child. An explicit queueType, on the row too because a run rewrites the
+  // payload (ALP-1198), keeps unrelated CREDIT_NOTE_ALLOCATION retries eligible.
   return (
     operation.localModel === "Payment" &&
     !(operation.queueType ?? readString(payload?.queueType))

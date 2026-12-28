@@ -48,21 +48,21 @@ const LOOKS_IN_XERO_FIRST: readonly (string | null)[] = [
   ...STRIPE_XERO_QUEUE_TYPES,
 ];
 
-/** This row's own create was ended without an answer, and no officer has resolved it. */
-export function isUnansweredXeroCreate(row: {
-  status: string;
-  operationType: string;
-  queueType: string | null;
-  lastErrorCode: string | null;
-  manuallyResolvedAt: Date | null;
-}): boolean {
+type WriteOutcome = Pick<XeroSyncOperation, "status" | "operationType" | "queueType" | "lastErrorCode" | "manuallyResolvedAt">;
+
+/** Something this row sent to make in Xero was ended without an answer, and no officer has resolved it: the document (FAILED), or a step after one Xero made (PARTIAL). */
+export function isUnansweredCreatingRow(row: Omit<WriteOutcome, "queueType">): boolean {
   return (
-    row.status === "FAILED" &&
+    (row.status === "FAILED" || row.status === "PARTIAL") &&
     row.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE &&
     row.manuallyResolvedAt === null &&
-    CREATING_OPERATION_TYPES.includes(row.operationType) &&
-    !LOOKS_IN_XERO_FIRST.includes(row.queueType)
+    CREATING_OPERATION_TYPES.includes(row.operationType)
   );
+}
+
+/** This row's own create was ended without an answer, no officer has resolved it, and running it again would not look in Xero first. */
+export function isUnansweredXeroCreate(row: WriteOutcome): boolean {
+  return row.status === "FAILED" && mayRepeatAnUnansweredWrite(row);
 }
 
 /**
@@ -71,8 +71,8 @@ export function isUnansweredXeroCreate(row: {
  * went unanswered (PARTIAL). The second holds no copy of the document back, but
  * nothing may repeat that step until somebody has looked.
  */
-export function mayRepeatAnUnansweredWrite(row: Parameters<typeof isUnansweredXeroCreate>[0]): boolean {
-  return isUnansweredXeroCreate(row.status === "PARTIAL" ? { ...row, status: "FAILED" } : row);
+export function mayRepeatAnUnansweredWrite(row: WriteOutcome): boolean {
+  return isUnansweredCreatingRow(row) && !LOOKS_IN_XERO_FIRST.includes(row.queueType);
 }
 
 /**
@@ -82,7 +82,7 @@ export function mayRepeatAnUnansweredWrite(row: Parameters<typeof isUnansweredXe
  * let the replacement go while it is still owed.
  */
 export function unansweredGroupInvoiceResolveRefusal(
-  row: Parameters<typeof isUnansweredXeroCreate>[0] & { entityType: string; localModel: string | null; xeroObjectId: string | null },
+  row: WriteOutcome & { entityType: string; localModel: string | null; xeroObjectId: string | null },
 ): string | null {
   return row.xeroObjectId === null && isUnansweredXeroCreate(row) && isGroupInvoiceCreate(row) ? GROUP_INVOICE_RESOLVE_REFUSAL : null;
 }
