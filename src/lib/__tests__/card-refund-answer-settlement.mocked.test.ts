@@ -18,7 +18,7 @@ import { listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, se
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING } from "@/lib/card-refund-dead-row";
 import { rearmDeadCardRefundRow } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { runPaymentRecoveryOperationNow } from "@/lib/payment-recovery";
@@ -102,6 +102,28 @@ describe("answer settlement writes (INV-PAY-190)", () => {
     expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
   });
 
+  it("holds the row on the app's own late refund, and keeps the warning that an earlier try may have gone", async () => {
+    const { db, tx } = transaction();
+    const debts = debtsOf([operation("A", { lastError: `${refundsToCheckSentence(["re_app"])} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` })]);
+    const plan: CheckedAnswerPlan = { recordedOn: null, rows: [{ operationId: "A", kind: "late", plan: null, sendCents: 0, on: ["re_app"], reason: null }] };
+    await expect(settleAnsweredRows(tx, { plan, debts, listed: null, stripeRefundId: "re_x", actingMemberId: "officer" })).resolves.toMatchObject([{ kind: "late", on: ["re_app"], sendAt: null }]);
+    const words = db.paymentRecoveryOperation.updateMany.mock.calls[0]![0].data.lastError as string;
+    expect(refundsToCheckIn(words)).toEqual(["re_app"]);
+    expect(words).toContain(APP_REFUND_HOLD_REASON);
+    expect(words).toContain(STRIPE_MAY_HAVE_REFUNDED_BEFORE);
+    db.paymentRecoveryOperation.updateMany.mockResolvedValue({ count: 0 });
+    await expect(settleAnsweredRows(tx, { plan, debts, listed: null, stripeRefundId: "re_x", actingMemberId: "officer" })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("marks a debt that waits for another refund, and leaves one with no mark as it stands", async () => {
+    const { db, tx } = transaction();
+    const waits = { kind: "waits" as const, sendCents: 0, for: ["re_y"], reason: null };
+    const plan: CheckedAnswerPlan = { recordedOn: null, rows: [{ operationId: "A", plan: [{ ...slice, madeRefundId: "re_x" }], ...waits }, { operationId: "B", plan: null, ...waits }] };
+    await expect(settleAnsweredRows(tx, { plan, debts: debtsOf([operation("A"), operation("B")]), listed: [], stripeRefundId: "re_x", actingMemberId: "officer" })).resolves.toMatchObject([{ operationId: "A", on: ["re_y"] }, { operationId: "B", on: ["re_y"] }]);
+    expect(db.paymentRecoveryOperation.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({ id: "A" }) }));
+    expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
+  });
+
   it("writes a refused part's cut but does not rearm it", async () => {
     const { db, tx } = transaction();
     const plan: CheckedAnswerPlan = { recordedOn: null, rows: [{ operationId: "A", kind: "part", plan: [slice], sendCents: 0, reason: "The charge no longer holds the rest." }] };
@@ -119,6 +141,18 @@ describe("answer reads and compare-and-set failures", () => {
       db.payment.findUnique.mockResolvedValue(missing === "payment" ? null : {});
       await expect(planAnswerUnderLock(tx, { paymentId: "pay-1", bookingId: "booking-1", stripeRefundId: "re_x", paymentTransactionId: "txn-1", amountCents: 5_000, debtId: "A" }, [], 3_000)).rejects.toMatchObject({ status: 409 });
     }
+  });
+
+  it("moves no answer while its debt has no slice marked, and refuses where the debts are gone", async () => {
+    const { db, tx } = transaction();
+    vi.mocked(readDebtsTakenTogether).mockResolvedValueOnce(debtsOf([operation("A")], [
+      { stripeRefundId: "re_x", answered: true, paymentRecoveryOperationId: "A", sliceIndex: null },
+      { stripeRefundId: "re_none", answered: true, paymentRecoveryOperationId: null, sliceIndex: null },
+      { stripeRefundId: "re_asked", answered: false, paymentRecoveryOperationId: null, sliceIndex: null },
+    ])).mockResolvedValueOnce(null);
+    await expect(recordAnswersOnTheirSlices(tx, { paymentId: "pay-1", bookingId: "booking-1" })).resolves.toEqual([]);
+    await expect(recordAnswersOnTheirSlices(tx, { paymentId: "pay-1", bookingId: "booking-1" })).rejects.toMatchObject({ status: 409 });
+    expect(db.cardRefundDashboardAnswer.updateMany).not.toHaveBeenCalled();
   });
 
   it("does not silently lose a moved answer's slice claim", async () => {

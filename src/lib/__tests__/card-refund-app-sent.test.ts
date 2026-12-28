@@ -1,6 +1,6 @@
 /** ALP-1203 (`INV-PAY-190`): what the app says it sent of a card refund, where an officer said a person refunded some or all of it by hand. */
 import { describe, expect, it, vi } from "vitest";
-import { readAppSent } from "@/lib/card-refund-app-sent";
+import { assertCutRestSent, readAppSent } from "@/lib/card-refund-app-sent";
 
 const slice = (amountCents: number, madeRefundId?: string) => ({ paymentTransactionId: "txn-1", amountCents, ...(madeRefundId ? { madeRefundId } : {}) });
 const sent = (plan: ReturnType<typeof slice>[], byHand: string[]) =>
@@ -17,5 +17,18 @@ describe("what the app sent of a card refund", () => {
 
   it("MUTATION: tells one a person refunded whole as it always was: the member has it", async () => {
     expect(await sent([slice(8_000, "re_x")], ["re_x"])).toMatchObject({ cents: 8_000, part: false });
+  });
+});
+
+describe("closing a superseded charge that holds nothing more", () => {
+  const cutFrom = [{ paymentTransactionId: "txn-1", amountCents: 8_000, stripeKey: "whole" }];
+
+  it("is refused while the rest an answer cut was never sent, so it stays owed", () => {
+    expect(() => assertCutRestSent([{ ...slice(3_000), cutFrom }, { ...slice(5_000, "re_x"), cutFrom }])).toThrow(/rest of this refund was never sent/);
+  });
+
+  it("goes on where the rest was sent, or nothing was cut", () => {
+    expect(() => assertCutRestSent([{ ...slice(3_000, "re_app"), cutFrom }, { ...slice(5_000, "re_x"), cutFrom }])).not.toThrow();
+    expect(() => assertCutRestSent([slice(8_000)])).not.toThrow();
   });
 });

@@ -1,0 +1,94 @@
+import type Stripe from "stripe";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+
+/** ALP-1203 (`INV-PAY-190`): the PostgreSQL suite drives the real webhook; this pins each state that must stay silent. */
+const db = vi.hoisted(() => ({ rows: vi.fn(), refunds: vi.fn(), send: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { paymentRecoveryOperation: { findMany: db.rows }, paymentRefund: { findMany: db.refunds } },
+}));
+vi.mock("@/lib/admin-alert-once-replayable", () => ({ sendReplayableAdminAlertOnceEver: db.send }));
+
+import { alertLateWholeCardRefunds } from "@/lib/card-refund-late-whole-alert";
+import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
+
+const PREFIX = "modify_dates_refund_row-1";
+const WHOLE_KEY = `${PREFIX}_charge-1_8000`;
+const former = { paymentTransactionId: "charge-1", amountCents: 8_000, stripeKey: WHOLE_KEY };
+type Piece = Record<string, unknown>;
+const hand: Piece = { paymentTransactionId: "charge-1", amountCents: 5_000, madeRefundId: "re_hand", cutFrom: [former] };
+const rest: Piece = { paymentTransactionId: "charge-1", amountCents: 3_000, madeRefundId: "re_rest", cutFrom: [former] };
+const row = (allocationPlan: unknown) => ({
+  id: "row-1", type: "REFUND_BOOKING_MODIFICATION", bookingId: "booking-1", idempotencyKey: "row-key", stripeKeyPrefix: PREFIX, allocationPlan,
+});
+const recorded = (stripeRefundId: string, amountCents: number, over: Piece = {}) => ({
+  stripeRefundId, amountCents, paymentTransactionId: "charge-1", status: "succeeded", ...over,
+});
+const ledger = [recorded("re_hand", 5_000), recorded("re_rest", 3_000), recorded("re_whole", 8_000)];
+const whole = (over: Partial<Stripe.Refund> = {}) => ({
+  id: "re_whole", amount: 8_000, status: "succeeded", metadata: { [REFUND_SLICE_KEY_METADATA]: WHOLE_KEY }, ...over,
+}) as Stripe.Refund;
+const run = (refunds: Stripe.Refund[] = [whole()]) => alertLateWholeCardRefunds({
+  paymentId: "payment-1", paymentTransactionId: "charge-1", paymentIntentId: "pi_1", refunds, format: CLUB_FORMAT_TEST,
+});
+
+describe("the warning that a whole refund arrived after its split refund was paid", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.rows.mockResolvedValue([row([hand, rest])]);
+    db.refunds.mockResolvedValue(ledger);
+  });
+
+  it("names both refunds, once per row and whole refund, and asks for a retry if it could not be stored", async () => {
+    await run();
+    expect(db.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      key: "card-refund-late-whole:row-1:re_whole",
+      throwIfUnstored: true,
+      alert: expect.objectContaining({ bookingId: "booking-1", operationId: "row-1", amountCents: 8_000, paymentIntentId: "pi_1" }),
+    }));
+    expect(db.send.mock.calls[0]![0].alert.errorMessage).toContain("(re_hand, re_rest)");
+  });
+
+  it("warns for a whole made by the row before its requests carried a key", async () => {
+    await run([whole({ metadata: cardRefundOperationRefundMetadata(row([])) })]);
+    expect(db.send).toHaveBeenCalledOnce();
+  });
+
+  it("reads nothing when Stripe lists no refund that moved money", async () => {
+    await run([whole({ status: "failed" })]);
+    expect(db.rows).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no plan", null],
+    ["no slice cut by an answer", [{ paymentTransactionId: "charge-1", amountCents: 8_000, madeRefundId: "re_hand" }]],
+  ])("reads no refunds when the payment's rows have %s", async (_name, plan) => {
+    db.rows.mockResolvedValue([row(plan)]);
+    await run();
+    expect(db.refunds).not.toHaveBeenCalled();
+    expect(db.send).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Piece[], object[], Stripe.Refund]>([
+    ["the app has not recorded the whole", [hand, rest], ledger.slice(0, 2), whole()],
+    ["the app recorded the whole as failed", [hand, rest], [...ledger.slice(0, 2), recorded("re_whole", 8_000, { status: "failed" })], whole()],
+    ["the refund carries another request's key", [hand, rest], ledger, whole({ metadata: { [REFUND_SLICE_KEY_METADATA]: "other_row_charge-1_8000" } })],
+    ["the refund is for other cents", [hand, rest], ledger, whole({ amount: 7_999 })],
+    ["the former request was on another charge", [hand, rest].map((piece) => ({ ...piece, cutFrom: [{ ...former, paymentTransactionId: "charge-2" }] })), ledger, whole()],
+    ["the rest has not been sent", [hand, { ...rest, madeRefundId: undefined }], ledger, whole()],
+    ["the rest was refused", [hand, rest], [ledger[0]!, recorded("re_rest", 3_000, { status: "failed" }), ledger[2]!], whole()],
+    ["an Undo made a piece owed again", [{ ...hand, owedAgain: true }, rest], ledger, whole()],
+    ["the whole itself stands on a piece", [hand, { ...rest, madeRefundId: "re_whole" }], ledger, whole()],
+    ["a piece's refund was made on another charge", [hand, rest], [ledger[0]!, recorded("re_rest", 3_000, { paymentTransactionId: "charge-2" }), ledger[2]!], whole()],
+    ["a piece's refund was short", [hand, rest], [ledger[0]!, recorded("re_rest", 2_999), ledger[2]!], whole()],
+    ["only one piece is left", [hand], ledger, whole()],
+    ["the pieces do not reach the whole", [hand, { ...rest, amountCents: 2_999 }], ledger, whole()],
+  ])("says nothing when %s", async (_name, plan, refunds, refund) => {
+    db.rows.mockResolvedValue([row(plan)]);
+    db.refunds.mockResolvedValue(refunds);
+    await run([refund]);
+    expect(db.send).not.toHaveBeenCalled();
+  });
+});

@@ -12,7 +12,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 import { answerRecordedOn, answeredRowDueAt, heldOnNamedRefunds, planAnswer, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
 import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
-import { buildBookingModificationRefundRecoveryIdempotencyKey, buildOrganiserChildModificationRefundKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundOwedAfterUndoRecoveryKey, buildOrganiserChildModificationRefundKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 5, 20, 0, minute));
 const OWED = 8_000;
@@ -36,12 +36,12 @@ const said = (stripeRefundId: string, debtId: string | null) => ({ stripeRefundI
 const asked = (stripeRefundId: string) => ({ stripeRefundId, answered: false, source: "automatic", paymentRecoveryOperationId: null, sliceIndex: null }) as unknown as Answer;
 
 /** What the answer about `re_x` (or `about`) does: it repaid `debt`, or null for none of them. */
-function answer(rows: PaymentRecoveryOperation[], refunds: Refund[], debt: string | null, over: { about?: string; answers?: Answer[]; stripe?: ListedRefund[] } = {}) {
+function answer(rows: PaymentRecoveryOperation[], refunds: Refund[], debt: string | null, over: { about?: string; answers?: Answer[]; stripe?: ListedRefund[]; carriedTo?: DebtsTakenTogether["carriedTo"] } = {}) {
   const x = refunds.find((each) => each.stripeRefundId === (over.about ?? "re_x"))!;
   const given: GivenAnswer = { stripeRefundId: x.stripeRefundId, amountCents: x.amountCents, paymentTransactionId: x.paymentTransactionId!, debtId: debt };
   const debts = {
     payment: { status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: rows, refunds, dashboardRefundAnswers: over.answers ?? [] },
-    carriedTo: new Map(), bankCloses: new Map(), keptAtClose: new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, each.amountCents])), keptNothingAt: null,
+    carriedTo: over.carriedTo ?? new Map(), bankCloses: new Map(), keptAtClose: new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, each.amountCents])), keptNothingAt: null,
   } as unknown as DebtsTakenTogether;
   const listed: ListedRefund[] = refunds.map((each) => ({ id: each.stripeRefundId, amount: each.amountCents, status: each.status, metadata: {}, paymentTransactionId: each.paymentTransactionId! }));
   return planAnswer(debts, given, [...listed, ...(over.stripe ?? [])]);
@@ -124,6 +124,30 @@ describe("several card refunds on the payment", () => {
     expect(answer([A, other], [X], null)).toMatchObject({ rows: [{ operationId: "A" }] });
     expect(answer([other], [refund("re_x", OWED)], "B")).toMatchObject({ rows: [{ operationId: "B", kind: "marked", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }], recordedOn: { operationId: "B", sliceIndex: 0 } });
     expect(answer([other], [X], "B")).toMatchObject({ rows: [{ operationId: "B", kind: "marked", sendCents: 0, plan: [{ amountCents: REST }, { madeRefundId: "re_x" }] }] });
+  });
+});
+
+describe("a row owing what another could not pay, as an Undo or a part close leaves it", () => {
+  // A is the debt, closed; B owes the rest of it again, and is on no hold.
+  const closed = row("A", 0, { status: "SUCCEEDED", allocationPlan: plan(slice(OWED, { owedAgain: true })) });
+  const remainder = (over: Partial<PaymentRecoveryOperation> = {}) => row("B", 1, { idempotencyKey: buildCardRefundOwedAfterUndoRecoveryKey("undone"), ...over });
+  const carriedTo = new Map([["A", [remainder()]]]);
+
+  it.each<[string, number, object]>([
+    ["part of it: the rest stays owed there and nothing is sent", HAND, { kind: "marked", plan: [{ amountCents: REST }, { amountCents: HAND, madeRefundId: "re_x" }] }],
+    ["all of it: that row closes", OWED, { kind: "close", plan: [{ madeRefundId: "re_x" }] }],
+  ])("the refund repaid %s", (_name, cents, outcome) => {
+    expect(answer([closed, remainder()], [refund("re_x", cents)], "A", { carriedTo })).toMatchObject({ rows: [{ operationId: "B", sendCents: 0, ...outcome }] });
+  });
+
+  it("is left alone where the refund repaid none of it", () => {
+    expect(answer([closed, remainder()], [X], null, { carriedTo })).toEqual({ rows: [], recordedOn: null });
+  });
+
+  it("refuses the answer while the runner has that row, and where it re-sends a failed refund", () => {
+    expect(answer([closed, remainder({ status: "PROCESSING" })], [X], "A", { carriedTo })).toEqual({ refusal: "being-sent" });
+    const resends = remainder({ allocationPlan: plan(slice(OWED, { failedRefundIds: ["re_failed"], stripeKeySuffix: "refused1" })) });
+    expect(answer([closed, resends], [refund("re_failed", OWED, 5, { status: "failed" }), X], "A", { carriedTo })).toEqual({ refusal: "resends-failure" });
   });
 });
 

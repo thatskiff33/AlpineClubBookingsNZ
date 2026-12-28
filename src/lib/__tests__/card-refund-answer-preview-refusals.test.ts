@@ -101,6 +101,63 @@ describe("answer options refuse with the same plan the writer uses", () => {
     ]);
   });
 
+  const listed = { operationId: "A", owedCents: 8_000 };
+  const asks = async (row: PaymentRecoveryOperation, payment: DeadCardRefundPayment, answers: object[], shown: Parameters<typeof withAnswerOptions>[1][number] = listed) => {
+    vi.mocked(liveAnswersOnPayments).mockResolvedValue(answers.map((answer) => ({ id: "answer-1", paymentId: "pay-1", stripeRefundId: "re_x", paymentTransactionId: "txn-1", amountCents: 5_000, source: "officer", answered: true, ...answer })) as never);
+    vi.mocked(prisma.payment.findMany).mockResolvedValue([payment] as never);
+    return (await withAnswerOptions([row], [shown]))[0]!;
+  };
+
+  it("asks about a refund the hold names though no question was stored, and says what each answer sends", async () => {
+    const { row, payment } = fixture();
+    const shown = await asks(row, payment, []);
+    expect(shown.answerDebts).toEqual([{ operationId: "A", amountCents: 8_000, raisedAt: raised.toISOString(), closed: false }]);
+    expect(shown.dashboardRefunds).toMatchObject([{ stripeRefundId: "re_x", amountCents: 5_000, state: "ask", options: [
+      { debt: { operationId: "A" }, refusal: null, rows: [{ operationId: "A", kind: "part", sendCents: 3_000 }] },
+      { debt: null, refusal: null, rows: [{ operationId: "A", kind: "release", sendCents: 8_000 }] },
+    ] }]);
+    expect(shown.dashboardRefunds![0]).not.toHaveProperty("answerId");
+  });
+
+  it("offers the stored answer again where the row is held on it since, and that settles it", async () => {
+    const { row, payment } = fixture();
+    expect((await asks(row, payment, [{ paymentRecoveryOperationId: null }])).dashboardRefunds).toMatchObject([
+      { answerId: "answer-1", state: "paid-another", options: [{ debt: null, rows: [{ kind: "release" }] }] },
+    ]);
+  });
+
+  it.each<[string, object, object]>([
+    ["the app's own match named the refund", {}, { source: "automatic", paymentRecoveryOperationId: null }],
+    ["the row is not held on it any more", { status: "PROCESSING" }, { paymentRecoveryOperationId: null }],
+    ["the debt the answer named has gone", {}, { paymentRecoveryOperationId: "gone" }],
+  ])("asks nothing again where %s", async (_name, over, answer) => {
+    const { row, payment } = fixture(over);
+    expect(await asks(row, payment, [answer])).toEqual(listed);
+  });
+
+  it("still shows an answer recorded on the row, without options, where giving it again settles nothing", async () => {
+    const { row, payment } = fixture({ status: "PROCESSING" });
+    const choice = { stripeRefundId: "re_x", amountCents: 5_000, state: "pays-none" as const, answerId: "answer-1" };
+    expect((await asks(row, payment, [{ paymentRecoveryOperationId: null }], { ...listed, dashboardRefunds: [choice] })).dashboardRefunds).toEqual([choice]);
+  });
+
+  it.each<[string, object]>([
+    ["is not recorded", { stripeRefundId: "re_other" }],
+    ["failed", { status: "failed" }],
+    ["is on no known charge", { paymentTransactionId: null }],
+  ])("asks nothing about a named refund that %s", async (_name, over) => {
+    const { row, payment, debts } = fixture();
+    debts.payment.refunds[0] = { ...debts.payment.refunds[0]!, ...over };
+    expect(await asks(row, payment, [])).toEqual(listed);
+  });
+
+  it("refuses the debt already marked with the refund, and shows the row as it is when its payment is gone", async () => {
+    const { row, payment } = fixture({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 3_000 }, { paymentTransactionId: "txn-1", amountCents: 5_000, madeRefundId: "re_x" }] });
+    expect((await asks(row, payment, [])).dashboardRefunds![0]!.options![0]).toMatchObject({ refusal: expect.stringContaining("already paid another card refund"), rows: [] });
+    vi.mocked(prisma.payment.findMany).mockResolvedValue([]);
+    expect(await withAnswerOptions([row], [listed])).toEqual([listed]);
+  });
+
   it("leaves rows alone when there is no answer table", async () => {
     const { row } = fixture();
     vi.mocked(liveAnswersOnPayments).mockResolvedValue(null);

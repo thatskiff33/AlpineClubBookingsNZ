@@ -15,6 +15,7 @@ import { queueRecordedCardRefundNotes, RecordedCardRefundNoteEnqueueError } from
 import { settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { sendDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import { alertLateWholeCardRefunds } from "@/lib/card-refund-late-whole-alert";
+import { stripeReferenceId } from "@/lib/stripe-references";
 import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
 import { reportWebhookError } from "@/lib/observability-bridge";
 import {
@@ -983,10 +984,7 @@ async function handleSetupIntentCanceled(
  * Handle charge refund events (from Stripe dashboard or API refunds).
  */
 async function handleChargeRefunded(charge: Stripe.Charge, format: ClubFormat) {
-  const paymentIntentId =
-    typeof charge.payment_intent === "string"
-      ? charge.payment_intent
-      : charge.payment_intent?.id;
+  const paymentIntentId = stripeReferenceId(charge.payment_intent);
 
   if (!paymentIntentId) return;
 
