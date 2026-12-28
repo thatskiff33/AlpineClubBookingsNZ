@@ -116,7 +116,7 @@ import {
   type XeroLockDateFacts,
 } from "@/lib/xero-period-lock-guard";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
-import { noticeMemberGuestRowsAdded, noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
+import { noticeEditWithdrawnMemberGuests, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   matchMemberGuestNotificationRows,
@@ -2124,18 +2124,8 @@ export async function modifyBookingBatch({
       actor: memberGuestActor,
     });
 
-    // MG4 (#2309): and the other direction, on the same rules. Grouped by context
-    // so each reader gets the sentence that matches what actually happened to
-    // them, rather than one message covering both.
-    for (const context of ["REQUEST_CANCELLED", "TAKEN_OFF"] as const) {
-      await noticeMemberGuestsWithdrawn({
-        bookingId,
-        targetMemberIds: result.withdrawnMemberGuests
-          .filter((entry) => entry.context === context)
-          .map((entry) => entry.targetMemberId),
-        context,
-      });
-    }
+    // MG4 (#2309): and the other direction, on the same rules.
+    await noticeEditWithdrawnMemberGuests({ bookingId, withdrawn: result.withdrawnMemberGuests });
 
     await drainSupersededPrimaryIntents({
       bookingId,

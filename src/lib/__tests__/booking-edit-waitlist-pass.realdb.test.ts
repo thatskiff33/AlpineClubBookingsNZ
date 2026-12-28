@@ -8,8 +8,8 @@
  * the pass its edit started and looks at the waitlisted bookings.
  *
  * The lodge has two beds and one paid booking of two guests fills them for three
- * nights. `EARLY` waits for the first night, `LATE` for the last, `WHOLE` for all
- * three. A case adds the ones it needs. The nights sit in a window no other suite
+ * nights. `EARLY` waits for the first night, `MIDDLE` for the second, `LATE` for the
+ * last, `WHOLE` for all three. A case adds the ones it needs. The nights sit in a window no other suite
  * uses. Runs only against the guarded, disposable realdb database.
  */
 import { NextRequest } from "next/server";
@@ -36,7 +36,7 @@ vi.mock("@/lib/email", async (importOriginal) => {
 });
 // The real pass, watched: a case awaits what its edit started.
 vi.mock("@/lib/waitlist", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/waitlist")>();
+  const actual = (await importOriginal()) as typeof import("@/lib/waitlist");
   return { ...actual, processWaitlistForDates: vi.fn(actual.processWaitlistForDates) };
 });
 
@@ -53,6 +53,7 @@ const PAYMENT = `${PREFIX}payment`;
 const STAYING = `${PREFIX}staying`;
 const LEAVING = `${PREFIX}leaving`;
 const EARLY = `${PREFIX}early`;
+const MIDDLE = `${PREFIX}middle`;
 const LATE = `${PREFIX}late`;
 const WHOLE = `${PREFIX}whole`;
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
@@ -60,7 +61,7 @@ const N1 = day("2033-09-01");
 const N2 = day("2033-09-02");
 const N3 = day("2033-09-03");
 const END = day("2033-09-04");
-const WAITING = { [EARLY]: [N1, N2], [LATE]: [N3, END], [WHOLE]: [N1, END] } as const;
+const WAITING = { [EARLY]: [N1, N2], [MIDDLE]: [N2, N3], [LATE]: [N3, END], [WHOLE]: [N1, END] } as const;
 
 let prisma: PrismaClient;
 let batches: typeof import("@/lib/booking-batch-modification-service");
@@ -71,7 +72,7 @@ let removeGuestRoute: (typeof import("@/app/api/bookings/[id]/guests/[guestId]/r
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 async function clean(): Promise<void> {
-  const ids = [BOOKING, EARLY, LATE, WHOLE];
+  const ids = [BOOKING, EARLY, MIDDLE, LATE, WHOLE];
   const bookingId = { in: ids };
   const members = { startsWith: PREFIX };
   const modifications = await prisma.bookingModification.findMany({ where: { bookingId }, select: { id: true } });
@@ -248,6 +249,67 @@ async function deleteGuest() {
   it("an edit that frees no bed starts no pass", async () => {
     await seedWaiting(WHOLE);
     await batches.modifyBookingBatch(edit({ guestUpdates: [{ guestId: STAYING, firstName: "Stayin", lastName: "Proof" }] }));
+    expect(await startedPasses()).toEqual([]);
+    expect(await statusOf(WHOLE)).toBe("WAITLISTED");
+  });
+
+  it("nights freed on each side of a kept night go to someone waiting for one of them", async () => {
+    // A bed is already free on the kept night, and `MIDDLE` is first in the queue for it.
+    await prisma.bookingGuestNight.deleteMany({ where: { bookingGuestId: STAYING, stayDate: N2 } });
+    await seedWaiting(MIDDLE, LATE);
+    await batches.modifyBookingBatch(edit({
+      guestStayRanges: [{ guestId: LEAVING, stayStart: "2033-09-02", stayEnd: "2033-09-03" }], settlementMethod: "credit",
+    }));
+    expect(await startedPasses()).toEqual([
+      { checkIn: N1, checkOut: END, lodgeId: LODGE, runs: [{ checkIn: N1, checkOut: N2 }, { checkIn: N3, checkOut: END }] },
+    ]);
+    expect(await statusOf(LATE)).toBe("WAITLIST_OFFERED");
+    expect(await statusOf(MIDDLE)).toBe("WAITLISTED");
+  });
+
+  it("a guest replaced on the same nights frees no bed", async () => {
+    await seedWaiting(WHOLE);
+    await batches.modifyBookingBatch(edit({
+      removeGuestIds: [LEAVING], addGuests: [{ firstName: "New", lastName: "Proof", ageTier: "ADULT", isMember: false }], settlementMethod: "credit",
+    }));
+    expect(await prisma.bookingGuest.count({ where: { bookingId: BOOKING } })).toBe(2);
+    expect(await startedPasses()).toEqual([]);
+  });
+
+  it("a booking that holds no bed frees none, through either door", async () => {
+    await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT } });
+    await prisma.payment.deleteMany({ where: { id: PAYMENT } });
+    await prisma.booking.update({ where: { id: BOOKING }, data: { status: "PAYMENT_PENDING" } });
+    await batches.modifyBookingBatch(edit({ checkIn: "2033-09-01", checkOut: "2033-09-03" }));
+    expect((await deleteGuest()).status).toBe(200);
+    expect(await startedPasses()).toEqual([]);
+  });
+
+  it("a refused edit and a repeat of a saved one start no pass", async () => {
+    await expect(batches.modifyBookingBatch(edit({ removeGuestIds: [STAYING, LEAVING], settlementMethod: "credit" }))).rejects.toThrow();
+    expect(passes().calls).toEqual([]);
+
+    const shorten = edit({ checkIn: "2033-09-01", checkOut: "2033-09-03", settlementMethod: "credit" });
+    await batches.modifyBookingBatch(shorten);
+    expect(await startedPasses()).toHaveLength(1);
+    await batches.modifyBookingBatch(shorten).catch(() => undefined);
+    expect(await startedPasses()).toHaveLength(1);
+  });
+
+  it("a pass that fails leaves the edit saved and answered", async () => {
+    vi.mocked(waitlist.processWaitlistForDates).mockImplementationOnce(async () => { throw new Error("waitlist down"); });
+    await expect(batches.modifyBookingBatch(edit({ removeGuestIds: [LEAVING], settlementMethod: "credit" }))).resolves.toBeDefined();
+    expect(passes().calls).toHaveLength(1);
+    expect(await prisma.bookingGuest.count({ where: { bookingId: BOOKING } })).toBe(1);
+  });
+
+  it("a caller's transaction that rolls back starts no pass and offers nothing", async () => {
+    await seedWaiting(WHOLE);
+    const preTransaction = await batches.prepareBatchModificationForCallerTransaction({ audience: "admin" });
+    await expect(prisma.$transaction(async (tx) => {
+      await batches.modifyBookingBatch({ ...edit({ removeGuestIds: [LEAVING], settlementMethod: "credit" }), tx, preTransaction });
+      throw new Error("the caller gives up");
+    }, { timeout: 20_000 })).rejects.toThrow("the caller gives up");
     expect(await startedPasses()).toEqual([]);
     expect(await statusOf(WHOLE)).toBe("WAITLISTED");
   });

@@ -4,7 +4,7 @@ import logger from "@/lib/logger";
 import { processWaitlistForDates } from "@/lib/waitlist";
 
 /**
- * Offer the bed an edit freed to the waitlist (ALP-1219, `INV-CAP-041`).
+ * Offer the bed an edit freed to the waitlist (ALP-1219).
  *
  * Call it only once the edit has committed: the pass takes the global lock and
  * the lodge keys in a transaction of its own. It is not awaited and a failure is
