@@ -31,7 +31,7 @@
 // `partial-stay-edit-pricing.test.ts` uses, which is also where the pre-existing
 // owner/admin removal behaviour is pinned end-to-end (its "#1093" cases). This
 // file deliberately does not repeat that money math; it tests the gate.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // #3582: an edit's and a review closure's ledger lines are posted by one sync,
 // proved in its own suites and against Postgres; this suite tests what it
@@ -164,6 +164,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { BookingStatus } from "@prisma/client";
+import * as modify from "@/lib/booking-modify";
 
 import {
   BookingGuestRemovalError,
@@ -1297,5 +1298,93 @@ describe("an old open edit review does not hold a removal up (#4344 wave C2)", (
       remove(tx, { guestId: TARGET_GUEST, actorMemberId: "m-stranger" }),
     ).rejects.toMatchObject({ status: 403 });
     expect(tx.bookingGuest.delete).not.toHaveBeenCalled();
+  });
+});
+
+describe("the choice of refund or credit is the owner's, an officer's or the sweep's (INV-MOD-011)", () => {
+  // The settlement machinery is pinned on PostgreSQL by
+  // modification-refund-prepersist.realdb.test.ts. These two spies isolate which
+  // choice the service hands it: a removal that needs one, stopped at the settle.
+  const SETTLED = new Error("reached the settlement");
+  const needsChoice = vi.spyOn(modify, "calculateModificationSettlementOptions");
+  const settle = vi.spyOn(modify, "applyPaymentAdjustments");
+  const paidRemoval = (
+    targetConsent: ConsentStatus,
+    params: Omit<Parameters<typeof remove>[1], "guestId">,
+    requiresSettlementMethod = true,
+  ) => {
+    vi.mocked(needsChoice, { partial: true }).mockResolvedValueOnce({ requiresSettlementMethod });
+    settle.mockRejectedValueOnce(SETTLED);
+    const tx = makeTx(makeBooking({ status: BookingStatus.PAID, targetConsent }));
+    return remove(tx, { guestId: TARGET_GUEST, ...params });
+  };
+
+  afterEach(() => {
+    needsChoice.mockReset();
+    settle.mockReset();
+  });
+  afterAll(() => {
+    needsChoice.mockRestore();
+    settle.mockRestore();
+  });
+
+  it.each(["card", "credit"] as const)("refuses a linked guest's own %s as if none was sent", async (settlementMethod) => {
+    await expect(
+      paidRemoval("CONFIRMED", { actorMemberId: TARGET, settlementMethod }),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Ask the booking owner or an admin"),
+    });
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("refuses a choice sent with a delegate's decline", async () => {
+    await expect(
+      paidRemoval("DECLINED", {
+        actorMemberId: DELEGATE,
+        settlementMethod: "credit",
+        consentAuthority: authority("CONSENT_DECLINE"),
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("lets a linked guest leave where no choice is needed, and settles by none", async () => {
+    await expect(
+      paidRemoval("CONFIRMED", { actorMemberId: TARGET, settlementMethod: "card" }, false),
+    ).rejects.toBe(SETTLED);
+    expect(settle.mock.calls[0][1].settlementMethod).toBeUndefined();
+  });
+
+  it.each([
+    { who: "the owner", method: "card", params: { actorMemberId: OWNER } },
+    { who: "the owner", method: "credit", params: { actorMemberId: OWNER } },
+    { who: "an officer", method: "card", params: { actorMemberId: ADMIN, actorRole: "ADMIN" } },
+    { who: "an officer", method: "credit", params: { actorMemberId: ADMIN, actorRole: "ADMIN" } },
+    { who: "an officer who is the guest", method: "card", params: { actorMemberId: TARGET, actorRole: "ADMIN" } },
+  ] as const)("settles by $method when $who chooses it", async ({ method, params }) => {
+    await expect(paidRemoval(null, { ...params, settlementMethod: method })).rejects.toBe(SETTLED);
+    expect(settle.mock.calls[0][1].settlementMethod).toBe(method);
+  });
+
+  it("keeps the owner's choice when the guest leaving is the owner", async () => {
+    vi.mocked(needsChoice, { partial: true }).mockResolvedValueOnce({ requiresSettlementMethod: true });
+    settle.mockRejectedValueOnce(SETTLED);
+    const tx = makeTx(makeBooking({ status: BookingStatus.PAID, targetConsent: null, targetMemberId: OWNER }));
+    await expect(
+      remove(tx, { guestId: TARGET_GUEST, actorMemberId: OWNER, settlementMethod: "card" }),
+    ).rejects.toBe(SETTLED);
+    expect(settle.mock.calls[0][1].settlementMethod).toBe("card");
+  });
+
+  it("keeps the expiry sweep's account credit (D-15)", async () => {
+    await expect(
+      paidRemoval("EXPIRED", {
+        actorMemberId: OWNER,
+        settlementMethod: "credit",
+        consentAuthority: authority("CONSENT_EXPIRY"),
+      }),
+    ).rejects.toBe(SETTLED);
+    expect(settle.mock.calls[0][1].settlementMethod).toBe("credit");
   });
 });
