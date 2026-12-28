@@ -123,7 +123,8 @@ const store = {
     findUnique: (...a: unknown[]) => mocks.transactionFindUnique(...a),
     findMany: (...a: unknown[]) => mocks.transactionFindMany(...a),
   },
-  manualRefundTask: { findUnique: (...a: unknown[]) => mocks.taskFindUnique(...a) },
+  // ALP-1225: no share of the change was billed on an invoice of its own.
+  manualRefundTask: { findUnique: (...a: unknown[]) => mocks.taskFindUnique(...a), findMany: async () => [] },
   payment: { findUnique: (...a: unknown[]) => mocks.paymentFindUnique(...a) },
   // The payment's active PRIMARY_INVOICE links (`bookingHasPrimaryXeroInvoice`).
   xeroObjectLink: {
@@ -923,6 +924,16 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
       expect(mocks.operationUpdateMany).toHaveBeenCalledWith({ ...capturedStamp,
         data: { ...capturedStamp.data, lastErrorMessage: expect.stringContaining(ISSUE_REFUSAL_TEXT["may-be-in-xero"]) } });
       expect(ISSUE_REFUSAL_TEXT["may-be-in-xero"]).toContain("may already be in Xero");
+      expect(mocks.enqueueXeroKeptLateCaptureInvoiceOperation).not.toHaveBeenCalled();
+    });
+    it.each([
+      ["non-replayable", { replayable: false }],
+      ["resolved", { manuallyResolvedAt: new Date("2026-06-30T23:30:00.000Z") }],
+    ])("MUTATION: an attempt Xero refused outright and an officer then marked %s keeps the retired invoice retired, and the alert says to look in Xero (ALP-1225)", async (_label, mark) => {
+      besideRetired({ responsePayload: { response: { statusCode: 400, body: { Message: "A validation exception occurred" } } }, ...mark });
+      const { ISSUE_REFUSAL_TEXT } = await import("@/lib/xero-supplementary-invoice-capture-rules");
+      await expect(plan()).resolves.toMatchObject({ kind: "change-payment", refusalAlert: { operationId: "op_retired", reason: "officer-marked", wasRetired: true } });
+      expect(ISSUE_REFUSAL_TEXT["officer-marked"]).toContain("Look in Xero first");
       expect(mocks.enqueueXeroKeptLateCaptureInvoiceOperation).not.toHaveBeenCalled();
     });
     it("a failed attempt Xero refused outright raised nothing, so the retired invoice is revived (ALP-1154, item 5)", async () => {
