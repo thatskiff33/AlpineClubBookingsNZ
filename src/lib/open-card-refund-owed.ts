@@ -8,7 +8,7 @@ import {
   type BookingPaymentState,
 } from "@/lib/booking-payment-state";
 import { debtsNamedByAnswers, refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
-import { slicesAccountedFor, slicesPaidInOneSum } from "@/lib/card-refund-slices-known";
+import { accountedForReader, slicesPaidInOneSum } from "@/lib/card-refund-slices-known";
 import { compareCardRefundOperations, compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import {
   cardRefundFailedLaterRefundId,
@@ -456,7 +456,7 @@ export const madeSinceSliceOwed = (rowRaisedAt: Date, owedSince: Date | undefine
  * in the dashboard to settle a dead operation, that is the truth. Unless an
  * officer has said otherwise (#5535, `refundsPlacedByMarkOnly`): a refund whose
  * match was undone, that paid none of the debts, or that they named a debt for, fills no exact slice here but by its mark.
- * A slice a bank close counted a refund on (`countedAtClose`, ALP-1203) takes no other by its amount once it is accounted for (`slicesAccountedFor`). An
+ * A slice a bank close counted a refund on (`countedAtClose`, ALP-1203) takes no other by its amount once it is accounted for (`accountedForReader`). An
  * equal one that stands then still pays the debt it paid before. Until then nothing else says who paid that slice, and the debt an equal one leaves is owed.
  */
 export function cardRefundSlicesByOperation(
@@ -529,14 +529,14 @@ export function attributeRecordedRefunds(
     }
   }
   const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
-  const accountedFor = slicesAccountedFor(payment, operations, named, leftOfMarked);
+  const isAccountedFor = accountedForReader(payment, leftOfMarked);
   /** Fills what the refund pays, newest row first; whether it paid anything. */
   const place = (refund: RecordedCardRefundRow): boolean => {
     let leftCents = Math.max(0, refund.amountCents);
     for (let index = operations.length - 1; index >= 0 && leftCents > 0; index -= 1) {
       const candidate = operations[index];
       if (!candidate || !operationWindowTakes(candidate.operation, refund)) continue;
-      const open = candidate.slices.filter((each) => !(each.exact && byMarkOnly.has(refund.stripeRefundId)) && ((each.countedAtClose ?? refund.stripeRefundId) === refund.stripeRefundId || !accountedFor.has(each)));
+      const open = candidate.slices.filter((each) => !(each.exact && byMarkOnly.has(refund.stripeRefundId)) && !isAccountedFor(candidate, each));
       const slice = open.find((each) => sliceTakes(each, refund, leftCents));
       for (const taking of slice ? [slice] : slicesPaidInOneSum(candidate.operation, open, refund, leftCents)) {
         const takenCents = Math.min(leftCents, taking.amountCents - taking.filledCents);

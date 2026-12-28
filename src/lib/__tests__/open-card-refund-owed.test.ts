@@ -551,7 +551,7 @@ describe("a debt a bank close or a failed refund left (ALP-1203)", () => {
   });
 
   // Each case: the row a bank payment closed, one equal refund that stands, and an older debt of the same amount.
-  it("MUTATION: what is known of a row's refunds is spent once over the slices its close counted, less what each has paid elsewhere", () => {
+  it("MUTATION: what is known of a row's refunds counts once against the slices whose refund pays no longer, less what each has paid elsewhere", () => {
     const answer = (stripeRefundId: string, paymentRecoveryOperationId: string | null) => ({ stripeRefundId, answered: true, source: "officer" as const, paymentRecoveryOperationId, sliceIndex: null });
     const made = (stripeRefundId: string, amountCents: number, day: number, over: Partial<RecordedCardRefundRow> = {}) => refund({ stripeRefundId, amountCents, createdAt: at(day), ...over });
     const owed = (plan: object[], olderCents: number, refunds: RecordedCardRefundRow[], dashboardRefundAnswers: ReturnType<typeof answer>[], more: CardRefundOperationRow[] = []) => {
@@ -594,7 +594,7 @@ describe("a debt a bank close or a failed refund left (ALP-1203)", () => {
       const beside = (cents: number) => [debt(7_000, { countedAtClose: "re_x" }), debt(cents, { [on]: "re_y" })];
       expect(owed(beside(7_000), 7_000, [x, e, y], answers, failedY(7_000, "op-closed"))).toBe(7_000);
       expect(owed(beside(3_000), 7_000, [x, e, y], answers, failedY(10_000, "op-closed"))).toBe(0);
-      expect(owed(beside(7_000), 7_000, [x, e, y, made("re_p", 7_000, 31)], [answer("re_p", "op-closed"), answer("re_x", null)], failedY(3_000, "op-closed"))).toBe(0);
+      expect(owed(beside(7_000), 7_000, [x, e, y, made("re_p", 7_000, 31)], [answer("re_p", "op-closed"), answer("re_x", null)], failedY(3_000, "op-closed"))).toBe(7_000);
       expect(owed(beside(7_000), 7_000, [x, e, made("re_y", 7_000, 30)], answers)).toBe(7_000);
       expect(owed(beside(3_000), 7_000, [x, e, made("re_y", 10_000, 30)], answers)).toBe(0);
     }
@@ -605,6 +605,38 @@ describe("a debt a bank close or a failed refund left (ALP-1203)", () => {
     expect(owed(beside({ owedAgain: true }), 7_000, [x, e, y7], answers)).toBe(0);
     expect(owed(beside({ madeRefundId: "re_z" }), 7_000, [x, e, made("re_z", 7_000, 26), y7], [...answers, answer("re_z", "op-closed")])).toBe(0);
     expect(owed(beside({ madeRefundId: "re_y" }), 7_000, [x, e, y], answers, failedY(7_000, "op-closed"))).toBe(7_000);
+
+    // Whichever slice comes first: O's cents, the two slices, the refunds beside E, the answers, the rows raised, and what O then owes.
+    const c2 = { paymentTransactionId: "txn-b" };
+    const x2 = (cents: number, over: Partial<RecordedCardRefundRow> = {}) => made("re_x2", cents, 22, over);
+    const cases: [number, object[], RecordedCardRefundRow[], ReturnType<typeof answer>[], CardRefundOperationRow[], number][] = [
+      // The other slice's refund still stands and pays it, so what is known pays this one.
+      [7_000, [debt(7_000, { countedAtClose: "re_x2" }), debt(7_000, { countedAtClose: "re_x" })], [x, x2(7_000), y7], answers, [], 0],
+      [3_000, [debt(4_000, { countedAtClose: "re_x2" }), debt(3_000, { countedAtClose: "re_x" })], [made("re_x", 3_000, 21), x2(4_000), made("re_y", 4_000, 30)], answers, [], 0],
+      // An officer said it paid none, or it failed too: one of the two is left unpaid.
+      [7_000, [debt(7_000, { countedAtClose: "re_x2" }), debt(7_000, { countedAtClose: "re_x" })], [x, x2(7_000), y7], neither, [], 7_000],
+      [7_000, [debt(7_000, { countedAtClose: "re_x2" }), debt(7_000, { countedAtClose: "re_x" })], [x, x2(7_000, { status: "failed" }), y7], answers, [], 7_000],
+      // A failed refund's row owes part of the larger slice, which leaves the smaller one unpaid.
+      [5_000, [debt(7_000, { countedAtClose: "re_x" }), debt(5_000, { countedAtClose: "re_x2" })], [x, x2(5_000), made("re_y", 5_000, 30, { status: "failed" })], neither, failedY(5_000, "op-closed"), 5_000],
+      // One on another charge.
+      [7_000, [debt(7_000, { countedAtClose: "re_x" }), debt(7_000, { countedAtClose: "re_x2", ...c2 })], [x, x2(7_000, c2), made("re_y", 7_000, 30, c2)], neither, [], 7_000],
+      // One named for it pays what the row of a failed one does not owe, so it does not pay the other slice as well.
+      [3_000, [debt(7_000, { countedAtClose: "re_y" }), debt(3_000, { countedAtClose: "re_x" })], [made("re_x", 3_000, 21), y, made("re_p", 3_000, 31)], [...answers, answer("re_p", "op-closed")], failedY(4_000, "op-closed"), 3_000],
+      // One failed and its row owes all of its own slice, so another named for it pays the other.
+      [7_000, [debt(7_000, { countedAtClose: "re_y" }), debt(7_000, { countedAtClose: "re_x" })], [x, y, made("re_p", 7_000, 31)], [answer("re_x", null), answer("re_p", "op-closed")], failedY(7_000, "op-closed"), 0],
+      // What is known pays all but some of the smaller one: too little for the equal refund to pay.
+      [7_000, [debt(7_000, { countedAtClose: "re_x" }), debt(3_000, { countedAtClose: "re_x2" })], [x, x2(3_000), y7], neither, [], 0],
+    ];
+    for (const [olderCents, plan, refunds, given, more, expected] of cases) {
+      for (const slices of [plan, [...plan].reverse()]) expect(owed(slices, olderCents, [made("re_e", olderCents, 20), ...refunds], given, more)).toBe(expected);
+    }
+    // Two equal refunds stand, and one slice is left unpaid: once the first has paid it, the second still pays the debt it paid before.
+    const equalOnes = [debt(5_000, { countedAtClose: "re_x" }), debt(5_000, { countedAtClose: "re_x2" })];
+    const both = [made("re_x", 5_000, 21), x2(5_000), made("re_y", 5_000, 30), made("re_e", 5_000, 19), made("re_f", 5_000, 20)];
+    const second = operation({ id: "op-second", idempotencyKey: "second", amountCents: 5_000, createdAt: at(11), allocationPlan: [debt(5_000)] });
+    const closed = operation({ id: "op-closed", idempotencyKey: "closed", status: "SUCCEEDED", amountCents: 10_000, createdAt: at(12), succeededAt: at(25), allocationPlan: equalOnes });
+    const older = operation({ id: "op-older", amountCents: 5_000, allocationPlan: [debt(5_000)] });
+    expect(openCardRefundOwedCents({ ...payment([older, second, closed], both), dashboardRefundAnswers: neither })).toBe(5_000);
   });
 
   it("MUTATION: one refund of all a failed refund's row still owes on the charge pays every debt on it", () => {
