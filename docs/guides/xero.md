@@ -938,11 +938,11 @@ $500 and $200.
 1. Check the member's credit history. The app cannot tell whether an ordinary
    deduction off the member's other credit, or money settled in Xero, already
    dealt with the duplicate. If one dealt with all of it, do not deduct again:
-   mark it as sorted. If money settled in Xero dealt with only part, deduct the
-   rest. If an ordinary deduction dealt with only part, follow
-   [When one document needs both](#when-one-document-needs-both). Money paid back
-   to the member, or used by hand in Xero for something they owe, does not deal
-   with it while they still have it twice.
+   mark it as sorted. If money settled in Xero dealt with only part, mark that
+   part first, then deduct the rest. If an ordinary deduction dealt with only
+   part, follow [When one document needs both](#when-one-document-needs-both).
+   Money paid back to the member, or used by hand in Xero for something they owe,
+   does not deal with it while they still have it twice.
 2. Under the advice, find the grant and click **Deduct the duplicate**. The
    amount starts at the most it can take. That is the least of what still reads
    as credited twice for that grant, the page's advice to deduct, and what the
