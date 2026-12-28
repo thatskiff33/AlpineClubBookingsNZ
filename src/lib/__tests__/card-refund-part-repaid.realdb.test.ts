@@ -50,6 +50,10 @@ let actions: typeof import("@/lib/card-refund-dead-row-actions");
 let anotherWay: typeof import("@/lib/card-refund-paid-another-way");
 let officer: typeof import("@/lib/card-refund-dashboard-answer-officer");
 let figures: typeof import("@/lib/payment-net-collected");
+let keys: typeof import("@/lib/payment-recovery-keys");
+let lateCapture: typeof import("@/lib/late-capture-refund-credit-note");
+let outbox: typeof import("@/lib/xero-operation-outbox");
+let bookingEmail: typeof import("@/lib/email/booking");
 let sequence = 0;
 
 type Charge = { id: string; intentId: string };
@@ -269,6 +273,10 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
     anotherWay = await import("@/lib/card-refund-paid-another-way");
     figures = await import("@/lib/payment-net-collected");
     officer = await import("@/lib/card-refund-dashboard-answer-officer");
+    keys = await import("@/lib/payment-recovery-keys");
+    lateCapture = await import("@/lib/late-capture-refund-credit-note");
+    outbox = await import("@/lib/xero-operation-outbox");
+    bookingEmail = await import("@/lib/email/booking");
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
     if (rows.length !== 2 || rows.some((row) => row.finished_at === null)) {
@@ -699,6 +707,74 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       clock(34);
       expect(await recovery.runPaymentRecoveryOperationNow(a.id, await clubFormat.getClubFormat())).toBe("succeeded");
       expect([provider.asked, provider.out(), await owedOnPayment(paid)]).toEqual([[keyOf(a, 2_000)], OWED, 0]);
+    });
+  });
+
+  describe("what the app says it sent: $30.00, never the $50.00 a person refunded by hand", () => {
+    type Kind = { idempotencyKey: string; stripeKeyPrefix?: string | null; type?: "REFUND_SUPERSEDED_PAYMENT"; paymentTransactionId?: string };
+    /** The same $80.00 held on $50.00 by hand, on a row of that kind. */
+    async function repaidOn(kind: (paid: Paid) => Kind) {
+      const made = await owedOne();
+      await db.paymentRecoveryOperation.update({ where: { id: made.a.id }, data: kind(made.paid) });
+      const x = made.provider.dashboard("X", 2, HAND);
+      clock(3);
+      await webhook(made.paid, [x]);
+      await heldAt(4, made.provider, made.a, [x]);
+      clock(60);
+      return { ...made, x };
+    }
+    const events = (paid: Paid) => db.bookingEvent.findMany({ where: { bookingId: paid.id, type: "REFUNDED" }, select: { amountCents: true, reason: true } });
+
+    it("a cancelled booking's history says $30.00 of the refund went to the card, as part of it", async () => {
+      const { paid, a, x } = await repaidOn((each) => ({ idempotencyKey: keys.buildBookingCancellationRefundIdempotencyKey(each.id), stripeKeyPrefix: `cancel_refund_${each.id}` }));
+      await db.bookingEvent.create({ data: { bookingId: paid.id, type: "CANCELLED", snapshot: { refundMethod: "card", refundPercentage: 50, settledAmountCents: OWED } } });
+      await answer(paid, a, x);
+      expect(await events(paid)).toEqual([{ amountCents: REST, reason: "$30.00 of the 50% refund ($80.00) refunded to the original payment method." }]);
+    });
+
+    it("a cancellation an officer matched whole is told as it always was", async () => {
+      const { paid, provider, a, x } = await repaidOn((each) => ({ idempotencyKey: keys.buildBookingCancellationRefundIdempotencyKey(each.id), stripeKeyPrefix: `cancel_refund_${each.id}` }));
+      await answer(paid, a, x, { paysNone: true });
+      expect(provider.out()).toBe(OWED + HAND);
+      expect(await events(paid)).toMatchObject([{ amountCents: OWED }]);
+    });
+
+    it("a booking that lost its beds as it was paid: $30.00", async () => {
+      const { paid, a, x } = await repaidOn((each) => ({ idempotencyKey: keys.buildCapacityClaimFailedRefundRecoveryIdempotencyKey(each.id, each.charge.intentId), stripeKeyPrefix: keys.buildCapacityClaimFailedRefundStripeKeyPrefix(each.id, each.charge.intentId) }));
+      await answer(paid, a, x);
+      expect(await events(paid)).toMatchObject([{ amountCents: REST }]);
+    });
+
+    it("a second payment of the same booking: $30.00", async () => {
+      const { paid, a, x } = await repaidOn((each) => ({ idempotencyKey: keys.buildDuplicateCaptureRefundRecoveryIdempotencyKey(each.id, each.charge.intentId), stripeKeyPrefix: keys.buildDuplicateCaptureRefundStripeKeyPrefix(each.id, each.charge.intentId) }));
+      await answer(paid, a, x);
+      expect(await events(paid)).toMatchObject([{ amountCents: REST }]);
+    });
+
+    it("a payment that landed after its booking was cancelled: $30.00, naming the app's own refund", async () => {
+      const finished = vi.spyOn(lateCapture, "finishApprovedLateCaptureRefundAfterReplay").mockResolvedValue(undefined);
+      const { paid, provider, a, x } = await repaidOn((each) => ({ idempotencyKey: keys.buildLateCaptureApprovalRefundRecoveryIdempotencyKey(each.charge.intentId), stripeKeyPrefix: keys.buildLateCaptureRefundStripeKeyPrefix(each.id, each.charge.intentId) }));
+      await answer(paid, a, x);
+      expect(finished).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ amountCents: REST, refundId: provider.kept[1]!.id }));
+    });
+
+    it("an approved refund request asks Xero for one note, of $30.00", async () => {
+      const asked = vi.spyOn(outbox, "enqueueXeroRefundCreditNoteOperation").mockResolvedValue({ queueOperationId: null } as never);
+      const { paid, a, x } = await repaidOn((each) => ({ idempotencyKey: keys.buildRefundRequestRefundRecoveryIdempotencyKey(`${each.id}-request`), stripeKeyPrefix: `refund_request_${each.id}` }));
+      asked.mockClear();
+      await answer(paid, a, x);
+      expect(asked.mock.calls.map(([payment, cents]) => [payment, cents])).toEqual([[paid.paymentId, REST]]);
+    });
+
+    it("the member's email about a payment no longer needed says $30.00, and so does the booking's history", async () => {
+      const email = vi.spyOn(bookingEmail, "sendSupersededPaymentRefundedEmail").mockResolvedValue(undefined as never);
+      const { paid, provider, a, x } = await repaidOn((each) => ({
+        type: "REFUND_SUPERSEDED_PAYMENT", stripeKeyPrefix: null, paymentTransactionId: each.charge.id, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey(each.charge.id, each.charge.intentId),
+      }));
+      await answer(paid, a, x);
+      expect([provider.out(), await owedOnPayment(paid)]).toEqual([OWED, 0]);
+      expect(email.mock.calls.map(([params]) => params.refundedAmountCents)).toEqual([REST]);
+      expect(await events(paid)).toMatchObject([{ amountCents: REST }]);
     });
   });
 });
