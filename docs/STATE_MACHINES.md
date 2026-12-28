@@ -3991,7 +3991,7 @@ WAITLIST_OFFERED, offer email owed -> sweep: email the retry cron's -> kept, win
 WAITLIST_OFFERED, offer email owed -> any reading, past the cut-off too: email never handed over -> kept, window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email undeliverable, or the address cannot be emailed -> officers alerted once, window unchanged
 WAITLIST_OFFERED, offer email owed -> any send returns, row not told -> officers alerted once (or kept while the retry cron has it)
-WAITLIST_OFFERED, offer email owed -> sweep: never sent -> restart once (lock(1) + lodge, guarded) -> send with the deadline in force
+WAITLIST_OFFERED, offer email owed -> sweep: never sent -> restart once (lock(1) + own and offered lodges, guarded) -> send with the deadline in force
 WAITLIST_OFFERED, offer email owed -> sweep: never sent, offered lodge switched off -> WAITLISTED in its original place, nothing sent, both notices cleared
 WAITLIST_OFFERED, offer email owed -> sweep: under the waitlist wait left -> officers alerted once, nothing sent
 WAITLIST_OFFERED, offer email owed -> sweep: restart claim lost (confirmed, expired, re-offered) -> nothing sent

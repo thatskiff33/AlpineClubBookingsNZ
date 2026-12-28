@@ -54,8 +54,10 @@
  * everything else is re-read after them. The restart's claim is one `updateMany`
  * guarded on the status, the offer's identity and its original deadline: a
  * claim that finds the offer confirmed, expired, re-offered or changed matches
- * nothing, and the caller sends nothing. No settings read (the club's timezone
- * and the sweep's clock are passed in), no provider call, no new advisory key.
+ * nothing, and the caller sends nothing. No provider call, no new advisory key;
+ * the club's timezone and the sweep's clock are passed in, and the one settings
+ * read is the revert's bed reconciliation asking, through this transaction,
+ * whether the bed allocation module is on.
  * Stated limit: the "No emails" switch is set without lock(1), so the re-read
  * can be stale by a moment; the only effect is an extended window for an email
  * that is then withheld.

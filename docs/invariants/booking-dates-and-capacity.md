@@ -1756,30 +1756,30 @@ capacity or double-booking violation.
 
 - **An offer's window runs from the email that tells the member** (#5433,
   owner decision D2, 23 Nov 2026). The offer email and the officers' alert are
-  owed notices, recorded in the offer's transaction and sent after it commits
+  owed notices, recorded in the offer's transaction and sent after commit
   (`waitlist-offer-notices.ts`). A later sweep restarts the window before it
-  sends, once per offer: a full window from that send, capped at the start of
-  the check-in date in club time (D6), never earlier than the deadline in
-  force. The email states that deadline. The first attempt never moves the
-  window. No restart when no email can go: "No emails" (withheld counts as
-  told), or an address missing, a placeholder or suppressed
-  (officers alerted). Under the waitlist wait left, no offer email goes.
-- **Never sent, offered lodge since switched off** (ALP-1221): nothing is sent;
-  the restart reverts it to `WAITLISTED`, join time kept, not a lapse.
-- **The offer stays the same offer.** The restart moves only
+  sends, once per offer: a full window from that send, capped at the
+  check-in date's start in club time (D6), never earlier than the deadline in
+  force. The email states it. The first attempt never moves the window. No
+  restart when no email can go: "No emails" (withheld counts as told), or a
+  missing, placeholder or suppressed address (officers alerted). Under the
+  waitlist wait left, no offer email goes.
+- **Never sent, offered lodge since switched off** (ALP-1221): the sweep sends
+  nothing and puts the booking back to `WAITLISTED`, join time kept, not a
+  lapse. A lost put-back keeps the notice owed.
+- **The offer stays the same.** The restart moves only
   `waitlistOfferExpiresAt`; `waitlistOfferedAt` keys the markers, the email's
-  event key and the "same offer" check, so the member is sent it once. Told
-  is read from that email's row after every send (`OfferEmailState`);
-  undeliverable or unrecorded, officers hear once.
-- **No "offer expired" email for an offer the member was never told
-  about**: its email's row not told, or, with no row, its notice still owed
-  or past its cut-off unsent. The lapse is otherwise unchanged
-  (`INV-CAP-042`). Officers get one owed alert instead (D5, 24 Nov 2026),
-  through the offer email's once-ever claim, so the two go once (twice if both
-  sent-stamp writes fail).
-- **Locks.** Its own transaction: lock(1), then the own and offered lodges'
-  keys, claim guarded on status, offer and original deadline
-  (`INV-LOCK-002`). A lost claim sends nothing.
+  event key and the "same offer" check, so it is sent once. Told
+  is that email's row, read after every send (`OfferEmailState`); undeliverable
+  or unrecorded, officers hear once.
+- **No "offer expired" email when the member was never told**:
+  its email's row not told, or, with no row, its notice still owed or past its
+  cut-off unsent. The lapse is otherwise unchanged (`INV-CAP-042`). Officers
+  get one owed alert instead (D5, 24 Nov 2026), through the offer email's
+  once-ever claim, so the two go once (twice if both sent-stamp writes fail).
+- **Locks.** Either is one transaction: lock(1), then the own and offered
+  lodges' keys (`INV-LOCK-002`). The restart's claim is guarded on status,
+  offer and original deadline; lost, it sends nothing.
 - Guards: `waitlist-offer-window.test.ts`,
   `waitlist-offer-window-restart.test.ts`, `waitlist-offer-notices.test.ts`,
   `waitlist.test.ts`, `waitlist-owed-notices.realdb.test.ts`.

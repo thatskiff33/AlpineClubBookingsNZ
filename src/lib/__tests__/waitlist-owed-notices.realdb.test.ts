@@ -1129,6 +1129,9 @@ let harnessRole: { restore: () => void } | undefined;
 
         expect(before.status).toBe("WAITLIST_OFFERED");
         expect(await readBooking(ids)).toEqual(before);
+        expect(offerSendsFor(ids)).toHaveLength(0);
+        // The run did reach it: the member's notice is settled, only the officers' (not run here) is left.
+        expect((await rows(ids)).markers).toEqual([{ id: expect.stringMatching(/^waitlist-offer-officers:/) }]);
       });
 
       it("waits for a lodge being switched off, then sends nothing: the run needs the offered lodge's key", async () => {
@@ -1190,7 +1193,7 @@ let harnessRole: { restore: () => void } | undefined;
         const ids = CASES.closedSweepFirst;
         const accepted = await raceAccept(ids, "sweep");
 
-        expect(accepted).toMatchObject({ success: false });
+        expect(accepted).toEqual({ success: false, error: "Booking is not in WAITLIST_OFFERED status" });
         expect((await readBooking(ids)).status).toBe("WAITLISTED");
         expect(offerSendsFor(ids)).toHaveLength(0);
       });

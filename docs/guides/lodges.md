@@ -142,7 +142,10 @@ Sometimes the app makes an offer but stops before it sends the email. If you
 deactivate the offered lodge before the app next checks for unsent offers, that
 email is not sent. The person goes back to their original place on their own
 lodge's waitlist, and neither they nor the officers are emailed about the offer.
-If the app did try to send the email and it failed, a retry can still send it.
+
+There are two exceptions. If the app has no address it can email the person at,
+the offer stays open and the officers are emailed instead. If the app did try to
+send the email and it failed, a retry can still send it.
 
 While the lodge is closed, a member can still get an email saying their offer
 expired or their waitlist place is back. It gives the place they keep for when

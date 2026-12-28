@@ -376,8 +376,10 @@ runs the cross-lodge confirm's revert (`revertOfferToWaitlisted`,
 `waitlist-offer-revert.ts`), whose `updateMany` is guarded on the status, the
 offer's fields and `updatedAt` as just read. A lost revert throws, so nothing
 is written and the notice stays owed: an edit outside `lock(1)` may have moved
-only `updatedAt`, leaving the offer live. The club's timezone and the sweep's clock are passed in; no
-settings read, provider call or new key. The "No emails" switch is set
+only `updatedAt`, leaving the offer live. The club's timezone and the sweep's
+clock are passed in; no provider call or new key, and the one settings read is
+the put-back's: its bed reconciliation asks, through the same transaction,
+whether the bed allocation module is on. The "No emails" switch is set
 without `lock(1)`, so the re-read of it can be stale by a moment: the only
 effect is an extended window for an email then withheld. Whether the owner's
 address can be emailed at all (not a placeholder, not on the email block

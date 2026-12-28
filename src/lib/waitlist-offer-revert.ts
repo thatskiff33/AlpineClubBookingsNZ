@@ -6,9 +6,10 @@
  * since the offer (`waitlist-offer-window-restart.ts`, ALP-1221).
  *
  * The caller's transaction holds lock(1) and the booking's own lodge key, which
- * the bed reconciliation needs, and read `entry` under them. Guarded on the
- * status and every offer field as read, and `updatedAt`: false means the row
- * changed since and nothing was written.
+ * the bed reconciliation needs. `entry` may have been read before them, even in
+ * an earlier transaction, so the claim is guarded on the status, every offer
+ * field and `updatedAt` as read: false means the row changed since and nothing
+ * was written.
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
 
