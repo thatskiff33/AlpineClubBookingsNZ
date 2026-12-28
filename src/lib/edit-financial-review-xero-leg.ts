@@ -585,8 +585,7 @@ export async function dispatchEditReviewXeroSettlement({
     .then(async (queued) => {
       if (!isCharge) return;
       await recordShortEditReviewChargeInvoice({
-        outcome: queued.supplementaryInvoice,
-        invoiceIsTheAsk: route.collectVia === "invoice",
+        outcome: queued.supplementaryInvoice, invoiceIsTheAsk: route.collectVia === "invoice",
         bookingId,
         format,
         bookingModificationId: ask.bookingModificationId,

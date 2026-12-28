@@ -656,8 +656,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     enqueueOutcome: queued.outcome,
   };
   // ALP-1125: another invoice may have got there while the anchor's key was waited for. One this gap
-  // queued itself, for at least the gap, is the gap's; any other leaves a remainder the treasurer is told of.
-  // ALP-1225: nor beside an attempt an officer marked, whose part of the change is theirs.
+  // queued itself, for at least the gap, is the gap's; any other, or (ALP-1225) one an officer marked, leaves a remainder the treasurer is told of.
   if (queued.outcome === "short-sent" || queued.outcome === "short-in-flight" || queued.outcome === "officer-marked") {
     const standing = await readQueuedGapInvoiceCovering(anchorIds, gapCents);
     if (standing) return { ...NO_GAP, gapCents, ...standing };
