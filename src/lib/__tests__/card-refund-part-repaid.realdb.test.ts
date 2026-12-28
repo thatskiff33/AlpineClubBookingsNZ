@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { refundsToCheckIn, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { handMadeRefundsToCheckIn, refundsToCheckIn, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { buildBookingModificationRefundRecoveryIdempotencyKey, buildSupersededPaymentRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
@@ -835,6 +835,27 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(await answer(paid, rest!, x, { paysNone: true, told: 0 })).toEqual([]);
       expect([await run(rest!), provider.asked, await owedOnPayment(paid)]).toEqual(["not-claimed", [], REST]);
     });
+  });
+
+  it("Stripe cannot be read, and the answer sends nothing but leaves another card refund held: its words still say a person made the refund", async () => {
+    const paid = await paidByCard();
+    const provider = stripe(paid);
+    const [a, b] = [await owes(paid, "A", 0), await owes(paid, "B", 1)];
+    await waits(a);
+    await waits(b);
+    const [x, z] = [provider.dashboard("X", 2, OWED + 2_000), provider.dashboard("Z", 2, 1_000)];
+    clock(3);
+    await webhook(paid, [x, z]);
+    await heldAt(4, provider, a, [x, z]);
+    await heldAt(5, provider, b, [x, z]);
+    clock(60);
+    // It re-sends a refund Stripe failed, so no cent of a hand-made one is recorded on it.
+    await db.paymentRecoveryOperation.update({ where: { id: b.id }, data: { allocationPlan: [{ paymentTransactionId: b.charge.id, amountCents: OWED, failedRefundIds: [`re_${paid.id}_failed`] }] } });
+    await answer(paid, a, z, { paysNone: true });
+    stripeRaceHooks.listRefunds = vi.fn(async () => { throw new Error("Stripe is down"); });
+    expect(await answer(paid, a, x)).toMatchObject([{ operationId: a.id, kind: "close" }, { operationId: b.id, kind: "held", on: [x.id] }]);
+    const { lastError } = await rowOf(b.id);
+    expect([refundsToCheckIn(lastError), handMadeRefundsToCheckIn(lastError), provider.asked]).toEqual([[x.id], [x.id], []]);
   });
 
   describe("what stops an answer, and leaves nothing written", () => {

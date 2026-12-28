@@ -66,7 +66,7 @@ export async function listPaymentRefunds(paymentId: string): Promise<ListedRefun
   return listed;
 }
 
-/** What the figures already know of the answered refunds, where Stripe cannot be read: enough for an answer that sends nothing. */
+/** What the figures already know of the answered refunds, where Stripe cannot be read: enough for an answer that sends nothing. All were made by hand. */
 export const recordedAnsweredRefunds = (debts: DebtsTakenTogether, stripeRefundId: string): ListedRefund[] =>
   debts.payment.refunds
     .filter((refund) => refund.stripeRefundId === stripeRefundId || debts.payment.dashboardRefundAnswers.some((answer) => answer.stripeRefundId === refund.stripeRefundId))
@@ -148,7 +148,7 @@ export async function settleAnsweredRows(
       }));
       await auditSettled(tx, row, stripeRefundId, actingMemberId, `Card refund closed with nothing left owed, after an officer's answer about Stripe refund ${stripeRefundId}`);
     } else if (outcome.kind === "held" || outcome.kind === "late") {
-      const hold = outcome.kind === "late" ? new AppRefundBeforeResendError(outcome.on) : holdOnRefundsBeyondDebts(outcome.on, listed ?? []);
+      const hold = outcome.kind === "late" ? new AppRefundBeforeResendError(outcome.on) : holdOnRefundsBeyondDebts(outcome.on, listed ?? recordedAnsweredRefunds(debts, stripeRefundId));
       const words = lastErrorSuggestsStripeMayHaveRefunded(row.lastError) ? `${hold.message} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : hold.message;
       if (outcome.kind === "late" || !sameIds(refundsToCheckIn(row.lastError), outcome.on)) {
         // Its own time is kept (`updatedAt`): what a cut slice's rest waits out is counted from when the runner last had the row.

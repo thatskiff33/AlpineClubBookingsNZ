@@ -380,6 +380,12 @@ describe("what the list and the email say of a match", () => {
       expect(standing(cutRow({ ...openRow, status: "PENDING", attempts: 0 }))).toEqual(undoable(false));
     });
 
+    it("MUTATION: refuses where the rest of another card refund it paid part of was sent", () => {
+      const both = cutRow({}, "re_app");
+      const matched = row({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 2_000, madeRefundId: "re_dash" }] });
+      expect(standing({ ...both, recoveryOperations: [matched, { ...both.recoveryOperations[0]!, id: "op-other" }] }).refusal).toBe("$30.00 has already gone back to the card, so this answer cannot be undone.");
+    });
+
     it("MUTATION: says an officer closed the rest, where one did", () => {
       expect(standing(cutRow({ lastError: NOTHING_LEFT_OWED_MARKER })).refusal).toBe("An officer has closed the rest of this card refund, so this answer cannot be undone.");
     });

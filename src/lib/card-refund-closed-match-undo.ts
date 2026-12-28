@@ -345,8 +345,9 @@ export function dashboardMatchUndoStanding(
   const operation = payment.recoveryOperations.find((row) => row.id === match.operationId);
   const said = { refusal: null, holdsLess: false, alsoPaidBy: null, owedElsewhereCents: 0, alsoPaidLate: false, notClosable: false, equalDebt: hasEqualDebt(payment, match, reading.cameOff) };
   const madeByHand = new Set(payment.dashboardRefundAnswers.map((answer) => answer.stripeRefundId));
-  const rest = operation ? restByItsRow(operation, match.stripeRefundId, { madeByHand, format: reading.format }).refusal : null;
-  if (rest !== null) return { ...said, refusal: rest };
+  // Every row the refund paid part of, as the Undo reads them.
+  const rest = payment.recoveryOperations.map((row) => restByItsRow(row, match.stripeRefundId, { madeByHand, format: reading.format }).refusal).find((refusal) => refusal !== null);
+  if (rest !== undefined) return { ...said, refusal: rest };
   if (!operation || !isOpenCardRefundOperationStatus(operation.status)) {
     const undo = closedMatchUndo(payment, match, reading);
     return { ...said, refusal: undo.refusal, ...(undo.refusal === null && undo.paidBy ? { alsoPaidBy: undo.paidBy.stripeRefundId, owedElsewhereCents: owedElsewhereCents(undo.paidBy) } : {}) };
