@@ -19,7 +19,6 @@ import { resolveOrganiserBilling } from "@/lib/organiser-billing";
 import { prisma } from "@/lib/prisma";
 import { handMadeInvoiceUsedElsewhere, verifyHandMadeInvoice, type VerifiedHandMadeInvoice } from "@/lib/xero-hand-made-invoice";
 import { buildXeroInvoiceUrl, stripXeroOrgShortCode } from "@/lib/xero-links";
-import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { claimResolvedInXeroMark, overtakenMarkRefusal, resolvePrecheckRefusal } from "@/lib/xero-operation-resolve-guards";
 import { auditResolveAnswer, refusalOfResolveError, refusedAnswer, type ResolveAnswer, type ResolveAnswerInput, type ResolveAudit } from "@/lib/xero-resolve-answer";
 import { askedInvoice } from "@/lib/xero-resolve-booking-invoice";
@@ -38,12 +37,13 @@ import { markSupplementaryInvoiceAttempt, type readAttemptsBeside } from "@/lib/
 import { findSupplementaryRetrySource, isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 import { takeUpPaymentsOnInvoice } from "@/lib/xero-take-up-payments";
+import { isUnansweredCreatingRow } from "@/lib/xero-unanswered-write";
 
 type ExtraRow = Parameters<typeof isRetriedCreate>[0] & Pick<XeroSyncOperation, "status" | "lastErrorCode" | "manuallyResolvedAt">;
 
 /** Whether resolving this row asks where the change was billed. */
 export const asksWhereExtraInvoiceIs = (row: ExtraRow): boolean =>
-  row.status === "FAILED" && row.manuallyResolvedAt === null && row.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE && isRetriedCreate(row);
+  row.status === "FAILED" && isUnansweredCreatingRow(row) && isRetriedCreate(row);
 
 type Input = ResolveAnswerInput<{ invoiceNumber?: string; billedAnotherWay?: true }> & { beside: Awaited<ReturnType<typeof readAttemptsBeside>> };
 

@@ -13,8 +13,7 @@ import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operation-serialization";
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
 import { AGE_UP_CREDIT_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
-import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
-import { isUnansweredXeroCreate, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
+import { isUnansweredCreatingRow, isUnansweredXeroCreate, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 import { MARK_WHILE_ONE_IS_STUCK_REASON, MARK_WHILE_ONE_RAN_REASON, RESOLVE_WHILE_ONE_MAY_GO_REASON, SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
@@ -288,7 +287,7 @@ export async function resolvePrecheckRefusal(operation: {
   }
   const heldInvoice = unansweredInvoiceResolveRefusal(operation);
   if (heldInvoice) return heldInvoice;
-  if (operation.queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE && operation.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE) return AGE_UP_CREDIT_RESOLVE_REFUSAL;
+  if (operation.queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE && isUnansweredCreatingRow(operation)) return AGE_UP_CREDIT_RESOLVE_REFUSAL;
   // #3635 review N3: a live copy of the same document queued beside this one
   // would mint a second document after the mark (re-checked under the claim's
   // locks for a recorded note, #4421).
