@@ -6,11 +6,12 @@ import { XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE } from "@/lib/admin-
 import { XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE } from "@/lib/own-money-overpayment-payload";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-operation-queue";
+import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operation-serialization";
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
+import { isUnansweredXeroCreate } from "@/lib/xero-unanswered-write";
 import { MARK_WHILE_ONE_IS_STUCK_REASON, MARK_WHILE_ONE_RAN_REASON, RESOLVE_WHILE_ONE_MAY_GO_REASON, SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
@@ -188,11 +189,14 @@ export const QUEUED_LIVE_COPY_REFUSAL =
  * it waits on the fence until this very resolve, and its next claim then
  * closes it CANCELLED, before any Xero call (`findResolvedSiblingSince`).
  * Refusing over it would leave the payment with no way out, so only a copy
- * running now counts against such a row.
+ * running now counts against such a row. ALP-1198 (`INV-INT-058`): the same
+ * for a credit note Xero never answered for.
  */
 export async function findQueuedLiveCopy(
   operation: {
     id: string;
+    status: string;
+    queueType: string | null;
     correlationKey: string | null;
     entityType: string;
     operationType: string;
@@ -203,7 +207,7 @@ export async function findQueuedLiveCopy(
   db: OperationReader = prisma,
 ): Promise<{ id: string } | null> {
   if (!operation.correlationKey) return null;
-  const fenced = holdsUnrecordedRefundNote(operation);
+  const fenced = holdsUnrecordedRefundNote(operation) || (operation.entityType === "CREDIT_NOTE" && operation.xeroObjectId === null && isUnansweredXeroCreate(operation));
   return db.xeroSyncOperation.findFirst({
     where: {
       id: { not: operation.id },

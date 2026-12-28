@@ -57,6 +57,7 @@ import {
   XeroTransientOutageError,
 } from "@/lib/xero-api-client";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
+import { withXeroRequestTimeLimit, XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import {
   assertDeliveryClearanceWitness,
   describeDeliveryDecision,
@@ -324,35 +325,27 @@ export async function sendXeroInvoiceEmail(params: {
   assertDeliveryClearanceWitness(params.clearance, "production");
   const { deadlineMs } = params;
   const startedAt = performance.now();
+  const send = () =>
+    params.xero.accountingApi.emailInvoice(
+      params.tenantId,
+      params.invoiceId,
+      new RequestEmpty(),
+      params.idempotencyKey,
+    );
   const response = await callXeroApi(
-    () => {
-      if (deadlineMs === undefined) {
-        return params.xero.accountingApi.emailInvoice(
-          params.tenantId,
-          params.invoiceId,
-          new RequestEmpty(),
-          params.idempotencyKey,
-        );
-      }
-      // xero-node's generated emailInvoice takes headers only: it passes no
-      // timeout or AbortSignal to its HTTP client. So the deadline is a race,
-      // timed from entry to this function, and no request starts once it has
-      // passed — not even after a slow pre-call check.
+    async () => {
+      if (deadlineMs === undefined) return send();
+      // Timed from entry to this function: no request starts once the deadline
+      // has passed, not even after a slow pre-call check, and one still
+      // unanswered then is ended on the wire (ALP-1198).
       const remainingMs = deadlineMs - (performance.now() - startedAt);
-      if (remainingMs <= 0) return Promise.reject(new XeroCallDeadlineError(deadlineMs));
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new XeroCallDeadlineError(deadlineMs)), remainingMs);
-      });
-      return Promise.race([
-        params.xero.accountingApi.emailInvoice(
-          params.tenantId,
-          params.invoiceId,
-          new RequestEmpty(),
-          params.idempotencyKey,
-        ),
-        deadline,
-      ]).finally(() => clearTimeout(timer));
+      if (remainingMs <= 0) throw new XeroCallDeadlineError(deadlineMs);
+      try {
+        return await withXeroRequestTimeLimit(remainingMs, send);
+      } catch (error) {
+        if (error instanceof XeroRequestTimedOutError) throw new XeroCallDeadlineError(deadlineMs);
+        throw error;
+      }
     },
     {
       maxRetries: params.maxRetries,

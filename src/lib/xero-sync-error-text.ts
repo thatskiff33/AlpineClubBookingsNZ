@@ -3,6 +3,7 @@ import { isXeroCashCreditRefusalError } from "@/lib/xero-cash-credit-refusal";
 import { isStripeXeroPostingStop } from "@/lib/stripe-xero-posting-payload";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
+import { XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 
@@ -33,6 +34,8 @@ export function namedXeroErrorCode(error: unknown): string | null {
   if (error instanceof ReversalInvoiceRecordFailedError) return error.code;
   // ALP-1125: a stopped send, and a refused Retry, of an extra invoice. Read by its code: the two classes live beside the worker.
   if (error instanceof Error && (error as { code?: unknown }).code === XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE) return XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE;
+  // ALP-1198: a write the app ended at its time limit, which Xero may have made.
+  if (error instanceof XeroRequestTimedOutError && error.code) return error.code;
   return isXeroCashCreditRefusalError(error) ? error.code : null;
 }
 

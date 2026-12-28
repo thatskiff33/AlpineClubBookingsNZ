@@ -40,7 +40,7 @@ import {
 import { markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
 import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
-import { installXeroRequestTimeLimit } from "@/lib/xero-request-time-limit";
+import { installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
 import { createXeroClient } from "./xero-oauth";
 import {
   XERO_TOKEN_REFRESH_LEASE_MS,
@@ -57,6 +57,9 @@ import {
 // ---------------------------------------------------------------------------
 
 const DEFAULT_XERO_TRANSIENT_MAX_RETRIES = 1;
+/** How many times a rate-limited call goes again, and the longest it waits each time (ALP-1198: the lease test reads both). */
+export const DEFAULT_XERO_MAX_RETRIES = 3;
+export const DEFAULT_XERO_MAX_WAIT_SEC = 120;
 const XERO_TRANSIENT_FAILURE_COOLDOWN_SEC = 120;
 
 // Xero tokens expire after 30 minutes; refresh 10 minutes early
@@ -189,7 +192,7 @@ async function buildAuthenticatedXeroClient(
 
   const xero = await createXeroClient();
   await xero.initialize();
-  installXeroRequestTimeLimit(xero.accountingApi); // ALP-1154: for the calls that ask for one.
+  installXeroRequestTimeLimit(xero.accountingApi); // ALP-1154, ALP-1198: `withXeroRetry` sets the limit.
   xero.setTokenSet({
     access_token: tokens.accessToken,
     refresh_token: tokens.refreshToken,
@@ -658,6 +661,7 @@ export async function callXeroApi<T>(
  * - On daily limit: throws XeroDailyLimitError immediately (no point waiting hours).
  * - On minute/app limit: waits Retry-After seconds (capped at maxWaitSec) and retries.
  * - On transient Xero/server failures: retries with a short capped exponential backoff.
+ * - On no answer: each try is ended on the wire at `XERO_REQUEST_TIME_LIMIT_MS` (ALP-1198) and is not retried here.
  */
 export async function withXeroRetry<T>(
   fn: () => Promise<T>,
@@ -666,11 +670,11 @@ export async function withXeroRetry<T>(
   throwIfXeroDailyLimitActive();
   throwIfXeroTransientOutageActive();
 
-  const maxRateLimitRetries = options?.maxRetries ?? 3;
+  const maxRateLimitRetries = options?.maxRetries ?? DEFAULT_XERO_MAX_RETRIES;
   const maxTransientRetries =
     options?.maxTransientRetries ??
     Math.min(maxRateLimitRetries, DEFAULT_XERO_TRANSIENT_MAX_RETRIES);
-  const maxWaitSec = options?.maxWaitSec ?? 120;
+  const maxWaitSec = options?.maxWaitSec ?? DEFAULT_XERO_MAX_WAIT_SEC;
   const armTransientBreaker = options?.armTransientBreaker ?? true;
   const context = options?.context ?? "Xero API call";
   const maxAttempts = Math.max(maxRateLimitRetries, maxTransientRetries);
@@ -681,7 +685,7 @@ export async function withXeroRetry<T>(
   const afterEarlierTries = (error: unknown) => (earlierTryUnanswered ? markXeroErrorAfterUnansweredTry(error) : error);
   for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     try {
-      return await fn();
+      return await withXeroRequestTimeLimit(XERO_REQUEST_TIME_LIMIT_MS, fn);
     } catch (err: unknown) {
       lastError = err;
       const statusCode = getXeroErrorStatusCode(err);

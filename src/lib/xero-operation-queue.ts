@@ -5,7 +5,6 @@ import { prisma } from "@/lib/prisma";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
 import { asRecord } from "@/lib/xero-json";
 import {
-  buildXeroIdempotencyKey,
   completeXeroSyncOperation,
   failXeroSyncOperation,
   startXeroSyncOperation,
@@ -32,11 +31,12 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isRetryOfVoidedRefundRequestNote, VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
 import { RefundNoteNotRecordedError, refundNoteRecordedElsewhere } from "@/lib/xero-refund-note-record";
 import { scanSpacesRefundNotesAwaitingResolve, unrecordedRefundNoteRetryRefusal } from "@/lib/xero-refund-note-in-flight";
+import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
+import { unansweredCreateRetryRefusal } from "@/lib/xero-unanswered-write";
 
-// The requeue correlation key is `${REQUEUE_CORRELATION_KEY_PREFIX}${originalOperationId}`.
-// Operation IDs are cuids, so the key stays well under the idempotency-key
-// length cap and is never hashed. A round-trip test guards against drift.
-const REQUEUE_CORRELATION_KEY_PREFIX = "xero-operation:requeue:";
+// ALP-1198: re-exported so existing importers keep one name; a leaf module holds the key.
+export { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId };
+
 const REDACTED_SECRET = "[REDACTED]";
 
 interface QueuedRetryPayload {
@@ -60,28 +60,6 @@ function readQueuedRetryPayload(value: unknown): QueuedRetryPayload | null {
   };
 }
 
-// test seam
-export function buildXeroOperationRequeueCorrelationKey(operationId: string) {
-  return buildXeroIdempotencyKey("xero-operation", "requeue", operationId);
-}
-
-/**
- * Recover the original operation id a requeue points at from its correlation
- * key. The correlation key is stored verbatim (it is never run through the
- * secrets/PII redactor), so it remains the authoritative source even when the
- * requestPayload copy of `originalOperationId` has been redacted.
- */
-export function parseXeroOperationRequeueOriginalId(
-  correlationKey: string | null | undefined
-): string | null {
-  if (!correlationKey || !correlationKey.startsWith(REQUEUE_CORRELATION_KEY_PREFIX)) {
-    return null;
-  }
-
-  const originalOperationId = correlationKey.slice(REQUEUE_CORRELATION_KEY_PREFIX.length);
-  return originalOperationId.trim() ? originalOperationId : null;
-}
-
 async function claimQueuedRetryOperation(operationId: string) {
   // Delegates to the shared claim-to-RUNNING single-flight (#1272). The guard
   // is the REQUEUE predicate; combined with the helper's `status: "PENDING"`
@@ -94,7 +72,11 @@ async function claimQueuedRetryOperation(operationId: string) {
 
 export async function enqueueXeroSyncOperationRetry(
   operationId: string,
-  options?: { createdByMemberId?: string }
+  options?: {
+    createdByMemberId?: string;
+    /** ALP-1198: nobody has looked in Xero for this one row (Retry all). */
+    unattended?: boolean;
+  }
 ) {
   const operation = await prisma.xeroSyncOperation.findUnique({
     where: { id: operationId },
@@ -127,6 +109,9 @@ export async function enqueueXeroSyncOperationRetry(
   // ALP-1119 (`INV-PAY-183`): nor a supplementary invoice that could bill part of its money, or bill it twice.
   const supplementaryRefusal = await supplementaryInvoiceRetryRefusal(operation);
   if (supplementaryRefusal) throw new XeroOperationRetryError(supplementaryRefusal, 409);
+  // ALP-1198 (`INV-INT-058`): nor, unattended, a create Xero never answered; nor a refund note beside such a note.
+  const unansweredRefusal = await unansweredCreateRetryRefusal(operation, { unattended: options?.unattended ?? false });
+  if (unansweredRefusal) throw new XeroOperationRetryError(unansweredRefusal, 409);
 
   const correlationKey = buildXeroOperationRequeueCorrelationKey(operationId);
   const existingQueuedRetry = await prisma.xeroSyncOperation.findFirst({

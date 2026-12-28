@@ -44,7 +44,8 @@ export const XERO_UNRECORDED_DOCUMENT_ERROR_CODES = [XERO_REFUND_NOTE_UNRECORDED
  * waits in PENDING behind that fence (`XeroRefundCreditNoteUnrecordedError`),
  * so the outbox scan and the retry drain space it out
  * (`scanSpacesRefundNotesAwaitingResolve`) rather than hand it the head of
- * every oldest-first scan for as long as the resolve takes.
+ * every oldest-first scan for as long as the resolve takes. ALP-1198: also while
+ * it waits behind a note Xero never answered (`XeroRefundCreditNoteUnansweredError`).
  */
 export const XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE = "REFUND_NOTE_AWAITING_RESOLVE";
 
@@ -98,3 +99,11 @@ export const XERO_STUCK_QUEUED_REQUEST_RELEASED_CODE = "QUEUED_REQUEST_RELEASED"
  * earlier send of the same row, which `createSending` does.
  */
 export const XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE = "SUPPLEMENTARY_INVOICE_STOPPED";
+
+/**
+ * ALP-1198 (`INV-INT-058`): the app ended a write to Xero at its time limit, so
+ * Xero may have made the change. On a FAILED create nobody has settled, the app
+ * sends no other copy of that document by itself: an officer checks Xero, then
+ * retries or resolves the row (`xero-unanswered-write.ts`).
+ */
+export const XERO_WRITE_UNANSWERED_ERROR_CODE = "XERO_WRITE_UNANSWERED";

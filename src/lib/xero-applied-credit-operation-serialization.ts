@@ -196,6 +196,19 @@ export class XeroRefundCreditNoteUnrecordedError extends XeroRefundCreditNoteInF
 }
 
 /**
+ * ALP-1198 (`INV-INT-058`): Xero never answered for a refund note on this
+ * payment, so it may be there, and any note sized now could cover the same
+ * cash. Held in PENDING as above, until that note's operation is settled.
+ */
+export class XeroRefundCreditNoteUnansweredError extends XeroRefundCreditNoteInFlightError {
+  constructor(paymentId: string, unansweredOperationId: string) {
+    super(paymentId, unansweredOperationId, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE);
+    this.message = `Xero did not answer refund credit note operation ${unansweredOperationId} on payment ${paymentId}, so that note may already be in Xero; this note waits until an officer checks Xero, then retries or resolves ${unansweredOperationId}`;
+    this.name = "XeroRefundCreditNoteUnansweredError";
+  }
+}
+
+/**
  * #6010 (`INV-ADDPAY-069`): another note was recorded on this payment, or an
  * officer answered about a voided one, while this note was being sized. Nothing
  * was raised. The row goes back to PENDING, and the next scan sizes it afresh.
