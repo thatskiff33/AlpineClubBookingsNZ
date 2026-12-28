@@ -10,7 +10,9 @@
  * (`conversionRoom`, `xero-cash-credit-backing.ts`): the document's balance in
  * Xero less the credit already converted from it that Xero still holds, less
  * ordinary "member's own money" grants that may already be the same money
- * (`xero-cash-credit-earlier-grants.ts`). A request is checked against the last refresh when
+ * (`xero-cash-credit-earlier-grants.ts`). Those grants are found through the contact the
+ * last refresh saved, so a document read on another contact is refused until the list is
+ * refreshed (ALP-1278). A request is checked against the last refresh when
  * it is made. Approval reads the document fresh from Xero, before its
  * transaction, then re-checks under the DOCUMENT'S advisory key
  * ({@link lockXeroCashCreditDocument}), so two approvals of conversions of one
@@ -79,20 +81,25 @@ async function assertConversionFits(
       `This ${word} is in ${input.reading.currencyCode}, not the club's currency, so it cannot become credit.`,
     );
   }
-  const backing = await documentBackingForOfficer(tx, input.xeroCashCreditId, { allocatedSince: input.allocatedSince });
+  const backing = await documentBackingForOfficer(tx, input.xeroCashCreditId, input.reading.xeroContactId, { allocatedSince: input.allocatedSince });
   const room = conversionRoom(input.reading.remainingCents, backing);
   if (input.amountCents <= room.cents) return;
   throw new MemberCreditValidationError(conversionRefusal(word, room, format));
 }
 
-/** One document's backing for an officer's request or approval; credit that kept moving while it was read is their refusal to retry. */
+/**
+ * One document's backing for an officer's request or approval. `xeroContactId` is the contact the document was read on, and
+ * null only when Xero no longer holds it open: its contact is not kept then, and no credit can come from it. A saved contact that is not that one, or credit
+ * that kept moving while it was read, is the officer's refusal, with what to do next.
+ */
 export async function documentBackingForOfficer(
   tx: Prisma.TransactionClient,
   xeroCashCreditId: string,
+  xeroContactId: string | null,
   options: { allocatedSince?: Date } = {},
 ): Promise<XeroCashCreditBacking | undefined> {
   try {
-    return (await loadXeroCashCreditBacking(tx, [xeroCashCreditId], options)).get(xeroCashCreditId);
+    return (await loadXeroCashCreditBacking(tx, [xeroCashCreditId], { ...options, xeroContactId: xeroContactId ?? undefined })).get(xeroCashCreditId);
   } catch (error) {
     if (error instanceof XeroCashCreditBackingChangedError) throw new MemberCreditValidationError(error.message);
     throw error;
