@@ -68,6 +68,7 @@
  *
  * - **A refund an officer said repaid a debt** (ALP-1203, `card-refund-failed-after-answer.ts`): the app has acted on
  *   that answer, so what it had paid is owed again once, on a new row for a person as below, whatever its marked row is doing.
+ *   So is one that paid a raised row's debts in one sum and was marked on them by "Nothing left owed": a slice for each.
  *
  * NEVER RE-SENT AUTOMATICALLY, raised dead (attempts spent) for the treasurer's
  * "Paid another way" (#3372) and alerted: a retry that failed later too (a card
@@ -103,7 +104,7 @@ import { freedSlicePaidAlready, moneySizedSince } from "@/lib/card-refund-counte
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, rowSendingRefund, rowsRaisedFor, type DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother, FAILED_REFUND_XERO_NOTE_MAY_STAY, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
-import { readFailedAfterAnswer, type FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
+import { owedAgainByDebt, readFailedAfterAnswer, type FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
 import { raiseFailedLaterRow, type Failure } from "@/lib/card-refund-failed-later-row";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised, type FailureDecided } from "@/lib/card-refund-failed-later-held";
@@ -111,11 +112,13 @@ import { debtsNamedByAnswers, refundsPlacedByMarkOnly, type CardRefundLiveAnswer
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
 import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { planOnceMarkReleased, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
+import { slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { cardRefundCarriedTo, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import logger from "@/lib/logger";
 import { cardRefundPaidAnotherWayClosesWhere } from "@/lib/manual-refund-task-settlement-rules";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import {
   CARD_REFUND_OPERATION_WHERE,
   cardRefundPaymentBeforeFailure,
@@ -275,6 +278,7 @@ function madeByRow(senderIds: ReadonlyArray<string>, filled: { operation: { id: 
  * open rows that owe more because it failed (`owingMore`). `stillPaid`: where it
  * has not moved, whether another refund pays it, or a row owes it, without this
  * one (`failedRefundDebtStillPaid`), on which open rows (`owedOn`), or by which refunds that fail with it (`failingToo`). `recordedAt`: when the app first recorded it.
+ * `severalDebts` (ALP-1203): what it is marked on where it paid a raised row's debts in one sum, one slice each.
  */
 type RaisedOwner = DebtStanding & {
   madeBy: string | null;
@@ -286,6 +290,7 @@ type RaisedOwner = DebtStanding & {
   movedDebt: MovedDebt;
   owingMore: Array<{ operationId: string; cents: number }>;
   recordedAt: Date | null;
+  severalDebts?: RefundAllocationSlice[];
 };
 
 /**
@@ -361,7 +366,8 @@ async function findOwner(
     if (answeredBy) {
       // The app's own refund for the same debt may have failed first, and be owed on a row of its own already.
       const owedTwice = raisedForSameDebt(rows, rowsRaisedFor(rows, [answeredBy.id, ...undoneFrom]), debt);
-      return { madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: owedTwice || equalStands([answeredBy.id, ...undoneFrom]) ? "unclear" : null, owedOn: [], failingToo: [], owingMore: [], recordedAt };
+      const paid = slicesPaidBy(answeredBy.allocationPlan, refundId).map(({ slice }) => ({ row: answeredBy, slice }));
+      return { ...(paid.length > 1 ? { severalDebts: owedAgainByDebt(paid) } : {}), madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: owedTwice || equalStands([answeredBy.id, ...undoneFrom]) ? "unclear" : null, owedOn: [], failingToo: [], owingMore: [], recordedAt };
     }
     const sent = { ...debt, id: refundId, sliceKey, recordedAt };
     const movedDebt = await whereMovedDebtIs({
@@ -619,10 +625,12 @@ export async function keepFailedLaterCardRefundOwed(
     ? "raised-may-be-paid"
     : refund.metadata?.reason === CARD_REFUND_FAILED_LATER_REASON
       ? "raised-dead"
+      : owner.severalDebts
+      ? "raised-officer-answered"
       : cutoffSeconds !== null && typeof refund.created === "number" && refund.created < cutoffSeconds
         ? "raised-backlog"
         : "raised";
-  const debt = await raiseFailedLaterRow(tx, { failure, amountCents: refund.amount, outcome, madeBy: owner.madeBy });
+  const debt = await raiseFailedLaterRow(tx, { failure, outcome, ...(owner.severalDebts ? { slices: owner.severalDebts } : { amountCents: refund.amount, madeBy: owner.madeBy }) });
   return debt ? { debt, alsoOwing, owedOn: owner.owedOn } : {};
 }
 

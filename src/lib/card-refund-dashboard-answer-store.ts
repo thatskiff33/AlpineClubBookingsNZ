@@ -41,6 +41,7 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
+import { isRowRaisedForAPerson } from "@/lib/payment-recovery-keys";
 import { postCardRefundCash, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
 
@@ -130,7 +131,7 @@ function refundViews(refunds: readonly ListedDashboardRefund[], readAsRefused: R
   return views;
 }
 
-export function debtView(operation: Pick<OpenRow, "id" | "amountCents" | "allocationPlan" | "createdAt">): DashboardDebtView {
+export function debtView(operation: Pick<OpenRow, "id" | "amountCents" | "allocationPlan" | "createdAt" | "idempotencyKey">): DashboardDebtView {
   const plan = parseRefundAllocationPlan(operation.allocationPlan) ?? [];
   return {
     operationId: operation.id,
@@ -143,6 +144,7 @@ export function debtView(operation: Pick<OpenRow, "id" | "amountCents" | "alloca
       ...(slice.madeRefundId ? { markedRefundId: slice.madeRefundId } : {}),
       ...(slice.owedSince ? { owedSinceMs: Date.parse(slice.owedSince) } : {}),
     })),
+    ...(isRowRaisedForAPerson(operation.idempotencyKey) ? { raisedForAPerson: true as const } : {}),
   };
 }
 

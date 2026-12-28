@@ -117,6 +117,21 @@ describe("one dashboard refund, one debt", () => {
 });
 
 describe("several debts or refunds are never ordered into a match", () => {
+  it("MUTATION: a debt of the amount is a question too where a raised row owes exactly that in several debts (ALP-1203)", () => {
+    const slices = [3_000, 1_000].map((amountCents, index) => ({ index, amountCents, paymentTransactionId: CHARGE }));
+    const raised = (over: Partial<DashboardDebtView> = {}) => debt({ operationId: "op-raised", slices, raisedForAPerson: true, ...over });
+    const kind = (...more: DashboardDebtView[]) => decide([refund()], [debt(), ...more]).get("re_dash")?.kind;
+    expect(kind(raised())).toBe("ask");
+    // Not a row the app sends slice by slice, one raised since the refund, one of another amount or charge, or one partly paid.
+    expect(kind(raised({ raisedForAPerson: undefined }))).toBe("adopt");
+    expect(kind(raised({ raisedAtMs: RAISED + 5_000 }))).toBe("adopt");
+    expect(kind(raised({ slices: [slices[0]!, { ...slices[1]!, amountCents: 2_000 }] }))).toBe("adopt");
+    expect(kind(raised({ slices: slices.map((slice) => ({ ...slice, paymentTransactionId: "txn-other" })) }))).toBe("adopt");
+    expect(kind(raised({ slices: [slices[0]!, { ...slices[1]!, markedRefundId: "re_other" }] }))).toBe("adopt");
+    // A raised row of that one debt is matched as any other is.
+    expect(decide([refund()], [debt({ raisedForAPerson: true })]).get("re_dash")?.kind).toBe("adopt");
+  });
+
   it("two equal debts are a question, including when they were raised in the same second", () => {
     const first = debt({ operationId: "op-later-id", raisedAtMs: RAISED + 10 });
     const second = debt({ operationId: "op-earlier-id", raisedAtMs: RAISED });

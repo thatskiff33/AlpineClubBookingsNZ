@@ -507,9 +507,27 @@ describe("a debt a bank close or a failed refund left (ALP-1203)", () => {
     const x = refund({ stripeRefundId: "re_x", amountCents: 7_000, createdAt: at(21) });
     const owed = (xNow: string, rows: CardRefundOperationRow[]) => Object.fromEntries(openCardRefundOwedByOperation(payment(rows, [e, { ...x, status: xNow }])));
     expect(owed("succeeded", [older, closed({ countedAtClose: "re_x" })])).toEqual({ "op-older": 0 });
-    expect(owed("failed", [older, closed({ countedAtClose: "re_x" }), failedLater([debt(7_000)])])).toEqual({ "op-older": 0, "op-raised": 7_000 });
+    const raised = failedLater([debt(7_000, { madeByOperationId: "op-closed" })]);
+    expect(owed("failed", [older, closed({ countedAtClose: "re_x" }), raised])).toEqual({ "op-older": 0, "op-raised": 7_000 });
     // A row closed before the close kept that record reads by the amount, as it did.
-    expect(owed("failed", [older, closed({}), failedLater([debt(7_000)])])).toEqual({ "op-older": 7_000, "op-raised": 7_000 });
+    expect(owed("failed", [older, closed({}), raised])).toEqual({ "op-older": 7_000, "op-raised": 7_000 });
+  });
+
+  it("MUTATION: until an officer names a refund for the row, or a failed one is owed again for it, an equal one still fills that slice, so the debt left is owed", () => {
+    const older = operation({ id: "op-older", amountCents: 7_000, allocationPlan: [debt(7_000)] });
+    const closed = operation({ id: "op-closed", idempotencyKey: "closed", status: "SUCCEEDED", amountCents: 9_000, createdAt: at(12), succeededAt: at(25), allocationPlan: [debt(7_000, { countedAtClose: "re_x" }), debt(2_000)] });
+    const e = refund({ stripeRefundId: "re_e", amountCents: 7_000, createdAt: at(20) });
+    const answer = (paymentRecoveryOperationId: string | null) => [{ stripeRefundId: "re_x", answered: true, source: "officer" as const, paymentRecoveryOperationId, sliceIndex: null }];
+    const owed = (xNow: string, dashboardRefundAnswers: ReturnType<typeof answer>, more: CardRefundOperationRow[] = []) =>
+      openCardRefundOwedByOperation({ ...payment([older, closed, ...more], [e, refund({ stripeRefundId: "re_x", amountCents: 7_000, createdAt: at(21), status: xNow })]), dashboardRefundAnswers }).get("op-older");
+    // It failed and no row owes it; or it stands, and an officer said it repaid none of the debts.
+    expect(owed("failed", [])).toBe(7_000);
+    expect(owed("succeeded", answer(null))).toBe(7_000);
+    // Its failure is owed for another row's debt, so this row's is not on that one.
+    expect(owed("failed", [], [failedLater([debt(7_000, { madeByOperationId: "op-older" })])])).toBe(7_000);
+    // Named for this row, it paid that slice; named for the older one, that is where it went, and the equal one paid here.
+    expect(owed("failed", answer("op-closed"))).toBe(0);
+    expect(owed("failed", answer("op-older"))).toBe(7_000);
   });
 
   it("MUTATION: one refund of all a failed refund's row still owes on the charge pays every debt on it", () => {
@@ -530,6 +548,15 @@ describe("a debt a bank close or a failed refund left (ALP-1203)", () => {
     expect(owed([...both, debt(1_000, { paymentTransactionId: "txn-b" })], 9_000)).toBe(1_000);
     // A row the app sends itself makes a refund for each slice, so one of the sum is not its own.
     expect(owed(both, 9_000, { row: { idempotencyKey: "refund_request_refund_rr1" } })).toBe(9_000);
+  });
+
+  it("MUTATION: it pays them all though a smaller one for another debt there was recorded after it, and once only", () => {
+    const three = failedLater([debt(7_000), debt(2_000), debt(3_000)]);
+    const v = refund({ stripeRefundId: "re_v", amountCents: 9_000, createdAt: at(40) });
+    const small = refund({ stripeRefundId: "re_s", amountCents: 3_000, createdAt: at(45) });
+    expect(openCardRefundOwedCents(payment([three], [v, small]))).toBe(0);
+    expect(openCardRefundOwedCents(payment([three], [small, v]))).toBe(0);
+    expect(openCardRefundOwedCents(payment([three, failedLater([debt(7_000), debt(2_000)], { id: "op-raised-2", idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_y"), createdAt: at(31) })], [v, small]))).toBe(9_000);
   });
 
   it("MUTATION: such a refund is told as filling each debt it paid, and none another refund had", () => {

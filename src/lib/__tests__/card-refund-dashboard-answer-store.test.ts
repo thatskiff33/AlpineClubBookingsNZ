@@ -162,6 +162,17 @@ describe("applyDashboardRefundAnswers", () => {
     expect(await settle(new Set([3_999]))).toEqual({ marked: 1, answered: true });
   });
 
+  it("MUTATION: asks, and does not mark, where a row raised for a person could take the refund as all its debts in one sum (ALP-1203)", async () => {
+    const slices = [1_500, 2_500].map((amountCents) => ({ paymentTransactionId: "txn-1", amountCents }));
+    const beside = async (idempotencyKey: string) => {
+      const { tx, updates, created } = txFor([operation(), operation({ id: "op-2", idempotencyKey, allocationPlan: slices })]);
+      await applyDashboardRefundAnswers(tx, { paymentId: "pay-1", paymentTransactionId: "txn-1", refunds: [refund()] });
+      return { marked: updates.length, answered: (created[0] as { answered: boolean }).answered };
+    };
+    expect(await beside("card_refund_still_owed_op-0")).toEqual({ marked: 0, answered: false });
+    expect(await beside("payment_recovery_modification_refund_mod-2")).toEqual({ marked: 1, answered: true });
+  });
+
   it("does not mark a failed-later re-send, so the failed refund's note does not cover the dashboard refund", async () => {
     const { tx, updates, created } = txFor([operation({ idempotencyKey: "card_refund_failed_later_re_failed" })]);
     const result = await applyDashboardRefundAnswers(tx, {

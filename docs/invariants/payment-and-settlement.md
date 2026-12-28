@@ -3151,19 +3151,19 @@ _Legacy: settles tasks raised before #4317._
   in "Refunds owed" and comes off Net Collected at its unsent plan slices, dead
   ones included (`openCardRefundOwedCents`).
   - **A recorded refund fills a slice only if it is that slice's own**: on the
-    slice's transaction, exactly its amount, inside the row's window - recorded
-    after it was raised and, for a closed row, not after its `succeededAt` -
+    slice's transaction, exactly its amount (exceptions: INV-PAY-190),
+    inside the row's window - recorded after it was raised and, for a closed row, not after its `succeededAt` -
     and not taken by a later row. A refund recorded before a row was raised is
     never its own: a writer raising one after a partial send carries only the
     remainder (an edit's), and a pre-persisted door marks a slice made with
-    its refund (an appeal's since ALP-921, via `PartialRefundError` too). A superseded intent's row takes any later refund on
+    its refund (an appeal's too, via `PartialRefundError`). A superseded intent's row takes any later refund on
     its transaction. A group settlement row (pre-#3653) is never owed on its
     anchor payment.
   - **A tie has one order** (#4284): rows raised, or refunds recorded, at the
     same instant are taken by `id` and by `stripeRefundId`, never in the order
     PostgreSQL returns them (`compareCardRefundOperations`,
     `compareRecordedCardRefunds` in `card-refund-tie-order.ts`; their reads ask
-    for the same order). Limit: the answer is the same every read, not "the
+    for the same order). Limit: the same every read, not "the
     one written first", since a cuid is not an insertion order (#4129); exact
     answers are INV-PAY-176.
   - **"Refunds owed" is Net Collected's own per-payment figure**
@@ -5655,34 +5655,35 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 **Related: `INV-PAY-145`**, **`INV-PAY-149`**, **`INV-PAY-176`**, **`INV-PAY-186`**.
 
 - **An officer's answer about a hand-made Stripe refund settles every card refund
-  held on it** (ALP-1203; owner, 27 and 28 Dec 2026), oldest first
-  (`planAnswer`). It pays the named debt, including any carried balance, then others once.
+  held on it** (ALP-1203; owner, 27 and 28 Dec 2026): the named debt with any
+  carried balance, then others once, oldest first (`planAnswer`).
 - **None fall (goodwill):** sent whole, old key. **All:** closed, nothing
   sent. **Part:** the slice is cut (`cutFrom`) and the rest sent, under a
   key of its cents.
 - **It waits** for other answers. No bank close while a repayment awaits its mark.
 - **A bank close** names the refund counted on each unmarked slice
-  (`countedAtClose`): the bank never paid that slice.
+  (`countedAtClose`): the bank never paid it. Once an officer names a refund for
+  the row, or a row it paid is owed again, no other fills it by amount.
+- **One refund of all a raised row owes** on its charge pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
-  on its own row, unsent (`INV-PAY-149`, #4516).
-- **A rest waits** until 30 minutes after the runner last had the row: a slow
-  worker may still send the whole. A late whole refund found first sends nothing,
-  and the row names it.
+  unsent (`INV-PAY-149`).
+- **A rest waits** until 30 minutes after the runner last had the row, lest the
+  whole still go. If it did, nothing is sent.
 - **Stripe is read first.** Unreadable, an answer that sends records nothing.
-  A row "Try the card again" would refuse stays held; the answer stands.
-- **No row closes with its rest unsent**, even where its charge holds no more.
+  A row that can't be retried stays held.
+- **No row closes with its rest unsent.**
 - **The rest** adds to the refunded total; history, email and Xero report it.
-- **Undo** puts the slice back whole until its rest is sent, or may have been
+- **Undo** puts the slice back whole unless its rest may have gone
   (`restNotUndoable`).
-- **Failing later:** goodwill owes nothing; a counted one is owed again once,
-  by debt on one officer row.
+- **Failing later:** goodwill owes nothing; a counted one is owed again once, by
+  debt on one row.
 - `lock(1)`, Payment row, then a status-guarded write (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
   - Nothing is held for an unexplained refund `INV-PAY-186` reads as goodwill
     (ALP-1242).
-  - A whole refund Stripe reports after the rest went is told, not stopped.
-  - Not asked for a group organiser's card.
+  - A whole refund reported after the rest is told, not stopped.
+  - Not for a group organiser's card.
 - Pinned by `card-refund-answer-plan.test.ts`,
   `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`
   and `dead-card-refunds-panel.test.tsx`.

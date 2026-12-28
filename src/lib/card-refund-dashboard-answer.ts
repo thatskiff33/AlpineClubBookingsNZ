@@ -16,7 +16,7 @@
  * nothing: only an officer does that.
  */
 
-import { madeSince, madeSinceSliceOwed, sliceTakes } from "@/lib/open-card-refund-owed";
+import { madeSince, madeSinceSliceOwed, slicesPaidInOneSum, sliceTakes } from "@/lib/open-card-refund-owed";
 
 export type DashboardRefundView = {
   id: string;
@@ -43,6 +43,8 @@ export type DashboardDebtView = {
   raisedAtMs: number;
   amountCents: number;
   slices: readonly DashboardDebtSlice[];
+  /** The row owes debts a person pays back, perhaps several in one sum (`isRowRaisedForAPerson`). */
+  raisedForAPerson?: true;
 };
 
 /** A live row: `answered` false is the open question; true is the debt, or none. */
@@ -99,12 +101,16 @@ export function debtCouldBePaidBy(
 
 /** The owed attribution's slice rule (`sliceTakes`): this charge, exactly the refund's amount, unmarked. */
 function sliceCouldBe(slice: DashboardDebtSlice, refund: DashboardRefundView, chargeId: string): boolean {
-  return sliceTakes(
-    { paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, exact: true, filledCents: 0, ...(slice.markedRefundId ? { madeRefundId: slice.markedRefundId } : {}) },
-    { paymentTransactionId: chargeId, amountCents: refund.amountCents },
-    refund.amountCents,
-  );
+  return sliceTakes(asOwedSlice(slice), { paymentTransactionId: chargeId, amountCents: refund.amountCents }, refund.amountCents);
 }
+
+const asOwedSlice = (slice: DashboardDebtSlice) =>
+  ({ paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, exact: true, filledCents: 0, ...(slice.markedRefundId ? { madeRefundId: slice.markedRefundId } : {}) });
+
+/** Whether the owed attribution may read the refund as all of a raised row's debts on this charge (`slicesPaidInOneSum`). No one slice is then its debt, so an officer says what it paid. */
+const couldPayInOneSum = (debt: DashboardDebtView, refund: DashboardRefundView, chargeId: string): boolean =>
+  debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) &&
+  slicesPaidInOneSum(debt.raisedForAPerson === true, debt.slices.map(asOwedSlice), { paymentTransactionId: chargeId, amountCents: refund.amountCents }, refund.amountCents).length > 1;
 
 function sameCandidate(left: DashboardRefundCandidate, right: DashboardRefundCandidate): boolean {
   return left.operationId === right.operationId && left.sliceIndex === right.sliceIndex;
@@ -186,7 +192,7 @@ export function decideDashboardRefunds(input: {
           return (candidates.get(other.id) ?? []).some((candidate) => sameCandidate(candidate, unique));
         })
       : false;
-    if (unique && !contested) {
+    if (unique && !contested && !input.debts.some((debt) => couldPayInOneSum(debt, refund, input.chargeId))) {
       decisions.set(refund.id, { kind: "adopt", operationId: unique.operationId, sliceIndex: unique.sliceIndex });
       continue;
     }

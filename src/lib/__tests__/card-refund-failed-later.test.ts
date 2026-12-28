@@ -1015,6 +1015,30 @@ describe("#5535: a debt refunded twice", () => {
 // another way" close settled is never re-sent automatically: it is raised held
 // (attempts spent) for an officer, and alerted. The real-database proof is
 // `card-refund-failed-later-after-paid-another-way.realdb.test.ts`.
+describe("ALP-1203: a refund that paid a raised row's debts in one sum fails", () => {
+  const closedRow = (...marks: Array<string | undefined>) => row({
+    id: "op-owed", status: "SUCCEEDED", attempts: 5, nextRetryAt: null, idempotencyKey: "card_refund_failed_later_re_0", amountCents: 4_000, succeededAt: new Date("2026-06-20T00:00:10.000Z"),
+    allocationPlan: [1_000, 3_000].map((amountCents, index) => ({ paymentTransactionId: "txn-1", amountCents, ...(marks[index] ? { madeRefundId: marks[index] } : {}) })),
+  });
+  const byHand = { ...REFUND, metadata: null };
+
+  it("MUTATION: each debt is owed again on a slice of its own, held for an officer and never sent", async () => {
+    const tx = fakeTx({ rows: [closedRow("re_1", "re_1")] });
+    expect((await keep(tx, byHand)).debt).toMatchObject({ outcome: "raised-officer-answered", amountCents: 4_000 });
+    expect(inserted(tx)).toMatchObject({ amountCents: 4_000, attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
+    expect(inserted(tx)?.allocationPlan).toEqual([
+      { paymentTransactionId: "txn-1", amountCents: 1_000, madeByOperationId: "op-owed" },
+      { paymentTransactionId: "txn-1", amountCents: 3_000, madeByOperationId: "op-owed" },
+    ]);
+  });
+
+  it("one that paid a single debt is raised and sent as before", async () => {
+    const tx = fakeTx({ rows: [{ ...closedRow(), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1" }] }] });
+    expect((await keep(tx, byHand)).debt).toMatchObject({ outcome: "raised" });
+    expect(inserted(tx)).toMatchObject({ attempts: 0, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeByOperationId: "op-owed" }] });
+  });
+});
+
 describe("#4210: held for an officer when the row that made it was closed Paid another way", () => {
   const CLOSED_AT = new Date("2026-06-20T00:00:10.000Z");
   const closedRow = (over: Partial<Row> = {}) =>

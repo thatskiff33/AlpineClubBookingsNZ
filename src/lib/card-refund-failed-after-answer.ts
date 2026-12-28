@@ -70,8 +70,12 @@ export function failedAfterAnswer(
   if (!first) return named && isOpenCardRefundOperationStatus(named.status) ? { owes: "named-row", operationId: named.id } : { owes: "nothing" };
   const stopped = isPaymentRecoveryOperationExhausted(first.row) && (refundsToCheckIn(first.row.lastError).length > 0 || !first.slice.cutFrom);
   if (others.length === 0 && stopped) return { owes: "its-slice" };
-  return { owes: "own-row", slices: onOwnKeys(paid.map(({ row, slice, debt }) => ({ paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, madeByOperationId: row.id, ...debt }))) };
+  return { owes: "own-row", slices: owedAgainByDebt(paid) };
 }
+
+/** The slices a failed refund's own row owes again: one for each it had paid, in that order (`slicesOwingAgain`), each on a key of its own. */
+export const owedAgainByDebt = (paid: readonly { row: Pick<AnsweredDebtRow, "id">; slice: RefundAllocationSlice; debt?: { carriedDebt?: string } }[]): RefundAllocationSlice[] =>
+  onOwnKeys(paid.map(({ row, slice, debt }) => ({ paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, madeByOperationId: row.id, ...debt })));
 
 /** `failedAfterAnswer` as the failed-later writer asks it, in its transaction and under its Payment row lock; null too where a row owes the failure already. */
 export async function readFailedAfterAnswer(
