@@ -10,7 +10,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { appSentCents } from "@/lib/card-refund-part-repaid";
-import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { isUnmadeSlice, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
 
 export interface AppSent {
@@ -30,4 +30,13 @@ export async function readAppSent(db: Pick<Prisma.TransactionClient, "cardRefund
   const madeByHand = new Set(answers.map((answer) => answer.stripeRefundId));
   const cents = appSentCents({ amountCents: planned, allocationPlan: plan }, madeByHand);
   return cents > 0 ? { cents, part: cents < planned, madeByHand } : { cents: planned, part: false, madeByHand };
+}
+
+/**
+ * For a superseded charge with nothing left to refund, before its row closes: throws if the row still owes a rest the app never sent. The
+ * preflight marks a rest that was sent (`plan` is its plan), so a cut slice left unmarked was not: its charge paid another debt instead.
+ */
+export function assertCutRestSent(plan: readonly RefundAllocationSlice[]): void {
+  if (!plan.some((slice) => isUnmadeSlice(slice) && slice.cutFrom)) return;
+  throw new Error("The superseded charge holds nothing more to refund, but the rest of this refund was never sent. It stays owed (INV-PAY-190).");
 }

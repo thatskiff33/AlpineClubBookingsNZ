@@ -32,7 +32,7 @@ import { prisma } from "@/lib/prisma";
 import { readSettlingPaymentIntentId } from "@/lib/payment-settler";
 import { cancelPaymentIntentIfCancellableWithResult, getPaymentIntent, processRefund } from "@/lib/stripe";
 import { assertCaptureNotDisputed } from "@/lib/stripe-dispute-hold";
-import { readAppSent } from "@/lib/card-refund-app-sent";
+import { assertCutRestSent, readAppSent } from "@/lib/card-refund-app-sent";
 import { isPaymentIntentCancelConfirmed } from "@/lib/card-intent-retirement";
 import {
   findPaymentTransactionByIntentId,
@@ -50,7 +50,6 @@ import {
 import { readPlanlessRowCardPlanHeldBack } from "@/lib/card-plan-held-back";
 // #3372: the one plan parser, shared with the "Refunds owed" net-out.
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
-import { isUnmadeSlice } from "@/lib/refund-allocation-plan";
 import { checkCardRefundResend, holdSupersededRowSizedOnAnotherRefund, preflightCardRefundResend, RefundsBeyondDebtsBeforeResendError, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import { auditHeldCardRefund, holdRowUnderPaymentLock } from "@/lib/card-refund-row-hold";
 import { cardRefundStillOwedCents } from "@/lib/card-refund-still-owed";
@@ -2024,10 +2023,7 @@ async function processRefundSupersededPaymentOperation(
   // #4690: a refund of this row's own that an earlier attempt made but never announced (it was
   // reaped, or crashed, before its notice) is announced here, once, before the close.
   if (outstandingCents <= 0) {
-    // `INV-PAY-190`: the preflight marks a rest that was sent, so one left unmarked here was not: its charge paid another debt instead.
-    if (preflightPlan.some((slice) => isUnmadeSlice(slice) && slice.cutFrom)) {
-      throw new Error("The superseded charge holds nothing more to refund, but the rest of this refund was never sent. It stays owed (INV-PAY-190).");
-    }
+    assertCutRestSent(preflightPlan); // `INV-PAY-190`
     await answerSupersededFirstRequest(operation); // #4516 review L1: its first request's refund answers the key's open reservation
     if ((await reportUnannouncedSupersededPaymentRefund(operation, format)) === "in-flight") return waitOnSupersededRefundReport(operation, format);
     await completePaymentRecoveryOperation(operation);
@@ -2363,8 +2359,7 @@ async function processBookingModificationRefundOperation(
   // replay that actually moves the operation to SUCCEEDED (delta D6), so an
   // inline success whose close was lost is not recorded twice.
   if (isLateCaptureRefundStripeKeyPrefix(operation.stripeKeyPrefix)) {
-    const closed = await completePaymentRecoveryOperation(operation, { lossExpected: true });
-    if (closed) await finishApprovedLateCaptureRefundAfterReplay({ ...operation, amountCents: sent.cents, refundId });
+    if (await completePaymentRecoveryOperation(operation, { lossExpected: true })) await finishApprovedLateCaptureRefundAfterReplay({ ...operation, amountCents: sent.cents, refundId });
     return;
   }
 
