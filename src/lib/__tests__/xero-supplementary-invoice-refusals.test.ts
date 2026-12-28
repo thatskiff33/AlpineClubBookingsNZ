@@ -78,12 +78,12 @@ describe("a stopped extra invoice, as the officer reads it (ALP-1125, INV-PAY-18
     expect([...said].sort((left, right) => left - right)).toEqual(said);
   });
 
-  it("MUTATION: says what a mark does not stop: an amount settled later can still be billed at the change's full total", () => {
+  it("MUTATION: says what becomes of an amount settled after a mark: billed alone or left to an officer, never added to the marked part", () => {
     for (const said of [refusals.MARK_BEFORE_RAISING, refusals.MARK_BEFORE_RAISING_FOR_CHANGES]) {
       expect(said).toContain("so that none of them can be sent again beside yours");
-      expect(said).toMatch(/An amount settled later on (?:the same change|one of them) can still be billed at the full total of the change, so check Xero for what the app sent\.$/);
+      expect(said).toMatch(/An amount settled after that on (?:the same change|one of them) is billed on an invoice of its own or left to an officer in the booking's history, never added to the part you marked\. Check Xero for what the app sent\.$/);
     }
-    for (const reason of Object.values(REASONS).map(([, text]) => text)) expect(reason).not.toMatch(/the app cannot send (?:one|its own)/);
+    for (const reason of Object.values(REASONS).map(([, text]) => text)) expect(reason).not.toMatch(/the app cannot send (?:one|its own)|can still be billed at the full total/);
   });
 
   it("keeps the Retry of a row whose way out is a Retry", () => {

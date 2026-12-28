@@ -473,7 +473,9 @@ export type QueuedEditReviewChargeInvoice = {
  * written here, and `finishEditReviewChargeInvoice` kicks it after the commit.
  *
  * A write that fails here rolls the completion back and leaves the task OPEN,
- * which is the point of the pattern: the share never commits without its ask.
+ * which is the point of the pattern. Where the enqueue can take no more (a sent
+ * or claimed invoice, or money an officer marked, ALP-1225) the share commits
+ * without its ask, and `finishEditReviewChargeInvoice` bills or records it next.
  */
 export async function queueEditReviewChargeInvoiceInTransaction({
   bookingId,
@@ -512,7 +514,8 @@ export async function queueEditReviewChargeInvoiceInTransaction({
  * enqueue answered: start the outbox, and record a share the invoice could not
  * take (`recordShortEditReviewChargeInvoice`, the one function that decides what
  * is short - a second ask for `short-sent`, a repeat of an unanswered invoice or
- * a recorded shortfall for `short-in-flight`, nothing for `covers-total`).
+ * a recorded shortfall for `short-in-flight`, this share alone or a record for
+ * `officer-marked`, nothing for `covers-total`).
  * Best-effort, as that leg was: a Xero outage must not undo a completion whose
  * ask is already durable.
  */
@@ -547,6 +550,7 @@ export async function finishEditReviewChargeInvoice({
   // that it is billed, or left to an officer, before the officer is answered.
   await recordShortEditReviewChargeInvoice({
     outcome: queued.outcome,
+    invoiceIsTheAsk: true,
     bookingId,
     format,
     bookingModificationId,

@@ -445,6 +445,31 @@ function latch() {
         expect(invoicesCents()).toEqual([12_000]);
       });
 
+      it.each([true, false])("MUTATION: a late capture beside an attempt marked non-replayable (%s): its retired invoice is not issued, only alerted about (ALP-1225)", async (marked) => {
+        const bookingId = await invoicedBooking();
+        const anchor = await change(bookingId, "only", 9_000);
+        const refused = await failTheSend((await queueInvoice({ bookingId, anchor, cents: 9_000 })).queueOperationId!);
+        const paymentIntentId = ["pi", bookingId, "late"].join("_");
+        const retired = (await queueInvoice({ bookingId, anchor, cents: 9_000, paymentIntentId })).queueOperationId!;
+        await prisma.xeroSyncOperation.update({ where: { id: retired }, data: { status: "CANCELLED", lastErrorCode: "STALE_WAITING_PAYMENT" } });
+        if (marked) await prisma.xeroSyncOperation.update({ where: { id: refused }, data: { replayable: false } });
+        const { reviveRetiredSupplementaryInvoice } = await import("@/lib/xero-supplementary-invoice-revive");
+        const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+
+        const answer = await prisma.$transaction(async (tx) => {
+          await lockSupplementaryInvoiceAnchor(tx, anchor);
+          const operation = await tx.xeroSyncOperation.findUniqueOrThrow({ where: { id: retired } });
+          return reviveRetiredSupplementaryInvoice(tx, {
+            operation: { ...operation, localModel: "BookingModification" }, anchorId: anchor, supersededIds: [], paymentIntentId, bookingId,
+            transaction: { status: "SUCCEEDED", amountCents: 9_000, refundedAmountCents: 0 } as never,
+          });
+        });
+
+        expect(answer).toEqual(marked ? { outcome: "refused", reason: "officer-marked" } : { outcome: "requeued" });
+        await sendWhatIsQueued(anchor);
+        expect(invoicesCents()).toEqual(marked ? [] : [9_000]);
+      });
+
       it("MUTATION: with nothing beside it, the row goes back in the transaction that holds it", async () => {
         const { anchor, row } = await keptLateCapture();
         expect(await retry(row)).toMatchObject({ succeeded: 1 });
@@ -1018,8 +1043,8 @@ function latch() {
           await meanwhile();
           return before;
         });
-        const { restatePendingSupplementaryInvoiceAmount } = await import("@/lib/xero-supplementary-invoice-enqueue");
-        expect(await restatePendingSupplementaryInvoiceAmount({ bookingModificationId: anchor, priceDiffCents: 12_000, changeFeeCents: 0, store: prisma })).toMatchObject({ restated: 0 });
+        const { restateQueuedSupplementaryInvoiceAmount } = await import("@/lib/xero-supplementary-invoice-restate");
+        expect(await restateQueuedSupplementaryInvoiceAmount(prisma, { bookingModificationId: anchor, priceDiffCents: 12_000, changeFeeCents: 0 })).toMatchObject({ restated: 0 });
         expect(meanwhile).toHaveBeenCalledTimes(1);
         await sendWhatIsQueued(anchor);
         expect(invoicesCents()).toEqual([9_000]);
@@ -1411,6 +1436,270 @@ function latch() {
         expect(await running).toMatchObject({ succeeded: 1 });
         expect(await markOn(combined)).toEqual({ marked: false, audits: 0 });
         expect(invoicesCents()).toEqual([4_000]);
+      });
+
+      describe("a share settles beside money an officer marked (ALP-1225)", () => {
+        /** Sends whatever each settled share queued, on the change and on the share's own review. */
+        async function billedAfter(anchor: string, ...shares: Array<{ taskId: string }>) {
+          await sendWhatIsQueued(anchor);
+          for (const share of shares) await sendWhatIsQueued(share.taskId);
+          return invoicesCents();
+        }
+        /** What the booking's history says of its shares: how many were left to an officer, and how many went out alone. */
+        async function recordsOf(bookingId: string) {
+          const records = await prisma.auditLog.findMany({ where: { targetId: bookingId, action: { startsWith: "booking.editFinancialReview.chargeShare" } }, orderBy: { createdAt: "asc" } });
+          const by = (action: string) => records.filter((record) => record.action === `booking.editFinancialReview.${action}`);
+          return { uncollected: by("chargeShareUncollected"), alone: by("chargeShareReinvoiced") };
+        }
+        /** An officer is told of the share, that a mark is why, and to look in Xero first; nothing was billed for it. */
+        async function expectLeftToAnOfficer(bookingId: string) {
+          const { uncollected, alone } = await recordsOf(bookingId);
+          expect(alone).toEqual([]);
+          expect(uncollected).toEqual([expect.objectContaining({ details: expect.stringMatching(/an officer marked .*Look in Xero first/i), metadata: expect.objectContaining({ secondAsk: "officer-marked" }) })]);
+        }
+        const refuseNext = () => refuse.set("createInvoices", () => xeroRefusal("Xero refused the invoice"));
+        /** The share's own second invoice, refused once. */
+        async function refuseTheShare(taskId: string) {
+          const [row] = await attemptsOn(taskId);
+          refuseNext();
+          expect(await runOutboxRow(prisma, row!.id, PREFIX)).toMatchObject({ failed: 1 });
+          return row!.id;
+        }
+
+        it.each(buttons)("MUTATION: the refused $90.00 was marked by %s: the $30.00 is billed alone", async (button) => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          expect(await press[button](row)).toEqual(MARKED);
+
+          const share = await settleShare(bookingId, anchor, 3_000);
+
+          expect(share).toMatchObject({ outcome: "officer-marked", queueOperationId: null, totalCents: 12_000 });
+          expect(await billedAfter(anchor, share)).toEqual([3_000]);
+          expect(await attemptsOn(anchor)).toHaveLength(1);
+          const { uncollected, alone } = await recordsOf(bookingId);
+          expect(uncollected).toEqual([]);
+          expect(alone).toEqual([expect.objectContaining({ details: expect.stringMatching(/an officer marked .*Look in Xero first/i) })]);
+        });
+
+        it("MUTATION: the $30.00 waits on an invoice of its own: the $90.00 cannot be resolved until it is sent", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+          const share = await settleShare(bookingId, anchor, 3_000);
+          const [queued] = await attemptsOn(share.taskId);
+
+          expect(await press.Resolve(row)).toEqual({ status: 409, error: expect.stringContaining(`(operation ${queued!.id})`) });
+          expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row } })).toMatchObject({ manuallyResolvedAt: null });
+
+          expect(await billedAfter(anchor, share)).toEqual([3_000]);
+          expect(await press.Resolve(row)).toEqual(MARKED);
+        });
+
+        it("the same with no mark: the $120.00 is billed on the change's one invoice", async () => {
+          const { bookingId, anchor } = await refusedNinety();
+          const share = await settleShare(bookingId, anchor, 3_000);
+          expect(share).toMatchObject({ outcome: "covers-total" });
+          expect(await billedAfter(anchor, share)).toEqual([12_000]);
+          expect(await recordsOf(bookingId)).toEqual({ uncollected: [], alone: [] });
+        });
+
+        it.each(buttons)("MUTATION: a Retry of the $90.00 was refused too, and one of the two rows marked by %s: it is one $90.00, so the $30.00 is billed alone", async (button) => {
+          const { bookingId, anchor, sibling } = await twiceRefusedNinety();
+          expect(await press[button](sibling)).toEqual(MARKED);
+          const share = await settleShare(bookingId, anchor, 3_000);
+          expect(await billedAfter(anchor, share)).toEqual([3_000]);
+        });
+
+        it.each(buttons)("MUTATION: the $90.00 and a later $120.00 for the same change were both refused and marked by %s: $210.00 is not the $120.00 owed before, so the $20.00 is recorded", async (button) => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          const larger = await failTheSend((await settleShare(bookingId, anchor, 3_000)).queueOperationId!);
+          for (const id of [row, larger]) expect(await press[button](id)).toEqual(MARKED);
+
+          const share = await settleShare(bookingId, anchor, 2_000);
+
+          expect(share).toMatchObject({ outcome: "officer-marked" });
+          expect(await billedAfter(anchor, share)).toEqual([]);
+          await expectLeftToAnOfficer(bookingId);
+        });
+
+        it.each(buttons)("MUTATION: the $90.00 and the $30.00 billed alone after it were each refused and marked by %s: they come to the $120.00 owed before, so the $20.00 is billed alone", async (button) => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          expect(await press[button](row)).toEqual(MARKED);
+          const thirty = await settleShare(bookingId, anchor, 3_000);
+          expect(await press[button](await refuseTheShare(thirty.taskId))).toEqual(MARKED);
+
+          const share = await settleShare(bookingId, anchor, 2_000);
+
+          expect(await billedAfter(anchor, thirty, share)).toEqual([2_000]);
+        });
+
+        it.each(buttons)("MUTATION: how much the attempt marked by %s billed is not known: the $30.00 is recorded", async (button) => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          const payload = (await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row } })).requestPayload as Prisma.JsonObject;
+          await prisma.xeroSyncOperation.update({ where: { id: row }, data: { requestPayload: { queueType: payload.queueType!, bookingId } } });
+          expect(await press[button](row)).toEqual(MARKED);
+
+          const share = await settleShare(bookingId, anchor, 3_000);
+
+          expect(share).toMatchObject({ outcome: "officer-marked" });
+          expect(await billedAfter(anchor, share)).toEqual([]);
+          await expectLeftToAnOfficer(bookingId);
+        });
+
+        it.each(buttons)("MUTATION: the $90.00 went to Xero, and the $30.00 beside it was refused and marked by %s: the $20.00 is billed alone", async (button) => {
+          const bookingId = await invoicedBooking();
+          const anchor = await change(bookingId, "only", 0);
+          await settleShare(bookingId, anchor, 9_000);
+          await sendWhatIsQueued(anchor);
+          const thirty = await settleShare(bookingId, anchor, 3_000);
+          expect(await press[button](await refuseTheShare(thirty.taskId))).toEqual(MARKED);
+
+          const share = await settleShare(bookingId, anchor, 2_000);
+
+          expect(share).toMatchObject({ outcome: "officer-marked" });
+          expect(await billedAfter(anchor, thirty, share)).toEqual([9_000, 2_000]);
+        });
+
+        it.each(buttons)("MUTATION: the refused $90.00 was marked by %s after the $120.00 that holds it was billed: what was billed by hand is not known, so the $20.00 is recorded", async (button) => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          const larger = await settleShare(bookingId, anchor, 3_000);
+          await sendWhatIsQueued(anchor);
+          expect(await press[button](row)).toEqual(MARKED);
+
+          const share = await settleShare(bookingId, anchor, 2_000);
+
+          expect(await billedAfter(anchor, larger, share)).toEqual([12_000]);
+          await expectLeftToAnOfficer(bookingId);
+        });
+
+        it.each(buttons.flatMap((button) => [true, false].map((markFirst) => [button, markFirst] as const)))("MUTATION: %s and the share's enqueue wait for the change's key at once (the mark has it first: %s): never $210.00, and never an unrecorded $30.00", async (button, markFirst) => {
+          const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+          const { bookingId, anchor, row } = await refusedNinety();
+          const holding = latch();
+          opened.push(holding.open);
+          const blocker = prisma.$transaction(async (tx) => {
+            await lockSupplementaryInvoiceAnchor(tx, anchor);
+            await holding.wait();
+          });
+          await holding.arrived;
+          let answer: Awaited<ReturnType<(typeof press)[Button]>> | null = null;
+          let share: Awaited<ReturnType<typeof settleShare>> | null = null;
+          const start = [async () => (answer = await press[button](row)), async () => (share = await settleShare(bookingId, anchor, 3_000))];
+          if (!markFirst) start.reverse();
+          const one = start[0]!();
+          await waitingForAKey(1);
+          const two = start[1]!();
+          await waitingForAKey(2);
+          holding.open();
+          await Promise.all([blocker, one, two]);
+
+          // A mark that comes second finds the $120.00 queued: a resolve is refused, and the other mark stops only its own $90.00.
+          expect(answer).toMatchObject(markFirst || button === "Mark non-replayable" ? MARKED : { status: 409 });
+          expect(await billedAfter(anchor, share!)).toEqual([markFirst ? 3_000 : 12_000]);
+          expect((await recordsOf(bookingId)).uncollected).toEqual([]);
+        });
+
+        it.each(buttons)("MUTATION: %s of a share's own refused invoice waits for the change's key, as the change's enqueue holds it", async (button) => {
+          const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+          const bookingId = await invoicedBooking();
+          const anchor = await change(bookingId, "only", 0);
+          await settleShare(bookingId, anchor, 9_000);
+          await sendWhatIsQueued(anchor);
+          const thirty = await refuseTheShare((await settleShare(bookingId, anchor, 3_000)).taskId);
+          const holding = latch();
+          opened.push(holding.open);
+          const blocker = prisma.$transaction(async (tx) => {
+            await lockSupplementaryInvoiceAnchor(tx, anchor);
+            await holding.wait();
+          });
+          await holding.arrived;
+          const marking = press[button](thirty);
+          await waitingForAKey(1);
+          expect(await markOn(thirty)).toEqual({ marked: false, audits: 0 });
+          holding.open();
+          await blocker;
+          expect(await marking).toEqual(MARKED);
+        });
+
+        it("MUTATION: a Retry of a share's own refused invoice waits for the change's key, so a resolve that holds it finds no Retry it cannot see", async () => {
+          const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+          const { bookingId, anchor, row } = await refusedNinety();
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+          const share = await settleShare(bookingId, anchor, 3_000);
+          const thirty = await refuseTheShare(share.taskId);
+          const holding = latch();
+          opened.push(holding.open);
+          const blocker = prisma.$transaction(async (tx) => {
+            await lockSupplementaryInvoiceAnchor(tx, anchor);
+            await holding.wait();
+          });
+          await holding.arrived;
+          const retrying = retry(thirty);
+          await waitingForAKey(1);
+          expect(await attemptsOn(share.taskId)).toHaveLength(1);
+          holding.open();
+          await blocker;
+          expect(await retrying).toMatchObject({ succeeded: 1 });
+          expect(await invoicesCents()).toEqual([3_000]);
+        });
+
+        it("MUTATION: Xero refused the $30.00 billed alone, and the officer raised the whole $120.00 by hand and resolved the $90.00: a Retry of the $30.00 sends nothing", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+          const share = await settleShare(bookingId, anchor, 3_000);
+          const thirty = await refuseTheShare(share.taskId);
+          expect(await press.Resolve(row)).toEqual(MARKED);
+
+          expect(await refusedRetry(thirty)).toContain(`already marked as made by hand in Xero (operation ${row})`);
+
+          expect(await attemptsOn(share.taskId)).toHaveLength(1);
+          expect(invoicesCents()).toEqual([]);
+        });
+
+        it("MUTATION: a queued $100.00 beside a marked $90.00 is not raised to $130.00, by the settlement or by the restate before it", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          await queueInvoice({ bookingId, anchor, cents: 10_000 });
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+          const { restatePendingSupplementaryInvoiceAmount } = await import("@/lib/xero-supplementary-invoice-enqueue");
+          expect(await restatePendingSupplementaryInvoiceAmount({ bookingModificationId: anchor, priceDiffCents: 13_000, changeFeeCents: 0 })).toEqual({ restated: 0, alreadyCovering: 0 });
+
+          const share = await settleShare(bookingId, anchor, 3_000);
+
+          expect(share).toMatchObject({ outcome: "officer-marked" });
+          expect(await billedAfter(anchor, share)).toEqual([10_000]);
+          await expectLeftToAnOfficer(bookingId);
+        });
+
+        it("MUTATION: the restate before a card settlement waits for the change's key", async () => {
+          const { restatePendingSupplementaryInvoiceAmount, lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+          const bookingId = await invoicedBooking();
+          const anchor = await change(bookingId, "only", 0);
+          await queueInvoice({ bookingId, anchor, cents: 9_000 });
+          const holding = latch();
+          opened.push(holding.open);
+          const blocker = prisma.$transaction(async (tx) => {
+            await lockSupplementaryInvoiceAnchor(tx, anchor);
+            await holding.wait();
+          });
+          await holding.arrived;
+          const restating = restatePendingSupplementaryInvoiceAmount({ bookingModificationId: anchor, priceDiffCents: 12_000, changeFeeCents: 0 });
+          await waitingForAKey(1);
+          holding.open();
+          await blocker;
+          expect(await restating).toEqual({ restated: 1, alreadyCovering: 0 });
+        });
+
+        it.each(buttons)("MUTATION: the member pays by card, and the $90.00 was marked by %s: the card request already asks for the $30.00, so it is only recorded", async (button) => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          expect(await press[button](row)).toEqual(MARKED);
+          const queued = await queueInvoice({ bookingId, anchor, cents: 12_000 });
+          expect(queued).toMatchObject({ outcome: "officer-marked", queueOperationId: null, message: expect.stringMatching(/an officer marked .*Look in Xero first/i) });
+          const { recordShortEditReviewChargeInvoice } = await import("@/lib/edit-financial-review-charge-request");
+          const taskId = `${anchor}-card-share`;
+
+          await recordShortEditReviewChargeInvoice({ outcome: queued.outcome, invoiceIsTheAsk: false, bookingId, bookingModificationId: anchor, reviewTaskId: taskId, shareCents: 3_000, memberId: names.memberId, totalCents: 12_000, format: CLUB_FORMAT_TEST });
+
+          expect(await billedAfter(anchor, { taskId })).toEqual([]);
+          await expectLeftToAnOfficer(bookingId);
+        });
       });
     });
 

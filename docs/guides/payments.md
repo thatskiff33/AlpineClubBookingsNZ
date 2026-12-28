@@ -930,9 +930,9 @@ somebody to check.
    one is queued, running or waiting for a card payment, wait for it to finish.
    Then press **Mark non-replayable** on every failed one, so that none of them
    can be sent again beside yours. Leave a **PARTIAL** one alone (ALP-1179).
-2. Open the booking's invoices in Xero. Look for one the app sent since, too: the
-   mark does not stop an amount settled later on the same change from being
-   billed at the change's full total.
+2. Open the booking's invoices in Xero. Look for one the app sent since, too:
+   an amount settled later on the same change can go on an invoice of its own
+   (ALP-1225).
 3. Compare them against the amount on the row. If they already include it,
    nothing is owed.
 4. If they fall short, raise a supplementary invoice **for that amount only** —

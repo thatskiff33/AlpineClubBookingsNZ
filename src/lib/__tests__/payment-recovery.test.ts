@@ -7463,6 +7463,7 @@ describe("edit-financial-review charge recovery (#3170)", () => {
     expect(mockRecordShortEditReviewChargeInvoice).toHaveBeenCalledWith({
       format: CLUB_FORMAT_TEST,
       outcome: "short-sent",
+      invoiceIsTheAsk: false,
       bookingId: "booking-1",
       bookingModificationId: "mod-1",
       /**

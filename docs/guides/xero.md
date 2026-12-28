@@ -1457,7 +1457,7 @@ Follow this order, so that no failed one can be sent again beside yours
    **PARTIAL** one alone: its invoice is already in Xero, and **Retry** only
    records its payment.
 3. Look in Xero at the invoices for the booking. Compare them with what the
-   change should bill. See the warning below about an amount settled later.
+   change should bill. See below about an amount settled later.
 4. Raise by hand only what is missing. If the member has already paid by card,
    never ask them to pay again.
 5. Once the change's full amount is billed, and not before, press **Resolve
@@ -1467,18 +1467,37 @@ If a message tells you to **Retry** an operation, do that instead and do not mar
 it: an operation marked non-replayable can never be sent again.
 
 **What a mark stops, and what it does not.** It stops that one invoice from being
-sent again, by **Retry**, **Retry all** or the queue. If the app asks later for
-the same amount on that change, that one is stopped too and shows as a failed
-operation: raise it by hand if it is missing. A few failed operations stopped
-before the app had settled what to send. Marking one of those stops every later
-invoice for that change's total in the same way.
+sent again, by **Retry**, **Retry all** or the queue. If the same invoice is
+already waiting for a card payment, it is stopped when its turn comes and shows as
+a failed operation: raise it by hand if it is missing. A few failed operations
+stopped before the app had settled what to send. Marking one of those stops
+whichever invoice for that change's total is waiting in the same way.
 
-It does not stop a settled amount that goes on its own invoice, nor, apart from
-those few, a request for another total. Where Xero refused the invoice you
-marked, another amount settled later on the same change can still be billed at
-the change's full total, beside the one you raised by hand. So look in Xero again
-after any later amount on that change settles. If the app billed the full total,
-void or credit the part that is billed twice.
+**What happens to an amount settled later on the same change** (ALP-1225). Your
+mark, or **Resolve (fixed in Xero)**, means that part is yours to bill. The app
+never adds it to a later invoice. It bills the later amount alone, on an invoice
+of its own, only where all of these are right:
+
+- the amount is settled as a new invoice, not on the member's card request;
+- the app knows the amount of every invoice for the change, marked or sent;
+- those amounts come to exactly what the change bills before the new amount.
+
+For example, Xero refuses a $90 invoice. You raise the $90 by hand and mark the
+operation non-replayable. A $30 amount settles later, so the change now bills $120. The app
+sends one invoice, for $30.
+
+In every other case it sends nothing and records the new amount for an officer in
+the booking's history. The entry says that an earlier part was marked. Look in
+Xero first for what was billed by hand, then raise only what is missing.
+
+After **Resolve (fixed in Xero)** on the change's own invoice, the app refuses a
+later review of that change as money owed, and says to collect that amount another
+way. It refuses to retry a later amount's own failed invoice too, because the full
+amount was billed by hand. It also refuses to resolve while any invoice for the change is queued or being
+sent, one for a later amount included.
+
+An invoice already queued when you press **Mark non-replayable** is not changed by
+it. So look in Xero again after any later amount on that change settles.
 
 **When the app asks Xero again by itself.** Where Xero never answered, and
 another amount on the same change settles within 5 minutes, the app asks Xero

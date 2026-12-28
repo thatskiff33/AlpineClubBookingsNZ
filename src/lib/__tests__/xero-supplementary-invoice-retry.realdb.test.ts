@@ -402,9 +402,11 @@ let sequence = 0;
         const anchor = await change(bookingId, "only", 5_000);
         const larger = await queueInvoice({ bookingId, anchor, cents: 9_000, by: "bank transfer" });
         await failTheSend(larger);
-        await prisma.xeroSyncOperation.update({ where: { id: larger }, data: { manuallyResolvedAt: new Date() } });
+        const madeByHandAt = new Date();
         tick();
         const smaller = await queueInvoice({ bookingId, anchor, cents: 5_000, by: "bank transfer" });
+        // Since ALP-1225 nothing is queued beside a mark, but the release before did queue it: so the mark is written last, with its own earlier time.
+        await prisma.xeroSyncOperation.update({ where: { id: larger }, data: { manuallyResolvedAt: madeByHandAt } });
         await failTheSend(smaller);
         await makeNewest(smaller);
         await refused(smaller, "already marked as made by hand in Xero", larger);

@@ -2604,7 +2604,7 @@ async function processCreateAdditionalPaymentIntentOperation(
           // be billed on its own invoice - belongs there, not to two callers.
           await recordShortEditReviewChargeInvoice({
             format,
-            outcome: attempt.outcome,
+            outcome: attempt.outcome, invoiceIsTheAsk: false, // the recovered card request asks
             bookingId: operation.bookingId,
             bookingModificationId,
             /**

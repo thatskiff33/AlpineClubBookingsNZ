@@ -9,6 +9,7 @@
 import type { PaymentStatus, Prisma } from "@prisma/client";
 import { classifyEditReviewChargeCapture } from "@/lib/xero-booking-repair-payments";
 import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-payload";
+import { LOOK_IN_XERO_FIRST_CLAUSE } from "@/lib/xero-supplementary-invoice-refusals";
 
 /**
  * The code the reaper stamps on an operation it retires, and the ONLY code the
@@ -48,7 +49,8 @@ export type IssueRefusal =
   | CaptureRefusal
   | "invoice-already-linked"
   | "another-invoice-queued"
-  | "may-be-in-xero";
+  | "may-be-in-xero"
+  | "officer-marked";
 
 export const ISSUE_REFUSAL_TEXT: Record<IssueRefusal, string> = {
   "short-of-ask":
@@ -64,6 +66,9 @@ export const ISSUE_REFUSAL_TEXT: Record<IssueRefusal, string> = {
   // ALP-1154 (`INV-PAY-183`, `unansweredSend`).
   "may-be-in-xero":
     "Xero never answered an earlier attempt to send an invoice for this booking change, so that invoice may already be in Xero and issuing this one could bill it twice",
+  // ALP-1225 (`INV-PAY-183`, `readOfficerMarkedMoney`).
+  "officer-marked":
+    `an officer marked an earlier invoice for this booking change resolved or non-replayable, so part of this money may already be billed by hand and issuing it could bill that part twice. ${LOOK_IN_XERO_FIRST_CLAUSE}`,
 };
 
 export type CapturedTransaction = { status: PaymentStatus; amountCents: number } | null;

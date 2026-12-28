@@ -8,6 +8,7 @@ import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { MAY_RUN_AGAIN } from "@/lib/xero-operation-resolution";
 import { supplementaryRetryFields, type StoredSend, type SupplementaryRetryRecord, type WaitingShare } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
+import { keysOfAttempt } from "@/lib/xero-supplementary-invoice-officer-marks";
 import { CHANGED_MEANWHILE_REASON, STARTED_MEANWHILE_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { planSupplementaryInvoiceRetry, retriedChangeIds, type SupplementaryRetryPlan, type SupplementaryRetrySource } from "@/lib/xero-supplementary-invoice-retry-source";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
@@ -50,7 +51,7 @@ async function planUnderTheKeys(tx: Prisma.TransactionClient, retry: RetryUnderK
   const { lockSupplementaryInvoiceAnchors, mayRecordUnnamedCapture } = await import("@/lib/xero-supplementary-invoice-enqueue");
   await lockSupplementaryInvoiceAnchors(tx, {
     bookingId: retry.mayRecordPaymentOf ?? "",
-    billedChangeIds,
+    billedChangeIds: await keysOfAttempt(tx, operation, billedChangeIds),
     mayRecordUnnamedCapture: mayRecordUnnamedCapture({ recordPayment: retry.mayRecordPaymentOf !== null, paymentIntentId: source?.payload.paymentIntentId, isPrimaryInvoiceGap: queued !== null && isPrimaryInvoiceGapPayload(queued) }),
   });
 
