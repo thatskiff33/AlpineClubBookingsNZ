@@ -68,7 +68,13 @@ interface StubOptions {
   availability: { lodgeCapacity: number; nightDetails: unknown[] } | "refuse";
   /** Credit the quote reports as available to the booker. */
   availableCreditCents?: number;
+  /** Refuse the create itself because the lodge is full. */
+  createFull?: boolean;
+  /** Set to hold the date check's two answers until each is let go. */
+  dateChecks?: { beds: Promise<void>; rules: Promise<void> };
 }
+
+const FULL_AT_CREATE = { code: "CAPACITY_EXCEEDED", canWaitlist: true, fullNights: [CHECK_IN] };
 
 /** Every night of the fixture stay with no free bed: the advisory goes short. */
 const FULL_NIGHTS = [
@@ -79,6 +85,19 @@ const FULL_NIGHTS = [
 const ONE_MEMBER_GUEST = [
   { firstName: "Jo", lastName: "Member", ageTier: "ADULT" as const, isMember: true },
 ];
+
+/** Price one member's stay and press Confirm, which the full lodge refuses. */
+async function reachFullLodgePrompt(result: { current: ReturnType<typeof useBookingWizard> }) {
+  act(() => {
+    result.current.handleGuestsChange(ONE_MEMBER_GUEST);
+  });
+  await act(async () => {
+    await result.current.handleGuestsDone();
+  });
+  await act(async () => {
+    await result.current.handleSubmit();
+  });
+}
 
 function stubFetch(options: StubOptions) {
   const calls: Array<{ url: string; body: unknown }> = [];
@@ -113,12 +132,14 @@ function stubFetch(options: StubOptions) {
       return jsonResponse({ enabled: false, rooms: [] });
     }
     if (u.includes("/api/availability/check")) {
+      await options.dateChecks?.beds;
       if (options.availability === "refuse") {
         return jsonResponse({ error: "not eligible" }, false);
       }
       return jsonResponse(options.availability);
     }
     if (u.includes("/api/booking-policies/check")) {
+      await options.dateChecks?.rules;
       return jsonResponse({ valid: true });
     }
     if (u.includes("/api/bookings/quote")) {
@@ -131,6 +152,7 @@ function stubFetch(options: StubOptions) {
     if (u.includes("/api/promo-codes/available")) return jsonResponse([]);
     if (u.includes("/api/work-parties/active")) return jsonResponse({ events: [] });
     if (u.includes("/api/bookings")) {
+      if (options.createFull) return jsonResponse(FULL_AT_CREATE, false);
       return jsonResponse({ id: "booking-1", status: "WAITLISTED" }, true);
     }
     return jsonResponse({}, false);
@@ -338,33 +360,41 @@ describe("per-lodge state the second fix round found still standing (#2930)", ()
     // Both doors render at once otherwise: the prompt is drawn ABOVE a review
     // step that stays mounted, so the member gets the "Also waitlist me for ..."
     // checkboxes twice and two Join Waitlist buttons.
-    stubFetch({ availability: { lodgeCapacity: 4, nightDetails: FULL_NIGHTS } });
+    let bedsAnswer = () => {};
+    const beds = new Promise<void>((resolve) => {
+      bedsAnswer = resolve;
+    });
+    stubFetch({
+      availability: { lodgeCapacity: 4, nightDetails: FULL_NIGHTS },
+      createFull: true,
+      // The rules never answer, so nothing else moves the member off the review.
+      dateChecks: { beds, rules: new Promise<void>(() => {}) },
+    });
     const { result } = renderHook(() => useBookingWizard());
 
     await act(async () => {
       result.current.handleLodgeChange("lodge-a");
     });
-    await act(async () => {
-      await result.current.handleDateSelect(CHECK_IN, CHECK_OUT);
-    });
     act(() => {
-      result.current.handleGuestsChange(ONE_MEMBER_GUEST);
+      void result.current.handleDateSelect(CHECK_IN, CHECK_OUT);
     });
-    await waitFor(() => expect(result.current.waitlistOnly).toBe(true));
+    await reachFullLodgePrompt(result);
+    expect(result.current.waitlistOnly).toBe(false);
+    expect(result.current.waitlistPrompt).not.toBeNull();
 
     // The 409 arm: reachable because the member pressed Confirm while the
     // advisory still said the stay was confirmable, and the figures moved after.
-    act(() => {
-      result.current.setShowWaitlistPrompt(true);
-    });
+    await act(async () => bedsAnswer());
 
-    await waitFor(() => expect(result.current.showWaitlistPrompt).toBe(false));
+    expect(result.current.waitlistOnly).toBe(true);
+    expect(result.current.step).toBe("review");
+    expect(result.current.waitlistPrompt).toBeNull();
   });
 
   it("leaves the prompt open when the review step is NOT offering the waitlist", async () => {
     // The ordinary 409 path, and the one the prompt exists for: the advisory has
     // no per-night figures, so the prompt is the only door and must stay up.
-    stubFetch({ availability: { lodgeCapacity: 8, nightDetails: [] } });
+    stubFetch({ availability: { lodgeCapacity: 8, nightDetails: [] }, createFull: true });
     const { result } = renderHook(() => useBookingWizard());
 
     await act(async () => {
@@ -373,12 +403,9 @@ describe("per-lodge state the second fix round found still standing (#2930)", ()
     await act(async () => {
       await result.current.handleDateSelect(CHECK_IN, CHECK_OUT);
     });
+    await reachFullLodgePrompt(result);
+
     expect(result.current.waitlistOnly).toBe(false);
-
-    act(() => {
-      result.current.setShowWaitlistPrompt(true);
-    });
-
-    await waitFor(() => expect(result.current.showWaitlistPrompt).toBe(true));
+    expect(result.current.waitlistPrompt?.fullNights).toEqual([CHECK_IN]);
   });
 });
