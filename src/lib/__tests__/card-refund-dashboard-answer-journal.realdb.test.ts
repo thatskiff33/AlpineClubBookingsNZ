@@ -1251,10 +1251,18 @@ const unanswered = async (debt: Debt) => {
       // Lane round 2, K3: the officer's bank transfer and the recorder meet on the Payment row.
       it.each(["the recorder", "Paid another way"])("racing Paid another way on the row the Undo raised, %s first: the debt is paid once, or listed as paid twice", async (first) => {
         const { debt, owing, sent } = await undone();
-        const recording = () => recordOwn(debt);
-        // Each reads the time once it holds the Payment row, so the second's is later: the frozen clock moves on at the close's commit.
-        const closing = () => closeAnotherWay(owing).then(() => vi.setSystemTime(new Date((refundCreatedSeconds + 7_260) * 1000)));
-        const results = await (first === "the recorder" ? raced(debt, recording, closing) : raced(debt, closing, recording));
+        const closing = () => closeAnotherWay(owing);
+        // Each reads the time once it holds the Payment row, so the second's is later. The recorder moves the frozen clock on itself, holding
+        // that row: moved on when the close returns, the clock could still read the close's own time to a recorder its commit had let go.
+        const recordingLater = async () => {
+          const refunds = [await own(debt)];
+          await db.$transaction(async (tx) => {
+            await transactions.lockPaymentForRefundedTotal(tx, debt.paymentId);
+            vi.setSystemTime(new Date((refundCreatedSeconds + 7_260) * 1000));
+            await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds, store: tx });
+          }, { timeout: 20_000, maxWait: 5_000 });
+        };
+        const results = await (first === "the recorder" ? raced(debt, () => recordOwn(debt), closing) : raced(debt, closing, recordingLater));
         const twice = (await paidTwice.listCardRefundsPaidTwice()).filter((each) => each.bookingId === debt.id);
         if (first === "the recorder") {
           expect(results).toMatchObject([{ status: "fulfilled" }, { status: "rejected", reason: { status: 409 } }]); // told before the bank transfer is on record

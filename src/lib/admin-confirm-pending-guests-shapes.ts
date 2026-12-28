@@ -10,6 +10,8 @@ import { BookingStatus } from "@prisma/client";
 import type Stripe from "stripe";
 import { z } from "zod";
 
+import { savedCardChargeCents } from "@/lib/booking-payment-state";
+import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import type { NightAvailability } from "@/lib/capacity";
 import logger from "@/lib/logger";
 import { overCapacityNights } from "@/lib/over-capacity-confirmation";
@@ -28,6 +30,34 @@ export const confirmPendingGuestsSchema = z.object({
 /** This 409 carries dates alone; the ONE definition supplies them (#2930). */
 export const getOverbookedNightDates = (nightDetails: NightAvailability[]): string[] =>
   overCapacityNights({ nightDetails }).map((night) => night.date);
+
+/** ALP-1255: the 409 when `requestBedsAlreadyHeld`, for a page opened before the button went. */
+export const REQUEST_BEDS_ALREADY_HELD_MESSAGE =
+  "This booking's beds are already held until it is paid, expires or is cancelled.";
+
+/**
+ * ALP-1255: whether "Confirm pending guests now" could only take the beds away.
+ * An unpaid approved request booking already holds them, so with money owing and
+ * no saved card to charge, moving it to payment-owed would release them and end
+ * its deadline. The page hides the button on this answer and the route refuses
+ * on it. With nothing owing, or a card to charge, the button still confirms.
+ */
+export function requestBedsAlreadyHeld(
+  booking: Parameters<typeof savedCardChargeCents>[0] & {
+    status: BookingStatus;
+    originBookingRequest: { id: string } | null;
+  },
+  savedCard: object | null,
+): boolean {
+  return (
+    isUnpaidApprovedRequestBooking({
+      status: booking.status,
+      isRequestConverted: Boolean(booking.originBookingRequest),
+    }) &&
+    savedCard === null &&
+    savedCardChargeCents(booking) !== 0
+  );
+}
 
 /**
  * The 409 body for a refusal a locked branch returned: its error, plus the

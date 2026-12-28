@@ -42,9 +42,9 @@ function bedsNeededOnNight(booking: BookedParty, night: Date): number {
  * A night before the club's `today` is not counted: nobody can be offered it.
  *
  * Only a booking that held beds before the edit can free one. Whether it still
- * holds them after is left out on purpose: an edit can move an unpaid booking to
- * a status that holds none (a corrected name does), and its guests still need
- * their beds. Only a night with fewer guests counts.
+ * holds them after is left out on purpose: an edit gives up a bed only by
+ * removing a guest or a night, never through the status it leaves the booking in
+ * (`INV-MOD-018`). Only a night with fewer guests counts.
  *
  * `countsLiveOffer` is for an officer's shift alone: the nights an entry with a
  * live offer gives up go back to the queue, at the lodge that offered them. An
