@@ -2935,6 +2935,9 @@ Counterpart analysis — no cycles are possible:
     cancellation, a bulk deactivation and an approved account deletion write
     `Member` first, and so does a merge that first clears the survivor's link to
     the duplicate.
+  - Also open there: an edit, delete or approved removal that takes out the
+    billed membership is back to the `UPDATE` strength above, so it can deadlock
+    with an unlink of a dependant billed through that group.
   - Removing the membership a group is billed to makes the foreign key write the
     group row in full. An approved cancellation, a bulk deactivation, an
     approved account deletion and an approved archive take members out of every
@@ -2942,15 +2945,12 @@ Counterpart analysis — no cycles are possible:
     row `FOR UPDATE` in id order and clears the pointer, then deletes the
     memberships. A dependants link that joins several groups joins them in the
     same id order.
-  - Also open there: an edit, delete or approved removal that takes out the
-    billed membership is back to the `UPDATE` strength above, so it can deadlock
-    with an unlink of a dependant billed through that group.
-  - Still open (ALP-1280): so can those four, when the unlink is from the parent
-    they take out. A bulk deactivation or an approved
-    account deletion of the member a group is billed to locks their `Member` row
-    before the group row; a claim of an invitation they sent holds the group row
-    and then names them on the join request. A group first billed to a leaving
-    member between the helper's two statements is not covered either.
+  - Still open (ALP-1280): those four can deadlock with an unlink from the
+    billed parent they take out. A bulk deactivation or an approved account
+    deletion can deadlock with a claim of an invitation the leaving member sent:
+    it holds their `Member` row and waits for the group, and the claim holds the
+    group and then names them on the join request. A group first billed to a
+    leaving member between the helper's two statements is not covered.
   - A second delete of one group, or a name-only edit of a group already
     deleted, finds no row and answers 404 with nothing written.
   - A caller may hold `member-lifecycle` keys while it waits, because every
