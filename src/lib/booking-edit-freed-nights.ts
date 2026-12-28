@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { BookingStatus, type Prisma } from "@prisma/client";
 import { collapseNightRuns } from "@/lib/bed-allocation-board-window";
 import { countActiveGuestsForNight, type GuestStayRange } from "@/lib/booking-guest-stay-ranges";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
@@ -21,7 +21,12 @@ import type { FreedNightRange } from "@/lib/waitlist-queue";
 export type FreedBookingNights = FreedNightRange & { lodgeId: string | null };
 
 type BookedParty = { checkIn: Date; checkOut: Date; wholeLodgeHold: boolean; guests: GuestStayRange[] };
-type EditedBooking = BookedParty & { lodgeId: string | null; status: string; adminCapacityHoldAt: Date | null };
+type EditedBooking = BookedParty & {
+  lodgeId: string | null;
+  status: string;
+  adminCapacityHoldAt: Date | null;
+  waitlistOfferedLodgeId: string | null;
+};
 
 /** The beds a booking needs on one night. A whole-lodge hold needs every bed. */
 function bedsNeededOnNight(booking: BookedParty, night: Date): number {
@@ -36,7 +41,10 @@ function bedsNeededOnNight(booking: BookedParty, night: Date): number {
  *
  * A night before the club's `today` is not counted: nobody can be offered it.
  *
- * Only a booking that held beds before the edit can free one. Whether it still
+ * Only a booking that held beds before the edit, or was offered some, can free
+ * one. An offer holds no bed, but the pass that made it offered them to nobody
+ * else, so the nights the entry gives up go back to the queue at the lodge they
+ * were offered at, as when an offered booking is cancelled. Whether it still
  * holds them after is left out on purpose: an edit can move an unpaid booking to
  * a status that holds none (a corrected name does), and its guests still need
  * their beds. Only a night with fewer guests counts.
@@ -51,7 +59,8 @@ export function nightsFreedByEdit(
     isRequestConverted,
     hasAdminCapacityHold: before.adminCapacityHoldAt != null,
   });
-  if (!heldBeds) return null;
+  const wasOffered = before.status === BookingStatus.WAITLIST_OFFERED;
+  if (!heldBeds && !wasOffered) return null;
   const freed = eachDateOnlyInRange(before.checkIn, before.checkOut).filter(
     (night) => night >= today && bedsNeededOnNight(after, night) < bedsNeededOnNight(before, night),
   );
@@ -63,7 +72,7 @@ export function nightsFreedByEdit(
   return {
     checkIn: runs[0]!.checkIn,
     checkOut: runs.at(-1)!.checkOut,
-    lodgeId: before.lodgeId,
+    lodgeId: (wasOffered ? before.waitlistOfferedLodgeId : null) ?? before.lodgeId,
     ...(runs.length > 1 && { runs }),
   };
 }

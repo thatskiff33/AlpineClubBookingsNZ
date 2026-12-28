@@ -327,15 +327,17 @@ cannot lose the failure and the failure itself is never retried: the reverts are
 committed, and a retried sweep would find nothing left to re-offer.
 
 **An edit that frees a bed starts one offer pass after it commits** (ALP-1219).
-Guest removals, batch edits, date changes and officer date shifts read the booking
-back at the end of their transaction, under the locks they already hold. For a booking that
-held beds before the edit, they compare the beds it needs on each night before
-and after (`readNightsFreedByEdit`); a status that stops holding beds frees none
-by itself. When a kept night lies between freed ones, the answer names each run
-of freed nights and the pass considers only entries that want one of them. The
-answer leaves the transaction with the result. After commit the caller hands it
-to `startWaitlistPassForFreedNights`: the date change and officer shift too,
-which used to pass the whole old stay (ALP-1256). The pass is the
+Guest removals, batch edits, date changes and officer date shifts read the
+booking back at the end of their transaction, under the locks they already hold.
+For a booking that held beds before the edit, they compare the beds it needs on
+each night before and after (`readNightsFreedByEdit`); a status that stops
+holding beds frees none by itself. An entry with a live offer is compared the
+same way, and the nights it gives up go back to the queue at the lodge that
+offered them (ALP-1256). When a kept night lies between freed ones, the answer
+names each run of freed nights and the pass considers only entries that want one
+of them. The answer leaves the transaction with the result, and after the commit
+the caller hands it to `startWaitlistPassForFreedNights`. Date changes and
+officer shifts passed the whole old stay until ALP-1256. The pass is the
 `processWaitlistForDates` transaction above, not awaited, with a failure only
 logged. For guest DELETE, declined or lapsed member-guest requests, the date
 change and the batch edit (including `deferredPostCommit`), it starts last, in a
@@ -343,7 +345,8 @@ change and the batch edit (including `deferredPostCommit`), it starts last, in a
 throws does not lose the pass. An officer shift has no payment step, so it
 starts the pass after its email. The pass never runs inside the edit's
 transaction, so it never waits on a key its own edit holds. A replayed removal
-finds no guest, and a replayed edit frees nothing, so neither starts one. No key, tier, order, guarded claim or budget changed.
+finds no guest, and a replayed edit frees nothing, so neither starts one. No key,
+tier, order, guarded claim or budget changed.
 
 #### The waitlist offer window's restart (#5433)
 

@@ -34,6 +34,7 @@ const booking = (overrides: Partial<Booking> = {}): Booking => ({
   checkOut: day(13),
   wholeLodgeHold: false,
   adminCapacityHoldAt: null,
+  waitlistOfferedLodgeId: null,
   guests: [stays(10, 13), stays(10, 13)],
   ...overrides,
 });
@@ -81,6 +82,14 @@ describe("nightsFreedByEdit", () => {
     for (const status of ["WAITLISTED", "PENDING", "PAYMENT_PENDING"]) {
       expect(freed(booking({ status }), booking({ status, guests: [stays(10, 13)] })), status).toBeNull();
     }
+  });
+
+  it("an offered entry gives up its nights at the lodge they were offered at", () => {
+    const moved = { checkIn: day(12), checkOut: day(15), guests: [stays(12, 15), stays(12, 15)] };
+    const offered = { status: "WAITLIST_OFFERED" };
+    expect(freed(booking(offered), booking({ ...offered, ...moved }))).toEqual(span(10, 12));
+    const elsewhere = { ...offered, waitlistOfferedLodgeId: "lodge-2" };
+    expect(freed(booking(elsewhere), booking({ ...elsewhere, ...moved }))).toEqual({ ...span(10, 12), lodgeId: "lodge-2" });
   });
 
   it("an edit that leaves the booking in a status that holds no bed frees only the nights that lost a guest", () => {

@@ -123,7 +123,9 @@ linked bookings, each of them can make its own. These changes look for someone t
 Moving a stay from 1 to 4 September to 2 to 5 September frees only the night of
 1 September. Someone waiting just for 3 September will not get that offer, even
 if a bed is available. Simply extending the stay or correcting a name sends
-nothing. The booking is saved first, so a problem with the offer never undoes it.
+nothing. Nor does moving an unpaid booking that was holding no bed. If you move
+someone who has an open offer, the nights they gave up go to the next person.
+The booking is saved first, so a problem with the offer never undoes it.
 
 The search covers the whole club. An older entry at another lodge can get the
 one offer at its own lodge if it has room. An offer **away** from the member's

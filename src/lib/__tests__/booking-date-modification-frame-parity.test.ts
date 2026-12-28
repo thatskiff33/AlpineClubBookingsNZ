@@ -618,9 +618,8 @@ describe("the preview and the apply service read the same date window", () => {
   // `oldCheckIn` by accident — the delta absorbs the same one-day error that
   // produced it — so a test that only checked the shifted nights would have
   // passed throughout. The previous range does NOT survive it, and it is what
-  // the modification history, the audit payload, the waitlist release, the
-  // member's email, the roster-date lock keys and the no-op guard are all built
-  // from.
+  // the modification history, the audit payload, the member's email, the
+  // roster-date lock keys and the no-op guard are all built from.
   //
   // NOT the bed allocations. `reconcileBedAllocationsForBookingWithLodgeLockHeld`
   // destructures only `{ bookingId, db }`, so its `previousRange` argument is

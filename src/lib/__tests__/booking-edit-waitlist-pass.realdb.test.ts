@@ -255,6 +255,18 @@ async function deleteGuest() {
     }
   });
 
+  it("an officer moving an offered entry offers the nights it gave up to the next in the queue", async () => {
+    await seedWaiting(WHOLE, EARLY);
+    await prisma.booking.update({ where: { id: BOOKING }, data: { status: "CANCELLED" } });
+    await prisma.booking.update({ where: { id: WHOLE }, data: { status: "WAITLIST_OFFERED", waitlistOfferExpiresAt: day("2026-07-03") } });
+    await dates.adminShiftBookingDates({
+      bookingId: WHOLE, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
+      input: { checkIn: "2033-09-02", checkOut: "2033-09-05" },
+    });
+    expect(await startedPasses()).toEqual([{ checkIn: N1, checkOut: N2, lodgeId: LODGE }]);
+    expect(await statusOf(EARLY)).toBe("WAITLIST_OFFERED");
+  });
+
   it("a date change that only adds a night starts no pass", async () => {
     await seedWaiting(LATE);
     await dates.modifyBookingDates({
