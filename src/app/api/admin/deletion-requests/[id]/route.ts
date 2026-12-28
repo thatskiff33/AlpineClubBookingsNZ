@@ -846,7 +846,6 @@ export async function POST(
         reviewedBy: session.user.id,
         approvalFrom: approvalOrigin,
       });
-
       await lockBilledFamilyGroups(tx, [member.id]);
 
       // #1756: anonymisation deactivates the member and unlinks their guest

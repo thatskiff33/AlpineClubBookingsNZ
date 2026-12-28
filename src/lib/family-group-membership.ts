@@ -54,7 +54,9 @@ export async function lockBilledFamilyGroups(
  * an edit, a delete or a join holds that row and waits for the membership:
  * neither can finish. So the groups' rows are taken and their pointers cleared
  * first, the order every other writer uses. A group first billed to one of them
- * after the first statement is not covered (ALP-1280).
+ * after the pointers are cleared is not covered, and is slightly worse off than
+ * before this helper: joins and edits now hold the row the foreign key then
+ * writes last (ALP-1280).
  *
  * The rows are taken in id order, so two callers that meet on several groups
  * queue instead of crossing. In full (`FOR UPDATE`) at once, because the
