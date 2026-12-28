@@ -290,6 +290,8 @@ beforeEach(() => {
   });
 });
 
+type PromptRow = Parameters<typeof resolveCreditNotePrompt>[0];
+
 describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
   const shape = (overrides: Partial<Row>) => refundNoteResolveShape(refundNoteRow(overrides) as unknown as RefundNoteResolveRow);
 
@@ -299,7 +301,7 @@ describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
     expect(shape({ queueType: null, requestPayload: { allocation: { invoiceId: "inv_1", amount: 150 }, creditNotes: [] } })).toEqual({ kind: "asks-number", paymentId: "pay_1", amountCents: 15_000 });
     // A note that names the invoice it credits is checked against that invoice's contact.
     expect(shape({ requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, creditsInvoiceId: "inv_receipt" } })).toMatchObject({ creditsInvoiceId: "inv_receipt" });
-    expect(resolveCreditNotePrompt(refundNoteRow() as unknown as RefundNoteResolveRow)).toEqual({
+    expect(resolveCreditNotePrompt(refundNoteRow() as unknown as PromptRow)).toEqual({
       resolveAsksCreditNoteNumber: true,
       resolveCreditNoteAmountCents: 20_000,
       resolveCreditNoteBacksCredit: false,
@@ -323,12 +325,12 @@ describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
   it("MUTATION (PARTIAL, round 2): refuses a part-done refund note naming no note - readable or not - rather than resolving it as covered with no note on record", () => {
     for (const requestPayload of [refundNoteRow().requestPayload, null]) {
       expect(shape({ status: "PARTIAL", requestPayload })).toEqual({ kind: "refused", paymentId: "pay_1", message: RESOLVE_NOTE_PARTIAL_NO_NOTE_MESSAGE });
-      expect(resolveCreditNotePrompt(refundNoteRow({ status: "PARTIAL", requestPayload }) as unknown as RefundNoteResolveRow).resolveRefusal).toBe(RESOLVE_NOTE_PARTIAL_NO_NOTE_MESSAGE);
+      expect(resolveCreditNotePrompt(refundNoteRow({ status: "PARTIAL", requestPayload }) as unknown as PromptRow).resolveRefusal).toBe(RESOLVE_NOTE_PARTIAL_NO_NOTE_MESSAGE);
     }
   });
 
   it("MUTATION (superseded, round 2): the panel says up front that a row a later run already raised is refused", () => {
-    expect(resolveCreditNotePrompt(refundNoteRow() as unknown as RefundNoteResolveRow, true)).toEqual({
+    expect(resolveCreditNotePrompt(refundNoteRow() as unknown as PromptRow, true)).toEqual({
       resolveAsksCreditNoteNumber: false,
       resolveCreditNoteAmountCents: null,
       resolveCreditNoteBacksCredit: false,
@@ -338,7 +340,7 @@ describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
 
   it("calls a refund note whose amount cannot be read refused, and the panel says why before anything is typed", () => {
     expect(shape({ requestPayload: null })).toEqual({ kind: "refused", paymentId: "pay_1", message: RESOLVE_NOTE_AMOUNT_UNREADABLE_MESSAGE });
-    expect(resolveCreditNotePrompt(refundNoteRow({ requestPayload: null }) as unknown as RefundNoteResolveRow)).toEqual({
+    expect(resolveCreditNotePrompt(refundNoteRow({ requestPayload: null }) as unknown as PromptRow)).toEqual({
       resolveAsksCreditNoteNumber: false,
       resolveCreditNoteAmountCents: null,
       resolveCreditNoteBacksCredit: false,

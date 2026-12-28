@@ -112,16 +112,16 @@ export function useResolveWithInvoiceDialog(): {
               {request.choices.map(({ gives, label, help }) => (
                 <div key={gives} className="flex items-start gap-2">
                   <Radio
-                    id={`${id}-${gives}`}
+                    id={`${id}-answer-${gives}`}
                     name={`${id}-answer`}
                     className="mt-0.5"
                     checked={answer === gives}
-                    aria-describedby={`${id}-${gives}-help`}
+                    aria-describedby={`${id}-answer-${gives}-help`}
                     onChange={() => setAnswer(gives)}
                   />
                   <div className="space-y-0.5">
-                    <Label htmlFor={`${id}-${gives}`}>{label}</Label>
-                    <p id={`${id}-${gives}-help`} className="text-xs text-muted-foreground">{help}</p>
+                    <Label htmlFor={`${id}-answer-${gives}`}>{label}</Label>
+                    <p id={`${id}-answer-${gives}-help`} className="text-xs text-muted-foreground">{help}</p>
                   </div>
                 </div>
               ))}

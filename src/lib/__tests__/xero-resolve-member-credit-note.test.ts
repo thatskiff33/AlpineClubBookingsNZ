@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildAdminGrantCreditNotePayload } from "@/lib/admin-grant-credit-note-payload";
 import { remainderNoteKey } from "@/lib/xero-remainder-note";
 import { memberCreditNoteRecord } from "@/lib/xero-resolve-member-credit-note";
-import { resolveCreditNotePrompt, type RefundNoteResolveRow } from "@/lib/xero-resolve-refund-note";
+import { resolveCreditNotePrompt } from "@/lib/xero-resolve-refund-note";
 import { GROUP_INVOICE_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
 
 /**
@@ -24,6 +24,8 @@ const remainder = row({ correlationKey: remainderNoteKey("pay_1", 2_550) });
 const cancellation = row({ queueType: "ACCOUNT_CREDIT_NOTE", requestPayload: { queueType: "ACCOUNT_CREDIT_NOTE", refundAmountCents: 20_000, memberCreditId: "credit_2" } });
 const edit = row({ queueType: "MODIFICATION_ACCOUNT_CREDIT_NOTE", localModel: "BookingModification", localId: "edit_1", requestPayload: { queueType: "MODIFICATION_ACCOUNT_CREDIT_NOTE", refundAmountCents: 3_000, paymentId: "pay_1" } });
 
+type PromptRow = Parameters<typeof resolveCreditNotePrompt>[0];
+
 describe("which rows ask for the number of the note behind a member's credit", () => {
   it.each([
     { name: "an approved grant", asked: grant, record: { backs: "grant", localModel: "MemberCredit", localId: "credit_1", amountCents: 4_000, paymentId: null } },
@@ -32,7 +34,7 @@ describe("which rows ask for the number of the note behind a member's credit", (
     { name: "an edit", asked: edit, record: { backs: "edit", localId: "edit_1", amountCents: 3_000, paymentId: "pay_1", ownForReview: false } },
   ])("$name: asked for its own cents, and the screen says it backs a credit", ({ asked, record }) => {
     expect(memberCreditNoteRecord(asked)).toMatchObject(record);
-    expect(resolveCreditNotePrompt(asked as RefundNoteResolveRow)).toEqual({
+    expect(resolveCreditNotePrompt(asked as unknown as PromptRow)).toEqual({
       resolveAsksCreditNoteNumber: true, resolveCreditNoteAmountCents: record.amountCents, resolveCreditNoteBacksCredit: true, resolveRefusal: null,
     });
     // It names its note, it finished, or it is not the note's create: nothing is asked.
@@ -49,7 +51,7 @@ describe("which rows ask for the number of the note behind a member's credit", (
 
   it("says before anything is typed that an unanswered group invoice is never resolved", () => {
     const invoice = { ...row({ entityType: "INVOICE", localModel: "GroupBookingSettlement", localId: "settlement_1" }), direction: "OUTBOUND", manuallyResolvedAt: null, lastErrorCode: "XERO_WRITE_UNANSWERED" };
-    expect(resolveCreditNotePrompt(invoice as unknown as RefundNoteResolveRow).resolveRefusal).toBe(GROUP_INVOICE_RESOLVE_REFUSAL);
-    expect(resolveCreditNotePrompt({ ...invoice, lastErrorCode: null } as unknown as RefundNoteResolveRow).resolveRefusal).toBeNull();
+    expect(resolveCreditNotePrompt(invoice as unknown as PromptRow).resolveRefusal).toBe(GROUP_INVOICE_RESOLVE_REFUSAL);
+    expect(resolveCreditNotePrompt({ ...invoice, lastErrorCode: null } as unknown as PromptRow).resolveRefusal).toBeNull();
   });
 });
