@@ -1050,6 +1050,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-055` | An unrecorded reversal invoice is named on its row, never retried |
 | `INV-INT-056` | A dropped Google bounce mailbox grant is revoked, never the same account's |
 | `INV-INT-057` | Only the declared live site reads the bounce mailbox |
+| `INV-INT-058` | A create Xero never answered is not sent again unseen |
 
 ## Operations
 

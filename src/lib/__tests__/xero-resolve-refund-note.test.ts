@@ -769,6 +769,17 @@ describe("Resolve by hand records the officer's note on a refund credit-note cre
       expect(state.rows.get("op_copy")).toMatchObject({ status: "PENDING" });
     });
 
+    it("MUTATION: the same for a note Xero never answered for, and only while its row names no note (ALP-1198)", async () => {
+      const unanswered = (overrides: Partial<Row> = {}) => refundNoteRow({ lastErrorCode: "XERO_WRITE_UNANSWERED", ...overrides });
+      state.rows.set("op_note", unanswered());
+      state.rows.set("op_copy", refundNoteRow({ id: "op_copy", status: "PENDING" }));
+      expect((await resolve(withNumber)).status).toBe(200);
+      expect(state.rows.get("op_copy")).toMatchObject({ status: "PENDING" });
+
+      state.rows.set("op_note", refundNoteRow({ lastErrorCode: "400" }));
+      expect((await resolve(withNumber)).status).toBe(409);
+    });
+
     it("MUTATION: resolves over a PENDING copy queued while the route checked Xero (the claim's re-check under the locks)", async () => {
       state.rows.set("op_note", stamped());
       mocks.verifyHandMadeRefundNote.mockImplementationOnce(async () => {

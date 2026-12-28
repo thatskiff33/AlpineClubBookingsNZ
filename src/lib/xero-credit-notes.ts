@@ -17,6 +17,7 @@
 import { retryOfOperationStamp } from "@/lib/refund-note-retry-group";
 import { reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { assertNoRefundCreditNoteInFlight, passUnrecordedRefundNoteFence } from "@/lib/xero-refund-note-in-flight";
+import { assertNoUnansweredRefundNote } from "@/lib/xero-unanswered-write";
 import { recordCreatedRefundNote, RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
 import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";
@@ -342,6 +343,7 @@ export async function createXeroCreditNote(
   if (isDeltaMode) {
     // #3880: no other run on this payment between its coverage read and its record.
     await assertNoRefundCreditNoteInFlight(paymentId, [queuedOperationId, options?.requeueOperationId]);
+    await assertNoUnansweredRefundNote(paymentId, options?.requeueOperationId); // ALP-1198 (`INV-INT-058`): second, so one of the two sees every other note.
     // Per-delta refunds (#1162): a payment refunded in steps has one active note
     // per delta. Skip only when an existing note already covers this watermark;
     // a lower-watermark note is an earlier, smaller delta and must not block this

@@ -4,10 +4,11 @@ import { XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE } from "@/lib/own-money-overpaym
 import { prisma } from "@/lib/prisma";
 import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
 import { STRIPE_XERO_QUEUE_TYPES } from "@/lib/stripe-xero-posting-payload";
+import { XeroRefundCreditNoteUnansweredError } from "@/lib/xero-applied-credit-operation-serialization";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
-import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
+import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
 import { paymentRefundNoteCreateRowsWhere } from "@/lib/xero-resolved-in-xero-fences";
 
@@ -130,6 +131,22 @@ export async function findUnansweredCreateHolding(
 export async function findUnansweredRefundNote(paymentId: string, db: OperationReader = prisma) {
   // A row that names its note is a note Xero made: what went unanswered came after it.
   return firstUnsettled(paymentRefundNoteCreateRowsWhere(paymentId), db, (row) => row.xeroObjectId === null && isPaymentRefundNoteCreateRow(row));
+}
+
+/**
+ * Asked by a refund-note create that sizes itself from the payment, once no
+ * other note is in flight: one whose time limit passed after the outbox asked
+ * `findUnansweredCreateHolding` is found here, before this note is sized. An
+ * officer's retry (its REQUEUE row) of the unanswered note itself goes on.
+ */
+export async function assertNoUnansweredRefundNote(paymentId: string, requeueOperationId?: string): Promise<void> {
+  const note = await findUnansweredRefundNote(paymentId);
+  if (!note) return;
+  const requeue = requeueOperationId
+    ? await prisma.xeroSyncOperation.findUnique({ where: { id: requeueOperationId }, select: { correlationKey: true } })
+    : null;
+  const retried = parseXeroOperationRequeueOriginalId(requeue?.correlationKey);
+  if (!retried || !note.group.has(retried)) throw new XeroRefundCreditNoteUnansweredError(paymentId, note.id);
 }
 
 /** The response of a queued copy closed CANCELLED because an earlier send of its document has no answer yet. */

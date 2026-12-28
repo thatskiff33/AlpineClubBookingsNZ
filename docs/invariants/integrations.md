@@ -821,24 +821,24 @@ as a duplicate and never applied twice by racing takeovers.
   one `updateMany` guarded on status and the stale `updatedAt`, and the winner
   deletes the event's `xero` dedup row in the same transaction: left in place,
   it would mark the reprocess PROCESSED unapplied. A loser counts it skipped.
-- **Replay shares the helper.** A Replay of a stale PROCESSING event takes it
-  over through the same guard; losing it answers 409. A fresh one is refused.
+- **Replay shares the guard** for a stale PROCESSING event; losing answers
+  409. A fresh one is refused.
 - **The operation row** the dead attempt left is recovered by `INV-INT-038`.
-- **Replays are harmless.** Handlers are idempotent; the same SES feedback
-  (message id and event type) is not counted twice toward suppression; what
+- **Replays are harmless.** Handlers are idempotent; one SES feedback
+  (message id and event type) counts once toward suppression; what
   a report changes is `INV-INT-044`.
 - **A poison event stops being retaken.** After three dead attempts (the
   `INV-INT-038` row's `attemptCount`), the worker leaves the event PROCESSING
   and logs an error each run; only Replay retries it.
-- **Limits.** Xero
-  outcome writes are not fenced, so a live attempt past the lease can overlap
-  its successor. SNS's default HTTP/S policy stops retrying within a minute, so
+- **Limits.** One Xero call ends inside the lease (ALP-1198); several may
+  not. Xero outcome writes are not fenced, so a live attempt past the lease
+  can overlap its successor. SNS's default HTTP/S policy stops retrying within a minute, so
   SES takeover needs the longer delivery policy `CONFIGURATION.md` gives. The
   operation threshold must not exceed the lease.
 
 Pinned by `ses-sns-webhook.test.ts`, `stripe-webhook-events.test.ts`,
-`xero-inbound-stale-event-takeover.test.ts`, `email-suppression-replay.test.ts`
-and, against real PostgreSQL, `xero-inbound-stale-event-takeover.realdb.test.ts`.
+`xero-inbound-stale-event-takeover.test.ts`, `email-suppression-replay.test.ts`,
+`xero-request-time-limit-windows.test.ts` and, against real PostgreSQL, `xero-inbound-stale-event-takeover.realdb.test.ts`.
 
 ## Stored outbox payloads (#3971)
 
@@ -1581,3 +1581,36 @@ Providers' rules:
 [Google](https://developers.google.com/identity/protocols/oauth2#expiration).
 Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 `bounce-mailbox-section.test.tsx` and `bounce-mailbox.realdb.test.ts`.
+
+## A create Xero never answered is not sent again unseen (ALP-1198)
+
+### INV-INT-058
+
+The app ends every Xero accounting request at a time limit. A write ended so may
+have been made, and Xero forgets its idempotency key in minutes, so nothing the
+app does by itself raises that document a second time.
+
+- **On the wire.** `withXeroRequestTimeLimit` aborts the request and closes its
+  socket; nothing merely stops waiting for one.
+- **Unanswered is its own outcome,** never a refusal: the operation fails under
+  `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
+- **What it holds** (`xero-unanswered-write.ts`). A queued copy of the same
+  document closes CANCELLED unsent. A payment's refund notes wait in PENDING,
+  since one may be sized from what the others leave. The nightly self-heal queues
+  no refund note, Retry all skips the row, and the booking repair never
+  auto-applies its retry.
+- **Until it is settled:** a later run of that document that raised it, or an
+  officer who checks Xero, then retries that one row or resolves it.
+- **Card payment records.** The credit-release sweep sends no second payment
+  after an unanswered one. It alerts daily until an officer resolves the row.
+- **Not held:** updates, voids and removals, which make nothing new; creates that
+  first look in Xero for what an earlier send made (subscription invoices, Stripe
+  postings, overpayment and extra-capture receipts); and extra invoices, which
+  have their own gate (`INV-PAY-183`).
+- **Limits.** Only a write ended at the limit is marked. A dropped connection, a
+  5xx answer or a dead worker is read as before. A row that failed on its contact
+  or allocation is held too, because the code does not say which write it was.
+
+Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
+`xero-operation-outbox.test.ts`, `xero-operation-queue.test.ts`,
+`cron-credit-reconciliation.test.ts` and `credit-release-xero-payment.test.ts`.

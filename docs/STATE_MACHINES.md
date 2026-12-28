@@ -6007,6 +6007,12 @@ RUNNING payment refund-note create -> Xero returns its note -> the record
   kept out, or already records, closes it CANCELLED (`resolved-in-xero-after-run`);
   never SUCCEEDED. A record that committed but answered P2028 finishes as
   recorded
+CREATE or ALLOCATE RUNNING -> request ended at its time limit -> FAILED,
+  XERO_WRITE_UNANSWERED (ALP-1198, `INV-INT-058`). Until a later run or an
+  officer settles it, a queued copy of the same document -> CANCELLED
+  (`earlier-send-unanswered`), and the payment's refund notes -> back to PENDING
+  (REFUND_NOTE_AWAITING_RESOLVE), with no Xero call. Retry all refuses it; Retry
+  on the row itself runs it
 card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   finds all it would raise held by a voided or retired note (#6010,
   `INV-ADDPAY-069`): no Xero call, Retry refused (409), shown as "Waiting for an

@@ -8,17 +8,19 @@ vi.mock("@/lib/prisma", async () => {
     prisma: {
       xeroSyncOperation: {
         findFirst: async ({ where }: { where: Record<string, unknown> }) => matching(where)[0] ?? null,
+        findUnique: async ({ where }: { where: Record<string, unknown> }) => matching(where)[0] ?? null,
         findMany: async ({ where }: { where: Record<string, unknown> }) => matching(where),
       },
     },
   };
 });
 
+import { isXeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
-import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
-import { findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate } from "@/lib/xero-unanswered-write";
+import { assertNoUnansweredRefundNote, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate } from "@/lib/xero-unanswered-write";
 
 type Row = Parameters<typeof findUnansweredCreateHolding>[0] & Parameters<typeof isUnansweredXeroCreate>[0];
 
@@ -98,5 +100,17 @@ describe("a create Xero never answered (ALP-1198)", () => {
     expect(await findUnansweredRefundNote("payment_1")).toBeNull();
     db.rows = [unanswered("credit", { ...NOTE, queueType: null, requestPayload: { queueType: "ACCOUNT_CREDIT_NOTE", refundAmountCents: 5000 } })];
     expect(await findUnansweredRefundNote("payment_1")).toBeNull();
+  });
+
+  it("MUTATION: a refund note about to be sized waits for the unanswered one, spaced out, but an officer's retry of that one goes on", async () => {
+    const running = { status: "RUNNING", completedAt: null };
+    db.rows = [unanswered("first", NOTE), row("second", { ...NOTE, status: "FAILED", correlationKey: "note:2" }), requeueOf("first", running), requeueOf("second", running)];
+    for (const requeue of [undefined, "requeue_second"]) {
+      const refused = await assertNoUnansweredRefundNote("payment_1", requeue).catch((error: unknown) => error);
+      expect(isXeroAppliedCreditOperationBusyError(refused)).toBe(true);
+      expect(refused).toMatchObject({ waitCode: XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE, message: expect.stringContaining("first") });
+    }
+    await expect(assertNoUnansweredRefundNote("payment_1", "requeue_first")).resolves.toBeUndefined();
+    await expect(assertNoUnansweredRefundNote("payment_2")).resolves.toBeUndefined();
   });
 });
