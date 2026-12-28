@@ -22,7 +22,7 @@ import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-const
 import { prisma } from "@/lib/prisma";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
-import { centsMadeBySlice, centsOnDebts, debtsOfRaisedRow, madeAfterClose } from "@/lib/card-refund-raised-debts";
+import { centsMadeBySlice, centsOnDebts, debtsOfRaisedRow, madeAfterClose, rowAtBankClose } from "@/lib/card-refund-raised-debts";
 import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { paidAnotherWayCloseCents } from "@/lib/paid-another-way-close-cents";
 import type { FailedLaterCardRefund, PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
@@ -263,7 +263,7 @@ async function readSinceClosed(
     const root = closed.find(({ row }) => row.id === path.find((id) => closed.some((each) => each.row.id === id)));
     if (!root) return null;
     const hops = path.slice(0, path.indexOf(root.row.id));
-    if (hops.some((id, index) => paidByBankFirst(id, hops[index + 1]))) return null;
+    if (hops.some((id, index) => paidByBankFirst(id, path[index + 1]))) return null;
     const head = hops[hops.length - 1]!;
     const onlyRests = (ids: readonly string[]) => restKind.get(head) === "part-close" && ids.every((id) => restKind.has(id));
     const inClose = onlyRests(hops);
@@ -284,13 +284,20 @@ async function readSinceClosed(
   // A refund first recorded after a bank payment closed its row, then failed: the bank had paid that debt, and the row raised for it tells nothing.
   const paidByBankFirst = (rowId: string, makerId: string | undefined) => {
     const refundId = cardRefundFailedLaterRefundId(failed.find((row) => row.id === rowId)?.idempotencyKey ?? "");
-    const maker = raisedRows.find(({ row }) => row.id === makerId);
-    return refundId !== null && maker?.record !== undefined && madeAfterClose(paymentOf(maker.row), maker.row, refundId);
+    if (refundId === null) return false;
+    const isMarked = (row: CancelCardRefundRow) => parseRefundAllocationPlan(row.allocationPlan)?.some((slice) => slice.madeRefundId === refundId) ?? false;
+    // Its maker; or, where that is the cancel's row and it did not keep the mark, the row an Undo had moved the debt to.
+    const paid = raisedRows.find(({ row }) => row.id === makerId) ?? (pool.some((row) => row.id === makerId && isMarked(row)) ? undefined : raisedRows.find(({ row }) => isMarked(row)));
+    return paid?.record !== undefined && madeAfterClose(paymentOf(paid.row), paid.row, refundId);
   };
   const owing = raisedRows.map(({ row, state, record }) => {
-    const bySlice = centsMadeBySlice(paymentOf(row), row, record !== undefined);
-    const debts = debtsOfRaisedRow(row, { rows: pool, payment: paymentOf(row), carriedFrom }, bySlice, record !== undefined).map((debt) => ({ ...debt, place: placeOf(row.id, debt.makers) }));
-    return { row, state, record, debts, made: [...bySlice.values()].reduce((sum, cents) => sum + cents, 0) };
+    const links = { rows: pool, payment: paymentOf(row), carriedFrom };
+    const said = record ? paidAnotherWayCloseCents(record, row.amountCents) : undefined;
+    const bySlice = centsMadeBySlice(links.payment, row);
+    const { debts, madeCents: made, lapsedCents: lapsed } = said
+      ? rowAtBankClose(row, links, said.paidBackCents + said.unpaidCents)
+      : { debts: debtsOfRaisedRow(row, links, bySlice), madeCents: [...bySlice.values()].reduce((sum, cents) => sum + cents, 0), lapsedCents: 0 };
+    return { row, state, record, debts: debts.map((debt) => ({ ...debt, place: placeOf(row.id, debt.makers) })), made, lapsed };
   });
   const sumOf = (cents: ReadonlyArray<{ amountCents: number }>) => cents.reduce((sum, each) => sum + each.amountCents, 0);
   const debtsOff = (rowId: string, onRest: boolean) => sumOf(owing.filter(({ row }) => restKind.has(row.id) === onRest).flatMap(({ row, debts }) => debts.filter(({ makers }) => makers[0] === rowId && !paidByBankFirst(row.id, rowId))));
@@ -298,12 +305,13 @@ async function readSinceClosed(
   const parts: FailedLaterCardRefund[] = [];
   const stillOwed: Array<NonNullable<PaidAnotherWayClose["stillOwed"]>> = [];
   let madeCents = paidAnotherWay.reduce((sum, { row }) => sum + madeOf(row), 0) + sumOf(owing.flatMap(({ debts }) => debts).filter(({ place }) => place?.first && place.root.record));
-  for (const { row, state, record, debts, made } of owing) {
+  for (const { row, state, record, debts, made, lapsed } of owing) {
     const places = debts.flatMap(({ place }) => place ?? []);
     if (places.length === 0) continue;
-    // The row from its front (`debtsOfRaisedRow`): what the card made of it, what moved on with a refund that failed too, what is
-    // its own to say (owed, or closed), and what a part close or an Undo carried off it. Each but the last two is told where it went.
-    const behind = made + debtsOff(row.id, false);
+    // The row from its front (`debtsOfRaisedRow`): what the card made of it, what moved on with a refund that failed too, what lapsed
+    // since a bank payment closed it (`rowAtBankClose`), what is its own to say (owed, or closed), and what a part close or an Undo
+    // carried off it. What moved on or was carried off is told where it went.
+    const behind = made + debtsOff(row.id, false) + lapsed;
     const main = Math.max(0, row.amountCents - behind - debtsOff(row.id, true));
     const told = record ? paidAnotherWayCloseCents(record, main) : undefined;
     for (const { root, head, inClose, dated } of places.filter((place, index) => places.findIndex((each) => each.root === place.root && each.head === place.head) === index)) {
@@ -323,6 +331,8 @@ async function readSinceClosed(
       }
       // Paid by card on a row still open for the rest, or closed by a bank payment of the rest: a part of its own, made.
       tell({ amountCents: card, state: "settled" });
+      // Neither owed nor made, as a rest closed with no record is.
+      tell({ amountCents: ours(behind - lapsed, lapsed), state: "paid-another-way", paidBackCents: 0, unpaidCents: 0 });
       if (told) tell({ amountCents: own, state, paidBackCents: ours(behind, told.paidBackCents), unpaidCents: ours(behind + main - told.unpaidCents, told.unpaidCents) });
       else tell(state === "settled" ? { amountCents: own, state: "paid-another-way", paidBackCents: 0, unpaidCents: 0 } : { amountCents: own, state });
     }

@@ -375,6 +375,19 @@ describe("readCancelledCardRefund tells only the cancel's part of a row that owe
     }
   });
 
+  it.each([["cancel's", 9_000, 2_000], ["edit's", 2_000, 9_000]])("MUTATION: a refund no officer was asked about yet had paid the %s debt when the bank paid the other, and has failed since", async (whose, cents, paid) => {
+    closes({ "op-fl-re_hand": { amountCents: paid, raisedAmountCents: paid } });
+    for (const row of [owing(CANCEL, null, EDIT, null, closedRow), owing(EDIT, null, CANCEL, null, closedRow)]) {
+      expect(await told([row], [again("re_asked", cents, "failed")])).toEqual([{ amountCents: 9_000, state: "paid-another-way", paidBackCents: whose === "edit's" ? 9_000 : 0, unpaidCents: 0 }]);
+    }
+  });
+
+  it("MUTATION: the cancel's own mark says that refund paid it, whatever other row closed by bank before it is marked too", async () => {
+    closes({ "op-fl-re_older": { amountCents: 2_000, raisedAmountCents: 2_000 } });
+    const older = failedLaterRow("re_older", { amountCents: 2_000, allocationPlan: [of("op-edit", 2_000, { madeRefundId: "re_hand" })], ...closedRow, succeededAt: new Date(MADE.getTime() - 1_000) });
+    expect(await told([both(), older], [])).toEqual([{ amountCents: 9_000, state: "on-its-way" }]);
+  });
+
   it("MUTATION: with no bank payment, a refund recorded just after its row closed and then failed is owed on the next row", async () => {
     const row = owing(CANCEL, "re_mine", EDIT, "re_edit", closedRow);
     const late = { ...again("re_mine", 9_000, "failed"), createdAt: new Date(RETRIED.getTime() + 1_000), stripeCreatedAt: RETRIED };
@@ -625,7 +638,7 @@ describe("readCancelledCardRefund tells a part whose dashboard-refund match was 
     ]);
   });
 
-  it("MUTATION: once a bank payment closed that row, our own late refund marked there takes nothing off it; failed too, it is told after it", async () => {
+  it("MUTATION: once a bank payment closed that row, our own late refund marked there takes nothing off it, and failed too it is not told again", async () => {
     const LATE = new Date("2026-06-29T00:00:00.000Z");
     const paid = owedAgain({ ...closedAgain, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, undoneRefundId: "re_dash", madeRefundId: "re_own" }] });
     const own = (status: string) => ({ ...refund("re_own", status, LATE), stripeCreatedAt: MADE });
@@ -634,9 +647,14 @@ describe("readCancelledCardRefund tells a part whose dashboard-refund match was 
     undoneRows(cancelRow(undone), [], [paid], [refund("re_dash", "succeeded"), own("succeeded")], bank);
     expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([byBank]);
 
-    // The narrative gives what the event dated to the first part that tells it (`lessFailedLater`).
     const failure = failedLaterRow("re_own", { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, madeByOperationId: "op-cancel" }] });
     undoneRows(cancelRow(undone), [failure], [paid], [refund("re_dash", "succeeded"), own("failed")], bank);
-    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([byBank, { amountCents: 9_000, state: "stalled" }]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([byBank]);
+    // Beside a part of the cancel's row that the card had made, which is still on the card.
+    const part = [{ paymentTransactionId: "txn-1", amountCents: 5_000, owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_kept" }];
+    const again = owedAgain({ ...closedAgain, amountCents: 5_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 5_000, undoneRefundId: "re_dash", madeRefundId: "re_own" }] });
+    const held = failedLaterRow("re_own", { amountCents: 5_000, attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 5_000, madeByOperationId: "op-cancel" }] });
+    undoneRows(cancelRow(part), [held], [again], [refund("re_dash", "succeeded", MADE, 5_000), refund("re_kept", "succeeded", MADE, 4_000), { ...own("failed"), amountCents: 5_000 }], { "op-again": { amountCents: 5_000, raisedAmountCents: 5_000 } });
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ ...byBank, amountCents: 5_000, paidBackCents: 5_000 }]);
   });
 });

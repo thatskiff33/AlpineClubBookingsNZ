@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { failedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
 import { planPaidBy, planWithoutRefund, raisedDebtKey } from "@/lib/card-refund-part-repaid";
-import { centsMadeBySlice, centsMovedOn, centsOnDebts, debtsOfRaisedRow, slicesOwingAgain, type RaisedDebt } from "@/lib/card-refund-raised-debts";
+import { centsMadeBySlice, centsMovedOn, centsOnDebts, debtsOfRaisedRow, rowAtBankClose, slicesOwingAgain, type RaisedDebt } from "@/lib/card-refund-raised-debts";
 import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
 import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { onOwnKeys } from "@/lib/refund-slice-retry-key";
@@ -138,6 +138,45 @@ describe("the debts a row owes and the rows each came through", () => {
     expect(centsMadeBySlice(late, { ...raised, id: "another" })).toEqual(new Map());
     expect(centsMadeBySlice(undefined, raised)).toEqual(new Map());
     expect(debtsOfRaisedRow(raised, { rows: [raised], payment: inTime, carriedFrom: new Map() }, centsMadeBySlice(inTime, raised)).map(({ amountCents, made }) => [amountCents, made])).toEqual([[2_000, true], [8_000, undefined]]);
+  });
+
+  describe("as the bank payment that closed it found it", () => {
+    const [RAISED, BEFORE, CLOSED, LATE] = [20, 24, 25, 26].map((day) => new Date(`2026-06-${day}T00:00:00.000Z`));
+    // Each debt on a charge of its own, so each refund can fill only one.
+    const on = (charge: string, amountCents: number, over: Partial<RefundAllocationSlice> = {}) => slice(amountCents, { paymentTransactionId: charge, madeByOperationId: "first", ...over });
+    const refund = (charge: string, amountCents: number, status = "failed", createdAt = BEFORE) =>
+      ({ stripeRefundId: `re_${charge}`, paymentTransactionId: charge, amountCents, status, stripeCreatedAt: BEFORE, createdAt });
+    const find = (plan: RefundAllocationSlice[], refunds: Array<ReturnType<typeof refund>>, saidCents: number, others: Row[] = [], carriedFrom = new Map<string, string>()) => {
+      const operation = { type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", attempts: 5, stripeKeyPrefix: null, bookingId: "b-1", paymentTransactionId: null, createdAt: RAISED };
+      const raised = { ...raisedFor(X, plan), ...operation, succeededAt: CLOSED };
+      const rows = [raised, ...others.map((other) => ({ ...other, ...operation, createdAt: LATE }))];
+      const { debts, ...cents } = rowAtBankClose(raised, { rows, payment: { id: "p-1", refundedAmountCents: 0, dashboardRefundAnswers: [], transactions: [], recoveryOperations: rows, refunds } as never, carriedFrom }, saidCents);
+      return { ...cents, debts: debts.map(({ amountCents, made, moved, lapsed }) => [amountCents, made ? "made" : moved ? "moved" : lapsed ? "lapsed" : "unpaid"]) };
+    };
+
+    it("MUTATION: what its record, the card, a refund that failed again and what was carried off it leave unexplained had been paid by a refund that failed since", () => {
+      const plan = [on("bank", 1_000), on("carried", 3_000), on("asked", 800), on("again", 400, { madeRefundId: "re_again" }), on("card", 200)];
+      const refunds = [refund("bank", 1_000), refund("carried", 3_000), refund("asked", 800), refund("again", 400), refund("card", 200, "succeeded")];
+      const rest = row("rest", [slice(3_000)], buildCardRefundStillOwedRecoveryKey("close"));
+      expect(find(plan, refunds, 1_000, [raisedFor("re_again", [slice(400)]), rest], new Map([[rest.idempotencyKey, `raised-${X}`]]))).toEqual({
+        madeCents: 200, lapsedCents: 800, debts: [[200, "made"], [400, "moved"], [800, "lapsed"], [1_000, "unpaid"], [3_000, "unpaid"]],
+      });
+    });
+
+    it("MUTATION: several can have, the largest that fits first, and none that does not", () => {
+      const plan = [on("bank", 1_000), on("one", 800), on("two", 700), on("three", 500)];
+      const failed = [refund("three", 500), refund("two", 700), refund("one", 800)];
+      const read = (saidCents: number) => find(plan, failed, saidCents).debts.filter(([, was]) => was === "lapsed").map(([cents]) => cents);
+      expect(read(2_200)).toEqual([800]);
+      expect(read(1_500)).toEqual([800, 700]);
+      expect(read(3_000)).toEqual([]);
+    });
+
+    it("MUTATION: not one this app first recorded after the close, nor one a row was raised for", () => {
+      const plan = [on("bank", 1_000), on("one", 800)];
+      expect(find(plan, [refund("one", 800, "failed", LATE)], 1_000).lapsedCents).toBe(0);
+      expect(find(plan, [refund("one", 800)], 1_000, [raisedFor("re_one", [slice(800)])]).lapsedCents).toBe(0);
+    });
   });
 
   it("ends where two rows name each other, and has no chain where no row made the refund", () => {

@@ -1055,6 +1055,23 @@ describe("a failed refund that had paid more than this appeal", () => {
     expect(await read([FIRST, SECOND], { operations: [...both, raised({ ...ended, allocationPlan: plan }), raisedAgain("one", 8_000, ended)], refunds, tasks })).toEqual([[3_000, 0, 5_000], [2_000, 0, 0]]);
   });
 
+  it.each([["first", 8_000, 2_000, [0, 0, 0], [2_000, 0, 0]], ["second", 2_000, 8_000, [8_000, 0, 0], [0, 0, 0]]] as const)("MUTATION: a refund no officer was asked about yet had paid the %s when the bank paid the other, and has failed since: the bank paid the other still", async (_which, cents, paid, one, two) => {
+    const before = new Date(AT.getTime() - 1_000);
+    // Another failed refund, which the close's own record has no room for, was never counted there.
+    const refunds = [gone, { ...byCard("asked", cents, "failed"), stripeCreatedAt: before, createdAt: before }, { ...byCard("other", 5_000, "failed"), stripeCreatedAt: before, createdAt: before }];
+    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: paid, raisedAmountCents: paid }];
+    expect(await read([FIRST, SECOND], { operations: [...both, raised({ ...ended, createdAt: before })], refunds, tasks })).toEqual([one, two]);
+  });
+
+  it("MUTATION: a refund only a third approval's audit asked for paid none of the row the bank closed", async () => {
+    const earlier = (seconds: number) => new Date(AT.getTime() - seconds * 1_000);
+    const plan = [owes(8_000)];
+    const audits = [{ targetId: "rq-3", createdAt: AT, metadata: { bankTransferCents: 0, cardRefundQueued: false, cardRefundUnqueued: { attemptedAt: earlier(5).toISOString(), plan } } }];
+    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 8_500, raisedAmountCents: 10_000 }];
+    const refunds = [gone, { ...byCard("third", 8_000), stripeCreatedAt: earlier(2), createdAt: earlier(2) }];
+    expect(await read([FIRST, SECOND, { ...FIRST, id: "rq-3" }], { operations: [...both, raised({ ...ended, createdAt: earlier(9) })], refunds, tasks, audits, refundedAmountCents: 8_000 })).toEqual([[8_000, 0, 0], [500, 0, 1_500], [8_000, 0, 0]]);
+  });
+
   // The row closed with $10.00 of the first's debt paid by bank and the rest left owed, on a row of its own: $70.00 and $20.00.
   describe("on what a part close left owed", () => {
     const partClose = { id: "close", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 1_000, raisedAmountCents: 1_000 };
