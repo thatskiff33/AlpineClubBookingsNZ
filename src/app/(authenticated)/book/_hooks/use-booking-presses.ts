@@ -8,18 +8,22 @@ import {
   lateSuccess,
   partyInWords,
   stayInWords,
+  openingEarlier,
   stillWaitingForEarlier,
   type BookingPressAction,
 } from "@/lib/late-booking-answer";
 
 /**
- * The way on when a request never answers. A reload frees the buttons and brings
- * back the kept work with the same press key, so a press then finds the booking
- * if it was made after all (`INV-PAY-182`). My Bookings comes first, because a
- * page that replaces a request keeps neither.
+ * The way on when a request never answers. Opening Book a Stay again frees the
+ * buttons, and brings back kept work with the same press key, so a press then
+ * finds the booking if it was made after all (`INV-PAY-182`). Not a reload: the
+ * address of a Join Work Party visit starts that visit afresh, with only the key.
  */
-const IF_NONE_COMES =
-  "If none comes within a few minutes, open My Bookings to see whether it was made, then reload this page and go on from there.";
+const LOOK_FIRST = "If none comes within a few minutes, open My Bookings in this tab to see whether it was made.";
+const OPEN_AGAIN = {
+  kept: "If it was not, open Book a Stay again from there and your changed booking comes back.",
+  notKept: "If it was not, open Book a Stay again from there. What you changed here is not kept, so you will have to enter it again.",
+};
 
 /** What the page is told about a booking it no longer shows. A new object each time, so the same words said twice are two. */
 export interface LateAnswer {
@@ -38,8 +42,8 @@ export interface BookingPress {
   /** The same words, for a booking that opens on its own page. */
   madeInWords: string;
   sentInWords: string;
-  /** The press has been answered, or never will be. */
-  ended: () => void;
+  /** The press has been answered. `opening`: with a booking, whose own page is loading while the buttons stay off. */
+  ended: (opening: boolean) => void;
 }
 
 /**
@@ -59,6 +63,8 @@ export function useBookingPresses<Quote>(
     lodgeName: string | null;
     quote: Quote | null;
   },
+  /** Would opening the page again bring the member's work back? */
+  isKeepingWork: () => boolean,
 ) {
   const format = useClubFormat();
   const [lateAnswer, setLateAnswer] = useState<LateAnswer | null>(null);
@@ -69,7 +75,11 @@ export function useBookingPresses<Quote>(
     const bookedFor = partyInWords(shown.guests);
     const stay = stayInWords(shown.checkIn, shown.checkOut, shown.lodgeName, format);
     const made = lateSuccess(action, bookedFor, stay);
-    const pressed = { quote: shown.quote, message: `${stillWaitingForEarlier(action, bookedFor)} ${IF_NONE_COMES}` };
+    const waitingWords = stillWaitingForEarlier(action, bookedFor, "book, join the waitlist or save");
+    const pressed = {
+      quote: shown.quote,
+      message: `${waitingWords} ${LOOK_FIRST} ${isKeepingWork() ? OPEN_AGAIN.kept : OPEN_AGAIN.notKept}`,
+    };
     setLateAnswer(null);
     // A request holds none of the booking buttons, so none of them waits for it.
     if (action !== "request") setWaiting(pressed);
@@ -80,7 +90,11 @@ export function useBookingPresses<Quote>(
       tellLateBooking: () => setLateAnswer({ message: made, earlierBookingId: null }),
       madeInWords: made,
       sentInWords: lateRequestSent(bookedFor, stay),
-      ended: () => setWaiting((current) => (current === pressed ? null : current)),
+      ended: (opening) =>
+        setWaiting((current) => {
+          if (current !== pressed) return current;
+          return opening ? { ...pressed, message: openingEarlier(action, bookedFor) } : null;
+        }),
     };
   }
 

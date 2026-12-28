@@ -826,10 +826,6 @@ describe("the booking wizard keeps the member's work in this tab (#4950)", () =>
 });
 
 /**
- * ALP-1234: the check that runs on return can fail while the dates are still
- * good. The way on is to choose the same dates again, and that is not a new stay.
- */
-/**
  * ALP-1163: work kept at the review is priced again by itself once the family
  * list loads. The guests step is live meanwhile, so the member can get there first.
  */
@@ -920,6 +916,10 @@ describe("kept work that had reached the review, when the member presses Continu
   });
 });
 
+/**
+ * ALP-1234: the check that runs on return can fail while the dates are still
+ * good. The way on is to choose the same dates again, and that is not a new stay.
+ */
 describe("choosing the same dates again after the check on return failed (ALP-1234)", () => {
   const PER_GUEST_DATES = savedWork({
     step: "review",

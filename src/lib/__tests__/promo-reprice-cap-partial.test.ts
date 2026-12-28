@@ -35,7 +35,6 @@ import {
 } from "@/lib/booking-money-lines";
 import {
   describePromoCapCoverage,
-  joinNames,
   promoCapCoverageMessage,
 } from "../promo-cap-coverage";
 import {
@@ -45,6 +44,7 @@ import {
   type PromoApplicationSubject,
 } from "../promo";
 import { requireCalendarDate } from "@/lib/club-time";
+import { joinNames } from "@/lib/join-names";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 // #3123 — the transaction-bound promo and refund helpers take the CLUB's

@@ -219,6 +219,9 @@ export function useWizardWorkPersistence({
     setRestoredWorkNotice(null);
   }, []);
 
+  /** False on a visit that keeps nothing, and once the work has left the wizard. */
+  const isKeepingWork = useCallback(() => enabled && !stoppedRef.current, [enabled]);
+
   /**
    * The restored dates were refused by the date check that runs on return, so
    * the notice must say the dates went, not that the work came back whole.
@@ -243,6 +246,7 @@ export function useWizardWorkPersistence({
     readAttemptKey,
     keepAttemptKey,
     stopKeepingWork,
+    isKeepingWork,
     startAgain,
   };
 }

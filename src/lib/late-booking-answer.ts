@@ -1,4 +1,5 @@
 import { formatStayDateOrNull, type ClubDateFormat } from "@/lib/club-time";
+import { joinNames } from "@/lib/join-names";
 
 /**
  * What a booking page says when an answer lands after the booking on it has
@@ -41,14 +42,13 @@ export function stayInWords(
   return lodgeName === null ? nights : `${nights} at ${lodgeName}`;
 }
 
-const NAME_LIST = new Intl.ListFormat("en-NZ", { type: "conjunction" });
 const MOST_NAMES = 3;
 
 /** Names, not a count: a party with one guest swapped for another is the same size. */
 export function partyInWords(guests: ReadonlyArray<{ firstName: string; lastName: string }>): string {
   const names = guests.map(({ firstName, lastName }) => `${firstName} ${lastName}`.trim());
-  if (names.length <= MOST_NAMES) return NAME_LIST.format(names);
-  return NAME_LIST.format([...names.slice(0, MOST_NAMES - 1), `${names.length - MOST_NAMES + 1} others`]);
+  if (names.length <= MOST_NAMES) return joinNames(names);
+  return joinNames([...names.slice(0, MOST_NAMES - 1), `${names.length - MOST_NAMES + 1} others`]);
 }
 
 /**
@@ -62,9 +62,17 @@ export function lateRefusal(message: string, action: BookingPressAction, bookedF
   return `The page has changed since you tried to ${tried} for ${bookedFor}, ${stay}, and its buttons act on what it shows now. About that ${it}: ${message}`;
 }
 
-/** Why the buttons of the booking on the page do nothing while an earlier press is unanswered. */
-export function stillWaitingForEarlier(action: BookingPressAction, bookedFor: string): string {
-  return `Still waiting for an answer about the earlier ${PRESS_WORDS[action].it} for ${bookedFor}. You cannot confirm or save this one until it arrives.`;
+/**
+ * Why the buttons of the booking on the page do nothing while an earlier press is
+ * unanswered. `held` is what they would do, which is not the same on every page.
+ */
+export function stillWaitingForEarlier(action: BookingPressAction, bookedFor: string, held = "confirm or save"): string {
+  return `Still waiting for an answer about the earlier ${PRESS_WORDS[action].it} for ${bookedFor}. You cannot ${held} this one until it arrives.`;
+}
+
+/** In its place once the answer has come and the earlier booking is about to open. */
+export function openingEarlier(action: BookingPressAction, bookedFor: string): string {
+  return `Opening the earlier ${PRESS_WORDS[action].it} for ${bookedFor}.`;
 }
 
 /**

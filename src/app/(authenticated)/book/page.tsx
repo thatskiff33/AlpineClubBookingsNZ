@@ -186,6 +186,8 @@ export default function BookPage() {
     />
   );
 
+  /** A press is unanswered, so no other can be made. */
+  const held = submitting || savingDraft || joiningWaitlist;
   const exceptionOffered = exceptionOffer !== null;
   const hasErrorActions = hasWizardErrorActions({
     lodgeUnresolved,
@@ -382,9 +384,10 @@ export default function BookPage() {
         alternateLodges={waitlistAlternateLodges}
         handleJoinWaitlist={handleJoinWaitlist}
         joiningWaitlist={joiningWaitlist}
+        held={held}
       />
 
-      <LateAnswerNotice answer={lateAnswer} />
+      <LateAnswerNotice answer={lateAnswer} step={step} />
 
       <BookingProgress step={step} requiresAdminReview={requiresAdminReviewLocal} />
 
@@ -517,7 +520,7 @@ export default function BookPage() {
           setStep={setStep}
           handleSaveAsDraft={handleSaveAsDraft}
           handleSubmit={handleSubmit}
-          held={submitting || savingDraft || joiningWaitlist}
+          held={held}
           // Only the booking that was pressed for says it is being made.
           submitting={submitting && waitingForEarlier === null}
           savingDraft={savingDraft && waitingForEarlier === null}

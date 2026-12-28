@@ -15,9 +15,10 @@ const MEMBER = { firstName: "Alex", lastName: "Member", ageTier: "ADULT", isMemb
 const VISITOR = { firstName: "Robin", lastName: "Visitor", ageTier: "ADULT", isMember: false }
 
 const push = vi.hoisted(() => vi.fn())
+const address = vi.hoisted(() => ({ query: "" }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(address.query),
 }))
 vi.mock("next-auth/react", () => ({
   useSession: () => ({ data: { user: { id: "member-1", role: "MEMBER", accessRoles: [] } } }),
@@ -30,7 +31,9 @@ vi.mock("@/components/booking-calendar", () => ({
   BookingCalendar: ({ onDateSelect }: { onDateSelect: (checkIn: string, checkOut: string) => void }) => (
     <>
       <button onClick={() => onDateSelect("2026-08-10", "2026-08-12")}>Two nights</button>
-      <button onClick={() => onDateSelect("2026-08-10", "2026-08-13")}>Three nights</button>
+      <button aria-pressed={false} onClick={() => onDateSelect("2026-08-10", "2026-08-13")}>
+        Three nights
+      </button>
     </>
   ),
 }))
@@ -39,6 +42,12 @@ vi.mock("@/components/guest-form", () => ({
     <>
       <button onClick={() => onGuestsChange([MEMBER])}>One guest</button>
       <button onClick={() => onGuestsChange([MEMBER, VISITOR])}>Two guests</button>
+      <input aria-label="First name" />
+      <select aria-label="Age" />
+      <input aria-label="Date In" type="date" />
+      <div role="listbox">
+        <div role="option" aria-selected={false} aria-label="An open choice" tabIndex={-1} />
+      </div>
     </>
   ),
 }))
@@ -89,6 +98,7 @@ const nightsOf = (stay: { checkIn: string; checkOut: string }) =>
   Number(stay.checkOut.slice(-2)) - Number(stay.checkIn.slice(-2))
 
 beforeEach(() => {
+  address.query = ""
   sent = []
   answers = []
   quoteAnswers = []
@@ -126,6 +136,10 @@ beforeEach(() => {
       if (url.includes("/api/member/subscription-status")) return Response.json({ status: "PAID" })
       if (url.includes("/api/members/family")) return Response.json({ familyMembers: [] })
       if (url.includes("/api/booking-messages")) return Response.json({ messages: {} })
+      if (url.includes("/api/work-parties/wp-1")) {
+        const join = { checkIn: "2026-08-10", checkOut: "2026-08-12" }
+        return Response.json({ workParty: { id: "wp-1", name: "Spring Working Bee", lodgeId: null, join } })
+      }
       if (url.includes("/api/work-parties/active")) return Response.json({ events: [] })
       if (url.includes("/api/promo-codes/available")) return Response.json([])
       return Response.json({}, { status: 404 })
@@ -243,6 +257,47 @@ describe("a refusal that arrives after the booking has changed (ALP-1163)", () =
     expect(earlierNotice()).toHaveTextContent("Not this weekend.")
     expect(errorBox()).toHaveTextContent("Robin cannot be priced.")
     expect(errorBox()).not.toHaveTextContent("Not this weekend.")
+  })
+
+  it.each(["First name", "Age", "Date In", "An open choice"])(
+    "is read out, and leaves the member in the field they are filling in: %s",
+    async (label) => {
+      const release = await pressThenAddGuest(CONFIRM)
+      act(() => screen.getByLabelText(label).focus())
+      answers.push(refused("Not this weekend."))
+      await release()
+      expect(screen.getByLabelText(label)).toHaveFocus()
+      expect(earlierNotice()!.parentElement).toHaveAttribute("role", "status")
+
+      // It is above the step, so moving on brings them to it, once.
+      await press("Continue")
+      await screen.findByText("Total")
+      await waitFor(() => expect(earlierNotice()).toHaveFocus())
+    },
+  )
+
+  it("leaves a member choosing dates in the calendar", async () => {
+    const release = await pressThenAddGuest(CONFIRM)
+    await press("Back")
+    const day = await screen.findByRole("button", { name: "Three nights" })
+    act(() => day.focus())
+    answers.push(refused("Not this weekend."))
+    await release()
+    expect(day).toHaveFocus()
+    expect(earlierNotice()).toHaveTextContent("Not this weekend.")
+  })
+
+  it("takes focus only once: a later step does not go back to it", async () => {
+    const release = await pressThenAddGuest(CONFIRM)
+    answers.push(refused("Not this weekend."))
+    await release()
+    expect(earlierNotice()).toHaveFocus()
+    act(() => earlierNotice()!.blur())
+    await press("Continue")
+    await screen.findByText("Total")
+    // Focus moves a turn after the step is drawn, so let that turn pass.
+    await act(async () => {})
+    expect(earlierNotice()).not.toHaveFocus()
   })
 
   it("still offers the booking an earlier press made", async () => {
@@ -371,6 +426,20 @@ describe("a full lodge (ALP-1163)", () => {
     )
   })
 
+  it("cannot be joined from the card while a draft is being saved", async () => {
+    await reachReview()
+    answers.push(full)
+    await press(CONFIRM)
+    await screen.findByRole("button", { name: "Join Waitlist" })
+    const release = holdNext("/api/bookings")
+    await press(DRAFT)
+    expect(button("Join Waitlist")).toBeDisabled()
+    answers.push(refused("Not this weekend."))
+    await release()
+    expect(button("Join Waitlist")).toBeEnabled()
+    expect(sent).toHaveLength(2)
+  })
+
   it("tells a late waitlist refusal about the party it was pressed for", async () => {
     await reachReview()
     answers.push(full)
@@ -468,7 +537,9 @@ describe("a booking that WAS made after the page changed (ALP-1163)", () => {
 
 describe("while the earlier press is unanswered (ALP-1163)", () => {
   const waitingFor = (it: string) =>
-    `Still waiting for an answer about the earlier ${it} for Alex Member. You cannot confirm or save this one until it arrives. If none comes within a few minutes, open My Bookings to see whether it was made, then reload this page and go on from there.`
+    `Still waiting for an answer about the earlier ${it} for Alex Member. You cannot book, join the waitlist or save this one until it arrives. If none comes within a few minutes, open My Bookings in this tab to see whether it was made. If it was not, open Book a Stay again from there`
+  const COMES_BACK = " and your changed booking comes back."
+  const NOT_KEPT = ". What you changed here is not kept, so you will have to enter it again."
 
   it.each([
     [CONFIRM, "booking"],
@@ -481,22 +552,40 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     expect(button(CONFIRM)).toBeDisabled()
     expect(button(DRAFT)).toBeDisabled()
     expect(button("Back")).toBeEnabled()
-    expect(screen.getByText(waitingFor(it))).toBeInTheDocument()
+    expect(screen.getByText(waitingFor(it) + COMES_BACK)).toBeInTheDocument()
 
     answers.push(refused("Not this weekend."))
     await release()
-    expect(screen.queryByText(waitingFor(it))).not.toBeInTheDocument()
+    expect(screen.queryByText(/Still waiting for an answer/)).not.toBeInTheDocument()
     expect(button(CONFIRM)).toBeEnabled()
     expect(button(DRAFT)).toBeEnabled()
   })
 
-  it("lets a member whose press is never answered reload and go on with their change", async () => {
-    await pressThenAddGuest(CONFIRM)
-    await press("Continue")
-    await screen.findByText(waitingFor("booking"))
-
+  /** The page has gone, as it does when the member opens My Bookings, and they open Book a Stay from there. */
+  function openAgainFromMyBookings() {
     cleanup()
+    address.query = ""
     render(<BookPage />)
+  }
+
+  it.each([
+    ["a plain visit", ""],
+    ["a Join Work Party visit", "workParty=wp-1"],
+  ])("a member whose press is never answered goes on with their change by way of My Bookings: %s", async (_name, query) => {
+    address.query = query
+    render(<BookPage />)
+    if (!query) await press("Two nights")
+    await press("One guest")
+    await press("Continue")
+    await screen.findByText("Total")
+    holdNext("/api/bookings")
+    await press(CONFIRM)
+    await press("Back")
+    await press("Two guests")
+    await press("Continue")
+    await screen.findByText(waitingFor("booking") + COMES_BACK)
+
+    openAgainFromMyBookings()
     expect((await screen.findByText("Total")).parentElement).toHaveTextContent("$400.00")
     expect(screen.queryByText(/Still waiting for an answer/)).not.toBeInTheDocument()
     answers.push(refused("Not this weekend."))
@@ -505,6 +594,48 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     expect(sent[1].guests).toHaveLength(2)
     // The same key, so the server can find the first booking if it was made after all.
     expect(sent[1].attempt.key).toBe(sent[0].attempt.key)
+  })
+
+  it("says so where the change cannot come back: a visit that replaces a request", async () => {
+    address.query = "replaceRequest=req-1"
+    await pressThenAddGuest(CONFIRM)
+    await press("Continue")
+    await screen.findByText(waitingFor("booking") + NOT_KEPT)
+
+    openAgainFromMyBookings()
+    await screen.findByRole("button", { name: "Two nights" })
+    expect(screen.queryByText("Total")).not.toBeInTheDocument()
+    expect(window.sessionStorage.getItem("booking-wizard-work") ?? "").not.toContain("Robin")
+  })
+
+  it.each([
+    [CONFIRM, "PENDING", "booking"],
+    [DRAFT, "DRAFT", "draft"],
+  ])("says the earlier one is opening, not that this one is being made: %s", async (name, status, it) => {
+    const release = await pressThenAddGuest(name)
+    await press("Continue")
+    await screen.findByText("Total")
+    answers.push(saved(status))
+    await release()
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(`Opening the earlier ${it} for Alex Member.`)).toBeInTheDocument()
+    expect(button(CONFIRM)).toBeDisabled()
+    expect(button(DRAFT)).toBeDisabled()
+  })
+
+  it("says the same of an earlier waitlist press", async () => {
+    await reachReview()
+    answers.push(full)
+    await press(CONFIRM)
+    await screen.findByRole("button", { name: "Join Waitlist" })
+    const release = holdNext("/api/bookings")
+    await press("Join Waitlist")
+    await press("Back")
+    await press("Continue")
+    await screen.findByText(waitingFor("booking") + COMES_BACK)
+    answers.push(saved("WAITLISTED"))
+    await release()
+    expect(screen.getByText("Opening the earlier booking for Alex Member.")).toBeInTheDocument()
   })
 
   it.each([

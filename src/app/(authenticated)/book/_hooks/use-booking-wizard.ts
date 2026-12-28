@@ -1009,7 +1009,7 @@ export function useBookingWizard() {
     checkOut,
     lodgeName: (lodges.length > 1 && selectedLodge?.name) || null,
     quote: priceQuote,
-  });
+  }, workPersistence.isKeepingWork);
 
   useEffect(() => {
     fetch("/api/booking-messages")
@@ -1985,7 +1985,7 @@ export function useBookingWizard() {
     } finally {
       // Held through `router.push` so the button cannot be pressed twice while
       // the booking page loads; every other ending hands it back (#4942).
-      press.ended();
+      press.ended(navigating);
       if (!navigating) setSubmitting(false);
     }
   }
@@ -2041,7 +2041,7 @@ export function useBookingWizard() {
     } catch {
       tellUnconfirmed(press, WAITLIST_UNVERIFIED_MESSAGE);
     } finally {
-      press.ended();
+      press.ended(navigating);
       if (!navigating) setJoiningWaitlist(false);
     }
   }
@@ -2089,7 +2089,7 @@ export function useBookingWizard() {
     } catch {
       tellUnconfirmed(press, DRAFT_UNVERIFIED_MESSAGE);
     } finally {
-      press.ended();
+      press.ended(navigating);
       if (!navigating) setSavingDraft(false);
     }
   }

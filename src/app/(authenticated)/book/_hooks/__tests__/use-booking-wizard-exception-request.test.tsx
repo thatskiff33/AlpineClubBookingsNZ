@@ -625,6 +625,18 @@ describe("booking wizard — a request answered after the booking has changed", 
     expect(result.current.error).toBe(before);
   });
 
+  it("does not promise the changed booking back once a request sent in time has ended the keeping", async () => {
+    const answers: Array<Response | Promise<Response>> = [jsonResponse(MIN_STAY_REFUSAL, false, 400), new Promise<Response>(() => {})];
+    // The second press is never answered.
+    const { result } = await seatedWizard({ create: () => answers.shift() as Response, request: REQUEST_CREATED });
+    await act(async () => result.current.handleSubmit());
+    await act(async () => void (await result.current.submitExceptionRequest({ memberMessage: "Back for work.", supersedeRequestId: null })));
+    act(() => void result.current.handleSubmit());
+    act(() => result.current.setStep("guests"));
+    await act(async () => result.current.handleGuestsDone());
+    expect(result.current.waitingForEarlier).toContain("What you changed here is not kept");
+  });
+
   it("says it was sent, keeps the changed booking and does not offer to send it again", async () => {
     const { result, release } = await sendThenChange();
     const party = result.current.guests;

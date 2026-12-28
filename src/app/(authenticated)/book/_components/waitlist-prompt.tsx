@@ -30,6 +30,7 @@ export function WaitlistPrompt({
   alternateLodges,
   handleJoinWaitlist,
   joiningWaitlist,
+  held,
 }: {
   /** Null while there is nothing to offer. A new object for each refusal. */
   prompt: { fullNights: string[] } | null;
@@ -40,6 +41,8 @@ export function WaitlistPrompt({
   alternateLodges: ReactNode;
   handleJoinWaitlist: () => void;
   joiningWaitlist: boolean;
+  /** Another press is unanswered, so this one cannot be made yet. */
+  held: boolean;
 }) {
   // #4945: the card is drawn above the step indicator, so a member who pressed
   // Continue at the foot of the review step would never see it. Each refused
@@ -115,7 +118,7 @@ export function WaitlistPrompt({
               </Button>
               <Button
                 onClick={handleJoinWaitlist}
-                disabled={joiningWaitlist}
+                disabled={held}
                 className="bg-cat1-9 hover:bg-cat1-9"
               >
                 {joiningWaitlist ? "Joining waitlist..." : "Join Waitlist"}
