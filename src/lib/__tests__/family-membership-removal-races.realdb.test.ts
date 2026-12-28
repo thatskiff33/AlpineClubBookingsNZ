@@ -653,6 +653,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await removed).toBe("saved");
       expect(await claimed).toBe("saved");
       expect(await billedTo(GROUP)).toBeNull();
+      expect(await inFamily(ADULT)).toBe(false);
     });
 
     it("leaves what the foreign key left: that family is billed to nobody, not marked as edited, and no other family changes", async () => {
