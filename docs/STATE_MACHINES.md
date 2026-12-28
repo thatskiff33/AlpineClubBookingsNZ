@@ -6116,8 +6116,10 @@ FAILED refund-note repair claims FAILED only -> RUNNING, with code
   cooldown un-claims never return a marked claim to PENDING
 mark non-replayable on FAILED/PARTIAL only, status-guarded: a retry that
   claimed the row after the officer's read -> 409, nothing written, no audit.
-  A supplementary invoice whose key is PENDING or RUNNING on another row is
-  refused the same way, as the mark would not stop that send (INV-PAY-183)
+  A supplementary invoice's mark is written under its changes' keys and refused
+  the same way where a row of its key is PENDING or RUNNING, or ran meanwhile.
+  Its resolve is refused where any row of the same changes is, or is
+  WAITING_PAYMENT (INV-PAY-183, ALP-1179)
 queued retry (REQUEUE) of an operation marked not replayable -> CANCELLED,
   skipped "not-replayable"; nothing ran
 stale RUNNING (> 15 min) -> FAILED by an officer's Mark failed (one row) or

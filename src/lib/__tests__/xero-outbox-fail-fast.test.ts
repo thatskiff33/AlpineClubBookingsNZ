@@ -32,6 +32,7 @@ type StoredOperation = {
   completedAt: Date | null;
   lastErrorCode: string | null;
   lastErrorMessage: string | null;
+  replayable: boolean;
 };
 
 const mocks = vi.hoisted(() => {
@@ -82,7 +83,7 @@ const mocks = vi.hoisted(() => {
       where,
       data,
     }: {
-      where: { id?: string; status?: unknown; startedAt?: Date | null; manuallyResolvedAt?: null; OR?: Record<string, unknown>[]; AND?: Record<string, unknown>[] };
+      where: { id?: string; status?: unknown; startedAt?: Date | null; manuallyResolvedAt?: null; replayable?: boolean; OR?: Record<string, unknown>[]; AND?: Record<string, unknown>[] };
       data: Partial<StoredOperation>;
     }) => {
       let count = 0;
@@ -90,6 +91,7 @@ const mocks = vi.hoisted(() => {
         if (where.id !== undefined && row.id !== where.id) continue;
         if (!matchesStatus(row.status, where)) continue;
         // #4356: honour the not-a-repair-claim `OR` as Postgres would, NULL included.
+        if (where.replayable !== undefined && row.replayable !== where.replayable) continue;
         if (where.OR && !where.OR.some((branch) => matchesBranch(row, branch))) continue;
         // #4373: and the claim fence (`startedAt`, under `AND`).
         if (where.startedAt !== undefined && !matchesBranch(row, { startedAt: where.startedAt })) continue;
@@ -211,6 +213,7 @@ import {
 import { XeroContactEnvironmentUnknownError } from "@/lib/xero-environment-write-gate";
 import { processQueuedXeroOutboxOperations } from "@/lib/xero-operation-outbox";
 import { NOT_A_XERO_REPAIR_CLAIM } from "@/lib/xero-operation-outcome-guard";
+import { MAY_RUN_AGAIN } from "@/lib/xero-operation-resolution";
 import { RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
 import { namedReversalInvoiceId } from "@/lib/xero-card-refund-reversal-outbox";
 import { ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
@@ -228,6 +231,7 @@ function seedOperation(row: Partial<StoredOperation> & { id: string }) {
     completedAt: null,
     lastErrorCode: null,
     lastErrorMessage: null,
+    replayable: true,
     ...row,
   };
   stored.queueType ??= typeof stored.requestPayload.queueType === "string" ? stored.requestPayload.queueType : null;
@@ -421,7 +425,7 @@ describe("outbox processor fail-fast for all queue types (#1354)", () => {
             {
               // #4373/#4687: RUNNING or self-failed FAILED, only under this dispatch's own claim.
               AND: [{ status: { in: ["RUNNING", "FAILED"] }, startedAt: expect.any(Date) }],
-              manuallyResolvedAt: null,
+              ...MAY_RUN_AGAIN,
               ...NOT_A_XERO_REPAIR_CLAIM,
             },
             { id: "op_refund_1", requestPayload: { equals: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 3000, watermarkCents: 8000 } } },
@@ -480,15 +484,16 @@ describe("outbox processor fail-fast for all queue types (#1354)", () => {
       expect(mocks.rows.get("op_refund_1")).toMatchObject({ status: "RUNNING", startedAt: retryClaimedAt, completedAt: null });
     });
 
-    it("leaves FAILED a row an officer resolved in Xero in the same instant (#3635)", async () => {
+    it.each([
+      ["resolved in Xero (#3635)", { manuallyResolvedAt: new Date("2026-06-30T00:00:00.000Z") }],
+      ["marked non-replayable (ALP-1179)", { replayable: false }],
+    ])("MUTATION: leaves FAILED a row an officer %s in the same instant", async (_which, mark) => {
       queueOneRefundOperation();
       mocks.createXeroCreditNote.mockImplementation(async () => {
         const refusal = new XeroTransientOutageError(120, true);
         await mocks.failXeroSyncOperation(dispatchClaim("op_refund_1"), refusal);
-        // The officer resolves the FAILED row before the hand-back runs.
-        Object.assign(mocks.rows.get("op_refund_1")!, {
-          manuallyResolvedAt: new Date("2026-06-30T00:00:00.000Z"),
-        });
+        // The officer marks the FAILED row before the hand-back runs.
+        Object.assign(mocks.rows.get("op_refund_1")!, mark);
         throw refusal;
       });
 

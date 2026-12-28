@@ -17,7 +17,8 @@ import {
   enqueueXeroSecondSupplementaryInvoiceOperation,
   restatePendingSupplementaryInvoiceAmount,
 } from "@/lib/xero-supplementary-invoice-enqueue";
-import { RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
+import { MARK_BEFORE_RAISING, RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
+import { repeatUnansweredInvoiceForShare } from "@/lib/xero-supplementary-invoice-share-repeat";
 import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 import type { ClubFormat } from "@/lib/club-format";
 import type { UncollectedShareOverride } from "@/lib/edit-financial-review-charge-cancelled";
@@ -288,8 +289,8 @@ export type UncollectedEditReviewChargeCause = "ask-closed" | "ask-not-raised" |
  *     to bill it by hand.
  *   * `withheld` - a second invoice was DELIBERATELY not raised, because one
  *     for the change was on its way, or may already be in Xero, and could still
- *     bill this share (#3193 fix round, ALP-1125; the cases are on
- *     `XeroSupplementaryInvoiceEnqueueOutcome`). Which way it went is not
+ *     bill this share or could not be shown not to (#3193 fix round, ALP-1125;
+ *     the cases are on `XeroSupplementaryInvoiceEnqueueOutcome`). Which way it went is not
  *     knowable here, so the record says what to check rather than what to do.
  *   * `unavailable` - the caller holds no single settled share to bill, so
  *     raising anything would mean inventing a figure. The recovery replay is the
@@ -317,13 +318,17 @@ export type EditReviewSecondAskOutcome =
  * 31 Aug 2026 decision is that it becomes its own ask, a second and separate
  * supplementary invoice for THIS SHARE alone.
  *
- * ONLY `short-sent` BUYS THAT SECOND INVOICE (#3193 fix round). A sent invoice
- * is fixed forever, so adding this share beside it adds exactly what is missing.
- * `short-in-flight` is an invoice nobody can yet say was sent, or for how much,
- * so one beside it could bill this share twice. That refusal therefore takes the
- * recorded-shortfall path instead. The cases, and the worked $310-for-$280
- * sequence, are on `XeroSupplementaryInvoiceEnqueueOutcome`; they are not
- * restated here.
+ * ONLY AN INVOICE KNOWN TO BE SENT BUYS THAT SECOND ONE (#3193 fix round). A
+ * sent invoice is fixed forever, so adding this share beside it adds exactly
+ * what is missing: that is `short-sent`. `short-in-flight` is an invoice nobody
+ * can yet say was sent, or for how much, so one beside it could bill this share
+ * twice. The cases, and the worked $310-for-$280 sequence, are on
+ * `XeroSupplementaryInvoiceEnqueueOutcome`; they are not restated here. One of
+ * them can be settled at once (ALP-1179): where Xero never answered and still
+ * remembers the key, the same invoice is asked for again
+ * (`repeatUnansweredInvoiceForShare`), and where what comes back matches what
+ * was stored it is a sent invoice like any other. Everything else takes the
+ * recorded-shortfall path.
  *
  * THE SHARE, NOT THE TOTAL, is the rest of the safety argument. `short-sent`
  * follows a restate that found nothing restatable and nothing already covering,
@@ -373,17 +378,10 @@ export async function recordShortEditReviewChargeInvoice({
   if (outcome !== "short-sent" && outcome !== "short-in-flight") return false;
 
   // #3193 fix round: an in-flight ask is not evidence that this share went
-  // unbilled, so it buys no second invoice. Docblock above.
-  const secondAsk: EditReviewSecondAskOutcome =
-    outcome === "short-in-flight"
-      ? "withheld"
-      : await raiseSecondEditReviewChargeInvoice({
-          bookingId,
-          bookingModificationId,
-          reviewTaskId,
-          shareCents,
-          createdByMemberId,
-        });
+  // unbilled, so it buys no second invoice, unless a repeat settles it. Docblock above.
+  const share = { bookingModificationId, reviewTaskId, shareCents, createdByMemberId };
+  const knownSent = outcome === "short-sent" || (await repeatUnansweredInvoiceForShare({ ...share, totalCents, format }));
+  const secondAsk: EditReviewSecondAskOutcome = knownSent ? await raiseSecondEditReviewChargeInvoice({ ...share, bookingId }) : "withheld";
 
   if (secondAsk === "raised" && shareCents !== null) {
     await recordSecondEditReviewChargeInvoice({
@@ -622,10 +620,10 @@ export async function recordUncollectedEditReviewChargeShare({
       : secondAsk === "unavailable"
         ? " A second invoice for the difference was NOT raised: the difference cannot be worked out automatically. What the sent invoice bills is in Xero rather than in this record, so the two have to be compared by a person. Do not raise one for the full total - the member has already been invoiced for most of it. Run the booking-vs-Xero repair for this booking, which compares the booking against Xero, and record what was done. If that report shows nothing, compare this booking against Xero by hand: it cannot yet see a booking whose charge came from a review of this kind."
         : secondAskWithheld
-          ? ` No second invoice was raised, and that is deliberate rather than a failure. An invoice for this change was still on its way to Xero, or may already be there from an attempt Xero never answered, and it may yet bill the full amount - so raising a separate one now risks billing this amount twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} Then check the Xero invoices for this booking against the total above: if they already come to that total, nothing is owed. If they fall short, bill the difference by hand. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then would stop a later share joining it. Record what was done.`
+          ? ` No second invoice was raised, and that is deliberate rather than a failure. An invoice for this change was still on its way to Xero, or may already be there from an attempt Xero never answered, and it may yet bill the full amount - so raising a separate one now risks billing this amount twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${MARK_BEFORE_RAISING} Then check the Xero invoices for this booking against the total above, leaving out any invoice raised for a review share settled after this record: if they already come to that total, nothing is owed. If they fall short, bill the difference by hand. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then would stop a later share joining it. Record what was done.`
           : secondAsk === "nothing-to-bill"
             ? " No second invoice was raised because this share is not a positive amount, so there is no difference for one to carry."
-            : " A second invoice for the difference should have been raised automatically and could not be. Raise one by hand for the difference only, and record what was done.";
+            : ` A second invoice for the difference should have been raised automatically and could not be. Raise one by hand for the difference only, and record what was done. ${MARK_BEFORE_RAISING}`;
   logger.warn(
     {
       leg,
@@ -673,7 +671,7 @@ export async function recordUncollectedEditReviewChargeShare({
           : invoiceOwedUnknown
             ? `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. The member has been asked for it. Whether a Xero supplementary invoice was owed for the charge was never recorded, so none was raised - and one may not have been needed: if the booking's main Xero invoice had not yet been sent when the change was made, that invoice bills this charge itself, and adding a supplementary invoice on top would bill the member twice. Do not raise one by hand on the strength of this note. Run the booking-vs-Xero repair for this booking, which compares the booking against Xero and will say whether an invoice is actually missing, and record what was done.`
             : invoiceNeverRaised
-              ? `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. The member has been asked for it, but no Xero supplementary invoice could be raised for the charge at all - so the club's accounts hold no record of it, rather than an out-of-date one. Raise the invoice by hand, or run the booking-vs-Xero repair for this booking, and record what was done.`
+              ? `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. The member has been asked for it, but no Xero supplementary invoice could be raised for the charge at all - so the club's accounts hold no record of it, rather than an out-of-date one. Raise the invoice by hand, or run the booking-vs-Xero repair for this booking, and record what was done. ${MARK_BEFORE_RAISING}`
               : secondAskWithheld
                 ? `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. A Xero supplementary invoice for the change was already on its way, or may already be in Xero, so it could not be raised to include this. It may have gone out at the earlier, smaller figure, or it may have come back to the queue and been raised since - this record cannot tell which. If the member is paying by internet banking that invoice is the ask, so any shortfall is money the club has not asked for; if they are paying by card the card request is correct and it is the Xero invoice that would be short.${secondAskSentence}`
                 : `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. The Xero supplementary invoice for the change had already been sent, so it bills the earlier, smaller figure and could not be raised. If the member is paying by internet banking that invoice is the ask, so this is money the club has not asked for; if they are paying by card the card request is correct and it is the Xero invoice that is short.${secondAskSentence}`),

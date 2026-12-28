@@ -9,8 +9,9 @@
   Where an earlier attempt ran for about 14 minutes or more without an answer, or
   was reset or marked failed while still running, the app no longer sends another
   beside it. Pressing **Retry** under **Xero Operations** then says so and asks you
-  to look in Xero first and raise by hand only what is missing there. Once the full
-  amount is billed, mark every failed operation for that change resolved.
+  to press **Mark non-replayable** on every failed operation for that change, look
+  in Xero, and raise by hand only what is missing there. Once the full amount is
+  billed, mark every failed operation for that change resolved.
 
   A shorter time-out is not covered yet: the app can still send again after one.
   When Xero did not answer in time, look for the document in Xero before you press

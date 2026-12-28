@@ -908,7 +908,11 @@ back and go out later at the full amount.
 
 The same happens where Xero never answered when that invoice was sent. It may
 already be in Xero, so the app queues nothing beside it, however long ago that
-was (ALP-1154).
+was (ALP-1154). For the first 5 minutes the app can ask Xero again for that same
+invoice without raising a second one. An amount that settles in that time makes
+it ask once. If the answer matches what was first sent, the new amount gets its
+own invoice and nobody has to check it (ALP-1179). What must match is listed under
+[Raise an extra invoice by hand](xero.md#raise-an-extra-invoice-by-hand).
 
 So the club does not invoice the extra automatically, and that is deliberate
 rather than an oversight. If it did, and the first invoice then went out at the
@@ -916,18 +920,22 @@ full figure after all, the member would be billed twice for the same change.
 Instead the amount becomes a row in the **Money to settle** card for
 somebody to check.
 
-1. Open the booking's invoices in Xero.
-2. Compare them against the amount on the row. If they already include it,
+1. In **Xero Operations**, find the operations for the same booking change. If
+   one is queued, running or waiting for a card payment, wait for it to finish.
+   Then press **Mark non-replayable** on every failed one, so that none of them
+   can be sent again beside yours. Leave a **PARTIAL** one alone (ALP-1179).
+2. Open the booking's invoices in Xero. Look for one the app sent since, too: the
+   mark does not stop an amount settled later on the same change from being
+   billed at the change's full total.
+3. Compare them against the amount on the row. If they already include it,
    nothing is owed.
-3. If they fall short, raise a supplementary invoice **for that amount only** —
+4. If they fall short, raise a supplementary invoice **for that amount only** —
    never for the change's full total, which the member has already been asked
    for. Billing the total is the mistake this row exists to prevent.
-4. Look in **Xero Operations** for failed operations for the same booking
-   change. Only once the change's full total is billed in Xero, mark every one of
-   them resolved: a failed one retried later would bill the member again. Do not
-   mark one resolved before then, because that stops the app billing the rest of
-   the change (ALP-1125).
-5. Click **Close this item** and say what Xero showed and what you billed. A
+5. Only once the change's full total is billed in Xero, mark every one of those
+   failed operations resolved. Do not mark one resolved before then, because that
+   stops a Retry of the change's other failed operations (ALP-1125).
+6. Click **Close this item** and say what Xero showed and what you billed. A
    note is required, and it is the only record of how the amount was settled.
 
 **A row that says "Amount not known" is not waiting to be priced.** Most of

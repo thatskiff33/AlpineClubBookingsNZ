@@ -141,7 +141,7 @@ export const ADMIN_HELP_QUESTIONS: Record<string, HelpQuestion[]> = {
     },
     {
       q: "What does a non-replayable operation mean?",
-      a: "The operation status marks it as failed in a way retry cannot fix. Investigate the provider error before acting.",
+      a: "The app will not send it again, because its error cannot be fixed by a retry or an officer marked it so. Before you raise a booking change's extra invoice by hand in Xero, mark every failed operation for that change non-replayable, so that none of them can be sent again beside yours. An amount settled later on that change can still be billed at its full total, so check Xero for what the app sent.",
     },
   ],
   [getAdminPage("seasons").oldPath]: [

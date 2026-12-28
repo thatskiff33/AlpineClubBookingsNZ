@@ -38,3 +38,12 @@ describe("a group settlement invoice put back on the queue", () => {
     });
   });
 });
+
+it("MUTATION: an extra invoice put back on the queue keeps the shares its stored lines itemise and whether its body is what went, never an earlier run's (ALP-1179)", async () => {
+  const claimed = { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "bk1", priceDiffCents: 12000, changeFeeCents: 0, invoicesStoredAsSent: true, priceLines: { shareCount: 1 }, itemisedShareTaskIds: ["share-a"] };
+  const stored = { invoices: [{ type: "ACCREC" }], invoicesStoredAsSent: false, priceLines: { shareCount: 2 }, itemisedShareTaskIds: ["share-a", "share-b"] };
+  const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+  const store = { xeroSyncOperation: { findUnique: vi.fn().mockResolvedValue({ queueType: "SUPPLEMENTARY_INVOICE", status: "RUNNING", requestPayload: stored }), updateMany } };
+  await returnOutboxRowToPending({ operationId: "op_1", where: {}, data: {}, request: { keep: true, fallback: claimed }, store: store as never });
+  expect(updateMany.mock.calls[0]?.[0].data.requestPayload).toEqual({ ...claimed, ...stored });
+});

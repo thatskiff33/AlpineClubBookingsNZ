@@ -4,7 +4,7 @@ import { explainXeroFailure, type XeroFailureKind } from "@/lib/xero-failure-exp
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-stale-operations";
 import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
-import { RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
+import { MARK_BEFORE_RAISING, RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { unrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
@@ -312,7 +312,7 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
     const extra = explainXeroFailure({ code, message, entityType: "INVOICE", extraInvoice: true });
     expect(extra.kind).toBe("LOST_TRACK");
     expect(extra.nextStep).not.toContain("press Retry");
-    const steps = ["Check Xero for this invoice", RAISE_NOTHING_WHILE_ONE_MAY_GO, "Raise by hand in Xero only what is missing", "Once the full amount is billed, mark every failed operation for this booking change resolved"];
+    const steps = [RAISE_NOTHING_WHILE_ONE_MAY_GO, MARK_BEFORE_RAISING, "Then check Xero and raise by hand only what is missing", "Once the full amount is billed, mark every failed operation for this booking change resolved"];
     const at = steps.map((step) => extra.nextStep.indexOf(step));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect([...at].sort((left, right) => left - right)).toEqual(at);
