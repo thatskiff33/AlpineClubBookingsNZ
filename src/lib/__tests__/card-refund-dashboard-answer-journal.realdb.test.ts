@@ -1909,6 +1909,20 @@ const unanswered = async (debt: Debt) => {
       expect([await census(debt), await total(debt), await appOwes(debt)]).toEqual([[], { paid: 6_000, reserved: 0 }, 10_000]);
     });
 
+    it("MUTATION: $100.00 answered before the second debt was held on it: given again, its journal is posted over, $80.00 and $20.00", async () => {
+      const { debt, rows, kept, made } = await owing(["second"]);
+      const x = made("X", 10_000);
+      await held(debt, [debt], [x]);
+      await says(debt, x);
+      expect([await applied(x), kept.length]).toEqual([[OWED], 1]);
+      const second = rows[1]!;
+      await held(debt, [second], []);
+      await officer.answerDashboardRefund({ operationId: second.operationId, debtOperationId: debt.operationId, stripeRefundId: x.id, actingMemberId: names.officerId, expectedOwedCents: await owed(second), paysNone: false });
+      expect((await applied(x)).sort((a, b) => a - b)).toEqual([2_000, OWED]);
+      expect(kept.map((each) => each.amount)).toEqual([10_000, 6_000]);
+      expect([await census(debt), await total(debt), await appOwes(debt)]).toEqual([[], { paid: 2 * OWED, reserved: 0 }, 0]);
+    });
+
     it("$80.00 made on the payment's other charge: the debt is answered from that charge's receipt and nothing is sent", async () => {
       const { debt, kept, made } = await owing();
       const other = await alsoTook(debt, "other", 10_000, { days: 1 });
