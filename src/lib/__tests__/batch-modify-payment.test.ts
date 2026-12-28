@@ -2086,7 +2086,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
   });
 
   it("creates an additional PaymentIntent when a paid booking increases in price", async () => {
-    const booking = makeBooking();
+    const booking = { ...makeBooking(), lodgeId: "lodge-1" };
     const tx = makeTx(booking);
     // ALP-1219: the row the edit leaves behind, read last: the booking gave up its last night.
     const after = { ...booking, checkOut: new Date(booking.checkOut.getTime() - 86_400_000) };

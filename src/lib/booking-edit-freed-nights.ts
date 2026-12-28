@@ -1,7 +1,8 @@
 import type { Prisma } from "@prisma/client";
+import { collapseNightRuns } from "@/lib/bed-allocation-board-window";
 import { countActiveGuestsForNight, type GuestStayRange } from "@/lib/booking-guest-stay-ranges";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
-import { addDaysDateOnly, eachDateOnlyInRange } from "@/lib/date-only";
+import { addDaysDateOnly, eachDateOnlyInRange, formatDateOnly, parseDateOnly } from "@/lib/date-only";
 import type { FreedNightRange } from "@/lib/waitlist-queue";
 
 /**
@@ -55,13 +56,10 @@ export function nightsFreedByEdit(
   const freed = eachDateOnlyInRange(before.checkIn, before.checkOut).filter(
     (night) => night >= today && bedsNeededOnNight(after, night) < bedsNeededOnNight(before, night),
   );
-  const runs: Array<{ checkIn: Date; checkOut: Date }> = [];
-  for (const night of freed) {
-    const last = runs.at(-1);
-    const morningAfter = addDaysDateOnly(night, 1);
-    if (last?.checkOut.getTime() === night.getTime()) last.checkOut = morningAfter;
-    else runs.push({ checkIn: night, checkOut: morningAfter });
-  }
+  const runs = collapseNightRuns(freed.map(formatDateOnly)).map(({ firstNight, lastNight }) => ({
+    checkIn: parseDateOnly(firstNight),
+    checkOut: addDaysDateOnly(parseDateOnly(lastNight), 1),
+  }));
   if (runs.length === 0) return null;
   return {
     checkIn: runs[0]!.checkIn,
