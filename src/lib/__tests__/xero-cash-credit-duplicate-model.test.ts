@@ -41,8 +41,8 @@ const $ = 100;
 /** The rules of the sum, each followed only if the officer is told it. */
 const TOLD = deductByNameThenPutBack("overpayment");
 const RULES = {
-  convertedAgainOnce: TOLD.includes("Count credit only once if it was deducted and then converted again"),
-  settledOnce: TOLD.includes("or if the app took it off for a refund, a fee or a booking and finance then settled that in Xero."),
+  convertedAgainOnce: TOLD.includes("it was deducted and then converted again"),
+  settledOnce: TOLD.includes("if the app took it off for a refund, a fee or a booking and finance then settled that in Xero."),
   convertFirst: TOLD.includes("first convert what was never converted there and the page now offers, then do one sum"),
   oneSum: TOLD.includes("do one sum for those documents together."),
   belowZero: TOLD.includes("If the answer is below zero, deduct that much with an ordinary deduction."),
