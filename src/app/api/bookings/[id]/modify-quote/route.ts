@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
 import { applyBookingPromotions, type PromotionApplicationInput } from "@/lib/booking-promotions";
@@ -167,7 +167,7 @@ import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { bookingManagementAuthorizationRole } from "@/lib/admin-permissions";
 import { BOOKING_CHANGE_QUOTE_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
+import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { findBookingMemberNightConflicts, getBookingMemberNightConflictResponse } from "@/lib/booking-member-night-conflicts";
 import { getMemberCreditBalance } from "@/lib/member-credit";
 import logger from "@/lib/logger";

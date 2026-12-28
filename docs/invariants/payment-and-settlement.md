@@ -5223,9 +5223,9 @@ call in a transaction).
   less earlier own-money grants; none while credit is returning. It writes one
   backed lot, queuing nothing.
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
-  pending own-money grant (including receipt and legacy account-less grants) to the
+  pending own-money grant (receipt and legacy account-less included) to the
   contact's member on or after the document's date counts net of deductions of
-  its own credit ([INV-PAY-187]). A legacy own-money request is no
+  its own credit ([INV-PAY-187]). Legacy own-money requests are no
   longer approved. The app's own receipts are [INV-PAY-174]'s: never
   converted, and nothing on the contact converts while one is unrecorded.
 - **A deduction may take backed credit** (owner decision 3): last, or only the
@@ -5242,7 +5242,8 @@ call in a transaction).
 - Pinned by `member-credit.test.ts`, `admin-credit-deduction-plan.test.ts`,
   `xero-cash-credit-mismatches.test.ts`,
   `xero-cash-credit-backing.test.ts`,
-  `xero-cash-credit-conversion-race.realdb.test.ts` and
+  `xero-cash-credit-conversion-race.realdb.test.ts`,
+  `xero-cash-credit-holder-merge-race.realdb.test.ts` and
   `xero-cash-credit-own-money-grant.realdb.test.ts`.
 
 ## INV-PAY-174

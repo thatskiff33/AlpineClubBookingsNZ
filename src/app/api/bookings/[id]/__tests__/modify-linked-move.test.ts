@@ -23,6 +23,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SAVE_FIGURES, withSaveFigures } from "@/lib/__tests__/support/edit-save-figures";
+import { expectNoOfficerOnlyFields, OFFICER_ONLY_BOOKING_VALUES } from "@/lib/__tests__/support/officer-only-booking-fields";
 import { NextRequest } from "next/server";
 
 const h = vi.hoisted(() => ({
@@ -297,6 +298,29 @@ for (const door of DOORS) {
         linkedMove?: typeof decline;
       };
       expect(call.linkedMove).toEqual(decline);
+    });
+
+    it("answers with the saved booking's id and status, and no officer-only field (INV-LOCKOUT-066)", async () => {
+      const row = {
+        ...OFFICER_ONLY_BOOKING_VALUES,
+        id: PRIMARY,
+        status: "PAID",
+        finalPriceCents: 12_000,
+        guests: [{ ...OFFICER_ONLY_BOOKING_VALUES, id: "guest-1" }],
+        payment: { ...OFFICER_ONLY_BOOKING_VALUES, id: "payment-1" },
+      };
+      door.service().mockResolvedValue({ booking: row, priceDiffCents: 500, promoCoverage: null });
+
+      const res = await door.handler(req(door.path, DATE_MOVE), { params });
+
+      expect(res.status).toBe(200);
+      const reply = await res.json();
+      expect(reply).toEqual({
+        booking: { id: PRIMARY, status: "PAID" },
+        priceDiffCents: 500,
+        promoCoverage: null,
+      });
+      expectNoOfficerOnlyFields(reply);
     });
 
     it("omits the answer entirely on a first submission", async () => {

@@ -1,6 +1,6 @@
 import { loadModificationLinesAuditFields } from "@/lib/booking-modification-lines";
 import { editRefundBankTransferPayee } from "@/lib/edit-refund-hand-back";
-import { NextRequest, NextResponse } from "next/server";
+import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
@@ -394,9 +394,12 @@ export async function DELETE(
       );
     }
 
+    const booking = memberBookingReply(result.booking);
+    // The booking's owner, or a Full Admin acting for them: the payer's figures and client secret are theirs.
+    const actsForOwner = session.user.id === result.memberId || authorizationRoleFromAccessRoles(session.user) === "ADMIN";
+    if (!actsForOwner) return NextResponse.json({ booking });
     return NextResponse.json({
-      booking: result.booking,
-      removedGuest: result.removedGuest,
+      booking,
       priceDiffCents: result.priceDiffCents,
       refundAmountCents: result.refundAmountCents,
       accountCreditAmountCents: result.accountCreditAmountCents,
@@ -405,15 +408,7 @@ export async function DELETE(
       stripeRefundId: refund.stripeRefundId ?? null,
       additionalAmountCents: result.additionalAmountCents,
       billedToOrganiserCents: result.billedToOrganiserCents, // #4299: the organiser was invoiced, not this member
-      // The payer is the booking owner. Hand the client secret only to them
-      // (or an admin acting on their behalf); a linked guest self-removing
-      // must not receive a secret for someone else's payment — the owner
-      // completes it from their booking page instead.
-      additionalPaymentClientSecret:
-        session.user.id === result.memberId ||
-        authorizationRoleFromAccessRoles(session.user) === "ADMIN"
-          ? additionalPaymentClientSecret ?? null
-          : null,
+      additionalPaymentClientSecret: additionalPaymentClientSecret ?? null,
       promoRemoved: result.promoRemoved,
       // #2390: who the promotion still covers after this edit, and who it does
       // not. Null unless a usage cap left somebody out.

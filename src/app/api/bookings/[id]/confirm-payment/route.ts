@@ -1,6 +1,6 @@
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { bookingAmountOwedCents, bookingWorthCents } from "@/lib/booking-payment-state";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";

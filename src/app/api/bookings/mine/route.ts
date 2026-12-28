@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse } from "@/lib/member-booking-reply";
 
 import { mcpModuleOffResponse } from "@/lib/mcp/http";
 import { listMemberBookingSummaries } from "@/lib/member-self-read";
