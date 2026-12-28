@@ -259,6 +259,13 @@ export function xeroTransport(fake: XeroFake) {
       ? { PaymentType: "ACCRECPAYMENT", Invoice: { InvoiceID: p.invoiceID } }
       : { PaymentType: "ARCREDITPAYMENT", CreditNote: { CreditNoteID: p.creditNoteID } }),
   });
+  const pay = (input: Args<"createPayment">[1], idempotencyKey?: string) => {
+    const invoiceID = input.invoice?.invoiceID;
+    const payment = invoiceID
+      ? fake.payInvoice(key(idempotencyKey), invoiceID, cents(input.amount))
+      : fake.payCreditNote(key(idempotencyKey), input.creditNote?.creditNoteID ?? "", cents(input.amount));
+    return { Payments: [paymentWire(payment)] };
+  };
   const appliedCashCredits = (state: Snapshot, invoiceID: string, kind: "OVERPAYMENT" | "PREPAYMENT") =>
     state.cashCredits.filter(c => c.kind === kind).flatMap(c => {
       const appliedCents = state.cashAllocations.filter(a => a.cashCreditID === c.cashCreditID && a.invoiceID === invoiceID).reduce((sum, a) => sum + a.amountCents, 0);
@@ -413,14 +420,8 @@ export function xeroTransport(fake: XeroFake) {
       contactInputs.set(id, { ...contactInputs.get(id), ...ObjectSerializer.serialize(one(body.contacts), "Contact") });
       return { Contacts: contacts().filter(c => c.ContactID === id) };
     }),
-    createPayment: (...[, input, idempotencyKey]: Args<"createPayment">) => call("Payments", () => {
-      const invoiceID = input.invoice?.invoiceID;
-      const creditNoteID = input.creditNote?.creditNoteID;
-      const payment = invoiceID
-        ? fake.payInvoice(key(idempotencyKey), invoiceID, cents(input.amount))
-        : fake.payCreditNote(key(idempotencyKey), creditNoteID ?? "", cents(input.amount));
-      return { Payments: [paymentWire(payment)] };
-    }),
+    createPayment: (...[, input, idempotencyKey]: Args<"createPayment">) => call("Payments", () => pay(input, idempotencyKey)),
+    createPayments: (...[, body, , idempotencyKey]: Args<"createPayments">) => call("Payments", () => pay(one(body.payments), idempotencyKey)),
     getPayment: (...[, id]: Args<"getPayment">) =>
       call("Payments", () => ({ Payments: fake.snapshot().payments.filter(p => p.paymentID === id).map(paymentWire) })),
     createCreditNotes: (...[, body, , , idempotencyKey]: Args<"createCreditNotes">) => call("CreditNotes", () => {

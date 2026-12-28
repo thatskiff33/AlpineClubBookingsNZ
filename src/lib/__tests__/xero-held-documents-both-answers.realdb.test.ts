@@ -44,8 +44,10 @@ interface HeldKind {
   cents: number;
   /** The words the officer reads on the failed row. */
   says: RegExp;
-  /** How they settle it when it IS in Xero; when it is not, Retry. */
-  found: "resolve" | "resolve with its number" | "retry";
+  /** How they settle it when it IS in Xero; when it is not, Retry. "retry": the app looks first, so the way out is the same for both answers. */
+  found: "resolve" | "resolve with its number" | "void, then retry" | "retry";
+  /** What the words ask them to do in Xero first, when it is there. */
+  inXero?(): void;
   /** Resolve would strand it, so it is refused and leaves no mark. */
   resolveRefused?: RegExp;
   /** The app's own record once it is settled. */
@@ -129,11 +131,66 @@ async function cancellationRequest() {
 const queueMembershipCancellation = () =>
   h.outbox.enqueueXeroMembershipCancellationCreditNoteOperation({ subscriptionId: `${P}-subscription`, requestId: `${P}-request`, participantId: `${P}-participant` });
 
+/** What they owe back on a paid 200 dollar booking, handed back by bank transfer. */
+async function refundedByBank(cents: number) {
+  await invoicedBooking();
+  await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { refundedAmountCents: cents, status: "PARTIALLY_REFUNDED" } });
+}
+const queueRefundRequestNote = async () => {
+  const { enqueueXeroRefundRequestCreditNoteOperation } = await import("@/lib/xero-refund-request-credit-note-outbox");
+  return enqueueXeroRefundRequestCreditNoteOperation({ paymentId: h.PAYMENT, refundRequestId: `${P}-refund-request`, amountCents: 4_500 });
+};
+const refundNoteOnRecord = async () =>
+  expect(await h.prisma.xeroObjectLink.findMany({ where: { localModel: "Payment", localId: h.PAYMENT, xeroObjectType: "CREDIT_NOTE", active: true }, select: { xeroObjectId: true } })).toEqual([{ xeroObjectId: h.fake.snapshot().creditNotes[0]!.creditNoteID }]);
+
+/** The combined invoice of a group that has not changed since it was asked for. */
+let settlement: Awaited<ReturnType<typeof h.groupSettlement>>;
+
+const onItsInvoice = (cents: number) => () => {
+  const { invoices, creditNotes } = h.fake.snapshot();
+  h.fake.allocate("by-hand", creditNotes[0]!.creditNoteID, invoices[0]!.invoiceID, cents);
+};
+
 const CHECK_THEN_RESOLVE = /Check Xero for the credit note first\. If it is there, .*Resolve \(fixed in Xero\)/;
 const CHECK_THEN_NUMBER = /Check Xero for the credit note first\. If it is there, .*Resolve \(fixed in Xero\).* give its number/;
 const JUST_RETRY = /^Press Retry in background\. The app looks/;
 
 const HELD: HeldKind[] = [
+  {
+    name: "a booking's invoice",
+    seed: () => h.internetBankingBooking(20_000),
+    queue: () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null }),
+    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 20_000, says: /Check Xero/, found: "resolve",
+  },
+  {
+    name: "a group's combined invoice",
+    seed: async () => { settlement = await h.groupSettlement(24_000); },
+    queue: () => settlement.queue({ newAttempt: false }),
+    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 24_000, says: /void it.*Do not use “Resolve/, found: "void, then retry",
+    inXero: () => { h.fake.voidInvoice(h.fake.snapshot().invoices[0]!.invoiceID); },
+    resolveRefused: /cannot be marked resolved/,
+    recorded: async () => expect(await settlement.invoiceId()).toBe(h.fake.snapshot().invoices.at(-1)!.invoiceID),
+  },
+  {
+    name: "a refund's credit note",
+    seed: () => refundedByBank(5_000),
+    queue: () => h.outbox.enqueueXeroRefundCreditNoteOperation(h.PAYMENT, 5_000, { refundMethod: "internet-banking" }),
+    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 5_000, says: CHECK_THEN_NUMBER, found: "resolve with its number", recorded: refundNoteOnRecord,
+  },
+  {
+    name: "a refund request's credit note",
+    seed: () => refundedByBank(4_500), queue: queueRefundRequestNote,
+    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 4_500, says: CHECK_THEN_RESOLVE, found: "resolve",
+  },
+  {
+    name: "a repair's allocation of a credit note",
+    seed: async () => { await invoicedBooking(); h.fake.createCreditNote("note", h.contact(), 10_000); },
+    queue: () => {
+      const { invoices, creditNotes } = h.fake.snapshot();
+      return h.outbox.enqueueXeroCreditNoteAllocationOperation({ localModel: "Payment", localId: h.PAYMENT, creditNoteId: creditNotes[0]!.creditNoteID, invoiceId: invoices[0]!.invoiceID, amountCents: 4_000 });
+    },
+    lost: "createCreditNoteAllocation", documents: () => h.allocationCents(), cents: 4_000, says: /The app looks in Xero first/, found: "retry",
+  },
   {
     name: "an entrance fee invoice",
     seed: async () => { await linkedContact(); },
@@ -162,13 +219,13 @@ const HELD: HeldKind[] = [
     lost: "createCreditNotes", documents: () => h.noteCents(), cents: 2_000, says: CHECK_THEN_NUMBER, found: "resolve with its number", recorded: creditIsBackedByItsNote,
   },
   {
-    name: "an edit's credit note on the booking's invoice",
+    name: "an edit's credit note on the booking's invoice", inXero: onItsInvoice(3_000),
     seed: async () => { await invoicedBooking(); await edit(3_000); },
     queue: () => h.outbox.enqueueXeroModificationCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 3_000, bookingModificationId: `${P}-edit` }),
     lost: "createCreditNotes", documents: () => h.noteCents(), cents: 3_000, says: CHECK_THEN_RESOLVE, found: "resolve",
   },
   {
-    name: "a cancelled membership's credit note",
+    name: "a cancelled membership's credit note", inXero: onItsInvoice(12_000),
     seed: async () => { await subscriptionInvoice(12_000); await cancellationRequest(); },
     queue: queueMembershipCancellation,
     lost: "createCreditNotes", documents: () => h.noteCents(), cents: 12_000, says: CHECK_THEN_RESOLVE, found: "resolve",
@@ -225,7 +282,8 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     if (kind.resolveRefused) {
       expect(await h.resolve(row.id)).toEqual({ status: 409, said: expect.stringMatching(kind.resolveRefused) });
     }
-    if (answer === "made" && kind.found !== "retry") {
+    if (answer === "made") kind.inXero?.();
+    if (answer === "made" && kind.found.startsWith("resolve")) {
       const number = kind.found === "resolve" ? undefined : await h.noteNumber();
       expect(await h.resolve(row.id, number)).toMatchObject({ status: 200 });
     } else if ((await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id } })).status === "FAILED") {
