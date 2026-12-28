@@ -6,6 +6,7 @@ import { toast, type Action } from "sonner";
 import { useClubFormat } from "@/components/club-format-provider";
 import { OPEN_EARLIER_BOOKING } from "@/lib/booking-create-attempt";
 import {
+  lateCardPayment,
   lateRefusal,
   lateRequestSent,
   lateSuccess,
@@ -110,7 +111,7 @@ export function useBookingPresses<Quote>(
       },
       offerCardPayment: () => {
         if (hasLeft()) {
-          announceAnswer(`Your booking was made. Open My Bookings to check payment. ${made}`);
+          announceAnswer(lateCardPayment(made));
           return false;
         }
         if (!onPage()) setLateAnswer({ message: made, earlierBookingId: null });

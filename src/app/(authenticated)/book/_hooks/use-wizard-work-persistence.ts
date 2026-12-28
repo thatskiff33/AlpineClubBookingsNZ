@@ -197,8 +197,10 @@ export function useWizardWorkPersistence({
    * Hold the press's key, or null once the server has answered for it. Written
    * straight away, not after the delay: the caller is about to send a request
    * whose reply a reload can lose. A reply that lands after the member has left
-   * the page changes nothing: they never read it, so the kept key must still find
-   * that booking, and a newer visit may have saved over this one's work.
+   * the page changes nothing here, though they are told it: the kept key must
+   * still find a booking that was made, and a newer visit may own the kept work.
+   * So after a late "press again" the first press back repeats the kept key and
+   * is refused the same way; the next one books.
    */
   const keepAttemptKey = useCallback((attemptKey: string | null) => {
     if (leftRef.current) return;

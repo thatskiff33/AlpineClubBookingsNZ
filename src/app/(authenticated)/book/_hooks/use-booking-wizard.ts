@@ -693,6 +693,7 @@ export function useBookingWizard() {
     setRestoredStepTarget(null);
     discardPrice();
     clearRefusal();
+    setMemberGuestAddError(null);
   }
 
   function handlePerGuestDatesEnabledChange(enabled: boolean) {
@@ -1266,7 +1267,6 @@ export function useBookingWizard() {
     if (guests.some((g) => g.memberId === candidate.memberId)) return;
     if (partyAtCeiling(guests)) return;
     const dateStrings = getBookingDateStrings();
-    setMemberGuestAddError(null);
     handleGuestsChange([
       ...guests,
       {
