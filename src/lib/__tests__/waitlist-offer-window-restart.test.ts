@@ -1,9 +1,11 @@
 /**
  * #5433, owner decision D2: the restart of an offer's window, against a
- * transaction double. Its locks (lock(1), then the booking's own lodge key),
+ * transaction double. Its locks (lock(1), then the booking's own and the
+ * offered lodge's keys),
  * its re-read under them, its claim guarded on the status, the offer's
  * identity and the offer's ORIGINAL deadline (one restart per offer, review
- * C), its floor (review D) and the cases where no email can go (review L).
+ * C), its floor (review D), the cases where no email can go (review L), and an
+ * offer at a lodge switched off since, put back on the waitlist (ALP-1221).
  * Against PostgreSQL, racing the expiry and the cross-lodge confirm:
  * `waitlist-owed-notices.realdb.test.ts`.
  */
@@ -15,8 +17,10 @@ const tx = vi.hoisted(() => ({
 }));
 const transaction = vi.hoisted(() => vi.fn());
 const acquireLodgeCapacityLock = vi.hoisted(() => vi.fn());
+const reconcileBeds = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: transaction } }));
 vi.mock("@/lib/capacity", () => ({ acquireLodgeCapacityLock }));
+vi.mock("@/lib/bed-allocation-lifecycle", () => ({ reconcileBedAllocationsForBookingWithLodgeLockHeld: reconcileBeds }));
 
 import { requireClubTimeZone } from "@/lib/club-time";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -31,10 +35,18 @@ const at = (ms: number) => new Date(now.getTime() + ms);
 /** An offer made at `offeredAt`, on its original deadline unless told otherwise. */
 function offer(offeredAt: Date, overrides: Record<string, unknown> = {}) {
   return {
+    id: "booking1",
+    updatedAt: offeredAt,
     status: "WAITLIST_OFFERED",
+    lodgeId: "lodge-1",
+    lodge: { active: true },
     waitlistOfferedAt: offeredAt,
     waitlistOfferExpiresAt: waitlistOfferExpiresAt(offeredAt),
+    waitlistOfferedLodgeId: null as string | null,
+    waitlistOfferedLodge: null as { active: boolean } | null,
+    waitlistOfferedPriceCents: null as number | null,
     checkIn: new Date("2026-09-01T00:00:00.000Z"),
+    checkOut: new Date("2026-09-03T00:00:00.000Z"),
     noEmails: false,
     memberId: "m1",
     member: { email: "ada@example.test" },
@@ -45,12 +57,17 @@ function offer(offeredAt: Date, overrides: Record<string, unknown> = {}) {
 
 function reading(row: ReturnType<typeof offer> | null) {
   tx.booking.findUnique.mockReset();
-  tx.booking.findUnique.mockResolvedValueOnce({ lodgeId: "lodge-1" }).mockResolvedValueOnce(row);
+  const key = { lodgeId: "lodge-1", waitlistOfferedLodgeId: row?.waitlistOfferedLodgeId ?? null };
+  tx.booking.findUnique.mockResolvedValueOnce(key).mockResolvedValueOnce(row);
 }
 
 const restart = (offeredAt: Date) => restartWaitlistOfferWindow({ bookingId: "booking1", offeredAt, zone, now });
 
 const offeredAt = at(-3 * HOUR);
+
+/** An offer at another lodge, whose id sorts before the booking's own. */
+const crossLodgeOffer = (overrides: Record<string, unknown>) =>
+  offer(offeredAt, { waitlistOfferedLodgeId: "lodge-0", waitlistOfferedLodge: { active: true }, waitlistOfferedPriceCents: 9000, ...overrides });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -64,7 +81,7 @@ describe("restartWaitlistOfferWindow (D2)", () => {
     await restart(offeredAt);
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), LOCK1_HOLDER_TRANSACTION_BUDGET);
     expect(String(tx.$executeRaw.mock.calls[0]![0])).toContain("pg_advisory_xact_lock(1)");
-    expect(acquireLodgeCapacityLock).toHaveBeenCalledWith(tx, "lodge-1");
+    expect(acquireLodgeCapacityLock.mock.calls).toEqual([[tx, "lodge-1"]]);
     expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(acquireLodgeCapacityLock.mock.invocationCallOrder[0]!);
     expect(acquireLodgeCapacityLock.mock.invocationCallOrder[0]).toBeLessThan(tx.booking.findUnique.mock.invocationCallOrder[1]!);
   });
@@ -134,5 +151,45 @@ describe("restartWaitlistOfferWindow (D2)", () => {
   it("reports a lost claim as moved on", async () => {
     tx.booking.updateMany.mockResolvedValue({ count: 0 });
     await expect(restart(offeredAt)).resolves.toMatchObject({ kind: "moved-on" });
+  });
+
+  it("takes the offered lodge's key as well as the booking's own, in sorted order, before the re-read", async () => {
+    reading(crossLodgeOffer({}));
+    await restart(offeredAt);
+    expect(acquireLodgeCapacityLock.mock.calls).toEqual([[tx, "lodge-0"], [tx, "lodge-1"]]);
+    expect(acquireLodgeCapacityLock.mock.invocationCallOrder[1]).toBeLessThan(tx.booking.findUnique.mock.invocationCallOrder[1]!);
+  });
+
+  it.each([
+    ["the offered lodge", crossLodgeOffer({ waitlistOfferedLodge: { active: false } })],
+    ["the booking's own lodge, which was offered", offer(offeredAt, { lodge: { active: false } })],
+  ])("puts the booking back on the waitlist, and never restarts, when %s is switched off (ALP-1221)", async (_case, row) => {
+    reading(row);
+    await expect(restart(offeredAt)).resolves.toEqual({ kind: "moved-on", why: expect.stringContaining("switched off") });
+    expect(tx.booking.updateMany).toHaveBeenCalledOnce();
+    // The join time is not written, so the booking keeps its original place.
+    expect(tx.booking.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "booking1", status: "WAITLIST_OFFERED", waitlistOfferedAt: offeredAt }),
+      data: {
+        status: "WAITLISTED",
+        waitlistOfferedAt: null,
+        waitlistOfferExpiresAt: null,
+        waitlistOfferedLodgeId: null,
+        waitlistOfferedPriceCents: null,
+      },
+    });
+    expect(reconcileBeds).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "booking1", db: tx }));
+  });
+
+  it("restarts an offer at an open lodge though the booking's own lodge is switched off", async () => {
+    reading(crossLodgeOffer({ lodge: { active: false } }));
+    await expect(restart(offeredAt)).resolves.toMatchObject({ kind: "in-force", restarted: true });
+  });
+
+  it("throws, so the notice stays owed, when the row changed under the revert: the offer may still be live", async () => {
+    reading(crossLodgeOffer({ waitlistOfferedLodge: { active: false } }));
+    tx.booking.updateMany.mockResolvedValue({ count: 0 });
+    await expect(restart(offeredAt)).rejects.toThrow("changed while it was being put back");
+    expect(reconcileBeds).not.toHaveBeenCalled();
   });
 });

@@ -29,6 +29,10 @@
  * as not told, and the officers hear once; a suppressed address gets no
  * restart; a replayable `FAILED` offer email is retired once the offer is over.
  *
+ * ALP-1221 adds an offer whose email never went and whose lodge has since been
+ * switched off: the sweep sends nothing and puts the booking back on the
+ * waitlist, raced against the switching off and against the member's accept.
+ *
  * ALP-1141 adds the real Try again and the real email retry job, in the only
  * two cases that run as a live site (`liveSite`, whose mail transport is a
  * double). An offer email that may already have arrived, whose second copy the
@@ -38,6 +42,7 @@
  * the mail server then refuses until the retry job gives up, leaves the
  * officers with both their alerts, once each.
  */
+import type { Prisma } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMAIL_RETRY_MAX_ATTEMPTS } from "@/lib/email/retry-selection";
@@ -186,6 +191,13 @@ const CASES = {
   secondCopyBlocked: caseIds("scb", 55 + 31),
   lapseBeforeHandover: caseIds("lbh", 58 + 31),
   handoverRefused: caseIds("hrf", 61 + 31),
+  closedOwn: caseIds("cow", 64 + 31),
+  closedOffered: caseIds("cof", 67 + 31),
+  closedOwnOfferedOpen: caseIds("coo", 70 + 31),
+  closedTold: caseIds("ctl", 73 + 31),
+  closingRace: caseIds("clr", 76 + 31),
+  closedAcceptFirst: caseIds("caf", 79 + 31),
+  closedSweepFirst: caseIds("csf", 82 + 31),
 };
 
 /** A case's owner's address: a walk-in placeholder for the one case about it (round 2, item 2). */
@@ -207,6 +219,7 @@ let email: typeof import("@/lib/email");
 let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEmails"];
 let requeueExhaustedEmailFailure: (typeof import("@/lib/email-failure-review"))["requeueExhaustedEmailFailure"];
 let getWaitlistOfferEmailDeliveries: (typeof import("@/lib/waitlist-offer-email-visibility"))["getWaitlistOfferEmailDeliveries"];
+let acquireLodgeCapacityLock: (typeof import("@/lib/lodge-capacity-lock"))["acquireLodgeCapacityLock"];
 let harnessRole: { restore: () => void } | undefined;
 
 (RUN ? describe : describe.skip)(
@@ -283,6 +296,20 @@ let harnessRole: { restore: () => void } | undefined;
       });
     }
 
+    /** The offered lodge, open, with room. */
+    async function openOfferedLodge() {
+      await prisma.lodge.upsert({
+        where: { id: OFFERED_LODGE_ID },
+        create: { id: OFFERED_LODGE_ID, name: "Race 5433 offered lodge", slug: OFFERED_LODGE_ID, active: true },
+        update: { active: true },
+      });
+      await prisma.lodgeSettings.upsert({
+        where: { id: OFFERED_LODGE_ID },
+        create: { id: OFFERED_LODGE_ID, lodgeId: OFFERED_LODGE_ID, capacity: 10 },
+        update: { capacity: 10 },
+      });
+    }
+
     async function seedWaitlisted(ids: CaseIds) {
       await deleteCaseRows(ids);
       await prisma.booking.create({
@@ -356,15 +383,15 @@ let harnessRole: { restore: () => void } | undefined;
     const offerSendsFor = (ids: CaseIds) =>
       vi.mocked(email.sendWaitlistOfferEmail).mock.calls.filter(([context]) => context.bookingId === ids.bookingId);
 
-    /** A transaction holding lock(1) until released, and its backend id. */
-    async function holdLock1() {
+    /** A transaction that has run `take` (its locks and writes), held open until released, and its backend id. */
+    async function holdTransaction(take: (tx: Prisma.TransactionClient) => Promise<unknown>) {
       let release = () => {};
       const released = new Promise<void>((resolve) => (release = resolve));
       let reportPid: (pid: number) => void = () => {};
       const pid = new Promise<number>((resolve) => (reportPid = resolve));
       const held = prisma.$transaction(
         async (tx) => {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          await take(tx);
           reportPid(await backendPid(tx));
           await released;
         },
@@ -373,13 +400,16 @@ let harnessRole: { restore: () => void } | undefined;
       return { pid: await pid, release, held };
     }
 
+    /** A transaction holding lock(1) until released, and its backend id. */
+    const holdLock1 = () => holdTransaction((tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`);
+
     /** Until `count` backends wait behind the holder. */
     async function untilWaiting(holderPid: number, count: number) {
       for (let attempt = 0; attempt < 400; attempt += 1) {
         if ((await untilBlockedChain(prisma, holderPid, 1)).length >= count) return;
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
-      throw new Error(`${count} backends never queued behind the lock(1) holder`);
+      throw new Error(`${count} backends never queued behind the holder`);
     }
 
     beforeAll(async () => {
@@ -393,6 +423,7 @@ let harnessRole: { restore: () => void } | undefined;
       expiredNotice = await import("@/lib/waitlist-offer-expired-notice");
       ({ restartWaitlistOfferWindow } = await import("@/lib/waitlist-offer-window-restart"));
       ({ drainOwedNotices } = await import("@/lib/owed-notice/drain"));
+      ({ acquireLodgeCapacityLock } = await import("@/lib/lodge-capacity-lock"));
       email = await import("@/lib/email");
       ({ retryFailedEmails } = await import("@/lib/cron-email-retry"));
       ({ requeueExhaustedEmailFailure } = await import("@/lib/email-failure-review"));
@@ -428,6 +459,8 @@ let harnessRole: { restore: () => void } | undefined;
       vi.mocked(email.sendWaitlistOfferExpiredEmail).mockClear();
       // Capacity 0 unless a case sets it: a re-offer pass after a lapse offers nothing.
       await setCapacity(0);
+      // Open unless a case switches it off (ALP-1221).
+      await prisma.lodge.update({ where: { id: LODGE_ID }, data: { active: true } });
     });
 
     afterAll(async () => {
@@ -476,34 +509,6 @@ let harnessRole: { restore: () => void } | undefined;
         }),
       ).rejects.toThrow("failed after its markers");
       expect((await rows(ids)).markers).toEqual([]);
-    });
-
-    it.each([LODGE_ID, OFFERED_LODGE_ID])("returns an unsent offer at closed %s to its original place without either alert", async (lodgeId) => {
-      const ids = CASES.recovered;
-      await commitOfferThenStop(ids, new Date(new Date().getTime() - 3 * HOUR));
-      await prisma.lodge.upsert({
-        where: { id: lodgeId },
-        create: { id: lodgeId, name: "Race 5433 offered lodge", slug: lodgeId, active: false },
-        update: { active: false },
-      });
-      try {
-        if (lodgeId !== LODGE_ID) {
-          await prisma.booking.update({ where: { id: ids.bookingId }, data: { waitlistOfferedLodgeId: lodgeId, waitlistOfferedPriceCents: 9000 } });
-        }
-        const options = { deliverers: notices.WAITLIST_OFFER_NOTICE_DELIVERERS };
-        await drainOwedNotices(new Date(), options);
-        expect(offerSendsFor(ids)).toHaveLength(0);
-        expect(await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).toMatchObject({
-          status: "WAITLISTED", createdAt: new Date("2026-05-01T09:00:00.000Z"), lodgeId: LODGE_ID,
-          waitlistOfferedAt: null, waitlistOfferExpiresAt: null, waitlistOfferedLodgeId: null, waitlistOfferedPriceCents: null,
-        });
-        expect(await rows(ids)).toEqual({ offerEmails: [], expiredEmails: [], markers: [] });
-        expect((await drainOwedNotices(new Date(), options)).checked).toBe(0);
-        expect(await routineOfferAlertsFor(ids)).toBe(0);
-        expect(await unsentAlertsFor(ids)).toBe(0);
-      } finally {
-        await prisma.lodge.update({ where: { id: lodgeId }, data: { active: true } });
-      }
     });
 
     it("recovers an offer whose first attempt never started: the sweep restarts the window from its send and sends the offer email exactly once, stating that deadline", async () => {
@@ -996,16 +1001,7 @@ let harnessRole: { restore: () => void } | undefined;
       // lodge (the table is created empty), so a party of one non-member adult
       // is not held for hosting; and the offered lodge prices the nights from
       // this season's non-member rates, the same quote the offer pass made.
-      await prisma.lodge.upsert({
-        where: { id: OFFERED_LODGE_ID },
-        create: { id: OFFERED_LODGE_ID, name: "Race 5433 offered lodge", slug: OFFERED_LODGE_ID, active: true },
-        update: { active: true },
-      });
-      await prisma.lodgeSettings.upsert({
-        where: { id: OFFERED_LODGE_ID },
-        create: { id: OFFERED_LODGE_ID, lodgeId: OFFERED_LODGE_ID, capacity: 10 },
-        update: { capacity: 10 },
-      });
+      await openOfferedLodge();
       const nonMember = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
       await prisma.season.upsert({
         where: { id: OFFERED_SEASON_ID },
@@ -1054,6 +1050,150 @@ let harnessRole: { restore: () => void } | undefined;
       // Not stranded: the entry was cancelled and linked, not left a live offer.
       const entry = await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId }, select: { status: true, waitlistOfferedAt: true } });
       expect(entry).toEqual({ status: "CANCELLED", waitlistOfferedAt: null });
+    });
+
+    describe("an offer whose email never went, at a lodge switched off since (ALP-1221)", () => {
+      const bothDeliverers = () => ({ deliverers: notices.WAITLIST_OFFER_NOTICE_DELIVERERS });
+      const switchOff = (lodgeId: string) => prisma.lodge.update({ where: { id: lodgeId }, data: { active: false } });
+
+      /** An offer made three hours ago, its email never sent: at `OFFERED_LODGE_ID` for a cross-lodge one. */
+      async function commitUnsentOffer(ids: CaseIds, { crossLodge = false } = {}) {
+        const offeredAt = new Date(Date.now() - 3 * HOUR);
+        await commitOfferThenStop(ids, offeredAt);
+        if (crossLodge) {
+          await openOfferedLodge();
+          await prisma.booking.update({
+            where: { id: ids.bookingId },
+            data: { waitlistOfferedLodgeId: OFFERED_LODGE_ID, waitlistOfferedPriceCents: 9_000 },
+          });
+        }
+        return offeredAt;
+      }
+
+      /** Back on its own lodge's waitlist in its original place, both notices settled, and nobody emailed. */
+      async function expectBackOnWaitlistUntold(ids: CaseIds) {
+        expect(
+          await prisma.booking.findUniqueOrThrow({
+            where: { id: ids.bookingId },
+            select: {
+              status: true, createdAt: true, lodgeId: true, waitlistOfferedAt: true, waitlistOfferExpiresAt: true,
+              waitlistOfferedLodgeId: true, waitlistOfferedPriceCents: true,
+            },
+          }),
+        ).toEqual({
+          status: "WAITLISTED", createdAt: new Date("2026-05-01T09:00:00.000Z"), lodgeId: LODGE_ID, waitlistOfferedAt: null,
+          waitlistOfferExpiresAt: null, waitlistOfferedLodgeId: null, waitlistOfferedPriceCents: null,
+        });
+        expect(offerSendsFor(ids)).toHaveLength(0);
+        expect(await rows(ids)).toEqual({ offerEmails: [], expiredEmails: [], markers: [] });
+        expect(await routineOfferAlertsFor(ids)).toBe(0);
+        expect(await unsentAlertsFor(ids)).toBe(0);
+      }
+
+      it.each([
+        ["the booking's own lodge", CASES.closedOwn, LODGE_ID],
+        ["the other lodge it was offered", CASES.closedOffered, OFFERED_LODGE_ID],
+      ])("sends nothing and puts the booking back on the waitlist when %s is switched off", async (_case, ids, closedLodgeId) => {
+        await commitUnsentOffer(ids, { crossLodge: closedLodgeId === OFFERED_LODGE_ID });
+        await switchOff(closedLodgeId);
+
+        await drainOwedNotices(new Date(), bothDeliverers());
+        await expectBackOnWaitlistUntold(ids);
+
+        // Settled once: a later run finds nothing owed for it and changes nothing.
+        await drainOwedNotices(new Date(Date.now() + HOUR), bothDeliverers());
+        await expectBackOnWaitlistUntold(ids);
+      });
+
+      it("still sends an offer at an open lodge when only the booking's own lodge is switched off", async () => {
+        const ids = CASES.closedOwnOfferedOpen;
+        await commitUnsentOffer(ids, { crossLodge: true });
+        await switchOff(LODGE_ID);
+
+        await drainOwedNotices(new Date(), bothDeliverers());
+
+        expect((await readBooking(ids)).status).toBe("WAITLIST_OFFERED");
+        expect(offerSendsFor(ids)).toHaveLength(1);
+      });
+
+      it("leaves an offer whose email the member already has as it stands", async () => {
+        const ids = CASES.closedTold;
+        const offeredAt = await commitUnsentOffer(ids);
+        await prisma.emailLog.create({
+          data: { id: offerEmailId(ids, offeredAt), to: ownerEmail(ids), subject: "Spot Available!", templateName: "waitlist-offer", status: "SENT", bookingId: ids.bookingId },
+        });
+        await switchOff(LODGE_ID);
+        const before = await readBooking(ids);
+
+        await drainOwedNotices(new Date(), { deliverers: memberDeliverer() });
+
+        expect(before.status).toBe("WAITLIST_OFFERED");
+        expect(await readBooking(ids)).toEqual(before);
+      });
+
+      it("waits for a lodge being switched off, then sends nothing: the run needs the offered lodge's key", async () => {
+        const ids = CASES.closingRace;
+        await commitUnsentOffer(ids, { crossLodge: true });
+
+        // As the lodge page does it: that lodge's key, the write, and not yet committed.
+        const switchingOff = await holdTransaction(async (tx) => {
+          await acquireLodgeCapacityLock(tx, OFFERED_LODGE_ID);
+          await tx.lodge.update({ where: { id: OFFERED_LODGE_ID }, data: { active: false } });
+        });
+        const sweep = drainOwedNotices(new Date(), bothDeliverers());
+        try {
+          await untilWaiting(switchingOff.pid, 1);
+        } finally {
+          switchingOff.release();
+        }
+        await Promise.all([switchingOff.held, sweep]);
+
+        await expectBackOnWaitlistUntold(ids);
+      });
+
+      /** The member's accept and the sweep, queued behind lock(1) in the given order, then let go. */
+      async function raceAccept(ids: CaseIds, first: "accept" | "sweep") {
+        await commitUnsentOffer(ids);
+        await setCapacity(10);
+        await switchOff(LODGE_ID);
+        const accept = () => waitlist.confirmWaitlistOffer(ids.bookingId, ids.ownerId, CLUB_FORMAT_TEST);
+        const sweep = () => drainOwedNotices(new Date(), { deliverers: memberDeliverer() });
+
+        const holder = await holdLock1();
+        let accepted: ReturnType<typeof accept>;
+        let swept: ReturnType<typeof sweep>;
+        if (first === "accept") {
+          accepted = accept();
+          await untilWaiting(holder.pid, 1);
+          swept = sweep();
+        } else {
+          swept = sweep();
+          await untilWaiting(holder.pid, 1);
+          accepted = accept();
+        }
+        await untilWaiting(holder.pid, 2);
+        holder.release();
+        const [, result] = await Promise.all([holder.held, accepted, swept]);
+        return result;
+      }
+
+      it("accept first: an offer at the booking's own closed lodge that the member accepts stays accepted", async () => {
+        const ids = CASES.closedAcceptFirst;
+        const accepted = await raceAccept(ids, "accept");
+
+        expect(accepted).toMatchObject({ success: true });
+        expect((await readBooking(ids)).status).toBe(accepted.newStatus);
+        expect(offerSendsFor(ids)).toHaveLength(0);
+      });
+
+      it("sweep first: the booking is back on the waitlist and the accept behind it is refused", async () => {
+        const ids = CASES.closedSweepFirst;
+        const accepted = await raceAccept(ids, "sweep");
+
+        expect(accepted).toMatchObject({ success: false });
+        expect((await readBooking(ids)).status).toBe("WAITLISTED");
+        expect(offerSendsFor(ids)).toHaveLength(0);
+      });
     });
   },
 );
