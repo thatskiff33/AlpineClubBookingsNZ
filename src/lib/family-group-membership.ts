@@ -1,7 +1,7 @@
 import type { Member, Prisma } from "@prisma/client";
 
 /** The rule for a member who joins by their own account: an invitation, or a join request when filed and when approved. */
-export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin"> | undefined) {
+export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin"> | null) {
   return member?.active && member.canLogin;
 }
 
@@ -12,8 +12,8 @@ export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin">
  *
  * A cancellation, deactivation, deletion or archive may not have committed yet,
  * and does not know about this membership. `FOR SHARE` waits for its write of
- * `active` and then reads what was saved: a plain read, or the foreign key
- * check behind the insert, would not wait for that write.
+ * `active`, and the read after it sees what was saved: a plain read, or the
+ * foreign key check behind the insert, would not wait for that write.
  *
  * `otherMemberId` is another member whose row the caller's later inserts name,
  * such as who sent the invitation. Their row is taken FIRST. A deletion of
@@ -22,14 +22,16 @@ export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin">
  * deadlock.
  */
 export async function lockFamilyJoiner(
-  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "$queryRaw">,
+  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "member">,
   memberId: string,
   otherMemberId?: string,
 ) {
   if (otherMemberId) await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${otherMemberId} FOR KEY SHARE`;
-  const [member] = await tx.$queryRaw<Pick<Member, "active" | "canLogin" | "ageTier" | "archivedAt">[]>`
-    SELECT "active", "canLogin", "ageTier", "archivedAt" FROM "Member" WHERE "id" = ${memberId} FOR SHARE`;
-  return member;
+  await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${memberId} FOR SHARE`;
+  return tx.member.findUnique({
+    where: { id: memberId },
+    select: { active: true, canLogin: true, ageTier: true, archivedAt: true },
+  });
 }
 
 /**

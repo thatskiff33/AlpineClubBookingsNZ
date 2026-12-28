@@ -24,7 +24,6 @@ vi.mock("@/lib/prisma", () => ({
     partnerInviteToken: { findUnique: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),
-    $queryRaw: vi.fn(),
     $executeRawUnsafe: vi.fn(),
   },
 }));
@@ -1664,10 +1663,6 @@ describe("formPartnerLinkOnClaim", () => {
 });
 
 describe("claimPartnerInviteToken with createPartnerLink (#1742)", () => {
-  beforeEach(() => {
-    vi.mocked(prisma.$queryRaw).mockResolvedValue([adultB]);
-  });
-
   function tokenRow(overrides: Record<string, unknown> = {}) {
     return {
       id: "token-1",

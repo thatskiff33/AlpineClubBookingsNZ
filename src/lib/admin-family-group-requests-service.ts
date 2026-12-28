@@ -440,7 +440,7 @@ async function validateLinkedMemberForRequest(params: {
 
 function joinRequestError(type: string, member: {
   active: boolean; archivedAt: Date | null; ageTier: AgeTier | null; canLogin?: boolean;
-} | undefined) {
+} | null) {
   const current = member?.active && !member.archivedAt;
   if (type === "CHILD_REQUEST") {
     return current && member.ageTier && CHILD_REQUEST_AGE_TIERS.includes(member.ageTier)
@@ -884,7 +884,7 @@ export async function reviewAdminFamilyGroupRequest(params: {
               "Child requests can only be approved for active adult requesters.",
             );
           }
-          const error = joinRequestError(request.type, freshChild ?? undefined);
+          const error = joinRequestError(request.type, freshChild);
           if (error || !freshChild) throw new ReviewRequestError(error ?? "Selected member record not found");
           requesterForParentLink = freshRequester;
           childMemberForParentLink = freshChild;

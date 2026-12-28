@@ -2938,8 +2938,8 @@ Counterpart analysis — no cycles are possible:
   - Before accepting either invitation or approving a request that adds an
     existing member (including group creation), call `lockFamilyJoiner` after
     the membership insert and before spending the token or approving the
-    request. It reads the joiner's `Member` row `FOR SHARE` (ALP-1279). A
-    removal may not know about this group yet. The insert's foreign key alone
+    request. It locks the joiner's `Member` row `FOR SHARE`, then reads it
+    (ALP-1279). A removal may not know about this group yet. The insert's foreign key alone
     does not exclude a change to `active`, and a plain read can still see the
     old value. Recheck that door's eligibility on the locked row and throw to
     roll back the join on refusal. A dependant link deliberately permits an

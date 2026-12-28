@@ -128,7 +128,7 @@ function mockGroupCreateTransaction() {
   mockedPrisma.$transaction.mockImplementation(async (fn: any) =>
     fn({
       $executeRaw: txExecuteRaw,
-      $queryRaw: vi.fn().mockResolvedValue([{ active: true, ageTier: "ADULT", archivedAt: null }]),
+      member: { findUnique: vi.fn().mockResolvedValue({ active: true, ageTier: "ADULT", archivedAt: null }) },
       familyGroupMember: { create: txMembershipCreate },
       familyGroupJoinRequest: {
         update: txRequestUpdate,
@@ -180,7 +180,9 @@ describe("reviewAdminFamilyGroupRequest — GROUP_CREATE", () => {
     expect(result.body).toEqual({ success: true, action: "approve" });
     // #1936: the requester's member-lifecycle advisory lock is taken in-tx so
     // the group link serializes with application-approval mapping.
-    expect(txExecuteRaw).toHaveBeenCalledTimes(1);
+    // ALP-1279: then the requester's own row, read again after the join.
+    expect(txExecuteRaw).toHaveBeenCalledTimes(2);
+    expect(txExecuteRaw.mock.calls[1].flat().join(" ")).toContain("FOR SHARE");
     expect(txExecuteRaw.mock.calls[0].flat().join(" ")).toContain(
       "member-lifecycle:member-1"
     );
@@ -744,7 +746,6 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
     mockedPrisma.$transaction.mockImplementation(async (fn: any) =>
       fn({
         $executeRaw: txExecuteRaw,
-        $queryRaw: vi.fn().mockResolvedValue([{ active: true, ageTier: "CHILD" }]),
         member: {
           // #2716: the notification mailbox is decided by ONE read of the
           // chosen parent, and `isUsableEmailSource` disqualifies a parent who
@@ -814,7 +815,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
     expect(result.body).toEqual({ success: true, action: "approve" });
     // #1936: the linked member's member-lifecycle advisory lock is taken in-tx
     // so the group link serializes with application-approval mapping.
-    expect(txExecuteRaw).toHaveBeenCalledTimes(6);
+    expect(txExecuteRaw).toHaveBeenCalledTimes(7);
     const lockTexts = txExecuteRaw.mock.calls.map((call) =>
       call.flat().join(" "),
     );
@@ -827,6 +828,8 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
     expect(lockTexts[4]).toContain("MemberParentPartnerExclusion");
     // ALP-1253: then the family group's own row, for the join below.
     expect(lockTexts[5]).toContain('FROM "FamilyGroup"');
+    // ALP-1279: and last the joiner's own row, read again after the join.
+    expect(lockTexts[6]).toContain('FROM "Member"');
     expect(txMembershipCreateMany).toHaveBeenCalledWith({
       // #2520: membership only — no `role` is written any more.
       data: [{ familyGroupId: "fg-new", memberId: "child-1" }],
@@ -959,7 +962,6 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
     const txRequestUpdate = vi.fn();
     mockedPrisma.$transaction.mockImplementation(async (fn: any) => fn({
       $executeRaw: vi.fn().mockResolvedValue(undefined),
-      $queryRaw: vi.fn().mockResolvedValue([{ active: true, ageTier: "CHILD" }]),
       member: {
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
           where.id === "member-1"

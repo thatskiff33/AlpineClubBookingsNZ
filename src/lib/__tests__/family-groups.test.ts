@@ -1556,7 +1556,6 @@ describe("Admin Family Group Join Requests", () => {
           // #1936 member-lifecycle advisory lock taken at the top of the
           // review transaction (pg_advisory_xact_lock via $executeRaw).
           $executeRaw: vi.fn().mockResolvedValue(undefined),
-          $queryRaw: vi.fn().mockResolvedValue([{ active: true, ageTier: "CHILD" }]),
           member: {
             // #2716: the notification mailbox is now resolved with ONE
             // `findUnique` on the chosen parent instead of a walk up the tree,
@@ -1687,7 +1686,6 @@ describe("Admin Family Group Join Requests", () => {
       mockedPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<unknown>) =>
         callback({
           $executeRaw: vi.fn().mockResolvedValue(undefined),
-          $queryRaw: vi.fn().mockResolvedValue([{ active: true, ageTier: "CHILD" }]),
             member: {
               findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
                 where.id === "parent-1"
@@ -2281,7 +2279,6 @@ describe("Admin Family Group Join Requests", () => {
             // #1936 member-lifecycle advisory lock ($executeRaw) taken at the
             // top of the review transaction.
             $executeRaw: vi.fn().mockResolvedValue(undefined),
-            $queryRaw: vi.fn().mockResolvedValue([{ active: true, ageTier: "CHILD" }]),
             member: {
               // #2716: one `findUnique` on the chosen parent decides the
               // mailbox, and the usable-source test reads BOTH inheritance
