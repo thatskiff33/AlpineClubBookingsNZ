@@ -430,6 +430,13 @@ describe("readCancelledCardRefund tells only the cancel's part of a row that owe
       });
     });
 
+    it("MUTATION: made part of it and failed too, and an equal refund had paid an older edit's row: that one is still the edit's", async () => {
+      const older: Op = { ...edit, status: PaymentRecoveryOperationStatus.FAILED, succeededAt: null, createdAt: new Date("2026-05-01T00:00:00.000Z"), attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, amountCents: 1_500, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 1_500 }] };
+      closes({ "op-cancel": { amountCents: 2_000, raisedAmountCents: 2_000 } });
+      rows([own], [owes("re_first", 5_500), owes("re_second", 1_500)], [refund("re_first", "failed", MADE, 7_000), refund("re_older", "succeeded", MADE, 1_500), refund("re_second", "failed", AFTER, 1_500)], [older]);
+      expect((await readCancelledCardRefund(BOOKING)).cardRefundClose).toEqual({ paidBackCents: 2_000, unpaidCents: 0, madeCents: 7_000 });
+    });
+
     it("MUTATION: failed too, so the row raised for it owes that debt again", async () => {
       expect(await read(refund("re_second", "failed", AFTER, 7_000), false, [owes("re_second", 7_000)])).toEqual({
         ...byBank, cardRefundFailedLater: [{ amountCents: 7_000, state: "stalled", dated: false }], cardRefundClose: { paidBackCents: 2_000, unpaidCents: 0, madeCents: 7_000 },
@@ -452,6 +459,17 @@ describe("readCancelledCardRefund tells only the cancel's part of a row that owe
     expect(part).toHaveLength(2);
     expect(part).toEqual(expect.arrayContaining([{ amountCents: 8_000, state: "settled" }, { amountCents: 1_000, state: "stalled" }]));
     expect(await read("failed", 9_000, [raisedAgain("re_second", row, 9_000)])).toEqual([{ amountCents: 9_000, state: "stalled" }]);
+  });
+
+  // The bank paid neither debt: one refund was counted on each, and both failed, as the one an officer named for the row did.
+  it.each([["first", CANCEL, EDIT], ["last", EDIT, CANCEL]] as const)("MUTATION: that second refund paid both debts and failed too: only the cancel's is told as owed again, %s on the row", async (_place, first, second) => {
+    const AFTER = new Date(RETRIED.getTime() + 3_600_000);
+    const plan = [first, second].map(([id, cents]) => of(id, cents, { countedAtClose: `re_on_${id}` }));
+    const row = both({ ...closedRow, allocationPlan: plan });
+    const later = { ...raisedAgain("re_second", row, 11_000), allocationPlan: plan.map((slice) => ({ ...of(row.id, slice.amountCents), carriedDebt: raisedDebtKey(row.idempotencyKey, slice) })) };
+    closes({ "op-fl-re_hand": { amountCents: 0, raisedAmountCents: 0 } });
+    rows([cancelRow(PAID)], [row, later], [...failedRefunds, ...[CANCEL, EDIT].map(([id, cents]) => again(`re_on_${id}`, cents, "failed")), refund("re_second", "failed", AFTER, 11_000)], [edit]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "stalled" }]);
   });
 
   it("MUTATION: the cancel's own mark says that refund paid it, whatever other row closed by bank before it is marked too", async () => {

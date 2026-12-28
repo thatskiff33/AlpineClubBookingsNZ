@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { failedAfterAnswer, readFailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey, buildSupersededPaymentRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
@@ -110,7 +111,9 @@ describe("what the failed-later writer reads for it", () => {
     const owed = await readFailedAfterAnswer(tx as never, { id: "pay-1", status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0 }, answers, fails);
     return { owed, tx };
   };
-  const owes = (amountCents: number) => ({ owes: "own-row", slices: [{ paymentTransactionId: "charge-1", amountCents, madeByOperationId: "debt" }] });
+  const owes = (amountCents: number, over: object = {}) => ({ owes: "own-row", slices: [{ paymentTransactionId: "charge-1", amountCents, madeByOperationId: "debt", ...over }] });
+  /** Which of the closed row's debts the cents are of: the slice's key (`raisedDebtKey`). */
+  const ofDebt = (cents: number) => ({ carriedDebt: raisedDebtKey(closedRow().idempotencyKey, { paymentTransactionId: "charge-1", amountCents: cents }) });
 
   const raisedFor = (refundId: string, amountCents: number) => ({
     ...closedRow({ id: `raised-${refundId}`, status: "FAILED", type: "REFUND_BOOKING_MODIFICATION", amountCents }),
@@ -131,7 +134,7 @@ describe("what the failed-later writer reads for it", () => {
   const both = [...answer(), ...answer({ stripeRefundId: Y })];
 
   it("MUTATION: owes again what the close counted the refund as paying, though an equal one was made for another debt or marked there since", async () => {
-    expect((await reads({ rows: [names()] })).owed).toEqual(owes(7_000));
+    expect((await reads({ rows: [names()] })).owed).toEqual(owes(7_000, ofDebt(7_000)));
     expect((await reads({ rows: [names()], refunds: [recorded(X, 7_000), recorded(Y, 7_000)] })).owed).toEqual(owes(7_000));
     expect((await reads({ rows: [names({ madeRefundId: Y })], refunds: [recorded(X, 7_000), recorded(Y, 7_000, "succeeded", 30)] })).owed).toEqual(owes(7_000));
   });
@@ -139,7 +142,7 @@ describe("what the failed-later writer reads for it", () => {
   it("MUTATION: owes nothing for what the close counted another refund as paying, unless that one has failed and no row owes it", async () => {
     const counted = async (status: string, rows: object[] = []) => (await reads({ rows: [names({ countedAtClose: Y }), ...rows], refunds: [recorded(X, 7_000, "failed"), recorded(Y, 7_000, status)] })).owed;
     expect(await counted("succeeded")).toEqual({ owes: "nothing" });
-    expect(await counted("failed")).toEqual(owes(7_000));
+    expect(await counted("failed")).toEqual(owes(7_000, ofDebt(7_000)));
     expect(await counted("failed", [raisedFor(Y, 7_000)])).toEqual({ owes: "nothing" });
   });
 
@@ -148,7 +151,7 @@ describe("what the failed-later writer reads for it", () => {
     const debt = closedRow({ allocationPlan: [part(4_000, { countedAtClose: X }), part(3_000, { countedAtClose: X, madeRefundId: X }), part(2_000)] });
     const other = { ...closedRow({ id: "other", type: "REFUND_BOOKING_MODIFICATION", amountCents: 1_000, allocationPlan: [part(1_000, { madeRefundId: X })] }), idempotencyKey: "other" };
     expect((await reads({ rows: [other, debt], fails: failed(8_000), refunds: [recorded(X, 8_000, "failed")] })).owed).toEqual({ owes: "own-row", slices: [
-      part(1_000, { madeByOperationId: "other" }), part(3_000, { madeByOperationId: "debt" }), part(4_000, { madeByOperationId: "debt" }),
+      part(1_000, { madeByOperationId: "other" }), part(3_000, { madeByOperationId: "debt" }), part(4_000, { madeByOperationId: "debt", ...ofDebt(4_000) }),
     ] });
   });
 
@@ -160,18 +163,39 @@ describe("what the failed-later writer reads for it", () => {
   it("MUTATION: a second refund an officer named it for pays that part, and its own failure owes only what it had paid", async () => {
     const withY = async (cents: number) => (await reads({ rows: [names()], answers: both, refunds: [recorded(X, 7_000), recorded(Y, cents)] })).owed;
     expect(await withY(7_000)).toEqual({ owes: "nothing" });
-    expect(await withY(4_000)).toEqual(owes(3_000));
+    expect(await withY(4_000)).toEqual(owes(3_000, ofDebt(7_000)));
     const second = { rows: [names(), raisedFor(X, 3_000)], answers: answer({ stripeRefundId: Y }), refunds: [recorded(X, 7_000, "failed"), recorded(Y, 4_000)], fails: { ...failed(4_000), stripeRefundId: Y } };
-    expect((await reads(second)).owed).toEqual(owes(4_000));
-    expect((await reads({ ...second, rows: [names()], refunds: [recorded(X, 7_000, "failed"), recorded(Y, 7_000)], fails: { ...failed(7_000), stripeRefundId: Y } })).owed).toEqual(owes(7_000));
+    expect((await reads(second)).owed).toEqual(owes(4_000, ofDebt(7_000)));
+    expect((await reads({ ...second, rows: [names()], refunds: [recorded(X, 7_000, "failed"), recorded(Y, 7_000)], fails: { ...failed(7_000), stripeRefundId: Y } })).owed).toEqual(owes(7_000, ofDebt(7_000)));
+  });
+
+  // The close counted X on the $70.00 and Y on the $20.00; an officer named the row for Z, which paid what those two left.
+  it("MUTATION: names each debt of the row the failed refund was paying: first the one the close counted it on, then what nothing pays now", async () => {
+    const [Z, V] = ["re_Z", "re_V"];
+    const part = (amountCents: number, over: object = {}) => ({ paymentTransactionId: "charge-1", amountCents, madeByOperationId: "debt", ...over });
+    const row = closedRow({ allocationPlan: [{ paymentTransactionId: "charge-1", amountCents: 7_000, countedAtClose: X }, { paymentTransactionId: "charge-1", amountCents: 2_000, countedAtClose: Y }] });
+    const fails = async (id: string, sums: Record<string, [number, string?]>, rows: object[] = []) => (await reads({
+      rows: [row, ...rows], closes: [], answers: Object.keys(sums).flatMap((stripeRefundId) => answer({ stripeRefundId })),
+      refunds: Object.entries(sums).map(([each, [cents, status]]) => recorded(each, cents, status)), fails: { ...failed(sums[id]![0]), stripeRefundId: id },
+    })).owed;
+    const gone = { [X]: [7_000, "failed"], [Y]: [2_000, "failed"] } as Record<string, [number, string?]>;
+    expect(await fails(Z, { ...gone, [Z]: [9_000] })).toEqual({ owes: "own-row", slices: [part(7_000, ofDebt(7_000)), part(2_000, ofDebt(2_000))] });
+    // It paid part of the second debt only: never more than the refund was.
+    expect(await fails(Z, { ...gone, [Z]: [8_000] })).toEqual({ owes: "own-row", slices: [part(7_000, ofDebt(7_000)), part(1_000, ofDebt(2_000))] });
+    // Another one named for the row still pays the first.
+    expect(await fails(Z, { ...gone, [V]: [7_000], [Z]: [2_000] })).toEqual({ owes: "own-row", slices: [part(2_000, ofDebt(2_000))] });
+    // Z stands and pays all but $10.00; that is X's, though Z would read as paying X's debt first.
+    expect(await fails(X, { [X]: [7_000], [Y]: [2_000, "failed"], [Z]: [8_000] })).toEqual({ owes: "own-row", slices: [part(1_000, ofDebt(7_000))] });
+    // What a row owes already is not named again.
+    expect(await fails(Z, { ...gone, [Z]: [2_000] }, [raisedFor(X, 7_000)])).toEqual({ owes: "own-row", slices: [part(2_000, ofDebt(2_000))] });
   });
 
   it("MUTATION: said since to have repaid another debt, or none, the counted refund paid nothing there, so a second one named for it owes it again once it fails", async () => {
     const yFails = async (x: ReturnType<typeof answer>) => (await reads({ rows: [names()], answers: [...x, ...answer({ stripeRefundId: Y })], refunds: [recorded(X, 7_000), recorded(Y, 7_000)], fails: { ...failed(7_000), stripeRefundId: Y } })).owed;
-    expect(await yFails(answer({ paymentRecoveryOperationId: "another" }))).toEqual(owes(7_000));
-    expect(await yFails(answer({ paymentRecoveryOperationId: null }))).toEqual(owes(7_000));
+    expect(await yFails(answer({ paymentRecoveryOperationId: "another" }))).toEqual(owes(7_000, ofDebt(7_000)));
+    expect(await yFails(answer({ paymentRecoveryOperationId: null }))).toEqual(owes(7_000, ofDebt(7_000)));
     const question = { paymentRecoveryOperationId: null, answered: false };
-    expect(await yFails(answer({ ...question, source: "undo" }))).toEqual(owes(7_000));
+    expect(await yFails(answer({ ...question, source: "undo" }))).toEqual(owes(7_000, ofDebt(7_000)));
     expect(await yFails(answer({ ...question, source: "automatic" }))).toEqual({ owes: "nothing" });
     expect(await yFails(answer())).toEqual({ owes: "nothing" });
   });

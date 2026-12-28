@@ -28,7 +28,8 @@ export interface RefundAllocationSlice {
   cutFrom?: FormerRefundRequest[];
   /**
    * ALP-1203 (INV-PAY-190): on the rest a part close left owed of a row that owed several debts, which of that row's debts this is
-   * (`raisedDebtKey`), so a refund that pays the rest is told as paying the debt it paid.
+   * (`raisedDebtKey`), so a refund that pays the rest is told as paying the debt it paid. On the row of a refund that failed later, which
+   * debt of a row a bank payment had closed that refund was paying, where no mark there says so.
    */
   carriedDebt?: string;
   /**

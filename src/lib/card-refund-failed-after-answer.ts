@@ -19,6 +19,7 @@ import { centsLeftFor } from "@/lib/card-refund-marks";
 import { slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { cardRefundCarriedTo, readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
+import { debtsUnpaidSinceClose } from "@/lib/card-refund-told-since-close";
 import { CARD_REFUND_OPERATION_WHERE, isCountedCardRefund, isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
@@ -45,25 +46,31 @@ const debtNamedFor = (answersBefore: readonly CardRefundLiveAnswerRow[], stripeR
 
 /**
  * What the failure of a refund leaves owing, by the answer that was live before it; null where no officer named a debt for it. Pure.
- * `unexplainedCents`: what the row it named, closed, took from a refund that no longer pays it.
+ * `unexplainedCents`: what the row it named, closed, took from a refund that no longer pays it; `debts`: which debts of that row those
+ * cents can be, in order (`debtsUnpaidSinceClose`).
  */
 export function failedAfterAnswer(
   rows: readonly AnsweredDebtRow[],
   answersBefore: readonly CardRefundLiveAnswerRow[],
   { stripeRefundId, paymentTransactionId, amountCents }: FailedRefund,
   unexplainedCents = 0,
+  debts: ReadonlyArray<{ amountCents: number; carriedDebt?: string }> = [],
 ): FailedAfterAnswer | null {
   const debtId = debtNamedFor(answersBefore, stripeRefundId);
   if (debtId === null) return null;
   const named = rows.find((row) => row.id === debtId);
-  const paid: { row: AnsweredDebtRow; slice: RefundAllocationSlice }[] = rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ slice }) => ({ row, slice })));
-  const unnamedCents = Math.min(unexplainedCents, amountCents - refundSliceCents(paid.map(({ slice }) => slice)));
-  if (named && unnamedCents > 0) paid.push({ row: named, slice: { paymentTransactionId, amountCents: unnamedCents } });
+  const paid: { row: AnsweredDebtRow; slice: RefundAllocationSlice; debt?: { carriedDebt?: string } }[] = rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ slice }) => ({ row, slice })));
+  let unnamedCents = Math.min(unexplainedCents, amountCents - refundSliceCents(paid.map(({ slice }) => slice)));
+  if (named) for (const { amountCents: most, ...debt } of [...debts, { amountCents: unnamedCents }]) {
+    const cents = Math.min(unnamedCents, most);
+    if (cents > 0) paid.push({ row: named, slice: { paymentTransactionId, amountCents: cents }, debt });
+    unnamedCents -= cents;
+  }
   const [first, ...others] = paid;
   if (!first) return named && isOpenCardRefundOperationStatus(named.status) ? { owes: "named-row", operationId: named.id } : { owes: "nothing" };
   const stopped = isPaymentRecoveryOperationExhausted(first.row) && (refundsToCheckIn(first.row.lastError).length > 0 || !first.slice.cutFrom);
   if (others.length === 0 && stopped) return { owes: "its-slice" };
-  return { owes: "own-row", slices: onOwnKeys(paid.map(({ row, slice }) => ({ paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, madeByOperationId: row.id }))) };
+  return { owes: "own-row", slices: onOwnKeys(paid.map(({ row, slice, debt }) => ({ paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, madeByOperationId: row.id, ...debt }))) };
 }
 
 /** `failedAfterAnswer` as the failed-later writer asks it, in its transaction and under its Payment row lock; null too where a row owes the failure already. */
@@ -89,7 +96,8 @@ export async function readFailedAfterAnswer(
   const closes = { carriedTo: await cardRefundCarriedTo(tx, recoveryOperations), ...(await readCardRefundBankCloses(tx, [named.id])) };
   const debtsNamed = debtsNamedByAnswers(answersBefore);
   const others = refunds.filter((each) => isCountedCardRefund(each) && debtsNamed.get(each.stripeRefundId) === named.id);
-  const unexplained = centsClosedUnexplained({ ...payment, recoveryOperations, refunds, dashboardRefundAnswers: answersBefore }, named, closes);
+  const since = { ...payment, recoveryOperations, refunds, dashboardRefundAnswers: answersBefore };
+  const unexplained = centsClosedUnexplained(since, named, closes);
   // Another refund named for the same row still pays there first, so only what it leaves is owed again.
-  return failedAfterAnswer(recoveryOperations, answersBefore, refund, Math.max(0, others.reduce((cents, each) => cents - centsLeftFor(recoveryOperations, named, each), unexplained)));
+  return failedAfterAnswer(recoveryOperations, answersBefore, refund, Math.max(0, others.reduce((cents, each) => cents - centsLeftFor(recoveryOperations, named, each), unexplained)), debtsUnpaidSinceClose(since, named, refund.stripeRefundId));
 }

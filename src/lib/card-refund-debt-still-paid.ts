@@ -4,7 +4,7 @@ import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { answeredPaidNone, debtsNamedByAnswers, refundsPlacedByMarkOnly, stillPaysWhereCounted } from "@/lib/card-refund-live-answers";
 import { centsLeftFor, refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
-import { slicesOwingAgain } from "@/lib/card-refund-raised-debts";
+import { centsOwedAgainFor, slicesOwingAgain } from "@/lib/card-refund-raised-debts";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 import {
@@ -138,7 +138,7 @@ export function centsClosedUnexplained(
   for (const child of carriedTo.get(row.id) ?? []) if (!plan || cardRefundStillOwedSource(child.idempotencyKey)?.kind === "part-close") left -= child.amountCents;
   for (const raised of payment.recoveryOperations) {
     const failedId = cardRefundFailedLaterRefundId(raised.idempotencyKey);
-    if (failedId !== null && !names(failedId)) left -= refundSliceCents((parseRefundAllocationPlan(raised.allocationPlan) ?? []).filter((slice) => slice.madeByOperationId === row.id));
+    if (failedId !== null && !names(failedId)) left -= centsOwedAgainFor([raised], failedId, row.id);
   }
   const namedDebts = debtsNamedByAnswers(answers);
   attributeRecordedRefunds(payment, (refund, operation, sliceIndex, cents) => {

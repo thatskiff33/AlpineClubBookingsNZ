@@ -1,83 +1,120 @@
 /**
- * ALP-1203 (`INV-PAY-190`): WHAT A CARD REFUND CLOSED BY A BANK PAYMENT SHOWS OF A REFUND AN OFFICER NAMED IT FOR SINCE.
+ * ALP-1203 (`INV-PAY-190`): WHAT PAYS A CARD REFUND CLOSED BY A BANK PAYMENT, ONCE A REFUND ITS CLOSE COUNTED ON PAYS THERE NO LONGER.
  *
- * The close names the refund it counted on a slice, which the bank did not pay (`countedAtClose`). Where that refund pays there no longer,
- * another one an officer named the card refund for does, and the failed-later writer then owes nothing, or only what it leaves
- * (`readFailedAfterAnswer`). No plan says so, so the booking page and the appeal screens would tell that debt as paid by nobody, and owe it
- * to the wrong card refund once the second refund fails too. For showing only: what is owed, held or sent is read from the plans as they
- * are stored. Pure.
+ * The close names that refund on the slice, which the bank did not pay (`countedAtClose`). Once it has failed, or an officer has said it
+ * paid elsewhere, another refund they named the card refund for pays the slice, and no plan says so. So the booking page and the appeal
+ * reader read a copy of the plans that does, or they would tell the debt as paid by nobody. The nightly ledger check, the payment link and
+ * the kept-charge alert read what those two say. No plan here is stored, and what is owed, held or sent is read from the stored ones.
+ *
+ * Where that second refund fails too, the failed-later writer asks here which of the row's debts it was paying (`debtsUnpaidSinceClose`),
+ * and records it on the row it raises. How much is owed is not worked out here (`readFailedAfterAnswer`). Pure.
  */
 import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { centsLeftFor } from "@/lib/card-refund-marks";
-import { requestOfSlice } from "@/lib/card-refund-part-repaid";
-import { centsMadeBySlice, centsOwedAgainFor } from "@/lib/card-refund-raised-debts";
+import { raisedDebtKey, requestOfSlice } from "@/lib/card-refund-part-repaid";
+import { centsMadeBySlice, slicesOwedAgainOf } from "@/lib/card-refund-raised-debts";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
-import { isCountedCardRefund, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { isCountedCardRefund, parseRefundAllocationPlan, type CardRefundOperationRow, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
-type Lands = { sliceIndex: number; refundId: string; cents: number };
+type Lands = { sliceIndex: number; refundId: string; cents: number; hasFailed: boolean };
+
+/** What pays, or owes again, the slices such a close counted on a refund. `unowed` and `unpaid` are each slice's cents: no row owes them, and nothing pays them either. */
+interface SinceClose {
+  plan: readonly RefundAllocationSlice[];
+  made: ReadonlyMap<number, number>;
+  lands: readonly Lands[];
+  unowed: readonly number[];
+  unpaid: readonly number[];
+}
+
+function sinceClose(payment: CardRefundOwedPaymentRow, row: CardRefundOperationRow): SinceClose | null {
+  const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
+  if (!plan.some((slice) => slice.countedAtClose)) return null;
+  const rows = payment.recoveryOperations;
+  const made = centsMadeBySlice(payment, row, true);
+  // What each refund that failed owes of this row, on the row raised for it: of the debt its slice names, or in one sum where it names none.
+  const slices = slicesOwedAgainOf(rows, row.id);
+  const ofDebts = slices.flatMap(({ refundId, slice }) => (slice.carriedDebt ? [{ refundId, debt: slice.carriedDebt, left: slice.amountCents }] : []));
+  const inOne = [...new Set(slices.map(({ refundId }) => refundId))].map((refundId) => ({
+    refundId, debt: undefined, left: refundSliceCents(slices.filter((each) => each.refundId === refundId && !each.slice.carriedDebt).map(({ slice }) => slice)),
+  }));
+  const isDebt = (debt: string | undefined, sliceIndex: number) => debt === undefined || raisedDebtKey(row.idempotencyKey, plan[sliceIndex]!) === debt;
+  const open = plan.map(({ countedAtClose, madeRefundId, owedAgain, amountCents }, sliceIndex) => {
+    if (countedAtClose === undefined || madeRefundId !== undefined || owedAgain) return 0;
+    let unpaid = amountCents - (made.get(sliceIndex) ?? 0);
+    for (const owed of [...ofDebts, ...inOne].filter((each) => each.refundId === countedAtClose && isDebt(each.debt, sliceIndex))) {
+      const cents = Math.min(owed.left, unpaid);
+      owed.left -= cents;
+      unpaid -= cents;
+    }
+    return unpaid;
+  });
+
+  const lands: Lands[] = [];
+  const land = (refunds: ReadonlyArray<{ refundId: string; debt?: string; left: number }>, hasFailed: boolean) => {
+    const pays = (refund: (typeof refunds)[number], sliceIndex: number) => {
+      const cents = Math.min(refund.left, open[sliceIndex] ?? 0);
+      if (cents <= 0 || !isDebt(refund.debt, sliceIndex)) return;
+      lands.push({ sliceIndex, refundId: refund.refundId, cents, hasFailed });
+      refund.left -= cents;
+      open[sliceIndex]! -= cents;
+    };
+    // A refund of exactly a slice's cents pays that slice, whichever refund is read first.
+    for (const refund of refunds) pays(refund, open.indexOf(refund.left));
+    for (const refund of refunds) open.forEach((_, sliceIndex) => pays(refund, sliceIndex));
+  };
+  const isOnPlan = (refundId: string) => plan.some((slice) => slice.madeRefundId === refundId || slice.countedAtClose === refundId);
+  // One no officer named, of exactly a slice the bank paid, was that slice's by the amounts.
+  const isTheBanks = (refundId: string) => payment.refunds.some((refund) => refund.stripeRefundId === refundId && plan.some((slice) => !slice.countedAtClose && !slice.madeRefundId && sameCardDebt(slice, refund)));
+  land(ofDebts, true);
+  land(inOne.filter(({ refundId }) => !isOnPlan(refundId) && !isTheBanks(refundId)), true);
+  const unowed = [...open];
+  const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
+  land([...payment.refunds].sort(compareRecordedCardRefunds)
+    .filter((refund) => isCountedCardRefund(refund) && named.get(refund.stripeRefundId) === row.id)
+    .map((refund) => ({ refundId: refund.stripeRefundId, left: centsLeftFor(rows, row, refund) })), false);
+  return { plan, made, lands, unowed, unpaid: open };
+}
 
 /**
  * The payment as though each such close had counted the refund that pays the slice now, or the one that paid it and failed too. A slice it
  * covers in part is cut: the rest keeps its place and the refund the close did count.
  */
 export function withRefundsNamedSinceClose<P extends CardRefundOwedPaymentRow>(payment: P): P {
-  const rows = payment.recoveryOperations;
-  const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
-  const refunds = [...payment.refunds].sort(compareRecordedCardRefunds);
-  const recoveryOperations = rows.map((row) => {
-    const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
-    if (!plan.some((slice) => slice.countedAtClose)) return row;
-    const made = centsMadeBySlice(payment, row, true);
-    // What each refund the close counted still owes of this row, on the row raised for it, which is traced to the first of its slices.
-    const owedAgain = new Map<string, number>();
-    const open = plan.map(({ countedAtClose, madeRefundId, owedAgain: isUndone, amountCents }, sliceIndex) => {
-      if (countedAtClose === undefined || madeRefundId !== undefined || isUndone) return 0;
-      const owed = owedAgain.get(countedAtClose) ?? centsOwedAgainFor(rows, countedAtClose, row.id);
-      const unpaid = amountCents - (made.get(sliceIndex) ?? 0);
-      owedAgain.set(countedAtClose, Math.max(0, owed - unpaid));
-      return Math.max(0, unpaid - owed);
-    });
-
-    const isOnPlan = (refundId: string) => plan.some((slice) => slice.madeRefundId === refundId || slice.countedAtClose === refundId);
-    // One of exactly a slice the bank paid was that slice's, by the amounts, where no officer's live answer says otherwise.
-    const isTheBanks = (refund: (typeof refunds)[number]) => plan.some((slice) => !slice.countedAtClose && !slice.madeRefundId && sameCardDebt(slice, refund));
-    // One that failed is known by what the row raised for it owes of this row; any other has nothing here.
-    const failed = refunds
-      .filter((refund) => !isOnPlan(refund.stripeRefundId) && !isTheBanks(refund))
-      .map((refund) => ({ refundId: refund.stripeRefundId, left: centsOwedAgainFor(rows, refund.stripeRefundId, row.id) }));
-    const standing = refunds
-      .filter((refund) => isCountedCardRefund(refund) && named.get(refund.stripeRefundId) === row.id)
-      .map((refund) => ({ refundId: refund.stripeRefundId, left: centsLeftFor(rows, row, refund) }));
-    const paying = [...failed, ...standing];
-    const lands: Lands[] = [];
-    const pays = (refund: (typeof paying)[number], sliceIndex: number) => {
-      const cents = Math.min(refund.left, open[sliceIndex] ?? 0);
-      if (cents <= 0) return;
-      lands.push({ sliceIndex, refundId: refund.refundId, cents });
-      refund.left -= cents;
-      open[sliceIndex]! -= cents;
-    };
-    // A refund of exactly a slice's cents pays that slice, whichever refund is read first.
-    for (const refund of paying) pays(refund, open.indexOf(refund.left));
-    for (const refund of paying) open.forEach((_, sliceIndex) => pays(refund, sliceIndex));
-    return lands.length === 0 ? row : { ...row, allocationPlan: planCountedOn(row.idempotencyKey, plan, lands, made) };
+  const recoveryOperations = payment.recoveryOperations.map((row) => {
+    const since = sinceClose(payment, row);
+    return since === null || since.lands.length === 0 ? row : { ...row, allocationPlan: planCountedOn(row.idempotencyKey, since) };
   });
   return { ...payment, recoveryOperations };
 }
 
 /**
- * The plan with these cents counted on these refunds. Each piece keeps its whole slice's key, so it is still told as the one debt
- * (`raisedDebtKey`). What none pays takes no refund (`owedAgain`), so one of just those cents still counts on the row it did.
+ * The debts of a row a bank payment closed that this refund, which has failed, was paying with no mark to say so, and the most it can owe of
+ * each: first those the close counted it on, then those nothing pays now. For the failed-later writer, as the payment stands after the failure.
  */
-function planCountedOn(rowKey: string, plan: readonly RefundAllocationSlice[], lands: readonly Lands[], made: ReadonlyMap<number, number>): RefundAllocationSlice[] {
+export function debtsUnpaidSinceClose(payment: CardRefundOwedPaymentRow, row: CardRefundOperationRow, refundId: string): Array<{ amountCents: number; carriedDebt: string }> {
+  const since = sinceClose(payment, row);
+  if (since === null) return [];
+  const debts = since.plan.map((slice, sliceIndex) => {
+    const isOwn = slice.countedAtClose === refundId;
+    return { isOwn, amountCents: (isOwn ? since.unowed : since.unpaid)[sliceIndex]!, carriedDebt: raisedDebtKey(row.idempotencyKey, slice) };
+  });
+  return [...debts.filter(({ isOwn }) => isOwn), ...debts.filter(({ isOwn }) => !isOwn)].flatMap(({ amountCents, carriedDebt }) => (amountCents > 0 ? [{ amountCents, carriedDebt }] : []));
+}
+
+/**
+ * The plan with these cents counted on these refunds. Each piece keeps its whole slice's key, so it is still told as the one debt
+ * (`raisedDebtKey`). A piece no refund pays takes none (`owedAgain`), so one of just those cents still counts on the row it did.
+ */
+function planCountedOn(rowKey: string, { plan, lands, made }: SinceClose): RefundAllocationSlice[] {
   const others: RefundAllocationSlice[] = [];
   const kept = plan.map((slice, sliceIndex) => {
     const landed = lands.filter((each) => each.sliceIndex === sliceIndex);
     if (landed.length === 0) return slice;
     const piece = (amountCents: number, over: Partial<RefundAllocationSlice>) => ({ ...slice, cutFrom: slice.cutFrom ?? [requestOfSlice(rowKey, slice)], amountCents, ...over });
-    const paid = [piece(made.get(sliceIndex) ?? 0, {}), ...landed.map(({ refundId, cents }) => piece(cents, { countedAtClose: refundId }))];
+    const paid = [piece(made.get(sliceIndex) ?? 0, {}), ...landed.map(({ refundId, cents, hasFailed }) => piece(cents, { countedAtClose: refundId, ...(hasFailed ? { owedAgain: true as const } : {}) }))];
     const [first = slice, ...more] = [piece(slice.amountCents - refundSliceCents(paid), { owedAgain: true }), ...paid].filter((each) => each.amountCents > 0);
     others.push(...more);
     return first;

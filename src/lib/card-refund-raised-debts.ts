@@ -10,6 +10,7 @@
 import { raisedDebtKey, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { attributeRecordedRefunds, failedLaterRefundMaker, parseRefundAllocationPlan, recordedAfterClose, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
+import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 type PlanRow = { id: string; idempotencyKey: string; allocationPlan: unknown };
 type RaisedRow = PlanRow & { amountCents: number; succeededAt: Date | null };
@@ -93,7 +94,8 @@ export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }:
     if (makerId === null) return [];
     if (!maker || through.includes(makerId)) return [makerId];
     const cameOff = slicesPaidBy(maker.allocationPlan, refundId).find((paid) => slicesOwingAgain(from, maker, refundId, paid.sliceIndex).includes(sliceIndex));
-    const counted = (parseRefundAllocationPlan(maker.allocationPlan) ?? []).findIndex((each) => each.countedAtClose === refundId);
+    // A slice for what no mark says the refund paid names the debt itself (`failedAfterAnswer`).
+    const counted = (parseRefundAllocationPlan(maker.allocationPlan) ?? []).findIndex((each) => (slice?.carriedDebt ? raisedDebtKey(maker.idempotencyKey, each) === slice.carriedDebt : each.countedAtClose === refundId));
     return [makerId, ...makersOf(maker, cameOff?.sliceIndex ?? Math.max(0, counted), [...through, makerId])];
   };
   const isRaised = carriedFrom.has(row.idempotencyKey) || cardRefundFailedLaterRefundId(row.idempotencyKey) !== null;
@@ -107,12 +109,16 @@ export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }:
   return debts.sort((left, right) => standing(left) - standing(right));
 }
 
-/** What the row raised for a refund that failed later owes of this row's debts. A refund counted by its amount may have been sent for another row's debt, which is then the one owed again. */
+/** The slices of rows raised for refunds that failed later which owe this row's debts, each with the refund. A refund counted by its amount may have been sent for another row's debt, which is then the one owed again. */
+export const slicesOwedAgainOf = (rows: readonly PlanRow[], rowId: string): Array<{ refundId: string; slice: RefundAllocationSlice }> =>
+  rows.flatMap((raised) => {
+    const refundId = cardRefundFailedLaterRefundId(raised.idempotencyKey);
+    return refundId === null ? [] : (parseRefundAllocationPlan(raised.allocationPlan) ?? []).filter((slice) => slice.madeByOperationId === rowId).map((slice) => ({ refundId, slice }));
+  });
+
+/** What the row raised for one such refund owes of this row's debts. */
 export const centsOwedAgainFor = (rows: readonly PlanRow[], refundId: string, rowId: string): number =>
-  rows
-    .filter((each) => cardRefundFailedLaterRefundId(each.idempotencyKey) === refundId)
-    .flatMap((raised) => parseRefundAllocationPlan(raised.allocationPlan) ?? [])
-    .reduce((cents, slice) => cents + (slice.madeByOperationId === rowId ? slice.amountCents : 0), 0);
+  refundSliceCents(slicesOwedAgainOf(rows, rowId).filter((each) => each.refundId === refundId).map(({ slice }) => slice));
 
 /** What of these debts moved on with a refund that failed too. */
 export function centsMovedOn(debts: readonly RaisedDebt[]): number {
