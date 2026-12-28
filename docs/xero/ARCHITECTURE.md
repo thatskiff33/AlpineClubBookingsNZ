@@ -6595,7 +6595,9 @@ holds; an app receipt with no balance left is not listed, and one function
 builds the list and its snapshot. A grant to another member,
 such as a family member, not linked to the document's contact is not detected.
 The document's contact must still be the member's linked contact at
-conversion. Approval writes
+conversion. Those grants are found through the contact the last refresh saved,
+so an approval whose document has since moved to another contact in Xero is
+refused until the list is refreshed (ALP-1278). Approval writes
 one positive lot stamped with the document and queues nothing for Xero.
 
 **What a deduction takes off a grant** (#5682,

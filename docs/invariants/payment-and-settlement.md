@@ -5216,16 +5216,16 @@ call in a transaction).
   Finance edit; the document's contact must be the member's, its currency
   the club's.
 - **Approval** needs a different admin and reads Xero first; a failed read
-  changes nothing. Under the member's credit key, then the
-  document's (`lockXeroCashCreditDocument`), it refuses more than
+  or outdated saved contact changes nothing. Under the member's credit key,
+  then the document's (`lockXeroCashCreditDocument`), it refuses more than
   `conversionRoom`: Xero's balance, less converted credit Xero still holds,
   less earlier own-money grants; none while credit is returning. It writes one
   backed lot, queuing nothing.
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
   pending own-money grant (receipt and legacy account-less included) to the
   contact's member on or after the document's date counts net of deductions of
-  its own credit ([INV-PAY-187]). Legacy own-money requests are no
-  longer approved. The app's own receipts are [INV-PAY-174]'s: never
+  its own credit ([INV-PAY-187]). Legacy own-money requests cannot
+  be approved. The app's own receipts are [INV-PAY-174]'s: never
   converted, and nothing on the contact converts while one is unrecorded.
 - **A deduction may take backed credit** (owner decision 3): last, or only the
   document it names ([INV-PAY-187]), as a document-stamped row; nothing goes to
@@ -5233,7 +5233,7 @@ call in a transaction).
   deductible; no request both corrects a note and takes backed credit.
 - **Out of step is shown, never fixed** (`xero-cash-credit-mismatches.ts`,
   from `conversionRoom`): app less than Xero after a deduction beyond a
-  grant's excess; Xero less than the app, zero included; credit on another
+  grant's excess; Xero less, zero included; credit on another
   contact after a merge; an earlier grant, in hold-back and possible-duplicate
   parts, pending first as duplicate, worded apart.
 - **No expiry, no pay-out**: backed credit leaves only by spend, deduction or
@@ -5242,7 +5242,7 @@ call in a transaction).
   `xero-cash-credit-mismatches.test.ts`,
   `xero-cash-credit-backing.test.ts`,
   `xero-cash-credit-conversion-race.realdb.test.ts`,
-  `xero-cash-credit-holder-merge-race.realdb.test.ts` and
+  `xero-cash-credit-holder-merge-race.realdb.test.ts`,
   `xero-cash-credit-own-money-grant.realdb.test.ts`.
 
 ## INV-PAY-174

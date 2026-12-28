@@ -682,6 +682,10 @@ member's account credit, so the member can spend it on bookings in the app:
    already in Xero. When the member spends the credit, the app applies the
    overpayment to the booking's invoice.
 
+If approval says the document **now belongs to another contact in Xero**,
+click **Refresh from Xero** and approve again: the app then checks it for the
+contact it is on now. The request can also be rejected without a refresh.
+
 A row whose contact is not linked to a member says **Link the contact to a
 member to convert** instead; link the member's Xero contact first. A document
 in another currency cannot be converted. While credit from a document is
