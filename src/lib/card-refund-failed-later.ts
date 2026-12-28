@@ -508,7 +508,7 @@ async function owedOnOpenRow(
 async function owedAfterAnswer(tx: Prisma.TransactionClient, failure: Failure, failed: Exclude<FailedAfterAnswer, { owes: "its-slice" }>): Promise<Decision> {
   if (failed.owes === "named-row") return { owedOn: [failed.operationId] };
   if (failed.owes === "own-row") {
-    const debt = await raiseFailedLaterRow(tx, { failure, amountCents: failed.cents, outcome: "raised-officer-answered", madeBy: failed.madeBy });
+    const debt = await raiseFailedLaterRow(tx, { failure, slices: failed.slices, outcome: "raised-officer-answered" });
     return debt ? { debt } : {};
   }
   await auditFailedLaterNotResent(tx, { ...failure, why: "an officer had recorded which card refund it repaid, but that one did not need it, so nothing is owed for it" });

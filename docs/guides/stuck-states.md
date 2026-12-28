@@ -823,8 +823,8 @@ app made by itself may still be
 ([above](#undo-a-refund-the-app-matched-by-itself)).
 
 **If Stripe later fails the hand-made refund,** a goodwill one leaves nothing owed. If
-it had repaid a debt, that amount is owed again on a row of its own. The app does not
-send it: check with the member, then use **Paid another way**. The rest that the app
+it had repaid debts, one row owes their shares again. The app does not send it:
+check with the member, then use **Paid another way**. The rest that the app
 sent stays sent.
 
 **This is different from a card refund you paid partly by bank.** When you close one

@@ -1,6 +1,7 @@
 /** #4104: the row that owes a card refund Stripe failed later. Raised in the ledger writer's transaction, by `card-refund-failed-later.ts` alone. */
 import { PaymentRecoveryOperationStatus, PaymentRecoveryOperationType, type Prisma } from "@prisma/client";
 
+import type { FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
 import { failedLaterLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import logger from "@/lib/logger";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
@@ -11,9 +12,12 @@ export type Failure = { bookingId: string; stripeRefundId: string; paymentId: st
 /** The row that owes a failed refund's cents, and the decision the officers are told of. */
 export async function raiseFailedLaterRow(
   tx: Prisma.TransactionClient,
-  { failure, amountCents, outcome, madeBy }: { failure: Failure; amountCents: number; outcome: FailedLaterCardRefundDebt["outcome"]; madeBy: string | null },
+  { failure, outcome, ...debt }: { failure: Failure; outcome: FailedLaterCardRefundDebt["outcome"] } &
+    ({ amountCents: number; madeBy: string | null } | Pick<Extract<FailedAfterAnswer, { owes: "own-row" }>, "slices">),
 ): Promise<FailedLaterCardRefundDebt | null> {
   const { bookingId, paymentId, paymentTransactionId, stripeRefundId } = failure;
+  const allocationPlan = "slices" in debt ? debt.slices : [{ paymentTransactionId, amountCents: debt.amountCents, madeByOperationId: debt.madeBy }];
+  const amountCents = allocationPlan.reduce((sum, slice) => sum + slice.amountCents, 0);
   const intentId =
     failure.paymentIntentId ??
     (await tx.paymentTransaction.findUnique({ where: { id: paymentTransactionId }, select: { stripePaymentIntentId: true } }))
@@ -35,8 +39,8 @@ export async function raiseFailedLaterRow(
         amountCents,
         idempotencyKey,
         stripeKeyPrefix: idempotencyKey,
-        // #4166: which row made the refund, so the booking page tells it by what was sent, not by amount.
-        allocationPlan: [{ paymentTransactionId, amountCents, madeByOperationId: madeBy }] as unknown as Prisma.InputJsonValue,
+        // #4166, ALP-1203: each slice keeps its originating debt, rather than attributing the total to one row.
+        allocationPlan: allocationPlan as unknown as Prisma.InputJsonValue,
         // Dead by the recovery module's own rule (attempts spent): never
         // claimed, and closable as paid another way. Not a FAILED write, which
         // has one route (`INV-PAY-056`).

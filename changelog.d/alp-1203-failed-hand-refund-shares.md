@@ -1,0 +1,1 @@
+- A hand-made card refund that fails after repaying several debts now keeps each debt's share on the row owed again. The journal and refund census regression checks the shares, the app's refund of the rest and repeated failure reports; the app never retries the failed hand-made refund automatically.

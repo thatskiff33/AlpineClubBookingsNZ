@@ -15,8 +15,8 @@ import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-cons
 type AnsweredDebtRow = { id: string; status: string; attempts: number; lastError: string | null; allocationPlan: unknown };
 
 export type FailedAfterAnswer =
-  /** Owed again on a row of its own: what the refund had paid, and the card refund it was recorded against. */
-  | { owes: "own-row"; cents: number; madeBy: string }
+  /** Owed again on a row of its own: each debt's paid slices keep their charge, cents and originating row. */
+  | { owes: "own-row"; slices: Array<{ paymentTransactionId: string; amountCents: number; madeByOperationId: string }> }
   /** It had paid nothing yet: the open card refund it was named for still owes it all. */
   | { owes: "named-row"; operationId: string }
   /** Its money was needed nowhere. */
@@ -36,6 +36,7 @@ export function failedAfterAnswer(rows: readonly AnsweredDebtRow[], answersBefor
   }
   const stopped = isPaymentRecoveryOperationExhausted(first.row) && (refundsToCheckIn(first.row.lastError).length > 0 || !first.slice.cutFrom);
   if (others.length === 0 && stopped) return { owes: "its-slice" };
-  const madeBy = paid.find(({ row }) => row.id === answer.paymentRecoveryOperationId) ?? first;
-  return { owes: "own-row", cents: paid.reduce((sum, { slice }) => sum + slice.amountCents, 0), madeBy: madeBy.row.id };
+  return { owes: "own-row", slices: paid.map(({ row, slice }) => ({
+    paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, madeByOperationId: row.id,
+  })) };
 }

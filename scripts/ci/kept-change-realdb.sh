@@ -151,7 +151,6 @@ files=(
   src/lib/__tests__/card-refund-earlier-key.realdb.test.ts
   # ALP-1203: an officer's answer about a hand-made refund closes, releases or part sends the card refunds held on it, once.
   src/lib/__tests__/card-refund-part-repaid.realdb.test.ts
-  src/lib/__tests__/card-refund-equal-halves-retry.realdb.test.ts
   src/lib/__tests__/card-refund-late-whole-webhook.realdb.test.ts
   # ALP-1203: equal halves keep distinct retry keys after an immediate refusal or a later failure with a lost reply.
   src/lib/__tests__/card-refund-equal-halves-retry.realdb.test.ts
