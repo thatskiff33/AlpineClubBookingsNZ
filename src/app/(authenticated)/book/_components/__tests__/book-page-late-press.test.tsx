@@ -639,9 +639,10 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
   })
 
   it.each([
-    ["a full lodge changes nothing on it", full, null],
-    ["a booking that was made still opens", saved("PENDING"), "/bookings/booking-1#payment"],
-  ])("once the member has left and their work is back on the page, %s", async (_name, answer, opened) => {
+    ["a full lodge changes nothing on it", full, null, "The lodge is full."],
+    ["a booking that was made still opens", saved("PENDING"), "/bookings/booking-1#payment", "booking you confirmed"],
+    ["a card booking is announced without moving them", saved("PAYMENT_PENDING"), null, "My Bookings"],
+  ])("once the member has left and their work is back on the page, %s", async (_name, answer, opened, message) => {
     await reachReview()
     const release = holdNext("/api/bookings")
     await press(CONFIRM)
@@ -649,6 +650,7 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     cleanup()
     render(<BookPage />)
     await screen.findByText("Total")
+    vi.mocked(window.scrollTo).mockClear()
     answers.push(answer)
     await release()
     expect(screen.getByText("Total")).toBeInTheDocument()
@@ -656,14 +658,32 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     expect(button("Join Waitlist")).not.toBeInTheDocument()
     expect(button(CONFIRM)).toBeEnabled()
     expect(push.mock.calls).toEqual(opened ? [[opened]] : [])
-    expect(toastInfo).toHaveBeenCalledTimes(opened ? 1 : 0)
+    expect(window.scrollTo).not.toHaveBeenCalled()
+    expect(toastInfo).toHaveBeenCalledTimes(1)
+    expect(toastInfo).toHaveBeenCalledWith(expect.stringContaining(message), { duration: Infinity, closeButton: true })
+    expect(toastInfo.mock.calls[0][0]).toContain(EARLIER)
   })
 
-  it("says nothing of the kind about the booking that was pressed", async () => {
+  it("drops a refusal of the old party when the member edits it", async () => {
     await reachReview()
-    holdNext("/api/bookings")
+    answers.push(refused("Alex cannot book this stay."))
+    await press(CONFIRM)
+    await waitFor(() => expect(errorBox()).toHaveTextContent("Alex cannot book this stay."))
+    await press("Back")
+    await press("Two guests")
+    expectChangedPartyOnGuests()
+  })
+
+  it("gives a way on without calling the unchanged booking an earlier one", async () => {
+    await reachReview()
+    const release = holdNext("/api/bookings")
     await press(CONFIRM)
     expect(button("Creating booking...")).toBeDisabled()
+    expect(screen.getByText(/within a few minutes, open My Bookings/)).toBeInTheDocument()
     expect(screen.queryByText(/Still waiting for an answer/)).not.toBeInTheDocument()
+    answers.push(saved("PENDING"))
+    await release()
+    expect(screen.getByText(/Opening your booking/)).toBeInTheDocument()
+    expect(screen.queryByText(/within a few minutes/)).not.toBeInTheDocument()
   })
 })

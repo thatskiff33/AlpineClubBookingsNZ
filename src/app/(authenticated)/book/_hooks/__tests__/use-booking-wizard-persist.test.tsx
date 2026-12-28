@@ -907,6 +907,15 @@ describe("kept work that had reached the review, when the member presses Continu
     expect(pricesAsked(calls)).toBe(0);
   });
 
+  it("stays on guests if the member edits the restored party before the family list loads", async () => {
+    const { result, calls, family } = await restoreWithoutFamily();
+    act(() => result.current.handleGuestsChange(result.current.guests.map(guest => ({ ...guest, firstName: "Robin" }))));
+    await family.done();
+    expect(result.current.step).toBe("guests");
+    expect(pricesAsked(calls)).toBe(0);
+    await waitFor(() => expect(storedRecord()).toMatchObject({ step: "guests" }));
+  });
+
   it("still goes back to the review by itself when they press nothing", async () => {
     const { result, calls, family } = await restoreWithoutFamily();
     expect(pricesAsked(calls)).toBe(0);

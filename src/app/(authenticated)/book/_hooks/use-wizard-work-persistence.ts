@@ -241,6 +241,7 @@ export function useWizardWorkPersistence({
   }, [stopKeepingWork]);
 
   return {
+    hasLeft: () => leftRef.current,
     restoreSettled,
     restoredWorkNotice,
     noteDatesDropped,

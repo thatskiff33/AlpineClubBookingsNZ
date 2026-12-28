@@ -34,7 +34,7 @@ import { useSelectionCancellationSchedule } from "./use-selection-cancellation-s
 import { useStayPaymentOptions } from "./use-stay-payment-options";
 import { useWizardWorkPersistence } from "./use-wizard-work-persistence";
 import { useBookingAttempt } from "./use-booking-attempt";
-import { useBookingPresses, type BookingPress } from "./use-booking-presses";
+import { announceAnswer, useBookingPresses, type BookingPress } from "./use-booking-presses";
 import type { SavedWizardWork } from "@/lib/booking-wizard-work";
 import { readWorkPartyJoinId, useWorkPartyPrefill } from "./use-work-party-prefill";
 import { fetchStayWorkParties, reconcileWorkPartySelection } from "./stay-work-parties";
@@ -74,7 +74,7 @@ import {
   readExceptionOffer,
   type ExceptionOffer,
 } from "@/lib/booking-exception-offer";
-import { bookingWrite, EXCEPTION_REQUEST_UNVERIFIED } from "@/components/booking-control-refusals";
+import { bookingWrite, lateExceptionRefusal } from "@/components/booking-control-refusals";
 import {
   ExceptionRequestRefusal,
   sendExceptionRequest,
@@ -122,8 +122,6 @@ import {
 const CREATE_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.create, CHECK_MY_BOOKINGS);
 const WAITLIST_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.waitlist, CHECK_MY_BOOKINGS);
 const DRAFT_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.draft, CHECK_MY_BOOKINGS);
-/** A toast that waits to be read: the page it came from has gone, or has moved on. */
-const UNTIL_CLOSED = { duration: Infinity, closeButton: true };
 const QUOTE_UNREADABLE_MESSAGE = "We could not calculate the price. Check your connection and try again.";
 
 interface GuestProfileRequiredMember {
@@ -689,10 +687,16 @@ export function useBookingWizard() {
     return clearGuestNights(withDefaultGuestStayRanges(guests));
   }
 
+  function partyEdited() {
+    setRestoredRequotePending(false);
+    setRestoredStepTarget(null);
+    discardPrice();
+    clearRefusal();
+  }
+
   function handlePerGuestDatesEnabledChange(enabled: boolean) {
     setPerGuestDatesEnabled(enabled);
-    discardPrice();
-    setMemberNightConflicts([]);
+    partyEdited();
     setGuests((current) =>
       enabled ? withDefaultGuestStayRanges(current) : clearGuestStayRanges(current)
     );
@@ -700,8 +704,7 @@ export function useBookingWizard() {
 
   function handleMultiDateRangesEnabledChange(enabled: boolean) {
     setMultiDateRangesEnabled(enabled);
-    discardPrice();
-    setMemberNightConflicts([]);
+    partyEdited();
     if (enabled) {
       // Multiple date ranges supersedes the simple per-guest date inputs.
       setPerGuestDatesEnabled(false);
@@ -714,8 +717,7 @@ export function useBookingWizard() {
   /** Every way the booker changes who is on the booking: it drops what was worked out for the old party. */
   function handleGuestsChange(nextGuests: GuestData[]) {
     setGuests(nextGuests);
-    discardPrice();
-    setMemberNightConflicts([]);
+    partyEdited();
   }
 
   function validateGuestStayRanges(guestList: GuestData[]): string | null {
@@ -1003,13 +1005,13 @@ export function useBookingWizard() {
     onRestore: applyRestoredWork,
   });
   const pressCreate = useBookingAttempt(workPersistence);
-  const { startPress, lateAnswer, waitingForEarlier } = useBookingPresses(watchQuote, {
+  const { startPress, lateAnswer, waitingNotice } = useBookingPresses(watchQuote, {
     guests,
     checkIn,
     checkOut,
     lodgeName: (lodges.length > 1 && selectedLodge?.name) || null,
     quote: priceQuote,
-  }, workPersistence.keepingWork);
+  }, workPersistence);
 
   useEffect(() => {
     fetch("/api/booking-messages")
@@ -1455,7 +1457,7 @@ export function useBookingWizard() {
 
   /** However late, opening the booking is how the member learns it was made. */
   function openBooking(press: BookingPress, id: string, hash = "") {
-    if (press.isLate()) toast.info(press.madeInWords, UNTIL_CLOSED);
+    if (press.isLate()) announceAnswer(press.madeInWords);
     router.push(`/bookings/${id}${hash}`);
   }
 
@@ -1944,14 +1946,8 @@ export function useBookingWizard() {
         // Card path: stay in the wizard and take payment as step 4 (#1084).
         // Everything else keeps the existing redirects: internet banking gets
         // its invoice instructions, holds/review/zero-due have nothing to pay.
-        if (
-          paymentIsNext &&
-          paymentMethod === "stripe" &&
-          isPaymentOwedBookingStatus(status)
-        ) {
-          // Asked before the step changes, which itself makes every press late. A
-          // price or a date check still running for the changed booking is dropped.
-          if (press.isLate()) press.tellLateBooking();
+        if (paymentIsNext && paymentMethod === "stripe" && isPaymentOwedBookingStatus(status)) {
+          if (!press.offerCardPayment()) return;
           dropPendingDateCheck();
           clearRefusal();
           setCreatedBooking({ id, status, amountCents });
@@ -2139,7 +2135,7 @@ export function useBookingWizard() {
         // The card that says so has gone from the page (ALP-1163). What the page
         // shows now was not sent, so it is kept; only this proposal's offer goes.
         setExceptionOfferState((current) => (current === exceptionOfferState ? null : current));
-        toast.info(press.sentInWords, UNTIL_CLOSED);
+        announceAnswer(press.sentInWords);
       } else {
         // The proposal is now an officer's to decide; the wizard's copy is done.
         workPersistence.stopKeepingWork();
@@ -2147,7 +2143,7 @@ export function useBookingWizard() {
       return created;
     } catch (err) {
       if (press.isLate()) {
-        press.tellLateRefusal(refusalMessageOr(err, EXCEPTION_REQUEST_UNVERIFIED));
+        press.tellLateRefusal(lateExceptionRefusal(err));
         throw err;
       }
       // #2721: the exception door refuses in the create route's own codes, so it
@@ -2405,7 +2401,7 @@ export function useBookingWizard() {
     waitlistPrompt,
     closeWaitlistPrompt: () => setRaisedWaitlistPrompt(null),
     lateAnswer,
-    waitingForEarlier: step === "review" ? waitingForEarlier : null,
+    waitingNotice: step === "review" ? waitingNotice : null,
     joiningWaitlist,
     // #2930 advisory surface: what the member is told about a party that will
     // not fit, and whether the realistic outcome is a waitlist place.

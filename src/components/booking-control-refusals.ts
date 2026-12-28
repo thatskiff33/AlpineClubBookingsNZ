@@ -1,6 +1,6 @@
 import { readLoadedObject } from "@/hooks/loaded-reply";
 import { writeForAudience, type RefusalAudience, type WriteWording } from "@/hooks/refused-write";
-import { ApiRefusalError, jsonObjectOrNull } from "@/lib/api-error-message";
+import { ApiRefusalError, jsonObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import type { ChangeRequestEstimate } from "@/lib/booking-change-request-guests";
 import {
   MEMBER_BOOKING_CHANGE_FORBIDDEN,
@@ -14,15 +14,19 @@ import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
  * Asking a Booking Officer to allow a booking that breaks a rule. Whoever sends
  * it, member or officer, finds it in their own list on My Bookings.
  */
+const FIND_REQUEST = "My Bookings and look for the request under My booking-rule requests before sending it again.";
 const EXCEPTION_REQUEST = {
   failed: "Failed to send the request",
   outcome: "the request was sent",
-  check:
-    "Copy your explanation, then open My Bookings and look for the request under My booking-rule requests before sending it again.",
+  check: `Copy your explanation, then open ${FIND_REQUEST}`,
 } satisfies WriteWording;
 
 /** For a throw that is not the request's own refusal, such as a bug. */
 export const EXCEPTION_REQUEST_UNVERIFIED = unverifiedWriteMessage(EXCEPTION_REQUEST.outcome, EXCEPTION_REQUEST.check);
+
+export function lateExceptionRefusal(error: unknown): string {
+  return refusalMessageOr(error, EXCEPTION_REQUEST_UNVERIFIED).replace(EXCEPTION_REQUEST.check, `Open ${FIND_REQUEST}`);
+}
 
 /**
  * How the booking page's own controls word a refused or unanswered request
