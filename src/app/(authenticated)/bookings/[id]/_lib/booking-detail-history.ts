@@ -24,6 +24,7 @@ import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { getCancellationSettlementBreakdown } from "@/lib/payment-status-display";
 import { readCancelledCardRefund, readCardShortfallTaskStatuses } from "@/lib/cancel-card-refund-shortfall-status";
 import { readMemberAppealOutcomes } from "@/lib/refund-appeal-outcome";
+import { latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 
@@ -115,7 +116,7 @@ export async function loadBookingDetailHistory({
     credit (`ownerCreditHidden`) and the timeline is built for the
     `linked_guest` audience below. The amount owed is the same for everyone.
   */
-  const latestAppeal = booking.refundRequests[0];
+  const latestAppeal = latestRefundAppealSummary(booking.refundRequests);
   const { facts, cardShortfallStatuses, cancelledCardRefund, latestAppealOutcome } = await withReadOnlySnapshot(prisma, async (tx) => {
     const read = await readBookingNarrativeMoneyFacts(tx, booking.id);
     // Gone since the page read it (a draft deleted): not found, as a fresh load would say.

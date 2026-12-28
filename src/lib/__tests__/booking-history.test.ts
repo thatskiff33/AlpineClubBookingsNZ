@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildBookingHistoryItems, type BookingHistoryAudience } from "@/lib/booking-history";
+import { latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 describe("buildBookingHistoryItems", () => {
@@ -1101,6 +1102,77 @@ describe("buildBookingHistoryItems — a credit-choice edit for a linked guest (
       const row = rows(audience).find((item) => item.id === "modification-mod-credit");
       expect(row?.title).toBe("Credit Choice Updated");
       expect(row?.detail).toContain("$45.00 of account credit will be applied at payment");
+    }
+  });
+});
+
+// ALP-1239 (owner decision, 28 Dec 2026, #4480): a linked guest reads that a
+// refund was asked for and its result, never the owner's reason or the
+// officer's note, and only the amounts the Cancellation Outcome card shows them.
+describe("buildBookingHistoryItems: a refund appeal for a linked guest (ALP-1239)", () => {
+  // Newest first, as the page loads them.
+  const refundRequests = [
+    {
+      id: "refund-new",
+      status: "APPROVED" as const,
+      reason: "OWNER REASON new",
+      requestedAmountCents: 5000,
+      approvedAmountCents: 4000,
+      adminNotes: "OFFICER NOTE new",
+      createdAt: new Date("2026-04-07T10:00:00Z"),
+      reviewedAt: new Date("2026-04-08T10:00:00Z"),
+    },
+    {
+      id: "refund-old",
+      status: "REJECTED" as const,
+      reason: "OWNER REASON old",
+      requestedAmountCents: 9900,
+      approvedAmountCents: 0,
+      adminNotes: "OFFICER NOTE old",
+      createdAt: new Date("2026-04-05T10:00:00Z"),
+      reviewedAt: new Date("2026-04-06T10:00:00Z"),
+    },
+  ];
+  const rows = (audience: BookingHistoryAudience, appeals: typeof refundRequests = refundRequests) =>
+    buildBookingHistoryItems({
+      audience,
+      createdAt: new Date("2026-04-01T09:00:00Z"),
+      payment: null,
+      paymentTaken: null,
+      modifications: [],
+      refundRequests: appeals,
+      auditLogs: [],
+    }, CLUB_FORMAT_TEST).filter((item) => item.category === "Refund");
+
+  it("carries neither the owner's reason nor the officer's note, on any appeal", () => {
+    expect(JSON.stringify(rows("linked_guest"))).not.toMatch(/OWNER REASON|OFFICER NOTE/);
+  });
+
+  it("still says each appeal was made and what was decided, with the card's amounts on the latest one only", () => {
+    const card = latestRefundAppealSummary(refundRequests);
+    expect(card).toEqual({ id: "refund-new", status: "APPROVED", requestedAmountCents: 5000, approvedAmountCents: 4000 });
+    expect(rows("linked_guest").map(({ id, title, detail, amountDisplay }) => ({ id, title, detail, amountDisplay }))).toEqual([
+      { id: "refund-request-reviewed-refund-new", title: "Refund appeal approved", detail: "An admin approved this refund appeal.", amountDisplay: "$40.00" },
+      { id: "refund-request-created-refund-new", title: "Refund appeal submitted", detail: null, amountDisplay: "$50.00" },
+      { id: "refund-request-reviewed-refund-old", title: "Refund appeal rejected", detail: "An admin rejected this refund appeal.", amountDisplay: null },
+      { id: "refund-request-created-refund-old", title: "Refund appeal submitted", detail: null, amountDisplay: null },
+    ]);
+  });
+
+  it("shows no amount where the card shows none: nothing asked for, or $0.00", () => {
+    const noFigures = { ...refundRequests[0]!, requestedAmountCents: 0, approvedAmountCents: 0 };
+    expect(latestRefundAppealSummary([noFigures])).toMatchObject({ requestedAmountCents: null, approvedAmountCents: null });
+    expect(rows("linked_guest", [noFigures]).map((item) => item.amountDisplay)).toEqual([null, null]);
+  });
+
+  it("CONTROL: the member and staff read both texts and every amount", () => {
+    for (const audience of ["member", "staff"] as const) {
+      expect(rows(audience).map(({ detail, amountDisplay }) => [detail, amountDisplay])).toEqual([
+        ["OFFICER NOTE new", "$40.00"],
+        ["OWNER REASON new", "$50.00"],
+        ["OFFICER NOTE old", null],
+        ["OWNER REASON old", "$99.00"],
+      ]);
     }
   });
 });

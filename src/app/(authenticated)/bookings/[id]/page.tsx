@@ -460,7 +460,7 @@ export default async function BookingDetailPage({
         organiserCardAppealPending={organiserCardAppeal?.combinedRefundPending === true}
       />
 
-      <BookingCancellationOutcome booking={booking} money={money} payment={payment} history={history} />
+      <BookingCancellationOutcome booking={{ status: booking.status, payment: booking.payment }} money={money} payment={payment} history={history} />
 
       <BookingNotesAndHistory booking={booking} viewer={viewer} club={club} access={access} history={history} />
 
