@@ -28,6 +28,10 @@ export const TRANSACTION_CONTENDED_MESSAGE =
 export const TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE =
   "The booking system is busy right now and this step could not finish. Please check the current status, then try again in a moment if it is still needed.";
 
+/** For an officer's save outside bookings, such as a family or a fee: nothing was saved. */
+export const RECORD_CONTENDED_MESSAGE =
+  "Another change is still being saved. Yours was not saved, so please try again in a moment.";
+
 export interface TransactionContendedOptions {
   /** Defaults to {@link TRANSACTION_CONTENDED_MESSAGE}. */
   readonly message?: string;

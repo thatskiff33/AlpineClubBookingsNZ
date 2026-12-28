@@ -170,14 +170,14 @@ async function preparePartnerClaim({ createPartnerLink = false, from = PARENT, t
   return () => claimPartnerInviteToken({ rawToken: issued.token, memberId: to });
 }
 
-/** The officer links `memberId` as the parent's dependant and adds them to the family. */
-async function linkToParent(memberId: string, { inheritEmail, groups = [GROUP] }: { inheritEmail: boolean; groups?: string[] }) {
+/** The officer links `memberId` as a dependant, of the parent unless told otherwise, and adds them to the family. */
+async function linkToParent(memberId: string, { inheritEmail, groups = [GROUP], parentId = PARENT }: { inheritEmail: boolean; groups?: string[]; parentId?: string }) {
   const { POST } = await import("@/app/api/admin/members/[id]/dependents/link/route");
   raceSession.current = OFFICER_SESSION;
-  const response = await POST(new NextRequest(`http://localhost/api/admin/members/${PARENT}/dependents/link`, {
+  const response = await POST(new NextRequest(`http://localhost/api/admin/members/${parentId}/dependents/link`, {
     method: "POST", body: JSON.stringify({ memberId, addToFamilyGroupIds: groups, inheritEmail, disableLogin: false }),
     headers: { "content-type": "application/json" },
-  }), { params: Promise.resolve({ id: PARENT }) });
+  }), { params: Promise.resolve({ id: parentId }) });
   return response.status;
 }
 
@@ -759,6 +759,25 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       await expectOut(removed);
       expect(String(await joined)).toContain(refusedAfter ?? "saved");
     });
+  });
+
+  it("a child is linked to a member as their cancellation is approved: it waits, then declares that child too", async () => {
+    const cancel = await REMOVERS.find(({ remover }) => remover === "an approved membership cancellation")!.prepare();
+    const linking = gates.hold("after", ({ text, values }) => text.includes("FOR SHARE") && values.includes(GROUP));
+    const linked = linkToParent(CHILD, { inheritEmail: false, parentId: ADULT });
+    const linkPid = await linking.reached;
+
+    const cancelled = cancel();
+    await waitsBehind(linkPid, settled(cancelled));
+    linking.release();
+
+    expect(await linked).toBeLessThan(300);
+    expect(await cancelled).toMatchObject({ orphanedLinks: { dependants: [{ id: CHILD }] } });
+    expect(await prisma.member.findUniqueOrThrow({ where: { id: CHILD }, select: { parentMemberId: true } })).toEqual({ parentMemberId: null });
+    const { metadata } = await prisma.auditLog.findFirstOrThrow({
+      where: { action: "membership_cancellation.participant_cancelled", subjectMemberId: ADULT }, orderBy: { createdAt: "desc" }, select: { metadata: true },
+    });
+    expect(metadata).toMatchObject({ detachedDependantIds: [CHILD] });
   });
 
   /** Another officer's saves that take the family's row and then need a `Member` row a remover already holds. */

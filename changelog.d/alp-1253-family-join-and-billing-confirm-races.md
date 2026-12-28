@@ -11,7 +11,9 @@
   the member a family is billed to waits its turn as well. Billing a family to a
   member who is being removed at that moment waits, and then says that person
   cannot be billed. Deleting or renaming a family that is already gone now says it
-  was not found, instead of failing.
+  was not found, instead of failing. A family or fee save that waits too long says
+  nothing was saved and to try again. A child linked to a member just as their
+  cancellation is approved is now listed with the others it leaves without a parent.
 
   Linking, pushing or unlinking a member's Xero contact clears their unbilled
   subscription rows. Doing that while subscription billing was charging one of

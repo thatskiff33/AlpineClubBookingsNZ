@@ -864,6 +864,10 @@ export async function reviewMembershipCancellationParticipant({
       // "detached and DECLARED" — captured here, before the sweep, and returned
       // to the caller so the admin sees exactly who was left without a parent
       // link or without a notification mailbox.
+      //
+      // The families' rows come first (ALP-1253): this can wait there for a link
+      // to this member, and whoever it added has to be read and declared too.
+      await lockFamilyGroupsOf(tx, [participant.memberId]);
       orphanedByCancellation = await readFamilyLinkOrphans(
         tx,
         participant.memberId,
@@ -879,7 +883,6 @@ export async function reviewMembershipCancellationParticipant({
         where: { id: participant.memberId },
         select: { email: true, active: true, leavingDate: true },
       });
-      await lockFamilyGroupsOf(tx, [participant.memberId]);
       if (departingMember) {
         await retireInheritedEmailCopies(tx, {
           id: participant.memberId,

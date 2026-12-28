@@ -65,6 +65,8 @@ vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error:
 
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { logAudit } from "@/lib/audit";
+import { RECORD_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response";
 import { GET as getFamilyGroups, POST as postFamilyGroup } from "@/app/api/admin/family-groups/route";
 import { GET as getFamilyGroupById, PUT as putFamilyGroup, DELETE as deleteFamilyGroup } from "@/app/api/admin/family-groups/[id]/route";
 import { GET as getFamilyMembers } from "@/app/api/members/family/route";
@@ -471,6 +473,34 @@ describe("DELETE /api/admin/family-groups/[id]", () => {
     const req = new NextRequest("http://localhost/api/admin/family-groups/missing", { method: "DELETE" });
     const res = await deleteFamilyGroup(req, { params: Promise.resolve({ id: "missing" }) });
     expect(res.status).toBe(404);
+  });
+});
+
+describe("a family save that waited too long for the family's row (ALP-1253)", () => {
+  const params = { params: Promise.resolve({ id: "g1" }) };
+  const saves = [
+    { save: "edit", run: () => putFamilyGroup(new NextRequest("http://localhost/api/admin/family-groups/g1", { method: "PUT", body: JSON.stringify({ memberIds: ["m1"] }) }), params) },
+    { save: "delete", run: () => deleteFamilyGroup(new NextRequest("http://localhost/api/admin/family-groups/g1", { method: "DELETE" }), params) },
+  ];
+  beforeEach(() => {
+    vi.mocked(logAudit).mockClear();
+    mockPrisma.familyGroup.findUnique.mockResolvedValue({ id: "g1", memberships: [{ memberId: "m2" }] });
+    mockPrisma.member.findMany.mockResolvedValue([{ id: "m1", firstName: "Alice", lastName: "Smith", active: true, archivedAt: null }]);
+  });
+
+  it.each(saves)("the $save answers a 503 to try again and records nothing", async ({ run }) => {
+    mockPrisma.$transaction.mockRejectedValueOnce({ code: "P2028" });
+    const response = await run();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBeTruthy();
+    expect((await response.json()).error).toBe(RECORD_CONTENDED_MESSAGE);
+    expect(logAudit).not.toHaveBeenCalled();
+  });
+
+  it.each(saves)("the $save does not hide any other fault", async ({ run }) => {
+    const fault = new Error("not contention");
+    mockPrisma.$transaction.mockRejectedValueOnce(fault);
+    await expect(run()).rejects.toBe(fault);
   });
 });
 

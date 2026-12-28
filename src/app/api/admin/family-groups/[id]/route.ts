@@ -8,6 +8,7 @@ import logger from "@/lib/logger";
 import { hasMemberCompletedAccountSetup } from "@/lib/password-reset";
 import { formatMemberIdentityAge } from "@/lib/member-age";
 import { clubTime } from "@/lib/club-time/server";
+import { RECORD_CONTENDED_MESSAGE, transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { updateFamilyGroupSchema } from "@/lib/admin-membership-api/family-groups";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import {
@@ -15,6 +16,13 @@ import {
   FAMILY_GROUP_SUCCESS_CONNECTION_SHAPE,
   FAMILY_GROUP_UPDATED_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes/membership-family-groups";
+
+/** A save that waited too long for the family's row (ALP-1253) is a 503 to try again; any other error is rethrown. */
+function contendedAnswer(error: unknown, groupId: string): NextResponse {
+  const contended = transactionContendedResponse(error, "Family group save contended", { message: RECORD_CONTENDED_MESSAGE, context: { groupId } });
+  if (!contended) throw error;
+  return contended;
+}
 
 /**
  * GET /api/admin/family-groups/[id]
@@ -210,7 +218,8 @@ export async function PUT(
         });
       }
       return true;
-    });
+    }).catch((error: unknown) => contendedAnswer(error, id));
+    if (saved instanceof NextResponse) return saved;
     if (!saved) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
   } else if (name !== undefined) {
     // `updateMany`, so a family deleted since the read above is a 404, not a P2025.
@@ -282,7 +291,8 @@ export async function DELETE(
     // Delete the group (cascades to join requests)
     await tx.familyGroup.delete({ where: { id } });
     return true;
-  });
+  }).catch((error: unknown) => contendedAnswer(error, id));
+  if (deleted instanceof NextResponse) return deleted;
   if (!deleted) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
   logAudit({

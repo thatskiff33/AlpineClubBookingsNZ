@@ -20,6 +20,7 @@ import {
 import { MAX_INTEGER_CENTS } from "@/lib/money-input";
 import { lockFamilyGroup } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
+import { RECORD_CONTENDED_MESSAGE, transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
 import { requireAdmin } from "@/lib/session-guards";
@@ -672,6 +673,8 @@ export async function POST(request: Request) {
     if (error instanceof FeeScheduleValidationError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    const contended = transactionContendedResponse(error, "Fee configuration save contended", { message: RECORD_CONTENDED_MESSAGE });
+    if (contended) return contended;
     return NextResponse.json({ error: "Failed to update fee configuration." }, { status: 500 });
   }
 }
