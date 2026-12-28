@@ -81,7 +81,10 @@ export function listedCashIds(invoice: Invoice, appAllocated: AppCashAllocations
 //     must NOT override it (stale entries could linger there).
 //  3. The invoice's actual payment records are the fallback, ignoring
 //     DELETED (reversed) payments.
-//  4. A payload carrying none of these fields is "indeterminate". Both callers
+//  4. A payload carrying none of these fields is "indeterminate". So is one
+//     whose payments were not read (ALP-1224) and whose only document is
+//     applied at $0: that proves no cash, and read as cash that quantifies to
+//     nothing it would be credited at the payment's own amount. Both callers
 //     read a fresh getInvoice (this module's reconcile, and the hold-expiry
 //     payment check and cancel-time recognition, #3643), which always carries
 //     the cash fields, so this arm only guards degraded payload shapes; the
@@ -90,11 +93,14 @@ export function classifyXeroInvoiceCashEvidence(
   invoice: Invoice,
   appAllocated: AppCashAllocations
 ): XeroInvoiceCashEvidence {
-  const beyondTheAppsOwn = listedCashDocuments(invoice, appAllocated).some(holdsCashBeyondTheAppsOwn);
+  const amountPaidCents = providerAmountToCents(invoice.amountPaid);
+  const paymentsRead = amountPaidCents !== null || Array.isArray(invoice.payments);
+  const beyondTheAppsOwn = listedCashDocuments(invoice, appAllocated)
+    .filter(holdsCashBeyondTheAppsOwn)
+    .some((document) => paymentsRead || document.appliedCents === null || document.appliedCents > 0);
   if (beyondTheAppsOwn) {
     return "cash";
   }
-  const amountPaidCents = providerAmountToCents(invoice.amountPaid);
   if (amountPaidCents !== null) {
     return amountPaidCents > 0 ? "cash" : "none";
   }
@@ -109,7 +115,8 @@ export function classifyXeroInvoiceCashEvidence(
 // companion to the boolean classifier above, used by both credit-minting
 // arms (#1459). `knownCents` is the verified cash floor; `complete` is false
 // when any cash component present on the payload had to be estimated or
-// skipped, so callers can label the figure as unverified.
+// skipped, or the payload carries no field for the direct payments, so
+// callers can label the figure as unverified.
 export type XeroInvoiceCashQuantification = {
   knownCents: number;
   complete: boolean;
@@ -126,7 +133,9 @@ export type XeroInvoiceCashQuantification = {
 // a document (#5204) come off what it applies; with no usable `appliedAmount`
 // such a document contributes nothing and marks the result incomplete. Any present-but-
 // unreadable component marks the result incomplete without discarding the
-// components that did quantify: the known floor stays usable. Both callers
+// components that did quantify: the known floor stays usable. So does a payload
+// with neither `amountPaid` nor `payments` (ALP-1224): what was paid directly is
+// unknown, so its overpayments and prepayments are only a floor. Both callers
 // (this module and #3643's hold payment check) quantify a fresh getInvoice,
 // which always carries the amount fields, so incomplete results only arise
 // from degraded payload shapes; #3643 refuses to record an incomplete figure
@@ -150,6 +159,8 @@ export function quantifyXeroInvoiceCashCents(
       const listed = sumListedXeroPaymentCents(invoice.payments);
       knownCents += listed.cents;
       complete &&= listed.complete;
+    } else {
+      complete = false;
     }
   }
 

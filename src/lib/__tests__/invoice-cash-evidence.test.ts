@@ -1,0 +1,47 @@
+/** What a Xero invoice answer proves about its cash, and whether all of it was read (`INV-PAY-025`, `INV-PAY-026`). */
+import type { Invoice } from "xero-node";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+import { classifyXeroInvoiceCashEvidence, quantifyXeroInvoiceCashCents } from "@/lib/xero-inbound/invoice-cash-evidence";
+
+type Case = [name: string, invoice: Record<string, unknown>, expected: { evidence: string; knownCents: number; complete: boolean }, appAllocated?: [string, number][]];
+
+const overpayment = (appliedAmount: unknown, extra: Record<string, unknown> = {}) => ({ overpaymentID: "o-1", appliedAmount, ...extra });
+
+/** Both answers together: the two readers must agree on what is money. */
+const read = (invoice: Record<string, unknown>, appAllocated: [string, number][] = []) => ({
+  evidence: classifyXeroInvoiceCashEvidence(invoice as unknown as Invoice, new Map(appAllocated)),
+  ...quantifyXeroInvoiceCashCents(invoice as unknown as Invoice, new Map(appAllocated)),
+});
+
+describe("an invoice answer with no payment fields (ALP-1224)", () => {
+  it.each<Case>([
+    ["MUTATION: an applied overpayment is only the least that was paid", { overpayments: [overpayment(50)] }, { evidence: "cash", knownCents: 5_000, complete: false }],
+    ["MUTATION: an applied prepayment is only the least that was paid", { prepayments: [{ prepaymentID: "r-1", appliedAmount: 50 }] }, { evidence: "cash", knownCents: 5_000, complete: false }],
+    ["MUTATION: null fields are missing fields", { amountPaid: null, payments: null, overpayments: [overpayment(50)] }, { evidence: "cash", knownCents: 5_000, complete: false }],
+    ["MUTATION: nothing at all was read", {}, { evidence: "indeterminate", knownCents: 0, complete: false }],
+    ["MUTATION: an overpayment applied at $0 proves no cash", { overpayments: [overpayment(0)] }, { evidence: "indeterminate", knownCents: 0, complete: false }],
+    ["MUTATION: nor does it beside a total that cannot be read", { amountPaid: "50", overpayments: [overpayment(0)] }, { evidence: "indeterminate", knownCents: 0, complete: false }],
+    ["an overpayment with no applied amount is still cash", { overpayments: [overpayment(undefined, { total: 50 })] }, { evidence: "cash", knownCents: 5_000, complete: false }],
+    ["the app's own credit is no cash", { overpayments: [overpayment(50)] }, { evidence: "indeterminate", knownCents: 0, complete: false }, [["o-1", 5_000]]],
+  ])("%s", (_name, invoice, expected, appAllocated) => {
+    expect(read(invoice, appAllocated)).toEqual(expected);
+  });
+});
+
+describe("an invoice answer with either payment field stays as it was", () => {
+  it.each<Case>([
+    ["the total alone", { amountPaid: 100 }, { evidence: "cash", knownCents: 10_000, complete: true }],
+    ["the payments alone", { payments: [{ paymentID: "p-1", amount: 100, status: "AUTHORISED" }] }, { evidence: "cash", knownCents: 10_000, complete: true }],
+    ["no payments listed, and an overpayment", { payments: [], overpayments: [overpayment(50)] }, { evidence: "cash", knownCents: 5_000, complete: true }],
+    ["a total of $0, and an overpayment", { amountPaid: 0, overpayments: [overpayment(50)] }, { evidence: "cash", knownCents: 5_000, complete: true }],
+    ["MUTATION: a total of $0, and an overpayment applied at $0: the settle's own $0 alert answers", { amountPaid: 0, overpayments: [overpayment(0)] }, { evidence: "cash", knownCents: 0, complete: true }],
+    ["MUTATION: no payments listed, and an overpayment applied at $0", { payments: [], overpayments: [overpayment(0)] }, { evidence: "cash", knownCents: 0, complete: true }],
+    ["an unreadable total beside the payments", { amountPaid: "100", payments: [{ paymentID: "p-1", amount: 100, status: "AUTHORISED" }] }, { evidence: "cash", knownCents: 10_000, complete: false }],
+    ["no cash", { amountPaid: 0, payments: [] }, { evidence: "none", knownCents: 0, complete: true }],
+  ])("%s", (_name, invoice, expected, appAllocated) => {
+    expect(read(invoice, appAllocated)).toEqual(expected);
+  });
+});

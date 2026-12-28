@@ -1463,7 +1463,10 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   settling blind or skipping terminally (owner-approved default): the
   FAILED-retry sweep re-fetches the invoice fresh, so transient payload
   degradation self-heals and persistent degradation stays loud and
-  operator-replayable. Canonical single-payment identifier backfill remains
+  operator-replayable. An overpayment or prepayment applied beside neither
+  field still counts as cash, but never as all of it (ALP-1224): direct
+  payments are unknown, so the reading is incomplete. Applied at $0 it proves
+  none, and the event fails. Canonical single-payment identifier backfill remains
   with `syncLinkedPaymentInvoiceMetadata`, which runs before the loop.
 
 ## INV-PAY-027

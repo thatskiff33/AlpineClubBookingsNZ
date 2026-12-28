@@ -281,6 +281,18 @@ describe("readHoldPaymentEvidence (#3643)", () => {
     expect(evidence).toMatchObject({ kind: "unreadable" });
   });
 
+  it("MUTATION: ALP-1224: an applied overpayment with no payment fields keeps the hold, its figure unsized", async () => {
+    mocks.getInvoice.mockResolvedValue(invoiceResponse({ amountDue: 250, overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 50 }] }));
+
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "paid", paidCents: 5000, cashComplete: false });
+  });
+
+  it("MUTATION: ALP-1224: an overpayment applied at $0 with no payment fields is unreadable, neither paid nor unpaid", async () => {
+    mocks.getInvoice.mockResolvedValue(invoiceResponse({ amountDue: 300, overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 0 }] }));
+
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "unreadable" });
+  });
+
   it("still calls it paid when Xero is down but a payment link is recorded", async () => {
     mocks.linkFindMany.mockResolvedValue([paymentLink()]);
     mocks.getInvoice.mockRejectedValue(new Error("503"));
