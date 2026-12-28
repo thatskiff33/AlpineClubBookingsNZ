@@ -27,8 +27,8 @@ import { appliedCreditStamp, stampAppliedCreditAllocated } from "./xero-applied-
 import { hasUnallocatedCashSlices, spendCashSlicesForBooking } from "./xero-cash-credit-allocation";
 import { assertCashReturnsLeaveEnough, committedCashSlices, handBackRestoreAheadOfFirstPlan, leftToPlanAfterCapturedRestore, recordPlannedCashSlices } from "./xero-cash-credit-slices";
 import { prisma } from "./prisma";
-import { assertNoUnansweredRemainderNote, existingRemainderNoteId, remainderNoteKey } from "./xero-remainder-note";
-import { APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_NOTE_ROLE } from "./xero-applied-credit-link-roles";
+import { assertNoUnansweredRemainderNote, existingRemainderNoteId, remainderNoteAllocated, remainderNoteKey } from "./xero-remainder-note";
+import { APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE, APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_NOTE_ROLE } from "./xero-applied-credit-link-roles";
 import { sliceHeldInXero } from "./xero-applied-credit-slice-lookup";
 import { loadFreeCreditLots } from "./xero-applied-credit-lots";
 import { lockMemberCreditLedger } from "./member-credit";
@@ -58,8 +58,6 @@ import { assertPlannedLotsHaveReceipts } from "./own-money-receipt";
 import { assertNoAppliedCreditDeallocationFence } from "./xero-applied-credit-operation-serialization";
 
 // XeroObjectLink roles for this engine's artefacts.
-const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE =
-  "APPLIED_CREDIT_REMAINDER_ALLOCATION";
 
 export {
   planAppliedCreditAllocation,
@@ -537,17 +535,7 @@ export async function allocateAppliedCreditForBooking(
   // 3) Mint + allocate the noteless (admin / restored) remainder, if any.
   // The remainder note's one allocation, idempotent on its completion link.
   const allocateRemainderOnce = async (noteId: string, cents: number, lookFirst: boolean) => {
-    const remainderAllocated = await prisma.xeroObjectLink.findFirst({
-      where: {
-        localModel: "Payment",
-        localId: payment.id,
-        xeroObjectType: "ALLOCATION",
-        role: APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE,
-        active: true,
-      },
-      select: { id: true },
-    });
-    if (remainderAllocated) return;
+    if (await remainderNoteAllocated(payment.id)) return;
     await allocateCreditNoteToInvoice(noteId, invoiceId, cents, {
       lookFirst,
       localModel: "Payment",

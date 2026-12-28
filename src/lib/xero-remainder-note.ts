@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { APPLIED_CREDIT_REMAINDER_NOTE_ROLE } from "@/lib/xero-applied-credit-link-roles";
+import { APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_NOTE_ROLE } from "@/lib/xero-applied-credit-link-roles";
 import { XeroRemainderNoteUnansweredError } from "@/lib/xero-applied-credit-operation-serialization";
 import { buildXeroIdempotencyKey } from "@/lib/xero-sync";
 import { firstUnsettledUnansweredCreate } from "@/lib/xero-unanswered-write";
@@ -53,6 +53,15 @@ export async function existingRemainderNoteId(paymentId: string): Promise<string
     select: { xeroObjectId: true },
   });
   return link?.xeroObjectId ?? null;
+}
+
+/** Whether that note's one allocation is recorded. */
+export async function remainderNoteAllocated(paymentId: string): Promise<boolean> {
+  const link = await prisma.xeroObjectLink.findFirst({
+    where: { localModel: "Payment", localId: paymentId, xeroObjectType: "ALLOCATION", role: APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE, active: true },
+    select: { id: true },
+  });
+  return link !== null;
 }
 
 /** No second note is made while Xero may already hold the first: the allocation waits, naming the note's own operation. */

@@ -13,3 +13,6 @@ export const APPLIED_CREDIT_ALLOCATION_ROLE = "APPLIED_CREDIT_ALLOCATION";
  * (`booking-credit-notes.ts`, #5066).
  */
 export const APPLIED_CREDIT_REMAINDER_NOTE_ROLE = "APPLIED_CREDIT_REMAINDER_NOTE";
+
+/** The remainder note's one allocation to the booking's invoice, on the Payment. */
+export const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE = "APPLIED_CREDIT_REMAINDER_ALLOCATION";

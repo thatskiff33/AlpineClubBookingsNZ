@@ -1,5 +1,5 @@
 import { prisma } from "./prisma";
-import { APPLIED_CREDIT_ALLOCATION_ROLE } from "./xero-applied-credit-link-roles";
+import { APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE, APPLIED_CREDIT_ALLOCATION_ROLE } from "./xero-applied-credit-link-roles";
 import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "./member-credit";
 import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -25,9 +25,6 @@ import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { compareOrdinal } from "@/lib/ordinal-order";
-
-const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE =
-  "APPLIED_CREDIT_REMAINDER_ALLOCATION";
 
 // Bounded backstop for the eventual-consistency requeue path (#1924). Xero's
 // read-after-write is not guaranteed, so a stale re-GET immediately after a

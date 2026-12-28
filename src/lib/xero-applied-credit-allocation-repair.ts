@@ -1,14 +1,11 @@
 import { CreditType, Prisma } from "@prisma/client";
-import { APPLIED_CREDIT_ALLOCATION_ROLE } from "./xero-applied-credit-link-roles";
+import { APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE, APPLIED_CREDIT_ALLOCATION_ROLE } from "./xero-applied-credit-link-roles";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { buildSyntheticAllocationLinkId } from "@/lib/xero-inbound/amounts";
 import { writtenDownCentsByCreditNote } from "@/lib/xero-credit-note-write-down";
 import { findFundingLotsForNote } from "@/lib/xero-applied-credit-slice-lookup";
-
-const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE =
-  "APPLIED_CREDIT_REMAINDER_ALLOCATION";
 
 type RepairDb = Prisma.TransactionClient;
 
