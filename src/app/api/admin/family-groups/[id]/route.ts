@@ -90,9 +90,7 @@ export async function GET(
     },
   });
 
-  if (!group) {
-    return NextResponse.json({ error: "Family group not found" }, { status: 404 });
-  }
+  if (!group) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
   // #3123: one club "today" for the whole payload, resolved once. Asking per
   // member would let two rows of the SAME group be aged against different days
@@ -162,9 +160,7 @@ export async function PUT(
     include: { memberships: { select: { memberId: true } } },
   });
 
-  if (!existing) {
-    return NextResponse.json({ error: "Family group not found" }, { status: 404 });
-  }
+  if (!existing) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
   const { name, memberIds } = parsed.data;
 
@@ -272,9 +268,7 @@ export async function DELETE(
     select: { id: true },
   });
 
-  if (!existing) {
-    return NextResponse.json({ error: "Family group not found" }, { status: 404 });
-  }
+  if (!existing) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
   const deleted = await prisma.$transaction(async (tx) => {
     // Another officer's delete may have finished while this waited for the row.
