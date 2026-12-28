@@ -1039,6 +1039,12 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-unanswered-write` | What a create Xero never answered holds back (ALP-1198, `INV-INT-058`): which operations count, whether anybody has settled one, and the read the outbox, Retry, the nightly self-heal and the booking repair share. |
 | `xero-outbox-held-copy` | The outbox's last look before any Xero call: a copy of a document an officer resolved, or one Xero never answered for, is closed unsent, and a refund note, or a group's replacement invoice, waits (`INV-INT-025`, `INV-INT-058`). |
 | `xero-requeue-key` | Leaf, pure: the key that ties an officer's queued retry to the operation it repeats. |
+| `xero-unanswered-exit` | Leaf, pure: how an officer settles each kind of create Xero never answered, whichever way the look in Xero goes (ALP-1198). The Xero screens show it; the resolve route refuses by the same rows. |
+| `xero-unanswered-write-alert` | Tells the officers once of each invoice, credit note, payment, allocation or bank transaction Xero never answered for (ALP-1198), stored so the payments cron can send it again (`INV-INT-042`). |
+| `xero-unrecorded-allocation` | The one look for an allocation Xero holds that the app never recorded, before it is sent again: a credit note's (ALP-1198) and cash credit's (#5204). |
+| `xero-remainder-note` | The credit note an applied-credit allocation makes for credit no Xero note backs: its key, its rows, and the wait while Xero may already hold it (ALP-1198). |
+| `xero-resolve-member-credit-note` | "Resolve by hand" on a credit note that backs a member's account credit: which rows ask for its number, the check, and the locked record of the note, its link and the credit's stamp (ALP-1198, `INV-INT-028`). |
+| `xero-resolved-invoice-worth` | At Resolve of a booking invoice Xero never answered for: a booking worth another amount since, or cancelled, raises the over- or underbilled review task (ALP-1198, `INV-PAY-136`). |
 | `xero-cooldown-refusal` | Recognises a call the app's own Xero cooldown refused before it left, so the send it stamped can be taken back. |
 | `xero-supplementary-invoices` | Positive booking-modification delta invoices. Since #3530 (stage 2b) itemised from the edit's stored lines when they sum exactly to what the invoice bills; otherwise the single price-adjustment line, with the reason under `requestPayload.priceLines`. |
 | `xero-modification-credit-notes` | Negative booking-modification credit notes. Itemised the same way, every sign inverted, only when the note returns the whole reduction (#3530). |
@@ -3599,10 +3605,10 @@ on `manuallyResolvedAt`.
     raised it as an account-credit note (`isAccountCreditNotePayload`): the
     credit that row named, else the old match one credit at a time. A link
     alone - one #1925's local provenance wrote before #4712, or a note made by
-    hand in Xero - stamps nothing (#4705). After a manual resolve - a plain
-    one, since the numbered resolve
-    (`INV-INT-028`) is for refund notes only and an account-credit row records
-    no note - the late note is the only one the app knows, and its completion
+    hand in Xero - stamps nothing (#4705). A manual resolve takes the note's
+    number and stamps the credit with it (ALP-1198, `INV-INT-028`). After one
+    made before the app asked for the number, the late note is the only one the
+    app knows, and its completion
     lands on the resolved row too (`INV-INT-029`: a success lands on any row
     no claim holds) and raises #4374's alert, so the credit and the row name
     the same note. The stamp would outrun a refused completion only on a row
@@ -3616,7 +3622,10 @@ on `manuallyResolvedAt`.
 - **The outbox.** After it claims a row and before any Xero call, the outbox
   asks `findResolvedSiblingSince`: was a sibling for the same document (same
   correlation key) resolved after this copy was queued? If so the copy is
-  closed `CANCELLED`, because the hand-made document stands for it.
+  closed `CANCELLED`, because the hand-made document stands for it. An invoice
+  or credit note Xero never answered for, once resolved, stands for a copy
+  queued at any later time too (`findResolvedUnansweredCreate`, ALP-1198):
+  its officer found the document there.
 - **Resolve against a running retry.** The route refuses while the operation is
   RUNNING (a claiming retry), while a live copy of the same document is queued,
   or while a queued retry of it is RUNNING or started at or before the mark and
@@ -3726,6 +3735,13 @@ Scheduled hardening (cron tasks, all idempotent):
   before #5407 the limit read any sync error row in the mail log, so a direct
   send held it too. Each direct sender reports one record an officer must act
   on, and most limit themselves with a claim of their own, once ever or per key.
+- **One unanswered money document is told at once** (ALP-1198, `INV-INT-058`).
+  The repeated-failure alert needs three failures in a day, so
+  `alertUnansweredXeroWrite` sends the same email the first time an invoice,
+  credit note, payment, allocation or bank transaction ends FAILED or PARTIAL
+  under `XERO_WRITE_UNANSWERED`: once ever for each operation row, and stored as
+  owed so a stop before the send does not lose it. A contact is not told of, nor
+  a payment or allocation row that is one part of a larger job, whose own row is.
 
 ### Repairing Stripe refund-note links (#2901)
 

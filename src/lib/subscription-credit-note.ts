@@ -86,8 +86,8 @@ export async function findSubscriptionCreditNoteInXero(input: {
     { operation: "getCreditNotes", resourceType: "CREDIT_NOTE", workflow: input.workflow, context: `getCreditNotes(${input.reference}) before sending it again` },
   );
   const live = (response.body.creditNotes ?? []).filter((note) => note.status !== CreditNote.StatusEnum.VOIDED && note.status !== CreditNote.StatusEnum.DELETED);
-  if (live.length === 0) return null;
   const [note] = live;
+  if (!note) return null;
   if (live.length > 1 || !note.creditNoteID || note.contact?.contactID !== input.contactId || providerAmountToCents(note.total) !== input.amountCents) {
     throw new Error(`Xero already holds a credit note with the reference ${input.reference}, but it is not one note for this contact and amount, so nothing was sent. Void what does not belong there in Xero, then press Retry.`);
   }

@@ -527,17 +527,17 @@ Pinned by `xero-operation-retry.test.ts`, `xero-operation-queue.test.ts`,
 ### INV-INT-028
 
 A payment refund credit-note create resolved by hand names the Xero note the
-officer made, and that note records no other refund: one note, one refund
-(#4421, owner decision 26 Oct 2026).
+officer made: one note, one refund (#4421, owner decision 26 Oct 2026).
 
 - **Asked of one population.** `refundNoteResolveShape`
   (`xero-resolve-refund-note.ts`) asks for the number on a FAILED row naming no
   note, among the rows `readResolvedRefundCreditNoteCoverage` reads that are
-  their own refund's (`countsTowardRefundNoteCoverage`). A refund request's
-  note (#4391), a row naming its note and every other row resolve as
+  their own refund's (`countsTowardRefundNoteCoverage`). A member credit's note
+  asks too (ALP-1198, `xero-resolve-member-credit-note.ts`): its credit is
+  stamped with it, under the owner's credit key. Every other row resolves as
   `INV-INT-025` says; a number sent for one is refused. Refused too: a PARTIAL
-  row naming no note, an unreadable amount (Mark non-replayable), and a row a
-  retry or same-key run already raised.
+  row naming no note, an unreadable amount, and a row a retry or same-key run
+  already raised.
 - **Checked as the hand-made answer is.** `verifyHandMadeRefundNote`
   (`INV-ADDPAY-042`), before any transaction: approved or paid, a sales credit
   note for the booking's contact, the row's exact amount in the refund's
@@ -547,7 +547,7 @@ officer made, and that note records no other refund: one note, one refund
   any link recording the note refuses with a 409, writing nothing; then the
   status-guarded claim writes the mark and the note, and the answer's own
   writer (`writeHandMadeRefundNoteLink`) its live link, so a void is caught and
-  the note counted once. Either order of resolve and answer records once. A
+  the note counted once. A
   withdrawn mark retires its link (audited; a failed withdrawal alerts); only
   that row takes it back. Refusals are audited.
 - **Legacy.** Rows resolved before #4421 name none.
@@ -1587,32 +1587,35 @@ Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 ### INV-INT-058
 
 The app ends every Xero accounting request at a time limit. A write ended so may
-have been made, and Xero forgets its idempotency key in minutes, so nothing the
-app does by itself raises that document a second time.
+have been made, and Xero forgets its idempotency key in about 6 minutes. So the
+app never raises that document again by itself, and either answer an officer
+finds in Xero ends with one document.
 
-- **On the wire.** `withXeroRequestTimeLimit` aborts the request and closes its
-  socket.
-- **Unanswered is never a refusal:** the operation fails under
-  `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
-- **What it holds** (`xero-unanswered-write.ts`). A queued copy of the same
-  document closes CANCELLED unsent. Two wait in PENDING: a payment's refund notes
-  and a group's replacement invoice, while an earlier one is being sent or
-  unanswered. The nightly self-heal queues no refund note, Retry all skips the
-  row, and the booking repair never auto-applies its retry.
-- **Until it is settled:** a later run of that document that raised it, or an
-  officer who checks Xero, then retries or resolves that row.
-- **A later step of a document already in Xero** (an invoice's payment): the row
-  stays PARTIAL under that code, and the officer looks for the step.
-- **Card payment records.** The credit-release sweep sends no second payment
-  after an unanswered one, and alerts daily until an officer resolves the row.
-- **Not held:** updates, voids and removals, which make nothing; creates that
-  look in Xero first (subscription invoices, Stripe postings, overpayment and
-  extra-capture receipts); and extra invoices, which have their own gate
-  (`INV-PAY-183`).
-- **Limits.** Only a write ended at the limit is marked. A dropped connection, a
-  5xx answer or a dead worker is read as before. A row that failed on its contact
-  or allocation is held too: the code does not say which write it was.
+- **Unanswered is never a refusal.** The request is aborted on the wire and its
+  operation fails under `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
+- **What it holds** (`xero-unanswered-write.ts`). A queued copy closes CANCELLED
+  unsent, and never speaks for the document. A payment's other refund notes and
+  a group's replacement invoice wait in PENDING. The self-heal, Retry all and
+  the booking repair never repeat it, nor a PARTIAL row whose later payment or
+  allocation went unanswered.
+- **Until settled:** a later run raised it, or an officer retried or resolved it.
+- **Told once.** Each unanswered money write alerts the officers (`INV-INT-042`).
+- **There: Resolve.** A member credit's note is recorded by number
+  (`INV-INT-028`); a booking worth another amount since raises `INV-PAY-136`'s
+  task. Refused for a group's invoice, which is voided and retried, and an
+  age-group credit, whose Retry looks first.
+- **An allocation looks first:** one the note already carries is recorded, not
+  repeated.
+- **Card payment records.** The credit-release sweep sends no second payment and
+  alerts daily until resolved.
+- **Not held:** updates, voids and removals; creates that look in Xero first
+  (subscriptions, age-group credits, Stripe postings, overpayment and
+  extra-capture receipts); extra invoices (`INV-PAY-183`).
+- **Limits.** A dropped connection, a 5xx or a dead worker is not marked. A row
+  that failed on its contact is held too.
 
 Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
-`xero-sync.test.ts`, `xero-operation-outbox.test.ts`,
-`xero-operation-queue.test.ts`, `cron-credit-reconciliation.test.ts` and `credit-release-xero-payment.test.ts`.
+`xero-unanswered-exit.test.ts`, `xero-unanswered-write-alert.test.ts`,
+`xero-operation-outbox.test.ts`, `xero-operation-queue.test.ts` and, against
+real PostgreSQL, `xero-held-documents-both-answers.realdb.test.ts` and
+`xero-unanswered-answers.realdb.test.ts`.

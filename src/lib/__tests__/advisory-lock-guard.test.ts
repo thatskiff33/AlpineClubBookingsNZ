@@ -596,6 +596,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
+    site: "lockMemberCreditNoteRecord#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1198 (INV-INT-028, INV-INT-058): 'Resolve by hand' on a FAILED create whose credit note backs a member's credit (an officer's grant, an edit's or a cancellation's account credit, an applied credit's remainder note) records that note with the mark: on the row, on its link and as the credit's stamp, so the credit does not wait for ever. The same helper locks the withdrawal, when the route's post-commit check finds a retry running beside the mark (findRetryOverlappingMark). Its counterparts are claimResolveRecordingRefundNote#1 and the #4162 answer (recordHandMadeRefundNoteLink), which check that no create row or link records the note on ANY payment before they record it, and the credit allocator, which reads and mints under the owner's member-credit key: under both keys whichever commits second sees the first and refuses, and one note is recorded once. lock(1) FIRST, then the owner's member-credit key (lockMemberCreditLedger), then the Payment row where the record has one (lockPaymentForRefundedTotal), then the row re-read, a retry running or since the read and a queued live copy refused, the note's create rows, links and stamps read one after the other, the status-guarded claim (FAILED, no note) and the credit's stamp and link last. A lost claim or a refusal rolls back having written nothing. The Xero check (verifyHandMadeRefundNote) runs before the transaction opens, so no provider call is held under it. No new advisory key.",
+    invariant: "INV-LOCK-002",
+  },
+  {
     site: "claimResolveSayingReversal#1",
     tier: "GLOBAL",
     reason:

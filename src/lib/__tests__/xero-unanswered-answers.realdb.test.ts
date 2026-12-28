@@ -145,6 +145,18 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.nothingWaiting();
     });
 
+    it("point 1: the organiser's page still reads the unanswered invoice after a copy of it is closed", async () => {
+      const { loadBookingDetail } = await import("@/app/(authenticated)/bookings/[id]/_lib/load-booking-detail");
+      const settlement = await h.groupSettlement(24_000);
+      h.xero.loseNext("createInvoices", "made");
+      await settlement.queue({ newAttempt: false });
+      await h.runWorkers();
+      await settlement.queue({ newAttempt: false });
+      await h.runWorkers();
+      expect(await h.statuses("INVOICE")).toEqual(["FAILED", "CANCELLED"]);
+      expect((await loadBookingDetail(h.BOOKING))?.groupSettlementInvoiceCreate).toMatchObject({ status: "FAILED" });
+    });
+
     it("point 6: a voided invoice Xero still remembers is not taken for the new one", async () => {
       const settlement = await h.groupSettlement(24_000);
       h.xero.loseNext("createInvoices", "made");

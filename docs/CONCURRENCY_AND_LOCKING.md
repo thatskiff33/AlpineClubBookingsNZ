@@ -764,7 +764,10 @@ still closes. A group's replacement invoice waits at the same claim for an
 earlier one of its settlement: `findEarlierGroupInvoiceSending` (RUNNING) is read
 before the unanswered ones, so one that times out between the two is seen by the
 second. Only an earlier row holds a later one, so two never wait for each other
-while they run. Classified under `INV-LOCK-001`: plain reads, no advisory key, no
+while they run. A copy queued after the resolve closes as well
+(`findResolvedUnansweredCreate`), since the document found in Xero stands for
+every later copy. An applied credit's remainder note is asked about twice by the
+allocation that makes it: just before the send, and again when the send fails. Classified under `INV-LOCK-001`: plain reads, no advisory key, no
 row lock, no global cohort.
 
 The stale threshold ends that hold, so a row whose note Xero made but whose
@@ -11754,6 +11757,25 @@ writer held inside its transaction past its check while the other is shown
 queued on the advisory lock, ending with one record of the note; and the void
 path - the inbound void of the recorded note retires its link, coverage drops to
 $0 and the nightly follow-up undoes the refund and asks once.
+
+**The note behind a member's credit (ALP-1198, `INV-INT-028`, `INV-INT-058`).** A
+FAILED create whose note backs account credit asks for that note's number at
+Resolve too: an officer's grant, an edit's or a cancellation's credit, and the
+remainder note an applied credit is split off to. `recordMemberCreditNote`
+(`src/lib/xero-resolve-member-credit-note.ts`) checks the note in Xero first,
+outside any transaction. Then, in one: `lock(1)`; the credit owner's
+member-credit key (`lockMemberCreditLedger`), which the credit allocator reads
+and mints under; the Payment row where the record has one; the row re-read; a
+retry running or since the read, a queued live copy, a note already on record
+for this credit and a note any other row, link or credit records, each refused
+with a 409 that writes nothing; the status-guarded claim (FAILED, no note); the
+credit's stamp; and the link last, through the link funnel. A row resolved
+before the app asked for the number may still be given one, and keeps the mark
+it has. The withdrawal (`withdrawMemberCreditNote`) takes the mark, the note, the
+stamp and the link back in the same order. No provider call is held under a
+lock, and there is no new advisory key. Registered site
+`lockMemberCreditNoteRecord#1`, the one helper both take their locks through.
+Proven against real PostgreSQL by `xero-unanswered-answers.realdb.test.ts`.
 
 **A historical card refund the app never noted (#5269).** The same order
 records a credit note the treasurer has already raised in Xero for a card

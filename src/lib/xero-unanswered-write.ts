@@ -8,12 +8,13 @@ import { STRIPE_XERO_QUEUE_TYPES } from "@/lib/stripe-xero-posting-payload";
 import { XeroRefundCreditNoteUnansweredError } from "@/lib/xero-applied-credit-operation-serialization";
 import { groupSettlementInvoiceCreateRowsWhere } from "@/lib/xero-group-settlement-invoice-outbox";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
+import { asRecord } from "@/lib/xero-json";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { holdsRecordedXeroSuccess } from "@/lib/xero-operation-outcome-guard";
 import { XERO_OUTBOX_BOOKING_INVOICE_TYPE, XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE, XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
-import { paymentRefundNoteCreateRowsWhere } from "@/lib/xero-resolved-in-xero-fences";
+import { paymentRefundNoteCreateRowsWhere, type resolvedSiblingCopySkippedPayload } from "@/lib/xero-resolved-in-xero-fences";
 import { GROUP_INVOICE_EXIT, GROUP_INVOICE_RESOLVE_REFUSAL, GROUP_INVOICE_RETRY_AFTER_MINUTES, isGroupInvoiceCreate } from "@/lib/xero-unanswered-exit";
 
 /**
@@ -225,6 +226,15 @@ export function unansweredCopySkippedPayload(unansweredOperationId: string) {
     unansweredOperationId,
     reason: `Xero did not answer an earlier send of this document (operation ${unansweredOperationId}), so it may already be there. This copy was not sent. Follow the steps on that operation.`,
   } as const;
+}
+
+/**
+ * Whether a CANCELLED row is a copy `closeCopyOfHeldDocument` closed. Nothing
+ * retired its document: the row it was a copy of still speaks for that.
+ */
+export function isClosedCopyOfHeldDocument(row: { responsePayload: unknown }): boolean {
+  const closedAs: ReturnType<typeof unansweredCopySkippedPayload | typeof resolvedSiblingCopySkippedPayload>["skipped"][] = ["earlier-send-unanswered", "resolved-in-xero"];
+  return closedAs.some((skipped) => asRecord(row.responsePayload)?.skipped === skipped);
 }
 
 /**

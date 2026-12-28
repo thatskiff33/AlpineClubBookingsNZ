@@ -8,6 +8,20 @@
   same payment's other refund credit notes wait, a group's replacement invoice
   waits for the one before it, **Retry all** leaves the
   operation out, and the nightly check raises no replacement refund credit note.
+- **Officers are emailed the first time Xero never answers for a money
+  document**, once for each, and the operation says what to do whether or not
+  the document is there.
+- **Resolving a credit note behind a member's credit now asks for its number**,
+  so the credit can be spent and no second note is made for it. A row resolved
+  earlier can still be given one.
+- **A credit already applied to an invoice in Xero is not applied twice.** When
+  Xero never answered, a retry reads the credit note first and records what is
+  there.
+- **Resolving a booking invoice Xero never answered for** opens a review task
+  when the booking is now worth another amount or was cancelled.
+- **A group's combined invoice Xero never answered for cannot be resolved.** It
+  is voided in Xero if it is there, and retried, so two invoices are never both
+  asked for.
 - **A payment on an invoice that Xero never answered for** is no longer shown as
   simply not recorded. The booking page and the failed operation ask an officer
   to look for it on the invoice in Xero before retrying.

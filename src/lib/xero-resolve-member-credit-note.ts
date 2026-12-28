@@ -129,7 +129,7 @@ async function stampCredit(record: NoteRecord, creditNoteId: string, tx: Prisma.
 }
 
 /** `lock(1)`, the owner's credit ledger, then the payment's row (`INV-LOCK-002`). */
-async function lockRecord(record: NoteRecord, tx: Prisma.TransactionClient): Promise<void> {
+async function lockMemberCreditNoteRecord(record: NoteRecord, tx: Prisma.TransactionClient): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
   const owner = await creditOwner(record, tx);
   if (owner) await lockMemberCreditLedger(owner.memberId, tx);
@@ -139,13 +139,13 @@ async function lockRecord(record: NoteRecord, tx: Prisma.TransactionClient): Pro
 type Mark = { resolvedAt: Date; markedNow: boolean };
 
 /** The mark, the note on the row, its link and the credit's stamp, together or not at all. */
-async function recordNote(input: { operationId: string; note: VerifiedHandMadeRefundNote; readAt: Date; reason: string; resolvedById: string; record: NoteRecord }): Promise<Mark> {
+async function recordMemberCreditNote(input: { operationId: string; note: VerifiedHandMadeRefundNote; readAt: Date; reason: string; resolvedById: string; record: NoteRecord }): Promise<Mark> {
   const { note, operationId } = input;
   const refuse = (message: string): never => {
     throw new ManualBookingPaymentError(message, 409);
   };
   return prisma.$transaction(async (tx) => {
-    await lockRecord(input.record, tx);
+    await lockMemberCreditNoteRecord(input.record, tx);
     const row = await tx.xeroSyncOperation.findUnique({ where: { id: operationId } });
     const record = row && memberCreditNoteRecord(row);
     if (!row || !record || record.localId !== input.record.localId || record.amountCents !== note.amountCents) return refuse(CHANGED);
@@ -192,10 +192,10 @@ async function bookingStillNeedsNote(paymentId: string, tx: Prisma.TransactionCl
   return payment !== null && (await unallocatedAppliedCents(payment.bookingId, tx)) > 0 && !(await appliedCreditSettledByCancel(payment.bookingId, tx));
 }
 
-/** Everything `recordNote` wrote, taken back under the same locks: a retry was running beside the mark. */
-async function withdrawNote(operationId: string, record: NoteRecord, note: VerifiedHandMadeRefundNote, resolvedAt: Date): Promise<void> {
+/** Everything `recordMemberCreditNote` wrote, taken back under the same locks: a retry was running beside the mark. */
+async function withdrawMemberCreditNote(operationId: string, record: NoteRecord, note: VerifiedHandMadeRefundNote, resolvedAt: Date): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    await lockRecord(record, tx);
+    await lockMemberCreditNoteRecord(record, tx);
     const withdrawn = await tx.xeroSyncOperation.updateMany({
       where: { id: operationId, manuallyResolvedAt: resolvedAt, xeroObjectId: note.creditNoteId },
       data: { manuallyResolvedAt: null, manuallyResolvedReason: null, manuallyResolvedById: null, xeroObjectId: null, xeroObjectNumber: null },
@@ -237,7 +237,7 @@ export async function answerMemberCreditNoteResolve(
   let mark: Mark;
   try {
     note = await checkedNote(record, number);
-    mark = await recordNote({ ...input, operationId: operation.id, note, record });
+    mark = await recordMemberCreditNote({ ...input, operationId: operation.id, note, record });
   } catch (error) {
     if (error instanceof ManualBookingPaymentError) return refuse(error.status, error.message);
     throw error;
@@ -246,7 +246,7 @@ export async function answerMemberCreditNoteResolve(
   const retry = mark.markedNow ? await findRetryOverlappingMark(operation.id, mark.resolvedAt) : null;
   if (retry) {
     try {
-      await withdrawNote(operation.id, record, note, mark.resolvedAt);
+      await withdrawMemberCreditNote(operation.id, record, note, mark.resolvedAt);
     } catch (error) {
       await notifyXeroSyncError({
         errorType: "refund-ledger-divergence",

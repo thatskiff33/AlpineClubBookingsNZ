@@ -2554,6 +2554,18 @@ describe("runBookingXeroRepair", () => {
       retiredBooking.findings.filter((f) => f.summary.startsWith(RETIRED_CLEARING_NOTE_FINDING)),
     ).toHaveLength(1);
 
+    // ALP-1198 (`INV-INT-058`): a copy closed because its note may be, or is, in Xero already retired nothing.
+    for (const skipped of ["earlier-send-unanswered", "resolved-in-xero"]) {
+      const heldCopy = await runBookingXeroRepair(CLUB_FORMAT_TEST, {
+        dependencies: createDependencies({
+          bookings: [cancelledPaidLate()],
+          operations: [clearingOp({ id: "op_copy", status: "CANCELLED", responsePayload: { skipped } })],
+        }),
+        scope: { all: true },
+      });
+      expect(heldCopy.passes[0].bookings[0].findings.filter((f) => f.summary.startsWith(RETIRED_CLEARING_NOTE_FINDING))).toEqual([]);
+    }
+
     const shortfall = await runBookingXeroRepair(CLUB_FORMAT_TEST, {
       dependencies: createDependencies({
         bookings: [cancelledUnpaid()],

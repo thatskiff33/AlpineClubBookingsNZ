@@ -6013,8 +6013,19 @@ CREATE or ALLOCATE RUNNING -> request ended at its time limit -> FAILED,
   (`earlier-send-unanswered`), and the payment's refund notes -> back to PENDING
   (REFUND_NOTE_AWAITING_RESOLVE), with no Xero call. A group's replacement
   invoice -> back to PENDING (GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT) while an
-  earlier invoice of the same settlement is so, or is RUNNING. Retry all refuses it; Retry
-  on the row itself runs it
+  earlier invoice of the same settlement is so, or is RUNNING. Retry all refuses
+  it; Retry on the row itself runs it, and a group's invoice only 10 minutes
+  after it failed. A copy queued after an officer resolved the row -> CANCELLED
+  too, so a credit note's or an invoice's second copy never goes out
+the same row -> resolved: a note that backs a member's credit takes its number,
+  and a booking invoice whose booking is worth another amount since raises a
+  REVIEW task. A group's invoice and an age-group change's credit refuse Resolve
+an applied credit's remainder note, unanswered -> CANCELLED
+  (`made-by-the-allocation`) by an officer's Retry: nothing is sent, and the
+  allocation makes the note once on its next run
+a row whose document Xero made and whose later payment or allocation went
+  unanswered -> PARTIAL, XERO_WRITE_UNANSWERED: it holds no copy, and neither
+  Retry all nor the booking repair repeats it
 card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   finds all it would raise held by a voided or retired note (#6010,
   `INV-ADDPAY-069`): no Xero call, Retry refused (409), shown as "Waiting for an

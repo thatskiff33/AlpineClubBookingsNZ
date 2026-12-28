@@ -280,6 +280,12 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "Already recovered: the alert has a marker of its own (#3979, #5561, INV-PAY-125, INV-PAY-180). The commit it follows is the sender's recheck, which either closes that marker, and then nothing is sent, or writes nothing. For both callers (the settle's delivery and the inbound cron's sweep) the marker committed earlier, with the change it is about, and is stamped sent only after the send; a stop in between leaves it unsent, and the sweep (retryCashSettlementAlerts) sends it on a later run.",
   },
+  "src/lib/xero-inbound/event-processing.ts#processStoredXeroInboundEvents#completeXeroSyncOperation": {
+    calls: 1,
+    after: [OWN_COMMIT],
+    reason:
+      "Not a notice a committed change owes here: completeXeroSyncOperation alerts only for a row that ends PARTIAL, and this row, the read of an inbound event, ends SUCCEEDED and never sends a write. Where a row does end PARTIAL on a write Xero never answered (ALP-1198, INV-INT-058), the alert is stored as owed for the payments cron's sweep (sendReplayableAdminAlertOnceEver, INV-INT-042).",
+  },
 
   // internet-banking-payment-cron.ts
   "src/lib/internet-banking-payment-cron.ts#releaseExpiredInternetBankingHolds#sendBookingCancelledEmail": {
