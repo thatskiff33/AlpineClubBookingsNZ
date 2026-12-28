@@ -12,10 +12,12 @@ vi.mock("@/lib/card-refund-answer-settlement", async (original) => ({
   sendAnsweredRows: doors.send,
 }));
 
+import { ANSWER_STRIPE_UNREADABLE } from "@/lib/card-refund-answer-settlement";
+import { CLOSED_MATCH_NOT_CLOSABLE_AGAIN } from "@/lib/card-refund-closed-match-undo";
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
-import { STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
+import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING } from "@/lib/card-refund-dead-row";
 import { refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
-import { buildBookingModificationRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 
 const RAISED = new Date("2026-06-20T00:00:00.000Z");
@@ -58,9 +60,10 @@ function payment(rows: Rec[], refunds: Rec[], answers: Rec[] = []) {
         Object.assign(byId(where.id)!, Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)));
         return { count: 1 };
       }),
+      create: vi.fn(async ({ data }: { data: Rec }) => { rows.push(row({ ...data, id: `raised-${rows.length}` })); return { id: rows.at(-1)!.id }; }),
     },
     cardRefundDashboardAnswer: {
-      findMany: vi.fn(async ({ where }: { where: Rec }) => answers.filter((each) => !each.undoneAt && (where.stripeRefundId === undefined || each.stripeRefundId === where.stripeRefundId) && (where.answered === undefined || each.answered === where.answered))),
+      findMany: vi.fn(async ({ where }: { where: Rec }) => answers.filter((each) => (where.undoneAt !== null || !each.undoneAt) && (where.stripeRefundId === undefined || each.stripeRefundId === where.stripeRefundId) && (where.answered === undefined || each.answered === where.answered))),
       create: vi.fn(async ({ data }: { data: Rec }) => { answers.push({ id: `new-${answers.length}`, sliceIndex: null, paymentRecoveryOperationId: null, ...data }); return { id: `new-${answers.length}` }; }),
       updateMany: vi.fn(async ({ where, data }: { where: Rec; data: Rec }) => {
         if (lost.answerAbout !== undefined && where.stripeRefundId === lost.answerAbout) return { count: 0 };
@@ -110,7 +113,7 @@ describe("answering about a refund a hold names and nobody was asked about", () 
   });
 
   it.each<[string, Rec[] | null, Rec[], Rec[], string]>([
-    ["Stripe cannot say who made it", null, [exact()], [], STRIPE_UNREADABLE],
+    ["Stripe cannot say who made it", null, [exact()], [], ANSWER_STRIPE_UNREADABLE],
     ["the app made it", [listing("re_x", OWED, { metadata: { reason: "modify_dates_refund" } })], [exact()], [], "not waiting for an answer"],
     ["Stripe does not list it", [], [exact()], [], "not waiting for an answer"],
     ["it is on another payment", [listing("re_x", OWED)], [exact({ paymentId: "pay-2" })], [], "not waiting for an answer"],
@@ -175,6 +178,14 @@ describe("undoing an answer that cut a card refund", () => {
     expect(doors.listed).not.toHaveBeenCalled();
   });
 
+  it("is refused where the row was tried and stopped again after Stripe was asked", async () => {
+    const { rows, audits } = payment([cut()], [refund("re_x", HAND)], [said("re_x", { sliceIndex: 1 })]);
+    doors.listed.mockImplementation(async () => { rows[0] = { ...rows[0], updatedAt: new Date(MADE.getTime() + 1) }; return []; });
+    await expect(undo()).rejects.toMatchObject({ status: 409, message: DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING });
+    expect(rows[0]!.allocationPlan).toEqual(cut().allocationPlan);
+    expect(audits).toEqual([]);
+  });
+
   describe("another refund's piece of the same card refund moves", () => {
     // $80.00 cut by two hand-made refunds of $20.00 and $50.00; undoing the first folds its $20.00 into the rest.
     const twice = () => payment(
@@ -196,6 +207,27 @@ describe("undoing an answer that cut a card refund", () => {
       lost.answerAbout = "re_y";
       await expect(undo()).rejects.toMatchObject({ status: 409 });
       expect(audits).toEqual([]);
+    });
+  });
+
+  describe("on a closed card refund whose other hand-made refund Stripe has refused since", () => {
+    // Its answer is no longer live, its mark stays: no $50.00 has gone back to the card, so nothing the app sent stops the Undo.
+    const refusedSince = (status: string, ...raised: Rec[]) => payment(
+      [cut({ status: "SUCCEEDED", succeededAt: MADE, allocationPlan: [piece(REST, { madeRefundId: "re_x" }), piece(HAND, { madeRefundId: "re_y" })] }), ...raised],
+      [refund("re_x", REST), refund("re_y", HAND, { status })],
+      [said("re_x", { amountCents: REST, sliceIndex: 0 }), said("re_y", { sliceIndex: 1, undoneAt: MADE })],
+    );
+
+    it("goes ahead, and owes only what the undone answer had paid", async () => {
+      const { rows } = refusedSince("canceled");
+      await undo();
+      expect(rows[0]!.allocationPlan).toMatchObject([{ amountCents: REST, owedAgain: true }, { amountCents: HAND, madeRefundId: "re_y" }]);
+      expect(rows[1]).toMatchObject({ amountCents: REST });
+    });
+
+    it("says that refund is why it cannot, where the app owes it on a row of its own", async () => {
+      refusedSince("failed", row({ id: "B", idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_y"), amountCents: HAND, allocationPlan: [slice(HAND, { madeByOperationId: "A" })] }));
+      await expect(undo()).rejects.toMatchObject({ status: 409, message: expect.stringContaining(CLOSED_MATCH_NOT_CLOSABLE_AGAIN) });
     });
   });
 

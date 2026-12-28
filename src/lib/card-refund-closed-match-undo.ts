@@ -18,6 +18,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { getNetCollectedCashParts, refundsOwedOfCashParts } from "@/lib/payment-net-collected";
 import { ALSO_PAID_TWICE_NOTE } from "@/lib/dashboard-refund-match-note";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { refundSliceCents } from "@/lib/refund-allocation-plan";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
 export const CLOSED_MATCH_NOT_UNDOABLE =
@@ -206,9 +207,8 @@ export const paidOneWholeSlice = (allocationPlan: unknown, stripeRefundId: strin
  */
 function closedCutFolded(operation: DeadCardRefundPayment["recoveryOperations"][number], stripeRefundId: string): { closed: RefundAllocationSlice[]; owed: RefundAllocationSlice[] } | null {
   const paid = slicesPaidBy(operation.allocationPlan, stripeRefundId);
-  const sum = (slices: readonly RefundAllocationSlice[]) => slices.reduce((cents, slice) => cents + slice.amountCents, 0);
   const { plan, owed } = planWithoutRefund(operation, stripeRefundId);
-  if (paid.length === 0 || sum(owed) !== sum(paid.map(({ slice }) => slice))) return null;
+  if (paid.length === 0 || refundSliceCents(owed) !== refundSliceCents(paid.map(({ slice }) => slice))) return null;
   // A row that stored no plan keeps the request it stood for: a refund made under it is still found.
   const bare = plan === null ? { cutFrom: paid[0]!.slice.cutFrom!.slice(0, 1) } : {};
   return { closed: (plan ?? owed).map((slice) => (owed.includes(slice) ? { ...slice, ...bare, owedAgain: true as const } : slice)), owed };
@@ -340,13 +340,13 @@ export function hasEqualDebt(payment: DeadCardRefundPayment, match: { operationI
 export function dashboardMatchUndoStanding(
   payment: DeadCardRefundPayment,
   match: { answerId: string; operationId: string; stripeRefundId: string },
-  reading: UndoReading & { format: ClubFormat },
+  /** `madeByHand`: `refundsMadeByHand`'s for the payment. */
+  reading: UndoReading & { format: ClubFormat; madeByHand: ReadonlySet<string> },
 ): DashboardMatchUndoStanding {
   const operation = payment.recoveryOperations.find((row) => row.id === match.operationId);
   const said = { refusal: null, holdsLess: false, alsoPaidBy: null, owedElsewhereCents: 0, alsoPaidLate: false, notClosable: false, equalDebt: hasEqualDebt(payment, match, reading.cameOff) };
-  const madeByHand = new Set(payment.dashboardRefundAnswers.map((answer) => answer.stripeRefundId));
   // Every row the refund paid part of, as the Undo reads them.
-  const rest = payment.recoveryOperations.map((row) => restByItsRow(row, match.stripeRefundId, { madeByHand, format: reading.format }).refusal).find((refusal) => refusal !== null);
+  const rest = payment.recoveryOperations.map((row) => restByItsRow(row, match.stripeRefundId, reading).refusal).find((refusal) => refusal !== null);
   if (rest !== undefined) return { ...said, refusal: rest };
   if (!operation || !isOpenCardRefundOperationStatus(operation.status)) {
     const undo = closedMatchUndo(payment, match, reading);

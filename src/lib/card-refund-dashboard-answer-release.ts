@@ -54,6 +54,15 @@ export async function liveDashboardAnswersOf(tx: object, paymentId: string): Pro
   return ((await dashboardAnswerDelegate(tx)?.findMany({ where: { paymentId, ...where }, select })) ?? []) as CardRefundLiveAnswerRow[];
 }
 
+/**
+ * The refunds of these payments an answer or a question was ever about, live or not: every one was made by hand (`INV-PAY-190`). One Stripe
+ * failed keeps its mark on the debt after its answer is released, so what is live cannot say who made it.
+ */
+export async function refundsMadeByHand(client: object, paymentIds: readonly string[]): Promise<Set<string>> {
+  const rows = ((await dashboardAnswerDelegate(client)?.findMany({ where: { paymentId: { in: [...paymentIds] } }, select: { stripeRefundId: true } })) ?? []) as { stripeRefundId: string }[];
+  return new Set(rows.map((row) => row.stripeRefundId));
+}
+
 /** A plan with this refund's mark off every slice that carries it, and the note of other refunds that stood beside it (`ownRefundIds`), which only that mark gave a meaning. */
 export function refundPlanWithoutMark(plan: readonly RefundAllocationSlice[], refundId: string): RefundAllocationSlice[] {
   return plan.map((slice) => {

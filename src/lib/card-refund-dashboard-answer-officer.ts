@@ -11,18 +11,18 @@ import { Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { heldOnNamedRefunds, type ListedRefund } from "@/lib/card-refund-answer-plan";
 import { restNotUndoable } from "@/lib/card-refund-answer-undo";
-import { answerCannotStand, answerRefusedBecause, listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, sendAnsweredRows, settleAnsweredRows, type SettledRow } from "@/lib/card-refund-answer-settlement";
+import { ANSWER_STRIPE_UNREADABLE, answerCannotStand, answerRefusedBecause, listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, sendAnsweredRows, settleAnsweredRows, type SettledRow } from "@/lib/card-refund-answer-settlement";
 import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
 import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo, hasEqualDebt, openMatchUndoRefusal, paidOneWholeSlice } from "@/lib/card-refund-closed-match-undo";
-import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, liveDashboardAnswersOf, refundPlanWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
+import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundPlanWithoutMark, refundsMadeByHand, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   followDashboardAnswersInJournal,
   recordOfficerAnswer,
   settleListedDashboardRefunds,
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
-import { releasedByAnswerAbout, STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
+import { releasedByAnswerAbout } from "@/lib/card-refund-dead-row-actions";
 import { alsoHeldOn, lastErrorSuggestsStripeMayHaveRefunded, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { otherPiecesOfCut, planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -61,7 +61,7 @@ const ALREADY = "This Stripe refund already has an answer. Undo that answer firs
 /** What an Undo reads of each card refund the answer paid. */
 const UNDONE_ROW_SELECT = {
   id: true, type: true, status: true, attempts: true, nextRetryAt: true, amountCents: true, allocationPlan: true, idempotencyKey: true, stripeKeyPrefix: true,
-  bookingId: true, paymentId: true, paymentIntentId: true, paymentTransactionId: true, lastError: true,
+  bookingId: true, paymentId: true, paymentIntentId: true, paymentTransactionId: true, lastError: true, updatedAt: true,
 } as const satisfies Prisma.PaymentRecoveryOperationSelect;
 const CLOSED = "This card refund is already closed, so no Stripe refund can be recorded against it. Refresh the list.";
 
@@ -86,7 +86,7 @@ async function refundAskedAbout(tx: Prisma.TransactionClient, stripeRefundId: st
   const recorded = await tx.paymentRefund.findUnique({ where: { stripeRefundId }, select: { paymentId: true, paymentTransactionId: true, amountCents: true, status: true } });
   if (!recorded?.paymentTransactionId || recorded.paymentId !== paymentId || !isRecordedRefundStatus(recorded.status)) return null;
   // Only Stripe says who made one nobody was asked about.
-  if (listed === null) throw new DeadCardRefundActionError(STRIPE_UNREADABLE, 409);
+  if (listed === null) throw new DeadCardRefundActionError(ANSWER_STRIPE_UNREADABLE, 409);
   if (!listed.some((refund) => refund.id === stripeRefundId && madeOutsideApp(refund))) return null;
   return { prior, amountCents: recorded.amountCents, paymentTransactionId: recorded.paymentTransactionId };
 }
@@ -301,9 +301,10 @@ export async function undoDashboardRefundAnswer(input: {
   const exhaustion: DashboardAnswerExhaustionAlert[] = [];
   const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
   const format = await getClubFormat(); // likewise: it reads through the module-level client
-  const viewed = await prisma.paymentRecoveryOperation.findUnique({ where: { id: input.operationId }, select: { paymentId: true, payment: { select: { recoveryOperations: { select: { allocationPlan: true }, orderBy: CARD_REFUND_OPERATION_ORDER_BY } } } } });
+  const viewed = await prisma.paymentRecoveryOperation.findUnique({ where: { id: input.operationId }, select: { paymentId: true, payment: { select: { recoveryOperations: { select: { id: true, updatedAt: true, allocationPlan: true }, orderBy: CARD_REFUND_OPERATION_ORDER_BY } } } } });
   // Only a slice this answer cut leaves a rest the app may have sent. No provider call runs under the locks.
-  const listed = viewed?.payment.recoveryOperations.some((row) => otherPiecesOfCut(row.allocationPlan, input.stripeRefundId).length > 0) ? await listPaymentRefunds(viewed.paymentId) : null;
+  const cutThen = new Map(viewed?.payment.recoveryOperations.filter((row) => otherPiecesOfCut(row.allocationPlan, input.stripeRefundId).length > 0).map((row) => [row.id, row.updatedAt.getTime()]));
+  const listed = viewed && cutThen.size > 0 ? await listPaymentRefunds(viewed.paymentId) : null;
   const owedAgainOn = await prisma.$transaction(async (tx) => {
     const table = dashboardAnswerDelegate(tx);
     if (!table) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
@@ -332,8 +333,10 @@ export async function undoDashboardRefundAnswer(input: {
       const advice = prior.sliceIndex === null ? "" : ` ${dashboardRefundRefusedAdvice(prior.stripeRefundId)}`;
       throw new DeadCardRefundActionError(`${CLOSED_MATCH_NOT_UNDOABLE}${advice}`, 409);
     }
-    const madeByHand = new Set((await liveDashboardAnswersOf(tx, prior.paymentId)).map((answer) => answer.stripeRefundId));
+    const madeByHand = await refundsMadeByHand(tx, [prior.paymentId]);
     for (const row of paid) {
+      // Written since, by a whole try maybe: Stripe was asked too early to say whether that sent the rest.
+      if (otherPiecesOfCut(row.allocationPlan, prior.stripeRefundId).length > 0) claimed(cutThen.get(row.id) === row.updatedAt.getTime());
       const refusal = restNotUndoable(row, prior.stripeRefundId, { madeByHand, listed, format });
       if (refusal !== null) throw new DeadCardRefundActionError(refusal, 409);
     }

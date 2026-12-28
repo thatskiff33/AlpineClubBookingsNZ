@@ -4,6 +4,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
 import { dashboardMatchUndoStanding } from "@/lib/card-refund-closed-match-undo";
+import { refundsMadeByHand } from "@/lib/card-refund-dashboard-answer-release";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT } from "@/lib/card-refund-dead-row";
 import { cardRefundCameOffRowIds } from "@/lib/card-refund-still-owed-origin";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -87,12 +88,13 @@ export interface DashboardRefundMatch {
 
 async function describeMatches(records: readonly MatchRecord[], now: Date): Promise<DashboardRefundMatch[]> {
   if (records.length === 0) return [];
-  const [recorded, reserved, format] = await Promise.all([
+  const [recorded, reserved, madeByHand, format] = await Promise.all([
     prisma.paymentRefund.findMany({
       where: { stripeRefundId: { in: records.map((record) => record.stripeRefundId) } },
       select: { stripeRefundId: true, stripeCreatedAt: true },
     }),
     readUnrowedReservedCentsByPayment(prisma, records.map((record) => record.payment)),
+    refundsMadeByHand(prisma, records.map((record) => record.payment.id)),
     getClubFormat(),
   ]);
   const madeAt = new Map(recorded.map((refund) => [refund.stripeRefundId, refund.stripeCreatedAt]));
@@ -106,7 +108,7 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
     const undo = dashboardMatchUndoStanding(
       record.payment,
       { answerId: record.id, operationId: operation.id, stripeRefundId: record.stripeRefundId },
-      { now, reservedCents: reserved.get(record.payment.id) ?? 0, cameOff: cameOff.get(operation.id) ?? [], format },
+      { now, reservedCents: reserved.get(record.payment.id) ?? 0, cameOff: cameOff.get(operation.id) ?? [], madeByHand, format },
     );
     return [{
       answerId: record.id,

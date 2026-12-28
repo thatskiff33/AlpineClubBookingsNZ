@@ -8,7 +8,6 @@ vi.mock("@/lib/card-refund-stripe-refunds", () => ({ listRefundsOnCardCharge: vi
 vi.mock("@/lib/payment-recovery", () => ({ runPaymentRecoveryOperationNow: vi.fn() }));
 vi.mock("@/lib/card-refund-debts-read", () => ({ readDebtsTakenTogether: vi.fn() }));
 vi.mock("@/lib/card-refund-dead-row-actions", () => ({
-  STRIPE_UNREADABLE: "Stripe unreadable",
   rearmDeadCardRefundRow: vi.fn(),
 }));
 
@@ -40,6 +39,7 @@ const debtsOf = (rows = [operation("A")], answers: object[] = []) => ({
 function transaction() {
   const db = {
     payment: { findUnique: vi.fn() },
+    booking: { findUniqueOrThrow: vi.fn().mockResolvedValue({ memberId: "owner" }) },
     paymentRecoveryOperation: {
       updateMany: vi.fn<(args: Prisma.PaymentRecoveryOperationUpdateManyArgs) => Promise<{ count: number }>>().mockResolvedValue({ count: 1 }),
       findUniqueOrThrow: vi.fn().mockResolvedValue({ allocationPlan: [slice] }),
@@ -84,7 +84,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
     const plan: CheckedAnswerPlan = { recordedOn: { operationId: "A", sliceIndex: 0 }, rows: [{ operationId: "A", kind: "close", plan: paid, sendCents: 0, reason: null }] };
     await expect(settleAnsweredRows(tx, { plan, debts: debtsOf(), listed: null, stripeRefundId: "re_x", actingMemberId: "officer" })).resolves.toEqual([{ operationId: "A", kind: "close", sendCents: 0, sendAt: null, on: [], reason: null }]);
     expect(db.paymentRecoveryOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCEEDED", succeededAt: new Date(), nextRetryAt: null, processingStartedAt: null, allocationPlan: paid, lastError: expect.stringContaining(NOTHING_LEFT_OWED_MARKER) }) }));
-    expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ actorMemberId: "officer", entityId: "A", category: "payment", action: "booking-payment.card-refund.nothing-left-owed" }), tx);
+    expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ memberId: "officer", actorMemberId: "officer", subjectMemberId: "owner", entityId: "A", category: "payment", action: "booking-payment.card-refund.nothing-left-owed" }), tx);
     expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
   });
 

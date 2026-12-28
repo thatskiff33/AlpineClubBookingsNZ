@@ -50,6 +50,7 @@ import { nextRefusedRefundKeySuffix } from "@/lib/payment-recovery-keys";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { PartialRefundError, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
+import { refundSliceCents } from "@/lib/refund-allocation-plan";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
 import { nextRefusedRefundSliceKeySuffix } from "@/lib/refund-slice-retry-key";
 import { isSettledPrePersistedDoorKey } from "@/lib/settled-pre-persisted-doors";
@@ -68,11 +69,6 @@ export function refusedRefundSlices(
   refunds: ReadonlyArray<{ status: string | null; slice: RefundAllocationSlice }>,
 ): RefundAllocationSlice[] {
   return refusedAnswers(refunds).map((refund) => refund.slice);
-}
-
-/** The cents a set of refund slices asks for. */
-export function refundSliceCents(slices: ReadonlyArray<RefundAllocationSlice>): number {
-  return slices.reduce((sum, slice) => sum + slice.amountCents, 0);
 }
 
 export function refusedRefundCents(slices: ReadonlyArray<RefundAllocationSlice>): number {

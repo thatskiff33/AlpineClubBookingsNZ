@@ -79,7 +79,7 @@ const DEBT_MAY_HAVE_MOVED_CHECK = `More than one card refund on this booking cou
 const DEBT_MAY_BE_PAID_CHECK = `Another refund on this booking may already have paid the member what it was for, or the booking may have been cancelled, changed or refunded while both of them counted, so the app cannot tell what is still owed and it is not asked for again automatically. ${ADD_UP_BEFORE_PAYING} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${IF_ALREADY_PAID}`;
 
 /** `INV-PAY-190`: what an officer does with the cents a hand-made refund had paid, once it has failed. */
-const REPAID_BY_HAND_CHECK = `An officer had recorded it as repaying a card refund on this booking, and the app sent only what was left of that one, so what it had repaid is owed again. The app does not send it. ${ADD_UP_BEFORE_PAYING} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${IF_ALREADY_PAID}`;
+const REPAID_BY_HAND_CHECK = `An officer had recorded it as repaying a card refund on this booking, so the app left that amount out of what it sends for that one. It is owed again, and the app does not send it. ${ADD_UP_BEFORE_PAYING} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${IF_ALREADY_PAID}`;
 
 /** What the row says, for a person reading it; nothing parses it. */
 export function failedLaterLastError(refundId: string, outcome: FailedLaterCardRefundDebt["outcome"]): string {

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { PaymentRecoveryOperationStatus, PaymentSource, type Prisma } from "@prisma/client";
+import { PaymentSource, type Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -19,6 +19,7 @@ import {
 } from "@/lib/card-refund-dead-row";
 import { releasedByAnswersAbout } from "@/lib/card-refund-hold-refunds";
 import { sliceResendsAFailure } from "@/lib/card-refund-dashboard-answer-store";
+import { auditNothingLeftOwed, nothingLeftOwedData } from "@/lib/card-refund-nothing-left-owed";
 import { markSlice } from "@/lib/card-refund-plan-write";
 import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
 import {
@@ -141,46 +142,23 @@ export async function closeCardRefundNothingLeftOwed(input: NothingLeftOwedInput
       );
     }
 
-    const closedAt = new Date();
     const plan = markedWithCoveringRefunds(payment, operation);
     const claimed = await tx.paymentRecoveryOperation.updateMany({
       where: deadRowClaimWhere(operation),
       data: {
         ...(plan ? { allocationPlan: plan as unknown as Prisma.InputJsonValue } : {}),
-        status: PaymentRecoveryOperationStatus.SUCCEEDED,
-        succeededAt: closedAt,
-        nextRetryAt: null,
-        processingStartedAt: null,
-        lastError: NOTHING_LEFT_OWED_MARKER,
+        ...nothingLeftOwedData(new Date()),
       },
     });
     if (claimed.count === 0) throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
 
-    await createAuditLog(
-      {
-        action: "booking-payment.card-refund.nothing-left-owed",
-        memberId: input.actingMemberId,
-        actorMemberId: input.actingMemberId,
-        subjectMemberId: bookingOwner(booking).memberId,
-        targetId: operation.bookingId,
-        entityType: "PaymentRecoveryOperation",
-        entityId: operation.id,
-        category: "payment",
-        severity: "important",
-        outcome: "success",
-        summary: `Card refund Stripe gave up on closed with nothing left owed: covered by Stripe refund ${found.join(", ")}. No money moved.`,
-        metadata: {
-          operationId: operation.id,
-          bookingId: operation.bookingId,
-          paymentId: payment.id,
-          operationType: operation.type,
-          ownUnsentCents: ownCents,
-          owedCents,
-          coveredBy: coveredBy.map((refund) => ({ ...refund })),
-        },
-      },
-      tx,
-    );
+    await auditNothingLeftOwed(tx, {
+      row: operation,
+      booking,
+      actingMemberId: input.actingMemberId,
+      summary: `Card refund Stripe gave up on closed with nothing left owed: covered by Stripe refund ${found.join(", ")}. No money moved.`,
+      metadata: { operationType: operation.type, ownUnsentCents: ownCents, owedCents, coveredBy: coveredBy.map((refund) => ({ ...refund })) },
+    });
     return { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, coveredBy };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
@@ -331,7 +309,7 @@ export async function releasedByAnswerAbout(tx: Prisma.TransactionClient, operat
   }));
 }
 
-export const STRIPE_UNREADABLE =
+const STRIPE_UNREADABLE =
   "Stripe's refunds on this card could not be read just now, so the app cannot check that a new request would not pay the member twice. Try again in a few minutes, or settle it with Paid another way.";
 
 /**

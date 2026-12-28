@@ -4,12 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: { payment: { findMany: vi.fn() } } }));
 vi.mock("@/lib/payment-recovery", () => ({ runPaymentRecoveryOperationNow: vi.fn() }));
-vi.mock("@/lib/card-refund-dead-row-actions", () => ({ STRIPE_UNREADABLE: "Stripe unreadable", rearmDeadCardRefundRow: vi.fn() }));
+vi.mock("@/lib/card-refund-dead-row-actions", () => ({ rearmDeadCardRefundRow: vi.fn() }));
 vi.mock("@/lib/card-refund-debts-read", () => ({ readDebtsTakenTogether: vi.fn() }));
 vi.mock("@/lib/card-refund-dashboard-answer-store", () => ({ liveAnswersOnPayments: vi.fn() }));
 
 import { withAnswerOptions, answerOutcomes } from "@/lib/card-refund-answer-options";
-import { answerRefusedBecause, planAnswerUnderLock, planCheckedAnswer, recordedAnsweredRefunds } from "@/lib/card-refund-answer-settlement";
+import { ANSWER_STRIPE_UNREADABLE, answerRefusedBecause, planAnswerUnderLock, planCheckedAnswer, recordedAnsweredRefunds } from "@/lib/card-refund-answer-settlement";
 import type { GivenAnswer } from "@/lib/card-refund-answer-plan";
 import { liveAnswersOnPayments } from "@/lib/card-refund-dashboard-answer-store";
 import type { DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
@@ -46,7 +46,7 @@ beforeEach(() => vi.clearAllMocks());
 describe("preview and locked answer share real decisions (INV-SSOT, INV-PAY-190)", () => {
   it("refuses an unreadable Stripe listing when the recorded answer would send the rest", async () => {
     const { tx } = fixture();
-    await expect(planAnswerUnderLock(tx, lockedGiven, null, 3_000)).rejects.toMatchObject({ status: 409, message: "Stripe unreadable" });
+    await expect(planAnswerUnderLock(tx, lockedGiven, null, 3_000)).rejects.toMatchObject({ status: 409, message: ANSWER_STRIPE_UNREADABLE });
   });
 
   it("allows an answer that closes the whole debt without a Stripe listing", async () => {

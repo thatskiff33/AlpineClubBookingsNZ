@@ -13,15 +13,15 @@
  * may have been made after all. The send itself is the runner's, after the commit (`sendAnsweredRows`), with every check it makes.
  */
 import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
-import { createAuditLog } from "@/lib/audit";
 import { answerRecordedOn, answersOnceGiven, planAnswer, type AnsweredRow, type AnswerPlan, type AnswerRefusal, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import { paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
 import { claimed, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_PAYMENT_SELECT, DeadCardRefundActionError, rearmRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
-import { rearmDeadCardRefundRow, STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
+import { rearmDeadCardRefundRow } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { closedAfterHold, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { auditNothingLeftOwed, nothingLeftOwedData } from "@/lib/card-refund-nothing-left-owed";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
 import { AppRefundBeforeResendError, holdOnRefundsBeyondDebts } from "@/lib/card-refund-resend-preflight";
@@ -33,6 +33,10 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { runPaymentRecoveryOperationNow } from "@/lib/payment-recovery";
 import { capturedStripeTransactions } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
+
+/** Unlike "Try the card again", the whole of it paid another way would pay the member twice: the refund asked about paid some of it. */
+export const ANSWER_STRIPE_UNREADABLE =
+  "Stripe's refunds on this card could not be read just now, so the app cannot check that sending the rest would not pay the member twice. Your answer was not recorded and nothing was sent. Give it again in a few minutes. Do not pay this card refund another way until then.";
 
 /** What an answer did to one held card refund, for the officer who gave it. */
 export interface SettledRow {
@@ -157,7 +161,7 @@ export async function planAnswerUnderLock(
     throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
   }
   // Nothing unread can show that a send is safe, and the officer can give the same answer in a few minutes.
-  if (listed === null && plan.rows.some((row) => row.sendCents > 0)) throw new DeadCardRefundActionError(STRIPE_UNREADABLE, 409);
+  if (listed === null && plan.rows.some((row) => row.sendCents > 0)) throw new DeadCardRefundActionError(ANSWER_STRIPE_UNREADABLE, 409);
   return { plan, debts };
 }
 
@@ -175,14 +179,14 @@ export async function settleAnsweredRows(
   for (const outcome of plan.rows) {
     const row = rowOf(outcome);
     if (outcome.kind === "close") {
-      claimed(await writeAnsweredPlan(tx, row, outcome.plan!, {
-        status: PaymentRecoveryOperationStatus.SUCCEEDED,
-        succeededAt: now,
-        nextRetryAt: null,
-        processingStartedAt: null,
-        lastError: closedAfterHold(row.lastError, NOTHING_LEFT_OWED_MARKER),
-      }));
-      await auditSettled(tx, row, stripeRefundId, actingMemberId, `Card refund closed with nothing left owed, after an officer's answer about Stripe refund ${stripeRefundId}`);
+      claimed(await writeAnsweredPlan(tx, row, outcome.plan!, nothingLeftOwedData(now, closedAfterHold(row.lastError, NOTHING_LEFT_OWED_MARKER))));
+      await auditNothingLeftOwed(tx, {
+        row,
+        booking: await tx.booking.findUniqueOrThrow({ where: { id: row.bookingId }, select: { memberId: true } }),
+        actingMemberId,
+        summary: `Card refund closed with nothing left owed, after an officer's answer about Stripe refund ${stripeRefundId}`,
+        metadata: { stripeRefundId },
+      });
     } else if (outcome.kind === "held" || outcome.kind === "late") {
       const hold = outcome.kind === "late" ? new AppRefundBeforeResendError(outcome.on) : holdOnRefundsBeyondDebts(outcome.on, listed ?? recordedAnsweredRefunds(debts, stripeRefundId));
       const words = lastErrorSuggestsStripeMayHaveRefunded(row.lastError) ? `${hold.message} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : hold.message;
@@ -221,21 +225,6 @@ export async function settleAnsweredRows(
 }
 
 const sameIds = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((id) => right.includes(id));
-
-async function auditSettled(tx: Prisma.TransactionClient, row: { id: string; bookingId: string; paymentId: string }, stripeRefundId: string, actingMemberId: string, summary: string): Promise<void> {
-  await createAuditLog({
-    action: "booking-payment.card-refund.nothing-left-owed",
-    targetId: row.bookingId,
-    actorMemberId: actingMemberId,
-    entityType: "PaymentRecoveryOperation",
-    entityId: row.id,
-    category: "payment",
-    severity: "important",
-    outcome: "success",
-    summary,
-    metadata: { operationId: row.id, paymentId: row.paymentId, bookingId: row.bookingId, stripeRefundId },
-  }, tx);
-}
 
 /**
  * Each answer that named a debt before any of its cents were marked, and the one just given, is put on the slice they fell on: the

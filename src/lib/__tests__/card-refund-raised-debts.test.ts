@@ -54,7 +54,7 @@ it("two equal debts raised together stay two through a cut across both and its U
   if (raised?.owes !== "own-row") throw new Error("It owes both again on a row of its own.");
   const cutRow = { ...raisedFor(X, raised.slices), type: "REFUND_BOOKING_MODIFICATION" as const, stripeKeyPrefix: null, bookingId: "b-1", paymentTransactionId: null };
   const cut = planPaidBy(cutRow, [{ stripeRefundId: "re_Y", paymentTransactionId: "charge-2", cents: 6_000 }])!;
-  const undone = planWithoutRefund({ ...cutRow, allocationPlan: cut }, "re_Y")!.plan;
+  const undone = planWithoutRefund({ ...cutRow, allocationPlan: cut }, "re_Y")!.plan!;
   expect(undone.map(({ amountCents, madeByOperationId, madeRefundId }) => [amountCents, madeByOperationId, madeRefundId])).toEqual([[4_000, "one", undefined], [4_000, "two", undefined]]);
 });
 

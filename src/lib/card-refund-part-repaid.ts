@@ -18,7 +18,7 @@ import type { PaymentRecoveryOperationType } from "@prisma/client";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { refundSliceKeySuffixOf, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { onFreeKey } from "@/lib/refund-slice-retry-key";
-import { isUnmadeSlice, parseRefundAllocationPlan, type FormerRefundRequest, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { isUnmadeSlice, parseRefundAllocationPlan, refundSliceCents, type FormerRefundRequest, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /** A card refund row as its plan is cut: what its keys are built from, and what it owes. */
 export interface CutRow {
@@ -213,5 +213,5 @@ export function slicesPaidBy(allocationPlan: unknown, refundId: string): { slice
  */
 export function appSentCents(row: { amountCents: number; allocationPlan: unknown }, madeByHand: ReadonlySet<string>): number {
   const byHand = (parseRefundAllocationPlan(row.allocationPlan) ?? []).filter((slice) => slice.madeRefundId && madeByHand.has(slice.madeRefundId));
-  return Math.max(0, row.amountCents - byHand.reduce((sum, slice) => sum + slice.amountCents, 0));
+  return Math.max(0, row.amountCents - refundSliceCents(byHand));
 }

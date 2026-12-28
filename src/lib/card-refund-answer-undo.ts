@@ -15,7 +15,7 @@ import { type ClubFormat } from "@/lib/club-format";
 import { isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted, isUntouchedPrePersistedRow } from "@/lib/payment-recovery-constants";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
-import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { formatCents } from "@/lib/utils";
 
 const alreadyGone = (cents: number, format: ClubFormat) => `${formatCents(cents, format)} has already gone back to the card, so this answer cannot be undone.`;
@@ -23,21 +23,20 @@ const CLOSED_ANOTHER_WAY = "An officer has closed the rest of this card refund, 
 const RESULT_UNKNOWN = "The app has asked Stripe to send the rest of this card refund and does not yet know whether it did, so this answer cannot be undone now. Wait for the next try, then refresh the list.";
 const REST_UNREADABLE = "Stripe's refunds on this card could not be read just now, so the app cannot check that the rest of this card refund was not sent. Try again in a few minutes.";
 
-const centsOf = (slices: readonly RefundAllocationSlice[]) => slices.reduce((sum, slice) => sum + slice.amountCents, 0);
-
 type AnsweredRow = CutRow & Pick<PaymentRecoveryOperation, "status" | "attempts" | "lastError" | "allocationPlan">;
 
 /**
  * What the row alone says of it: why this row's part of the answer cannot be undone, or null. `askStripe` is what of the rest an earlier
- * try may have sent, which only Stripe can say. `madeByHand`: the refunds a live answer is about.
+ * try may have sent, which only Stripe can say. `madeByHand`: the refunds an answer was ever about
+ * (`refundsMadeByHand`), one that failed since too.
  */
 export function restByItsRow(row: AnsweredRow, stripeRefundId: string, { madeByHand, format }: { madeByHand: ReadonlySet<string>; format: ClubFormat }): { refusal: string | null; askStripe: RefundAllocationSlice[] } {
   const says = (refusal: string | null) => ({ refusal, askStripe: [] });
   const rest = otherPiecesOfCut(row.allocationPlan, stripeRefundId).filter((slice) => !slice.owedAgain && !(slice.madeRefundId && madeByHand.has(slice.madeRefundId)));
   if (rest.length === 0) return says(null);
   const sent = rest.filter((slice) => slice.madeRefundId);
-  if (!isOpenCardRefundOperationStatus(row.status)) return says(sent.length < rest.length && closedMarkerOf(row.lastError) ? CLOSED_ANOTHER_WAY : alreadyGone(centsOf(rest), format));
-  if (sent.length > 0) return says(alreadyGone(centsOf(sent), format));
+  if (!isOpenCardRefundOperationStatus(row.status)) return says(sent.length < rest.length && closedMarkerOf(row.lastError) ? CLOSED_ANOTHER_WAY : alreadyGone(refundSliceCents(rest), format));
+  if (sent.length > 0) return says(alreadyGone(refundSliceCents(sent), format));
   if (isUntouchedPrePersistedRow(row)) return says(null);
   if (!isPaymentRecoveryOperationExhausted(row)) return says(RESULT_UNKNOWN); // another try is coming, and will say
   // Stopped, so no try is coming: an earlier one may have asked, its reply lost.
@@ -58,5 +57,5 @@ export function restNotUndoable(
     listed.some((refund) =>
       refund.paymentTransactionId === slice.paymentTransactionId && isRecordedRefundStatus(refund.status ?? "unknown") && !madeByHand.has(refund.id) &&
       madeUnderFormerRequest(row, requestOfSlice(prefix, slice), refund)));
-  return made.length > 0 ? alreadyGone(centsOf(made), format) : null;
+  return made.length > 0 ? alreadyGone(refundSliceCents(made), format) : null;
 }

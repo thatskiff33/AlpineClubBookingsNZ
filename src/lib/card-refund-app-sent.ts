@@ -10,7 +10,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { appSentCents } from "@/lib/card-refund-part-repaid";
-import { isUnmadeSlice, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { isUnmadeSlice, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
 
 export interface AppSent {
@@ -21,7 +21,7 @@ export interface AppSent {
 }
 
 export async function readAppSent(db: Pick<Prisma.TransactionClient, "cardRefundDashboardAnswer">, plan: readonly RefundAllocationSlice[]): Promise<AppSent> {
-  const planned = plan.reduce((sum, slice) => sum + slice.amountCents, 0);
+  const planned = refundSliceCents(plan);
   const made = madeRefundIdsOfPlan(plan);
   const answers = made.length === 0 ? [] : await db.cardRefundDashboardAnswer.findMany({
     where: { stripeRefundId: { in: made }, source: "officer", answered: true, paymentRecoveryOperationId: { not: null } },

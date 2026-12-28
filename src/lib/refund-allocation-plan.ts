@@ -101,3 +101,8 @@ export function parseRefundAllocationPlan(
   }
   return slices;
 }
+
+/** The cents a set of refund slices asks for. */
+export function refundSliceCents(slices: ReadonlyArray<RefundAllocationSlice>): number {
+  return slices.reduce((sum, slice) => sum + slice.amountCents, 0);
+}
