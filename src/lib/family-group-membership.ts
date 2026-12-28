@@ -8,8 +8,7 @@ import type { Prisma } from "@prisma/client";
  * `NO KEY UPDATE`, not `UPDATE`: a transaction that writes one `Member` row
  * twice re-checks its `billingFamilyGroupId` foreign key, which reads this row.
  * If that had to wait for the caller, who clears that column next, neither
- * could finish. Removing the membership the group is billed to still takes the
- * row in full, through its foreign key (ALP-1267).
+ * could finish. Taking somebody out of EVERY group is `leaveEveryFamilyGroup`.
  */
 export async function lockFamilyGroup(
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,
@@ -17,6 +16,38 @@ export async function lockFamilyGroup(
 ): Promise<boolean> {
   const locked = await tx.$executeRaw`SELECT 1 FROM "FamilyGroup" WHERE "id" = ${familyGroupId} FOR NO KEY UPDATE`;
   return locked > 0;
+}
+
+/**
+ * Take these members out of every family group they are in (ALP-1253), inside
+ * the caller's transaction. Returns how many memberships went.
+ *
+ * A group can be billed to one of its memberships. Deleting that membership
+ * makes its `ON DELETE SET NULL` foreign key write the group's row LAST, while
+ * an edit, a delete or a join holds that row and waits for the membership:
+ * neither can finish. So the pointer is cleared first, which takes the group's
+ * row before any membership, the order every other writer uses.
+ *
+ * The rows are taken in id order, so two callers that meet on several groups
+ * queue instead of crossing. In full (`FOR UPDATE`) at once, because the
+ * pointer is a unique column and a later upgrade could itself deadlock. Raw SQL
+ * leaves `updatedAt` alone, exactly as the foreign key did.
+ */
+export async function leaveEveryFamilyGroup(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "familyGroupMember">,
+  memberIds: string[],
+): Promise<number> {
+  await tx.$executeRaw`
+    WITH billed AS (
+      SELECT family."id" FROM "FamilyGroup" AS family
+      JOIN "FamilyGroupMember" AS membership ON membership."id" = family."billingMembershipId"
+      WHERE membership."memberId" = ANY(${memberIds}::text[])
+      ORDER BY family."id" COLLATE "C"
+      FOR UPDATE OF family
+    )
+    UPDATE "FamilyGroup" SET "billingMembershipId" = NULL FROM billed WHERE "FamilyGroup"."id" = billed."id"`;
+  const left = await tx.familyGroupMember.deleteMany({ where: { memberId: { in: memberIds } } });
+  return left.count;
 }
 
 /**
@@ -34,7 +65,9 @@ export async function lockFamilyGroup(
  * foreign key (P2003).
  *
  * Both statements can wait for a writer that goes on to the member's own row,
- * so a caller that also updates that row calls this FIRST.
+ * so a caller that also updates that row calls this FIRST. A caller that joins
+ * several groups joins them one at a time in id order, as
+ * `leaveEveryFamilyGroup` takes them.
  */
 export async function ensureFamilyGroupMember(
   tx: Pick<Prisma.TransactionClient, "$executeRaw" | "familyGroupMember">,

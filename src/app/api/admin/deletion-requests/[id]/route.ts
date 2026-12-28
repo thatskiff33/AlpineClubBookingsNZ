@@ -25,6 +25,7 @@ import { isDeletedAccountRecord } from "@/lib/deleted-account";
 import { DELETED_CONTACT_EMAIL_DOMAIN } from "@/lib/deleted-account-email";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { prisma } from "@/lib/prisma";
+import { leaveEveryFamilyGroup } from "@/lib/family-group-membership";
 import { cancelBooking } from "@/lib/booking-cancel";
 import { createAuditLog, getAuditRequestContext, logAudit } from "@/lib/audit";
 import { recordErasureTwoFactorClear } from "@/lib/two-factor-audit";
@@ -999,9 +1000,7 @@ export async function POST(
       });
 
       // 4. Remove from all family groups
-      await tx.familyGroupMember.deleteMany({
-        where: { memberId: member.id },
-      });
+      await leaveEveryFamilyGroup(tx, [member.id]);
 
       // #2255: anonymisation nulled this member's OWN inheritance pointer but
       // left every pointer aimed AT them untouched, so their dependants — and,

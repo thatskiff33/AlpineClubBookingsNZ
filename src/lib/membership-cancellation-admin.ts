@@ -22,6 +22,7 @@ import {
   sendMembershipCancellationRejectedEmail,
 } from "@/lib/email";
 import logger from "@/lib/logger";
+import { leaveEveryFamilyGroup } from "@/lib/family-group-membership";
 import { classifyAccountRecord } from "@/lib/member-roles";
 import { isMembershipCancellationParticipantAwaitingApproval } from "@/lib/membership-cancellation-approval-readiness";
 import {
@@ -908,10 +909,8 @@ export async function reviewMembershipCancellationParticipant({
         },
       });
 
+      await leaveEveryFamilyGroup(tx, [participant.memberId]);
       await Promise.all([
-        tx.familyGroupMember.deleteMany({
-          where: { memberId: participant.memberId },
-        }),
         tx.member.updateMany({
           where: { parentMemberId: participant.memberId },
           data: { parentMemberId: null },

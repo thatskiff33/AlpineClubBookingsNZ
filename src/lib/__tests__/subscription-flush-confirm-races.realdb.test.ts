@@ -15,6 +15,10 @@
  * It now holds the season key the confirm holds. Whichever goes first, both
  * save and a billed member keeps the subscription row their charge points to.
  *
+ * The last two cases are ALP-1264: an officer marks the row paid by hand while
+ * the clear-up is running. That mark takes no season key, so the clear-up's
+ * delete asks again whether the row is marked.
+ *
  * It owns and cleans its `race-1253b-` rows on the guarded, disposable loopback
  * PostgreSQL (#1881) and restores the club singletons it changes. No case
  * reaches Xero: a confirm only queues the invoice.
@@ -57,6 +61,8 @@ async function deleteFixtures() {
   await prisma.membershipSubscriptionChargeComponent.deleteMany({ where: { chargeId: { in: chargeIds } } });
   await prisma.membershipSubscriptionChargeCoverage.deleteMany({ where: { chargeId: { in: chargeIds } } });
   await prisma.membershipSubscriptionCharge.deleteMany({ where: { id: { in: chargeIds } } });
+  await prisma.xeroObjectLink.deleteMany({ where: { xeroObjectId: owned } });
+  await prisma.hostingCoverageReevaluation.deleteMany({ where: { memberId: owned } });
   await prisma.memberSubscription.deleteMany({ where: { memberId: owned } });
   await prisma.seasonalMembershipAssignment.deleteMany({ where: { memberId: owned } });
   await prisma.membershipAnnualFeeComponent.deleteMany({ where: { membershipAnnualFeeId: FEE_ID } });
@@ -205,6 +211,49 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
     expect(await Promise.all([flushed, confirmed])).toEqual(["saved", "saved"]);
     expect(await billed()).toEqual(BILLED_ONCE);
+  });
+
+  /** The season's row, linked to a Xero invoice as an earlier sync left it, and the officer's "paid" on it. */
+  async function linkedRow() {
+    const { id } = await prisma.memberSubscription.findFirstOrThrow({ where: { memberId: MEMBER, seasonYear: SEASON_YEAR }, select: { id: true } });
+    await prisma.xeroObjectLink.create({
+      data: { localModel: "MemberSubscription", localId: id, xeroObjectType: "SUBSCRIPTION", xeroObjectId: `${PREFIX}invoice`, role: "SUBSCRIPTION_INVOICE" },
+    });
+    const { applyManualSubscriptionPayment } = await import("@/lib/manual-subscription-payment");
+    const markPaid = () => applyManualSubscriptionPayment({ subscriptionId: id, direction: "paid", note: "Cash", actingMemberId: OFFICER, notifyMember: false });
+    return { id, markPaid };
+  }
+
+  it("the row is marked paid by hand after the clear-up read it: the paid row and its link stay (ALP-1264)", async () => {
+    // A second, unmarked row shows the clear-up still takes what it should.
+    await prisma.memberSubscription.create({ data: { memberId: MEMBER, seasonYear: SEASON_YEAR - 1, status: "NOT_INVOICED" } });
+    const { id, markPaid } = await linkedRow();
+    const choosing = gates.hold("after", ({ text }) => text.startsWith("SELECT") && text.includes('FROM "public"."MembershipSubscriptionChargeCoverage"'));
+    const flushed = sync.flushMemberSubscriptionHistory(MEMBER);
+    await choosing.reached;
+
+    await markPaid();
+    choosing.release();
+
+    expect(await flushed).toEqual({ seasonYears: [SEASON_YEAR, SEASON_YEAR - 1], deletedCount: 1, deactivatedLinkCount: 0 });
+    expect(await prisma.memberSubscription.findMany({ where: { memberId: MEMBER }, select: { id: true, status: true, manualPaymentNote: true } }))
+      .toEqual([{ id, status: "PAID", manualPaymentNote: "Cash" }]);
+    expect(await prisma.xeroObjectLink.count({ where: { localId: id, active: true } })).toBe(1);
+  });
+
+  it("the clear-up deletes the row first: the paid mark waits, then tells the officer to refresh (ALP-1264)", async () => {
+    const { markPaid } = await linkedRow();
+    const deleting = gates.hold("after", ({ text }) => text.startsWith("DELETE") && text.includes('"MemberSubscription"'));
+    const flushed = sync.flushMemberSubscriptionHistory(MEMBER);
+    const flushPid = await deleting.reached;
+
+    const marked = settled(markPaid());
+    await untilBlockedBy(prisma, [flushPid]);
+    deleting.release();
+
+    expect(await flushed).toEqual({ seasonYears: [SEASON_YEAR], deletedCount: 1, deactivatedLinkCount: 1 });
+    expect(await marked).toMatchObject({ status: 409, message: expect.stringMatching(/changed while you were marking it paid/) });
+    expect(await billed()).toEqual([]);
   });
 
   it("a clear-up queued behind the season key for longer than Prisma's default 5 s still commits", async () => {

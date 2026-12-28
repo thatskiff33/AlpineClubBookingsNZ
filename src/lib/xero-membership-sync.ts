@@ -298,20 +298,18 @@ export async function flushMemberSubscriptionHistory(memberId: string): Promise<
       new Set(subscriptions.map((subscription) => subscription.seasonYear))
     ).sort((left, right) => right - left);
 
-    const deactivatedLinks = subscriptionIds.length > 0 ? await tx.xeroObjectLink.updateMany({
-      where: {
-        localModel: "MemberSubscription",
-        localId: { in: subscriptionIds },
-        active: true,
-      },
-      data: {
-        active: false,
-      },
-    }) : { count: 0 };
+    // A manual paid mark takes no season key, so one can land after that read: the delete
+    // asks again and keeps that row, and a row still here keeps its Xero link (ALP-1264).
     const deletedSubscriptions = subscriptionIds.length > 0 ? await tx.memberSubscription.deleteMany({
-      where: {
-        id: { in: subscriptionIds },
-      },
+      where: { id: { in: subscriptionIds }, manuallyMarkedPaidAt: null },
+    }) : { count: 0 };
+    const kept = deletedSubscriptions.count < subscriptionIds.length ? await tx.memberSubscription.findMany({
+      where: { id: { in: subscriptionIds } }, select: { id: true },
+    }) : [];
+    const goneIds = subscriptionIds.filter((id) => !kept.some((row) => row.id === id));
+    const deactivatedLinks = goneIds.length > 0 ? await tx.xeroObjectLink.updateMany({
+      where: { localModel: "MemberSubscription", localId: { in: goneIds }, active: true },
+      data: { active: false },
     }) : { count: 0 };
 
     if (deletedSubscriptions.count > 0) {

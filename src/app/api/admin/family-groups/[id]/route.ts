@@ -217,7 +217,9 @@ export async function PUT(
     });
     if (!saved) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
   } else if (name !== undefined) {
-    await prisma.familyGroup.update({ where: { id }, data: { name: name.trim() } });
+    // `updateMany`, so a family deleted since the read above is a 404, not a P2025.
+    const renamed = await prisma.familyGroup.updateMany({ where: { id }, data: { name: name.trim() } });
+    if (renamed.count === 0) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
   }
 
   const updated = await prisma.familyGroup.findUnique({
@@ -274,8 +276,9 @@ export async function DELETE(
     return NextResponse.json({ error: "Family group not found" }, { status: 404 });
   }
 
-  await prisma.$transaction(async (tx) => {
-    await lockFamilyGroup(tx, id);
+  const deleted = await prisma.$transaction(async (tx) => {
+    // Another officer's delete may have finished while this waited for the row.
+    if (!(await lockFamilyGroup(tx, id))) return false;
     // Delete join table rows by hand: the group's own cascade would reach the join
     // requests first, which a request approval and a member merge write last (ALP-1253).
     await tx.familyGroupMember.deleteMany({ where: { familyGroupId: id } });
@@ -284,7 +287,9 @@ export async function DELETE(
     await tx.member.updateMany({ where: { billingFamilyGroupId: id }, data: { billingFamilyGroupId: null } });
     // Delete the group (cascades to join requests)
     await tx.familyGroup.delete({ where: { id } });
+    return true;
   });
+  if (!deleted) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
   logAudit({
     action: "FAMILY_GROUP_DELETED",

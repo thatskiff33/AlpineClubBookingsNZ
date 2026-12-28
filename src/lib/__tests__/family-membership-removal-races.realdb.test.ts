@@ -16,7 +16,8 @@
  *
  * The last cases race the same doors against a deleted family, an edit that
  * swaps two members, and each other, where the wrong row or key order is a
- * deadlock.
+ * deadlock. So do the four writers that take a member out of EVERY family,
+ * when the family is billed to that member.
  *
  * Only the session is a double. The suite owns and cleans its `race-1253f-`
  * rows on the guarded, disposable loopback PostgreSQL (#1881).
@@ -43,6 +44,7 @@ const PARENT = `${PREFIX}parent`;
 const ADULT = `${PREFIX}adult`;
 const CHILD = `${PREFIX}child`;
 const GROUP = `${PREFIX}group`;
+const LATER_GROUP = `${PREFIX}group-later`;
 const REQUEST = `${PREFIX}request`;
 const owned = { startsWith: PREFIX };
 
@@ -53,7 +55,10 @@ async function deleteFixtures() {
     where: { OR: [{ memberId: owned }, { actorMemberId: owned }, { subjectMemberId: owned }, { targetId: owned }] },
   });
   await prisma.emailLog.deleteMany({ where: { to: owned } });
-  await prisma.familyGroup.deleteMany({ where: { id: GROUP } });
+  await prisma.familyGroup.deleteMany({ where: { id: owned } });
+  await prisma.membershipCancellationRequest.deleteMany({ where: { requestedByMemberId: owned } });
+  await prisma.memberLifecycleActionRequest.deleteMany({ where: { memberId: owned } });
+  await prisma.hostingCoverageReevaluation.deleteMany({ where: { memberId: owned } });
   await prisma.memberAccessRole.deleteMany({ where: { memberId: owned } });
   await prisma.member.updateMany({ where: { id: owned }, data: { parentMemberId: null, inheritEmailFromId: null, inheritEmailChoiceId: null } });
   await prisma.member.deleteMany({ where: { id: owned } });
@@ -163,11 +168,11 @@ async function preparePartnerClaim({ createPartnerLink = false } = {}) {
 }
 
 /** The officer links `memberId` as the parent's dependant and adds them to the family. */
-async function linkToParent(memberId: string, { inheritEmail }: { inheritEmail: boolean }) {
+async function linkToParent(memberId: string, { inheritEmail, groups = [GROUP] }: { inheritEmail: boolean; groups?: string[] }) {
   const { POST } = await import("@/app/api/admin/members/[id]/dependents/link/route");
   raceSession.current = OFFICER_SESSION;
   const response = await POST(new NextRequest(`http://localhost/api/admin/members/${PARENT}/dependents/link`, {
-    method: "POST", body: JSON.stringify({ memberId, addToFamilyGroupIds: [GROUP], inheritEmail, disableLogin: false }),
+    method: "POST", body: JSON.stringify({ memberId, addToFamilyGroupIds: groups, inheritEmail, disableLogin: false }),
     headers: { "content-type": "application/json" },
   }), { params: Promise.resolve({ id: PARENT }) });
   return response.status;
@@ -182,24 +187,26 @@ async function unlinkFromParent(memberId: string) {
 }
 
 /** The officer deletes the family: the real admin delete. */
-async function deleteFamily() {
+async function deleteFamily(expectedStatus = 200) {
   const { DELETE } = await import("@/app/api/admin/family-groups/[id]/route");
   raceSession.current = OFFICER_SESSION;
   const response = await DELETE(new NextRequest(`http://localhost/api/admin/family-groups/${GROUP}`, { method: "DELETE" }), {
     params: Promise.resolve({ id: GROUP }),
   });
-  expect(response.status, await response.clone().text()).toBe(200);
+  expect(response.status, await response.clone().text()).toBe(expectedStatus);
 }
 
 /** The officer saves the family without `memberId`. */
 const removeFromFamily = (memberId: string) => saveFamily([PARENT, ADULT, CHILD].filter((id) => id !== memberId));
 
 /** The officer saves the family with exactly these members: the real admin edit. */
-async function saveFamily(memberIds: string[], expectedStatus = 200) {
+const saveFamily = (memberIds: string[], expectedStatus = 200) => putFamily({ memberIds }, expectedStatus);
+
+async function putFamily(body: { memberIds?: string[]; name?: string }, expectedStatus: number) {
   const { PUT } = await import("@/app/api/admin/family-groups/[id]/route");
   raceSession.current = OFFICER_SESSION;
   const response = await PUT(new NextRequest(`http://localhost/api/admin/family-groups/${GROUP}`, {
-    method: "PUT", body: JSON.stringify({ memberIds }),
+    method: "PUT", body: JSON.stringify(body),
     headers: { "content-type": "application/json" },
   }), { params: Promise.resolve({ id: GROUP }) });
   expect(response.status, await response.clone().text()).toBe(expectedStatus);
@@ -255,10 +262,70 @@ const REQUEST_LAST: Array<{ writer: string; first: string; prepare: () => Promis
 ];
 
 /** The family's own fee is billed to `memberId`: the group row then points at a membership. */
-async function billThrough(memberId: string) {
-  const membership = { familyGroupId_memberId: { familyGroupId: GROUP, memberId } };
-  await prisma.familyGroup.update({ where: { id: GROUP }, data: { billingMembership: { connect: membership } }, select: { id: true } });
+async function billThrough(memberId: string, familyGroupId = GROUP) {
+  const membership = { familyGroupId_memberId: { familyGroupId, memberId } };
+  await prisma.familyGroup.update({ where: { id: familyGroupId }, data: { billingMembership: { connect: membership } }, select: { id: true } });
 }
+
+/** The officer deactivates these members from the member list. */
+async function deactivate(ids: string[]) {
+  const { POST } = await import("@/app/api/admin/members/bulk-update/route");
+  raceSession.current = OFFICER_SESSION;
+  const response = await POST(new NextRequest("http://localhost/api/admin/members/bulk-update", {
+    method: "POST", body: JSON.stringify({ ids, action: "deactivate" }), headers: { "content-type": "application/json" },
+  }));
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+
+/**
+ * The four writers that take a member out of every family they are in. Each
+ * takes the adult out, and has written their `Member` row before it does.
+ */
+const REMOVERS: Array<{ remover: string; prepare: () => Promise<() => Promise<unknown>> }> = [
+  {
+    remover: "an approved membership cancellation",
+    prepare: async () => {
+      const request = await prisma.membershipCancellationRequest.create({
+        data: { requestedByMemberId: ADULT, participants: { create: { memberId: ADULT, confirmedAt: new Date("2026-06-01T00:00:00.000Z") } } },
+        select: { id: true, participants: { select: { id: true } } },
+      });
+      const { reviewMembershipCancellationParticipant } = await import("@/lib/membership-cancellation-admin");
+      return () => reviewMembershipCancellationParticipant({
+        requestId: request.id, participantId: request.participants[0]!.id, action: "approve", adminMemberId: OFFICER, notifyMember: false,
+      });
+    },
+  },
+  { remover: "a bulk deactivation", prepare: async () => () => deactivate([ADULT]) },
+  {
+    remover: "an approved account deletion",
+    prepare: async () => {
+      const { id } = await prisma.deletionRequest.create({ data: { memberId: ADULT }, select: { id: true } });
+      const { POST } = await import("@/app/api/admin/deletion-requests/[id]/route");
+      return async () => {
+        raceSession.current = OFFICER_SESSION;
+        const response = await POST(new NextRequest(`http://localhost/api/admin/deletion-requests/${id}`, {
+          method: "POST", body: JSON.stringify({ action: "approve" }), headers: { "content-type": "application/json" },
+        }), { params: Promise.resolve({ id }) });
+        expect(response.status, await response.clone().text()).toBe(200);
+      };
+    },
+  },
+  {
+    // Only a cancelled member is archived; an officer can still have them in a family.
+    remover: "an approved archive",
+    prepare: async () => {
+      await prisma.member.update({
+        where: { id: ADULT }, data: { active: false, canLogin: false, cancelledAt: new Date("2026-06-01T00:00:00.000Z") }, select: { id: true },
+      });
+      const { createMemberArchiveRequest, reviewMemberArchiveRequest } = await import("@/lib/member-lifecycle-actions");
+      const { request } = await createMemberArchiveRequest({ memberId: ADULT, requestedByMemberId: PARENT, reason: "Left the club" });
+      return () => reviewMemberArchiveRequest({ requestId: request.id, reviewedByMemberId: OFFICER, action: "approve", notifyMember: false });
+    },
+  },
+];
+
+const billedTo = async (familyGroupId: string) =>
+  (await prisma.familyGroup.findUniqueOrThrow({ where: { id: familyGroupId }, select: { billingMembershipId: true } })).billingMembershipId;
 
 /** The outcome of a promise whose rejection may land before it is awaited. */
 const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unknown) => error);
@@ -489,6 +556,180 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     expect(await removed).toBe("saved");
     expect(await inFamily(ADULT)).toBe(false);
     expect(await prisma.familyGroup.findUniqueOrThrow({ where: { id: GROUP }, select: { billingMembershipId: true } })).toEqual({ billingMembershipId: null });
+  });
+
+  describe.each(REMOVERS)("$remover takes out the member the family is billed to", ({ prepare }) => {
+    beforeEach(async () => {
+      // Billed for the whole family, not through it as their own choice: a remover
+      // clears that choice on the `Member` row first, which can still deadlock (ALP-1267).
+      await prisma.member.update({ where: { id: ADULT }, data: { billingFamilyGroupId: null }, select: { id: true } });
+      await billThrough(ADULT);
+    });
+
+    const isRemoval = ({ text }: { text: string }) => text.startsWith("DELETE") && text.includes('"FamilyGroupMember"');
+
+    /** The officer's two saves that take the group's row and then go on to that member's membership. */
+    const OFFICER_SAVES = [
+      { save: "the family is deleted", run: () => deleteFamily(), familyIsLeft: false },
+      { save: "an edit takes them out without a new name", run: () => removeFromFamily(ADULT), familyIsLeft: true },
+    ];
+
+    it.each(OFFICER_SAVES)("$save first and the remover waits: both save", async ({ run, familyIsLeft }) => {
+      const remove = await prepare();
+      const locked = gates.hold("after", ({ text, values }) => text.includes("FOR NO KEY UPDATE") && values.includes(GROUP));
+      const officer = settled(run());
+      const officerPid = await locked.reached;
+
+      const removed = settled(remove());
+      await waitsBehind(officerPid, removed);
+      locked.release();
+
+      expect(await officer).toBe("saved");
+      expect(await removed).toBe("saved");
+      expect(await inFamily(ADULT)).toBe(false);
+      if (familyIsLeft) expect(await billedTo(GROUP)).toBeNull();
+      else expect(await prisma.familyGroup.count({ where: { id: GROUP } })).toBe(0);
+    });
+
+    it.each(OFFICER_SAVES)("the remover is first and waited for, then $save: both save", async ({ run, familyIsLeft }) => {
+      const remove = await prepare();
+      const removing = gates.hold("after", isRemoval);
+      const removed = settled(remove());
+      const removerPid = await removing.reached;
+
+      const officer = settled(run());
+      await waitsBehind(removerPid, officer);
+      removing.release();
+
+      expect(await removed).toBe("saved");
+      expect(await officer).toBe("saved");
+      expect(await inFamily(ADULT)).toBe(false);
+      if (familyIsLeft) expect(await billedTo(GROUP)).toBeNull();
+      else expect(await prisma.familyGroup.count({ where: { id: GROUP } })).toBe(0);
+    });
+
+    it("an officer renames the family first and the remover waits: both save, and the new name stays", async () => {
+      const remove = await prepare();
+      const renaming = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"FamilyGroup"') && text.includes('"name"'));
+      const renamed = settled(putFamily({ name: "Renamed", memberIds: [PARENT, ADULT, CHILD] }, 200));
+      const renamePid = await renaming.reached;
+
+      const removed = settled(remove());
+      await waitsBehind(renamePid, removed);
+      renaming.release();
+
+      expect(await renamed).toBe("saved");
+      expect(await removed).toBe("saved");
+      expect(await inFamily(ADULT)).toBe(false);
+      expect(await prisma.familyGroup.findUniqueOrThrow({ where: { id: GROUP }, select: { name: true, billingMembershipId: true } })).toEqual({ name: "Renamed", billingMembershipId: null });
+    });
+
+    it("they claim an invitation to it first and the remover waits: both save, and they are out", async () => {
+      const claim = await preparePartnerClaim();
+      const joining = gates.hold("after", ({ text, values }) => text.includes("FOR SHARE") && values.includes(GROUP));
+      const claimed = settled(claim().then((answer) => expect(answer).toMatchObject({ ok: true, alreadyMember: true })));
+      const claimPid = await joining.reached;
+
+      const remove = await prepare();
+      const removed = settled(remove());
+      await waitsBehind(claimPid, removed);
+      joining.release();
+
+      expect(await claimed).toBe("saved");
+      expect(await removed).toBe("saved");
+      expect(await inFamily(ADULT)).toBe(false);
+      expect(await billedTo(GROUP)).toBeNull();
+    });
+
+    it("the remover is first and their claim of an invitation waits: both save, and the family is billed to nobody", async () => {
+      const claim = await preparePartnerClaim();
+      const joining = gates.hold("before", ({ text, values }) => text.includes("FOR SHARE") && values.includes(GROUP));
+      const claimed = settled(claim().then((answer) => expect(answer).toMatchObject({ ok: true })));
+      await joining.reached;
+      const remove = await prepare();
+      const removing = gates.hold("after", isRemoval);
+      const removed = settled(remove());
+      const removerPid = await removing.reached;
+
+      joining.release();
+      await waitsBehind(removerPid, claimed);
+      removing.release();
+
+      expect(await removed).toBe("saved");
+      expect(await claimed).toBe("saved");
+      expect(await billedTo(GROUP)).toBeNull();
+    });
+
+    it("leaves what the foreign key left: that family is billed to nobody, not marked as edited, and no other family changes", async () => {
+      await prisma.familyGroup.create({ data: { id: LATER_GROUP, name: "Untouched" }, select: { id: true } });
+      await prisma.familyGroupMember.createMany({ data: [ADULT, PARENT].map((memberId) => ({ familyGroupId: LATER_GROUP, memberId })) });
+      await billThrough(PARENT, LATER_GROUP);
+      const rows = () => prisma.familyGroup.findMany({ where: { id: owned }, orderBy: { id: "asc" } });
+      const [billed, other] = await rows();
+
+      await (await prepare())();
+
+      expect(await rows()).toEqual([{ ...billed, billingMembershipId: null }, other]);
+      expect(await prisma.familyGroupMember.count({ where: { memberId: ADULT } })).toBe(0);
+      expect(await prisma.familyGroupMember.count({ where: { memberId: PARENT } })).toBe(2);
+      // Nor does it leave an entry of its own: clearing the pointer was never audited.
+      expect(await prisma.auditLog.count({ where: { OR: [{ entityType: "FamilyGroup" }, { targetId: { in: [GROUP, LATER_GROUP] } }], createdAt: { gte: billed!.createdAt } } })).toBe(0);
+    });
+  });
+
+  it("a bulk deactivation of members billed for two families, a dependant link to both in the other order: both save", async () => {
+    // The later id is stored first, so taking the rows as they lie is the wrong order.
+    await prisma.familyGroup.delete({ where: { id: GROUP } });
+    await prisma.member.updateMany({ where: { id: { in: [ADULT, CHILD] } }, data: { billingFamilyGroupId: null } });
+    for (const [id, memberId] of [[LATER_GROUP, ADULT], [GROUP, CHILD]] as const) {
+      await prisma.familyGroup.create({ data: { id, name: id }, select: { id: true } });
+      await prisma.familyGroupMember.createMany({ data: [memberId, PARENT].map((member) => ({ familyGroupId: id, memberId: member })) });
+      await billThrough(memberId, id);
+    }
+    const LINKED = `${PREFIX}linked`;
+    await prisma.member.create({
+      data: { id: LINKED, email: `${LINKED}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Family", lastName: "linked", ageTier: "CHILD", active: true, canLogin: false },
+      select: { id: true },
+    });
+    const first = gates.hold("after", ({ text, values }) => text.startsWith("INSERT") && text.includes('"FamilyGroupMember"') && values.includes(LINKED));
+    const linked = settled(linkToParent(LINKED, { inheritEmail: false, groups: [LATER_GROUP, GROUP] }).then((status) => expect(status).toBeLessThan(300)));
+    const linkPid = await first.reached;
+
+    const removed = settled(deactivate([ADULT, CHILD]));
+    await waitsBehind(linkPid, removed);
+    first.release();
+
+    expect(await linked).toBe("saved");
+    expect(await removed).toBe("saved");
+    expect([await billedTo(GROUP), await billedTo(LATER_GROUP)]).toEqual([null, null]);
+    expect(await prisma.familyGroupMember.count({ where: { memberId: LINKED } })).toBe(2);
+    expect(await prisma.familyGroupMember.count({ where: { memberId: { in: [ADULT, CHILD] } } })).toBe(0);
+  });
+
+  it("two officers delete the family at once: one deletes it, the other is told it is gone", async () => {
+    const deleting = gates.hold("after", ({ text }) => text.startsWith("DELETE") && text.includes('"FamilyGroupMember"'));
+    const first = settled(deleteFamily());
+    const firstPid = await deleting.reached;
+    const second = settled(deleteFamily(404));
+    await waitsBehind(firstPid, second);
+    deleting.release();
+
+    expect(await first).toBe("saved");
+    expect(await second).toBe("saved");
+    expect(await prisma.auditLog.count({ where: { action: "FAMILY_GROUP_DELETED", targetId: GROUP } })).toBe(1);
+  });
+
+  it("the family is deleted as another officer renames it: the rename is told it is gone", async () => {
+    const deleting = gates.hold("after", ({ text }) => text.startsWith("DELETE") && text.includes('"FamilyGroupMember"'));
+    const deleted = settled(deleteFamily());
+    const deletePid = await deleting.reached;
+    const renamed = settled(putFamily({ name: "Renamed" }, 404));
+    await waitsBehind(deletePid, renamed);
+    deleting.release();
+
+    expect(await deleted).toBe("saved");
+    expect(await renamed).toBe("saved");
+    expect(await prisma.auditLog.count({ where: { action: "FAMILY_GROUP_UPDATED", targetId: GROUP } })).toBe(0);
   });
 
   it("two claims of one invitation at once: one saves, the other is told it was used", async () => {

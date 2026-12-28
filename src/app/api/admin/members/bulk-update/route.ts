@@ -9,6 +9,7 @@ import { reconcileEmailInheritanceForMemberChange } from "@/lib/member-email-inh
 import { requireAdmin } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { prisma } from "@/lib/prisma";
+import { leaveEveryFamilyGroup } from "@/lib/family-group-membership";
 import { logAudit } from "@/lib/audit";
 import logger from "@/lib/logger";
 import { bulkUpdateSchema } from "./schema";
@@ -570,9 +571,7 @@ export async function POST(req: NextRequest) {
       }
       // Remove family group memberships for deactivated members (the dialog's Deactivate sentence says so).
       if (action === "deactivate") {
-        await tx.familyGroupMember.deleteMany({
-          where: { memberId: { in: idsToUpdate } },
-        });
+        await leaveEveryFamilyGroup(tx, idsToUpdate);
         // Billing-family removal sweep (#1932, E6): deactivated members leave all
         // families in this transaction, so clear any billing-family selection.
         await tx.member.updateMany({

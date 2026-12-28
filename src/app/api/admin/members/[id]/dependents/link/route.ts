@@ -360,12 +360,11 @@ export async function POST(
       }
 
       // Before the member's own row is written, never after: this can wait for
-      // a family edit that goes on to update that row (ALP-1253).
-      await Promise.all(
-        addToFamilyGroupIds.map((familyGroupId) =>
-          ensureFamilyGroupMember(tx, { familyGroupId, memberId: target.id })
-        )
-      );
+      // a family edit that goes on to update that row (ALP-1253). One at a
+      // time in id order, as `leaveEveryFamilyGroup` takes the same rows.
+      for (const familyGroupId of [...addToFamilyGroupIds].sort()) {
+        await ensureFamilyGroupMember(tx, { familyGroupId, memberId: target.id });
+      }
 
       const updated = await tx.member.update({
         where: { id: target.id },
