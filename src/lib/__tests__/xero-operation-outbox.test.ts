@@ -7768,6 +7768,12 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
       expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: a refused invoice of another kind, or one queued before a gap was marked as such, stops it too", async () => {
+      stageAttempts(attemptRow("op_refused", { status: "FAILED", requestPayload: changePayload(4000) }));
+      await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: null, outcome: "short-in-flight", message: expect.stringContaining("op_refused") });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
     it("MUTATION: another invoice's queued row neither covers the gap nor is raised to it", async () => {
       stageAttempts(attemptRow("op_change", { status: "PENDING", requestPayload: changePayload(10000) }));
       await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: "op_change", outcome: "short-in-flight" });
