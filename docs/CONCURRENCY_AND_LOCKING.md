@@ -9068,10 +9068,12 @@ the merge.
 
 Every reader of the backing gets both merge checks: conversions, marks and named
 deductions, each at request and approval, the finance page, and the adjustment
-request lists (`member-credit.ts`). An officer's request or approval always
-passes its contact too (`documentBackingForOfficer`). The finance page and the
-lists judge only saved rows, so they have no second contact to compare. They hold no key;
-when the reading gives up they still load, without the figures it gives.
+request lists (`member-credit.ts`). An officer's request or approval passes its
+contact too (`documentBackingForOfficer`). Only a mark or named deduction whose
+document Xero no longer holds open has none to pass, and neither adds credit.
+The finance page and the lists judge only saved rows, so they have no second
+contact to compare. They hold no key; when the reading gives up they still load,
+without the figures it gives.
 
 Registered in `advisory-lock-guard.test.ts`'s scoped
 inventory (`INV-LOCK-003` registers only global-key sites). Proved against real
