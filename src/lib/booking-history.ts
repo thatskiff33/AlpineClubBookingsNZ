@@ -11,6 +11,7 @@ import {
 import type { RateMembershipLabelResolver } from "@/lib/rate-membership-label";
 import type { SettlementMarkerTimelineEntry } from "@/lib/manual-settlement-reversal-event";
 import { primaryPaymentFallbackItems } from "@/lib/booking-history-payment-fallback";
+import { latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
 import { formatCents, formatSignedCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 
@@ -54,12 +55,33 @@ interface BookingHistoryPayment {
 interface BookingHistoryRefundRequest {
   id: string;
   status: "PENDING" | "APPROVED" | "REJECTED";
-  reason: string;
+  /** The owner's words; null where the reader may not have them (`linkedGuestRefundRequests`). */
+  reason: string | null;
   requestedAmountCents: number | null;
   approvedAmountCents: number | null;
+  /** The officer's words; null where none were written or the reader may not have them. */
   adminNotes: string | null;
   createdAt: Date;
   reviewedAt: Date | null;
+}
+
+/**
+ * ALP-1239: a linked guest's copy of the appeals, with neither person's words.
+ * Its amounts are the Cancellation Outcome card's (`latestRefundAppealSummary`),
+ * so an older appeal, which the card does not show, carries none.
+ */
+function linkedGuestRefundRequests(refundRequests: BookingHistoryRefundRequest[]): BookingHistoryRefundRequest[] {
+  const shown = latestRefundAppealSummary(refundRequests);
+  return refundRequests.map((request) => {
+    const amounts = request.id === shown?.id ? shown : null;
+    return {
+      ...request,
+      reason: null,
+      adminNotes: null,
+      requestedAmountCents: amounts?.requestedAmountCents ?? null,
+      approvedAmountCents: amounts?.approvedAmountCents ?? null,
+    };
+  });
 }
 
 export interface BookingHistoryItem {
@@ -113,7 +135,9 @@ interface BookingHistoryDuplicateCaptureRefund {
  * "Saved account credit was not applied" entry and any "Credit Choice Updated"
  * modification row are dropped and the
  * "Booking cancelled" entry reads only "This booking was cancelled.", because
- * its stored text can name the credit the cancellation issued.
+ * its stored text can name the credit the cancellation issued. ALP-1239: nor do
+ * they read a refund appeal's reason or the officer's note, only that it was
+ * made, its result and the amounts the Cancellation Outcome card shows them.
  */
 export type BookingHistoryAudience = "member" | "linked_guest" | "staff";
 
@@ -503,7 +527,7 @@ export function buildBookingHistoryItems({
     });
   }
 
-  for (const refundRequest of refundRequests) {
+  for (const refundRequest of audience === "linked_guest" ? linkedGuestRefundRequests(refundRequests) : refundRequests) {
     items.push({
       id: `refund-request-created-${refundRequest.id}`,
       occurredAt: refundRequest.createdAt,
