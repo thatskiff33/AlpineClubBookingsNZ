@@ -5662,8 +5662,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   key of its cents.
 - **It waits** for other answers. No bank close while a repayment awaits its mark.
 - **A bank close** names the refund counted on each unmarked slice
-  (`countedAtClose`): the bank never paid it. Once an officer names a refund for
-  the row, or a row it paid is owed again, no other fills it by amount.
+  (`countedAtClose`): the bank never paid it. No other fills it by amount once
+  an answer names one for it, or its failed one is owed again.
 - **One refund of all a raised row owes** on its charge pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
   unsent (`INV-PAY-149`).

@@ -16,7 +16,7 @@
  * nothing: only an officer does that.
  */
 
-import { madeSince, madeSinceSliceOwed, slicesPaidInOneSum, sliceTakes } from "@/lib/open-card-refund-owed";
+import { madeSince, madeSinceSliceOwed, sliceTakes } from "@/lib/open-card-refund-owed";
 
 export type DashboardRefundView = {
   id: string;
@@ -101,16 +101,28 @@ export function debtCouldBePaidBy(
 
 /** The owed attribution's slice rule (`sliceTakes`): this charge, exactly the refund's amount, unmarked. */
 function sliceCouldBe(slice: DashboardDebtSlice, refund: DashboardRefundView, chargeId: string): boolean {
-  return sliceTakes(asOwedSlice(slice), { paymentTransactionId: chargeId, amountCents: refund.amountCents }, refund.amountCents);
+  return sliceTakes(
+    { paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, exact: true, filledCents: 0, ...(slice.markedRefundId ? { madeRefundId: slice.markedRefundId } : {}) },
+    { paymentTransactionId: chargeId, amountCents: refund.amountCents },
+    refund.amountCents,
+  );
 }
 
-const asOwedSlice = (slice: DashboardDebtSlice) =>
-  ({ paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, exact: true, filledCents: 0, ...(slice.markedRefundId ? { madeRefundId: slice.markedRefundId } : {}) });
-
-/** Whether the owed attribution may read the refund as all of a raised row's debts on this charge (`slicesPaidInOneSum`). No one slice is then its debt, so an officer says what it paid. */
-const couldPayInOneSum = (debt: DashboardDebtView, refund: DashboardRefundView, chargeId: string): boolean =>
-  debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) &&
-  slicesPaidInOneSum(debt.raisedForAPerson === true, debt.slices.map(asOwedSlice), { paymentTransactionId: chargeId, amountCents: refund.amountCents }, refund.amountCents).length > 1;
+/**
+ * ALP-1203: whether two or more of a raised row's unmarked slices on this charge come to the refund's amount. The owed attribution may then
+ * read it as paying them together (`slicesPaidInOneSum`), once others have paid the rest, so an officer says what it paid.
+ */
+function couldPayInOneSum(debt: DashboardDebtView, refund: DashboardRefundView, chargeId: string): boolean {
+  if (!debt.raisedForAPerson || !debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) return false;
+  const single = new Set<number>();
+  const several = new Set<number>();
+  for (const { paymentTransactionId, amountCents, markedRefundId } of debt.slices) {
+    if (paymentTransactionId !== chargeId || markedRefundId) continue;
+    for (const cents of [...several, ...single]) several.add(cents + amountCents);
+    single.add(amountCents);
+  }
+  return several.has(refund.amountCents);
+}
 
 function sameCandidate(left: DashboardRefundCandidate, right: DashboardRefundCandidate): boolean {
   return left.operationId === right.operationId && left.sliceIndex === right.sliceIndex;

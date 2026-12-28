@@ -115,6 +115,7 @@ function fakeTx({
     xeroObjectLink: { findMany: vi.fn(async () => []) },
     // #4210: the completed "Paid another way" close records keyed on the rows asked about.
     manualRefundTask: {
+      findMany: vi.fn(async (): Promise<object[]> => []),
       count: vi.fn<(args: unknown) => Promise<number>>(async (args) => {
         if (!closedRowIds) return closes;
         const asked = (args as { where: { occurrenceKey?: { in: string[] } } }).where.occurrenceKey?.in;
@@ -1017,7 +1018,7 @@ describe("#5535: a debt refunded twice", () => {
 // `card-refund-failed-later-after-paid-another-way.realdb.test.ts`.
 describe("ALP-1203: a refund that paid a raised row's debts in one sum fails", () => {
   const closedRow = (...marks: Array<string | undefined>) => row({
-    id: "op-owed", status: "SUCCEEDED", attempts: 5, nextRetryAt: null, idempotencyKey: "card_refund_failed_later_re_0", amountCents: 4_000, succeededAt: new Date("2026-06-20T00:00:10.000Z"),
+    id: "op-owed", status: "SUCCEEDED", attempts: 5, nextRetryAt: null, idempotencyKey: "card_refund_still_owed_rec-1", amountCents: 4_000, succeededAt: new Date("2026-06-20T00:00:10.000Z"),
     allocationPlan: [1_000, 3_000].map((amountCents, index) => ({ paymentTransactionId: "txn-1", amountCents, ...(marks[index] ? { madeRefundId: marks[index] } : {}) })),
   });
   const byHand = { ...REFUND, metadata: null };

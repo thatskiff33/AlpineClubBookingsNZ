@@ -68,7 +68,8 @@
  *
  * - **A refund an officer said repaid a debt** (ALP-1203, `card-refund-failed-after-answer.ts`): the app has acted on
  *   that answer, so what it had paid is owed again once, on a new row for a person as below, whatever its marked row is doing.
- *   So is one that paid a raised row's debts in one sum and was marked on them by "Nothing left owed": a slice for each.
+ *   So is one that paid the debts of a row a person had to pay in one sum (`card_refund_still_owed_…`) and was marked on
+ *   them by "Nothing left owed": a slice for each.
  *
  * NEVER RE-SENT AUTOMATICALLY, raised dead (attempts spent) for the treasurer's
  * "Paid another way" (#3372) and alerted: a retry that failed later too (a card

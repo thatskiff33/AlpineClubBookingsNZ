@@ -530,6 +530,26 @@ describe("a debt a bank close or a failed refund left (ALP-1203)", () => {
     expect(owed("failed", answer("op-older"))).toBe(7_000);
   });
 
+  it("MUTATION: what is known of a smaller slice of the row says nothing of the slice whose refund failed un-named", () => {
+    const older = operation({ id: "op-older", amountCents: 7_000, allocationPlan: [debt(7_000)] });
+    const closed = (second: Parameters<typeof debt>[1]) =>
+      operation({ id: "op-closed", idempotencyKey: "closed", status: "SUCCEEDED", amountCents: 9_000, createdAt: at(12), succeededAt: at(25), allocationPlan: [debt(7_000, { countedAtClose: "re_x" }), debt(2_000, second)] });
+    const equal = refund({ stripeRefundId: "re_e", amountCents: 7_000, createdAt: at(20) });
+    const failedX = refund({ stripeRefundId: "re_x", amountCents: 7_000, createdAt: at(21), status: "failed" });
+    const named = (stripeRefundId: string, source: "automatic" | "officer") => [{ stripeRefundId, answered: true, source, paymentRecoveryOperationId: "op-closed", sliceIndex: source === "automatic" ? 1 : null }];
+    const owed = (rows: CardRefundOperationRow[], other: RecordedCardRefundRow, dashboardRefundAnswers: ReturnType<typeof named>) =>
+      openCardRefundOwedByOperation({ ...payment([older, ...rows], [equal, failedX, other]), dashboardRefundAnswers }).get("op-older");
+    const z = (over: Partial<RecordedCardRefundRow> = {}) => refund({ stripeRefundId: "re_z", amountCents: 2_000, createdAt: at(22), ...over });
+    // Matched to the smaller slice without an officer; or that slice's own refund failed, and is owed on a row of its own.
+    expect(owed([closed({ madeRefundId: "re_z" })], z(), named("re_z", "automatic"))).toBe(7_000);
+    expect(owed([closed({ madeRefundId: "re_z" }), failedLater([debt(2_000, { madeByOperationId: "op-closed" })], { idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_z") })], z({ status: "failed" }), [])).toBe(7_000);
+    // One an officer named the row for since, too small for the slice; and one that is not, unless it is another slice's own.
+    expect(owed([closed({})], z({ createdAt: at(30) }), named("re_z", "officer"))).toBe(7_000);
+    expect(owed([closed({})], z({ createdAt: at(30), amountCents: 7_000 }), named("re_z", "officer"))).toBe(0);
+    expect(owed([closed({ madeRefundId: "re_z" })], z({ amountCents: 7_000 }), named("re_z", "automatic"))).toBe(7_000);
+    expect(owed([closed({ countedAtClose: "re_z" })], z({ amountCents: 7_000 }), named("re_z", "officer"))).toBe(7_000);
+  });
+
   it("MUTATION: one refund of all a failed refund's row still owes on the charge pays every debt on it", () => {
     const owed = (plan: object[], cents: number, over: { row?: Partial<CardRefundOperationRow>; answers?: ReturnType<typeof named>; transaction?: string; more?: RecordedCardRefundRow[] } = {}) =>
       openCardRefundOwedCents({ ...payment([failedLater(plan, over.row)], [...(over.more ?? []), refund({ stripeRefundId: "re_v", amountCents: cents, createdAt: at(40), paymentTransactionId: over.transaction ?? "txn-a" })]), dashboardRefundAnswers: over.answers ?? [] });

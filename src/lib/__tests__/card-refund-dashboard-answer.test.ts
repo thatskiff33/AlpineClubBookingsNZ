@@ -128,6 +128,11 @@ describe("several debts or refunds are never ordered into a match", () => {
     expect(kind(raised({ slices: [slices[0]!, { ...slices[1]!, amountCents: 2_000 }] }))).toBe("adopt");
     expect(kind(raised({ slices: slices.map((slice) => ({ ...slice, paymentTransactionId: "txn-other" })) }))).toBe("adopt");
     expect(kind(raised({ slices: [slices[0]!, { ...slices[1]!, markedRefundId: "re_other" }] }))).toBe("adopt");
+    // A smaller refund, recorded or still a question, may pay the third debt first: two of the three then come to this one.
+    const three = [3_000, 1_000, 500].map((amountCents, index) => ({ index, amountCents, paymentTransactionId: CHARGE }));
+    expect(kind(raised({ slices: three }))).toBe("ask");
+    expect(kind(raised({ slices: [2_500, 1_000, 500, 700].map((amountCents, index) => ({ index, amountCents, paymentTransactionId: CHARGE })) }))).toBe("ask");
+    expect(decide([refund({ id: "re_small", amountCents: 500 }), refund()], [debt(), raised({ slices: three })]).get("re_dash")?.kind).toBe("ask");
     // A raised row of that one debt is matched as any other is.
     expect(decide([refund()], [debt({ raisedForAPerson: true })]).get("re_dash")?.kind).toBe("adopt");
   });
