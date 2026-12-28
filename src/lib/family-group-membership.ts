@@ -1,5 +1,9 @@
 import type { Member, Prisma } from "@prisma/client";
 
+export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin"> | undefined) {
+  return member?.active && member.canLogin;
+}
+
 export async function lockFamilyJoiner(tx: Pick<Prisma.TransactionClient, "$queryRaw">, memberId: string) {
   const [member] = await tx.$queryRaw<Pick<Member, "active" | "canLogin" | "ageTier" | "archivedAt">[]>`
     SELECT "active", "canLogin", "ageTier", "archivedAt" FROM "Member" WHERE "id" = ${memberId} FOR SHARE`;

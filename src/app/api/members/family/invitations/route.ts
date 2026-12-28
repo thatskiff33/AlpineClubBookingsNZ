@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { requireActiveSessionUser } from "@/lib/session-guards";
-import { ensureFamilyGroupMember, lockFamilyJoiner } from "@/lib/family-group-membership";
+import { canJoinFamilyByLogin, ensureFamilyGroupMember, lockFamilyJoiner } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import logger from "@/lib/logger";
@@ -104,7 +104,7 @@ export async function PUT(req: NextRequest) {
       });
 
       const member = await lockFamilyJoiner(tx, session.user.id);
-      if (!member?.active || !member.canLogin) throw new InactiveInvitee();
+      if (!canJoinFamilyByLogin(member)) throw new InactiveInvitee();
       await tx.familyGroupJoinRequest.update({
         where: { id: invitationId },
         data: {
@@ -114,7 +114,9 @@ export async function PUT(req: NextRequest) {
         },
       });
     }).catch((error: unknown) => {
-      if (error instanceof InactiveInvitee) return NextResponse.json({ error: "Account is deactivated" }, { status: 403 });
+      if (error instanceof InactiveInvitee) {
+        return NextResponse.json({ error: "You need an active login to accept this invitation." }, { status: 403 });
+      }
       throw error;
     });
     if (refused) return refused;

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AgeTier } from "@prisma/client";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import { UNUSABLE_PLACEHOLDER_PASSWORD_HASH } from "@/lib/password-hashing";
-import { ensureFamilyGroupMember, lockFamilyGroup, lockFamilyJoiner } from "@/lib/family-group-membership";
+import { canJoinFamilyByLogin, ensureFamilyGroupMember, lockFamilyGroup, lockFamilyJoiner } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import type { reviewFamilyGroupRequestSchema } from "@/lib/admin-membership-api/family-groups";
@@ -942,7 +942,11 @@ export async function reviewAdminFamilyGroupRequest(params: {
             familyGroupId: request.familyGroupId,
             memberId: affectedMemberId,
           });
-          if (linkedMemberId) {
+          if (request.type === "JOIN_REQUEST") {
+            if (!canJoinFamilyByLogin(await lockFamilyJoiner(tx, affectedMemberId))) {
+              throw new ReviewRequestError("Only members with an active login can join a family by request.");
+            }
+          } else if (linkedMemberId) {
             const error = joinRequestError(request.type, await lockFamilyJoiner(tx, affectedMemberId));
             if (error) throw new ReviewRequestError(error);
           }

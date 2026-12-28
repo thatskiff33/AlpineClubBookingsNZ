@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isActiveLoginAdultMember } from "@/lib/booking-guests";
 import { ensureFamilyGroupMember, lockFamilyJoiner } from "@/lib/family-group-membership";
 import { acquireMemberPartnerLinkLocks } from "@/lib/member-partner-lock";
 import { prisma } from "@/lib/prisma";
@@ -110,9 +111,6 @@ class PartnerInviteTokenTakenError extends Error {}
 
 class IneligibleClaimerError extends Error {}
 
-const eligibleClaimer = (member: { active: boolean; canLogin: boolean; ageTier: string } | undefined) =>
-  member?.active && member.canLogin && member.ageTier === "ADULT";
-
 const ineligibleClaimer = {
   ok: false, status: 422, error: "Only active adult members with a login can accept a partner invitation.",
 } as const;
@@ -181,7 +179,7 @@ export async function claimPartnerInviteToken(params: {
       error: `This invitation was sent to ${token.invitedEmail}. Sign in with that account to accept it.`,
     };
   }
-  if (!eligibleClaimer(member)) return ineligibleClaimer;
+  if (!isActiveLoginAdultMember(member)) return ineligibleClaimer;
 
   type ClaimOutcome =
     | { outcome: "ineligible" }
@@ -217,7 +215,7 @@ export async function claimPartnerInviteToken(params: {
       familyGroupId: token.familyGroupId,
       memberId: member.id,
     }));
-    if (!eligibleClaimer(await lockFamilyJoiner(tx, member.id))) throw new IneligibleClaimerError();
+    if (!isActiveLoginAdultMember(await lockFamilyJoiner(tx, member.id))) throw new IneligibleClaimerError();
 
     // Single-use guard: only the first caller flips confirmedAt from null. A
     // claim that loses throws, which takes back the join above.
