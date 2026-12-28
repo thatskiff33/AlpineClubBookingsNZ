@@ -7,10 +7,8 @@
  * An answer can later cut a slice of the raised row too: its pieces are still that one debt. A part close of it can leave several
  * debts owed on a row of their own, as an Undo of a match there would, each slice naming the one it is (`carriedDebt`). Pure.
  */
-import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
-import { centsLeftFor } from "@/lib/card-refund-marks";
 import { raisedDebtKey, slicesPaidBy } from "@/lib/card-refund-part-repaid";
-import { attributeRecordedRefunds, failedLaterRefundMaker, isCountedCardRefund, parseRefundAllocationPlan, recordedAfterClose, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { attributeRecordedRefunds, failedLaterRefundMaker, parseRefundAllocationPlan, recordedAfterClose, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
 
 type PlanRow = { id: string; idempotencyKey: string; allocationPlan: unknown };
@@ -58,7 +56,7 @@ export const madeAfterClose = (payment: CardRefundOwedPaymentRow | undefined, ro
  * What the recorded refunds made of a row, by slice, as the owed figure reads them (`attributeRecordedRefunds`): a refund an officer is
  * still to be asked about counts by its amount, with no mark. Once a bank payment closed the row, one recorded after that is none of
  * what the close found, though the row may be marked with it since (`markOwnRefundsOnMovedDebts`), but on a slice the bank did not pay
- * (`countedAtClose`). Where the refund counted on that slice pays it no longer and no row owes it, one an officer named the row for pays it.
+ * (`countedAtClose`).
  */
 export function centsMadeBySlice(payment: CardRefundOwedPaymentRow | undefined, row: Pick<RaisedRow, "id" | "succeededAt" | "allocationPlan">, closedByBank = false): Map<number, number> {
   const made = new Map<number, number>();
@@ -67,17 +65,6 @@ export function centsMadeBySlice(payment: CardRefundOwedPaymentRow | undefined, 
     if (operation.id !== row.id || cents <= 0 || (closedByBank && !plan?.[sliceIndex]?.countedAtClose && recordedAfterClose(row, refund.createdAt))) return;
     made.set(sliceIndex, (made.get(sliceIndex) ?? 0) + cents);
   });
-  if (!payment || !plan?.some((slice, index) => slice.countedAtClose && !made.has(index))) return made;
-  const owedAgain = new Set(payment.recoveryOperations.map((operation) => cardRefundFailedLaterRefundId(operation.idempotencyKey)));
-  const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
-  for (const refund of payment.refunds.filter((each) => isCountedCardRefund(each) && named.get(each.stripeRefundId) === row.id)) {
-    let left = centsLeftFor(payment.recoveryOperations, row, refund);
-    plan.forEach(({ countedAtClose, madeRefundId, amountCents }, index) => {
-      if (!countedAtClose || madeRefundId || made.has(index) || owedAgain.has(countedAtClose) || left < amountCents) return;
-      made.set(index, amountCents);
-      left -= amountCents;
-    });
-  }
   return made;
 }
 

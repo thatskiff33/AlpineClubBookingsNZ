@@ -183,26 +183,6 @@ describe("the debts a row owes and the rows each came through", () => {
       expect(said({ answered: false, source: "undo" })).toEqual(unpaid);
     });
 
-    it("MUTATION: once that refund has failed, another an officer named the row for pays the debt, where it covers it and no row owes it", () => {
-      const plan = [on("bank", 1_000), on("asked", 800, counted("asked"))];
-      const names = (paymentRecoveryOperationId: string) => [{ stripeRefundId: "re_other", answered: true, source: "officer", paymentRecoveryOperationId, sliceIndex: null }];
-      const other = (amountCents: number, { row: named = `raised-${X}`, status = "succeeded", others = [] as Row[], made = plan } = {}) =>
-        find(made, [refund("asked", 800), refund("other", amountCents, status)], { answers: names(named), others });
-      const lapsed = { madeCents: 0, lapsedCents: 800, debts: [[800, "lapsed"], [1_000, "unpaid"]] };
-      expect(other(800)).toEqual({ madeCents: 800, lapsedCents: 0, debts: [[800, "made"], [1_000, "unpaid"]] });
-      // Never what the bank paid, whatever that refund has left.
-      expect(other(1_800)).toMatchObject({ madeCents: 800, lapsedCents: 0 });
-      expect(other(700)).toEqual(lapsed);
-      expect(other(800, { row: "another" })).toEqual(lapsed);
-      expect(other(800, { status: "failed" })).toEqual(lapsed);
-      expect(other(800, { others: [row("paid", [slice(100, { madeRefundId: "re_other" })])] })).toEqual(lapsed);
-      expect(other(800, { others: [raisedFor("re_asked", [slice(800, { madeByOperationId: `raised-${X}` })])] })).toEqual({ madeCents: 0, lapsedCents: 0, debts: [[800, "moved"], [1_000, "unpaid"]] });
-      // Two such debts, and enough for one.
-      expect(other(1_500, { made: [on("asked", 800, counted("asked")), on("again", 800, counted("again"))] })).toMatchObject({ madeCents: 800, lapsedCents: 800 });
-      // Marked with a refund that failed since and was handed on, the debt is that row's.
-      expect(other(800, { made: [on("bank", 1_000), on("asked", 800, { ...counted("asked"), madeRefundId: "re_gone" })], others: [raisedFor("re_gone", [slice(800)])] })).toEqual({ madeCents: 0, lapsedCents: 0, debts: [[800, "moved"], [1_000, "unpaid"]] });
-    });
-
     it("MUTATION: a row raised for that refund owes the debt now, and is told as that debt", () => {
       const asked = raisedFor("re_asked", [slice(800, { madeByOperationId: `raised-${X}` })]);
       const plan = [on("bank", 1_000), on("asked", 800, { ...counted("asked"), madeByOperationId: "second" })];
