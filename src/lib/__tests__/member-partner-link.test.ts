@@ -9,8 +9,7 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: vi.fn(),
       findMany: vi.fn(),
       count: vi.fn(),
-      findUnique: vi.fn(),
-      upsert: vi.fn(),
+      createMany: vi.fn(),
     },
     familyGroupJoinRequest: { create: vi.fn() },
     memberPartnerLink: {
@@ -1693,8 +1692,7 @@ describe("claimPartnerInviteToken with createPartnerLink (#1742)", () => {
     mockMemberLookup([adultA, adultB]);
     vi.mocked(prisma.familyGroupMember.count).mockResolvedValue(1 as never);
     vi.mocked(prisma.partnerInviteToken.updateMany).mockResolvedValue({ count: 1 } as never);
-    vi.mocked(prisma.familyGroupMember.findUnique).mockResolvedValue(null as never);
-    vi.mocked(prisma.familyGroupMember.upsert).mockResolvedValue({} as never);
+    vi.mocked(prisma.familyGroupMember.createMany).mockResolvedValue({ count: 1 });
     vi.mocked(prisma.familyGroupJoinRequest.create).mockResolvedValue({} as never);
     vi.mocked(prisma.memberPartnerLink.create).mockResolvedValue({ id: "link-9" } as never);
 
@@ -1726,8 +1724,7 @@ describe("claimPartnerInviteToken with createPartnerLink (#1742)", () => {
     mockMemberLookup([adultA, adultB]);
     vi.mocked(prisma.familyGroupMember.count).mockResolvedValue(1 as never);
     vi.mocked(prisma.partnerInviteToken.updateMany).mockResolvedValue({ count: 1 } as never);
-    vi.mocked(prisma.familyGroupMember.findUnique).mockResolvedValue(null as never);
-    vi.mocked(prisma.familyGroupMember.upsert).mockResolvedValue({} as never);
+    vi.mocked(prisma.familyGroupMember.createMany).mockResolvedValue({ count: 1 });
     vi.mocked(prisma.familyGroupJoinRequest.create).mockResolvedValue({} as never);
     // Inviter already has a confirmed partner elsewhere.
     vi.mocked(prisma.memberPartnerLink.findMany).mockResolvedValueOnce([
@@ -1761,10 +1758,7 @@ describe("claimPartnerInviteToken with createPartnerLink (#1742)", () => {
       vi.mocked(prisma.partnerInviteToken.updateMany).mockResolvedValue({
         count: 1,
       } as never);
-      vi.mocked(prisma.familyGroupMember.findUnique).mockResolvedValue(
-        null as never,
-      );
-      vi.mocked(prisma.familyGroupMember.upsert).mockResolvedValue({} as never);
+      vi.mocked(prisma.familyGroupMember.createMany).mockResolvedValue({ count: 1 });
       vi.mocked(prisma.familyGroupJoinRequest.create).mockResolvedValue(
         {} as never,
       );
@@ -1780,7 +1774,7 @@ describe("claimPartnerInviteToken with createPartnerLink (#1742)", () => {
         partnerLinkFormed: false,
       });
       expect(prisma.partnerInviteToken.updateMany).toHaveBeenCalledTimes(1);
-      expect(prisma.familyGroupMember.upsert).toHaveBeenCalledTimes(1);
+      expect(prisma.familyGroupMember.createMany).toHaveBeenCalledTimes(1);
       expect(prisma.familyGroupJoinRequest.create).toHaveBeenCalledTimes(1);
       expect(prisma.memberPartnerLink.create).not.toHaveBeenCalled();
       expect(sendFamilyGroupInviteAcceptedEmail).toHaveBeenCalledTimes(1);
@@ -1817,8 +1811,7 @@ describe("claimPartnerInviteToken with createPartnerLink (#1742)", () => {
     vi.mocked(prisma.partnerInviteToken.updateMany).mockResolvedValue({
       count: 1,
     } as never);
-    vi.mocked(prisma.familyGroupMember.findUnique).mockResolvedValue(null as never);
-    vi.mocked(prisma.familyGroupMember.upsert).mockResolvedValue({} as never);
+    vi.mocked(prisma.familyGroupMember.createMany).mockResolvedValue({ count: 1 });
     vi.mocked(prisma.familyGroupJoinRequest.create).mockResolvedValue({} as never);
     vi.mocked(prisma.memberPartnerLink.create).mockRejectedValueOnce({
       meta: {
@@ -1840,7 +1833,7 @@ describe("claimPartnerInviteToken with createPartnerLink (#1742)", () => {
       alreadyMember: false,
       partnerLinkFormed: false,
     });
-    expect(prisma.familyGroupMember.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.familyGroupMember.createMany).toHaveBeenCalledTimes(1);
     expect(prisma.familyGroupJoinRequest.create).toHaveBeenCalledTimes(1);
     expect(vi.mocked(prisma.$executeRawUnsafe).mock.calls).toEqual([
       ["SAVEPOINT member_partner_token_claim_optional_write"],
@@ -1878,8 +1871,7 @@ describe("claimPartnerInviteToken with createPartnerLink (#1742)", () => {
     mockMemberLookup([adultA, adultB]);
     vi.mocked(prisma.familyGroupMember.count).mockResolvedValue(1 as never);
     vi.mocked(prisma.partnerInviteToken.updateMany).mockResolvedValue({ count: 1 } as never);
-    vi.mocked(prisma.familyGroupMember.findUnique).mockResolvedValue(null as never);
-    vi.mocked(prisma.familyGroupMember.upsert).mockResolvedValue({} as never);
+    vi.mocked(prisma.familyGroupMember.createMany).mockResolvedValue({ count: 1 });
     vi.mocked(prisma.familyGroupJoinRequest.create).mockResolvedValue({} as never);
 
     const result = await claimPartnerInviteToken({

@@ -22,6 +22,7 @@ import {
   sendMembershipCancellationRejectedEmail,
 } from "@/lib/email";
 import logger from "@/lib/logger";
+import { leaveEveryFamilyGroup, lockFamilyGroupsOf } from "@/lib/family-group-membership";
 import { classifyAccountRecord } from "@/lib/member-roles";
 import { isMembershipCancellationParticipantAwaitingApproval } from "@/lib/membership-cancellation-approval-readiness";
 import {
@@ -863,6 +864,7 @@ export async function reviewMembershipCancellationParticipant({
       // "detached and DECLARED" — captured here, before the sweep, and returned
       // to the caller so the admin sees exactly who was left without a parent
       // link or without a notification mailbox.
+      await lockFamilyGroupsOf(tx, [participant.memberId]); // ALP-1253: before the read. It can wait for a link to this member, whose dependant is declared too.
       orphanedByCancellation = await readFamilyLinkOrphans(
         tx,
         participant.memberId,
@@ -908,10 +910,8 @@ export async function reviewMembershipCancellationParticipant({
         },
       });
 
+      await leaveEveryFamilyGroup(tx, [participant.memberId]);
       await Promise.all([
-        tx.familyGroupMember.deleteMany({
-          where: { memberId: participant.memberId },
-        }),
         tx.member.updateMany({
           where: { parentMemberId: participant.memberId },
           data: { parentMemberId: null },
