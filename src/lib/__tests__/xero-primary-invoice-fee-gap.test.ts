@@ -471,6 +471,22 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
     return store;
   };
 
+  it("MUTATION (ALP-1198): the link's save records a booking already cancelled, and says nothing of one that is not", async () => {
+    const save = async (status: string) => {
+      const store = storedOperation();
+      mocks.payment.updateMany.mockResolvedValue({ count: 1 });
+      mocks.payment.findUniqueOrThrow.mockResolvedValue({ changeFeeCents: 0, bookingId: "booking_1" });
+      mocks.booking.findUniqueOrThrow.mockResolvedValue({ finalPriceCents: 20_000, status });
+      await persistPrimaryInvoiceLink({
+        operationId: "op_create", paymentId: "pay_1", xeroInvoiceNumber: "INV-1", billed: primaryInvoiceBilledFee("inv_1", [guestLine]),
+        built: { worthCents: 20_000, lineTotalCents: 20_000 }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0,
+      });
+      return (store.payload as { primaryInvoiceBilledFee: Record<string, unknown> }).primaryInvoiceBilledFee;
+    };
+    expect(await save("CANCELLED")).toMatchObject({ bookingCancelledAtLink: true });
+    expect(await save("CONFIRMED")).not.toHaveProperty("bookingCancelledAtLink");
+  });
+
   it("round 4, finding 1: the link's save reads the fee back from its own row update and stores it in the same transaction", async () => {
     const store = storedOperation();
     mocks.payment.updateMany.mockResolvedValue({ count: 1 });
@@ -508,7 +524,7 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
     // After the row's write, in the same transaction.
     expect(mocks.booking.findUniqueOrThrow).toHaveBeenCalledWith({
       where: { id: "booking_1" },
-      select: { finalPriceCents: true },
+      select: { finalPriceCents: true, status: true },
     });
     expect(mocks.payment.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.booking.findUniqueOrThrow.mock.invocationCallOrder[0],

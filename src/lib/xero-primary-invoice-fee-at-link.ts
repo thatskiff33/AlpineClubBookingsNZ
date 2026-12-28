@@ -41,6 +41,12 @@ export interface PrimaryInvoiceFeeAtLink extends PrimaryInvoiceBilledFee {
    */
   readonly primaryInvoiceAttemptedCashCents?: number;
   /**
+   * ALP-1198: the booking was already cancelled when the link was saved, so its
+   * cancel had no invoice to clear. Written only when it was: a cancel after the
+   * link sees the invoice and clears it itself.
+   */
+  readonly bookingCancelledAtLink?: boolean;
+  /**
    * #3980: what the booking was worth, and what the create built, so the gap
    * check measures the whole booking rather than its fee alone. Absent on a
    * record written before #3980, which is checked for its fee only.
@@ -99,6 +105,14 @@ export interface PrimaryInvoiceWorthAtLink {
 export const PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON =
   "Nothing is left due on the invoice once its applied account credit is allowed for; no cash is recorded against it.";
 
+/**
+ * The create operation's request-payload key for the edits already marked as
+ * settled against the primary invoice when its request was built (ALP-1198). A
+ * run that links that invoice later reads them back: its own read is too late.
+ * Stored only where there were some, so a request without it had none.
+ */
+export const MARKED_EDITS_AT_BUILD_KEY = "markedModificationIdsAtBuild";
+
 /** The create operation's request-payload key the figures are kept under. */
 export const PRIMARY_INVOICE_FEE_AT_LINK_KEY = "primaryInvoiceBilledFee";
 
@@ -148,11 +162,17 @@ export function parsePrimaryInvoiceFeeAtLink(
     ...(typeof record.primaryInvoiceAttemptedCashCents === "number"
       ? { primaryInvoiceAttemptedCashCents: record.primaryInvoiceAttemptedCashCents }
       : {}),
+    ...(record.bookingCancelledAtLink === true ? { bookingCancelledAtLink: true } : {}),
     ...parseWorth(record.worth),
     ...parseStringList("paymentIntentIdsRecordedAtLink", record.paymentIntentIdsRecordedAtLink),
     ...parseStringList("paymentIntentIdsRefundedAtBuild", record.paymentIntentIdsRefundedAtBuild),
     ...parsePartialCapture(record.partiallyRecordedCaptureAtLink),
   };
+}
+
+/** The edits a stored create request says were marked when it was built; undefined where it says none. */
+export function markedEditsAtBuild(requestPayload: unknown): readonly string[] | undefined {
+  return parseStringList(MARKED_EDITS_AT_BUILD_KEY, asRecord(requestPayload)?.[MARKED_EDITS_AT_BUILD_KEY])[MARKED_EDITS_AT_BUILD_KEY];
 }
 
 function parseStringList<K extends string>(key: K, value: unknown): { [P in K]?: string[] } {

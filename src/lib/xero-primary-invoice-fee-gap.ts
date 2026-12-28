@@ -28,7 +28,7 @@
  * ({@link recheckPrimaryInvoiceWorthGap}). A gap already queued on one of its
  * anchors is not queued again, and a task already raised is not raised again.
  */
-import { PaymentSource } from "@prisma/client";
+import { BookingStatus, PaymentSource } from "@prisma/client";
 import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
@@ -203,7 +203,6 @@ export function unrecordedPrimaryInvoiceCash(input: {
   return { netCapturedCents, invoicePaymentCents: primaryInvoiceCashCents, gapInvoiceCashCents, unrecordedCashCents };
 }
 
-
 /** #3953: which captures the cash this invoice records covers, as stored with its link. */
 function capturesRecordedAtLink(
   capturesAtBuild: ReadonlyArray<{ paymentIntentId: string; netCents: number }>,
@@ -277,13 +276,14 @@ export async function persistPrimaryInvoiceLink(input: {
     });
     const booking = await tx.booking.findUniqueOrThrow({
       where: { id: linked.bookingId },
-      select: { finalPriceCents: true },
+      select: { finalPriceCents: true, status: true },
     });
     const atLink: PrimaryInvoiceFeeAtLink = {
       ...input.billed,
       recordedChangeFeeCentsAtLink: recordedChangeFeeCents(linked),
       primaryInvoiceCashCents: input.primaryInvoiceCashCents,
       primaryInvoiceAttemptedCashCents: input.primaryInvoiceAttemptedCashCents,
+      ...(booking.status === BookingStatus.CANCELLED ? { bookingCancelledAtLink: true } : {}),
       worth: {
         atBuildCents: input.built.worthCents,
         builtTotalCents: input.built.lineTotalCents,

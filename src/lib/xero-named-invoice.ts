@@ -10,7 +10,7 @@
  * what the booking is worth now. This module holds only what a found invoice
  * needs besides.
  */
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, type Prisma } from "@prisma/client";
 import type { Invoice, LineItem, XeroClient } from "xero-node";
 
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -23,6 +23,8 @@ import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
 import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import { markedEditsAtBuild } from "@/lib/xero-primary-invoice-fee-at-link";
+import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import { sanitizeForJson, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { VOIDED_INVOICE_RETRY_STEP } from "@/lib/xero-unanswered-exit";
@@ -46,18 +48,20 @@ export interface NamedBookingInvoice {
   invoiceNumber: string | null;
   /** What the request Xero never answered asked for: the invoice was checked against it. */
   askedCents: number;
+  /** The edits already marked as settled against the primary invoice when that request was built; it stores them only where there were some. */
+  markedModificationIdsAtBuild: readonly string[];
 }
 
 /** The invoice an officer named for this booking, which the app has still to finish; null when none was. Whatever run raises the booking's invoice takes this one instead. */
-export async function readNamedBookingInvoice(bookingId: string): Promise<NamedBookingInvoice | null> {
-  const rows = await prisma.xeroSyncOperation.findMany({
+export async function readNamedBookingInvoice(bookingId: string, db: Pick<Prisma.TransactionClient, "xeroSyncOperation"> = prisma): Promise<NamedBookingInvoice | null> {
+  const rows = await db.xeroSyncOperation.findMany({
     where: { correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId), entityType: "INVOICE", operationType: "CREATE", manuallyResolvedAt: null, xeroObjectId: { not: null } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: { id: true, status: true, xeroObjectId: true, xeroObjectNumber: true, requestPayload: true },
   });
   for (const row of rows) {
     if (!namesItsInvoice(row)) continue;
-    return { operationId: row.id, invoiceId: row.xeroObjectId, invoiceNumber: row.xeroObjectNumber, askedCents: invoiceLineItemsTotalCents(storedInvoiceRequestLines(row.requestPayload).storedLines ?? []) };
+    return { operationId: row.id, invoiceId: row.xeroObjectId, invoiceNumber: row.xeroObjectNumber, askedCents: invoiceLineItemsTotalCents(storedInvoiceRequestLines(row.requestPayload).storedLines ?? []), markedModificationIdsAtBuild: markedEditsAtBuild(row.requestPayload) ?? [] };
   }
   return null;
 }
@@ -99,38 +103,58 @@ export function foundInvoiceNeedsNoEmail(invoice: Invoice, booking: { status: st
 /**
  * Whether the invoice was found after its booking was cancelled. What the booking
  * is worth no longer says what the member owes, so no difference is billed: the
- * whole invoice is the treasurer's ({@link finishNamedInvoice}).
+ * whole invoice is the treasurer's ({@link finishNamedInvoice}). Decided once,
+ * when the link was saved: a cancel after that saw the invoice and cleared it.
+ * Asked after the link. One another writer linked has no record, so the booking
+ * itself answers.
  */
-export function foundAfterCancel(named: NamedBookingInvoice | null, booking: { status: string }): boolean {
-  return named !== null && booking.status === BookingStatus.CANCELLED;
+export async function foundAfterCancel(named: NamedBookingInvoice | null, booking: { id: string; status: string }): Promise<boolean> {
+  if (!named) return false;
+  const stored = await readPrimaryInvoiceFeeAtLink(booking.id, named.invoiceId);
+  return stored ? stored.atLink.bookingCancelledAtLink === true : booking.status === BookingStatus.CANCELLED;
 }
 
 /**
- * After the link, before the row is closed: money the member has already paid on
- * the invoice in Xero is taken up as an inbound payment is, and a booking
- * cancelled while nobody knew of the invoice gets the treasurer's task, because
- * its cancel had no invoice to clear. A failure fails the row, and its Retry
- * comes back here, through the worker's own exit for an invoice already linked.
- * Safe to run again.
+ * After the link, before the row is closed: a booking cancelled while nobody knew
+ * of the invoice gets the treasurer's task, because its cancel had no invoice to
+ * clear, and money the member has already paid on the invoice in Xero is taken up
+ * as an inbound payment is. A failure fails the row, and its Retry comes back
+ * here, through the worker's own exit for an invoice already linked. Where the
+ * row already carries a fault (`faultOnRow`: its card payment or its email), that
+ * fault is what an officer must see, so a failure here is only logged; the next
+ * notice from Xero or the nightly read takes the money up. Safe to run again.
  */
-export async function finishNamedInvoice(named: NamedBookingInvoice, { bookingId, paymentId, createdByMemberId }: { bookingId: string; paymentId: string; createdByMemberId?: string }): Promise<void> {
+export async function finishNamedInvoice(
+  named: NamedBookingInvoice,
+  run: { bookingId: string; paymentId: string; foundCancelled: boolean; faultOnRow?: boolean; createdByMemberId?: string },
+): Promise<void> {
+  try {
+    await finishFoundInvoice(named, run);
+  } catch (error) {
+    if (!run.faultOnRow) throw error;
+    logger.error({ err: error, bookingId: run.bookingId, invoiceId: named.invoiceId }, "Linked the invoice an officer named, but could not finish it; its row already shows another fault (ALP-1198)");
+  }
+}
+
+async function finishFoundInvoice(named: NamedBookingInvoice, { bookingId, paymentId, foundCancelled, createdByMemberId }: Parameters<typeof finishNamedInvoice>[1]): Promise<void> {
   await upsertXeroObjectLink({
     localModel: "Payment", localId: paymentId, xeroObjectType: "INVOICE", xeroObjectId: named.invoiceId, xeroObjectNumber: named.invoiceNumber,
     xeroObjectUrl: buildXeroInvoiceUrl(named.invoiceId), role: "PRIMARY_INVOICE",
   });
+  // The task first: a read of Xero that fails must not lose it.
+  if (foundCancelled) {
+    await raisePrimaryInvoiceReviewTask({
+      kind: "OVERBILLED",
+      bookingId,
+      xeroInvoiceId: named.invoiceId,
+      gapCents: -named.askedCents,
+      figures: { foundInvoiceOperationId: named.operationId, askedCents: named.askedCents, bookingCancelled: true },
+      cancelledBeforeFound: true,
+      createdByMemberId,
+    });
+  }
   const { reconcileXeroInvoice } = await import("@/lib/xero-inbound/invoice");
   await reconcileXeroInvoice(named.invoiceId, await clubFormatValues());
-  const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
-  if (booking?.status !== BookingStatus.CANCELLED) return;
-  await raisePrimaryInvoiceReviewTask({
-    kind: "OVERBILLED",
-    bookingId,
-    xeroInvoiceId: named.invoiceId,
-    gapCents: -named.askedCents,
-    figures: { foundInvoiceOperationId: named.operationId, askedCents: named.askedCents, bookingCancelled: true },
-    cancelledBeforeFound: true,
-    createdByMemberId,
-  });
 }
 
 /**

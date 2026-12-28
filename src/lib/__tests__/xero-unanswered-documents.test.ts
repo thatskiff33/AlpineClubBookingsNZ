@@ -11,7 +11,6 @@ import type { XeroClient } from "xero-node";
 const m = vi.hoisted(() => ({
   operation: { findMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
   link: { findFirst: vi.fn(), count: vi.fn() },
-  booking: { findUnique: vi.fn() },
   getInvoice: vi.fn(),
   getCreditNote: vi.fn(),
   upsertLink: vi.fn(),
@@ -19,7 +18,7 @@ const m = vi.hoisted(() => ({
   review: vi.fn(),
   unsettled: vi.fn(),
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: m.operation, xeroObjectLink: m.link, booking: m.booking } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: m.operation, xeroObjectLink: m.link } }));
 vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-api-client")),
   getAuthenticatedXeroClient: async () => ({ xero: { accountingApi: { getCreditNote: m.getCreditNote } }, tenantId: "tenant" }),
@@ -35,13 +34,14 @@ import {
   finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines,
   requestPayloadNamingInvoice, type NamedBookingInvoice,
 } from "@/lib/xero-named-invoice";
+import { MARKED_EDITS_AT_BUILD_KEY, PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { checkRefundNoteAgainstPayment, type CheckableRefundNote } from "@/lib/xero-refund-note-check";
 import { assertNoUnansweredRemainderNote, existingRemainderNoteId, isRemainderNoteCreate, releaseRemainderNote, remainderNoteAllocated, remainderNoteCents, remainderNoteKey } from "@/lib/xero-remainder-note";
-import { takeUpPaymentsOnInvoice } from "@/lib/xero-take-up-payments";
+import { takeUpPaymentsOnAdopted, takeUpPaymentsOnInvoice } from "@/lib/xero-take-up-payments";
 import { allocationWasSentBefore, creditNoteAllocationAlreadyInXero, findUnrecordedAllocation } from "@/lib/xero-unrecorded-allocation";
 
 const REQUEST = { invoices: [{ lineItems: [{ quantity: 2, unitAmount: 100 }], lineAmountTypes: "Inclusive" }] };
-const NAMED: NamedBookingInvoice = { operationId: "op_1", invoiceId: "inv-1", invoiceNumber: "INV-0042", askedCents: 20_000 };
+const NAMED: NamedBookingInvoice = { operationId: "op_1", invoiceId: "inv-1", invoiceNumber: "INV-0042", askedCents: 20_000, markedModificationIdsAtBuild: [] };
 const xero = { accountingApi: { getInvoice: m.getInvoice } } as unknown as XeroClient;
 
 beforeEach(() => vi.resetAllMocks());
@@ -54,6 +54,12 @@ describe("the invoice an officer named for a booking", () => {
     expect(await readNamedBookingInvoice("booking_1")).toEqual(NAMED);
     m.operation.findMany.mockResolvedValue([row({ id: "made", requestPayload: REQUEST })]);
     expect(await readNamedBookingInvoice("booking_1")).toBeNull();
+  });
+
+  it("carries the edits its own request already billed, so none of them is billed again", async () => {
+    // MUTATION: the marked edits no longer read back from the stored request.
+    m.operation.findMany.mockResolvedValue([row({ requestPayload: requestPayloadNamingInvoice({ ...REQUEST, [MARKED_EDITS_AT_BUILD_KEY]: ["edit_1"] }) })]);
+    expect(await readNamedBookingInvoice("booking_1")).toEqual({ ...NAMED, markedModificationIdsAtBuild: ["edit_1"] });
   });
 
   it("is read from Xero in the shape a create answers with", async () => {
@@ -75,25 +81,47 @@ describe("the invoice an officer named for a booking", () => {
   });
 
   it("is linked, and what is paid on it is taken up", async () => {
-    m.booking.findUnique.mockResolvedValue({ status: "CONFIRMED" });
-    await finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1" });
+    await finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1", foundCancelled: false });
     expect(m.upsertLink).toHaveBeenCalledWith(expect.objectContaining({ localModel: "Payment", localId: "pay_1", xeroObjectId: "inv-1", role: "PRIMARY_INVOICE" }));
     expect(m.reconcile).toHaveBeenCalledWith("inv-1", expect.anything());
     expect(m.review).not.toHaveBeenCalled();
   });
 
   it("is the treasurer's, for all of its cents, where the booking was cancelled before anybody knew of it", async () => {
-    m.booking.findUnique.mockResolvedValue({ status: "CANCELLED" });
-    await finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1", createdByMemberId: "officer" });
+    await finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1", foundCancelled: true, createdByMemberId: "officer" });
     expect(m.review).toHaveBeenCalledWith(expect.objectContaining({ kind: "OVERBILLED", bookingId: "booking_1", xeroInvoiceId: "inv-1", gapCents: -20_000, cancelledBeforeFound: true, createdByMemberId: "officer" }));
-    expect(foundAfterCancel(NAMED, { status: "CANCELLED" })).toBe(true);
-    expect(foundAfterCancel(NAMED, { status: "CONFIRMED" })).toBe(false);
-    expect(foundAfterCancel(null, { status: "CANCELLED" })).toBe(false);
+  });
+
+  it("that task is raised before Xero is read, so a read that fails does not lose it", async () => {
+    // MUTATION: the task raised after the payments are taken up.
+    m.reconcile.mockRejectedValue(new Error("Xero down"));
+    await expect(finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1", foundCancelled: true })).rejects.toThrow("Xero down");
+    expect(m.review).toHaveBeenCalledTimes(1);
+  });
+
+  it("was found after the cancel only where the booking was cancelled when the link was saved", async () => {
+    // MUTATION: the booking's status now answers, whatever the link recorded.
+    const linked = (over: object) => m.operation.findFirst.mockResolvedValue({ ...row({ status: "SUCCEEDED" }), responsePayload: null, requestPayload: { ...REQUEST, [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: { xeroInvoiceId: "inv-1", billedChangeFeeCents: 0, billedTotalCents: 20_000, recordedChangeFeeCentsAtLink: 0, primaryInvoiceCashCents: 0, ...over } } });
+    linked({});
+    expect(await foundAfterCancel(NAMED, { id: "booking_1", status: "CANCELLED" })).toBe(false);
+    linked({ bookingCancelledAtLink: true });
+    expect(await foundAfterCancel(NAMED, { id: "booking_1", status: "CANCELLED" })).toBe(true);
+    // Another writer linked it, so there is no record: the booking answers.
+    m.operation.findFirst.mockResolvedValue(null);
+    expect(await foundAfterCancel(NAMED, { id: "booking_1", status: "CANCELLED" })).toBe(true);
+    expect(await foundAfterCancel(NAMED, { id: "booking_1", status: "CONFIRMED" })).toBe(false);
+    expect(await foundAfterCancel(null, { id: "booking_1", status: "CANCELLED" })).toBe(false);
   });
 
   it("fails its row where its payments cannot be read, so its Retry comes back to it", async () => {
     m.reconcile.mockRejectedValue(new Error("Xero down"));
-    await expect(finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1" })).rejects.toThrow("Xero down");
+    await expect(finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1", foundCancelled: false })).rejects.toThrow("Xero down");
+  });
+
+  it("does not bury a fault the row already carries", async () => {
+    // MUTATION: `faultOnRow` ignored.
+    m.reconcile.mockRejectedValue(new Error("Xero down"));
+    await expect(finishNamedInvoice(NAMED, { bookingId: "booking_1", paymentId: "pay_1", foundCancelled: false, faultOnRow: true })).resolves.toBeUndefined();
   });
 
   it("needs no email where Xero sent it, nothing is due, or the booking is cancelled", () => {
@@ -122,6 +150,14 @@ it("money paid on an invoice before the app knew of it is taken up, and a failur
   expect(await takeUpPaymentsOnInvoice("inv-1", CLUB_FORMAT_TEST, {})).toBe(true);
   m.reconcile.mockRejectedValue(new Error("Xero down"));
   expect(await takeUpPaymentsOnInvoice("inv-1", CLUB_FORMAT_TEST, {})).toBe(false);
+});
+
+it("an adopted invoice is read for its payments only where something is paid on it", async () => {
+  await takeUpPaymentsOnAdopted(null, {});
+  await takeUpPaymentsOnAdopted({ invoiceID: "inv-1", amountPaid: 0 }, {});
+  expect(m.reconcile).not.toHaveBeenCalled();
+  await takeUpPaymentsOnAdopted({ invoiceID: "inv-1", amountPaid: 40 }, {});
+  expect(m.reconcile).toHaveBeenCalledWith("inv-1", expect.anything());
 });
 
 describe("the note an allocation makes for credit no note backs", () => {
