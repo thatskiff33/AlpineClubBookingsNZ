@@ -11,14 +11,14 @@
 /**
  * ALP-1179: said wherever an officer is sent to raise an invoice by hand. The
  * mark comes BEFORE the look in Xero: a Retry pressed while they look could
- * otherwise still send the app's own beside theirs. That is all a mark stops. An
- * amount settled later on the same change is a new request: where Xero REFUSED
- * the marked one, the enqueue still bills the change's full total, so the
- * sentence says to look for it. A PARTIAL row keeps its Retry, which only
- * records a payment.
+ * otherwise still send the app's own beside theirs. ALP-1225: once one is marked,
+ * an amount settled later on the same change is billed alone or left to an
+ * officer, never at the change's full total. A request queued before the mark
+ * still goes as it is, so the sentence still sends them to look in Xero. A
+ * PARTIAL row keeps its Retry, which only records a payment.
  */
 const markBeforeRaising = (changes: string, sameChange: string) =>
-  `Before you raise anything by hand, press Mark non-replayable on every failed operation for ${changes} in Xero Operations, so that none of them can be sent again beside yours. Leave a PARTIAL one: its invoice is already in Xero. An amount settled later on ${sameChange} can still be billed at the full total of the change, so check Xero for what the app sent.`;
+  `Before you raise anything by hand, press Mark non-replayable on every failed operation for ${changes} in Xero Operations, so that none of them can be sent again beside yours. Leave a PARTIAL one: its invoice is already in Xero. An amount settled after that on ${sameChange} is billed on an invoice of its own or left to an officer in the booking's history, never added to the part you marked. Check Xero for what the app sent.`;
 export const MARK_BEFORE_RAISING = markBeforeRaising("this booking change", "the same change");
 export const MARK_BEFORE_RAISING_FOR_CHANGES = markBeforeRaising("those booking changes", "one of them");
 /** ALP-1125: no retry can settle it, so the way out is by hand, for every failed operation of the change. The failure panel says it too. */
@@ -45,6 +45,9 @@ export const WITHDRAWN_REASON =
  */
 export const RAISE_NOTHING_WHILE_ONE_MAY_GO =
   "The app may still send an invoice for this booking change by itself, so do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations.";
+/** ALP-1225: a mark does not say what the officer billed, only that the part is theirs. */
+export const LOOK_IN_XERO_FIRST_CLAUSE = "Look in Xero first for what was billed by hand";
+export const LOOK_IN_XERO_FIRST = `${LOOK_IN_XERO_FIRST_CLAUSE}.`;
 const NEVER_ANSWERED = (operationId: string) =>
   `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero`;
 export const MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)} and retrying this one could bill the member twice. ${RAISE_ONLY_WHAT_IS_MISSING}`;
@@ -53,6 +56,12 @@ export const NOT_QUEUED_MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVE
 /** The same, while that attempt waits in the queue and may still go again under the key Xero remembers: an invoice raised by hand now could be billed beside it. */
 export const NOT_QUEUED_MAY_STILL_GO_REASON = (operationId: string) =>
   `${NEVER_ANSWERED(operationId)}. Nothing more was queued beside it, because that could bill the member twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} Wait for it to finish. ${RAISE_ONLY_WHAT_IS_MISSING}`;
+/**
+ * ALP-1225: the enqueue's own, where an officer marked an earlier attempt for the
+ * change, so that part is theirs and nothing more is queued with it.
+ */
+export const OFFICER_MARKED_REASON = (operationId: string) =>
+  `An officer marked an earlier Xero invoice for this booking change resolved or non-replayable (operation ${operationId}), so that part is theirs to bill and nothing was queued with it. ${LOOK_IN_XERO_FIRST} ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${MARK_BEFORE_RAISING} Then raise by hand only what is missing for this booking change.`;
 /** Added where one invoice bills several changes: what was found may be only one change's, so it says nothing of the rest. */
 const BILLS_SEVERAL_CHANGES =
   "This operation bills more than one booking change on one invoice, so the invoice you find may cover only part of it. Compare the two amounts before you raise anything by hand, and mark the failed operations of every one of those changes the same way.";

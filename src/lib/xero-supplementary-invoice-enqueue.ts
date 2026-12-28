@@ -19,11 +19,13 @@ import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorMo
 import { startXeroSyncOperation } from "@/lib/xero-sync";
 import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { anchorCaptureHasReceipt, bookingHasUnattributedCaptures, keptInvoiceBillsChangeCapture } from "@/lib/additional-capture-receipt-link";
-import { supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
-import { sameStoredRequest } from "@/lib/xero-outbox-pending-request";
-import { billedChangeIdsOfPayload, isActiveAttempt, queuedRowMayHaveBeenSent, queuedRowMayStillGo, readSupplementaryInvoiceAttempts, sameChanges, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
-import { NOT_QUEUED_MAY_BE_IN_XERO_REASON, NOT_QUEUED_MAY_STILL_GO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
-import { RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES, restatableSupplementaryInvoiceOperationsWhere, type XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
+import { XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { isActiveAttempt, queuedRowMayHaveBeenSent, queuedRowMayStillGo, readSupplementaryInvoiceAttempts, sameChanges, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
+import { readOfficerMarkedMoney } from "@/lib/xero-supplementary-invoice-officer-marks";
+import { NOT_QUEUED_MAY_BE_IN_XERO_REASON, NOT_QUEUED_MAY_STILL_GO_REASON, OFFICER_MARKED_REASON } from "@/lib/xero-supplementary-invoice-refusals";
+import { restateQueuedSupplementaryInvoiceAmount, type SupplementaryInvoiceRestate } from "@/lib/xero-supplementary-invoice-restate";
+import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
+
 /**
  * Single-flights the link-check -> queued-check -> raise-or-create transaction
  * (#3170). All callers, composed lock orders and the transaction client's P2002
@@ -96,8 +98,13 @@ export async function lockSupplementaryInvoiceAnchors(
  *     `enqueueXeroSupplementaryInvoiceOperation` answered `short-sent`: an
  *     invoice EXISTS and its amount is fixed forever, and a restate found
  *     nothing restatable or already covering - so this share is provably NOT in it.
- *     Every settled share is therefore billed exactly once: by the change's
- *     invoice if it was in it, by its own invoice if it was not. The shares sum
+ *     Or it answered `officer-marked` (ALP-1225): the change's invoice is the
+ *     officer's. Then this function itself asks, under the change's key, that what
+ *     was billed and marked before comes to exactly the settled total less this
+ *     share (`readOfficerMarkedMoney`), and queues nothing where it does not: the
+ *     share is then recorded for an officer. Every settled share is therefore
+ *     billed by the app at most once: by the change's invoice if it was in it, by
+ *     its own invoice if it was not. The shares sum
  *     to the derived total by construction, with no figure read back off a sent
  *     invoice and no difference computed from anything the club would have to
  *     guess.
@@ -132,6 +139,12 @@ export async function enqueueXeroSecondSupplementaryInvoiceOperation(
     reviewTaskId: string;
     /** That share, and only that share. Never the edit's combined total. */
     shareCents: number;
+    /**
+     * ALP-1225: the change's settled total, this share included, to compare with
+     * what was billed and marked before it. Null where this share must not be
+     * billed beside an officer's mark at all: a card request already asks for it.
+     */
+    settledTotalCents: number | null;
   },
   options?: { createdByMemberId?: string }
 ) {
@@ -157,6 +170,7 @@ export async function enqueueXeroSecondSupplementaryInvoiceOperation(
       waitForConfirmedAdditionalPayment: false,
       paymentIntentId: null,
       shortfallReviewTaskId: params.reviewTaskId,
+      settledTotalCents: params.settledTotalCents,
     }
   );
 }
@@ -266,6 +280,8 @@ async function enqueueSupplementaryInvoiceForAnchor(
      * reasoning lives.
      */
     shortfallReviewTaskId?: string;
+    /** ALP-1225: read only with it, and documented there. */
+    settledTotalCents?: number | null;
   },
   /** #3947: the caller's transaction (`enqueueEditReviewChargeInvoiceInTransaction`); absent, its own. */
   store?: Prisma.TransactionClient,
@@ -356,13 +372,21 @@ async function enqueueSupplementaryInvoiceForAnchor(
   const decide = async (tx: Prisma.TransactionClient) => {
     // #4324 (4384-R2, `INV-PAY-144`): a gap invoice bills every anchor its amount covers, so each one's key is taken before asking whether a kept capture's own invoice bills any of them.
     const billedChangeIds = [...new Set([localId, ...(options?.primaryInvoiceGap?.billedChangeIds ?? [])])].sort();
-    await lockSupplementaryInvoiceAnchors(tx, { bookingId, billedChangeIds, mayRecordUnnamedCapture: mayRecordUnnamedCapture({ recordPayment: options?.recordPayment ?? true, paymentIntentId: options?.paymentIntentId, isPrimaryInvoiceGap: Boolean(options?.primaryInvoiceGap) }) });
+    // ALP-1225: a share's own invoice also depends on its change's marks, so it takes the change's key too.
+    const lockedAnchorIds = shortfallReviewTaskId && bookingModificationId ? [...billedChangeIds, bookingModificationId] : billedChangeIds;
+    await lockSupplementaryInvoiceAnchors(tx, { bookingId, billedChangeIds: lockedAnchorIds, mayRecordUnnamedCapture: mayRecordUnnamedCapture({ recordPayment: options?.recordPayment ?? true, paymentIntentId: options?.paymentIntentId, isPrimaryInvoiceGap: Boolean(options?.primaryInvoiceGap) }) });
     // #4299 S1 (`INV-PAY-148`): a waiver retired this organiser extra whole before it was raised; nothing is owed, so no row raises it.
     if (organiserBilling && localModel === "BookingModification" && (await organiserExtraWaivedBeforeRaised(tx, localId))) {
       return { queueOperationId: null, outcome: "none" as XeroSupplementaryInvoiceEnqueueOutcome, refusedBy: "organiser-extra-waived" as const, message: "This organiser extra was waived whole before it was raised, so no invoice is queued." };
     }
 
     const attempts = await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds: billedChangeIds });
+    // ALP-1225: read under the keys a mark is written under, so one is seen here or waits for this.
+    const marked = await readOfficerMarkedMoney(tx, { localModel, changeIds: billedChangeIds }, attempts);
+    const officerMarkedMessage = (operationId: string) => {
+      logger.warn({ bookingId, localModel, localId, operationId, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued: an officer marked an earlier attempt for this booking change, so that part is theirs (ALP-1225)");
+      return OFFICER_MARKED_REASON(operationId);
+    };
 
     // ALP-1125: read before the links, because a send writes its row's outcome
     // and its link together: a row no longer active here has its link below.
@@ -377,9 +401,10 @@ async function enqueueSupplementaryInvoiceForAnchor(
         active.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE &&
         sameChanges(attempts.billedChangeIds(active), billedChangeIds);
       const covering = [active, ...otherActive].find((row) => attempts.covers(row, { localId, changeIds: billedChangeIds, cents: priceDiffCents + changeFeeCents }));
+      if (marked && !covering) return { queueOperationId: null, outcome: "officer-marked" as XeroSupplementaryInvoiceEnqueueOutcome, message: officerMarkedMessage(marked.operationId) };
       const raised =
         raisable && !covering
-          ? await restatePendingSupplementaryInvoiceAmount({
+          ? await restateQueuedSupplementaryInvoiceAmount(tx, {
               bookingModificationId: localId,
               // `localId` is the BOOKING id when no modification id was supplied, so
               // the model has to travel with it. Hard-coding `BookingModification`
@@ -389,7 +414,6 @@ async function enqueueSupplementaryInvoiceForAnchor(
               priceDiffCents,
               changeFeeCents,
               billedChangeIds,
-              store: tx,
             })
           : { restated: 0, alreadyCovering: 0 };
       // Raised, or already asking for at least this much: either way that invoice
@@ -420,6 +444,9 @@ async function enqueueSupplementaryInvoiceForAnchor(
       };
     }
 
+    // ALP-1225: before the links and an unanswered send. Once a part is the officer's, neither says this money may be queued.
+    if (marked) return { queueOperationId: null, outcome: "officer-marked" as XeroSupplementaryInvoiceEnqueueOutcome, message: officerMarkedMessage(marked.operationId) };
+
     if (attempts.links.length > 0) {
       // `short-sent`, not `covers-total`, and the caller acts on the difference.
       // The invoice has been SENT, so what it bills is whatever the payload said
@@ -449,6 +476,15 @@ async function enqueueSupplementaryInvoiceForAnchor(
         outcome: "short-in-flight" as XeroSupplementaryInvoiceEnqueueOutcome,
         message: NOT_QUEUED_MAY_BE_IN_XERO_REASON(maybeSent.id),
       };
+    }
+
+    // ALP-1225: beside a mark, a share goes alone only where all that was billed and marked before it is exactly the rest of the settled total.
+    if (shortfallReviewTaskId && bookingModificationId) {
+      const beside = await readOfficerMarkedMoney(tx, { localModel: "BookingModification", changeIds: [bookingModificationId] });
+      const settledTotalCents = options?.settledTotalCents ?? null;
+      if (beside && (settledTotalCents === null || beside.accountedCents !== settledTotalCents - (priceDiffCents + changeFeeCents))) {
+        return { queueOperationId: null, outcome: "officer-marked" as XeroSupplementaryInvoiceEnqueueOutcome, message: officerMarkedMessage(beside.operationId) };
+      }
     }
 
     // #4324 (`INV-PAY-144`): a change its kept late capture's own invoice bills gets no second invoice, paid or unpaid.
@@ -498,200 +534,15 @@ async function enqueueSupplementaryInvoiceForAnchor(
 }
 
 /**
- * #3170 (epic #2797): raise what an already-queued supplementary invoice will
- * bill, in place, instead of queueing a second one for the same booking edit.
- *
- * ONE EDIT, ONE ASK. A booking edit whose money could not be valued can raise TWO
- * review tasks, and an officer may settle both as money owed to the club. The
- * owner's 30 Aug 2026 decision on #3170 is that both contribute to a single
- * request for the total, so the Xero leg has to move with it: the supplementary
- * invoice must bill $230, not $200 and then $30.
- *
- * QUEUEING THE SECOND ONE DOES NOT WORK, which is why this exists rather than a
- * second `enqueueXeroSupplementaryInvoiceOperation` call.
- * `enqueueXeroSupplementaryInvoiceOperation` refuses an anchor that already has
- * an active `SUPPLEMENTARY_INVOICE` link and returns a message rather than an
- * error, so the second share would be dropped in silence; and where it did NOT
- * refuse, the club would send two invoices for one edit while the member's card
- * is asked for one combined figure.
- *
- * ONLY OPERATIONS THAT HAVE NOT RUN. PENDING and WAITING_PAYMENT are the two
- * states in which nothing has reached Xero yet, so restating the amount changes
- * what will be billed rather than contradicting what was. An operation in any
- * other state - RUNNING, SUCCEEDED, FAILED - is left alone, and the caller's
- * pre-claim refusal (`REVIEW_CHARGE_REQUEST_CLOSED_MESSAGE`) is what stops a
- * share reaching an ask that has already gone out.
- *
- * THE STATUS FILTER IS ON THE READ **AND** ON THE WRITE (#3170 fix round, F3).
- * It was on the read alone, which is a check-then-act: an operation that left
- * PENDING between the two statements was rewritten anyway, contradicting the
- * paragraph above. The write is now an `updateMany` carrying the same status
- * predicate, so a row that has moved on matches nothing and is counted as not
- * restated.
- *
- * THE STATUS GUARD ONLY MEANS ANYTHING BECAUSE THE WORKER RE-READS AFTER ITS
- * CLAIM (#3170 fix round, F1). The guard alone was not enough and the gap was
- * not the one previously documented here. `processQueuedXeroOutboxOperations`
- * loaded each operation's `requestPayload` in its SCAN and claimed the row only
- * when the loop reached it - one Xero round trip per row later. In that window
- * the row is still PENDING, so a restate MATCHES and WRITES and honestly reports
- * `restated: 1`, while the send that follows uses the scanned figure. Its caller
- * then returns early believing the combined total is billed. On the
- * internet-banking route, where the supplementary invoice IS the ask, that
- * invoiced $200 of a $230 edit and left the $30 recorded nowhere. The worker now
- * re-reads the payload after the claim commits, so a restate either lands and is
- * sent, or matches nothing and reports `restated: 0`. There is no third outcome.
- *
- * WHAT IS STILL NOT GUARANTEED, STATED RATHER THAN IMPLIED: that a restate can
- * always land at all. Once the worker has claimed the row it is RUNNING, and
- * once the invoice exists the anchor carries an active `SUPPLEMENTARY_INVOICE`
- * link; a share settled after either point meets an ask that has left the
- * building. This function reports `restated: 0` and `alreadyCovering: 0`, the
- * caller falls through to the ordinary enqueue, and the enqueue refuses to queue
- * a second invoice behind the first. That refusal is correct - two invoices for
- * one edit is the failure this whole round exists to remove - but it is not
- * free: the invoice bills the earlier figure, and the club has to collect the
- * difference by hand. The settlement path therefore reads the enqueue's own
- * verdict and writes an audit row when the ask is short
- * (`recordUncollectedEditReviewChargeShare`, leg `xero-invoice`), which is the
- * only reason this residual is a recoverable shortfall rather than lost money.
- *
- * IT NEVER LOWERS AN ASK. The combined total is derived from settled shares and
- * a settled share is terminal, so the figure only ever grows and a SMALLER one is
- * always the older answer. Two settlements racing can compute their totals in
- * either order, so without this comparison the stale run's restate could land
- * last and take a queued $230 invoice back down to $200 - and its caller would
- * then return early, having "restated", so nothing re-queued the difference. An
- * operation already asking for at least this much is counted in
- * `alreadyCovering` instead: nothing is written, and the caller still knows not
- * to queue a second invoice behind it.
- *
- * NOR ONE THAT MAY HAVE BEEN SENT (ALP-1154, `INV-PAY-183`): a raise would send
- * it again under a new key. It is left as it is, and counted in neither.
- *
- * The correlation key moves with the amount, because it is built FROM the amount:
- * leaving it stale would let a later enqueue for the new total find no match and
- * queue a duplicate.
- *
- * Returns how many operations this raised and how many already asked for at least
- * this much. `restated + alreadyCovering === 0` means "nothing is queued for this
- * edit", which is the FIRST share's ordinary answer and tells the caller to
- * enqueue normally.
+ * `restateQueuedSupplementaryInvoiceAmount` for every caller but the enqueue,
+ * after its commit. It takes the changes' keys itself, in a short transaction of
+ * its own, so an officer's mark and a raise cannot cross (ALP-1225).
  */
-export async function restatePendingSupplementaryInvoiceAmount({
-  bookingModificationId,
-  localModel = "BookingModification",
-  priceDiffCents,
-  changeFeeCents,
-  billedChangeIds = [bookingModificationId],
-  store = prisma,
-}: {
-  bookingModificationId: string;
-  /**
-   * The anchor's model, because `localId` alone does not identify a row.
-   *
-   * Defaults to `BookingModification`, which is every edit-review caller and was
-   * the hard-coded value. It is a parameter because
-   * `enqueueXeroSupplementaryInvoiceOperation` also anchors on the BOOKING when
-   * no modification id is supplied: passing that booking id under a hard-coded
-   * `BookingModification` matched nothing by construction, so the enqueue's own
-   * docblock claim that a queued operation asking for LESS is raised was false
-   * on exactly that branch - quietly, because "nothing matched" and "nothing
-   * needed raising" return the same zeroes.
-   *
-   * `ManualRefundTask` is #3193's second ask. A raise there is only ever a
-   * no-op: a settled share is a terminal, fixed figure, so a repeat arrives with
-   * the amount already queued and is counted as `alreadyCovering`. It is passed
-   * through rather than special-cased because the enqueue's decision is one
-   * decision for all three anchors, and a carve-out would be a second answer to
-   * the same question.
-   */
-  localModel?: XeroSupplementaryInvoiceAnchorModel;
-  priceDiffCents: number;
-  changeFeeCents: number;
-  /** ALP-1125: the changes the amount is for. A row that bills others too is never raised, nor read as covering it. */
-  billedChangeIds?: readonly string[];
-  /**
-   * The enqueue calls this from INSIDE its advisory-locked transaction, so the
-   * raise and the decision not to queue a second invoice are one atomic act.
-   * Every other caller runs post-commit on the module client.
-   */
-  store?: Prisma.TransactionClient | typeof prisma;
-}): Promise<{ restated: number; alreadyCovering: number }> {
-  // #3947: the one read, shared with the review charge's route chooser.
-  const operations = await store.xeroSyncOperation.findMany({
-    where: restatableSupplementaryInvoiceOperationsWhere({
-      localModel,
-      localId: bookingModificationId,
-    }),
+export async function restatePendingSupplementaryInvoiceAmount(restate: SupplementaryInvoiceRestate): Promise<{ restated: number; alreadyCovering: number }> {
+  return prisma.$transaction(async (tx) => {
+    await lockSupplementaryInvoiceAnchors(tx, { bookingId: "", billedChangeIds: restate.billedChangeIds ?? [restate.bookingModificationId], mayRecordUnnamedCapture: false });
+    return restateQueuedSupplementaryInvoiceAmount(tx, restate);
   });
-
-  // The SAME shape the enqueue mints, prefix included: it derives the prefix
-  // from the anchor's model, so restating a Booking-anchored operation under a
-  // `booking-mod` prefix would leave the row describing an anchor it does not
-  // have. #3193 collapsed the three copies of that shape into one mint rather
-  // than adding a fourth anchor to each of them (`INV-SSOT`).
-  const correlationKey = buildXeroSupplementaryInvoiceKey({
-    localModel,
-    localId: bookingModificationId,
-    priceDiffCents,
-    changeFeeCents,
-  });
-
-  const requestedNetCents = priceDiffCents + changeFeeCents;
-  const attempts = operations.length > 0 ? await readSupplementaryInvoiceAttempts(store, { localModel, changeIds: billedChangeIds }) : null;
-  let restated = 0;
-  let alreadyCovering = 0;
-  for (const operation of operations) {
-    const payload = supplementaryInvoicePayload(operation.requestPayload);
-    if (!payload || !sameChanges(billedChangeIdsOfPayload(bookingModificationId, payload), billedChangeIds)) continue;
-    // What the queued invoice would BILL (`supplementaryInvoiceBilledCents`, the
-    // one reading of it). Comparing the net rather than one component is what
-    // makes "never lower" mean what it says on a queued row carrying a change
-    // fee. An unreadable row bills nothing, so it is raised to this total.
-    const queuedNetCents = supplementaryInvoiceBilledCents(operation.requestPayload) ?? 0;
-    if (queuedNetCents >= requestedNetCents) {
-      // Already asking for at least this much: an exact replay, or a stale,
-      // smaller total arriving after a larger one. Neither may write.
-      alreadyCovering += 1;
-      continue;
-    }
-    if (!attempts || queuedRowMayHaveBeenSent(operation, attempts.rows)) continue;
-    // `updateMany` rather than `update`, carrying the same status predicate the
-    // read used: an operation the outbox claimed between the two statements
-    // matches nothing and is left exactly as the worker found it.
-    const raised = await store.xeroSyncOperation.updateMany({
-      where: {
-        id: operation.id,
-        status: { in: [...RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES] },
-        // The whole request it read: not one a supersession moved since (#3403, C1), nor one claimed, sent and given back since (ALP-1154).
-        requestPayload: sameStoredRequest(operation.requestPayload),
-      },
-      data: {
-        requestPayload: {
-          ...payload,
-          priceDiffCents,
-          changeFeeCents,
-        } as Prisma.InputJsonValue,
-        idempotencyKey: correlationKey,
-        correlationKey,
-      },
-    });
-    if (raised.count === 1) restated += 1;
-  }
-
-  return { restated, alreadyCovering };
-}
-
-/** The operation's payload as an object, or `null` if it is not one. */
-export function supplementaryInvoicePayload(
-  requestPayload: Prisma.JsonValue | null,
-): Record<string, unknown> | null {
-  return requestPayload &&
-    typeof requestPayload === "object" &&
-    !Array.isArray(requestPayload)
-    ? (requestPayload as Record<string, unknown>)
-    : null;
 }
 
 /** #4299: the edit queues its organiser invoice in its own transaction. */
