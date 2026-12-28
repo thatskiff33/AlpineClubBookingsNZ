@@ -62,6 +62,7 @@ import {
 } from "@/lib/booking-modify";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
+import { readNightsFreedByEdit, type FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import { creditGiveBackHistory } from "@/lib/booking-credit-give-back-marker";
 import type { SupersededPrimaryPaymentIntent } from "@/lib/booking-payment-cleanup";
 import {
@@ -173,6 +174,8 @@ export type RemoveBookingGuestResult = {
   // #1372: this removal newly dropped a paid (capacity-holding) booking into the
   // blocked minors-only review state, so the route should alert admins.
   minorsOnlyReviewNewlyFlagged: boolean;
+  /** ALP-1219: the nights a bed came free, for the waitlist pass after commit. */
+  freedNights: FreedBookingNights | null;
 };
 
 type RemovalReviewUpdate = {
@@ -1071,6 +1074,7 @@ export async function removeBookingGuestInTransaction({
     zeroDollarAutoPaid: lifecycle.zeroDollarAutoPaid,
     supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
     minorsOnlyReviewNewlyFlagged,
+    freedNights: await readNightsFreedByEdit(tx, booking, today),
   };
 }
 

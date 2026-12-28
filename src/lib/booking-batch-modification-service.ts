@@ -40,6 +40,8 @@ import {
 // Imported directly, not through the barrel: route tests mock the barrel whole.
 import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
+import { readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
+import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 // Pure readers of the request, imported from their home rather than the barrel
 // so a test that stubs the barrel's pipeline still reads the request for real.
 import {
@@ -114,7 +116,7 @@ import {
   type XeroLockDateFacts,
 } from "@/lib/xero-period-lock-guard";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
-import { noticeMemberGuestRowsAdded, noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
+import { noticeEditWithdrawnMemberGuests, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   matchMemberGuestNotificationRows,
@@ -2089,6 +2091,7 @@ export async function modifyBookingBatch({
               ? ("REQUEST_CANCELLED" as const)
               : ("TAKEN_OFF" as const),
         })),
+      freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
     } satisfies BatchModificationTransactionResult;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
@@ -2098,7 +2101,7 @@ export async function modifyBookingBatch({
   // mode it runs immediately below, exactly as before. In tx-mode the caller
   // owns the commit, so it is handed back as `deferredPostCommit` — no provider
   // call fires inside the still-open approval transaction.
-  const runPostCommit = async (): Promise<BatchModificationResponse> => {
+  const runAfterCommitSteps = async (): Promise<BatchModificationResponse> => {
     // #2576 §7/§8, FIRST. The edit reconciled the account's other bookings inside
     // the transaction; where an officer's edit took cover away, the bounded
     // re-evaluation committed with it as a queue row. Draining it here is the
@@ -2118,18 +2121,8 @@ export async function modifyBookingBatch({
       actor: memberGuestActor,
     });
 
-    // MG4 (#2309): and the other direction, on the same rules. Grouped by context
-    // so each reader gets the sentence that matches what actually happened to
-    // them, rather than one message covering both.
-    for (const context of ["REQUEST_CANCELLED", "TAKEN_OFF"] as const) {
-      await noticeMemberGuestsWithdrawn({
-        bookingId,
-        targetMemberIds: result.withdrawnMemberGuests
-          .filter((entry) => entry.context === context)
-          .map((entry) => entry.targetMemberId),
-        context,
-      });
-    }
+    // MG4 (#2309): and the other direction, on the same rules.
+    await noticeEditWithdrawnMemberGuests({ bookingId, withdrawn: result.withdrawnMemberGuests });
 
     await drainSupersededPrimaryIntents({
       bookingId,
@@ -2180,6 +2173,10 @@ export async function modifyBookingBatch({
       stripeRefundId: refund.stripeRefundId ?? null,
     };
   };
+
+  // ALP-1219: last, so no payment step waits for the pass's lock, and even when a step throws.
+  const runPostCommit = () =>
+    runAfterCommitSteps().finally(() => startWaitlistPassForFreedNights(bookingId, result.freedNights, format));
 
   if (callerTx) {
     // tx-mode: the caller owns the commit. The modification is already applied in

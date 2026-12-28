@@ -81,6 +81,7 @@ const h = vi.hoisted(() => {
     loggerWarn: vi.fn(),
     loggerInfo: vi.fn(),
     queueXero: vi.fn(async () => ({})),
+    processWaitlist: vi.fn(async (...args: unknown[]) => void args),
     mint: vi.fn(async (params: Record<string, unknown>) => {
       void params;
       return { additionalPaymentClientSecret: undefined, additionalPaymentIntentId: undefined };
@@ -126,6 +127,7 @@ vi.mock("@/lib/adult-member-hosting-review", () => ({
 vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
   settleHostingCoverageAfterCommit: h.settleHostingCoverage,
 }));
+vi.mock("@/lib/waitlist", () => ({ processWaitlistForDates: h.processWaitlist }));
 vi.mock("@/lib/audit", () => ({ logAudit: h.logAudit }));
 vi.mock("@/lib/xero-booking-edit-settlement", () => ({ queueXeroBookingEditSettlement: h.queueXero }));
 // #3954: the after-commit step that cancels the asks a removal retired and
@@ -1520,6 +1522,74 @@ describe("#3809: a decline or expiry that lowers the price reaches Xero", () => 
       });
     }
     expect(h.queueXero).not.toHaveBeenCalled();
+  });
+});
+
+describe("ALP-1219: a decline or expiry offers the freed bed to the waitlist", () => {
+  const freedNights = {
+    checkIn: new Date("2026-08-20T00:00:00.000Z"),
+    checkOut: new Date("2026-08-22T00:00:00.000Z"),
+    lodgeId: "lodge-1",
+  };
+  const finalise = (outcome: Parameters<typeof finaliseMemberGuestConsentTransition>[0]["outcome"]) =>
+    finaliseMemberGuestConsentTransition({
+      format: CLUB_FORMAT_TEST,
+      bookingId: BOOKING,
+      guestId: GUEST,
+      targetMemberId: TARGET,
+      outcome,
+      actorMemberId: null,
+    });
+
+  beforeEach(() => {
+    h.removeGuest.mockImplementation(async ({ guestId }: { guestId: string }) => {
+      world().guests.delete(guestId);
+      return removalResult({ freedNights });
+    });
+  });
+
+  it("MUTATION: a decline starts one pass, and only once the decline is saved", async () => {
+    const outcome = await respondToMemberGuestConsent({
+      format: CLUB_FORMAT_TEST,
+      bookingId: BOOKING,
+      guestId: GUEST,
+      actorMemberId: TARGET,
+      action: "DECLINE",
+      now: NOW,
+      delegateResolver: acceptDelegate,
+    });
+    expect(h.processWaitlist).not.toHaveBeenCalled();
+    await finalise(outcome);
+    expect(h.processWaitlist).toHaveBeenCalledExactlyOnceWith(freedNights, CLUB_FORMAT_TEST);
+  });
+
+  it("MUTATION: an expiry starts one pass, and its failure stops nothing after it", async () => {
+    h.processWaitlist.mockRejectedValueOnce(new Error("waitlist down"));
+    const outcome = await expireMemberGuestConsent({ format: CLUB_FORMAT_TEST, guestId: GUEST, now: NOW, yearEndMonth: 3 });
+    await finalise(outcome);
+    expect(h.processWaitlist).toHaveBeenCalledExactlyOnceWith(freedNights, CLUB_FORMAT_TEST);
+    expect(h.queueXero).toHaveBeenCalledTimes(1);
+  });
+
+  const declined = { outcome: "DECLINED", removed: true, creditCents: 0, freedNights } as const;
+
+  it("MUTATION: the pass starts after the steps that settle the removal", async () => {
+    await finalise({ ...declined, askRetirement: removalResult({}) as never });
+    expect(h.mint).toHaveBeenCalledTimes(1);
+    expect(h.processWaitlist.mock.invocationCallOrder[0]).toBeGreaterThan(h.mint.mock.invocationCallOrder[0]!);
+  });
+
+  it("MUTATION: a later step that throws does not lose the pass", async () => {
+    h.settleHostingCoverage.mockRejectedValueOnce(new Error("drain down"));
+    await expect(finalise(declined)).rejects.toThrow("drain down");
+    expect(h.processWaitlist).toHaveBeenCalledExactlyOnceWith(freedNights, CLUB_FORMAT_TEST);
+  });
+
+  it("an approval, a blocked removal and a lost race start none", async () => {
+    await finalise({ outcome: "APPROVED" });
+    await finalise({ outcome: "ALREADY_RESOLVED" });
+    await finalise({ outcome: "BLOCKED", status: "EXPIRED", reason: "LAST_GUEST", message: "Last guest" });
+    expect(h.processWaitlist).not.toHaveBeenCalled();
   });
 });
 

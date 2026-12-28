@@ -326,6 +326,25 @@ its transaction-start retry attempts, recorded before its next step, and throws
 cannot lose the failure and the failure itself is never retried: the reverts are
 committed, and a retried sweep would find nothing left to re-offer.
 
+**An edit that frees a bed starts one offer pass after it commits** (ALP-1219).
+The guest removal and batch edit services read the booking back as the last read
+of their own transaction, under the locks they already hold. For a booking that
+held beds before the edit, they compare the beds it needs on each night before
+and after (`readNightsFreedByEdit`); a status that stops holding beds frees none
+by itself. When a kept night lies between freed ones, the answer names each run
+of freed nights and the pass considers only entries that want one of them. The
+answer leaves the transaction with the result. After the commit the caller hands
+it to `startWaitlistPassForFreedNights`: the guest DELETE route, the end of a
+declined or lapsed member-guest request, and the batch edit's after-commit step,
+which a caller that owns the transaction runs as `deferredPostCommit`. The pass
+is the `processWaitlistForDates` transaction above, not awaited, with a failure
+only logged, as on the cancel and date-change paths. It starts last, in a
+`finally`: the edit's own payment steps take the global key first, and one that
+throws does not lose the pass. It never runs inside the edit's transaction, so
+it never waits on a key its own edit holds. A replayed removal finds no guest,
+and a replayed edit frees nothing, so neither starts one. No key, tier, order,
+guarded claim or budget changed.
+
 #### The waitlist offer window's restart (#5433)
 
 `restartWaitlistOfferWindow` (`waitlist-offer-window-restart.ts`,

@@ -1,0 +1,96 @@
+import type { Prisma } from "@prisma/client";
+import { collapseNightRuns } from "@/lib/bed-allocation-board-window";
+import { countActiveGuestsForNight, type GuestStayRange } from "@/lib/booking-guest-stay-ranges";
+import { bookingHoldsCapacity } from "@/lib/booking-status";
+import { eachDateOnlyInRange, formatDateOnly } from "@/lib/date-only";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
+import type { FreedNightRange } from "@/lib/waitlist-queue";
+
+/**
+ * Which nights an edit to a booking freed a bed on (ALP-1219).
+ *
+ * The rule for guest removal and the batch edit: it compares the beds the
+ * booking had on each night before the edit with those after. The date-change
+ * and date-shift paths do not use it: they send the whole old stay, as a
+ * cancellation does.
+ *
+ * Limit: it does not know the lodge's custodians. Removing a guest who is also
+ * the custodian that night frees no bed, but starts a pass. The pass counts the
+ * custodian's bed itself, so it offers nothing the lodge does not have.
+ */
+
+/** What an edit frees, in the shape the offer pass takes (`checkOut` is a departure day). */
+export type FreedBookingNights = FreedNightRange & { lodgeId: string | null };
+
+type BookedParty = { checkIn: Date; checkOut: Date; wholeLodgeHold: boolean; guests: GuestStayRange[] };
+type EditedBooking = BookedParty & { lodgeId: string | null; status: string; adminCapacityHoldAt: Date | null };
+
+/** The beds a booking needs on one night. A whole-lodge hold needs every bed. */
+function bedsNeededOnNight(booking: BookedParty, night: Date): number {
+  if (night < booking.checkIn || night >= booking.checkOut) return 0;
+  return booking.wholeLodgeHold ? Infinity : countActiveGuestsForNight(booking.guests, night, booking);
+}
+
+/**
+ * The freed nights as one range, or null when none was freed. When a night the
+ * booking kept lies between them, `runs` names each unbroken run, so the pass
+ * passes over people who wait only for a night this edit did not free.
+ *
+ * A night before the club's `today` is not counted: nobody can be offered it.
+ *
+ * Only a booking that held beds before the edit can free one. Whether it still
+ * holds them after is left out on purpose: an edit can move an unpaid booking to
+ * a status that holds none (a corrected name does), and its guests still need
+ * their beds. Only a night with fewer guests counts.
+ */
+export function nightsFreedByEdit(
+  before: EditedBooking,
+  after: BookedParty,
+  { isRequestConverted, today }: { isRequestConverted: boolean; today: Date },
+): FreedBookingNights | null {
+  const heldBeds = bookingHoldsCapacity({
+    status: before.status,
+    isRequestConverted,
+    hasAdminCapacityHold: before.adminCapacityHoldAt != null,
+  });
+  if (!heldBeds) return null;
+  const freed = eachDateOnlyInRange(before.checkIn, before.checkOut).filter(
+    (night) => night >= today && bedsNeededOnNight(after, night) < bedsNeededOnNight(before, night),
+  );
+  const runs = collapseNightRuns(freed.map(formatDateOnly)).map(({ firstNight, lastNight }) => {
+    const { stayStart, stayEnd } = deriveStayEnvelopeFromNightKeys([firstNight, lastNight])!;
+    return { checkIn: stayStart, checkOut: stayEnd };
+  });
+  if (runs.length === 0) return null;
+  return {
+    checkIn: runs[0]!.checkIn,
+    checkOut: runs.at(-1)!.checkOut,
+    lodgeId: before.lodgeId,
+    ...(runs.length > 1 && { runs }),
+  };
+}
+
+/**
+ * Read what an edit freed, inside its transaction and after its last write.
+ *
+ * `before` is the booking as the edit read it under its locks. The caller hands
+ * the answer to `startWaitlistPassForFreedNights` once the edit has committed.
+ */
+export async function readNightsFreedByEdit(
+  tx: Prisma.TransactionClient,
+  before: EditedBooking & { id: string },
+  today: Date,
+): Promise<FreedBookingNights | null> {
+  const after = await tx.booking.findUnique({
+    where: { id: before.id },
+    select: {
+      checkIn: true,
+      checkOut: true,
+      wholeLodgeHold: true,
+      originBookingRequest: { select: { id: true } },
+      guests: { select: { stayStart: true, stayEnd: true, nights: { select: { stayDate: true } } } },
+    },
+  });
+  if (!after) return null;
+  return nightsFreedByEdit(before, after, { isRequestConverted: after.originBookingRequest != null, today });
+}

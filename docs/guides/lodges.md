@@ -130,9 +130,9 @@ When you select **Activate**, the queue uses the original join times again.
 
 Activating does not itself send offers, even if a bed came free while the lodge
 was closed. The next one usually goes out when a booking for those nights is
-cancelled. Removing a guest, or shortening a stay in the booking editor, does
-not send one. So after you activate a lodge, check its
-[waitlist](waitlist.md) for people whose dates now have beds.
+cancelled or edited so that a bed comes free
+([What sends an offer](waitlist.md#what-sends-an-offer)). So after you activate
+a lodge, check its [waitlist](waitlist.md) for people whose dates now have beds.
 
 Deactivating does not withdraw an offer already sent. Someone waitlisted at
 this lodge can still accept it until it expires. Someone offered this lodge as
