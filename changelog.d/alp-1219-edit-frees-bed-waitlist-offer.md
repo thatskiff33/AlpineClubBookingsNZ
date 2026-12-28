@@ -5,6 +5,6 @@
   an offer as soon as the edit is saved. The same happens when a member added as
   a guest declines, or does not answer in time, and is taken off the booking.
 
-  An edit that frees no bed sends nothing, and a problem with the offer never
+  An edit that takes nobody off a night sends nothing, and a problem with the offer never
   undoes the edit. The [waitlist guide](../docs/guides/waitlist.md#what-sends-an-offer)
   lists what sends an offer and what still does not.

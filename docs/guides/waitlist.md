@@ -109,8 +109,9 @@ which by definition that booking is not. See
 ### What sends an offer
 
 You do not send offers from this page. When a bed comes free, the first entry in
-the queue whose whole stay now fits is offered it. One change makes at most one
-offer, even if it frees several beds. These changes look for someone to offer:
+the queue whose whole stay now fits is offered it. One change to a booking makes
+at most one offer, even if it frees several beds. When one save moves several
+linked bookings, each of them can make its own. These changes look for someone to offer:
 
 - a booking is cancelled, or its dates are moved;
 - a booking is edited so that it needs fewer beds on any night: a guest is
@@ -119,7 +120,7 @@ offer, even if it frees several beds. These changes look for someone to offer:
   off the booking;
 - an unpaid booking loses its place, or an earlier offer lapses.
 
-An edit that frees no bed, such as correcting a name, sends nothing. The booking
+An edit that takes nobody off a night, such as correcting a name, sends nothing. The booking
 is saved before anyone is offered the bed, so a problem with the offer never
 undoes the edit.
 
