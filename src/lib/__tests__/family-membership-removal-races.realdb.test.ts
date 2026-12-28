@@ -571,7 +571,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     expect(await prisma.familyGroup.findUniqueOrThrow({ where: { id: GROUP }, select: { billingMembershipId: true } })).toEqual({ billingMembershipId: null });
   });
 
-  describe.each(["partner claim", "ADULT_INVITE", "ADULT_REQUEST", "CHILD_REQUEST", "GROUP_CREATE"] as const)("%s into a new family", (door) => {
+  describe.each(["partner claim", "ADULT_INVITE", "JOIN_REQUEST", "ADULT_REQUEST", "CHILD_REQUEST", "GROUP_CREATE"] as const)("%s into a new family", (door) => {
     let cancel: () => Promise<unknown>;
     let join: () => Promise<number>;
 
@@ -592,14 +592,14 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
         await requestToFamily({ type: door, invitedMemberId: ADULT });
         join = acceptInvitation;
       } else {
-        const creating = door === "GROUP_CREATE";
+        const requesterJoins = door === "GROUP_CREATE" || door === "JOIN_REQUEST";
         await prisma.familyGroupJoinRequest.create({ data: {
-          id: REQUEST, familyGroupId: GROUP, requesterId: creating ? ADULT : PARENT, type: door,
+          id: REQUEST, familyGroupId: GROUP, requesterId: requesterJoins ? ADULT : PARENT, type: door,
         } });
         const { reviewAdminFamilyGroupRequest } = await import("@/lib/admin-family-group-requests-service");
         join = async () => (await reviewAdminFamilyGroupRequest({
           adminMemberId: OFFICER,
-          data: { requestId: REQUEST, action: "approve", linkedMemberId: creating ? undefined : ADULT, notifyMember: false },
+          data: { requestId: REQUEST, action: "approve", linkedMemberId: requesterJoins ? undefined : ADULT, notifyMember: false },
         })).init?.status ?? 200;
       }
     });
