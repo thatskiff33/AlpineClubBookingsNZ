@@ -23,10 +23,7 @@ import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload
 import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";
 import { readCanonicalRefundNoteField, refundNoteKeyAfterVoidParts, refundRequestOwnNotes, type RefundNoteKeyScope, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
-import {
-  XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE,
-  XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE,
-} from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE, XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { resolveRefundNoteCreditedInvoice } from "@/lib/refund-note-credited-invoice";
 import {
   readResolvedRefundCreditNoteCoverage,
@@ -341,8 +338,7 @@ export async function createXeroCreditNote(
   const cardRefundId = options?.paidAnotherWayTaskId ? null : options?.cardRefundId ?? null;
 
   if (isDeltaMode) {
-    // #3880: no other run on this payment between its coverage read and its record.
-    await assertNoRefundCreditNoteInFlight(paymentId, [queuedOperationId, options?.requeueOperationId]);
+    await assertNoRefundCreditNoteInFlight(paymentId, [queuedOperationId, options?.requeueOperationId]); // #3880: no other run on this payment between its coverage read and its record.
     await assertNoUnansweredRefundNote(paymentId, options?.requeueOperationId); // ALP-1198 (`INV-INT-058`): second, so one of the two sees every other note.
     // Per-delta refunds (#1162): a payment refunded in steps has one active note
     // per delta. Skip only when an existing note already covers this watermark;

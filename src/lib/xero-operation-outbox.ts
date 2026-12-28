@@ -66,8 +66,6 @@ import { isAppliedCreditRemovalPayload, runAppliedCreditRemovalOperation } from 
 import { outboxScanLeavesAwaitingOwnNote, OWN_NOTE_EXPECTED_KEY } from "@/lib/unpaid-ask-billed-offset-order";
 import {
   findResolvedBookingInvoiceCreate,
-  findResolvedSiblingSince,
-  resolvedSiblingCopySkippedPayload,
   readResolvedRefundCreditNoteCoverage,
   sumRefundCreditNoteCoverageCents,
 } from "@/lib/xero-resolved-in-xero-fences";
@@ -79,9 +77,8 @@ import { isStripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
 import { runStripeXeroPostingOperation } from "@/lib/xero-stripe-provider-postings";
 import { recordAdditionalCaptureReceipt } from "@/lib/additional-capture-xero-receipt";
 import { outboxScanSpacesWaitingReceipts } from "@/lib/additional-capture-receipt-gate";
-import { XeroRefundCreditNoteUnansweredError } from "@/lib/xero-applied-credit-operation-serialization";
 import { scanSpacesRefundNotesAwaitingResolve } from "@/lib/xero-refund-note-in-flight";
-import { findUnansweredCreateHolding, unansweredCopySkippedPayload } from "@/lib/xero-unanswered-write";
+import { closeCopyOfHeldDocument } from "@/lib/xero-outbox-held-copy";
 import { scanSpacesTaxCategoriesAwaitingMapping, xeroOutboxWaitOf } from "@/lib/xero-tax-category-hold";
 import { organisationContactDetailsOrganisationId, XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE } from "@/lib/organisation-contact-details-payload";
 import { syncOrganisationContactDetails } from "@/lib/organisation-xero-contact-details";
@@ -2165,22 +2162,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
     const payload = claimedPayload ?? scannedPayload;
     const claimedRequest = claimedPayload ? claimedOperation!.requestPayload : scannedPayload ? queuedOperation.requestPayload : null;
 
-    // ALP-1198 (`INV-INT-058`): an earlier create Xero never answered. Read BEFORE the
-    // resolve below, so one resolved between the two reads still closes this copy.
-    const unanswered = await findUnansweredCreateHolding(queuedOperation);
-
-    // #3635 round 4 (review N3, `INV-INT-025`): a copy queued before an
-    // officer resolved a sibling for the same document is stale - the
-    // hand-made document stands for it. Closed CANCELLED, before any Xero call.
-    const resolvedSibling = await findResolvedSiblingSince(queuedOperation);
-    if (resolvedSibling) {
-      await completeXeroSyncOperation(claimed, { status: "CANCELLED", responsePayload: resolvedSiblingCopySkippedPayload(resolvedSibling.id) });
-      result.skipped += 1;
-      continue;
-    }
-    // A copy of a document that may already be in Xero is never sent. A refund note waits instead, below.
-    if (unanswered && !unanswered.refundNoteOf) {
-      await completeXeroSyncOperation(claimed, { status: "CANCELLED", responsePayload: unansweredCopySkippedPayload(unanswered.id) });
+    const heldBack = await closeCopyOfHeldDocument(queuedOperation, claimed);
+    if (heldBack === "closed") {
       result.skipped += 1;
       continue;
     }
@@ -2196,7 +2179,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
     let outcomeClaim: XeroOperationClaim = claimed;
 
     try {
-      if (unanswered?.refundNoteOf) throw new XeroRefundCreditNoteUnansweredError(unanswered.refundNoteOf, unanswered.id);
+      if (heldBack) throw heldBack;
       if (
         payload?.queueType === XERO_OUTBOX_ENTRANCE_FEE_TYPE &&
         queuedOperation.localId &&

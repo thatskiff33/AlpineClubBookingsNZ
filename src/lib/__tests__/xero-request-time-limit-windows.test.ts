@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC } from "@/lib/xero-api-client";
-import { XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
+import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
 import { STALE_RUNNING_XERO_OPERATION_MINUTES } from "@/lib/xero-stale-operations";
 import { XERO_CREATE_TIME_LIMIT_MS } from "@/lib/xero-supplementary-invoice-attempts";
 import { WEBHOOK_PROCESSING_LEASE_MINUTES } from "@/lib/webhook-processing-lease";

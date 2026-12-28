@@ -30,6 +30,10 @@ import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-cod
  */
 export const XERO_REQUEST_TIME_LIMIT_MS = 60_000;
 
+/** How many times `withXeroRetry` sends a rate-limited call again, and the longest it waits each time. */
+export const DEFAULT_XERO_MAX_RETRIES = 3;
+export const DEFAULT_XERO_MAX_WAIT_SEC = 120;
+
 interface LimitScope {
   /** Aborts at this limit, or at a longer one's around it if that passes first. */
   signal: AbortSignal;

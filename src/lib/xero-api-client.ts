@@ -40,7 +40,7 @@ import {
 import { markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
 import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
-import { installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
+import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
 import { createXeroClient } from "./xero-oauth";
 import {
   XERO_TOKEN_REFRESH_LEASE_MS,
@@ -57,9 +57,6 @@ import {
 // ---------------------------------------------------------------------------
 
 const DEFAULT_XERO_TRANSIENT_MAX_RETRIES = 1;
-/** How many times a rate-limited call goes again, and the longest it waits each time (ALP-1198: the lease test reads both). */
-export const DEFAULT_XERO_MAX_RETRIES = 3;
-export const DEFAULT_XERO_MAX_WAIT_SEC = 120;
 const XERO_TRANSIENT_FAILURE_COOLDOWN_SEC = 120;
 
 // Xero tokens expire after 30 minutes; refresh 10 minutes early
@@ -660,8 +657,7 @@ export async function callXeroApi<T>(
  * Retry wrapper for Xero API calls with rate-limit and transient failure handling.
  * - On daily limit: throws XeroDailyLimitError immediately (no point waiting hours).
  * - On minute/app limit: waits Retry-After seconds (capped at maxWaitSec) and retries.
- * - On transient Xero/server failures: retries with a short capped exponential backoff.
- * - On no answer: each try is ended on the wire at `XERO_REQUEST_TIME_LIMIT_MS` (ALP-1198) and is not retried here.
+ * - On transient Xero/server failures: retries with a short capped exponential backoff. One not answered within `XERO_REQUEST_TIME_LIMIT_MS` is ended on the wire and not retried here (ALP-1198).
  */
 export async function withXeroRetry<T>(
   fn: () => Promise<T>,
