@@ -26,13 +26,14 @@
  * saved is re-driven through the create's "invoice already exists" exit, which
  * re-runs the check from the stored figures alone
  * ({@link recheckPrimaryInvoiceWorthGap}). A gap whose own invoice is queued on
- * its anchors is not queued again, and a task already raised is not raised again.
+ * its anchors is not queued again, and one a treasurer was ever told of is not
+ * queued at all (ALP-1257).
  */
 import { PaymentSource } from "@prisma/client";
 import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
-import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
+import { findPrimaryInvoiceReviewTask, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
   primaryInvoiceReplayCutoff,
@@ -59,12 +60,7 @@ import {
 import { unallocatedAppliedCents } from "@/lib/xero-applied-credit-ledger-state";
 import { isCreditOnlyCardPayment } from "@/lib/credit-only-card-payment";
 import { enqueueXeroSupplementaryInvoiceOperation } from "@/lib/xero-supplementary-invoice-enqueue";
-import {
-  attributeGapCash,
-  readCapturedStripeCash,
-  readReceiptClaimedIntents,
-  readSupplementaryRecordedIntents,
-} from "@/lib/additional-capture-recorder";
+import { readPrimaryInvoiceGapCash } from "@/lib/xero-primary-invoice-gap-cash";
 import { queueReceiptsForUnrecordedCaptures } from "@/lib/additional-capture-receipt-enqueue";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
@@ -482,8 +478,10 @@ async function reviewUnstoredRelink(input: {
  *    re-run is already queued only where the gap's own invoice still bills it
  *    (`readQueuedGapInvoiceCovering`, ALP-1257). A refused one waits for its
  *    Retry, one an officer marked is the treasurer's, and a withdrawn one is
- *    queued afresh. Its lines are the fee recorded since the build as a change
- *    fee and the rest as price, signed as an edit's are (#1356). A card capture of the
+ *    queued afresh, unless a task for this shortfall was ever raised
+ *    (`findPrimaryInvoiceReviewTask`): the treasurer may have billed it by hand.
+ *    Its lines are the fee recorded since the build as a change fee and the
+ *    rest as price, signed as an edit's are (#1356). A card capture of the
  *    anchor's own ask is recorded against it later, by that capture's own
  *    receipt (#3953, `INV-PAY-139`, `additional-capture-xero-receipt.ts`).
  *  - A NEGATIVE gap, or a positive one no edit explains, raises a Xero
@@ -527,6 +525,8 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     atLink.worth?.markedModificationIdsAtBuild,
     await primaryInvoiceReplayCutoff(bookingId, input.figuresOperationId),
   );
+  const { recordPayment, coveredCaptures } =
+    gapCents > 0 ? await readPrimaryInvoiceGapCash(bookingId, atLink, gapCents) : { recordPayment: false, coveredCaptures: [] };
   const raiseReview = async (
     kind: "OVERBILLED" | "UNDERBILLED",
     message: string,
@@ -549,6 +549,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
       settledBy: racing?.settledBy,
       keptInvoiceBillsChange: keptInvoiceBillsAnchorId !== undefined,
       anotherInvoiceForChange,
+      cardAlreadyTaken: recordPayment,
       createdByMemberId: input.createdByMemberId,
     });
     return { ...NO_GAP, gapCents, reviewOperationId: review.operationId };
@@ -581,42 +582,17 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     return { ...NO_GAP, gapCents, ...queuedBefore };
   }
 
-  // Raised UNPAID like any edit's supplementary invoice, unless a captured
-  // Stripe payment already holds the money: the cash the primary invoice's
-  // payment did not take is the gap's (finding 3). What the primary took is
-  // the figure the create sized its payment at and stored with the link
-  // (`primaryInvoiceCashCents`, round 5 finding 4) - never recomputed here.
-  // #3953 (`INV-PAY-139`): one recorder per capture - cash a receipt row
-  // claimed is that receipt's, never the gap's, and the captures the gap's
-  // own payment takes are named on its payload so their receipts stand down.
-  // #4494: nor the credit-release sweep's share of a capture (`sweptCents`).
-  const payment = await prisma.payment.findUnique({
-    where: { bookingId },
-    select: {
-      source: true,
-      status: true,
-      amountCents: true,
-      refundedAmountCents: true,
-    },
-  });
-  const captures = payment ? await readCapturedStripeCash(bookingId) : [];
-  const claimed = new Set([
-    ...(await readReceiptClaimedIntents(bookingId)),
-    ...(await readSupplementaryRecordedIntents(bookingId, captures)),
-  ]);
-  const recordedIntents = atLink.paymentIntentIdsRecordedAtLink;
-  const { leftoverCents: leftOverCashCents, covered } = attributeGapCash({
-    captures,
-    claimed,
-    primaryCashCents: atLink.primaryInvoiceCashCents,
-    ...(recordedIntents
-      ? { recordedAtLink: { recorded: recordedIntents, partial: atLink.partiallyRecordedCaptureAtLink ?? null } }
-      : {}),
-    gapCents,
-  });
-  const recordPayment =
-    payment?.source === PaymentSource.STRIPE && hasCapturedPayment(payment) && leftOverCashCents >= gapCents;
+  // ALP-1257: a treasurer once told of this shortfall may have billed it by hand, which the app cannot see, so it is never
+  // queued after that. The same task answers for it, or, for a larger gap than it named, a further one.
+  if (await findPrimaryInvoiceReviewTask({ kind: "UNDERBILLED", bookingId, xeroInvoiceId: atLink.xeroInvoiceId })) {
+    return raiseReview(
+      "UNDERBILLED",
+      "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and a Xero Operations task was already raised for it, so nothing was queued: the treasurer may have billed it by hand (ALP-1257)",
+    );
+  }
 
+  // Raised UNPAID like any edit's supplementary invoice, unless a captured
+  // Stripe payment already holds the money (`readPrimaryInvoiceGapCash`).
   // The components stay SIGNED, as an edit's own are (#1356,
   // `classifyXeroBookingEditSettlement`): the fee recorded since the build as a
   // change fee, the rest as price, summing to the gap. A correction that kept
@@ -633,7 +609,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
       createdByMemberId: input.createdByMemberId,
       recordPayment,
       // #4324 (4384-R2): every racing edit the combined amount bills, each locked and asked whether a kept capture's own invoice bills it.
-      primaryInvoiceGap: { coveredCaptures: recordPayment ? covered : [], billedChangeIds: anchorIds },
+      primaryInvoiceGap: { coveredCaptures, billedChangeIds: anchorIds },
     },
   );
   const outcome = {

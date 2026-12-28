@@ -35,7 +35,7 @@ import {
 } from "@/lib/xero-primary-invoice-fee-at-link";
 import { isPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { readQueuedOutboxPayload, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
-import { isActiveAttempt, readSupplementaryInvoiceAttempts, sharesKey } from "@/lib/xero-supplementary-invoice-attempts";
+import { isActiveAttempt, reachedXero, readSupplementaryInvoiceAttempts, sharesKey } from "@/lib/xero-supplementary-invoice-attempts";
 import { readOfficerMarkedMoney } from "@/lib/xero-supplementary-invoice-officer-marks";
 
 export type MarkedPrimaryInvoiceEdit = {
@@ -218,7 +218,8 @@ async function readGapInvoiceOnAnchors(
  * BILLS AT LEAST THE GAP; null where it has none, and then the enqueue decides
  * under the anchors' keys. Asked before the enqueue, and again where that queued
  * nothing. Not one billing something else, one withdrawn, or one an officer
- * marked, on its own row or its Retry's: that one goes no further, so calling it
+ * marked, on its own row or its Retry's, nor one that ended with no invoice
+ * (SKIPPED, or SUCCEEDED naming none): such a row goes no further, so calling it
  * queued left the gap unbilled with nobody told. One Xero refused and nobody
  * marked is still the gap's: its Retry may yet bill it. One voided in Xero after
  * it was sent stays the gap's too, as it was before.
@@ -231,9 +232,10 @@ export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[],
     (row) => row.status !== "CANCELLED" && isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)) && (attempts.cents(row) ?? 0) >= gapCents,
   );
   // One on its way or in Xero, by its own row or its Retry's, bills the gap whatever is marked beside it.
+  // Standing by itself: refused with its Retry open, or in Xero. A SKIPPED row, or a SUCCEEDED one naming no invoice, billed nothing.
   const standing =
     own.find((row) => attempts.rows.some((other) => sharesKey(row, other) && (isActiveAttempt(other) || attempts.standsInXero(other)))) ??
-    ((await readOfficerMarkedMoney(prisma, asked, attempts)) ? undefined : own[0]);
+    ((await readOfficerMarkedMoney(prisma, asked, attempts)) ? undefined : own.find((row) => row.status === "FAILED" || reachedXero(row)));
   return standing ? { queueOperationId: standing.id, alreadyQueued: true as const, cashTakenCents: cashTakenByQueuedInvoice(standing.requestPayload) } : null;
 }
 

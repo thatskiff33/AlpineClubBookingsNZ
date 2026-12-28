@@ -45,6 +45,7 @@ import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { fakeXero, officerRetry, runOutboxRow, xeroRefusal, type SentDocument } from "./support/xero-queued-request-fixtures";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 
@@ -322,7 +323,7 @@ async function supplementaryInvoices() {
 async function reviewTasks() {
   return prisma.xeroSyncOperation.findMany({
     where: { localModel: "Booking", localId: BOOKING_ID, entityType: "REVIEW" },
-    select: { status: true, replayable: true, lastErrorCode: true, lastErrorMessage: true, requestPayload: true },
+    select: { id: true, status: true, replayable: true, manuallyResolvedAt: true, lastErrorCode: true, lastErrorMessage: true, requestPayload: true },
   });
 }
 
@@ -764,5 +765,70 @@ async function reviewTasks() {
       expect(await attempts()).toHaveLength(2);
       expect(billedCents()).toEqual([GUEST_CENTS]);
     }, 60_000);
+
+    it.each([
+      ["skipped", { status: "SKIPPED" }],
+      ["finished with no invoice in Xero", { status: "SUCCEEDED", xeroObjectId: null }],
+    ] as const)("MUTATION: %s: it billed nothing, so the $100.00 is queued again", async (_case, over) => {
+      await raceTheCreate(() => edit(ADD_GUEST));
+      await drainXeroWork();
+      const [ended] = await attempts();
+      await prisma.xeroSyncOperation.update({ where: { id: ended.id }, data: { ...over, completedAt: new Date() } });
+
+      await driveAgain();
+      const [fresh, ...others] = (await attempts()).filter((row) => row.id !== ended.id);
+      expect(others).toEqual([]);
+      expect(fresh).toMatchObject({ status: "PENDING", requestPayload: expect.objectContaining({ primaryInvoiceGap: true, priceDiffCents: GUEST_CENTS }) });
+      expect(await reviewTasks()).toHaveLength(0);
+    }, 60_000);
+
+    describe("the treasurer was told of the $100.00, billed it by hand and resolved the task", () => {
+      /** An ordinary $30.00 invoice waits on the racing edit in place of the gap's own, so the gap was the treasurer's; that one is then withdrawn. */
+      async function billedByHand() {
+        await raceTheCreate(() => edit(ADD_GUEST));
+        await drainXeroWork();
+        const [gap] = await attempts();
+        const withdraw = (id: string) => prisma.xeroSyncOperation.update({ where: { id }, data: { status: "CANCELLED", completedAt: new Date() } });
+        await withdraw(gap.id);
+        const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
+        const ordinary = await enqueueXeroSupplementaryInvoiceOperation({ bookingId: BOOKING_ID, bookingModificationId: gap.localId!, priceDiffCents: 3_000, changeFeeCents: 0 }, { recordPayment: false });
+        expect(ordinary).toMatchObject({ outcome: "covers-total" });
+        await driveAgain();
+        await theTreasurerIsToldOnce();
+        const [task] = await reviewTasks();
+        expect((await mark.Resolve(task.id)).status).toBe(200);
+        await withdraw(ordinary.queueOperationId!);
+        return task.id;
+      }
+
+      it("MUTATION: the first invoice driven again queues nothing: $200.00 is never asked for", async () => {
+        const task = await billedByHand();
+        await driveAgain();
+        await driveAgain();
+        expect((await attempts()).map((row) => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+        expect(await reviewTasks()).toMatchObject([{ id: task, manuallyResolvedAt: expect.any(Date) }]);
+        expect(billedCents()).toEqual([]);
+      }, 60_000);
+
+      it("MUTATION: a gap now $50.00 larger is a further task that names the first, once, and still queues nothing", async () => {
+        const task = await billedByHand();
+        const { readPrimaryInvoiceFeeAtLink } = await import("@/lib/xero-primary-invoice-gap-anchors");
+        const { atLink, operationId } = (await readPrimaryInvoiceFeeAtLink(BOOKING_ID, INVOICE_ID))!;
+        const { requestPayload } = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId } });
+        const larger = { ...atLink, worth: { ...atLink.worth!, atLinkCents: atLink.worth!.atLinkCents + 5_000 } };
+        await prisma.xeroSyncOperation.update({
+          where: { id: operationId },
+          data: { requestPayload: { ...(requestPayload as Prisma.JsonObject), [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: larger as unknown as Prisma.JsonObject } },
+        });
+
+        await driveAgain();
+        await driveAgain();
+        const further = (await reviewTasks()).filter((row) => row.id !== task);
+        expect(further).toMatchObject([{ status: "FAILED", manuallyResolvedAt: null, lastErrorCode: "PRIMARY_INVOICE_UNDERBILLED", requestPayload: { gapCents: GUEST_CENTS + 5_000 } }]);
+        expect(further[0].lastErrorMessage).toMatch(/^An earlier task for this same invoice named \$100\.00\. .*bills \$150\.00 less/);
+        expect((await attempts()).map((row) => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+        expect(billedCents()).toEqual([]);
+      }, 60_000);
+    });
   });
 });

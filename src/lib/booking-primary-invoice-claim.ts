@@ -24,8 +24,10 @@
  *    the create read the booking, is in the worth the link's save reads back and
  *    not in the lines Xero billed; the create bills that gap on a supplementary
  *    invoice anchored on a marked edit (`queuePrimaryInvoiceWorthGap`). A marked
- *    edit raised no document of its own, so an invoice anchored on one is the
- *    gap's and nothing else's.
+ *    edit raises no document of its own when it is made, but another invoice can
+ *    be anchored on it later (a settled review share, a kept late card payment),
+ *    so an invoice anchored on one is the gap's only where its own payload says
+ *    so (`isPrimaryInvoiceGapPayload`, `readQueuedGapInvoiceCovering`, ALP-1257).
  *
  * A leaf module (logger and the transient race refusal) so the edit
  * doors, the guests route, the other price writers that claim (the review
