@@ -1846,32 +1846,30 @@ refunded total it corrects).
 
 ## INV-PAY-136
 
-**Related: `INV-PAY-119`** (worth and primary billing),
-**`INV-PAY-183`** (its retry).
+**Related: `INV-PAY-119`** (worth), **`INV-PAY-183`** (its retry).
 
 - **An edit racing the primary invoice create is refused, or measured and
   billed or handed on** (#3980; owner, 21 Oct 2026).
-- **Who claims.** A writer changing a booking's worth that read no invoice
-  link makes one guarded `Payment` write (`writeEditOnPayment`, `updateMany
-  where {id, xeroInvoiceId: null}`, carrying its fee) or is refused, 409: the
-  date, batch, guest-removal and acceptance doors (`applyPaymentAdjustments`),
-  the guests route, the review re-base (against the closure's own read) and
-  school naming. Doors mark their history row.
-- **What is measured.** The create reads booking and marked edits in one
+- **Who claims.** A worth-changing writer that read no link makes one guarded
+  `Payment` write (`writeEditOnPayment`, `updateMany where
+  {id, xeroInvoiceId: null}`, carrying its fee) or is refused, 409: the date,
+  batch, guest-removal and acceptance doors (`applyPaymentAdjustments`), the
+  guests route, the review re-base (against the closure's own read) and school
+  naming. Doors mark their history row.
+- **Measured.** The create reads booking and marked edits in one
   REPEATABLE READ snapshot. Its link save, guarded on no link, stores in one
   transaction what Xero billed, the worth and lines built from, and the worth
   after. Gap: worth moved since the build plus built less billed.
-- **What follows.** A shortfall goes on one signed supplementary invoice
-  anchored on the newest marked edit outside the snapshot (on a replay, after
-  the first create) that moved money and has no review, paid from cash the
-  primary left, else unpaid. Otherwise, or for an overcharge, one Xero
-  Operations task, as where another invoice for an edit went or may go
-  (ALP-1125); never an automatic credit note. The gap's own refused invoice
-  keeps it until marked; one withdrawn, or ended with no invoice, is queued
-  afresh. Once a shortfall's task was raised for that first invoice, even
-  resolved, the app queues none; an officer's Retry of the gap's refused,
-  unmarked invoice is not barred (ALP-1257).
-- **Limits.** `INV-PAY-139` records a card capture of the anchor's ask. Other
+- **Shortfall.** One signed supplementary invoice anchored on the newest marked
+  edit outside the snapshot (on a replay, after the first create) that moved
+  money, with no review, paid from cash the primary left, else unpaid.
+  Otherwise, or for an overcharge, one Xero Operations task, as where an edit's
+  other invoice went or may go (ALP-1125); never an automatic credit note.
+- **ALP-1257.** A refused gap invoice keeps its gap until marked; one withdrawn,
+  or ended with none, is queued afresh. A shortfall's task, even resolved, bars
+  the app queuing for that first invoice, not an officer's Retry of the refused
+  one.
+- **Limits.** `INV-PAY-139` records card captures of the anchor's ask. Other
   link writers store no figures: an edit just before one is unmeasured;
   a create finding one's link hands any gap to the treasurer. No payment row,
   no claim.
@@ -1879,7 +1877,7 @@ refunded total it corrects).
   invoice after commit; the claim keeps its fee there once (`INV-PAY-163`).
 - Pinned by `primary-invoice-edit-race.realdb.test.ts`,
   `primary-invoice-claim-call-sites.test.ts`,
-  `xero-primary-invoice-fee-gap.test.ts` and
+  `xero-primary-invoice-fee-gap.test.ts`,
   `booking-primary-invoice-claim.test.ts`.
 
 ## INV-PAY-139
