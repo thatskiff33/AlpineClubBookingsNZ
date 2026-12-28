@@ -1591,27 +1591,28 @@ have been made, and Xero forgets its idempotency key in minutes, so nothing the
 app does by itself raises that document a second time.
 
 - **On the wire.** `withXeroRequestTimeLimit` aborts the request and closes its
-  socket; nothing merely stops waiting for one.
-- **Unanswered is its own outcome,** never a refusal: the operation fails under
+  socket.
+- **Unanswered is never a refusal:** the operation fails under
   `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
 - **What it holds** (`xero-unanswered-write.ts`). A queued copy of the same
-  document closes CANCELLED unsent. Two wait in PENDING: a payment's refund notes,
-  one being sized from what the others leave, and a group's replacement invoice,
-  while an earlier one is being sent or unanswered. The nightly self-heal queues
-  no refund note, Retry all skips the row, and the booking repair never
-  auto-applies its retry.
+  document closes CANCELLED unsent. Two wait in PENDING: a payment's refund notes
+  and a group's replacement invoice, while an earlier one is being sent or
+  unanswered. The nightly self-heal queues no refund note, Retry all skips the
+  row, and the booking repair never auto-applies its retry.
 - **Until it is settled:** a later run of that document that raised it, or an
-  officer who checks Xero, then retries that one row or resolves it.
+  officer who checks Xero, then retries or resolves that row.
+- **A later step of a document already in Xero** (an invoice's payment): the row
+  stays PARTIAL under that code, and the officer looks for the step.
 - **Card payment records.** The credit-release sweep sends no second payment
-  after an unanswered one. It alerts daily until an officer resolves the row.
-- **Not held:** updates, voids and removals, which make nothing new; creates that
-  first look in Xero for what an earlier send made (subscription invoices, Stripe
-  postings, overpayment and extra-capture receipts); and extra invoices, which
-  have their own gate (`INV-PAY-183`).
+  after an unanswered one, and alerts daily until an officer resolves the row.
+- **Not held:** updates, voids and removals, which make nothing; creates that
+  look in Xero first (subscription invoices, Stripe postings, overpayment and
+  extra-capture receipts); and extra invoices, which have their own gate
+  (`INV-PAY-183`).
 - **Limits.** Only a write ended at the limit is marked. A dropped connection, a
   5xx answer or a dead worker is read as before. A row that failed on its contact
-  or allocation is held too, because the code does not say which write it was.
+  or allocation is held too: the code does not say which write it was.
 
 Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
-`xero-operation-outbox.test.ts`, `xero-operation-queue.test.ts`,
-`cron-credit-reconciliation.test.ts` and `credit-release-xero-payment.test.ts`.
+`xero-sync.test.ts`, `xero-operation-outbox.test.ts`,
+`xero-operation-queue.test.ts`, `cron-credit-reconciliation.test.ts` and `credit-release-xero-payment.test.ts`.
