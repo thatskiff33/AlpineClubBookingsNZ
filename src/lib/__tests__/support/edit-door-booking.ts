@@ -238,6 +238,7 @@ export function editDoorBooking(overrides: EditDoorBookingOverrides = {}): Loade
     updatedAt: FIXED_NOW,
     member: memberId === null ? null : editDoorMember({ id: memberId }),
     organisation: null,
+    originBookingRequest: null,
     promoRedemptions: [],
     ...booking,
     guests: guests.map((guest) => editDoorGuest(guest)),

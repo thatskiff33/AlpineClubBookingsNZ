@@ -53,7 +53,11 @@ async function loadPendingReviewUnderEligibilityLocks(
   const current = await tx.booking.findUnique({
     where: { id: bookingId },
     // #3369: the owner may be an Organisation; bookingOwner() reads both.
-    include: { member: true, organisation: { select: { name: true, email: true } } },
+    include: {
+      member: true,
+      organisation: { select: { name: true, email: true } },
+      originBookingRequest: { select: { id: true } },
+    },
   });
   if (
     !current ||
@@ -204,6 +208,11 @@ export async function PATCH(
           // flagged paid/confirmed booking keeps its status (#1100) — the
           // approval clears the review, never re-opens the payment lifecycle.
           ...(parkedForReview ? { status: BookingStatus.PAYMENT_PENDING } : {}),
+          // ALP-1255: an approved request booking goes back to PENDING, the
+          // status that keeps its beds and its deadline to pay (`INV-MOD-013`).
+          ...(parkedForReview && current.originBookingRequest
+            ? { status: BookingStatus.PENDING }
+            : {}),
         },
       });
       if (claim.count !== 1) return null;

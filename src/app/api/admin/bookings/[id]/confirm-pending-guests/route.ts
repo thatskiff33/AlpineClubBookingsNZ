@@ -68,6 +68,8 @@ import {
   confirmPendingGuestsSchema,
   getOverbookedNightDates,
   lockedClaimRefusalBody,
+  REQUEST_BEDS_ALREADY_HELD_MESSAGE,
+  requestBedsAlreadyHeld,
   chargeFailedMessage,
   choiceHeldOrOmitted,
   finalisationPendingRecovery,
@@ -79,12 +81,9 @@ import {
 /**
  * Admin override: "Confirm pending guests now".
  *
- * Reuses the pending-booking cron confirm logic for a single booking that
- * still has non-member guests on hold: charge the saved payment method (->
- * PAID), or, when there is no saved method (e.g. a #707 request-origin
- * booking), move it to a payment-owed status instead of charging. Either way
- * the hold is cleared so the non-member guests are locked in and the cron will
- * no longer bump them.
+ * The cron's confirm logic for one booking with non-member guests on hold:
+ * charge the saved card (-> PAID), or with none move it to payment-owed, and
+ * clear the hold. An unpaid approved request is refused (ALP-1255).
  *
  * The charge branch follows the cron's claim-first pattern (#1418): claim
  * PENDING -> CONFIRMED under the advisory lock, charge outside it, then
@@ -129,6 +128,7 @@ export async function POST(
       // Per-night sets (issue #713) so the capacity re-check counts
       // non-contiguous stays on the nights they actually occupy.
       guests: { include: { nights: true } },
+      originBookingRequest: { select: { id: true } },
       payment: true,
       // #3269: a split child (#738) may be charged on its parent's saved card;
       // the parent's row is what proves the card was saved for reuse.
@@ -351,8 +351,8 @@ export async function POST(
       return NextResponse.json({ success: true, status: "PAID", charged: false });
     }
 
-    // No saved payment method (request-origin): never charge — move to a
-    // payment-owed status and let payment be arranged separately.
+    if (requestBedsAlreadyHeld(booking, savedPayment)) return NextResponse.json({ error: REQUEST_BEDS_ALREADY_HELD_MESSAGE }, { status: 409 });
+    // No saved card: never charge — move to payment-owed; payment is arranged separately.
     if (!savedPayment) {
       const claimed = await prisma.booking.updateMany({
         where: { id: bookingId, status: BookingStatus.PENDING },
@@ -435,7 +435,7 @@ export async function POST(
       });
       if (!lockedCard) {
         // The card the pre-lock read saw is gone (replaced mid-flight, or
-        // retired). Nothing is claimed; a retry takes the payment-owed branch.
+        // retired). Nothing is claimed; a retry takes the no-card branch.
         return {
           error: "The saved card is no longer available for this booking" as const,
           status: 409,

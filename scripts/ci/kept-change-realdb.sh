@@ -169,6 +169,8 @@ files=(
   src/lib/__tests__/late-cash-paid-before-cancel.realdb.test.ts
   # ALP-1136: a transfer that never arrived leaves the books, and the real one after it is owed once; raced against its close and its reopen.
   src/lib/__tests__/late-cash-never-arrived.realdb.test.ts
+  # ALP-1255: an approved, unpaid request booking keeps its beds and deadline through an edit, a review release and "Confirm pending guests now".
+  src/lib/__tests__/request-booking-edit-keeps-beds.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

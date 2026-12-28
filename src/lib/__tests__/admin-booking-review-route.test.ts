@@ -205,6 +205,32 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
     expect(mocks.releaseBookingPromoRedemptions).not.toHaveBeenCalled();
   });
 
+  // ALP-1255 (`INV-MOD-013`): PENDING is the status that keeps its beds.
+  it.each([
+    ["an approved request's booking to PENDING", "AWAITING_REVIEW", { id: "request_1" }, "PENDING"],
+    ["any other parked booking to PAYMENT_PENDING", "AWAITING_REVIEW", null, "PAYMENT_PENDING"],
+    ["a paid request booking nowhere", "PAID", { id: "request_1" }, undefined],
+  ])("releases %s, leaving any deadline alone", async (_what, status, originBookingRequest, released) => {
+    mocks.bookingFindUnique.mockResolvedValue({
+      id: "b1",
+      memberId: "m1",
+      adminReviewStatus: "PENDING",
+      status,
+      originBookingRequest,
+      member: { email: "member@example.com", firstName: "Alex" },
+      checkIn: new Date("2026-07-01"),
+      checkOut: new Date("2026-07-03"),
+    });
+    mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
+
+    const res = await PATCH(makeRequest({ status: "APPROVED" }), { params });
+
+    expect(res.status).toBe(200);
+    const { data } = mocks.bookingUpdateMany.mock.calls[0][0];
+    expect(data.status).toBe(released);
+    expect(data).not.toHaveProperty("nonMemberHoldUntil");
+  });
+
   it("claims approval in global then lodge order before the authoritative re-read", async () => {
     mocks.bookingFindUnique.mockResolvedValue({
       id: "b1",

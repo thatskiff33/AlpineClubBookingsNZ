@@ -1,0 +1,111 @@
+// Split out of src/lib/booking-modify-settlement.ts (ALP-1255, to keep that file
+// within its size budget): where an edit leaves the booking's status and its
+// non-member hold. `applyLifecycleTransitions` is the only caller.
+
+import { BookingStatus, type Prisma } from "@prisma/client";
+
+import type { LoadedBookingForLifecycle } from "@/lib/booking-modify-validation";
+import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
+import { getNonMemberHoldPolicy } from "@/lib/cancellation";
+import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
+import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
+
+type EditedBookingHold = {
+  newStatus: BookingStatus;
+  newNonMemberHoldUntil: Date | null;
+  /** #2266: this edit parked a DRAFT, so the caller must null draftExpiresAt. */
+  clearDraftExpiresAt: boolean;
+};
+
+export async function resolveEditedBookingHold(
+  tx: Prisma.TransactionClient,
+  {
+    booking,
+    newCheckIn,
+    hasNonMembers,
+    parkForReview,
+    skipBookingLifecycleRules,
+  }: {
+    booking: LoadedBookingForLifecycle;
+    newCheckIn: Date;
+    hasNonMembers: boolean;
+    parkForReview: boolean;
+    skipBookingLifecycleRules: boolean;
+  },
+): Promise<EditedBookingHold> {
+  let newNonMemberHoldUntil = booking.nonMemberHoldUntil;
+  let newStatus = booking.status;
+
+  // Parking moves a booking to AWAITING_REVIEW only from the pre-payment
+  // statuses that state was built for: approval releases AWAITING_REVIEW toward
+  // payment, which must never happen to captured money (#1100). A
+  // paid/confirmed booking that trips a review rule is flagged (the caller
+  // writes requiresAdminReview + adminReviewStatus PENDING, which drives the
+  // admin queue) but keeps its status.
+  //
+  // #2266: DRAFT parks too, in CREATE PARITY — a member-created draft that
+  // trips the no-adult rule at booking-create lands directly in
+  // AWAITING_REVIEW (booking-create.ts), so a member DRAFT edit that trips
+  // the same rule must land in the same place. Without this, the edit wrote
+  // adminReviewStatus PENDING while the booking STAYED DRAFT — and the DRAFT
+  // pay/confirm doors did not check review fields, so a minors-only booking
+  // could reach PAID with its review still pending. Parking from DRAFT also
+  // clears draftExpiresAt (via clearDraftExpiresAt below), again matching
+  // create. Approval then releases to PAYMENT_PENDING exactly like a
+  // review-parked created draft.
+  const canParkForReview =
+    newStatus === BookingStatus.PENDING ||
+    newStatus === BookingStatus.PAYMENT_PENDING ||
+    newStatus === BookingStatus.DRAFT;
+  let clearDraftExpiresAt = false;
+  if (parkForReview && canParkForReview) {
+    clearDraftExpiresAt = newStatus === BookingStatus.DRAFT;
+    newStatus = "AWAITING_REVIEW";
+  }
+  // No release arm here: an edit never reaches AWAITING_REVIEW (every edit
+  // door refuses it), so the only writer that releases it is the officer
+  // review route (#3500, `INV-MOD-013`).
+
+  // ALP-1255 (`INV-MOD-018`): an unpaid approved request booking holds its beds
+  // because it is PENDING, and its deadline is the requester's time to pay, set
+  // at approval. Recalculating the hold here would move it to PAYMENT_PENDING,
+  // which holds no beds, or rewrite that deadline, so both are kept.
+  if (
+    isUnpaidApprovedRequestBooking({
+      status: booking.status,
+      isRequestConverted: Boolean(booking.originBookingRequest),
+    })
+  ) {
+    return { newStatus, newNonMemberHoldUntil, clearDraftExpiresAt };
+  }
+
+  // #2266: a DRAFT never carries a hold — it holds no capacity and owes no
+  // money until the pay step (or $0 confirm-draft) makes it real, and THAT
+  // door computes the hold rail. Member draft edits reach here with
+  // skipBookingLifecycleRules false (only admin edits of non-lifecycle
+  // statuses skip), so without this guard a member editing a draft with
+  // non-member guests would stamp a meaningless nonMemberHoldUntil onto it.
+  const isDraftEdit = booking.status === BookingStatus.DRAFT;
+  if (!skipBookingLifecycleRules && hasNonMembers && !isDraftEdit) {
+    const holdPolicy = await getNonMemberHoldPolicy(newCheckIn, booking.lodgeId, tx);
+    const holdDecision = calculateBookingHoldDecision({
+      hasNonMembers,
+      checkIn: newCheckIn,
+      holdDays: holdPolicy.holdDays,
+      holdEnabled: holdPolicy.enabled,
+    });
+
+    if (holdDecision.shouldBePending) {
+      newNonMemberHoldUntil = nonMemberHoldEnd(newCheckIn, holdPolicy.holdDays);
+    } else {
+      newNonMemberHoldUntil = null;
+      if (booking.status === "PENDING") {
+        newStatus = "PAYMENT_PENDING";
+      }
+    }
+  } else if (!skipBookingLifecycleRules && !isDraftEdit) {
+    newNonMemberHoldUntil = null;
+  }
+
+  return { newStatus, newNonMemberHoldUntil, clearDraftExpiresAt };
+}
