@@ -1727,9 +1727,9 @@ export async function executeMemberMerge(params: {
     // Taken here, LAST, exactly as the reviewed move takes it
     // (`bed-allocation-move.ts` -> `acquireMemberLifecycleLocks` then
     // `acquireMemberPartnerLinkLocks`), so this adds no new EDGE to the wait
-    // graph — only a second holder of one that already exists. It cannot cycle:
-    // the partner-link service takes this key and no other tier, so a holder of
-    // it never waits on anything merge holds. Sorted inside the helper.
+    // graph — only a second holder of one that already exists. It cannot cycle: a
+    // partner claim holding this key waits for group, membership and token rows,
+    // and merge takes no row before this point. Sorted inside the helper.
     await acquireMemberPartnerLinkLocks(
       tx,
       exclusivityTopologyBeforeLocks.participantIds,

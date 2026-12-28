@@ -568,13 +568,14 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
     const isRemoval = ({ text }: { text: string }) => text.startsWith("DELETE") && text.includes('"FamilyGroupMember"');
 
-    /** The officer's two saves that take the group's row and then go on to that member's membership. */
+    /** The officer's saves that take the group's row and then go on to that member's membership. */
     const OFFICER_SAVES = [
-      { save: "the family is deleted", run: () => deleteFamily(), familyIsLeft: false },
-      { save: "an edit takes them out without a new name", run: () => removeFromFamily(ADULT), familyIsLeft: true },
+      { save: "the family is deleted", run: () => deleteFamily(), nameLeft: null },
+      { save: "an edit takes them out without a new name", run: () => removeFromFamily(ADULT), nameLeft: "Race 1253" },
+      { save: "an edit takes them out and renames the family", run: () => putFamily({ name: "Renamed", memberIds: [PARENT, CHILD] }, 200), nameLeft: "Renamed" },
     ];
 
-    it.each(OFFICER_SAVES)("$save first and the remover waits: both save", async ({ run, familyIsLeft }) => {
+    it.each(OFFICER_SAVES)("$save first and the remover waits: both save", async ({ run, nameLeft }) => {
       const remove = await prepare();
       const locked = gates.hold("after", ({ text, values }) => text.includes("FOR NO KEY UPDATE") && values.includes(GROUP));
       const officer = settled(run());
@@ -587,11 +588,11 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await officer).toBe("saved");
       expect(await removed).toBe("saved");
       expect(await inFamily(ADULT)).toBe(false);
-      if (familyIsLeft) expect(await billedTo(GROUP)).toBeNull();
-      else expect(await prisma.familyGroup.count({ where: { id: GROUP } })).toBe(0);
+      expect(await prisma.familyGroup.findUnique({ where: { id: GROUP }, select: { name: true, billingMembershipId: true } }))
+        .toEqual(nameLeft === null ? null : { name: nameLeft, billingMembershipId: null });
     });
 
-    it.each(OFFICER_SAVES)("the remover is first and waited for, then $save: both save", async ({ run, familyIsLeft }) => {
+    it.each(OFFICER_SAVES)("the remover is first and waited for, then $save: both save", async ({ run, nameLeft }) => {
       const remove = await prepare();
       const removing = gates.hold("after", isRemoval);
       const removed = settled(remove());
@@ -604,24 +605,8 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await removed).toBe("saved");
       expect(await officer).toBe("saved");
       expect(await inFamily(ADULT)).toBe(false);
-      if (familyIsLeft) expect(await billedTo(GROUP)).toBeNull();
-      else expect(await prisma.familyGroup.count({ where: { id: GROUP } })).toBe(0);
-    });
-
-    it("an officer renames the family first and the remover waits: both save, and the new name stays", async () => {
-      const remove = await prepare();
-      const renaming = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"FamilyGroup"') && text.includes('"name"'));
-      const renamed = settled(putFamily({ name: "Renamed", memberIds: [PARENT, ADULT, CHILD] }, 200));
-      const renamePid = await renaming.reached;
-
-      const removed = settled(remove());
-      await waitsBehind(renamePid, removed);
-      renaming.release();
-
-      expect(await renamed).toBe("saved");
-      expect(await removed).toBe("saved");
-      expect(await inFamily(ADULT)).toBe(false);
-      expect(await prisma.familyGroup.findUniqueOrThrow({ where: { id: GROUP }, select: { name: true, billingMembershipId: true } })).toEqual({ name: "Renamed", billingMembershipId: null });
+      expect(await prisma.familyGroup.findUnique({ where: { id: GROUP }, select: { name: true, billingMembershipId: true } }))
+        .toEqual(nameLeft === null ? null : { name: nameLeft, billingMembershipId: null });
     });
 
     it("they claim an invitation to it first and the remover waits: both save, and they are out", async () => {
