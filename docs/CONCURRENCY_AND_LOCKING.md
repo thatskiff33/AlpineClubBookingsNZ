@@ -334,16 +334,16 @@ and after (`readNightsFreedByEdit`); a status that stops holding beds frees none
 by itself. When a kept night lies between freed ones, the answer names each run
 of freed nights and the pass considers only entries that want one of them. The
 answer leaves the transaction with the result. After commit the caller hands it
-to `startWaitlistPassForFreedNights`. The date change and officer shift do this
-at their existing notification steps, instead of passing the whole old stay
-(ALP-1256). The pass is the `processWaitlistForDates` transaction above, not
-awaited, with a failure only logged. For guest DELETE, declined or lapsed
-member-guest requests and the batch edit (including `deferredPostCommit`), it
-starts last, in a `finally`: the edit's payment steps take the global key first, and one that
-throws does not lose the pass. It never runs inside the edit's transaction, so
-it never waits on a key its own edit holds. A replayed removal finds no guest,
-and a replayed edit frees nothing, so neither starts one. No key, tier, order,
-guarded claim or budget changed.
+to `startWaitlistPassForFreedNights`: the date change and officer shift too,
+which used to pass the whole old stay (ALP-1256). The pass is the
+`processWaitlistForDates` transaction above, not awaited, with a failure only
+logged. For guest DELETE, declined or lapsed member-guest requests, the date
+change and the batch edit (including `deferredPostCommit`), it starts last, in a
+`finally`: the edit's payment steps take the global key first, and one that
+throws does not lose the pass. An officer shift has no payment step, so it
+starts the pass after its email. The pass never runs inside the edit's
+transaction, so it never waits on a key its own edit holds. A replayed removal
+finds no guest, and a replayed edit frees nothing, so neither starts one. No key, tier, order, guarded claim or budget changed.
 
 #### The waitlist offer window's restart (#5433)
 

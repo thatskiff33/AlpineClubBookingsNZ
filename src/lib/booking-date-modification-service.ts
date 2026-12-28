@@ -1302,6 +1302,23 @@ export async function modifyBookingDates({
     } satisfies DateModificationTransactionResult;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
+  // As the batch edit does: after the payment steps, and even when one throws.
+  return runDateChangeAfterCommitSteps({ bookingId, actorMemberId: actor.id, ipAddress, result, yearEndMonth, format })
+    .finally(() => startWaitlistPassForFreedNights(bookingId, result.freedNights, format));
+}
+
+/** What a date change does once it has committed: its refund and ask, the change-request link, hosting cover, and its notices. */
+async function runDateChangeAfterCommitSteps({
+  bookingId,
+  actorMemberId,
+  ipAddress,
+  result,
+  yearEndMonth,
+  format,
+}: Pick<
+  Parameters<typeof dispatchDatePostTransactionSideEffects>[0],
+  "bookingId" | "actorMemberId" | "ipAddress" | "result" | "format"
+> & { yearEndMonth: number }) {
   const refund = await executeBookingModificationRefund({
     format,
     bookingId,
@@ -1337,7 +1354,7 @@ export async function modifyBookingDates({
 
   await dispatchDatePostTransactionSideEffects({
     bookingId,
-    actorMemberId: actor.id,
+    actorMemberId,
     ipAddress,
     result,
     additionalMint,
@@ -1537,8 +1554,6 @@ async function dispatchDatePostTransactionSideEffects({
     // `INV-LOCKOUT-073`: what an Internet Banking change left owing is still asked for.
     void sendSilentEditPaymentRequest({ edit: result, additionalMint, actorMemberId, ipAddress }, format);
   }
-
-  startWaitlistPassForFreedNights(bookingId, result.freedNights, format);
 }
 
 const SHIFT_LENGTH_MISMATCH_MESSAGE =
