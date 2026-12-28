@@ -57,7 +57,7 @@ export function primaryInvoiceReviewMessage(
     settledBy?: ReductionSettlement;
     /** #4324 (`INV-PAY-144`): the change that would carry a shortfall is billed by a kept late capture's own invoice. */
     keptInvoiceBillsChange?: boolean;
-    /** ALP-1125, ALP-1154: another invoice for one of the changes is on its way, was sent, or may be in Xero unanswered, or was marked by an officer as theirs (ALP-1225), so it may bill part of a shortfall. */
+    /** ALP-1125, ALP-1154: another invoice for one of the changes is on its way, was sent, failed and may be retried (ALP-1257), or may be in Xero unanswered, or was marked by an officer as theirs (ALP-1225), so it may bill part of a shortfall. */
     anotherInvoiceForChange?: boolean;
   },
   format: ClubFormat,
@@ -68,7 +68,7 @@ export function primaryInvoiceReviewMessage(
     return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices and bill in Xero whatever part of ${amount} that invoice does not already bill, then choose Resolve (fixed in Xero).`;
   }
   if (input.kind === "UNDERBILLED" && input.anotherInvoiceForChange) {
-    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. ${LOOK_IN_XERO_FIRST} If one is on its way, wait for it to finish. ${MARK_BEFORE_RAISING_FOR_CHANGES} Then check Xero for that invoice and bill by hand only whatever part of ${amount} it does not cover. Once that is billed, mark every failed operation for those changes resolved, then choose Resolve (fixed in Xero).`;
+    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, failed and may still be retried, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. ${LOOK_IN_XERO_FIRST} If one is on its way, wait for it to finish. ${MARK_BEFORE_RAISING_FOR_CHANGES} Then check Xero for that invoice and bill by hand only whatever part of ${amount} it does not cover. Once that is billed, mark every failed operation for those changes resolved, then choose Resolve (fixed in Xero).`;
   }
   return input.kind === "OVERBILLED"
     ? `The primary Xero invoice for ${reference} bills ${amount} more than the booking is worth: the booking was changed while the invoice was being raised. ${settledSentence(input.settledBy, format)}Check the invoice and raise a credit note for ${amount} in Xero if one is due, then choose Resolve (fixed in Xero).`
