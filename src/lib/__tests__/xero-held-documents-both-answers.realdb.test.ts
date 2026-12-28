@@ -29,6 +29,7 @@ import type { LostAnswer } from "./support/unanswered-xero-session";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+vi.mock("@/lib/schedule-after-response", async () => (await import("./support/after-response-double")).afterResponseDouble());
 // Stripe is not in the proof: the charge's day is known.
 vi.mock("@/lib/stripe-capture-date", async (actual) => ({ ...(await actual<typeof import("@/lib/stripe-capture-date")>()), readStripeCaptureDocumentDate: async () => "2026-06-20" }));
 
@@ -52,10 +53,12 @@ interface HeldKind {
   cents: number;
   /** The words the officer reads on the failed row. */
   says: RegExp;
-  /** How they settle it when it IS in Xero; when it is not, Retry. "retry": the app looks first, so the way out is the same for both answers. */
+  /** How they settle it when it IS in Xero; when it is not, Retry, unless `missing` says otherwise. "retry": the app looks first, so the way out is the same for both answers. */
   found: "resolve" | "resolve with its number" | "void, then retry" | "retry";
   /** What the words ask them to do in Xero first, when it is there. */
   inXero?(): void;
+  /** Its Retry is refused, so when it is not there they raise it in Xero by hand, then resolve with its number. */
+  missing?(): void;
   /** Resolve would strand it, so it is refused and leaves no mark. */
   resolveRefused?: RegExp;
   /** The app's own record once it is settled. */
@@ -141,12 +144,14 @@ async function cancellationRequest() {
 /** The season's 120 dollar charge, confirmed and not invoiced yet. */
 async function confirmedCharge() {
   await linkedContact();
+  const subscriptionId = `${P}-subscription`;
+  await h.prisma.memberSubscription.create({ data: { id: subscriptionId, memberId: h.MEMBER, seasonYear: 2026, status: "NOT_INVOICED" } });
   const type = await h.prisma.membershipType.findFirstOrThrow({ where: { key: "FULL" } });
   await h.prisma.membershipSubscriptionCharge.create({
     data: {
       id: `${P}-charge`, idempotencyKey: `${P}-charge`, seasonYear: 2026, source: "ANNUAL_BATCH", status: "QUEUED", membershipTypeId: type.id, membershipTypeKey: type.key, membershipTypeName: type.name, billingBasis: "PER_MEMBER", prorationRule: "NONE",
       annualAmountCents: 12_000, chargedAmountCents: 12_000, coveredMonths: 12, decisionDate: DAY, coverageStart: DAY, coverageEnd: YEAR_END, recipientMemberId: h.MEMBER, recipientName: "Una Swered", recipientEmail: `${h.MEMBER}@example.invalid`, dueDays: 30,
-      invoiceReference: `${P}-charge`, narrative: "Annual subscription", xeroAccountCode: "200", coverage: { create: { memberId: h.MEMBER, seasonYear: 2026, memberName: "Una Swered", active: true } },
+      invoiceReference: `${P}-charge`, xeroAccountCode: "203", coverage: { create: { subscriptionId, memberId: h.MEMBER, memberName: "Una Swered" } },
     },
   });
 }
@@ -271,6 +276,7 @@ const applied = (cents: number[]) => async () => expect(h.allocationCents()).toE
 
 const BOOKING_INVOICE_STEPS = /^Check Xero for the invoice first\. If it is there, use “Resolve \(fixed in Xero\)” and give its number: the app then links it to the booking, and picks up any payment on it\. If it is not there, press Retry/;
 const INVOICE_STEPS = /^Check Xero for the invoice first\. If it is there, use “Resolve \(fixed in Xero\)”, with its number where that is asked\. .*first record on it in Xero any money already taken.*If it is not there, press Retry/;
+const EXTRA_INVOICE_STEPS = /^Retry is refused where this invoice may already be in Xero.* press Mark non-replayable .*raise by hand only what is missing.*“Resolve \(fixed in Xero\)” asks for the invoice's number/;
 const CHECK_THEN_RESOLVE = /Check Xero for the credit note first\. If it is there, .*Resolve \(fixed in Xero\)/;
 const CHECK_THEN_NUMBER = /Check Xero for the credit note first\. If it is there, .*Resolve \(fixed in Xero\).* give its number/;
 const JUST_RETRY = /^Press Retry in background\. The app looks/;
@@ -309,7 +315,8 @@ const HELD: HeldKind[] = [
       const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
       return enqueueXeroSupplementaryInvoiceOperation({ bookingId: h.BOOKING, priceDiffCents: 10_000, changeFeeCents: 0, bookingModificationId: `${P}-edit` }, { recordPayment: false });
     },
-    lost: "createInvoices", documents: () => h.invoiceCents().slice(1), cents: 10_000, says: INVOICE_STEPS, found: "resolve with its number",
+    lost: "createInvoices", documents: () => h.invoiceCents().slice(1), cents: 10_000, says: EXTRA_INVOICE_STEPS, found: "resolve with its number",
+    missing: () => { h.fake.createInvoice("raised by hand", h.contact(), 10_000); },
     recorded: async () => expect(await extraInvoiceLinks()).toEqual([{ xeroObjectType: "INVOICE", xeroObjectId: extraInvoiceId() }]),
     after: async () => {
       await h.memberPays(extraInvoiceId(), 10_000);
@@ -461,11 +468,13 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
   const { getXeroOperationRetryMeta } = await import("@/lib/xero-operation-retry");
   const { resolveCreditNotePrompt } = await import("@/lib/xero-resolve-refund-note");
   const { resolveInvoicePrompt } = await import("@/lib/xero-resolve-invoice");
+  const { extraInvoiceFailureOf } = await import("@/lib/xero-supplementary-invoice-attempts");
   const { supported } = getXeroOperationRetryMeta(row);
   return explainXeroFailure({
     message: row.lastErrorMessage, code: row.lastErrorCode, entityType: row.entityType, operationType: row.operationType,
     documentInXero: row.status === "PARTIAL",
     unansweredRow: { ...row, supported, ...resolveCreditNotePrompt(row, false), ...resolveInvoicePrompt(row) },
+    ...extraInvoiceFailureOf(row),
   }).nextStep;
 }
 
@@ -484,6 +493,9 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     const row = await h.unansweredRow();
     expect(await h.toldOf(), "the officers are told once, the first time").toHaveLength(1);
 
+    // A kind that looks in Xero first is found by any copy of it, so what the member did there comes before that.
+    if (answer === "made" && kind.found === "retry") kind.inXero?.();
+
     // Held: queued again, it is not sent again.
     await kind.queue();
     await h.runWorkers();
@@ -493,8 +505,13 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     if (kind.resolveRefused) {
       expect(await h.resolve(row.id)).toEqual({ status: 409, said: expect.stringMatching(kind.resolveRefused) });
     }
-    if (answer === "made") kind.inXero?.();
-    if (answer === "made" && kind.found.startsWith("resolve")) {
+    if (answer === "made" && kind.found !== "retry") kind.inXero?.();
+    else if (answer === "never-arrived" && kind.missing) {
+      await expect(h.queueRetry(row.id)).rejects.toThrow(/may already be in Xero/);
+      await h.markNonReplayable(row.id);
+      kind.missing();
+    }
+    if ((answer === "made" || kind.missing) && kind.found.startsWith("resolve")) {
       const number = kind.found === "resolve" ? undefined : await (row.entityType === "INVOICE" ? h.invoiceNumber() : h.noteNumber());
       expect(await h.resolve(row.id, number)).toMatchObject({ status: 200 });
       await h.runWorkers();

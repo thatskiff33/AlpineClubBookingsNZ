@@ -10,6 +10,7 @@ import type { Prisma, XeroSyncOperation } from "@prisma/client";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { assertNoForeignPendingXeroOperations } from "@/lib/__tests__/support/race-harness-outbox-guard";
 import { raceSession } from "@/lib/__tests__/support/race-session-double";
+import { afterResponseWorkEnded } from "@/lib/__tests__/support/after-response-double";
 import { releaseBookingJournalForTeardown } from "@/lib/__tests__/support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import type { SuiteEnvironmentRoleDeclaration } from "@/lib/__tests__/helpers/environment-role";
@@ -40,6 +41,8 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
   let xero: ReturnType<typeof withLostAnswers>;
   /** Operations another suite left finished on this database: never this one's to delete. */
   let notOurs: string[] = [];
+  /** The club's modules as the suite found them. Subscription invoicing asks whether Xero is on. */
+  let priorModules: { xeroIntegration: boolean } | null | undefined;
 
   const bookingIds = async () => (await prisma.booking.findMany({ where: { memberId: MEMBER }, select: { id: true } })).map((row) => row.id);
 
@@ -102,6 +105,8 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     await prisma.memberAccessRole.create({ data: { memberId: OFFICER, role: "ADMIN" } });
     await prisma.lodge.create({ data: { id: LODGE, name: "Race 1198 Lodge", slug: P } });
     await prisma.lodgeSettings.create({ data: { id: LODGE, lodgeId: LODGE, capacity: 10 } });
+    priorModules = await prisma.clubModuleSettings.findUnique({ where: { id: "default" }, select: { xeroIntegration: true } });
+    await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { id: "default", xeroIntegration: true }, update: { xeroIntegration: true }, select: { id: true } });
   }, 90_000);
 
   beforeEach(async () => {
@@ -118,6 +123,8 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
       vi.setSystemTime(frozenTestNow());
       raceSession.current = null;
       if (!prisma) return;
+      if (priorModules) await prisma.clubModuleSettings.update({ where: { id: "default" }, data: priorModules, select: { id: true } });
+      else if (priorModules === null) await prisma.clubModuleSettings.deleteMany({ where: { id: "default" } });
       await clean();
       await prisma.member.deleteMany({ where: { id: { in: [MEMBER, OFFICER] } } });
       await prisma.lodgeSettings.deleteMany({ where: { lodgeId: LODGE } });
@@ -145,7 +152,21 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
 
   const statuses = async (entityType: string, operationType = "CREATE") =>
     (await prisma.xeroSyncOperation.findMany({ where: { id: { notIn: notOurs }, entityType, operationType }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })).map((row) => row.status);
-  const unansweredRow = async (): Promise<XeroSyncOperation> => prisma.xeroSyncOperation.findFirstOrThrow({ where: { id: { notIn: notOurs }, lastErrorCode: "XERO_WRITE_UNANSWERED", manuallyResolvedAt: null, status: { in: ["FAILED", "PARTIAL"] } }, orderBy: { createdAt: "asc" } });
+  /** The row that failed on the lost answer. A step's own row says more than the PARTIAL job it is part of. */
+  const unansweredRow = async (): Promise<XeroSyncOperation> => {
+    const unsettled = (status: string) => ({ where: { id: { notIn: notOurs }, lastErrorCode: "XERO_WRITE_UNANSWERED", manuallyResolvedAt: null, status }, orderBy: { createdAt: "asc" as const } });
+    return (await prisma.xeroSyncOperation.findFirst(unsettled("FAILED"))) ?? prisma.xeroSyncOperation.findFirstOrThrow(unsettled("PARTIAL"));
+  };
+
+  const press = (id: string, button: string, body: Record<string, unknown>) =>
+    [new NextRequest(`http://localhost/api/admin/xero/operations/${id}/${button}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) }] as const;
+
+  /** The officer's Mark non-replayable, so that no copy of the row can be sent beside what they raise by hand. */
+  async function markNonReplayable(id: string) {
+    const { POST } = await import("@/app/api/admin/xero/operations/[id]/mark-non-replayable/route");
+    expect((await POST(...press(id, "mark-non-replayable", { reason: "Raising it by hand." }))).status).toBe(200);
+    later(1);
+  }
 
   /** The officer's Resolve, with what they answer: the number of the document they found where the row asks for one, or `other` fields. */
   async function resolve(id: string, number?: string, other: { billedAnotherWay?: true; invoiceNumber?: string } = {}) {
@@ -154,14 +175,9 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     const asksForInvoice = resolveInvoicePrompt(row).resolveInvoiceAsk !== null;
     const numbered = row.entityType !== "INVOICE" ? { creditNoteNumber: number } : asksForInvoice ? { invoiceNumber: number } : { reversalInvoiceNumber: number, operationUpdatedAt: row.updatedAt.toISOString() };
     const given = number === undefined ? other : { ...numbered, ...other };
-    const response = await resolveRoute.POST(
-      new NextRequest(`http://localhost/api/admin/xero/operations/${id}/resolve`, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ reason: "Found it in Xero.", ...given }),
-      }),
-      { params: Promise.resolve({ id }) },
-    );
+    const response = await resolveRoute.POST(...press(id, "resolve", { reason: "Found it in Xero.", ...given }));
     const body = (await response.json()) as { error?: string; message?: string };
+    await afterResponseWorkEnded();
     later(1);
     return { status: response.status, said: body.error ?? body.message ?? "" };
   }
@@ -217,7 +233,9 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     const booking = await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING }, include: { payment: true } });
     const priceDiffCents = toCents - booking.finalPriceCents;
     await reprice(toCents);
-    const { id } = await prisma.bookingModification.create({ data: { bookingId: BOOKING, memberId: MEMBER, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents } });
+    const { primaryInvoiceSettlementHistory, settlesAgainstPrimaryInvoice } = await import("@/lib/booking-primary-invoice-claim");
+    const newData = primaryInvoiceSettlementHistory({ settledAgainstPrimaryInvoice: settlesAgainstPrimaryInvoice(booking.payment) });
+    const { id } = await prisma.bookingModification.create({ data: { bookingId: BOOKING, memberId: MEMBER, modificationType: "BATCH_MODIFY", previousData: {}, newData, priceDiffCents } });
     const { queueXeroBookingEditSettlement } = await import("@/lib/xero-booking-edit-settlement");
     const hasIssuedXeroInvoice = Boolean(booking.payment?.xeroInvoiceId);
     await queueXeroBookingEditSettlement({ bookingId: BOOKING, bookingModificationId: id, paymentId: booking.payment?.id, hasIssuedXeroInvoice, originalPaymentStatus: booking.payment?.status, priceDiffCents, primaryInvoiceBillsIncrease: !hasIssuedXeroInvoice && priceDiffCents > 0 });
@@ -268,6 +286,6 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     get xero() { return xero; },
     get role() { return role; },
     ours: () => ({ id: { notIn: notOurs } }),
-    later, runWorkers, statuses, unansweredRow, resolve, queueRetry, retry, memberPays, creditIsApplied, reprice, priceChanges, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, invoiceNumber, contact, allocationCents, noteCents, invoiceCents, paymentCents,
+    later, runWorkers, statuses, unansweredRow, markNonReplayable, resolve, queueRetry, retry, memberPays, creditIsApplied, reprice, priceChanges, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, invoiceNumber, contact, allocationCents, noteCents, invoiceCents, paymentCents,
   };
 }

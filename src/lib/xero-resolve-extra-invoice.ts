@@ -75,7 +75,7 @@ async function resolveExtraInvoice(input: Input): Promise<ResolveAnswer> {
     const format = await clubFormatValues();
     const invoice = await verifyHandMadeInvoice({
       number,
-      purpose: "match this request",
+      purpose: "bill this change",
       bookingInvoiceId: null,
       contactIds: [asked.contactId],
       noContact: "what the app sent names no Xero contact to check it against.",

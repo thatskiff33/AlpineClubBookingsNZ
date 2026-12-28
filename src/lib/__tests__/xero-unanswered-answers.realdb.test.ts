@@ -24,6 +24,7 @@ vi.mock("@/lib/xero-operation-resolve-guards", async (actual) => {
   return { ...guards, findRetryOverlappingMark: async (...asked: Parameters<typeof guards.findRetryOverlappingMark>) => beside.retry ?? guards.findRetryOverlappingMark(...asked) };
 });
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+vi.mock("@/lib/schedule-after-response", async () => (await import("./support/after-response-double")).afterResponseDouble());
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -49,6 +50,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
   const stamped = async () => (await h.prisma.memberCredit.findFirstOrThrow({ where: { memberId: h.MEMBER, type: "BOOKING_APPLIED" } })).xeroCreditNoteId;
   const queueBookingInvoice = () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
 
+  const bookingPayment = () => h.prisma.payment.findUniqueOrThrow({ where: { id: h.PAYMENT }, include: { booking: true } });
   const reviewTasks = () => h.prisma.xeroSyncOperation.findMany({ where: { ...h.ours(), entityType: "REVIEW" } });
 
   describe("a booking's invoice", () => {
@@ -68,8 +70,11 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       const { getBookingInvoiceSyncFault } = await import("@/lib/booking-invoice-sync-status");
       expect(await getBookingInvoiceSyncFault(h.BOOKING)).toMatchObject({ kind: "INVOICE_STATE_UNKNOWN", operationId: unanswered.id, action: { type: "RESOLVE" } });
 
-      expect(await h.resolve(unanswered.id)).toMatchObject({ status: 200 });
-      expect(await queueBookingInvoice()).toMatchObject({ queueOperationId: null, resolvedInXeroOperationId: unanswered.id });
+      expect(await h.resolve(unanswered.id, await h.invoiceNumber())).toMatchObject({ status: 200 });
+      expect(await h.statuses("INVOICE")).toEqual(["SUCCEEDED", "CANCELLED"]);
+      // The payment names its invoice now, which is what every release reads first: neither row can send another.
+      expect((await bookingPayment()).xeroInvoiceId).toBe(h.fake.snapshot().invoices[0]!.invoiceID);
+      expect(await queueBookingInvoice()).toMatchObject({ queueOperationId: null });
       await h.runWorkers();
       expect(h.invoiceCents()).toEqual([20_000]);
       expect(await getBookingInvoiceSyncFault(h.BOOKING)).toBeNull();
@@ -77,31 +82,39 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     });
 
     /** The booking is edited to `cents` after its invoice went unanswered, and the invoice it queues is closed. */
-    async function editedAfterUnanswered(answer: "made" | "never-arrived", cents: number, data: { status?: "CANCELLED" } = {}) {
+    async function editedAfterUnanswered(answer: "made" | "never-arrived", cents: number) {
       await h.internetBankingBooking(20_000);
       h.xero.loseNext("createInvoices", answer);
       await queueBookingInvoice();
       await h.runWorkers();
-      await h.prisma.bookingGuestNight.updateMany({ where: { bookingGuest: { bookingId: h.BOOKING } }, data: { priceCents: cents / 2 } });
-      await h.prisma.bookingGuest.updateMany({ where: { bookingId: h.BOOKING }, data: { priceCents: cents } });
-      await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { totalPriceCents: cents, finalPriceCents: cents, ...data } });
+      if (cents !== 20_000) await h.priceChanges(cents);
       await queueBookingInvoice();
       await h.runWorkers();
       return h.unansweredRow();
     }
 
-    it.each([
-      { name: "raised to 300 dollars", cents: 30_000, code: "PRIMARY_INVOICE_UNDERBILLED", gapCents: 10_000, says: /asked for \$200\.00 .*now worth \$300\.00.*bill \$100\.00/ },
-      { name: "lowered to 150 dollars", cents: 15_000, code: "PRIMARY_INVOICE_OVERBILLED", gapCents: -5_000, says: /asked for \$200\.00 .*now worth \$150\.00.*credit note for \$50\.00/ },
-      { name: "cancelled", cents: 20_000, data: { status: "CANCELLED" as const }, code: "PRIMARY_INVOICE_OVERBILLED", gapCents: -20_000, says: /asked for \$200\.00.*since been cancelled.*void or credit/ },
-    ])("point 7: a booking $name while its 200 dollar invoice was unanswered raises the review task at Resolve", async ({ cents, data, code, gapCents, says }) => {
-      const unanswered = await editedAfterUnanswered("made", cents, data);
+    it("point 3: a booking raised to 300 dollars while its 200 dollar invoice was unanswered is billed the other 100 once the invoice is named", async () => {
+      const unanswered = await editedAfterUnanswered("made", 30_000);
       expect(h.invoiceCents()).toEqual([20_000]);
+      expect(await h.resolve(unanswered.id, await h.invoiceNumber())).toMatchObject({ status: 200 });
+      await h.runWorkers();
+      expect(h.invoiceCents()).toEqual([20_000, 10_000]);
       expect(await reviewTasks()).toEqual([]);
-      expect(await h.resolve(unanswered.id)).toMatchObject({ status: 200 });
+      await h.nothingWaiting();
+    });
+
+    it.each([
+      { name: "lowered to 150 dollars", cents: 15_000, cancelled: false, gapCents: -5_000, says: /\$50\.00/ },
+      { name: "cancelled", cents: 20_000, cancelled: true, gapCents: -20_000, says: /\$200\.00.*cancelled/ },
+    ])("point 7: a booking $name while its 200 dollar invoice was unanswered leaves the treasurer one task once the invoice is named", async ({ cents, cancelled, gapCents, says }) => {
+      const unanswered = await editedAfterUnanswered("made", cents);
+      if (cancelled) await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { status: "CANCELLED" } });
+      expect(await reviewTasks()).toEqual([]);
+      expect(await h.resolve(unanswered.id, await h.invoiceNumber())).toMatchObject({ status: 200 });
+      await h.runWorkers();
       const [task, ...others] = await reviewTasks();
       expect(others).toEqual([]);
-      expect(task).toMatchObject({ status: "FAILED", replayable: false, localModel: "Booking", localId: h.BOOKING, lastErrorCode: code, lastErrorMessage: expect.stringMatching(says), requestPayload: expect.objectContaining({ gapCents, resolvedOperationId: unanswered.id }) });
+      expect(task).toMatchObject({ status: "FAILED", replayable: false, localModel: "Booking", localId: h.BOOKING, lastErrorCode: "PRIMARY_INVOICE_OVERBILLED", lastErrorMessage: expect.stringMatching(says), requestPayload: expect.objectContaining({ gapCents }) });
 
       // The task is closed by the officer who did it, and never sends anything.
       expect(await h.resolve(task!.id)).toMatchObject({ status: 200 });
@@ -115,6 +128,99 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.retry(unanswered.id);
       expect(h.invoiceCents()).toEqual([30_000]);
       expect(await reviewTasks()).toEqual([]);
+      await h.nothingWaiting();
+    });
+
+    it("point 1: a member who paid the unanswered invoice keeps the beds past the hold, and the booking is paid once it is named", async () => {
+      await h.internetBankingBooking(20_000);
+      await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { status: "CONFIRMED" } });
+      await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { internetBankingHoldSlots: true, internetBankingHoldUntil: new Date(Date.now() - 60_000) } });
+      h.xero.loseNext("createInvoices", "made");
+      await queueBookingInvoice();
+      await h.runWorkers();
+      const unanswered = await h.unansweredRow();
+      h.fake.payInvoice("member", h.fake.snapshot().invoices[0]!.invoiceID, 20_000);
+
+      const { releaseExpiredInternetBankingHolds } = await import("@/lib/internet-banking-payment-cron");
+      expect(await releaseExpiredInternetBankingHolds()).toMatchObject({ scanned: 1, released: 0 });
+      expect(await bookingPayment()).toMatchObject({ status: "PENDING", booking: { status: "CONFIRMED" } });
+
+      expect(await h.resolve(unanswered.id, await h.invoiceNumber())).toMatchObject({ status: 200 });
+      expect(await bookingPayment()).toMatchObject({ status: "SUCCEEDED", booking: { status: "PAID" } });
+      expect(await releaseExpiredInternetBankingHolds()).toMatchObject({ released: 0 });
+      expect(await bookingPayment()).toMatchObject({ status: "SUCCEEDED", booking: { status: "PAID" } });
+      await h.nothingWaiting();
+    });
+
+    it("point 1: only this booking's live 200 dollar sales invoice is taken, and a refusal records nothing", async () => {
+      await h.internetBankingBooking(20_000);
+      h.xero.loseNext("createInvoices", "made");
+      await queueBookingInvoice();
+      await h.runWorkers();
+      const unanswered = await h.unansweredRow();
+      const right = await h.invoiceNumber();
+      const numbered = async (invoiceId: string) => (await h.xero.session.xero.accountingApi.getInvoice("", invoiceId)).body.invoices![0]!.invoiceNumber!;
+      const other = h.fake.createContact("other", "Someone Else").contactID;
+      const voided = h.fake.createInvoice("voided", h.contact(), 20_000).invoiceID;
+      h.fake.voidInvoice(voided);
+      const elsewhere = h.fake.createInvoice("elsewhere", h.contact(), 20_000).invoiceID;
+      await h.bookingOfTwoNights("race-1198-other", 20_000);
+      await h.prisma.payment.create({ data: { id: "race-1198-other-payment", bookingId: "race-1198-other", amountCents: 20_000, source: "INTERNET_BANKING", status: "PENDING", xeroInvoiceId: elsewhere } });
+
+      expect(await h.resolve(unanswered.id)).toMatchObject({ status: 400, said: expect.stringMatching(/type its number/) });
+      for (const [number, says] of [
+        ["INV-NOT-THERE", /no invoice numbered/],
+        [await numbered(voided), /voided in Xero/],
+        [await numbered(h.fake.createInvoice("cents", h.contact(), 20_001).invoiceID), /\$200\.01 in Xero, not \$200\.00/],
+        [await numbered(h.fake.createInvoice("contact", other, 20_000).invoiceID), /different contact/],
+        [await numbered(elsewhere), /already recorded here for something else/],
+      ] as const) {
+        expect(await h.resolve(unanswered.id, number), number).toMatchObject({ status: 409, said: expect.stringMatching(says) });
+      }
+      expect(await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: unanswered.id } })).toMatchObject({ status: "FAILED", manuallyResolvedAt: null, xeroObjectId: null });
+      expect((await bookingPayment()).xeroInvoiceId).toBeNull();
+      expect(await h.resolve(unanswered.id, right)).toMatchObject({ status: 200 });
+      expect((await bookingPayment()).xeroInvoiceNumber).toBe(right);
+    });
+
+    it("point 1: a named invoice voided before it was linked is forgotten, and the next Retry makes one", async () => {
+      await h.internetBankingBooking(20_000);
+      h.xero.loseNext("createInvoices", "made");
+      await queueBookingInvoice();
+      await h.runWorkers();
+      const unanswered = await h.unansweredRow();
+      const { requestPayloadNamingInvoice } = await import("@/lib/xero-named-invoice");
+      const [made] = h.fake.snapshot().invoices;
+      await h.prisma.xeroSyncOperation.update({ where: { id: unanswered.id }, data: { xeroObjectType: "INVOICE", xeroObjectId: made!.invoiceID, requestPayload: requestPayloadNamingInvoice(unanswered.requestPayload) as never } });
+      expect(await h.resolve(unanswered.id, undefined, { invoiceNumber: "INV-1" })).toMatchObject({ status: 409, said: expect.stringMatching(/already has the number/) });
+      h.fake.voidInvoice(made!.invoiceID);
+
+      await h.retry(unanswered.id);
+      expect(h.invoiceCents()).toEqual([]);
+      expect(await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: unanswered.id } })).toMatchObject({ status: "FAILED", xeroObjectId: null, lastErrorMessage: expect.stringMatching(/voided in Xero after its number was given/) });
+      await h.retry(unanswered.id);
+      expect(h.invoiceCents()).toEqual([20_000]);
+      expect((await bookingPayment()).xeroInvoiceId).toBe(h.fake.snapshot().invoices.at(-1)!.invoiceID);
+      await h.nothingWaiting();
+    });
+  });
+
+  describe("a booking change's extra invoice", () => {
+    it("point 1: billed another way is recorded, links nothing, and the change is not billed again", async () => {
+      await h.internetBankingBooking(20_000);
+      await queueBookingInvoice();
+      await h.runWorkers();
+      h.xero.loseNext("createInvoices", "never-arrived");
+      const editId = await h.priceChanges(30_000);
+      const extra = await h.unansweredRow();
+      expect(extra).toMatchObject({ localModel: "BookingModification", localId: editId });
+
+      expect(await h.resolve(extra.id)).toMatchObject({ status: 400, said: expect.stringMatching(/type its number.*billed another way/) });
+      expect(await h.resolve(extra.id, "INV-1", { billedAnotherWay: true })).toMatchObject({ status: 400, said: expect.stringMatching(/not both/) });
+      expect(await h.resolve(extra.id, undefined, { billedAnotherWay: true })).toMatchObject({ status: 200 });
+      await h.runWorkers();
+      expect(h.invoiceCents()).toEqual([20_000]);
+      expect(await h.prisma.xeroObjectLink.count({ where: { localModel: "BookingModification", localId: editId, active: true } })).toBe(0);
       await h.nothingWaiting();
     });
   });

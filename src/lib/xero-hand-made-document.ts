@@ -12,6 +12,7 @@ import { formatCents } from "@/lib/utils";
 import { XeroDailyLimitError } from "@/lib/xero-api-client";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { getXeroConnectedOrganisation, normaliseXeroCurrencyCode } from "@/lib/xero-organisation";
+import { VOIDED_INVOICE_RETRY_STEP } from "@/lib/xero-unanswered-exit";
 import { xeroWhereEquals, XeroWhereValueError } from "@/lib/xero-where";
 
 type HandMadeDocumentKind = "credit note" | "invoice";
@@ -23,8 +24,8 @@ interface HandMadeDocumentAsked {
   purpose: "record this refund" | "record this credit" | HandMadeInvoicePurpose;
 }
 
-/** What an invoice given by its number is for: a failed refund's reversal (ALP-1102), or the one a request Xero never answered made (ALP-1198). */
-export type HandMadeInvoicePurpose = "reverse this refund" | "match this request";
+/** What an invoice given by its number is for: a failed refund's reversal (ALP-1102), or the one a request Xero never answered made, for a booking or for a change to it (ALP-1198). */
+export type HandMadeInvoicePurpose = "reverse this refund" | "match this request" | "bill this change";
 
 const named = ({ kind, number }: HandMadeDocumentAsked) => `${kind === "invoice" ? "Invoice" : "Credit note"} ${number}`;
 
@@ -127,7 +128,8 @@ async function organisationCurrency({ number, kind }: HandMadeDocumentAsked): Pr
 /** ALP-1102: a reversal invoice made for two failed refunds at once is the likely one, and "none was made" would be untrue. ALP-1198: an invoice for another amount is not what the app asked for. */
 const WRONG_AMOUNT_ADVICE: Partial<Record<HandMadeDocumentAsked["purpose"], string>> = {
   "reverse this refund": ` If you made one invoice for two failed refunds, ${VOID_IT_IN_XERO} and make one for each.`,
-  "match this request": ` If it is this booking's invoice and was changed in Xero, ${VOID_IT_IN_XERO}, then press Retry: the app makes a new one.`,
+  "match this request": ` If it is this booking's invoice and was changed in Xero, ${VOID_IT_IN_XERO}. ${VOIDED_INVOICE_RETRY_STEP}`,
+  "bill this change": " If the change is billed on more than one invoice, say instead that it was billed another way.",
 };
 
 /** The refusal of a document for the wrong amount, and what to do. `expected` is already in the club's money format. */

@@ -184,7 +184,7 @@ const EXTRA_INVOICE_STEPS =
   `Retry is refused where this invoice may already be in Xero, because the member could be billed twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${RAISE_ONLY_WHAT_IS_MISSING}`;
 
 /** ALP-1198: Resolve on one Xero never answered for. */
-const EXTRA_INVOICE_NUMBER_ASKED = "Once the change's full amount is billed, “Resolve (fixed in Xero)” asks for the invoice's number, so the app can match the member's payment to it.";
+const EXTRA_INVOICE_NUMBER_ASKED = "Once the change's full amount is billed, “Resolve (fixed in Xero)” asks for the invoice's number, so the app can match the member's payment to it, or whether the change was billed another way.";
 
 /** ALP-1154: no answer, or Xero's own error, on an extra invoice whose row shows it was never sent: only a lookup before it failed. */
 const ONLY_A_LOOKUP_FAILED =

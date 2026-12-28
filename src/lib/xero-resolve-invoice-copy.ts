@@ -17,7 +17,7 @@ export const RESOLVE_INVOICE_BUSY_MESSAGE = "This payment is being updated right
 const typeItsNumber = `type its number (for example ${EXAMPLE_INVOICE_NUMBER})`;
 
 export const RESOLVE_BOOKING_INVOICE_NUMBER_REQUIRED_MESSAGE = `Xero never answered when the app sent this booking's invoice. If the invoice is in Xero, ${typeItsNumber}, so the app can match the member's payment to it. If it is not there, press Retry in background instead.`;
-export const RESOLVE_EXTRA_INVOICE_ANSWER_REQUIRED_MESSAGE = `Xero never answered when the app sent this extra invoice. If it is in Xero, ${typeItsNumber}, so the app can match the member's payment to it. If the change was billed another way, say so. If it was not billed at all, press Retry in background instead.`;
+export const RESOLVE_EXTRA_INVOICE_ANSWER_REQUIRED_MESSAGE = `Xero never answered when the app sent this extra invoice. If it is in Xero, ${typeItsNumber}, so the app can match the member's payment to it. If the change was billed another way, say so. If it was not billed at all, follow the steps on its row first.`;
 export const RESOLVE_EXTRA_INVOICE_ONE_ANSWER_MESSAGE = "Give the invoice's number, or say the change was billed another way, not both.";
 
 /** An unanswered row that stored no request: nothing says what its invoice should come to. */
@@ -40,7 +40,7 @@ export const RESOLVE_EXTRA_INVOICE_OTHER_WAY_MESSAGE = "Recorded: this change wa
 export const resolveInvoiceQuestionContext = (ask: ResolveInvoiceAsk, amount: string | null): string =>
   ask === "booking"
     ? `Xero never answered when the app sent this booking's ${amount ? `${amount} ` : ""}invoice. Look for it in Xero and give its number. The app links it, and picks up any payment on it. If it is not in Xero, cancel this and press Retry in background.`
-    : `Xero never answered when the app sent this ${amount ? `${amount} ` : ""}extra invoice for a booking change. Look for it in Xero first. If it is not there and the change is not billed, cancel this and press Retry in background.`;
+    : `Xero never answered when the app sent this ${amount ? `${amount} ` : ""}extra invoice for a booking change. Look for it in Xero first. If it is not there and the change is not billed, cancel this and follow the steps on the row.`;
 
 /** What the invoice must be. */
 export const resolveInvoiceNumberHelp = (amount: string | null) =>
