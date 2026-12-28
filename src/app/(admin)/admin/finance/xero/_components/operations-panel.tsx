@@ -45,7 +45,7 @@ import type { SkippedOperation, XeroOperation } from "./types"
 import { useClubFormat } from "@/components/club-format-provider"
 import { XeroFailureExplanation } from "@/components/admin/xero-failure-explanation"
 import { XeroWaitingShareNotice } from "@/components/admin/xero-waiting-share-notice"
-import { ResolvedReversalQuestion, VoidedReversalNotice } from "./resolved-reversal-question"
+import { ResolvedCreditNoteQuestion, ResolvedReversalQuestion, VoidedReversalNotice } from "./resolved-reversal-question"
 import { useResolveOperation } from "./use-resolve-operation"
 import {
   ADMIN_LIST_DEFAULT_PAGE_SIZE,
@@ -614,6 +614,11 @@ export function OperationItem({
               {resolving ? "Recording..." : resolvedReversalActionLabel(operation.reversalSaidNoneMade)}
             </ViewOnlyActionButton>
           </ResolvedReversalQuestion>
+          <ResolvedCreditNoteQuestion operation={operation}>
+            <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onResolve} disabled={resolving}>
+              {resolving ? "Recording..." : "Give its credit note number"}
+            </ViewOnlyActionButton>
+          </ResolvedCreditNoteQuestion>
         </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">

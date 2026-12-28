@@ -45,6 +45,7 @@ function makeOperation(overrides: Partial<XeroOperation> = {}): XeroOperation {
     staleRunning: false,
     resolveAsksCreditNoteNumber: false,
     resolveCreditNoteAmountCents: null,
+    resolveCreditNoteBacksCredit: false,
     resolveRefusal: null,
     resolveReversalInvoiceAmountCents: null,
     replaceReversalInvoiceAmountCents: null,

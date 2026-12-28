@@ -81,6 +81,7 @@ export function useResolveOperation(input: {
     if (operation.resolveAsksCreditNoteNumber) {
       openResolveWithNote({
         amountLabel: operation.resolveCreditNoteAmountCents === null ? null : formatCents(operation.resolveCreditNoteAmountCents, clubFormat),
+        backsCredit: operation.resolveCreditNoteBacksCredit,
         submit: (answer) => send(operation.id, answer),
       })
       return

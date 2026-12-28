@@ -4118,6 +4118,7 @@ describe("processQueuedXeroOutboxOperations", () => {
         role: "MODIFICATION_CREDIT_NOTE_ALLOCATION",
         createdByMemberId: "admin_1",
         syncOperation: xeroClaim("op_allocation_1"),
+        lookFirst: true,
       }
     );
   });

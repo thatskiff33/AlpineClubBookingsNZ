@@ -3462,6 +3462,7 @@ describe("retryXeroSyncOperation", () => {
         localId: "mod_123",
         role: "MODIFICATION_CREDIT_NOTE_ALLOCATION",
         createdByMemberId: "admin_1",
+        lookFirst: true,
       }
     );
   });
@@ -3504,6 +3505,7 @@ describe("retryXeroSyncOperation", () => {
       localId: "booking_7",
       role: "MODIFICATION_CREDIT_NOTE_ALLOCATION",
       createdByMemberId: "admin_1",
+      lookFirst: true,
     });
   });
 
@@ -4465,6 +4467,7 @@ describe("retryXeroSyncOperation", () => {
         localModel: "Payment",
         localId: "payment_repair_1",
         createdByMemberId: "admin_1",
+        lookFirst: true,
       },
     );
   });
@@ -5149,6 +5152,7 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
         localId: "mod_123",
         role: "MODIFICATION_CREDIT_NOTE_ALLOCATION",
         createdByMemberId: "admin_1",
+        lookFirst: true,
       });
       const claimedAt = mocks.updateManyOperation.mock.calls[0][0].data.startedAt;
       expect(mocks.completeXeroSyncOperation).toHaveBeenCalledTimes(1);

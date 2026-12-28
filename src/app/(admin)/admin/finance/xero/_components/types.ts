@@ -420,8 +420,10 @@ export interface XeroOperation {
   staleRunning: boolean
   /** #4421: "Resolve by hand" asks for the number of the credit note made in Xero. */
   resolveAsksCreditNoteNumber: boolean
-  /** #4421: the refund amount that note must be for, when it is asked. */
+  /** #4421: the amount that note must be for, when it is asked. */
   resolveCreditNoteAmountCents: number | null
+  /** ALP-1198: the note backs a member's account credit, not a refund. A row resolved without its number still asks. */
+  resolveCreditNoteBacksCredit: boolean
   /** #4421: why Resolve will be refused, said before the officer types anything. */
   resolveRefusal: string | null
   /** ALP-1102: a failed card refund's reversal with no invoice on record: Resolve asks whether one was made for this much. Resolved rows ask too. */

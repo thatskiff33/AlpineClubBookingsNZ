@@ -42,6 +42,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
+import { memberCreditNoteRecord } from "@/lib/xero-resolve-member-credit-note";
 import {
   findQueuedLiveCopy,
   findRetryOverlappingMark,
@@ -134,16 +135,19 @@ export function resolveCreditNotePrompt(
 ): {
   resolveAsksCreditNoteNumber: boolean;
   resolveCreditNoteAmountCents: number | null;
+  /** ALP-1198: the note backs a member's account credit, not a refund; a resolved row without its number asks too. */
+  resolveCreditNoteBacksCredit: boolean;
   resolveRefusal: string | null;
 } {
+  const credit = memberCreditNoteRecord(row);
   const shape = refundNoteResolveShape(row);
-  if (shape.kind === "asks-number" && superseded) {
-    return { resolveAsksCreditNoteNumber: false, resolveCreditNoteAmountCents: null, resolveRefusal: RESOLVE_NOTE_SUPERSEDED_MESSAGE };
-  }
+  const asks = credit ?? (shape.kind === "asks-number" && !superseded ? shape : null);
+  const refused = shape.kind === "asks-number" && superseded ? RESOLVE_NOTE_SUPERSEDED_MESSAGE : null;
   return {
-    resolveAsksCreditNoteNumber: shape.kind === "asks-number",
-    resolveCreditNoteAmountCents: shape.kind === "asks-number" ? shape.amountCents : null,
-    resolveRefusal: shape.kind === "refused" ? shape.message : null,
+    resolveAsksCreditNoteNumber: asks !== null,
+    resolveCreditNoteAmountCents: asks?.amountCents ?? null,
+    resolveCreditNoteBacksCredit: credit !== null,
+    resolveRefusal: shape.kind === "refused" ? shape.message : refused,
   };
 }
 

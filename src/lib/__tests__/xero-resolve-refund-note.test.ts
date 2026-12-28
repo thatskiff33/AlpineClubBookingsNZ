@@ -301,6 +301,7 @@ describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
     expect(resolveCreditNotePrompt(refundNoteRow() as unknown as RefundNoteResolveRow)).toEqual({
       resolveAsksCreditNoteNumber: true,
       resolveCreditNoteAmountCents: 20_000,
+      resolveCreditNoteBacksCredit: false,
       resolveRefusal: null,
     });
   });
@@ -329,6 +330,7 @@ describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
     expect(resolveCreditNotePrompt(refundNoteRow() as unknown as RefundNoteResolveRow, true)).toEqual({
       resolveAsksCreditNoteNumber: false,
       resolveCreditNoteAmountCents: null,
+      resolveCreditNoteBacksCredit: false,
       resolveRefusal: RESOLVE_NOTE_SUPERSEDED_MESSAGE,
     });
   });
@@ -338,6 +340,7 @@ describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
     expect(resolveCreditNotePrompt(refundNoteRow({ requestPayload: null }) as unknown as RefundNoteResolveRow)).toEqual({
       resolveAsksCreditNoteNumber: false,
       resolveCreditNoteAmountCents: null,
+      resolveCreditNoteBacksCredit: false,
       resolveRefusal: RESOLVE_NOTE_AMOUNT_UNREADABLE_MESSAGE,
     });
     expect(RESOLVE_NOTE_AMOUNT_UNREADABLE_MESSAGE).toMatch(/Mark non-replayable/);
