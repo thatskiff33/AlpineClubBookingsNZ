@@ -371,6 +371,23 @@ describe("what the list and the email say of a match", () => {
     });
     const openRow = { status: "FAILED", succeededAt: null } as const;
 
+    it("owes only the undone refund's piece again where a second hand-made refund had paid the rest and closed the row", () => {
+      const both = undo(cutRow({}, "re_other"));
+      expect(both).toMatchObject({ refusal: null, amountCents: 5_000, owedSlices: [{ amountCents: 5_000, undoneRefundId: "re_dash", madeByOperationId: "op-1" }] });
+      const { closedPlan } = both as { closedPlan: { amountCents: number; madeRefundId?: string; owedAgain?: true }[] };
+      expect(closedPlan.map(({ amountCents, madeRefundId, owedAgain }) => [amountCents, madeRefundId, owedAgain])).toEqual([[3_000, "re_other", undefined], [5_000, undefined, true]]);
+    });
+
+    it("refuses where the row closed with its rest never sent: the cents owed again would not be the cents that refund paid", () => {
+      expect(undo(cutRow({}))).toEqual({ refusal: CLOSED_MATCH_NOT_UNDOABLE });
+    });
+
+    it("owes every slice again of a card refund it paid several of, on a key of its own where the answer names another row", () => {
+      const several = payment({ recoveryOperations: [row({ allocationPlan: [3_000, 5_000].map((amountCents) => ({ paymentTransactionId: "txn-1", amountCents, madeRefundId: "re_dash" })) })] });
+      const also = closedMatchUndo(several, { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash", alsoPaid: true }, { now: NOW, reservedCents: 0, cameOff: [] });
+      expect(also).toMatchObject({ refusal: null, amountCents: 8_000, closedPlan: [{ amountCents: 3_000, owedAgain: true }, { amountCents: 5_000, owedAgain: true }], owedSlices: [{ amountCents: 3_000 }, { amountCents: 5_000 }], idempotencyKey: "card_refund_still_owed_answer-ans1_op-1" });
+    });
+
     it("MUTATION: refuses once the rest was sent, on a closed row and on one still open, in the Undo's own words", () => {
       for (const over of [{}, openRow]) expect(standing(cutRow(over, "re_app"))).toEqual(refused("$30.00 has already gone back to the card, so this answer cannot be undone."));
     });
