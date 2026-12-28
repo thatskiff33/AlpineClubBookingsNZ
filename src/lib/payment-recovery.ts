@@ -2358,9 +2358,8 @@ async function processBookingModificationRefundOperation(
   // replay that actually moves the operation to SUCCEEDED (delta D6), so an
   // inline success whose close was lost is not recorded twice.
   if (isLateCaptureRefundStripeKeyPrefix(operation.stripeKeyPrefix)) {
-    if (await completePaymentRecoveryOperation(operation, { lossExpected: true })) {
-      await finishApprovedLateCaptureRefundAfterReplay({ ...operation, amountCents: sent.cents, refundId });
-    }
+    const closed = await completePaymentRecoveryOperation(operation, { lossExpected: true });
+    if (closed) await finishApprovedLateCaptureRefundAfterReplay({ ...operation, amountCents: sent.cents, refundId });
     return;
   }
 

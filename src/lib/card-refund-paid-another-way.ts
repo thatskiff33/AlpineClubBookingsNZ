@@ -309,7 +309,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
     const toSettle = deadCardRefundToSettle(operation.payment, operation.id);
     return toSettle === null ? [] : [{ operation, kind: "charge", owedCents: toSettle.owed.owedCents, ...toSettle }];
   });
-  const rows = await withListedDashboardRefunds(operations, await Promise.all(
+  return withAnswerOptions(operations, await withListedDashboardRefunds(operations, await Promise.all(
     listed.map(async (entry) => {
       const { operation, owedCents, later } = entry;
       if (entry.kind !== "charge") {
@@ -356,8 +356,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         paidAnotherWayRefusal: bankCloseRefusal,
       };
     }),
-  ));
-  return withAnswerOptions(operations, rows);
+  )));
 }
 
 export interface CardRefundPaidAnotherWayInput {

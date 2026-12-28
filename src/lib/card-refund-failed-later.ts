@@ -94,8 +94,6 @@
  * (`alertFailedLaterCardRefunds`).
  */
 import {
-  PaymentRecoveryOperationStatus,
-  PaymentRecoveryOperationType,
   type PaymentRecoveryOperation,
   type Prisma,
 } from "@prisma/client";
@@ -106,6 +104,7 @@ import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardA
 import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, rowSendingRefund, rowsRaisedFor, type DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother, FAILED_REFUND_XERO_NOTE_MAY_STAY, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { failedAfterAnswer, type FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
+import { raiseFailedLaterRow, type Failure } from "@/lib/card-refund-failed-later-row";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised, type FailureDecided } from "@/lib/card-refund-failed-later-held";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
@@ -131,10 +130,8 @@ import {
 import {
   isPaymentRecoveryOperationExhausted,
   isRowBeingWorked,
-  MAX_PAYMENT_RECOVERY_ATTEMPTS,
 } from "@/lib/payment-recovery-constants";
 import {
-  buildCardRefundFailedLaterRecoveryKey,
   CARD_REFUND_FAILED_LATER_REASON,
   isRowOfFailedCardRefund,
   nextRefusedRefundKeySuffix,
@@ -385,7 +382,6 @@ async function findOwner(
 }
 
 /** The failed refund, as each decision's audit row names it. */
-type Failure = { bookingId: string; stripeRefundId: string; paymentId: string; paymentTransactionId: string; paymentIntentId: string | null; amountCents: number };
 /** `alsoOwing`: a second card refund the same failure left owing, told of beside `debt`. `owedOn`: the open rows already owing what it was for. */
 type Decision = { debt?: FailedLaterCardRefundDebt; alsoOwing?: FailedLaterCardRefundDebt; owedOn?: string[]; readAsRefused?: true };
 
@@ -506,50 +502,6 @@ async function owedOnOpenRow(
     },
     alsoOwing: instead.debt, owedOn: outcome === "owed-on-held-row" ? [row.id] : instead.owedOn,
   };
-}
-
-/** The row that owes a failed refund's cents, and the decision the officers are told of. */
-async function raiseFailedLaterRow(
-  tx: Prisma.TransactionClient,
-  { failure, amountCents, outcome, madeBy }: { failure: Failure; amountCents: number; outcome: FailedLaterCardRefundDebt["outcome"]; madeBy: string | null },
-): Promise<FailedLaterCardRefundDebt | null> {
-  const { bookingId, paymentId, paymentTransactionId, stripeRefundId } = failure;
-  const intentId =
-    failure.paymentIntentId ??
-    (await tx.paymentTransaction.findUnique({ where: { id: paymentTransactionId }, select: { stripePaymentIntentId: true } }))
-      ?.stripePaymentIntentId ??
-    null;
-  if (!intentId) {
-    logger.error({ stripeRefundId, paymentTransactionId }, "A card refund that failed later names no card payment to refund again (#4104)");
-    return null;
-  }
-  const idempotencyKey = buildCardRefundFailedLaterRecoveryKey(stripeRefundId);
-  const inserted = await tx.paymentRecoveryOperation.createMany({
-    data: [
-      {
-        type: PaymentRecoveryOperationType.REFUND_BOOKING_MODIFICATION,
-        status: PaymentRecoveryOperationStatus.PENDING,
-        bookingId,
-        paymentId,
-        paymentIntentId: intentId,
-        amountCents,
-        idempotencyKey,
-        stripeKeyPrefix: idempotencyKey,
-        // #4166: which row made the refund, so the booking page tells it by what was sent, not by amount.
-        allocationPlan: [{ paymentTransactionId, amountCents, madeByOperationId: madeBy }] as unknown as Prisma.InputJsonValue,
-        // Dead by the recovery module's own rule (attempts spent): never
-        // claimed, and closable as paid another way. Not a FAILED write, which
-        // has one route (`INV-PAY-056`).
-        attempts: outcome === "raised" ? 0 : MAX_PAYMENT_RECOVERY_ATTEMPTS,
-        nextRetryAt: new Date(),
-        lastError: failedLaterLastError(stripeRefundId, outcome),
-      },
-    ],
-    skipDuplicates: true,
-  });
-  if (inserted.count !== 1) return null;
-  const row = await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey }, select: { id: true } });
-  return { outcome, operationId: row.id, bookingId, paymentIntentId: intentId, amountCents, stripeRefundId };
 }
 
 /** The failure of a refund an officer had recorded as repaying a card refund here (`failedAfterAnswer`). */
