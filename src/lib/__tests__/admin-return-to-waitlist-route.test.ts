@@ -174,12 +174,17 @@ describe("POST /api/admin/bookings/[id]/return-to-waitlist (#2649)", () => {
     // #5402: the live queue the position is read from. Two entries joined
     // earlier at the same lodge on overlapping nights, so the booking is #3.
     mocks.tx.booking.findMany.mockResolvedValue(
-      ["waiting-1", "waiting-2"].map((id, index) => ({
+      [
+        ["waiting-1", "2026-05-01"],
+        ["waiting-2", "2026-05-02"],
+        ["booking-1", "2026-06-01"],
+      ].map(([id, joined]) => ({
         id,
         lodgeId: "lodge-1",
         checkIn: CHECK_IN,
         checkOut: CHECK_OUT,
-        createdAt: new Date(`2026-05-0${index + 1}T00:00:00.000Z`),
+        createdAt: new Date(`${joined}T00:00:00.000Z`),
+        lodge: { active: true },
         waitlistAlternateLodges: [],
       })),
     );
@@ -254,6 +259,18 @@ describe("POST /api/admin/bookings/[id]/return-to-waitlist (#2649)", () => {
     expect(mocks.tx.booking.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
       queueRead,
     );
+  });
+
+  it("shows no number when the booking's lodge is deactivated, so the queue leaves it out (ALP-1211)", async () => {
+    mocks.tx.booking.findMany.mockResolvedValue([]);
+
+    const response = await POST(returnRequest(), routeParams());
+
+    expect(await response.json()).toEqual({
+      success: true,
+      status: "WAITLISTED",
+      waitlistPosition: null,
+    });
   });
 
   it("takes the global lock before the lodge lock, and re-reads mutable state after both", async () => {

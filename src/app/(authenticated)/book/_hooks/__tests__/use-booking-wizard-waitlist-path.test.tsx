@@ -236,9 +236,9 @@ describe("a lodge with no configured capacity is not a dead end (#2930)", () => 
 
 describe("the party ceiling belongs to the lodge on screen (#2930)", () => {
   it("clears the resolved capacity when the availability check is REFUSED", async () => {
-    // A member not eligible to book this lodge gets a refusal on every date, and
-    // the guests step is reachable through that branch — so a capacity left
-    // standing here is another lodge's number applied to this one.
+    // A capacity left standing here is an earlier answer's number applied to
+    // dates, or a lodge, that nobody has checked. ALP-1186: the member stays on
+    // the dates too, so the waitlist is only ever offered on real figures.
     stubFetch({ availability: "refuse" });
     const { result } = renderHook(() => useBookingWizard());
 
@@ -250,6 +250,38 @@ describe("the party ceiling belongs to the lodge on screen (#2930)", () => {
     });
 
     await waitFor(() => expect(result.current.lodgeCapacity).toBeNull());
+    expect(result.current.step).toBe("dates");
+    expect(result.current.waitlistOnly).toBe(false);
+  });
+
+  it("reaches the waitlist for full dates once a refused check is answered (ALP-1186)", async () => {
+    const options: StubOptions = { availability: "refuse" };
+    const calls = stubFetch(options);
+    const { result } = renderHook(() => useBookingWizard());
+
+    await act(async () => {
+      result.current.handleLodgeChange("lodge-a");
+    });
+    act(() => {
+      result.current.handleGuestsChange(ONE_MEMBER_GUEST);
+    });
+    await act(async () => {
+      await result.current.handleDateSelect(CHECK_IN, CHECK_OUT);
+    });
+    expect(result.current).toMatchObject({ step: "dates", guests: ONE_MEMBER_GUEST });
+
+    options.availability = { lodgeCapacity: 4, nightDetails: FULL_NIGHTS };
+    await act(async () => {
+      await result.current.handleDateSelect(CHECK_IN, CHECK_OUT);
+    });
+    expect(result.current).toMatchObject({ step: "guests", waitlistOnly: true, error: "" });
+    await act(async () => {
+      await result.current.handleGuestsDone();
+    });
+    await act(async () => {
+      await result.current.handleJoinWaitlist();
+    });
+    expect(calls.filter((call) => call.url.endsWith("/api/bookings"))).toHaveLength(1);
   });
 
   it("clears it on a lodge change, before any response arrives", async () => {

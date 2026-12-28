@@ -1004,7 +1004,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "processWaitlistForDates#1",
     tier: "GLOBAL",
     reason:
-      "The offer sweep moves waitlisted bookings to WAITLIST_OFFERED across every candidate lodge, so it takes the global tier once and then each affected lodge key; the subscription-lockout read is resolved before the transaction so no provider call runs under them.",
+      "The offer sweep takes the global tier then sorted active, freed, default and candidate lodge keys before booking rows. A closed home still needs its key when an open alternate can be offered. Lock selection and the under-lock read use waitlistCandidateWhere. No provider call runs under them.",
     invariant: "INV-LOCK-002",
   },
   {
@@ -1560,6 +1560,11 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // (`xero-supplementary-invoice-send-gate.ts`, the changes sorted) before
   // every supplementary create. One short transaction each, opened holding
   // nothing, no Xero call inside. No new raw site, no new key.
+  // ALP-1179 (`INV-PAY-183`): a fourth, an officer's mark on a failed extra
+  // invoice (`xero-supplementary-invoice-mark.ts`, for the mark non-replayable
+  // and resolve routes): the changes sorted, then the clicked row, then a last
+  // look for a retry. Opened holding nothing, no Xero call inside. No new raw
+  // site, no new key.
 };
 
 // Every entry here is now a LOCK-ONLY statement (#2289): it selects a constant,

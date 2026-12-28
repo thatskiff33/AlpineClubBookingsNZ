@@ -3855,6 +3855,15 @@ and is marked on the board from the flag. It shows no position and is not
 counted in anyone else's while silenced; it keeps its `createdAt`, so clearing
 the switch puts it back in its original place (`INV-LOCKOUT-060`).
 
+Deactivation stops new offers at that lodge, including as an alternate
+(ALP-1211, `INV-CAP-041`). Its entries keep their join time without a number.
+Unless silenced, they may still receive and can accept offers at open lodges
+they named. With none open, or with a promo code (never offered at another
+lodge, `canOfferAtAnotherLodge`), offers pause. Deactivation does not withdraw
+a live offer. A same-lodge confirm does not read `Lodge.active`, so that offer
+can still be accepted until it expires. A cross-lodge confirm refuses a
+deactivated offered lodge and reverts the entry to `WAITLISTED`.
+
 A waitlist position is never stored on a transition (#5402, `INV-CAP-041`). It
 is read from the live queue whenever it is shown, so every transition out of
 `WAITLISTED` (cancel, offer, force-confirm, the past-date cron) moves the entries
@@ -3868,7 +3877,8 @@ write `waitlistPosition: null` until that column is dropped.
 **An expired offer's place goes on down the queue (#5410, `INV-CAP-042`).**
 `expireStaleOffers` reverts each stale `WAITLIST_OFFERED` entry to `WAITLISTED`,
 then makes one offer pass per lapsed offer, in join order. That pass starts just
-after the lapsed entry's place, wraps to the front, and reaches the lapsed entry
+after the lapsed entry's join place, even when the entry itself is now silenced
+or its home lodge deactivated (ALP-1211), wraps to the front, and reaches the lapsed entry
 last, with any opportunity of another booking whose offer lapsed in the same
 run, at any lodge, just before it. Under
 `OWN_LODGE_FIRST` the lapses go after the cross-lodge opt-ins as well (owner
@@ -6105,8 +6115,10 @@ FAILED refund-note repair claims FAILED only -> RUNNING, with code
   cooldown un-claims never return a marked claim to PENDING
 mark non-replayable on FAILED/PARTIAL only, status-guarded: a retry that
   claimed the row after the officer's read -> 409, nothing written, no audit.
-  A supplementary invoice whose key is PENDING or RUNNING on another row is
-  refused the same way, as the mark would not stop that send (INV-PAY-183)
+  A supplementary invoice's mark is written under its changes' keys and refused
+  the same way where a row of its key is PENDING or RUNNING, or ran meanwhile.
+  Its resolve is refused where any row of the same changes is, or is
+  WAITING_PAYMENT (INV-PAY-183, ALP-1179)
 queued retry (REQUEUE) of an operation marked not replayable -> CANCELLED,
   skipped "not-replayable"; nothing ran
 stale RUNNING (> 15 min) -> FAILED by an officer's Mark failed (one row) or

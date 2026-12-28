@@ -1407,6 +1407,70 @@ still let Xero work out their GST. An invoice flagged after you opened the card
 keeps the pause on until it is checked too. How it works:
 [The journal's GST on each line](../xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208).
 
+### Raise an extra invoice by hand
+
+A booking change can have its own extra invoice in Xero. When the app refuses to
+send one, or cannot tell whether Xero has it, you may have to raise it yourself.
+Follow this order, so that no failed one can be sent again beside yours
+(ALP-1179).
+
+1. Open **Xero Operations** and find every operation for the booking change. If
+   one is queued, running or waiting for a card payment, raise nothing by hand
+   yet. Wait for it to finish.
+2. Press **Mark non-replayable** on every failed one. If the app refuses, a
+   retry of that invoice is on its way or has just run: do what the message
+   says, then start again. Leave a
+   **PARTIAL** one alone: its invoice is already in Xero, and **Retry** only
+   records its payment.
+3. Look in Xero at the invoices for the booking. Compare them with what the
+   change should bill. See the warning below about an amount settled later.
+4. Raise by hand only what is missing. If the member has already paid by card,
+   never ask them to pay again.
+5. Once the change's full amount is billed, and not before, press **Resolve
+   (fixed in Xero)** on every failed operation for that change.
+
+If a message tells you to **Retry** an operation, do that instead and do not mark
+it: an operation marked non-replayable can never be sent again.
+
+**What a mark stops, and what it does not.** It stops that one invoice from being
+sent again, by **Retry**, **Retry all** or the queue. If the app asks later for
+the same amount on that change, that one is stopped too and shows as a failed
+operation: raise it by hand if it is missing. A few failed operations stopped
+before the app had settled what to send. Marking one of those stops every later
+invoice for that change's total in the same way.
+
+It does not stop a settled amount that goes on its own invoice, nor, apart from
+those few, a request for another total. Where Xero refused the invoice you
+marked, another amount settled later on the same change can still be billed at
+the change's full total, beside the one you raised by hand. So look in Xero again
+after any later amount on that change settles. If the app billed the full total,
+void or credit the part that is billed twice.
+
+**When the app asks Xero again by itself.** Where Xero never answered, and
+another amount on the same change settles within 5 minutes, the app asks Xero
+once more for that same invoice. It bills the new amount only if all of these are
+right:
+
+- the invoice stored for that attempt is word for word what was sent, and nothing
+  it is made from has changed since;
+- the request still goes under the same key, for the same booking change;
+- the invoice went to Xero before the new amount was settled, and its total leaves
+  room for the new amount within what the change bills;
+- the invoice Xero answers with is authorised or paid, is for the same contact,
+  and has the same total and the payment that was expected;
+- the app has linked that invoice to the booking change, and the link still stands.
+
+If any one of them is wrong it bills nothing more and records the new amount for
+an officer. It compares nothing else.
+
+If the app stops while it is asking, that attempt stays as running, and later as
+stuck, in **Xero Operations**. It then says which settled amount was waiting on
+it. Look in the booking's history and at its invoices in Xero before you bill that
+amount: it may have been billed, or left to an officer, already. Two gaps remain. If
+the app stops after Xero answered but before the new amount got its invoice, the
+finished row says nothing. And if you **Retry** the stuck attempt, the new attempt
+does not repeat the note, so write the amount down first.
+
 ## Settings reference
 
 | Area | What it does | Notes / constraints |
@@ -1443,15 +1507,17 @@ keeps the pause on until it is checked too. How it works:
 | The start date on **Stripe fees and payouts** is disabled and the card says posting cannot be switched on in this release | The Xero documents the app would send have not yet been checked against a recorded Xero sandbox | Nothing to fix. Choose the contact and run the preview now; a later release unlocks the date ([steps](#post-stripe-fees-and-payouts-to-xero)) |
 | Saving a start date on **Stripe fees and payouts** says what would post has changed since the preview was read | A fee or payout arrived, or Xero's lock date moved, between the preview and the save | Nothing was saved. Read the new preview, tick the confirmation and save again |
 | The Xero check on System Health says Stripe payouts are **held because their period is locked in Xero** | A payout or payout return is dated on or before Xero's lock date, so it was not sent; a payout is never re-dated | [Answer the held payout](#post-stripe-fees-and-payouts-to-xero): unlock the period and **Retry**, or **Resolve (fixed in Xero)** with the hand entry's date and amount. While posting is switched off, **Retry** sends nothing new: it adopts the document if Xero already holds one, and otherwise cancels the posting; enter a cancelled one by hand, as the check says |
-| **Retry** on a failed extra invoice for a booking change is refused | The app refuses a retry it can see would bill the same charge twice, or only part of it (ALP-1119). Another invoice for the change is on its way or waiting for the member's card payment, was marked as made by hand, or is already in Xero; a larger request for the change failed, was sent or closed without an invoice; or the amount first queued was withdrawn, marked non-replayable or lost. It also refuses where Xero never answered an earlier attempt, so that invoice may already be there (ALP-1125) | Do what the message says: wait, retry the operation it names, or check the invoice in Xero, bill any difference by hand and then **Resolve (fixed in Xero)**. If the member already paid by card and has not been refunded, never ask them to pay again: record in Xero only what it does not show. Only where the message offers it, and **no payment is recorded** on an invoice for less than the full charge, you can instead void it there, let the app record the void, and press **Retry**: the full amount goes out. Never void one with a payment recorded on it: the retry could record that payment twice |
-| **Retry** on an extra invoice says an earlier attempt **may already be in Xero** | Xero never answered an earlier attempt for the same booking change, so that invoice may be there. Xero remembers a request for about 6 minutes from the first time it hears it. The app can repeat the same request safely for the first 5; after that a repeat could be a second invoice (ALP-1154). It sends nothing else for that change either, and a retired invoice is not brought back beside it when a late card payment arrives. Waiting does not change the answer | Look in Xero for that invoice. Raise by hand only what is missing for the change. Only once the change's full amount is billed, mark every failed operation for it resolved. Where a message or an audit record says the app **may still send an invoice for this booking change by itself**, raise nothing by hand while an operation for that change is queued, running or waiting for a card payment. Wait for it to finish, then check Xero |
-| A failed extra invoice says **The app did not send this extra invoice to Xero** | Just before sending, the app found another invoice for the same booking change on its way, in Xero, or possibly in Xero, or it could not finish that check (ALP-1125). Nothing was sent by this attempt | Follow the message on the row; it is shown in full. Where it says the app **could not finish its last check**, wait a few minutes and **Retry**. Otherwise compare the invoices in Xero with what the change should bill before you raise anything or mark the row resolved |
-| A failed operation says **Xero did not answer in time** | The request went out and no reply came back, so the document may be in Xero. The app ends an extra invoice's request itself after 30 seconds without an answer (ALP-1154) | **An extra invoice for a booking change** (the same steps where its row says **Xero had a problem on its own side**): look for it in Xero. Do not mark the row resolved just because you find an invoice there; the row may be the only sign that part of the charge is still unbilled. Do not raise anything by hand while an operation for that change is queued, running or waiting for a card payment. Then raise by hand only what is missing for the booking change, and mark every failed operation for that change resolved only once its full amount is billed. **Retry** is refused where the invoice may be there, because the member could be billed twice. If the row says that what failed was only a lookup, this attempt raised nothing: **Retry in background** in a few minutes. **Any other document:** look for it in Xero first. If it is there, use **Resolve (fixed in Xero)**. If not, **Retry in background**. Xero ignores a repeat for only about 6 minutes, so a retry without checking can make a second document |
+| **Retry** on a failed extra invoice for a booking change is refused | The app refuses a retry it can see would bill the same charge twice, or only part of it (ALP-1119). Another invoice for the change is on its way or waiting for the member's card payment, was marked as made by hand, or is already in Xero; a larger request for the change failed, was sent or closed without an invoice; or the amount first queued was withdrawn, marked non-replayable or lost. It also refuses where Xero never answered an earlier attempt, so that invoice may already be there (ALP-1125) | Do what the message says: wait, retry the operation it names, or check the invoice in Xero and bill any difference by hand. Before you raise anything by hand, follow [the order for raising one by hand](#raise-an-extra-invoice-by-hand). If the member already paid by card and has not been refunded, never ask them to pay again: record in Xero only what it does not show. Only where the message offers it, and **no payment is recorded** on an invoice for less than the full charge, you can instead void it there, let the app record the void, and press **Retry**: the full amount goes out. Never void one with a payment recorded on it: the retry could record that payment twice |
+| **Retry** on an extra invoice says an earlier attempt **may already be in Xero** | Xero never answered an earlier attempt for the same booking change, so that invoice may be there. Xero remembers a request for about 6 minutes from the first time it hears it. The app can repeat the same request safely for the first 5; after that a repeat could be a second invoice (ALP-1154). If another amount for the change settles in those 5 minutes, the app does that once by itself, and bills the new amount only when Xero's answer is right on every point listed under [that section](#raise-an-extra-invoice-by-hand) (ALP-1179). It sends nothing else for that change, and a retired invoice is not brought back beside it when a late card payment arrives. Waiting does not change the answer | Follow [the order for raising one by hand](#raise-an-extra-invoice-by-hand): mark first, then look in Xero, then raise only what is missing. Where a message or an audit record says the app **may still send an invoice for this booking change by itself**, raise nothing by hand while an operation for that change is queued, running or waiting for a card payment. Wait for it to finish, then check Xero |
+| A failed extra invoice says **The app did not send this extra invoice to Xero** | Just before sending, the app found another invoice for the same booking change on its way, in Xero, or possibly in Xero, or it could not finish that check (ALP-1125). Nothing was sent by this attempt | Follow the message on the row; it is shown in full. Where it says the app **could not finish its last check**, wait a few minutes and **Retry**. Otherwise compare the invoices in Xero with what the change should bill before you mark the row resolved, and follow [the order for raising one by hand](#raise-an-extra-invoice-by-hand) if something is missing |
+| A failed operation says **Xero did not answer in time** | The request went out and no reply came back, so the document may be in Xero. The app ends an extra invoice's request itself after 30 seconds without an answer (ALP-1154) | **An extra invoice for a booking change** (the same steps where its row says **Xero had a problem on its own side**): follow [the order for raising one by hand](#raise-an-extra-invoice-by-hand): mark first, then look in Xero, then raise only what is missing. Do not mark the row resolved just because you find an invoice there; the row may be the only sign that part of the charge is still unbilled. **Retry** is refused where the invoice may be there, because the member could be billed twice. If the row says that what failed was only a lookup, this attempt raised nothing: **Retry in background** in a few minutes. **Any other document:** look for it in Xero first. If it is there, use **Resolve (fixed in Xero)**. If not, **Retry in background**. Xero ignores a repeat for only about 6 minutes, so a retry without checking can make a second document |
 | A part-finished extra invoice says **This invoice is already in Xero** | Xero raised the invoice, but recording its payment there did not finish (ALP-1154) | Check the invoice in Xero. If the payment is on it, use **Resolve (fixed in Xero)**. If not, **Retry in background**, which records the payment and raises no second invoice |
-| A failed extra invoice's explanation adds **Xero never answered an earlier try of this invoice** | The row's latest error is something else (a contact Xero refused, for example, or Xero refusing a repeat whose wording changed because another share of the change was settled meanwhile), but an earlier try, on the same row or on the one this Retry repeats, went out and got no reply, so the invoice may already be in Xero (ALP-1154) | Check Xero for the invoice before you fix the error shown, retry or raise anything. Then follow the steps in the row above for an extra invoice |
+| A failed extra invoice's explanation adds **Xero never answered an earlier try of this invoice** | The row's latest error is something else (a contact Xero refused, for example, or Xero refusing a repeat whose wording changed because another share of the change was settled meanwhile), but an earlier try, on the same row or on the one this Retry repeats, went out and got no reply, so the invoice may already be in Xero (ALP-1154) | Check Xero for the invoice before you fix the error shown or retry. Before you raise anything, follow [the order for raising one by hand](#raise-an-extra-invoice-by-hand) |
 | A failed extra invoice says **The app could not connect to Xero** | The connection never opened, so this try sent nothing (ALP-1154) | **Retry in background** in a few minutes. If the row adds that Xero never answered an earlier try, follow the row above first |
 | A failed extra invoice says **Xero saw the same request key used for a different request** | Xero holds this invoice under the wording first sent, and a share settled since may have changed it, so what is there may bill too little (ALP-1154) | Do not mark it resolved because you find an invoice. Follow the steps above for an extra invoice that Xero did not answer in time |
-| **Mark non-replayable** on a failed extra invoice for a booking change is refused | The same invoice is already queued or being sent again, so the mark would not stop it (ALP-1119) | Wait for that to finish, then check Xero. If it has been running for a long time, use **Mark failed** on it first. A mark made just as a retry starts can still be too late, so check Xero then too |
+| **Mark non-replayable** on a failed extra invoice for a booking change is refused | The same invoice is already queued or being sent again, or was while you pressed it, so the mark would not stop it. Nothing was marked (ALP-1119, ALP-1179) | The message says which it is. Wait for one still going to finish. If it looks stuck, use **Mark failed** on it. Then check Xero and press it again if the operation is still failed |
+| **Resolve (fixed in Xero)** on a failed extra invoice for a booking change is refused | Another invoice for the same change is queued, running or waiting for the member's card payment, or ran while you pressed it. Resolved means the money was billed by hand, so that one could bill it again. Nothing was marked (ALP-1179) | Wait for the operation the message names to finish, then check Xero before you resolve this one |
+| Either mark on a failed extra invoice says **the booking system is busy right now** | Something else is working on the same booking change (ALP-1179) | Nothing was marked. Wait a moment and press it again |
 | **Resolve (fixed in Xero)** on a failed refund credit note asks for a credit note number, or refuses the one you typed | The app records which Xero credit note stands for that refund, so one note never records two refunds (#4421) | Type the number of the note you made for this refund, as Xero shows it (for example `CN-0123`). A number with a space before or after it is refused: remove the space. It must be approved or paid, for the amount the box shows, the booking's Xero contact (the member's, or the organisation's) and the currency of the booking's invoice (with no invoice, the one your Xero organisation keeps its books in), allocated to no other invoice, and not already recorded here; the box says which check failed. If a retry of the job ran meanwhile, wait for it and check Xero first ([Payments guide](payments.md#resolve-a-refund-credit-note-xero-could-not-raise)) |
 | **Resolve (fixed in Xero)** on a failed refund credit note says the app cannot read its amount | The job's stored amount is unreadable, so no note can be checked against it, and **Retry** refuses it too (#4421) | Use **Mark non-replayable** on it (it stops re-runs; the row stays listed) and ask the treasurer what Xero needs for that refund. Don't also make a credit note by hand |
 | **Resolve (fixed in Xero)** on a failed refund credit note says a later run already made its note | A retry of it, or another run of the same note, already raised its credit note in Xero (#4421) | Nothing to resolve: that note records the refund. Don't make another by hand; if you did, ask the treasurer whether to void it. If that earlier note was later voided in Xero, follow the voided-note task on the treasurer's refund list instead |

@@ -19,11 +19,12 @@ import { sendSupplementaryInvoiceNotices } from "@/lib/xero-supplementary-invoic
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
-import { asRecord, markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
+import { asRecord, markXeroErrorAfterUnansweredTry, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
-import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, XERO_CREATE_TIME_LIMIT_MS, type CreateSendingStamp, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
+import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, XERO_CREATE_TIME_LIMIT_MS, type CreateSendingStamp } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
-import { sendThroughSupplementaryInvoiceGate, stopIfOwnSendIsTooOld, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
+import { sendThroughSupplementaryInvoiceGate, stopIfOwnSendIsTooOld, storedSendOfQueuedRow, unsentStamp, withInvoicesStoredAsSent } from "@/lib/xero-supplementary-invoice-send-gate";
+import type { SupplementaryRetryClaim } from "@/lib/xero-supplementary-invoice-retry-claim";
 import { withXeroRequestTimeLimit } from "@/lib/xero-request-time-limit";
 import {
   buildXeroIdempotencyKey,
@@ -65,7 +66,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { planSupplementaryInvoiceLines, recordCaptureReceiptManifest, recordSupplementaryInvoiceManifest } from "@/lib/member-money/doors";
 import { recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
-import { planXeroLineTaxSend } from "@/lib/xero-line-tax-send";
+import { planXeroLineTaxSend, storedXeroLineTaxSend } from "@/lib/xero-line-tax-send";
 
 /**
  * Fails the claimed row and gives back the error to throw. After a send Xero
@@ -127,7 +128,9 @@ export async function createXeroSupplementaryInvoice(params: {
    * was never queued, so nothing that reads the queued request may read it. The
    * retry closes it where this throws before the invoice's own steps do.
    */
-  retryClaim?: XeroOperationClaim & { retry: SupplementaryRetryRecord };
+  retryClaim?: SupplementaryRetryClaim;
+  /** ALP-1179: each write to Xero is tried once, with no wait on its rate limit: an officer's request is waiting on it. */
+  tryOnce?: boolean;
   /**
    * #4525 review: the card capture the payment records, for a call with no
    * outbox row to read it from (an officer's inline retry of a FAILED row
@@ -154,6 +157,7 @@ export async function createXeroSupplementaryInvoice(params: {
     repairExistingLink,
     syncOperation,
     retryClaim,
+    tryOnce,
   } = params;
   const givenClaim = syncOperation ?? retryClaim;
   /** Nothing to raise. A retry fails instead: a finished row under its request's key would read as the repair, and take the money off the failures list. */
@@ -226,7 +230,10 @@ export async function createXeroSupplementaryInvoice(params: {
   // ALP-1125: what this row bills. ALP-1154: an earlier send of this row that Xero never answered is not repeated once
   // Xero may have forgotten its key, nor under another key. Asked before any Xero call, whose refusal would read as Xero's answer to that send.
   const billedChangeIds = retryClaim ? retryClaim.retry.billedChangeIds : billedChangeIdsOfPayload(localId, queuedRequestPayload);
-  if (syncOperation) stopIfOwnSendIsTooOld(syncOperation.id, queuedRequestPayload, { billedChangeIds, recordPayment, key: invoiceIdempotencyKey });
+  const asked = { billedChangeIds, recordPayment, key: invoiceIdempotencyKey, localModel };
+  if (syncOperation) stopIfOwnSendIsTooOld(syncOperation.id, queuedRequestPayload, asked);
+  // ALP-1179: a send Xero never answered goes again exactly as it was stored. Its contact, date and lines are not looked up, repaired or built again.
+  const repeats = syncOperation ? await storedSendOfQueuedRow(syncOperation.id, asked) : (retryClaim?.repeats ?? null);
 
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   // The INVOICED PARTY, not the booking's member (#3368; #3367's leftover).
@@ -234,7 +241,9 @@ export async function createXeroSupplementaryInvoice(params: {
   // and on a returning school that customer is the school. Where no
   // organisation is linked, this is the same member resolved the same way.
   const contactOptions = { createdByMemberId, repairExistingLink };
-  const contactId = organiserBilling
+  const contactId = repeats
+    ? "" // The stored request names its own.
+    : organiserBilling
     ? await resolveOrganiserXeroContact(organiserBilling, contactOptions)
     : await findOrCreateXeroContactForInvoicedParty(booking, contactOptions);
   const incomeMapping = await getResolvedAccountMapping("hutFeesIncome");
@@ -322,17 +331,23 @@ export async function createXeroSupplementaryInvoice(params: {
     const unpaid = await unpaidGapPayloadIfOverlapping({ operationId: syncOperation.id, bookingId, payload: queuedRequestPayload });
     if (unpaid) [recordPayment, queuedRequestPayload] = [false, unpaid];
   }
-  // Read the club day ONCE. `buildInvoice` is called for the recorded
+  // Read the club day ONCE. `buildInvoices` is called for the recorded
   // `requestPayload` and again for each contact-repair attempt, so a per-call
   // clock read could record one date and send another across midnight.
   const supplementaryInvoiceIssueDate =
     keptCaptureOn ?? xeroDocumentDateForClubToday(await readClubTimeZoneOutsideRequest());
 
   // #5473: planned against the journal before it is sent, as the primary invoice is (#5208): a COVERED plan's lines carry the journal's GST unless paused.
-  const manifestRequest = { bookingId, legacyKey: invoiceIdempotencyKey, lines: lineItems, taxRendering, priceLines: itemised.record, itemisedShareTaskIds: itemised.itemisedShareTaskIds,
+  // ALP-1179: a repeat bills the lines it was stored with, so what is recorded of it is read from those.
+  const lines = repeats ? (storedInvoiceRequestLines(repeats).storedLines ?? []) : lineItems;
+  const priceLines = repeats ? repeats.priceLines : itemised.record;
+  const itemisedShareTaskIds = repeats?.itemisedShareTaskIds ?? itemised.itemisedShareTaskIds;
+  const manifestRequest = { bookingId, legacyKey: invoiceIdempotencyKey, lines, taxRendering, priceLines, itemisedShareTaskIds,
     anchor: shortfallReviewTaskId ? { kind: "SECOND_ASK" as const, modificationId: bookingModificationId, taskId: shortfallReviewTaskId } : { kind: "MODIFICATION" as const, modificationId: bookingModificationId } };
-  const send = await planXeroLineTaxSend(invoiceIdempotencyKey, lineItems, (taxOverrides) => planSupplementaryInvoiceLines({ ...manifestRequest, taxOverrides }));
-  const buildInvoice = (resolvedContactId: string): Invoice => ({
+  const send = repeats
+    ? await storedXeroLineTaxSend(invoiceIdempotencyKey, lines)
+    : await planXeroLineTaxSend(invoiceIdempotencyKey, lines, (taxOverrides) => planSupplementaryInvoiceLines({ ...manifestRequest, taxOverrides }));
+  const buildInvoices = (resolvedContactId: string): Invoice[] => repeats ? (repeats.invoices as Invoice[]) : [{
     type: Invoice.TypeEnum.ACCREC,
     contact: { contactID: resolvedContactId },
     lineItems: send.lines,
@@ -345,7 +360,7 @@ export async function createXeroSupplementaryInvoice(params: {
       : `Supplementary for booking ${storedShortBookingId(bookingId)}${booking.payment?.xeroInvoiceId ? ` (original: ${booking.payment.xeroInvoiceId})` : ""}`,
     status: Invoice.StatusEnum.AUTHORISED,
     lineAmountTypes: taxRendering.lineAmountTypes,
-  });
+  }];
 
   /**
    * EVERY QUEUED SUPPLEMENTARY INVOICE KEEPS ITS QUEUED PAYLOAD (#3193 fix
@@ -389,14 +404,14 @@ export async function createXeroSupplementaryInvoice(params: {
   // ALP-1125: what this row bills, and that it is not in Xero yet. Every write
   // of the payload carries both; the send gate alone says when it was sent.
   const createSending = unsentStamp(queuedRequestPayload, { claim: operationClaim, key: invoiceIdempotencyKey, cents: netAmountCents, billedChangeIds });
-  const buildStoredPayload = (resolvedContactId: string) => ({
+  const buildStoredPayload = (resolvedContactId: string) => withInvoicesStoredAsSent({
     ...(queuedRequestPayload ?? {}),
     ...(retryClaim ? supplementaryRetryFields(retryClaim.retry) : {}),
     [CREATE_SENDING_KEY]: createSending,
-    invoices: [buildInvoice(resolvedContactId)],
+    invoices: buildInvoices(resolvedContactId),
     // #3530: whether the lines above are the edit's stored lines or the
     // single fallback line, and why - beside the document they describe.
-    priceLines: itemised.record,
+    priceLines, itemisedShareTaskIds, // ALP-1179: which shares, for a repeat: another may have settled by then.
   });
   const requestPayload = buildStoredPayload(contactId);
 
@@ -433,13 +448,14 @@ export async function createXeroSupplementaryInvoice(params: {
       callXeroApi(
         () =>
           eachTry(() => withXeroRequestTimeLimit(XERO_CREATE_TIME_LIMIT_MS, () =>
-            xero.accountingApi.createInvoices(tenantId, { invoices: [buildInvoice(resolvedContactId)] }, undefined, undefined, invoiceIdempotencyKey)
+            xero.accountingApi.createInvoices(tenantId, { invoices: buildInvoices(resolvedContactId) }, undefined, undefined, invoiceIdempotencyKey)
           )),
         {
           operation: "createInvoices",
           resourceType: "INVOICE",
           workflow: "createXeroSupplementaryInvoice",
           context: `createInvoices(supplementary ${localId})`,
+          ...(tryOnce ? { maxRetries: 0 } : {}),
         }
       );
     const response = await retryXeroWriteWithContactRepair({
@@ -450,7 +466,9 @@ export async function createXeroSupplementaryInvoice(params: {
       repairContactLink: organiserBilling ? undefined : invoicedPartyContactRepair(booking),
       workflow: "createXeroSupplementaryInvoice",
       operationId: operationId!,
-      repairExistingLink,
+      // ALP-1179: read once a send has failed. Never repaired once one went unanswered, in this call or before it, on this row or another:
+      // the repair would write another body over the one Xero may hold, and send it under the same key.
+      get repairExistingLink() { return repairExistingLink || createSending.earlierSendUnanswered || repeats !== null; },
       createdByMemberId,
       // The contact-repair rewrite carries the same preserved payload: a repair
       // that then failed in Xero would otherwise re-open the hole above.
@@ -534,6 +552,7 @@ export async function createXeroSupplementaryInvoice(params: {
             resourceType: "PAYMENT",
             workflow: "createXeroSupplementaryInvoice",
             context: `createPayments(supplementary ${localId})`,
+            ...(tryOnce ? { maxRetries: 0 } : {}),
           }
         );
         paymentResponseBody = paymentResponse.body.payments?.[0] ?? null;

@@ -133,7 +133,7 @@ vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
-import { confirmCrossLodgeWaitlistOffer } from "@/lib/waitlist-cross-lodge";
+import { confirmCrossLodgeWaitlistOffer, quoteWaitlistEntryAtLodge } from "@/lib/waitlist-cross-lodge";
 // The real formatter (this module is NOT mocked), so the two waitlist paths are
 // checked against one shared string rather than against a copy of it.
 import { formatMissingPaidUpAdultWaitlistRefusal } from "@/lib/policies/subscription-lockout-pricing";
@@ -165,7 +165,7 @@ function offeredEntry(overrides: Record<string, unknown> = {}) {
     checkIn: CHECK_IN,
     checkOut: CHECK_OUT,
     guests: [],
-    promoRedemption: null,
+    promoRedemptions: [],
     notes: null,
     ...overrides,
   };
@@ -207,6 +207,23 @@ beforeEach(() => {
   mocks.resolveSubscriptionLockoutMode.mockResolvedValue("NON_MEMBER_PRICING");
   mocks.prismaBookingGuestFindMany.mockResolvedValue([]);
   mocks.evaluateNonMemberPricing.mockResolvedValue(null);
+});
+
+describe("quoteWaitlistEntryAtLodge", () => {
+  it("refuses an entry with a promo code before pricing it, and prices one without (ADR-004)", async () => {
+    mocks.seasonFindMany.mockResolvedValue([{ id: "season-1", membershipTypeRates: [] }]);
+    mocks.priceBooking.mockResolvedValue({ totalPriceCents: 34_000 });
+    const quote = (promoRedemptions: { id: string }[]) =>
+      quoteWaitlistEntryAtLodge(
+        txClient as never,
+        { memberId: "member-1", checkIn: CHECK_IN, checkOut: CHECK_OUT, guests: [], promoRedemptions },
+        "lodge-b",
+        6,
+      );
+    expect(await quote([{ id: "promo-1" }])).toEqual({ offerable: false, reason: "promo" });
+    expect(mocks.seasonFindMany).not.toHaveBeenCalled();
+    expect(await quote([])).toEqual({ offerable: true, finalPriceCents: 34_000 });
+  });
 });
 
 describe("confirmCrossLodgeWaitlistOffer duplicate-stay guard (M3)", () => {

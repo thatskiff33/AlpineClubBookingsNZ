@@ -189,7 +189,7 @@ vi.mock("@/lib/waitlist-return-contract", async (importOriginal) => ({
 }));
 vi.mock("@/lib/waitlist-queue", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/waitlist-queue")),
-  getWaitlistPositionOf: h.waitlistPosition,
+  getReturnedWaitlistPosition: h.waitlistPosition,
 }));
 vi.mock("@/lib/waitlist", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/waitlist")),
@@ -1068,7 +1068,7 @@ describe("return_booking_to_waitlist", () => {
     h.strandReport.mockResolvedValue({ id: "audit-1", createdAt: day("2026-06-30") });
     h.prisma.booking.updateMany.mockResolvedValue({ count: 1 });
     h.reconcileLodge.mockResolvedValue({ enabled: false, deletedCount: 0, createdCount: 0, promotedCount: 0 });
-    h.waitlistPosition.mockResolvedValue(3);
+    h.waitlistPosition.mockResolvedValue({ quoted: 3, shown: 3 });
     h.sendPlaceRestored.mockResolvedValue(undefined);
     h.processWaitlist.mockResolvedValue(undefined);
 

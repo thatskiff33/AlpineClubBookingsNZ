@@ -320,7 +320,7 @@ export const ADMIN_REQUESTED_ROOM_CLEARED_CONNECTION_SHAPE = connectionShapeFor<
 export interface AdminReturnToWaitlistAnswer {
   success: true;
   status: BookingStatus;
-  /** The place shown to the officer; null while "No emails" is on. */
+  /** The place shown to the officer; null while "No emails" is on or its lodge is deactivated. */
   waitlistPosition: number | null;
 }
 
