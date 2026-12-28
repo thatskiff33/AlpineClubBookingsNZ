@@ -1764,22 +1764,22 @@ capacity or double-booking violation.
   restart when no email can go: "No emails" (withheld counts as told), or a
   missing, placeholder or suppressed address (officers alerted). Under the
   waitlist wait left, no offer email goes.
-- **Never sent, offered lodge since switched off** (ALP-1221): the sweep sends
-  nothing and puts the booking back to `WAITLISTED`, join time kept, not a
-  lapse. A lost put-back keeps the notice owed.
+- **Never sent, address emailable, offered lodge since switched off**
+  (ALP-1221): the sweep sends nothing, returning the booking to `WAITLISTED`,
+  place kept, not a lapse. On failure the notice stays owed.
 - **The offer stays the same.** The restart moves only
   `waitlistOfferExpiresAt`; `waitlistOfferedAt` keys the markers, the email's
   event key and the "same offer" check, so it is sent once. Told
-  is that email's row, read after every send (`OfferEmailState`); undeliverable
-  or unrecorded, officers hear once.
-- **No "offer expired" email when the member was never told**:
-  its email's row not told, or, with no row, its notice still owed or past its
-  cut-off unsent. The lapse is otherwise unchanged (`INV-CAP-042`). Officers
-  get one owed alert instead (D5, 24 Nov 2026), through the offer email's
-  once-ever claim, so the two go once (twice if both sent-stamp writes fail).
-- **Locks.** Either is one transaction: lock(1), then the own and offered
-  lodges' keys (`INV-LOCK-002`). The restart's claim is guarded on status,
-  offer and original deadline; lost, it sends nothing.
+  is read from that email's row after every send (`OfferEmailState`);
+  undeliverable or unrecorded, officers hear once.
+- **No "offer expired" email to a member never told**: the offer email's row
+  not told, or, with no row, its notice still owed or past its cut-off unsent.
+  The lapse is otherwise unchanged (`INV-CAP-042`). Officers get one owed
+  alert instead (D5, 24 Nov 2026), through the offer email's once-ever claim, so
+  the two go once (twice if both sent-stamp writes fail).
+- **Locks.** Restart or put-back: its own transaction, lock(1), then own and
+  offered lodges' keys (`INV-LOCK-002`). The restart's claim is guarded on
+  status, offer and original deadline; lost, it sends nothing.
 - Guards: `waitlist-offer-window.test.ts`,
   `waitlist-offer-window-restart.test.ts`, `waitlist-offer-notices.test.ts`,
   `waitlist.test.ts`, `waitlist-owed-notices.realdb.test.ts`.
