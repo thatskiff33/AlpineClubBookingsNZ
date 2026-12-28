@@ -33,6 +33,5 @@
   amount is billed. Every message now says so. An invoice raised by hand without
   marking first is still unknown to the app, which could send its own beside it.
   A mark stops that one invoice from going again, and a later request for the same
-  amount on that change, which then shows as failed. It does not stop another
-  amount on the same change: where Xero refused the marked invoice, that amount can still
-  be billed at the change's full total. The messages now say to look in Xero for it.
+  amount on that change, which then shows as failed. What happens to another
+  amount settled later on the same change is in the entry on ALP-1225.

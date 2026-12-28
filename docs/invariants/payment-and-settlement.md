@@ -1924,12 +1924,13 @@ release).
 - **One change, one invoice on its way** (ALP-1125). Every enqueue,
   Retry and send reads each billed change's attempts (retries, combined
   invoices) and links under their keys (`readSupplementaryInvoiceAttempts`).
-- **A share or re-issued ask settling meanwhile** goes to an officer unless a
-  live row covers it.
+- **A share or re-issued ask settling meanwhile** is recorded unless covered.
 - **A Retry** bills the queued row sharing its anchor and key, replanned
   and claimed under the keys before lookups.
 - **A mark or resolve** writes under those keys (ALP-1179), refused beside a
   Retry going or run since its route's read; a resolve, beside any live attempt.
+- **Marked money is the officer's** (ALP-1225), in no later total. A share goes
+  alone where all billed and marked is exactly the total less it; else recorded.
 - **By hand:** mark every failed attempt, check Xero, bill the shortfall, resolve.
 - **The send gate** stops any send where the claim ended (asked each try),
   a linked invoice or mark stands, or another is sending or may be in
@@ -1943,10 +1944,9 @@ release).
 - **A Retry is refused** where any change was billed by hand, its key
   reached Xero, the request was withdrawn, a larger one stands, or amounts are
   lost. Rebuilt only with no queued row and a matching key.
-- **Limits.** A mark stops only its key: after a REFUSED one, a later share
-  bills the full total. A finished repeat names no share. A try sent may land
-  late. A gap invoice naming no changes is seen on its anchor
-  only, an unmarked hand-made one never. Old versions skip guards.
+- **Limits.** A finished repeat names no share. A try sent may land late. A gap
+  invoice naming no changes is seen on its anchor only, an unmarked hand-made one
+  never.
 - Tests: `xero-supplementary-invoice-*`.
 
 ## INV-PAY-140
@@ -3243,8 +3243,9 @@ _Legacy: settles tasks raised before #4317._
   (`INV-PAY-062`) without overturning it: while the change's invoice is still in
   the queue a later share RAISES it and the member is asked once; only once the
   invoice has been SENT does the difference become its own ask. The cost — two
-  requests for one change in that narrow window — was accepted knowingly.
-- **ONLY A SENT INVOICE BUYS A SECOND ASK.** `short-sent` is durable evidence: an
+  requests for one change — was accepted.
+- **ONLY A SENT INVOICE, OR ONE AN OFFICER MARKED (`INV-PAY-183`), BUYS A SECOND
+  ASK.** `short-sent` is durable evidence: an
   active `SUPPLEMENTARY_INVOICE` link means an invoice exists and what it bills
   can never change. `short-in-flight` is NOT evidence: a claimed row can return
   to PENDING un-attempted (by exactly one route, a process-global Xero cooldown
@@ -3279,7 +3280,11 @@ _Legacy: settles tasks raised before #4317._
   anything; `unavailable` means the difference cannot be worked out
   automatically, so do NOT raise one and run the booking-vs-Xero repair instead
   (the recovery replay is the one caller there — it holds the edit's combined
-  total and no single share); `nothing-to-bill` means no positive difference.
+  total and no single share); `nothing-to-bill` means no positive difference;
+  `officer-marked` means an officer marked an earlier part (ALP-1225), so look in
+  Xero for what was billed by hand before raising anything.
+- A share billed beside a marked part writes `chargeShareReinvoiced` with
+  `officerMarked`.
 - **The booking-vs-Xero repair tool reads the expected supplementary-invoice
   total from the settled review shares** rather than from the
   `BookingModification` row, which a parked edit left at zero (#3187) — so a
