@@ -81,12 +81,12 @@ const REFUSED: Record<Exclude<AnswerRefusal, "resends-failure">, string> = {
 };
 /** A row that still owes can't be closed with Nothing left owed, and Paid another way would pay the member twice. */
 const resendsFailure = (owedCents: number) =>
-  `This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, ${owedCents > 0 ? "do not pay that amount again: tell whoever looks after the site, who can say what is still owed" : "close it with Nothing left owed"}. Otherwise record that it paid none of these debts.`;
+  `This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, ${owedCents > 0 ? "do not pay that amount again: tell whoever looks after the site, who can say what is still owed" : "close it with Nothing left owed"}. Otherwise record that it paid none of them.`;
 /** In words, for the dialog and the answer's refusal. `owedCents`: what the row answered from still owes. */
 export const answerRefusedBecause = (refusal: AnswerRefusal, owedCents: number): string => (refusal === "resends-failure" ? resendsFailure(owedCents) : REFUSED[refusal]);
 
 const PAID_ANOTHER_DEBT =
-  "This Stripe refund already paid another card refund on this payment, so it cannot pay this one too. Record that it paid none of these debts, then settle what this one still owes.";
+  "This Stripe refund already paid another card refund on this payment, so it cannot pay this one too. Record that it paid none of them, then settle what this one still owes.";
 /** After the reason and the advice an Undo is refused with: the way on, which the open question does not stop. */
 const PAYS_NONE_REFUSED_EXIT = "Then close the card refund it counts on with Nothing left owed.";
 

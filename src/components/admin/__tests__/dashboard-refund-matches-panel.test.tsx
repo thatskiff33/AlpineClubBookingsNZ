@@ -148,7 +148,7 @@ describe("the refunds matched automatically", () => {
   it("on a card refund still open, says it stays open and waits for an answer", () => {
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false })]} />);
     fireEvent.click(screen.getByRole("button", UNDO));
-    expect(screen.getByRole("dialog")).toHaveTextContent("Its card refund stays open, and the app sends nothing for it for now. Once it is listed under Card refunds Stripe gave up on, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose This refund paid none of these debts. Then use Try the card again or Paid another way.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Its card refund stays open, and the app sends nothing for it for now. Once it is listed under Card refunds Stripe gave up on, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose It paid none of them (goodwill): the app says there whether it then sends this card refund. If it does not, use Try the card again or Paid another way.");
     expect(screen.getByRole("dialog")).toHaveTextContent("Its row is listed there only once the app has stopped retrying this card refund.");
     expect(screen.getByRole("dialog")).not.toHaveTextContent("no longer holds that much");
   });
@@ -172,8 +172,8 @@ describe("the refunds matched automatically", () => {
   it("MUTATION: on an open card refund the app could not then let an officer close, says so before the Undo", () => {
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false, notClosable: true })]} />);
     fireEvent.click(screen.getByRole("button", UNDO));
-    expect(screen.getByRole("dialog")).toHaveTextContent("A refund that Stripe failed later is on this payment, so the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt.");
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("Then use Try the card again");
+    expect(screen.getByRole("dialog")).toHaveTextContent("A refund that Stripe failed later is on this payment, so if it is not sent, the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt.");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("use Try the card again or");
   });
 
   it("MUTATION: where it holds less and the row can't be closed either, says one thing to do: tell whoever looks after the site", () => {

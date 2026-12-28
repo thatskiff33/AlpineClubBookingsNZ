@@ -34,7 +34,7 @@ function outcomeSentence(outcome: AnswerOutcome, which: string, words: AnswerWor
     case "close":
       return `${subject} is fully repaid, so it closes and nothing is sent.`;
     case "marked":
-      return `${subject} is recorded as repaid by it, as far as the money goes. This answer sends nothing.`;
+      return `${subject} is recorded as repaid by this Stripe refund, up to its amount. This answer sends nothing.`;
     case "waits":
       return `Nothing will be sent yet${forIt}: what ${stripeRefunds(outcome.on)} was for also has to be settled first.`;
     case "held":

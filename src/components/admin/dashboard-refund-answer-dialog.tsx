@@ -112,6 +112,7 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
                       key={debtIdOf(each) ?? "none"}
                       selected={each === option}
                       disabled={action.busy || each.refusal !== null}
+                      className={each.refusal === null ? undefined : "cursor-not-allowed border-dashed hover:border-border"}
                       onSelect={() => setPicked({ operationId: row!.operationId, stripeRefundId: choice.stripeRefundId, debtId: debtIdOf(each) })}
                       title={each.debt === null ? PAID_NONE_OPTION : `It repaid ${each.debt.operationId === row?.operationId ? "this" : "the"} ${debtName(each.debt, debts, words)}`}
                     >

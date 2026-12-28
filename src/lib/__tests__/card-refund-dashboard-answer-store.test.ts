@@ -469,7 +469,7 @@ describe("an officer's answer", () => {
     const spy = withTransaction(tx);
     await expect(
       answerDashboardRefund({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1", expectedOwedCents: 4_000, paysNone: false }),
-    ).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/re-sends a refund Stripe failed.* If the dashboard refund paid this debt, do not pay that amount again: tell whoever looks after the site, who can say what is still owed\. Otherwise record that it paid none of these debts\.$/) });
+    ).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/re-sends a refund Stripe failed.* If the dashboard refund paid this debt, do not pay that amount again: tell whoever looks after the site, who can say what is still owed\. Otherwise record that it paid none of them\.$/) });
     expect(updates).toHaveLength(0);
     expect(created).toHaveLength(0);
     spy.mockRestore();

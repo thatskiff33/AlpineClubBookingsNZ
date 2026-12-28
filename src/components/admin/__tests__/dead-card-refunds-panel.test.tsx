@@ -29,6 +29,7 @@ import {
 } from "@/components/admin/dead-card-refunds-panel";
 import { xeroRefundNotePromise } from "@/components/admin/dead-card-refunds-xero-copy";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
+import type { AnswerOutcome } from "@/lib/card-refund-answer-options";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
 import { describeRefundMethod } from "@/lib/xero-refund-method";
 import { servedAdminPathname } from "@/lib/admin-hubs";
@@ -989,22 +990,129 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     expect(screen.queryByRole("button", { name: /Record which Stripe refund/ })).not.toBeInTheDocument();
   });
 
-  it("records that the refund paid this debt, with the figure the row showed", async () => {
-    render(<DeadCardRefundsPanel rows={[row({ dashboardRefunds: [choice] })]} bankNoteWording={BANK_NOTE_WORDING} />);
+  const owed = { operationId: "op-1", amountCents: 15_000, raisedAt: "2026-06-20T00:00:00.000Z", closed: false };
+  const other = { ...owed, operationId: "op-2", amountCents: 8_000 };
+  const does = (overrides: Partial<AnswerOutcome> = {}): AnswerOutcome => ({ operationId: "op-1", kind: "part", sendCents: 3_000, sendAt: null, on: [], reason: null, ...overrides });
+  const asked = {
+    ...choice,
+    amountCents: 12_000,
+    options: [
+      { debt: owed, refusal: null, rows: [does()] },
+      { debt: other, refusal: "That card refund is being sent right now.", rows: [] },
+      { debt: null, refusal: null, rows: [does({ kind: "release", sendCents: 15_000, sendAt: "2026-07-01T02:35:00.000Z" })] },
+    ],
+  };
+  const openAnswer = (overrides: Partial<DeadCardRefundPanelRow> = {}) => {
+    const view = render(<DeadCardRefundsPanel rows={[row({ dashboardRefunds: [asked], answerDebts: [owed, other], ...overrides })]} bankNoteWording={BANK_NOTE_WORDING} />);
     fireEvent.click(recordButton());
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("re_dash ($150.00)")).toBeInTheDocument();
+    return { view, dialog: screen.getByRole("dialog") };
+  };
+  const thisOne = { name: "It repaid this card refund of $150.00 raised on 20 Jun 2026" };
+  const goodwill = { name: "It paid none of them (goodwill)" };
+
+  it("MUTATION: ALP-1203: says what will be sent before the officer confirms, and sends that figure with the answer", async () => {
+    const { dialog } = openAnswer();
+    expect(within(dialog).getByRole("group", { name: "What was Stripe refund re_dash ($120.00) for?" })).toBeInTheDocument();
+    const record = within(dialog).getByRole("button", { name: "Record the answer" });
+    expect(record).toBeDisabled();
+    expect(within(dialog).getByRole("status")).toHaveTextContent("");
+
+    fireEvent.click(within(dialog).getByRole("button", thisOne));
+    expect(within(dialog).getByRole("button", thisOne)).toHaveAttribute("aria-pressed", "true");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("The app will send $30.00 to the card now.");
+    fireEvent.click(within(dialog).getByRole("button", goodwill));
+    expect(within(dialog).getByRole("button", thisOne)).toHaveAttribute("aria-pressed", "false");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("The app will send $150.00 to the card at 2:35 pm.");
+    fireEvent.click(within(dialog).getByRole("button", thisOne));
     expect(mocks.fetch).not.toHaveBeenCalled();
-    respond(200, { success: true });
-    fireEvent.click(within(dialog).getByRole("button", { name: "This refund paid this debt" }));
+
+    respond(200, { success: true, rows: [does()] });
+    fireEvent.click(record);
     await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
     expect(mocks.fetch).toHaveBeenCalledWith(
       "/api/admin/payments/card-refunds/op-1/dashboard-answer",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ expectedOwedCents: 15_000, stripeRefundId: "re_dash", answer: "this-debt", confirmed: true }),
+        body: JSON.stringify({ expectedOwedCents: 15_000, stripeRefundId: "re_dash", expectedSendCents: 3_000, answer: "this-debt", debtOperationId: "op-1", confirmed: true }),
       }),
     );
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("The answer about Stripe refund re_dash on booking BK-0001 is recorded. The app will send $30.00 to the card now."));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("MUTATION: ALP-1203: a goodwill answer names no debt, and says afterwards why the app did not send", async () => {
+    const { dialog } = openAnswer();
+    fireEvent.click(within(dialog).getByRole("button", goodwill));
+    respond(200, { success: true, rows: [does({ kind: "held", sendCents: 0, reason: "Stripe is still deciding an earlier refund." })] });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Record the answer" }));
+    await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toEqual({ expectedOwedCents: 15_000, stripeRefundId: "re_dash", expectedSendCents: 15_000, answer: "pays-none", confirmed: true });
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("The answer about Stripe refund re_dash on booking BK-0001 is recorded. This card refund is not sent, and stays on hold: Stripe is still deciding an earlier refund."));
+  });
+
+  it("MUTATION: ALP-1203: an answer the app would refuse cannot be chosen, and says why", () => {
+    const { dialog } = openAnswer();
+    const refused = within(dialog).getByRole("button", { name: /It repaid the card refund of \$80\.00 raised on 20 Jun 2026/ });
+    expect(refused).toBeDisabled();
+    expect(refused).toHaveTextContent("That card refund is being sent right now.");
+  });
+
+  it("MUTATION: ALP-1203: a refreshed row changes the words and the figure sent, and a choice it no longer offers is dropped", () => {
+    const { view, dialog } = openAnswer();
+    fireEvent.click(within(dialog).getByRole("button", thisOne));
+    const refreshed = (options: typeof asked.options) =>
+      view.rerender(<DeadCardRefundsPanel rows={[row({ dashboardRefunds: [{ ...asked, options }], answerDebts: [owed, other] })]} bankNoteWording={BANK_NOTE_WORDING} />);
+    refreshed([{ ...asked.options[0]!, rows: [does({ sendCents: 1_000 })] }]);
+    expect(within(dialog).getByRole("status")).toHaveTextContent("The app will send $10.00 to the card now.");
+    refreshed([{ ...asked.options[0]!, refusal: "It is closed.", rows: [] }]);
+    expect(within(dialog).getByRole("status")).toHaveTextContent("");
+    expect(within(dialog).getByRole("button", { name: "Record the answer" })).toBeDisabled();
+  });
+
+  it("MUTATION: ALP-1203: a card refund still held on an answered refund is settled by that answer, given again", async () => {
+    const again = { debt: other, refusal: null, rows: [does({ sendCents: 5_000 })] };
+    const { dialog } = openAnswer({ dashboardRefunds: [{ ...choice, state: "paid-another", options: [again] }] });
+    expect(dialog).toHaveTextContent("re_dash ($150.00), recorded as paying another card refund on this booking");
+    expect(dialog).toHaveTextContent("This card refund is still on hold for it. The app will send $50.00 to the card now.");
+    expect(within(dialog).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Record the answer" })).not.toBeInTheDocument();
+    respond(200, { success: true, rows: [] });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Settle it by that answer" }));
+    await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toEqual({ expectedOwedCents: 15_000, stripeRefundId: "re_dash", expectedSendCents: 5_000, answer: "this-debt", debtOperationId: "op-2", confirmed: true });
+  });
+
+  describe("an answered card refund waiting to be sent (ALP-1203)", () => {
+    const waiting = { operationId: "op-9", bookingId: "b-9", bookingReference: "BK-0009", sendCents: 3_000, sendAt: "2026-07-01T02:35:00.000Z" as string | null, answers: [{ answerId: "ans-9", stripeRefundId: "re_nine", amountCents: 5_000 }] };
+    const undoIt = () => screen.getByRole("button", { name: "Undo the answer about Stripe refund re_nine on booking BK-0009" });
+    const list = () => screen.getByRole("list", { name: "Waiting to be sent after an answer" });
+
+    it("MUTATION: says what goes and when, and undoes the answer on its own row", async () => {
+      const view = render(<DeadCardRefundsPanel rows={[]} waiting={[waiting]} bankNoteWording={BANK_NOTE_WORDING} />);
+      expect(list()).toHaveTextContent("The app will send $30.00 to the card at 2:35 pm. To stop it, undo the answer first.");
+      respond(200, { success: true, rows: [] });
+      fireEvent.click(undoIt());
+      const said = "The answer about Stripe refund re_nine on booking BK-0009 was undone. Its card refund is on hold again, and nothing was sent.";
+      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(said));
+      expect(mocks.fetch).toHaveBeenCalledWith(
+        "/api/admin/payments/card-refunds/op-9/dashboard-answer",
+        expect.objectContaining({ body: JSON.stringify({ stripeRefundId: "re_nine", answer: "undo", answerId: "ans-9", confirmed: true }) }),
+      );
+      expect(mocks.refresh).toHaveBeenCalled();
+      view.rerender(<DeadCardRefundsPanel rows={[]} waiting={[]} bankNoteWording={BANK_NOTE_WORDING} />);
+      expect(screen.getByText(said)).toHaveFocus();
+    });
+
+    it("shows a refusal, and lets a view-only officer look but not undo", async () => {
+      const view = render(<DeadCardRefundsPanel rows={[row()]} waiting={[{ ...waiting, sendAt: null }]} bankNoteWording={BANK_NOTE_WORDING} />);
+      expect(list()).toHaveTextContent("The app will send $30.00 to the card at its next run.");
+      respond(409, { error: "$30.00 has already gone back to the card, so this answer cannot be undone." });
+      fireEvent.click(undoIt());
+      expect(await screen.findByText("$30.00 has already gone back to the card, so this answer cannot be undone.")).toBeInTheDocument();
+      mocks.canEdit = false;
+      view.rerender(<DeadCardRefundsPanel rows={[row()]} waiting={[{ ...waiting }]} bankNoteWording={BANK_NOTE_WORDING} />);
+      expect(undoIt()).toBeDisabled();
+    });
   });
 
   it("offers Undo once the refund is recorded, and does not offer it again as a question", async () => {
@@ -1017,7 +1125,8 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     fireEvent.click(recordButton());
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("button", { name: "Undo" })).toBeInTheDocument();
-    expect(within(dialog).queryByRole("button", { name: "This refund paid this debt" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("group")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Record the answer" })).not.toBeInTheDocument();
     // #5535: this dialog's Undo ends with the close; an automatic match's does not.
     expect(dialog).toHaveTextContent("A record shown here can usually be undone until this card refund is closed. If it can't, the app says why. After that, a record an officer made can't be undone. A match the app made by itself may still be, under Refunds matched automatically.");
     // It names the record on the screen, so a later one is never undone from here.
