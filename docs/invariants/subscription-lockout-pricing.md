@@ -1112,7 +1112,7 @@ The rules are:
   answers with the booking's id and status and the edit's own figures; removing a
   guest gives the figures only to the owner or a Full Admin acting for them.
   `booking-no-emails-ui-contract.test.ts` enforces the page's gating, that import,
-  and that no route builds its body outside those functions, over the AST.
+  and that no route file or such module writes a body by hand, over the AST.
 
 ### INV-LOCKOUT-067
 
