@@ -302,8 +302,8 @@ async function cancelledCardRefundOf(bookingId: string, own: CancelCardRefundRow
  * failed-later rows, which all send the same, by the slice it fills);
  * a row raised before #4166 is read by the slice the refund fills as the
  * payment stood before it failed (`cardRefundPaymentBeforeFailure`). Each is
- * told by the last row of its chain, and only where the cancel's row is closed:
- * made (its event covers its whole plan), or paid another way, where only a
+ * told by the last row of its chain, debt by debt where it had paid several
+ * (`debtsOfRaisedRow`), and only where the cancel's row is closed: made (its event covers its whole plan), or paid another way, where only a
  * refund that close counted is told - made by Stripe by the close - and dated
  * only if recorded by it, as its event was (`dated`). Read only where one of
  * the cancel's rows closed. `madeByRow`: what each cancel row's counted failed

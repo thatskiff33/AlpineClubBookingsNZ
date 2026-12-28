@@ -9861,7 +9861,8 @@ makes every check it makes for any row. No new advisory key, tier or order
   time a claim takes to go stale. An answer's write keeps the row's own time, so it
   does not restart that wait; an Undo's does. The preflight then stops the row if the whole
   went after all (`earlierKeyRefundsToHold`). Limit: a whole refund that Stripe
-  lists only after the rest was sent is told to officers, not prevented.
+  lists only after the rest was sent is told to officers, not prevented; one listed after a
+  hand-made refund of the exact amount closed the row is counted, with no such alert.
 - **Two officers, or two answers:** the second waits on `lock(1)`. Two about one
   refund: the second gets a 409. About two refunds holding one row: the second reads
   the first's cents and settles the row, so the rest is sent once.
@@ -9877,6 +9878,8 @@ makes every check it makes for any row. No new advisory key, tier or order
 - **The Undo** puts every slice the answer cut back whole. It is refused once the rest
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the
   row and, where an earlier try may have asked, from a list Stripe gave before them. A
+  row written since that list was read refuses the Undo (409): a whole try may have
+  run in between, and the list would not show what it sent. A
   row the answer released goes back on hold wherever the app would still send it by
   itself, queued or waiting to retry. It is found by the audit entry that released it
   (`releasedByAnswerAbout`), and held on a guard of the status and attempts read, so a
