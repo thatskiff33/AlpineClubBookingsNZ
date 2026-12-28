@@ -1,8 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast, type Action } from "sonner";
 import { useClubFormat } from "@/components/club-format-provider";
+import { OPEN_EARLIER_BOOKING } from "@/lib/booking-create-attempt";
 import {
+  lateCardPayment,
   lateRefusal,
   lateRequestSent,
   lateSuccess,
@@ -21,10 +25,16 @@ import {
  */
 const LOOK_FIRST = "If none comes within a few minutes, open My Bookings in this tab to see whether it was made.";
 const IF_IT_DOES_NOT_OPEN = "If it does not open, you will find it under My Bookings.";
-const OPEN_AGAIN = {
-  kept: "If it was not, open Book a Stay again from there and your changed booking comes back.",
-  notKept: "If it was not, open Book a Stay again from there. What you changed here is not kept, so you will have to enter it again.",
-};
+function openAgain(changed: boolean, kept: boolean): string {
+  const again = "If it was not, open Book a Stay again from there";
+  if (kept) return `${again} and your ${changed ? "changed booking" : "booking"} comes back.`;
+  return `${again}. What you ${changed ? "changed" : "entered"} here is not kept, so you will have to enter it again.`;
+}
+
+/** An answer for a member the page can no longer show it to. It waits until they close it. */
+export function announceAnswer(message: string, action?: Action) {
+  toast.info(message, { duration: Infinity, closeButton: true, action });
+}
 
 /** What the page is told about a booking it no longer shows. A new object each time, so the same words said twice are two. */
 export interface LateAnswer {
@@ -38,8 +48,12 @@ export interface BookingPress {
   /** The booking on the page has changed, or the member has gone back a step or left, since the press. */
   isLate: () => boolean;
   tellLateRefusal: (message: string, earlierBookingId?: string | null) => void;
-  /** Says, above the payment step, which booking is about to be paid for. */
-  tellLateBooking: () => void;
+  /**
+   * The booking was made and is to be paid by card. True when the page may open
+   * its payment step, which says which booking it is for if that is not the one
+   * shown. False once the member has left: they are told, and nothing is opened.
+   */
+  offerCardPayment: () => boolean;
   /** The same words, for a booking that opens on its own page. */
   madeInWords: string;
   sentInWords: string;
@@ -64,10 +78,11 @@ export function useBookingPresses<Quote>(
     lodgeName: string | null;
     quote: Quote | null;
   },
-  /** Would opening the page again bring the member's work back? Read when the line is drawn: a request sent meanwhile ends the keeping. */
-  keepingWork: boolean,
+  /** `keepingWork`: would opening the page again bring the member's work back? Read when the line is drawn: a request sent meanwhile ends the keeping. */
+  { keepingWork, hasLeft }: { keepingWork: boolean; hasLeft: () => boolean },
 ) {
   const format = useClubFormat();
+  const router = useRouter();
   const [lateAnswer, setLateAnswer] = useState<LateAnswer | null>(null);
   const [waiting, setWaiting] = useState<{ quote: Quote | null; message: string; opening: boolean } | null>(null);
 
@@ -86,9 +101,22 @@ export function useBookingPresses<Quote>(
     if (action !== "request") setWaiting(pressed);
     return {
       isLate: () => !onPage(),
-      tellLateRefusal: (message, earlierBookingId = null) =>
-        setLateAnswer({ message: lateRefusal(message, action, bookedFor, stay), earlierBookingId }),
-      tellLateBooking: () => setLateAnswer({ message: made, earlierBookingId: null }),
+      tellLateRefusal: (reason, earlierBookingId = null) => {
+        const message = lateRefusal(reason, action, bookedFor, stay);
+        if (!hasLeft()) return setLateAnswer({ message, earlierBookingId });
+        announceAnswer(message, earlierBookingId ? {
+          label: OPEN_EARLIER_BOOKING,
+          onClick: () => router.push(`/bookings/${earlierBookingId}`),
+        } : undefined);
+      },
+      offerCardPayment: () => {
+        if (hasLeft()) {
+          announceAnswer(lateCardPayment(made));
+          return false;
+        }
+        if (!onPage()) setLateAnswer({ message: made, earlierBookingId: null });
+        return true;
+      },
       madeInWords: made,
       sentInWords: lateRequestSent(bookedFor, stay),
       ended: (opening) =>
@@ -99,11 +127,14 @@ export function useBookingPresses<Quote>(
     };
   }
 
-  const wayOn = waiting?.opening ? IF_IT_DOES_NOT_OPEN : `${LOOK_FIRST} ${keepingWork ? OPEN_AGAIN.kept : OPEN_AGAIN.notKept}`;
-  return {
-    startPress,
-    lateAnswer,
-    /** Why the buttons do nothing yet, when the press they wait for was for another price than the one shown. */
-    waitingForEarlier: waiting && waiting.quote !== shown.quote ? `${waiting.message} ${wayOn}` : null,
-  };
+  /** Why the buttons do nothing yet. `earlier`: the press they wait for was for another price than the one shown. */
+  function waitingNotice() {
+    if (!waiting) return null;
+    const earlier = waiting.quote !== shown.quote;
+    const current = waiting.opening ? "Opening your booking." : "Waiting for an answer.";
+    const wayOn = waiting.opening ? IF_IT_DOES_NOT_OPEN : `${LOOK_FIRST} ${openAgain(earlier, keepingWork)}`;
+    return { earlier, message: `${earlier ? waiting.message : current} ${wayOn}` };
+  }
+
+  return { startPress, lateAnswer, waitingNotice: waitingNotice() };
 }

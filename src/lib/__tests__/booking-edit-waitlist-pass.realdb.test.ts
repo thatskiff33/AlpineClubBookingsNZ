@@ -4,8 +4,9 @@
  *
  * Which nights an edit freed is read from the rows the edit wrote, so only a
  * database can prove it. The doors are real (the guest DELETE route, the batch
- * edit and the consent expiry), and so is the offer pass: each case waits for
- * the pass its edit started and looks at the waitlisted bookings.
+ * edit, the date change, the officer shift and the consent expiry), and so is
+ * the offer pass: each case waits for the pass its edit started and looks at the
+ * waitlisted bookings.
  *
  * The lodge has two beds and one paid booking of two guests fills them for three
  * nights. `EARLY` waits for the first night, `MIDDLE` for the second, `LATE` for the
@@ -18,6 +19,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import type { BatchModifyInput } from "@/lib/booking-modify";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { frozenTestNow } from "./helpers/clock";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -38,6 +40,11 @@ vi.mock("@/lib/email", async (importOriginal) => {
 vi.mock("@/lib/waitlist", async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import("@/lib/waitlist");
   return { ...actual, processWaitlistForDates: vi.fn(actual.processWaitlistForDates) };
+});
+// Real too, held so one case can make an after-commit payment step throw.
+vi.mock("@/lib/booking-modification-settlement", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/booking-modification-settlement");
+  return { ...actual, createModificationAdditionalPaymentIntent: vi.fn(actual.createModificationAdditionalPaymentIntent) };
 });
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -67,6 +74,7 @@ const WAITING = { [EARLY]: [N1, N2], [MIDDLE]: [N2, N3], [LATE]: [N3, END], [WHO
 
 let prisma: PrismaClient;
 let batches: typeof import("@/lib/booking-batch-modification-service");
+let dates: typeof import("@/lib/booking-date-modification-service");
 let consent: typeof import("@/lib/member-guest-consent-service");
 let waitlist: typeof import("@/lib/waitlist");
 let clubTime: typeof import("@/lib/club-time");
@@ -180,6 +188,7 @@ async function deleteGuest() {
     role = declareEnvironmentRoleForSuite("non-production");
     ({ prisma } = await import("@/lib/prisma"));
     batches = await import("@/lib/booking-batch-modification-service");
+    dates = await import("@/lib/booking-date-modification-service");
     consent = await import("@/lib/member-guest-consent-service");
     waitlist = await import("@/lib/waitlist");
     clubTime = await import("@/lib/club-time");
@@ -226,6 +235,69 @@ async function deleteGuest() {
     } finally {
       raceSession.current = null;
       role?.restore();
+    }
+  });
+
+  it.each(["modifyBookingDates", "adminShiftBookingDates"] as const)("%s skips an older entry for a kept night even when it fits", async (change) => {
+    await seedWaiting(LATE, EARLY);
+    await prisma.lodgeSettings.update({ where: { id: LODGE }, data: { capacity: 3 } });
+    try {
+      await dates[change]({
+        bookingId: BOOKING, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
+        input: { checkIn: "2033-09-02", checkOut: "2033-09-05" },
+      });
+      const freed = await startedPasses();
+      expect(await statusOf(EARLY)).toBe("WAITLIST_OFFERED");
+      expect(await statusOf(LATE)).toBe("WAITLISTED");
+      expect(freed).toEqual([{ checkIn: N1, checkOut: N2, lodgeId: LODGE }]);
+    } finally {
+      await prisma.lodgeSettings.update({ where: { id: LODGE }, data: { capacity: 2 } });
+    }
+  });
+
+  it("an officer moving an offered entry offers the nights it gave up to the next in the queue", async () => {
+    await seedWaiting(WHOLE, EARLY);
+    await prisma.booking.update({ where: { id: BOOKING }, data: { status: "CANCELLED" } });
+    await prisma.booking.update({ where: { id: WHOLE }, data: { status: "WAITLIST_OFFERED", waitlistOfferExpiresAt: day("2026-07-03") } });
+    await dates.adminShiftBookingDates({
+      bookingId: WHOLE, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
+      input: { checkIn: "2033-09-02", checkOut: "2033-09-05" },
+    });
+    expect(await startedPasses()).toEqual([{ checkIn: N1, checkOut: N2, lodgeId: LODGE }]);
+    expect(await statusOf(EARLY)).toBe("WAITLIST_OFFERED");
+  });
+
+  it("a date change that only adds a night starts no pass", async () => {
+    await seedWaiting(LATE);
+    await dates.modifyBookingDates({
+      bookingId: BOOKING, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
+      input: { checkIn: "2033-09-01", checkOut: "2033-09-05" },
+    });
+    expect(await startedPasses()).toEqual([]);
+    expect(await statusOf(LATE)).toBe("WAITLISTED");
+  });
+
+  it("a date change whose payment step throws after the save still offers the freed night", async () => {
+    await seedWaiting(EARLY);
+    const settlement = await import("@/lib/booking-modification-settlement");
+    vi.mocked(settlement.createModificationAdditionalPaymentIntent).mockRejectedValueOnce(new Error("payments down"));
+    await expect(dates.modifyBookingDates({
+      bookingId: BOOKING, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
+      input: { checkIn: "2033-09-02", checkOut: "2033-09-05" },
+    })).rejects.toThrow("payments down");
+    expect(await startedPasses()).toEqual([{ checkIn: N1, checkOut: N2, lodgeId: LODGE }]);
+    expect(await statusOf(EARLY)).toBe("WAITLIST_OFFERED");
+  });
+
+  it("keeps an overlapping stay in join order after its first night and before checkout", async () => {
+    await seedWaiting(WHOLE, MIDDLE);
+    await prisma.booking.update({ where: { id: BOOKING }, data: { status: "CANCELLED" } });
+    vi.setSystemTime(N2);
+    try {
+      const pass = await waitlist.processWaitlistForDates({ checkIn: N2, checkOut: N3, lodgeId: LODGE }, CLUB_FORMAT_TEST);
+      expect(pass.offeredBookingId).toBe(WHOLE);
+    } finally {
+      vi.setSystemTime(frozenTestNow());
     }
   });
 

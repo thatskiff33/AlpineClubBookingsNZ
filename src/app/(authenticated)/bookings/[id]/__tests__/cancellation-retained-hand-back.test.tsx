@@ -147,6 +147,13 @@ describe("the cancellation outcome's retained line (#3811)", () => {
     expect(project(booking, LINKED_GUEST).retainedAfterCancellationCents).toBe(3_000);
   });
 
+  // ALP-1239: a linked guest reads this card, so what it is handed names neither person's words.
+  it("is handed the latest appeal without its reason or note", () => {
+    const appeal = { id: "rr-1", status: "APPROVED", requestedAmountCents: 9_000, approvedAmountCents: 6_000 };
+    const booking = { ...cancelledMarkedPaid([]), refundRequests: [{ ...appeal, reason: "OWNER REASON", adminNotes: "OFFICER NOTE" }] };
+    expect(project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, LINKED_GUEST).latestRefundAppeal).toEqual(appeal);
+  });
+
   // ALP-1192 (`INV-PAY-118`): the approved amount stays as approved, and what is owed, closed or declined of it is said
   // after it, in the appeal list's words.
   describe("what has become of the latest appeal", () => {

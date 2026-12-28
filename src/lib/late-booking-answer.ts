@@ -85,6 +85,11 @@ export function lateSuccess(action: BookingPressAction, bookedFor: string, stay:
   return `This is ${PRESS_WORDS[action].made} for ${bookedFor}, ${stay}. Anything you changed on the page after that is not part of it. To change it, choose Edit Booking on its own page. If that is not offered there, cancel it and book again, or contact the club.`;
 }
 
+/** The booking WAS made and is to be paid by card, told once the member has left. `made`: its `lateSuccess` words. */
+export function lateCardPayment(made: string): string {
+  return `Your booking was made. Open My Bookings to check payment. ${made}`;
+}
+
 /** A request to a Booking Officer that WAS sent, told while the page shows something else. */
 export function lateRequestSent(bookedFor: string, stay: string): string {
   return `Your request to a Booking Officer for ${bookedFor}, ${stay}, was sent. Anything you changed on the page after that is not part of it. You can follow it under My booking-rule requests on My Bookings.`;

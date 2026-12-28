@@ -129,8 +129,12 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    A cancelled booking's page keeps every appeal made on it, with its decision
    and your note, even once nothing more can be refunded; only the form for a
    new appeal goes. The booking's owner and a Full Admin see that list. The
-   decision and your note also show in the booking's **Transaction History**, to
-   everyone who can open the booking.
+   member's reason, the decision and your note also show in the booking's
+   **Transaction History**, to the booking's owner and to officers who can open
+   the booking. Another member who is only a guest on the booking sees there that
+   an appeal was made and whether it was approved or rejected, but never the
+   reason or your note. They see amounts for the latest appeal only: what was
+   asked for and what was approved.
    The member is not emailed when these change. A guest viewing the booking is
    told what was declined or closed, but not what was refunded, what is still to
    be paid or what has no refund recorded.
