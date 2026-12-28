@@ -35,7 +35,6 @@ vi.mock("@/lib/prisma", async () => {
   };
 });
 
-import { prisma } from "@/lib/prisma";
 import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
@@ -46,7 +45,6 @@ import {
   planSupplementaryInvoiceRetry,
   secondAskMayBeRetried,
   sourceLeavesCardPaymentOut,
-  supplementaryInvoiceIsSending,
   supplementaryInvoiceRetryRefusal,
 } from "@/lib/xero-supplementary-invoice-retry-source";
 
@@ -141,9 +139,9 @@ describe("the request a retry replays", () => {
   });
 
   it("rebuilds only a legacy row: its own change's key and no queued request, or no key at all", async () => {
-    await expect(planSupplementaryInvoiceRetry(attempt("legacy", FIRST, 5_000))).resolves.toEqual({ kind: "rebuild", repeatsUnansweredSend: false });
+    await expect(planSupplementaryInvoiceRetry(attempt("legacy", FIRST, 5_000))).resolves.toEqual({ kind: "rebuild", repeats: null });
     db.operations = [];
-    await expect(planSupplementaryInvoiceRetry(attempt("unkeyed", FIRST, 5_000, { correlationKey: null }))).resolves.toEqual({ kind: "rebuild", repeatsUnansweredSend: false });
+    await expect(planSupplementaryInvoiceRetry(attempt("unkeyed", FIRST, 5_000, { correlationKey: null }))).resolves.toEqual({ kind: "rebuild", repeats: null });
   });
 
   it("MUTATION: refuses a key for another amount than its change's when the request is gone, instead of billing the change's $50.00", async () => {
@@ -206,6 +204,24 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
     const retried = attempt("retried", FIRST, 9_000);
     attempt("by-hand", FIRST, 9_000, { manuallyResolvedAt: new Date("2026-06-25T00:00:00.000Z") });
     await expect(refusal(retried)).resolves.toContain("already marked as made by hand in Xero (operation by-hand)");
+  });
+
+  it("MUTATION: once a combined invoice for the change, or one of a combined invoice's own changes, was made by hand (ALP-1179)", async () => {
+    const byHand = { manuallyResolvedAt: new Date("2026-06-25T00:00:00.000Z") };
+    combined(byHand);
+    const forty = queued("other", SECOND, 4_000);
+    await expect(refusal(forty)).resolves.toContain("already marked as made by hand in Xero (operation queued)");
+    db.operations = [];
+    const ninety = combined();
+    queued("other", SECOND, 4_000, byHand);
+    const reason = await refusal(ninety);
+    expect(reason).toContain("already marked as made by hand in Xero (operation other)");
+    expect(reason).toContain("may cover only part of it");
+  });
+
+  it("MUTATION: but not once another change of the booking, which this one does not bill, was (ALP-1179)", async () => {
+    queued("first", FIRST, 5_000, { manuallyResolvedAt: new Date("2026-06-25T00:00:00.000Z") });
+    await expect(replayedCents(queued("other", SECOND, 4_000))).resolves.toBe(4_000);
   });
 
   it("MUTATION: once the queued row itself was, but not for a hand-made invoice older than this one's request", async () => {
@@ -402,6 +418,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
     responsePayload: null,
     requestPayload: {
       invoices: [{ type: "ACCREC" }],
+      invoicesStoredAsSent: true,
       createSending: { claimStartedAt: SENT_AT.toISOString(), sentAt: SENT_AT.toISOString(), firstSentAt: SENT_AT.toISOString(), earlierSendUnanswered: false, key: "k", cents, billedChangeIds: [FIRST] },
     } as never,
     ...over,
@@ -415,7 +432,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
     const slow = attempt("slow", FIRST, 5_000, unanswered(5_000, 1));
     const reason = await refusal(slow);
     expect(reason).toContain("operation slow");
-    expect(reason).toContain("Check Xero for that one. Raise by hand in Xero only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.");
+    expect(reason).toContain("Then check Xero and raise by hand only what is missing for this booking change. Once the full amount is billed, mark every failed operation for this booking change resolved.");
     expect(reason).toContain(CARD);
     db.operations = [];
     queued("queued", FIRST, 5_000);
@@ -423,9 +440,98 @@ describe("a send Xero never answered (ALP-1125)", () => {
     const quick = attempt("quick", FIRST, 5_000, unanswered(5_000, 1));
     expect(await replayedCents(quick)).toBe(5_000);
     // Said to the officer on the retry's own row, which starts with no send of its own.
-    expect(await planSupplementaryInvoiceRetry(quick)).toMatchObject({ kind: "replay", repeatsUnansweredSend: true });
+    expect(await planSupplementaryInvoiceRetry(quick)).toMatchObject({ kind: "replay", repeats: { operationId: "quick", invoices: [{ type: "ACCREC" }], firstUsedAt: SENT_AT.toISOString() } });
     quick.responsePayload = JSON.stringify({ response: { statusCode: 400 } });
-    expect(await planSupplementaryInvoiceRetry(quick)).toMatchObject({ kind: "replay", repeatsUnansweredSend: false });
+    expect(await planSupplementaryInvoiceRetry(quick)).toMatchObject({ kind: "replay", repeats: null });
+  });
+
+  /** One more send of the $50.00 under its key, `seconds` after the first, holding `invoices`. */
+  const sentAfter = (id: string, seconds: number, invoices: unknown) => {
+    const at = new Date(SENT_AT.getTime() + seconds * 1_000);
+    const over = unanswered(5_000, 1, { startedAt: at });
+    const payloadOf = over.requestPayload as unknown as Record<string, unknown>;
+    payloadOf.invoices = invoices;
+    payloadOf.priceLines = { sentBy: id };
+    Object.assign(payloadOf.createSending as object, { claimStartedAt: at.toISOString(), sentAt: at.toISOString(), firstSentAt: at.toISOString() });
+    const sent = attempt(id, FIRST, 5_000, over);
+    Object.assign(payloadOf.createSending as object, { key: sent.correlationKey });
+    return sent;
+  };
+
+  it("MUTATION: repeats the earliest body sent under the key, whichever row is clicked (ALP-1179)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 2 * 60_000 });
+    const asked = queued("queued", FIRST, 5_000);
+    const later = sentAfter("later", 30, [{ type: "ACCREC", date: "2026-06-22" }]);
+    const first = sentAfter("first", 10, [{ type: "ACCREC", date: "2026-06-21" }]);
+    for (const clicked of [asked, later, first]) {
+      expect(await planSupplementaryInvoiceRetry(clicked)).toMatchObject({
+        kind: "replay",
+        repeats: { operationId: "first", invoices: [{ type: "ACCREC", date: "2026-06-21" }], priceLines: { sentBy: "first" }, itemisedShareTaskIds: [], firstUsedAt: new Date(SENT_AT.getTime() + 10_000).toISOString() },
+      });
+    }
+  });
+
+  it.each([
+    ["the shares its lines itemise, as stored", { itemisedShareTaskIds: ["share-1"], priceLines: { shareCount: 1 } }, ["share-1"]],
+    ["none, where its lines itemise none", { priceLines: { shareCount: 0 } }, []],
+    ["that it cannot say, where the row counts them and does not name them", { priceLines: { shareCount: 1 } }, null],
+  ])("MUTATION: a repeat says %s (ALP-1179)", async (_which, stored, itemisedShareTaskIds) => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 2 * 60_000 });
+    queued("queued", FIRST, 5_000);
+    const sent = sentAfter("sent", 0, [{ type: "ACCREC" }]);
+    Object.assign(sent.requestPayload as object, stored);
+    expect(await planSupplementaryInvoiceRetry(sent)).toMatchObject({ kind: "replay", repeats: { itemisedShareTaskIds } });
+  });
+
+  it.each([
+    ["is missing", undefined, true],
+    ["holds no invoice", [], true],
+    ["holds two", [{ type: "ACCREC" }, { type: "ACCREC" }], true],
+    ["is not word for word what was sent", [{ type: "ACCREC", reference: "Room [1]" }], false],
+    ["is not said to be what was sent", [{ type: "ACCREC" }], undefined],
+  ])("MUTATION: refuses to repeat a send whose stored body %s (ALP-1179)", async (_which, invoices, invoicesStoredAsSent) => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 60_000 });
+    queued("queued", FIRST, 5_000);
+    const sent = sentAfter("sent", 0, invoices);
+    Object.assign(sent.requestPayload as object, { invoicesStoredAsSent });
+    expect(await refusal(sent)).toContain("operation sent");
+  });
+
+  it("MUTATION: the 5 minutes run from the key's first use, though Xero refused that one (ALP-1179)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 5 * 60_000 - 1 });
+    const sent = sentAfter("sent", 60, [{ type: "ACCREC" }]);
+    queued("queued", FIRST, 5_000);
+    const refusedTry = sentAfter("refused", 0, [{ type: "ACCREC" }]);
+    refusedTry.responsePayload = JSON.stringify({ response: { statusCode: 400 } });
+    expect(await planSupplementaryInvoiceRetry(sent)).toMatchObject({ kind: "replay", repeats: { operationId: "sent", firstUsedAt: SENT_AT.toISOString() } });
+    vi.setSystemTime(SENT_AT.getTime() + 5 * 60_000);
+    expect(await refusal(sent)).toContain("operation sent");
+  });
+
+  it("MUTATION: a mark on any row with the key stops every one of them, and no other change's (ALP-1179)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 60_000 });
+    const asked = queued("queued", FIRST, 5_000);
+    const marked = sentAfter("marked", 0, [{ type: "ACCREC" }]);
+    const third = attempt("third", FIRST, 5_000);
+    const other = queued("other", SECOND, 4_000);
+    expect(await replayedCents(asked)).toBe(5_000);
+    marked.replayable = false;
+    // Xero may hold what the marked row sent, so that is what the officer is told.
+    for (const clicked of [asked, third, marked]) expect(await refusal(clicked)).toContain("operation marked");
+    marked.responsePayload = JSON.stringify({ response: { statusCode: 400 } });
+    for (const clicked of [asked, third, marked]) expect(await refusal(clicked)).toContain("marked non-replayable, so there is nothing to retry");
+    expect(await replayedCents(other)).toBe(4_000);
+  });
+
+  it("MUTATION: a mark on an old attempt with no key stops the later tries of it, and a keyed one's mark stops it (ALP-1179)", async () => {
+    const noKey = row("no-key", FIRST, 5_000, { correlationKey: null });
+    const later = attempt("later", FIRST, 5_000);
+    expect(await planSupplementaryInvoiceRetry(later)).toMatchObject({ kind: "rebuild" });
+    noKey.replayable = false;
+    expect(await refusal(later)).toContain("marked non-replayable, so there is nothing to retry");
+    Object.assign(noKey, { replayable: true });
+    later.replayable = false;
+    expect(await refusal(noKey)).toContain("marked non-replayable, so there is nothing to retry");
   });
 
   it("MUTATION: its own retry is refused at any age where the previous version stored no send time on it (ALP-1154)", async () => {
@@ -552,24 +658,6 @@ it("MUTATION: a row waiting for the member's card payment says so, instead of as
   await expect(refusal(operation)).resolves.toBe(
     "Another Xero invoice for this booking change is waiting for the member's card payment (operation waiting), so retrying this one could bill the member twice. It can go to Xero only once that payment is made.",
   );
-});
-
-describe("marking an attempt non-replayable while its invoice is being sent", () => {
-  const sending = (operation: Row) => supplementaryInvoiceIsSending(prisma as never, operation);
-
-  it.each([["PENDING", true], ["RUNNING", true], ["WAITING_PAYMENT", false], ["FAILED", false]])("MUTATION: another row sharing the key that is %s", async (status, expected) => {
-    combined({ status: status as never });
-    await expect(sending(attempt("retried", FIRST, 9_000))).resolves.toBe(expected);
-  });
-
-  it("MUTATION: never itself, another amount, a row with no key or another document", async () => {
-    const alone = combined({ status: "RUNNING" });
-    await expect(sending(alone)).resolves.toBe(false);
-    await expect(sending(attempt("fifty", FIRST, 5_000))).resolves.toBe(false);
-    attempt("unkeyed-elsewhere", SECOND, 4_000, { correlationKey: null, status: "RUNNING" });
-    await expect(sending(attempt("unkeyed", FIRST, 9_000, { correlationKey: null }))).resolves.toBe(false);
-    await expect(sending(attempt("note", FIRST, 9_000, { entityType: "CREDIT_NOTE" }))).resolves.toBe(false);
-  });
 });
 
 describe("a second ask for one review share", () => {

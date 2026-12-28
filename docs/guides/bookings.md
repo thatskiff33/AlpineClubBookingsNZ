@@ -523,9 +523,9 @@ system sending that member *anything* about it.
      off it is skipped when beds are handed out, so no offer is made at all.
      It shows no waitlist position and is not counted in anyone else's, so
      the members behind it move up; turning the switch off puts it back in its
-     original place. Nothing about
-     this appears in the withheld list later, because there is no offer to
-     withhold — this dialog is the only place you are told.
+     original place. The member's booking page says offers are paused, without
+     saying why. Nothing about this appears in the withheld list later, because
+     there is no offer to withhold — this dialog is the only place you are told.
 4. Click **Yes — I will tell the member myself**. Nothing is saved until you
    do; **Cancel** leaves the booking exactly as it was.
 

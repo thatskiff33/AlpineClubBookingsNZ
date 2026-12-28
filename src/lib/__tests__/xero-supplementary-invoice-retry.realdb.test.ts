@@ -258,7 +258,7 @@ let sequence = 0;
 
       expect(pressed).toEqual([expect.stringContaining("may already be in Xero")]);
       // The booking is paid by card, and the invoice bills two changes: the officer is told of both.
-      expect(pressed[0]).toMatch(/Raise by hand in Xero only what is missing for this booking change\..*resolved\. This operation bills more than one booking change.* If the member has already paid this charge by card/);
+      expect(pressed[0]).toMatch(/raise by hand only what is missing for this booking change\..*resolved\. This operation bills more than one booking change.* If the member has already paid this charge by card/);
       expect(await attemptsOn(anchor)).toHaveLength(1);
       expect(sent).toEqual([]);
     });

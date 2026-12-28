@@ -25,11 +25,17 @@ import { isSupplementaryInvoiceCreate, SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } fro
 const SUPPLEMENTARY_RETRY_KEY = "supplementaryRetry";
 /** The key on any create's row saying whether, and when, its invoice went to Xero. */
 export const CREATE_SENDING_KEY = "createSending";
+/**
+ * The key beside a stored body saying whether it is word for word what goes to
+ * Xero (`withInvoicesStoredAsSent`): storing hides what looks private, and can put
+ * text written like JSON another way and leave no mark (ALP-1179).
+ */
+export const STORED_AS_SENT_KEY = "invoicesStoredAsSent";
 
 /**
  * How long after its first send an invoice Xero never answered for may go again
  * under the same key (ALP-1154). Xero remembers a key for 6 minutes from the
- * first call: inside them the same request is answered, not raised again, and
+ * first call (https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/): inside them the same request is answered, not raised again, and
  * past them it is a new invoice. A minute less, for the clocks and a try's own
  * time (`XERO_CREATE_TIME_LIMIT_MS`). It is no proof: the last bytes of a request
  * the app ended could, rarely, still reach Xero after the 6.
@@ -47,6 +53,12 @@ export const XERO_CREATE_TIME_LIMIT_MS = 30_000;
 export const xeroStillKnowsKey = (firstSentAt: string | null): boolean =>
   firstSentAt !== null && Date.now() - Date.parse(firstSentAt) < XERO_KEY_REPLAY_MINUTES * 60_000;
 
+/** A settled share that may be billed only once the invoice being asked for again is known to be in Xero, and is not on that invoice. */
+export interface WaitingShare {
+  reviewTaskId: string;
+  cents: number;
+}
+
 /** What a retry's row bills: the queued row it replays, the amount, and every booking change in it. */
 export interface SupplementaryRetryRecord {
   sourceId: string;
@@ -58,6 +70,11 @@ export interface SupplementaryRetryRecord {
    * the send gate read that send on the row that made it.
    */
   repeatsUnansweredSend: boolean;
+  /**
+   * The share this repeat was made for (ALP-1179), written before the call: should
+   * the process stop there, nothing else names it. Absent for an officer's own Retry.
+   */
+  waitingShare?: WaitingShare;
 }
 
 /** Where a create stands with Xero, stored on its row before every send. */
@@ -94,6 +111,9 @@ const stringsOf = (value: unknown): string[] | null => (Array.isArray(value) ? v
 
 /** The payload fields a retry's row carries, for every write of that row's payload. */
 export const supplementaryRetryFields = (retry: SupplementaryRetryRecord) => ({ [SUPPLEMENTARY_RETRY_KEY]: retry });
+
+/** The queued row a retry's own row says it replays; null for any other row. */
+export const replayedRequestId = (requestPayload: unknown): string | null => readString(asRecord(asRecord(requestPayload)?.[SUPPLEMENTARY_RETRY_KEY])?.sourceId);
 
 export function readCreateSendingStamp(requestPayload: unknown): CreateSendingStamp | null {
   const stamp = asRecord(asRecord(requestPayload)?.[CREATE_SENDING_KEY]);
@@ -132,6 +152,7 @@ export function withoutUnsentCreate(row: AttemptRow & Pick<XeroSyncOperation, "q
   const request = { ...asRecord(row.requestPayload) };
   delete request[CREATE_SENDING_KEY];
   delete request.invoices;
+  delete request[STORED_AS_SENT_KEY];
   if (held?.keyFirstUsedAt && held.claimStartedAt !== null) request[CREATE_SENDING_KEY] = { ...held, sentAt: null, firstSentAt: null, earlierSendUnanswered: false } satisfies CreateSendingStamp;
   return request;
 }
@@ -279,6 +300,22 @@ function keyOf(row: KeyedRow): string | null {
 }
 /** Whether two rows send one Xero request: the same key, which a retry's row shares with the row it replays. */
 export const sharesKey = (row: KeyedRow, other: KeyedRow) => other.id === row.id || (keyOf(row) !== null && keyOf(other) === keyOf(row));
+/** The same, where a row that never said its key may share any other's, asked of either: its retry's row has one and it has none (ALP-1179). */
+export const mayShareKey = (row: KeyedRow, other: KeyedRow) => keyOf(row) === null || keyOf(other) === null || sharesKey(row, other);
+
+/**
+ * ALP-1179: THE TWO MARKS AN OFFICER CAN PUT ON AN ATTEMPT, and what each stops.
+ * A Retry's plan and the last question before every send both ask here, under
+ * the keys a mark is written under.
+ */
+/** The row that says the invoice queued as `queuedId` at `queuedAt` was made by hand: that row itself, or any marked since. */
+export function markedMadeByHand<Row extends Pick<XeroSyncOperation, "id" | "manuallyResolvedAt">>(rows: readonly Row[], queuedId: string | undefined, queuedAt: Date | undefined): Row | undefined {
+  return rows.find((row) => row.manuallyResolvedAt && (row.id === queuedId || (queuedAt && row.manuallyResolvedAt > queuedAt)));
+}
+/** The row that says no more of `row`'s request goes out: any attempt under its key marked non-replayable. A row with no key may be another's first try. `rows` are of one anchor. */
+export function markedNonReplayable<Row extends KeyedRow & Pick<XeroSyncOperation, "replayable">>(row: KeyedRow, rows: readonly Row[]): Row | undefined {
+  return rows.find((other) => mayShareKey(row, other) && other.replayable === false);
+}
 
 /** When Xero first heard `key`, on any try any of `rows` wrote down; null where none did. */
 export function keyFirstUsedAt(key: string, rows: readonly Pick<AttemptRow, "requestPayload">[]): string | null {
@@ -335,6 +372,45 @@ export function unansweredSend(row: AttemptRow, rows: readonly AttemptRow[]): "n
   return unansweredSendTimes(row, rows).every(xeroStillKnowsKey) ? "replayable" : "unknown";
 }
 
+/** A request Xero never answered, as the row that sent it stored it: what a repeat sends, unchanged (ALP-1179). */
+export interface StoredSend {
+  /** The row that made the send. */
+  operationId: string;
+  /** The body of the create, exactly as stored. */
+  invoices: unknown[];
+  /** How its lines were built, stored beside them. */
+  priceLines: unknown;
+  /** The settled review shares those lines itemise; null where the row does not say which (the previous version's). */
+  itemisedShareTaskIds: string[] | null;
+  /** When Xero first heard the key, as far as any row knows. */
+  firstUsedAt: string;
+}
+
+/**
+ * ALP-1179 (`INV-PAY-183`): THE REQUEST A REPEAT OF `row` SENDS. Xero answers a key
+ * it remembers only for the same request, so a repeat is the earliest unanswered
+ * send of that key word for word, never one built again: its date, contact or lines
+ * could differ by then. Null where no send is unanswered, so there is nothing to
+ * repeat. `unrepeatable` where there is one that must not go again: Xero may have
+ * forgotten the key, no body or send time is stored, or the row does not say its
+ * body is what was sent (`STORED_AS_SENT_KEY`; the previous version's never does).
+ */
+export function storedSendToRepeat(row: AttemptRow, rows: readonly AttemptRow[]): StoredSend | "unrepeatable" | null {
+  const sends = rows
+    .filter((other) => sharesKey(row, other) && hasUnansweredSend(other, rows))
+    .map((sent) => ({ sent, stamp: readCreateSendingStamp(sent.requestPayload), request: asRecord(sent.requestPayload) }));
+  if (sends.length === 0) return null;
+  if (sends.some(({ stamp, request }) => !stamp?.firstSentAt || !holdsXeroBody(request))) return "unrepeatable";
+  const sentAt = ({ stamp, sent }: (typeof sends)[number]) => [stamp!.firstSentAt, stamp!.sentAt ?? stamp!.firstSentAt, sent.id].join(" ");
+  const first = sends.sort((left, right) => (sentAt(left) < sentAt(right) ? -1 : 1))[0]!;
+  const firstUsedAt = [keyFirstUsedAt(first.stamp!.key, rows), first.stamp!.firstSentAt!].filter((at) => at !== null).sort()[0]!;
+  const invoices = first.request!.invoices as unknown[];
+  if (!xeroStillKnowsKey(firstUsedAt) || invoices.length !== 1 || first.request![STORED_AS_SENT_KEY] !== true) return "unrepeatable";
+  const priceLines = first.request!.priceLines ?? null;
+  const itemisedShareTaskIds = stringsOf(first.request!.itemisedShareTaskIds) ?? (asRecord(priceLines)?.shareCount ? null : []);
+  return { operationId: first.sent.id, invoices, priceLines, itemisedShareTaskIds, firstUsedAt };
+}
+
 /**
  * Whether a row still waiting in the queue may already be in Xero, from a send
  * before it was put back: it holds a send's stamp or body, or another row with
@@ -369,6 +445,16 @@ export function extraInvoiceFailureOf(row: Parameters<typeof isSupplementaryInvo
     earlierSendUnanswered: notInXeroYet && (holdsUnansweredSend(row.requestPayload) || retry?.repeatsUnansweredSend === true),
     nothingOfItInXero: notInXeroYet && holdsNoSend(row) && (retry === null || retry.repeatsUnansweredSend === false),
   };
+}
+
+/**
+ * ALP-1179: the settled share a repeat ended without billing, in cents, for the
+ * officer who resets or reads that row; null where it names none, is still on its
+ * way, finished, or was resolved. Safe in a browser.
+ */
+export function waitingShareCentsOf(row: { requestPayload?: unknown; status: string; staleRunning?: boolean; manuallyResolvedAt?: Date | string | null }): number | null {
+  if (row.manuallyResolvedAt || !(row.staleRunning || row.status === "FAILED" || row.status === "PARTIAL")) return null;
+  return readNumber(asRecord(asRecord(asRecord(row.requestPayload)?.[SUPPLEMENTARY_RETRY_KEY])?.waitingShare)?.cents);
 }
 
 /** Whether a send of this row that may be in Xero went under another key than `key`. Xero would raise a second invoice for `key`. */

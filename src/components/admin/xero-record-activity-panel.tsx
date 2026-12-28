@@ -30,6 +30,7 @@ import type {
 } from "@/lib/xero-record-types";
 import { useClubTime } from "@/components/club-time-provider";
 import { XeroFailureExplanation } from "@/components/admin/xero-failure-explanation";
+import { XeroWaitingShareNotice } from "@/components/admin/xero-waiting-share-notice";
 
 const LOAD_FALLBACK = "Failed to load Xero activity"
 const RETRY_FALLBACK = "Failed to retry Xero operation"
@@ -161,6 +162,7 @@ function OperationItem({
       {operation.lastErrorMessage && operation.status !== "SUCCEEDED" && (
         <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} entityType={operation.entityType} extraInvoice={extraInvoiceFailureOf(operation)} headlineClassName="text-danger-11" />
       )}
+      <XeroWaitingShareNotice operation={operation} />
 
       {!compact && (
         <>

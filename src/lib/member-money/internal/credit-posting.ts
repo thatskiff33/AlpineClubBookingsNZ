@@ -1,6 +1,6 @@
 import type { MemberMoneyOrigin, OwnMoneyReceiptAccount, Prisma } from "@prisma/client";
 import logger from "../../logger";
-import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
+import { lockMemberCreditLedgers } from "../../member-credit-ledger-lock";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION, convergePairKey } from "../../xero-credit-note-write-down";
 import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION } from "../../admin-credit-grant-account";
@@ -458,13 +458,6 @@ async function unjournaledApplicationRows(db: Db, bookingIds: readonly string[])
   return rows.filter((row) => !have.has(memberMoneyEventKeys.credit(row.id)));
 }
 
-/** Each member's credit-ledger key once, in one sorted order (`INV-LOCK-002`). */
-async function lockCreditMembersSorted(db: Db, rows: readonly { memberId: string }[]): Promise<void> {
-  for (const memberId of [...new Set(rows.map((row) => row.memberId))].sort(compareOrdinal)) {
-    await lockMemberCreditLedger(memberId, db);
-  }
-}
-
 /**
  * Take, once and sorted, the credit-ledger key of every member with an unjournaled application on
  * these bookings (`INV-LOCK-002`). A caller posting several bookings' R01s takes them all before the
@@ -477,7 +470,7 @@ export async function lockUnjournaledCreditApplicationMembers(
 ): Promise<void> {
   if (!activePosting(context) || bookingIds.length === 0) return;
   const pending = await unjournaledApplicationRows(db, bookingIds);
-  await lockCreditMembersSorted(db, pending);
+  await lockMemberCreditLedgers(pending.map((row) => row.memberId), db);
 }
 
 /**
@@ -493,7 +486,7 @@ export async function postUnjournaledBookingCreditApplications(
   if (!activePosting(context)) return;
   const pending = await unjournaledApplicationRows(db, [bookingId]);
   if (pending.length === 0) return;
-  await lockCreditMembersSorted(db, pending);
+  await lockMemberCreditLedgers(pending.map((row) => row.memberId), db);
   for (const row of pending) {
     await postMemberCreditApplication(db, context, {
       memberId: row.memberId, memberCreditId: row.id, cents: -row.amountCents, bookingId,

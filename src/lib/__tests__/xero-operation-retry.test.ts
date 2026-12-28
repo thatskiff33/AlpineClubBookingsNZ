@@ -317,7 +317,7 @@ function makeOperation(overrides: Record<string, unknown> = {}) {
 const RESOLVED_AT = new Date("2026-06-20T00:00:00.000Z");
 
 /** ALP-1125: the RUNNING row an officer's retry of `op_123` claims before its invoice is raised. */
-const claimedRetry = (cents: number, billedChangeIds: string[], sourceId = "op_123") => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z"), retry: { sourceId, cents, billedChangeIds, repeatsUnansweredSend: false } });
+const claimedRetry = (cents: number, billedChangeIds: string[], sourceId = "op_123") => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z"), retry: { sourceId, cents, billedChangeIds, repeatsUnansweredSend: false }, repeats: null });
 
 describe("#4688: a row whose refund note Xero made but the app could not record is never offered for retry", () => {
   const unrecorded = (overrides: Record<string, unknown> = {}) =>
@@ -2069,7 +2069,52 @@ describe("retryXeroSyncOperation", () => {
       retriedAndQueued("BookingModification", "mod_123", { recordPayment: false, ...payload });
       mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
 
-      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({ message });
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({ message, retryRowId: "op_retry" });
+    });
+
+    // ALP-1179: a settling share's repeat (`repeatForShare`).
+    describe("asked only to repeat a send Xero never answered", () => {
+      const SHARE = { reviewTaskId: "task-30", cents: 3000 };
+      const key = buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: "mod_123", priceDiffCents: 3000, changeFeeCents: 0 });
+      /** The queued row's own send went at `sentAt` and was never answered. */
+      const unanswered = (sentAt: string) => {
+        retriedAndQueued("BookingModification", "mod_123", { invoices: [{ type: "ACCREC" }], invoicesStoredAsSent: true, createSending: { claimStartedAt: sentAt, sentAt, firstSentAt: sentAt, keyFirstUsedAt: null, earlierSendUnanswered: false, key, cents: 3000, billedChangeIds: ["mod_123"] } });
+        mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+      };
+
+      it("MUTATION: it is claimed with the stored send, tried once, and answers the row it ran on", async () => {
+        const sentAt = new Date(Date.now() - 60_000).toISOString();
+        unanswered(sentAt);
+        await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatForShare: SHARE })).resolves.toMatchObject({ retryRowId: "op_retry" });
+        expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ tryOnce: true, retryClaim: expect.objectContaining({ repeats: expect.objectContaining({ operationId: "op_queued", invoices: [{ type: "ACCREC" }] }) }) }));
+        expect(mocks.createOperation.mock.calls[0]![0].data).toMatchObject({ requestPayload: { supplementaryRetry: { sourceId: "op_queued", repeatsUnansweredSend: true, waitingShare: SHARE } } });
+      });
+
+      it("MUTATION: an officer's own Retry of the same names no share", async () => {
+        unanswered(new Date(Date.now() - 60_000).toISOString());
+        await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+        expect(mocks.createOperation.mock.calls[0]![0].data).toMatchObject({ requestPayload: { supplementaryRetry: { repeatsUnansweredSend: true } } });
+        expect(JSON.stringify(mocks.createOperation.mock.calls[0]![0].data)).not.toContain("waitingShare");
+      });
+
+      it("MUTATION: with nothing unanswered once the keys are held, it is refused and nothing is sent", async () => {
+        unanswered(new Date(Date.now() - 60_000).toISOString());
+        const [retried, queued] = await mocks.findManyOperation();
+        // Xero answered it meanwhile: a plain Retry may go, a repeat has nothing to ask.
+        mocks.lockKey.mockImplementationOnce(() => mocks.findManyOperation.mockResolvedValue([retried, { ...queued, requestPayload: { ...queued.requestPayload, invoices: undefined, createSending: undefined } }]));
+        await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatForShare: SHARE })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("What this invoice bills changed") });
+        expect(mocks.createOperation).not.toHaveBeenCalled();
+        expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: a late card charge's change invoice is never put back in the queue for it", async () => {
+        retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late", keptLateCaptureDay: "2026-06-10" });
+        mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
+        mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+        await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { repeatForShare: SHARE })).rejects.toMatchObject({ status: 409 });
+        expect(requeueWrites()).toEqual([]);
+        expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
+      });
     });
 
     it("MUTATION: a late card charge's change invoice sends the queued row back to the outbox, not this one", async () => {
@@ -2216,6 +2261,7 @@ describe("retryXeroSyncOperation", () => {
     // Round 11: the officer is told it was raised unpaid, and why.
     await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({
       message: "Retried Xero supplementary invoice creation, raised unpaid: the card payment it would record is recorded by its own receipt, or overlaps a credit-release payment.",
+      retryRowId: "op_retry",
     });
 
     expect(mocks.supplementaryReplayMayRecordPayment).toHaveBeenCalledWith({

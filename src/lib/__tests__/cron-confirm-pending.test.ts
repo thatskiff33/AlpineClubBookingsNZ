@@ -769,7 +769,7 @@ describe("Cron: Confirm Pending Bookings", () => {
     mockPrismaTransaction.mockImplementation(async (arg: unknown) => {
       if (typeof arg === "function") {
         const stagedMarkers: Array<Parameters<typeof owedNoticeStore.delegate.createMany>[0]> = [];
-        const stagedCooldownMarkers: Array<Parameters<typeof alertCooldownStore.delegate.upsert>[0]> = [];
+        const stagedCooldownMarkers: Array<Parameters<typeof alertCooldownStore.delegate.createMany>[0]> = [];
         // #2870: how many `clubTimeSettings` reads happened WHILE this callback
         // was running. Zero is the contract — the callback holds
         // `pg_advisory_xact_lock(1)` and the per-lodge capacity lock for its
@@ -832,12 +832,12 @@ describe("Cron: Confirm Pending Bookings", () => {
             },
           },
           // #5240: a saved-card settle flags its capture "not yet settled" in
-          // `AlertCooldown`, by upsert only, committed with the settle.
+          // `AlertCooldown`, by an insert that skips a standing row, committed with the settle.
           alertCooldown: {
-            upsert: async (args: (typeof stagedCooldownMarkers)[number]) => {
-              markerKeysWrittenInTransaction.push(args.where.key);
+            createMany: async (args: (typeof stagedCooldownMarkers)[number]) => {
+              markerKeysWrittenInTransaction.push(...args.data.map((row) => row.key));
               stagedCooldownMarkers.push(args);
-              return args.create;
+              return { count: args.data.length };
             },
           },
           });
@@ -846,7 +846,7 @@ describe("Cron: Confirm Pending Bookings", () => {
             throw new Error("Transaction commit failed");
           }
           for (const staged of stagedMarkers) await owedNoticeStore.delegate.createMany(staged);
-          for (const staged of stagedCooldownMarkers) await alertCooldownStore.delegate.upsert(staged);
+          for (const staged of stagedCooldownMarkers) await alertCooldownStore.delegate.createMany(staged);
           return result;
         } finally {
           zoneReadsInsideTransaction +=
@@ -4046,9 +4046,9 @@ describe("Cron: Confirm Pending Bookings", () => {
       // #5240: the pre-record flagged the capture, committed, for that settle to consume.
       const flagKey = "saved-card-capture-unsettled:pi_admin";
       expect(markerKeysWrittenInTransaction).toEqual([flagKey]);
-      const flagCommitted = alertCooldownStore.delegate.upsert.mock.calls.findIndex(([call]) => call.where.key === flagKey);
+      const flagCommitted = alertCooldownStore.delegate.createMany.mock.calls.findIndex(([call]) => call.data.some((row) => row.key === flagKey));
       expect(flagCommitted).toBeGreaterThanOrEqual(0);
-      expect(alertCooldownStore.delegate.upsert.mock.invocationCallOrder[flagCommitted]).toBeLessThan(
+      expect(alertCooldownStore.delegate.createMany.mock.invocationCallOrder[flagCommitted]).toBeLessThan(
         mockMarkBookingPaymentSucceeded.mock.invocationCallOrder[0]!,
       );
     });

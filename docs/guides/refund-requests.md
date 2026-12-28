@@ -126,6 +126,11 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    paid another way for less. Where a card refund could not be queued for retry,
    or an amount has no refund recorded, the member is told, as you are, that a
    refund made another way does not show.
+   A cancelled booking's page keeps every appeal made on it, with its decision
+   and your note, even once nothing more can be refunded; only the form for a
+   new appeal goes. The booking's owner and a Full Admin see that list. The
+   decision and your note also show in the booking's **Transaction History**, to
+   everyone who can open the booking.
    The member is not emailed when these change. A guest viewing the booking is
    told what was declined or closed, but not what was refunded, what is still to
    be paid or what has no refund recorded.
@@ -141,8 +146,10 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    card refund is what lowered it, the review shows "Less $X of card refund not
    yet made for this payment (retrying, or stopped and listed on Stuck states)."
    under **Max refundable**, never more than it actually took off. The member's
-   own appeal form uses the same limit, and tells the member how much is still
-   owed back to them.
+   own appeal form uses the same limit, and tells the member that a card refund
+   still owed back to them is left out of it. It gives the amount, unless the
+   appeals listed above it already give it all, or list an older card refund
+   that could not be queued for retry, which the limit does not leave out.
 
    **A group joiner's booking the organiser paid for by card is refunded to the
    organiser's card (#3956).** When a group organiser paid for everyone in one
@@ -204,17 +211,35 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    ([how conversions work](xero.md#unallocated-payments)). Approving it reads
    the document from Xero and refuses more than Xero still holds.
    A mark that an overlap was **sorted in Xero** changes no credit: approve it
-   only if finance already settled that money in Xero and the member does not
-   hold it twice ([how](xero.md#marking-an-overlap-as-sorted-in-xero)). If the
-   member was paid it back, reject the mark and deduct the credit instead, even
-   if the grant itself was spent.
+   only if the member no longer has that money twice, counting anything paid
+   back to them ([how](xero.md#marking-an-overlap-as-sorted-in-xero)): finance
+   settled it in Xero, or an ordinary deduction already took the duplicate off
+   the member's other credit, which you can check in their credit history. If they still have it
+   twice, reject the mark and
+   [deduct the duplicate](xero.md#deducting-a-duplicate-by-name) instead, even
+   if the grant itself was spent. A mark and a deduction of a duplicate on one
+   document can refuse each other: the message says what to do
+   ([why](xero.md#when-one-document-needs-both)).
 4. Credit converted from an overpayment is deducted last, after the member's
-   other credit. Nothing changes in Xero: the money stays on the overpayment,
+   other credit, oldest first. Nothing changes in Xero: the money stays on the overpayment,
    and **Xero Unallocated Payments** lists it as out of step with the app until
    finance refunds or uses it there. Credit still being returned to an
    overpayment after a cancellation cannot be deducted until the return
    finishes, and one deduction cannot take both credit-note credit and
    overpayment credit: deduct them separately.
+5. A **deduction of a duplicate**, asked for on **Xero Unallocated Payments**,
+   names the grant and the overpayment or prepayment it is for
+   ([how](xero.md#deducting-a-duplicate-by-name)). It takes only credit
+   converted from that document. Before approving, check that the grant and the
+   document are the same money, and compare the two figures shown: what was
+   deducted since the grant without naming a duplicate (counting any since
+   undone in Xero), and what left the document in Xero outside the app. If
+   money that left Xero already settled any of the amount asked for, reject it.
+   If one of those deductions did, reject it too, unless the reason says the
+   extra will be put back ([why](xero.md#when-one-document-needs-both)). Money
+   paid back to the member, or used by hand in Xero for something they owe, does
+   not settle it while they still have it twice. It cannot be withdrawn once
+   approved.
 
 ### Deducting credit that has a Xero note
 

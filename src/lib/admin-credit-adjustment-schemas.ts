@@ -8,7 +8,13 @@
 import { z } from "zod";
 
 import { ADMIN_CREDIT_GRANT_ACCOUNTS, OWN_MONEY_RECEIPT_ACCOUNTS, OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE } from "@/lib/admin-credit-grant-account";
-import { CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE, OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE } from "@/lib/policies/member-credit";
+import { CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE, NAMED_DEDUCTION_NEEDS_NEGATIVE_AMOUNT_MESSAGE, OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE } from "@/lib/policies/member-credit";
+
+/** An approved grant (its request's id) and a Xero overpayment or prepayment (`XeroCashCredit.id`). */
+const overlapNamesSchema = z.object({
+  grantRequestId: z.string().min(1).max(64),
+  xeroCashCreditId: z.string().min(1).max(64),
+});
 
 export const adminCreditAdjustmentRequestSchema = z
   .object({
@@ -29,15 +35,26 @@ export const adminCreditAdjustmentRequestSchema = z
     ownMoneyReceiptAccount: z.enum(OWN_MONEY_RECEIPT_ACCOUNTS).optional(),
     /**
      * #5682: say finance sorted in Xero the overlap between an approved grant
-     * (its request's id) and an overpayment or prepayment
-     * (`XeroCashCredit.id`), for the amount. It adds no credit.
+     * and an overpayment or prepayment, for the amount. It adds no credit.
      */
-    sortedInXero: z.object({
-      grantRequestId: z.string().min(1).max(64),
-      xeroCashCreditId: z.string().min(1).max(64),
-    }).optional(),
+    sortedInXero: overlapNamesSchema.optional(),
+    /**
+     * ALP-1205: with a negative amount, the grant this deduction takes back as
+     * a duplicate and the overpayment or prepayment it duplicates. It takes
+     * only credit converted from that document, on this member.
+     */
+    duplicateDeduction: overlapNamesSchema.optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.duplicateDeduction !== undefined) {
+      if (value.amountCents >= 0) {
+        ctx.addIssue({ code: "custom", path: ["amountCents"], message: NAMED_DEDUCTION_NEEDS_NEGATIVE_AMOUNT_MESSAGE });
+      }
+      if (value.sortedInXero !== undefined || value.xeroCashCreditId !== undefined || value.grantAccount || value.ownMoneyReceiptAccount) {
+        ctx.addIssue({ code: "custom", path: ["duplicateDeduction"], message: "A deduction of a duplicate names only its grant and its overpayment or prepayment." });
+      }
+      return;
+    }
     if (value.sortedInXero !== undefined) {
       if (value.amountCents <= 0) {
         ctx.addIssue({ code: "custom", path: ["amountCents"], message: OVERLAP_MARK_NEEDS_POSITIVE_AMOUNT_MESSAGE });

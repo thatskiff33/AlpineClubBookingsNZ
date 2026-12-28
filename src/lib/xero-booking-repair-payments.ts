@@ -16,6 +16,7 @@ import {
   mapLegacyAdditionalStatus,
 } from "@/lib/payment-transactions";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
+import { MARK_BEFORE_RAISING } from "@/lib/xero-supplementary-invoice-refusals";
 
 interface RepairPaymentTransaction {
   /** The ledger row's id; null for a legacy payment's reconstructed slice. */
@@ -414,11 +415,11 @@ export function missingSupplementaryInvoiceManualReviewSummary(
 ): string {
   if (chargeKind === "review") {
     return reason === "capture-short-of-ask"
-      ? "A completed financial review priced this booking edit above what the member's card actually took, and no supplementary Xero invoice exists - the difference is owed outside any invoice, so raise it by hand."
+      ? `A completed financial review priced this booking edit above what the member's card actually took, and no supplementary Xero invoice exists - the difference is owed outside any invoice, so raise it by hand. ${MARK_BEFORE_RAISING}`
       : "A completed financial review priced this booking edit as money owed, but its card request has not been raised yet and its recovery is still owed - no supplementary Xero invoice can be raised until that replay runs.";
   }
   return reason === "capture-short-of-ask"
-    ? "This booking edit's card took less than the supplementary invoice would record, and no supplementary Xero invoice exists. The difference is owed outside any invoice, so raise it by hand."
+    ? `This booking edit's card took less than the supplementary invoice would record, and no supplementary Xero invoice exists. The difference is owed outside any invoice, so raise it by hand. ${MARK_BEFORE_RAISING}`
     : "This booking edit is money owed, but its card request has not been raised yet and its recovery is still owed. No supplementary Xero invoice can be raised until that replay runs.";
 }
 

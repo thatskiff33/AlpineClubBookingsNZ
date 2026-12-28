@@ -511,9 +511,10 @@ export async function queueEditReviewChargeInvoiceInTransaction({
  * #3947: after the commit, what the post-commit dispatch used to do once its
  * enqueue answered: start the outbox, and record a share the invoice could not
  * take (`recordShortEditReviewChargeInvoice`, the one function that decides what
- * is short - a second ask for `short-sent`, a recorded shortfall for
- * `short-in-flight`, nothing for `covers-total`). Best-effort, as that leg was: a
- * Xero outage must not undo a completion whose ask is already durable.
+ * is short - a second ask for `short-sent`, a repeat of an unanswered invoice or
+ * a recorded shortfall for `short-in-flight`, nothing for `covers-total`).
+ * Best-effort, as that leg was: a Xero outage must not undo a completion whose
+ * ask is already durable.
  */
 export async function finishEditReviewChargeInvoice({
   queued,
@@ -536,11 +537,14 @@ export async function finishEditReviewChargeInvoice({
 }): Promise<void> {
   if (queued.queueOperationId) {
     // Fire-and-forget, as the dispatch it replaces was (round 4, money F2): the
-    // kick can reach Xero, and the officer's request must not wait on it.
+    // kick can reach Xero, and the officer's request must not wait on the queue.
     void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((err) =>
       logger.error({ err, bookingId, taskId }, "Failed to kick the Xero outbox after a review charge's invoice was queued"),
     );
   }
+  // Awaited, though it can reach Xero once (ALP-1179): a share that met an invoice
+  // Xero never answered for waits up to 30 seconds for one repeat of that create, so
+  // that it is billed, or left to an officer, before the officer is answered.
   await recordShortEditReviewChargeInvoice({
     outcome: queued.outcome,
     bookingId,

@@ -1,7 +1,6 @@
 import { writeOutcomeSentence } from "@/hooks/refused-write";
 import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { STAY_CHECK_RATE_LIMITED } from "@/lib/stay-check-refusal-copy";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
@@ -16,14 +15,6 @@ import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unv
 export const QUOTE_FORBIDDEN =
   "Your admin role cannot work out the price of a booking for a member. Bookings edit access is required. Refresh the page to see the latest permissions.";
 export const QUOTE_FAILED = "Failed to calculate price";
-/** The check for free beds got no answer or was refused, so the page stays on the dates. */
-export const DATES_NOT_CHECKED =
-  "The free beds for these dates could not be checked. Check your connection, then choose the dates again. If this keeps happening, reload the page.";
-/** What a check refused with this status says; no status when it got no answer. */
-export const datesNotChecked = (status?: number) => (status === 429 ? STAY_CHECK_RATE_LIMITED : DATES_NOT_CHECKED);
-/** Whether the page is showing one of those, which goes when the dates it is about do. */
-export const isDatesNotChecked = (message: string) =>
-  message === DATES_NOT_CHECKED || message === STAY_CHECK_RATE_LIMITED;
 export const CREATE_FAILED = "Failed to create booking";
 export const DRAFT_FAILED = "Failed to save draft";
 

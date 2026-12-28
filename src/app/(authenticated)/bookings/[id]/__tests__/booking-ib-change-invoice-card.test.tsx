@@ -83,7 +83,7 @@ describe("the booking page's Internet Banking card names a change's own invoice 
 describe("BookingPaymentCards renders the Internet Banking card only while the booking's own payment is owed", () => {
   // The card is async, so its element is asserted on the tree rather than rendered.
   const tree = (bookingOverride: object) => JSON.stringify(BookingPaymentCards({
-    booking: { ...booking, ...bookingOverride } as never, waitlistPosition: null, club: {} as never,
+    booking: { ...booking, ...bookingOverride } as never, waitlistPlace: { position: null, pausedReason: null }, club: {} as never,
     money: bindClubFormat(CLUB_FORMAT_TEST), viewer, access, party: { hasProvisionalChildren: false, provisionalChildGuestCount: 0 } as never,
     payment, messages: { internetBankingPendingDescription: "Pay by internet banking." } as never,
   }), (_key, value) => (typeof value === "function" ? value.name : value));

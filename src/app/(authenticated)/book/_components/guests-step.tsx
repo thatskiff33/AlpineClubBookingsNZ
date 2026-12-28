@@ -41,9 +41,10 @@ interface GuestsStepProps {
    * ceiling (#2930). Null has two causes and one answer: the lodge has no
    * configured capacity (0 beds by design, so a ceiling of zero would disable
    * every control below at zero guests and strand a member the calendar has just
-   * invited onto the waitlist), or the availability check was refused and the
-   * denominator is simply unknown. Either way the server decides — the settled
-   * contract makes party-size capacity advisory rather than a client hard stop.
+   * invited onto the waitlist), or the availability check answered without
+   * stating a capacity, so the denominator is simply unknown. Either way the
+   * server decides — the settled contract makes party-size capacity advisory
+   * rather than a client hard stop.
    */
   lodgeCapacity: number | null;
   addFamilyMemberAsGuest: (fm: FamilyMember) => void;

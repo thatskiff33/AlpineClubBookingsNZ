@@ -471,6 +471,24 @@ describe("marking an overlap as sorted in Xero (#5682)", () => {
     expect(mocks.createAdminAdjustmentRequest).not.toHaveBeenCalled();
   });
 
+  // ALP-1205: the same two names on a negative amount are a deduction of the duplicate.
+  it("asks for a deduction of the duplicate naming the grant and the document", async () => {
+    const duplicateDeduction = { grantRequestId: "grant-1", xeroCashCreditId: "cash-row" };
+    const response = await ask({ sortedInXero: undefined, amountCents: -10_000, description: "Duplicate", duplicateDeduction });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ message: expect.stringMatching(/^Adjustment of -.*100\.00 submitted for approval$/) });
+    expect(mocks.createAdminAdjustmentRequest).toHaveBeenCalledWith("member-1", -10_000, "Duplicate", financeAdminSession.user.id, key, { duplicateDeduction }, "127.0.0.1");
+  });
+
+  it("refuses a deduction of a duplicate that adds credit, is also a mark, converts, or names an account", async () => {
+    const duplicateDeduction = { grantRequestId: "grant-1", xeroCashCreditId: "cash-row" };
+    for (const body of [
+      { amountCents: 10_000 }, { sortedInXero }, { xeroCashCreditId: "cash-row" }, { grantAccount: "GOODWILL" }, { ownMoneyReceiptAccount: "STRIPE_BANK" },
+      { duplicateDeduction: { grantRequestId: "grant-1" } },
+    ]) expect((await ask({ sortedInXero: undefined, amountCents: -10_000, duplicateDeduction, ...body })).status, JSON.stringify(body)).toBe(400);
+    expect(mocks.createAdminAdjustmentRequest).not.toHaveBeenCalled();
+  });
+
   it("tells the approving officer that no credit was changed", async () => {
     const review = async (decision: string) => {
       mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision, request: { amountCents: 10_000, overlapGrantRequestId: "grant-1" }, correctionId: null });

@@ -32,7 +32,7 @@ const {
   mockPaymentTransactionUpdateMany,
   mockPaymentTransactionFindUnique,
   mockPaymentTransactionDeleteMany,
-  mockAlertCooldownUpsert,
+  mockAlertCooldownCreateMany,
   mockReconcileBeds,
   mockEnqueueHosting,
   mockSettleHosting,
@@ -75,7 +75,7 @@ const {
   mockPaymentTransactionFindUnique: vi.fn(),
   mockPaymentTransactionDeleteMany: vi.fn(),
   // #5240: the "captured, not yet settled" flag the attempt's settle writes.
-  mockAlertCooldownUpsert: vi.fn(),
+  mockAlertCooldownCreateMany: vi.fn(),
   mockReconcileBeds: vi.fn(),
   mockEnqueueHosting: vi.fn(),
   mockSettleHosting: vi.fn(),
@@ -228,7 +228,7 @@ const txClient = {
     update: (...args: unknown[]) => mockBookingUpdate(...args),
   },
   paymentTransaction: paymentTransactionMocks(),
-  alertCooldown: { upsert: (...args: unknown[]) => mockAlertCooldownUpsert(...args) },
+  alertCooldown: { createMany: (...args: unknown[]) => mockAlertCooldownCreateMany(...args) },
 };
 
 vi.mock("@/lib/prisma", () => ({
@@ -732,14 +732,13 @@ describe("POST /api/payments/charge-saved-method", () => {
         mockMarkBookingPaymentSucceeded.mock.invocationCallOrder[0]!,
       );
       // #5240: the same write flags the capture "not yet settled", after the row and before the booking's settle.
-      expect(mockAlertCooldownUpsert).toHaveBeenCalledTimes(1);
-      expect(mockAlertCooldownUpsert).toHaveBeenCalledWith({
-        where: { key: "saved-card-capture-unsettled:pi_1" },
-        create: { key: "saved-card-capture-unsettled:pi_1", lastAlertedAt: expect.any(Date) },
-        update: {},
+      expect(mockAlertCooldownCreateMany).toHaveBeenCalledTimes(1);
+      expect(mockAlertCooldownCreateMany).toHaveBeenCalledWith({
+        data: [{ key: "saved-card-capture-unsettled:pi_1", lastAlertedAt: expect.any(Date) }],
+        skipDuplicates: true,
       });
-      expect(mockAlertCooldownUpsert.mock.invocationCallOrder[0]!).toBeGreaterThan(orderOf(mockPaymentTransactionUpdateMany, settle!));
-      expect(mockAlertCooldownUpsert.mock.invocationCallOrder[0]!).toBeLessThan(mockMarkBookingPaymentSucceeded.mock.invocationCallOrder[0]!);
+      expect(mockAlertCooldownCreateMany.mock.invocationCallOrder[0]!).toBeGreaterThan(orderOf(mockPaymentTransactionUpdateMany, settle!));
+      expect(mockAlertCooldownCreateMany.mock.invocationCallOrder[0]!).toBeLessThan(mockMarkBookingPaymentSucceeded.mock.invocationCallOrder[0]!);
       expect(mockReconcilePaymentAggregates).toHaveBeenCalledWith({ paymentId: "payment-1", store: expect.anything() });
     });
 

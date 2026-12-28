@@ -116,8 +116,33 @@ same **lodge edit** permission as the properties above.
 
 1. Click **Deactivate**. If the lodge still has future bookings, waitlist entries,
    hut-leader assignments, or bound kiosk accounts, a pre-flight lists them and
-   asks you to confirm — deactivating stops new bookings but leaves those in place.
+   asks you to confirm. Deactivating leaves those in place but stops new bookings
+   and new waitlist offers at this lodge.
    At least one lodge must stay active.
+
+No one gets a new waitlist offer at a deactivated lodge, even if they chose it
+as an alternative. People on its waitlist keep their join time but see no
+queue number. They may still get offers at other open lodges they chose, and
+can accept them. If none are open, offers pause. An entry with a promo code
+or a working-bee discount is never offered at another lodge, so its offers pause
+until its own lodge reopens. **No emails** stops offers everywhere.
+When you select **Activate**, the queue uses the original join times again.
+
+Activating does not itself send offers, even if a bed came free while the lodge
+was closed. The next one usually goes out when a booking for those nights is
+cancelled. Removing a guest, or shortening a stay in the booking editor, does
+not send one. So after you activate a lodge, check its
+[waitlist](waitlist.md) for people whose dates now have beds.
+
+Deactivating does not withdraw an offer already sent. Someone waitlisted at
+this lodge can still accept it until it expires. Someone offered this lodge as
+an alternative goes back on their own lodge's waitlist when they try to accept.
+
+While the lodge is closed, a member can still get an email saying their offer
+expired or their waitlist place is back. It gives the place they keep for when
+the lodge reopens. The place-is-back email says you will email them if you can
+offer them a place, which holds whether the lodge is open or closed. Neither
+email says the lodge is closed.
 
 ### Edit your own lodge's details
 

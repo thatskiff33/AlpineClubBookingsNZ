@@ -49,14 +49,24 @@ which by definition that booking is not. See
    also move down: an entry whose offer lapsed, a silenced entry whose **No
    emails** is turned off, or a booking returned to the waitlist takes its
    original place again, and where the queues are ordered by join time alone,
-   an older opt-in from another lodge counts ahead. It counts
-   only entries at the same lodge whose nights overlap, so two entries can both
-   be #1 at different lodges or on stays that do not overlap. Where your club
-   lets members opt into another lodge and orders the queues by join time
-   alone, an older opt-in from another lodge counts ahead too. The number is
-   not a promise of who is offered next: a bed goes to the first entry whose
-   party fits, so a smaller party further back can be offered first. An entry
-   with an offer out shows the offer instead of a number.
+   an older opt-in from another lodge counts ahead even if that lodge is
+   closed. Only entries with overlapping nights count, so
+   two entries can both be #1 at different lodges or on stays that do not
+   overlap. The number is not a promise of who is offered next: a bed goes to the
+   first entry whose party fits, so a smaller party further back can be offered
+   first. An entry with an offer out shows the offer instead of a number.
+
+   A [deactivated lodge](lodges.md#deactivate-a-lodge) gets no new offers.
+   Its entries stay visible without numbers. **Source** says whether the
+   member may still get offers at other open lodges they chose, or offers are
+   paused. They pause when the member chose no other open lodge, and when the
+   entry has a promo code or a working-bee discount, because such an entry is
+   never offered at another lodge. **No emails** pauses all offers. The original
+   join time still counts when the lodge reopens.
+
+   "May" is deliberate: when a bed frees at the other lodge, the member is
+   offered it only if they are allowed to book there and that lodge has rates
+   for their nights.
 
 4. **When an offer lapses.** The entry goes back to its original place and
    number, and in the same run the place is offered to the next party behind it
@@ -68,7 +78,8 @@ which by definition that booking is not. See
    members from other lodges who opted into this one and have not had the
    offer come before the lodge's own member who just let it lapse. If offers
    keep lapsing, the place moves on down the queue and only comes back to the
-   front once everyone has had a turn.
+   front once everyone has had a turn. This also holds when the member's offers
+   are paused: the place still goes to the people behind them first.
 
    Things to know:
 

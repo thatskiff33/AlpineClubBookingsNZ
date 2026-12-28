@@ -259,7 +259,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/app/api/admin/xero/missing-contacts/route.ts::POST#0": {"category":"xero","sink":"logAudit","action":"XERO_MISSING_CONTACT_SEEDING_RUN"},
   "src/app/api/admin/xero/missing-invoices/route.ts::POST#0": {"category":"xero","sink":"createAuditLog","action":"XERO_TRIGGER_MISSING_INVOICES"},
   "src/app/api/admin/xero/operations/[id]/mark-failed/route.ts::POST.result#0": {"category":"xero","sink":"createAuditLog","action":"xero.operation.marked_failed"},
-  "src/app/api/admin/xero/operations/[id]/mark-non-replayable/route.ts::POST.marked#0": {"category":"xero","sink":"createAuditLog","action":"xero.operation.marked_non_replayable"},
+  "src/app/api/admin/xero/operations/[id]/mark-non-replayable/route.ts::POST.write#0": {"category":"xero","sink":"createAuditLog","action":"xero.operation.marked_non_replayable"},
   "src/app/api/admin/xero/operations/[id]/requeue/route.ts::POST#0": {"category":"xero","sink":"logAudit","action":"XERO_OPERATION_REQUEUED","reviewed":["2581-applied"]},
   "src/app/api/admin/xero/operations/[id]/resolve/route.ts::POST.audit#0": {"category":"xero","sink":"createAuditLog","action":"xero.operation.manually_resolved"},
   "src/app/api/admin/xero/operations/[id]/retry/route.ts::POST#0": {"category":"xero","sink":"logAudit","action":"XERO_OPERATION_RETRY","reviewed":["2581-applied"]},

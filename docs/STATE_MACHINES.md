@@ -2067,6 +2067,8 @@ as `new-capture-later-payment`. Every alert shows what the card still holds: its
 amount less the card refunds recorded against it (`sumRecordedRefundsForCapture`),
 since a refund as account credit is placed on the capture's ledger row while
 the money stays on the card. Any delivered alert for the capture clears the marker. A
+replay that meets that clear part way holds the marker until its settle commits, or
+finds it gone and answers already paid, so a delivered alert is never owed again (ALP-1248). A
 send whose daily cooldown was claimed before a crash waits out that day, so the
 worst case is about 24 hours.
 
@@ -2426,6 +2428,7 @@ payment settled, no part-payment review
 cash = the invoice's cash, less each task closed as never arrived whose recorded payments are all still listed
 already dealt with = what was credited or handed back as late, or, when an earlier payment was
   settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
+  + what a refund request took from a task put back for less (`requestTook`, ALP-1218)
   PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
@@ -2433,10 +2436,11 @@ already dealt with = what was credited or handed back as late, or, when an earli
      + after a task closed as never arrived, the key ends :after:<the one closed last>, or, when a task also closed
        as never arrived holds that key, :after:<the holder>
      + after one closed as never arrived, a holder of that key whose recorded payments are no longer all listed, or
-       that was raised before the latest such close whose payments have left the invoice, gives :changed:<the holder>: the
-       total came round again as other money
+       that was raised before the latest such close whose payments are no longer all listed, or are not known, gives
+       :changed:<the holder>: the total came round again as other money
   same cash total again -> nothing, whatever that task's status: with no task closed as never arrived, even when the
-     payments changed; after one, while the holder's payments are all still listed and it was raised since the latest such close whose payments have left the invoice
+     payments changed; after one, while the holder's payments are all still listed and it was raised since the latest such close whose payments are
+     no longer all listed, or are not known
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
   -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
@@ -2988,9 +2992,21 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      the cash still free: the claim lowers `amountCents` and
                      `raisedAmountCents` by the same cents, the restored debt
                      is the reduced amount, and the audit entry carries
-                     `dismissedAmountCents` and `reopenedAmountCents`. It is
-                     refused only with no cash free, or at the late-win door,
-                     which never reopens for less. Since #4343 an
+                     `dismissedAmountCents`, `reopenedAmountCents` and
+                     `requestTook`: which approved refund requests took the
+                     lowered part, each cent of one recorded once across the
+                     payment's tasks. It names no cent that paid another task
+                     closed before the request was approved, or last put back,
+                     and none already recorded for an earlier request that was
+                     closed by then. Nor does it name what an earlier put-back
+                     left unnamed once a later transfer's task was raised at or
+                     after that put-back: that task owes those cents again. It
+                     names none for a task that had been
+                     closed because its money never arrived (ALP-1218). Later cash counts it as
+                     dealt with, even once the request is closed, paid or not:
+                     what is still owed then goes through a further refund
+                     appeal (`INV-PAY-188`). It is refused only with no cash free, or
+                     at the late-win door, which never reopens for less. Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the
                      claim, and nothing is written: officer edit reviews are
                      retired. Remaining OPEN rows of that kind are settled or
@@ -3733,6 +3749,7 @@ admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
 Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back net of deductions of their own credit; backed lot, no note) / rejected (#5204)
 mark that a grant's overlap with a Xero overpayment was sorted in Xero requested -> approved (Xero balance re-read; no credit written; the advice to deduct ends) / rejected; approved -> withdrawn by one officer with a reason, status stays APPROVED (#5682, INV-PAY-187)
+admin deduction naming a grant and a Xero document requested -> approved (Xero balance re-read; only that document's converted credit; applied at once, nothing sent to Xero, the advice to deduct ends) / rejected; never withdrawn (#5682, INV-PAY-187)
 "Member's own money" credit requested (receipt account chosen) -> approved: usable credit + one OWN_MONEY_OVERPAYMENT queued / rejected (#5527)
 "Member's own money" request made before #5527 (no receipt account) -> approval refused; rejected only (#5527)
 admin deduction of overpayment-backed credit approved -> applied at once, nothing sent to Xero, queue flags the overpayment (#5204)
@@ -3854,6 +3871,15 @@ and is marked on the board from the flag. It shows no position and is not
 counted in anyone else's while silenced; it keeps its `createdAt`, so clearing
 the switch puts it back in its original place (`INV-LOCKOUT-060`).
 
+Deactivation stops new offers at that lodge, including as an alternate
+(ALP-1211, `INV-CAP-041`). Its entries keep their join time without a number.
+Unless silenced, they may still receive and can accept offers at open lodges
+they named. With none open, or with a promo code (never offered at another
+lodge, `canOfferAtAnotherLodge`), offers pause. Deactivation does not withdraw
+a live offer. A same-lodge confirm does not read `Lodge.active`, so that offer
+can still be accepted until it expires. A cross-lodge confirm refuses a
+deactivated offered lodge and reverts the entry to `WAITLISTED`.
+
 A waitlist position is never stored on a transition (#5402, `INV-CAP-041`). It
 is read from the live queue whenever it is shown, so every transition out of
 `WAITLISTED` (cancel, offer, force-confirm, the past-date cron) moves the entries
@@ -3867,7 +3893,8 @@ write `waitlistPosition: null` until that column is dropped.
 **An expired offer's place goes on down the queue (#5410, `INV-CAP-042`).**
 `expireStaleOffers` reverts each stale `WAITLIST_OFFERED` entry to `WAITLISTED`,
 then makes one offer pass per lapsed offer, in join order. That pass starts just
-after the lapsed entry's place, wraps to the front, and reaches the lapsed entry
+after the lapsed entry's join place, even when the entry itself is now silenced
+or its home lodge deactivated (ALP-1211), wraps to the front, and reaches the lapsed entry
 last, with any opportunity of another booking whose offer lapsed in the same
 run, at any lodge, just before it. Under
 `OWN_LODGE_FIRST` the lapses go after the cross-lodge opt-ins as well (owner
@@ -6104,8 +6131,10 @@ FAILED refund-note repair claims FAILED only -> RUNNING, with code
   cooldown un-claims never return a marked claim to PENDING
 mark non-replayable on FAILED/PARTIAL only, status-guarded: a retry that
   claimed the row after the officer's read -> 409, nothing written, no audit.
-  A supplementary invoice whose key is PENDING or RUNNING on another row is
-  refused the same way, as the mark would not stop that send (INV-PAY-183)
+  A supplementary invoice's mark is written under its changes' keys and refused
+  the same way where a row of its key is PENDING or RUNNING, or ran meanwhile.
+  Its resolve is refused where any row of the same changes is, or is
+  WAITING_PAYMENT (INV-PAY-183, ALP-1179)
 queued retry (REQUEUE) of an operation marked not replayable -> CANCELLED,
   skipped "not-replayable"; nothing ran
 stale RUNNING (> 15 min) -> FAILED by an officer's Mark failed (one row) or
