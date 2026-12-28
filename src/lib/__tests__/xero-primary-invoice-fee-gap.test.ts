@@ -5,8 +5,8 @@ const mocks = vi.hoisted(() => ({
   payment: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() },
   memberCredit: { groupBy: vi.fn() },
   bookingModification: { findMany: vi.fn() },
-  xeroSyncOperation: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
-  xeroObjectLink: { findFirst: vi.fn() },
+  xeroSyncOperation: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+  xeroObjectLink: { findFirst: vi.fn(), findMany: vi.fn() },
   booking: { findUniqueOrThrow: vi.fn() },
   enqueue: vi.fn(),
   review: vi.fn(),
@@ -86,6 +86,38 @@ const atLink = (billed: PrimaryInvoiceBilledFee, recordedChangeFeeCentsAtLink = 
   primaryInvoiceCashCents,
 });
 
+/** A gap invoice's row on `anchorIds[0]`, billing `cents` for them all: refused by Xero and still open to a Retry, unless `over` says otherwise. */
+const gapRow = (anchorIds: string[], cents: number, over: Record<string, unknown> = {}, payload: Record<string, unknown> = {}) => ({
+  id: "op_earlier",
+  direction: "OUTBOUND",
+  entityType: "INVOICE",
+  operationType: "CREATE",
+  queueType: XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
+  localModel: "BookingModification",
+  localId: anchorIds[0],
+  status: "FAILED",
+  replayable: true,
+  manuallyResolvedAt: null,
+  correlationKey: `gap:${anchorIds[0]}:${cents}`,
+  xeroObjectId: null,
+  startedAt: null,
+  completedAt: null,
+  createdAt: new Date("2026-06-30T00:00:00.000Z"),
+  lastErrorCode: null,
+  responsePayload: null,
+  requestPayload: {
+    queueType: XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
+    bookingId: "booking_1",
+    bookingModificationId: anchorIds[0],
+    priceDiffCents: cents,
+    changeFeeCents: 0,
+    recordPayment: false,
+    ...primaryInvoiceGapPayload({ coveredCaptures: [], billedChangeIds: anchorIds }),
+    ...payload,
+  },
+  ...over,
+});
+
 /**
  * #3955 review X4: a primary invoice built before a fee was recorded (an edit
  * committed mid-create, or a lost response replayed under the same key) bills
@@ -105,7 +137,8 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
     ]);
     mocks.manualRefundTask.findMany.mockResolvedValue([]);
     mocks.xeroSyncOperation.findFirst.mockResolvedValue(null);
-    mocks.xeroObjectLink.findFirst.mockResolvedValue(null);
+    mocks.xeroSyncOperation.findMany.mockReset().mockResolvedValue([]);
+    mocks.xeroObjectLink.findMany.mockReset().mockResolvedValue([]);
     mocks.enqueue.mockResolvedValue({ queueOperationId: "op_gap", outcome: "covers-total" });
     mocks.review.mockResolvedValue({ operationId: "op_review", alreadyRaised: false });
     mocks.booking.findUniqueOrThrow.mockResolvedValue({ finalPriceCents: 20_000 });
@@ -373,53 +406,25 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
   });
 
   it("never queues the gap twice, and never raises an anchor's queued invoice", async () => {
-    mocks.xeroSyncOperation.findFirst.mockResolvedValue({ id: "op_earlier" });
-    await expect(
+    const run = () =>
       queuePrimaryInvoiceWorthGap({
         bookingId: "booking_1",
         atLink: atLink(primaryInvoiceBilledFee("inv_1", [guestLine, feeLine(25)])),
-      }),
-    ).resolves.toEqual({
+      });
+    mocks.xeroSyncOperation.findMany.mockResolvedValue([gapRow(["mod_late", "mod_early"], 4_000, { status: "PENDING" })]);
+    await expect(run()).resolves.toEqual({
       gapCents: 4_000,
       queueOperationId: "op_earlier",
       alreadyQueued: true,
       cashTakenCents: 0,
       reviewOperationId: null,
     });
-    expect(mocks.xeroSyncOperation.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          localModel: "BookingModification",
-          localId: { in: ["mod_late", "mod_early"] },
-        }),
-      }),
-    );
 
     // Round 5, finding 3: what the earlier run's queued invoice takes of the cash.
-    mocks.xeroSyncOperation.findFirst.mockResolvedValue({
-      id: "op_earlier",
-      requestPayload: {
-        queueType: "SUPPLEMENTARY_INVOICE",
-        bookingId: "booking_1",
-        priceDiffCents: 0,
-        changeFeeCents: 4_000,
-        recordPayment: true,
-      },
-    });
-    await expect(
-      queuePrimaryInvoiceWorthGap({
-        bookingId: "booking_1",
-        atLink: atLink(primaryInvoiceBilledFee("inv_1", [guestLine, feeLine(25)])),
-      }),
-    ).resolves.toMatchObject({ alreadyQueued: true, cashTakenCents: 4_000 });
-
-    mocks.xeroSyncOperation.findFirst.mockResolvedValue(null);
-    mocks.xeroObjectLink.findFirst.mockResolvedValue({ id: "link_sent" });
-    await queuePrimaryInvoiceWorthGap({
-      bookingId: "booking_1",
-      atLink: atLink(primaryInvoiceBilledFee("inv_1", [guestLine, feeLine(25)])),
-    });
+    mocks.xeroSyncOperation.findMany.mockResolvedValue([gapRow(["mod_late"], 4_000, { status: "PENDING" }, { recordPayment: true })]);
+    await expect(run()).resolves.toMatchObject({ alreadyQueued: true, cashTakenCents: 4_000 });
     expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(mocks.review).not.toHaveBeenCalled();
   });
 
   it("#3980: a gap no edit explains is the treasurer's task; an enqueue that queued nothing fresh is loud", async () => {
@@ -704,7 +709,8 @@ describe("the primary invoice's worth gap (#3980)", () => {
     mocks.bookingModification.findMany.mockResolvedValue([marked("mod_edit", 8_000)]);
     mocks.manualRefundTask.findMany.mockResolvedValue([]);
     mocks.xeroSyncOperation.findFirst.mockResolvedValue(null);
-    mocks.xeroObjectLink.findFirst.mockResolvedValue(null);
+    mocks.xeroSyncOperation.findMany.mockReset().mockResolvedValue([]);
+    mocks.xeroObjectLink.findMany.mockReset().mockResolvedValue([]);
     mocks.enqueue.mockResolvedValue({ queueOperationId: "op_gap", outcome: "covers-total" });
     mocks.review.mockResolvedValue({ operationId: "op_review", alreadyRaised: false });
   });
@@ -802,19 +808,8 @@ describe("the primary invoice's worth gap (#3980)", () => {
     const run = () => queuePrimaryInvoiceWorthGap({ bookingId: "booking_1", atLink: increaseAtLink() });
     /** What stands on the anchor once the enqueue has waited: nothing was there at this run's own look. */
     const standing = (cents: number, over: { gap?: boolean; status?: string; recordPayment?: boolean } = {}) => {
-      mocks.xeroSyncOperation.findFirst.mockResolvedValueOnce(null).mockResolvedValue({
-        id: "op_standing",
-        status: over.status ?? "RUNNING",
-        requestPayload: {
-          queueType: XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
-          bookingId: "booking_1",
-          bookingModificationId: "mod_edit",
-          priceDiffCents: cents,
-          changeFeeCents: 0,
-          recordPayment: over.recordPayment ?? false,
-          ...(over.gap === false ? {} : primaryInvoiceGapPayload({ coveredCaptures: [], billedChangeIds: ["mod_edit"] })),
-        },
-      });
+      const row = gapRow(["mod_edit"], cents, { id: "op_standing", status: over.status ?? "RUNNING" }, { recordPayment: over.recordPayment ?? false, ...(over.gap === false ? { primaryInvoiceGap: undefined } : {}) });
+      mocks.xeroSyncOperation.findMany.mockResolvedValueOnce([]).mockResolvedValue([row]);
     };
 
     it.each(["short-in-flight", "short-sent", "officer-marked"])("MUTATION: %s with no invoice for this gap is the treasurer's task, for the gap", async (outcome) => {
@@ -845,6 +840,58 @@ describe("the primary invoice's worth gap (#3980)", () => {
     ] as const)("MUTATION: an invoice standing there that is %s leaves the task", async (_case, cents, over) => {
       mocks.enqueue.mockResolvedValue({ queueOperationId: "op_standing", outcome: "short-in-flight" });
       standing(cents, over);
+      await expect(run()).resolves.toMatchObject({ alreadyQueued: false, reviewOperationId: "op_review" });
+    });
+  });
+
+  describe("an earlier invoice on the racing edit when the gap is checked again (ALP-1257)", () => {
+    const run = () => queuePrimaryInvoiceWorthGap({ bookingId: "booking_1", atLink: increaseAtLink() });
+    const RESOLVED = new Date("2026-06-30T02:00:00.000Z");
+    const RETRY = { id: "op_retry", queueType: null, requestPayload: { supplementaryRetry: { sourceId: "op_earlier", cents: 8_000, billedChangeIds: ["mod_edit"] } } };
+    const link = { localId: "mod_edit", xeroObjectId: "inv_gap", metadata: null };
+
+    it.each([
+      ["waiting to be sent", [{ status: "PENDING" }], []],
+      ["being sent", [{ status: "RUNNING" }], []],
+      ["refused, and still open to a Retry", [{}], []],
+      ["refused, its Retry being sent", [{}, { ...RETRY, status: "RUNNING" }], []],
+      ["in Xero", [{ status: "SUCCEEDED", xeroObjectId: "inv_gap" }], [link]],
+      ["refused, and in Xero by its Retry", [{}, { ...RETRY, status: "SUCCEEDED", xeroObjectId: "inv_gap" }], [link]],
+      ["in Xero, then marked for its payment", [{ status: "PARTIAL", xeroObjectId: "inv_gap", manuallyResolvedAt: RESOLVED }], [link]],
+      ["in Xero, beside another invoice an officer marked", [{ status: "SUCCEEDED", xeroObjectId: "inv_gap" }, { id: "op_other", correlationKey: "other", replayable: false }], [link]],
+    ] as const)("the gap's own invoice, %s, is already queued: nothing more is asked for", async (_case, rows, links) => {
+      mocks.xeroSyncOperation.findMany.mockResolvedValue(rows.map((over) => gapRow(["mod_edit"], 8_000, over)));
+      mocks.xeroObjectLink.findMany.mockResolvedValue(links);
+      await expect(run()).resolves.toMatchObject({ gapCents: 8_000, queueOperationId: "op_earlier", alreadyQueued: true, reviewOperationId: null });
+      expect(mocks.enqueue).not.toHaveBeenCalled();
+      expect(mocks.review).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["marked non-replayable", [{ replayable: false }]],
+      ["resolved by hand", [{ manuallyResolvedAt: RESOLVED }]],
+      ["marked non-replayable on its Retry's row", [{}, { ...RETRY, replayable: false }]],
+      ["resolved by hand on its Retry's row", [{}, { ...RETRY, manuallyResolvedAt: RESOLVED }]],
+    ] as const)("MUTATION: the gap's own invoice, refused and %s, is an officer's: the treasurer is told of the $80.00", async (_case, rows) => {
+      mocks.xeroSyncOperation.findMany.mockResolvedValue(rows.map((over) => gapRow(["mod_edit"], 8_000, over)));
+      mocks.enqueue.mockResolvedValue({ queueOperationId: null, outcome: "officer-marked" });
+      await expect(run()).resolves.toMatchObject({ gapCents: 8_000, queueOperationId: null, alreadyQueued: false, reviewOperationId: "op_review" });
+      expect(mocks.review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "UNDERBILLED", gapCents: 8_000, anotherInvoiceForChange: true }));
+    });
+
+    it.each([
+      ["withdrawn", { status: "CANCELLED" }, {}],
+      ["for something else", { status: "SUCCEEDED" }, { primaryInvoiceGap: undefined }],
+      ["one cent short of the gap", { status: "PENDING" }, { priceDiffCents: 7_999 }],
+    ] as const)("MUTATION: an earlier invoice %s is not the gap's: the enqueue decides under its key", async (_case, over, payload) => {
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([gapRow(["mod_edit"], 8_000, over, payload)]);
+      await expect(run()).resolves.toMatchObject({ gapCents: 8_000, queueOperationId: "op_gap", alreadyQueued: false, reviewOperationId: null });
+      expect(mocks.enqueue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ priceDiffCents: 8_000, changeFeeCents: 0, bookingModificationId: "mod_edit" }), expect.anything());
+    });
+
+    it("MUTATION: an invoice in Xero that no attempt explains is not the gap's: the enqueue decides", async () => {
+      mocks.xeroObjectLink.findMany.mockResolvedValue([link]);
+      mocks.enqueue.mockResolvedValue({ queueOperationId: null, outcome: "short-sent" });
       await expect(run()).resolves.toMatchObject({ alreadyQueued: false, reviewOperationId: "op_review" });
     });
   });

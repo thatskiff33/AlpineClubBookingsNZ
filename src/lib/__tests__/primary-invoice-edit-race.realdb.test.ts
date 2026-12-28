@@ -27,19 +27,29 @@
  *  3. An edit arriving while the link's save holds the Payment row: it queues
  *     on the row, finds the link and is refused (409, try again) with nothing
  *     applied; its retry reads the link and adjusts the invoice like any edit.
+ *  4. Sekreton ALP-1257: the gap's invoice was refused by Xero and the create
+ *     is driven again. While it may still be retried it is the only one. Once
+ *     an officer has marked it, or its retry, the treasurer is told; once it is
+ *     withdrawn, the gap is queued afresh. Never two invoices for one gap.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL the shard provisions (#1881); it cleans its own
  * uniquely-namespaced `race-3980-` fixtures.
  */
+import { NextRequest } from "next/server";
 import { type Prisma, Role, type PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { raceSession } from "./support/race-session-double";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
+import { fakeXero, officerRetry, runOutboxRow, xeroRefusal, type SentDocument } from "./support/xero-queued-request-fixtures";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
+
+// The harness's one `@/lib/auth` double: the mark routes read the officer's session from it.
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -622,4 +632,138 @@ async function reviewTasks() {
       requestPayload: expect.objectContaining({ priceDiffCents: GUEST_CENTS }),
     });
   }, 60_000);
+
+  describe("the gap's invoice is not going out, and the create is driven again (ALP-1257)", () => {
+    const sent: SentDocument[] = [];
+    const refuse = new Map<string, () => Error>();
+    let undoFakeXero: () => void;
+
+    beforeEach(async () => {
+      sent.length = 0;
+      refuse.clear();
+      undoFakeXero = await fakeXero("race-3980-", sent, refuse);
+      raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true } };
+    });
+
+    afterEach(() => {
+      raceSession.current = null;
+      undoFakeXero();
+    });
+
+    const REFUSED = () => xeroRefusal("Xero refused the invoice");
+    /** What each supplementary invoice Xero took bills. */
+    const billedCents = () => sent.map((document) => document.cents);
+
+    /** Every attempt at the change's invoice, an officer's Retry included, oldest first. */
+    const attempts = async () =>
+      prisma.xeroSyncOperation.findMany({
+        where: { localModel: "BookingModification", localId: { in: await modificationIds() }, entityType: "INVOICE", operationType: "CREATE" },
+        orderBy: { createdAt: "asc" },
+      });
+
+    /** The racing edit's $100.00 gap, queued by the create and refused by Xero. */
+    async function refusedGap() {
+      await raceTheCreate(() => edit(ADD_GUEST));
+      await drainXeroWork();
+      const [queued] = await attempts();
+      expect(queued).toMatchObject({ status: "PENDING", requestPayload: expect.objectContaining({ primaryInvoiceGap: true, priceDiffCents: GUEST_CENTS }) });
+      refuse.set("createInvoices", REFUSED);
+      // The row is anchored on the change, so that is the name this suite's queued row goes by.
+      expect(await runOutboxRow(prisma, queued.id, queued.localId!)).toMatchObject({ processed: 1, failed: 1 });
+      expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: queued.id } })).toMatchObject({ status: "FAILED", replayable: true, manuallyResolvedAt: null });
+      expect(sent).toEqual([]);
+      return queued.id;
+    }
+
+    /** The create's own retry: its "invoice already exists" exit, which checks the gap again. */
+    const driveAgain = () => expect(invoices.createXeroInvoiceForBooking(BOOKING_ID)).resolves.toBe(INVOICE_ID);
+
+    const mark = {
+      "Mark non-replayable": async (id: string) => (await import("@/app/api/admin/xero/operations/[id]/mark-non-replayable/route")).POST(asked(), { params: Promise.resolve({ id }) }),
+      Resolve: async (id: string) => (await import("@/app/api/admin/xero/operations/[id]/resolve/route")).POST(asked(), { params: Promise.resolve({ id }) }),
+    };
+    const asked = () => new NextRequest("http://localhost/api/admin/xero/operations/mark", { method: "POST", body: JSON.stringify({ reason: "Raising it by hand" }) });
+    const buttons = Object.keys(mark) as Array<keyof typeof mark>;
+
+    async function theTreasurerIsToldOnce() {
+      const tasks = await reviewTasks();
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]).toMatchObject({
+        status: "FAILED",
+        replayable: false,
+        lastErrorCode: "PRIMARY_INVOICE_UNDERBILLED",
+        requestPayload: expect.objectContaining({ kind: "UNDERBILLED", gapCents: GUEST_CENTS, xeroInvoiceId: INVOICE_ID }),
+      });
+      expect(tasks[0].lastErrorMessage).toContain("$100.00");
+    }
+
+    it.each(buttons)("MUTATION: %s of the refused gap invoice: the treasurer is told of the $100.00, once, and nothing is queued beside it", async (button) => {
+      const gapRow = await refusedGap();
+      expect((await mark[button](gapRow)).status).toBe(200);
+
+      await driveAgain();
+      await theTreasurerIsToldOnce();
+      await driveAgain();
+      await theTreasurerIsToldOnce();
+      expect(await attempts()).toHaveLength(1);
+      expect(billedCents()).toEqual([]);
+    }, 60_000);
+
+    it.each(buttons)("MUTATION: %s of its refused Retry, a row of its own: the treasurer is told", async (button) => {
+      const gapRow = await refusedGap();
+      refuse.set("createInvoices", REFUSED);
+      expect(await officerRetry(gapRow, OFFICER_ID)).toMatchObject({ succeeded: 0 });
+      const retry = (await attempts()).find((row) => row.id !== gapRow)!;
+      expect(retry).toMatchObject({ status: "FAILED", queueType: null });
+      expect((await mark[button](retry.id)).status).toBe(200);
+
+      await driveAgain();
+      await theTreasurerIsToldOnce();
+      expect(await attempts()).toHaveLength(2);
+      expect(billedCents()).toEqual([]);
+    }, 60_000);
+
+    it("MUTATION: refused and still open to a Retry: nothing goes beside it, no task is raised, and its Retry bills the $100.00 once", async () => {
+      const gapRow = await refusedGap();
+
+      await driveAgain();
+      expect(await attempts()).toHaveLength(1);
+      expect(await reviewTasks()).toHaveLength(0);
+
+      expect(await officerRetry(gapRow, OFFICER_ID)).toMatchObject({ succeeded: 1 });
+      expect(billedCents()).toEqual([GUEST_CENTS]);
+      await driveAgain();
+      expect(await attempts()).toHaveLength(2);
+      expect(await reviewTasks()).toHaveLength(0);
+      expect(billedCents()).toEqual([GUEST_CENTS]);
+    }, 60_000);
+
+    it("MUTATION: the enqueue itself, asked by a run that saw no invoice, queues none beside a refused one", async () => {
+      const gapRow = await refusedGap();
+      const [{ localId }] = await attempts();
+      const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
+      const ask = { bookingId: BOOKING_ID, bookingModificationId: localId!, priceDiffCents: GUEST_CENTS, changeFeeCents: 0 };
+      const answer = await enqueueXeroSupplementaryInvoiceOperation(ask, { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: [localId!] } });
+      expect(answer).toMatchObject({ outcome: "short-in-flight", queueOperationId: null });
+      expect((await attempts()).map((row) => row.id)).toEqual([gapRow]);
+    }, 60_000);
+
+    it("MUTATION: withdrawn before it was sent: the $100.00 is queued again, and billed once", async () => {
+      await raceTheCreate(() => edit(ADD_GUEST));
+      await drainXeroWork();
+      const [withdrawn] = await attempts();
+      await prisma.xeroSyncOperation.update({ where: { id: withdrawn.id }, data: { status: "CANCELLED", completedAt: new Date() } });
+
+      await driveAgain();
+      const [, fresh, ...others] = await attempts();
+      expect(others).toEqual([]);
+      expect(fresh).toMatchObject({ status: "PENDING", localId: withdrawn.localId, requestPayload: expect.objectContaining({ primaryInvoiceGap: true, priceDiffCents: GUEST_CENTS, changeFeeCents: 0 }) });
+      expect(await reviewTasks()).toHaveLength(0);
+
+      expect(await runOutboxRow(prisma, fresh.id, fresh.localId!)).toMatchObject({ processed: 1, failed: 0 });
+      await driveAgain();
+      expect(await attempts()).toHaveLength(2);
+      expect(billedCents()).toEqual([GUEST_CENTS]);
+    }, 60_000);
+  });
 });

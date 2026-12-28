@@ -7754,6 +7754,52 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
     await expect(ask("mod_2", 7000)).resolves.toMatchObject({ outcome: "covers-total", queueOperationId: "op_new" });
   });
 
+  describe("the primary invoice's gap, whose invoice is its own and only one (ALP-1257)", () => {
+    const askGap = (cents: number) =>
+      enqueueXeroSupplementaryInvoiceOperation(
+        { bookingId: "booking_1", priceDiffCents: cents, changeFeeCents: 0, bookingModificationId: "mod_1" },
+        { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: ["mod_1"] } },
+      );
+    const changePayload = (cents: number) => ({ queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: "mod_1", priceDiffCents: cents, changeFeeCents: 0, recordPayment: false });
+
+    it("MUTATION: a refused invoice that may still be retried stops a second one beside it", async () => {
+      stageAttempts(attemptRow("op_refused", { status: "FAILED", requestPayload: combinedPayload(["mod_1"], 10000) }));
+      await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: null, outcome: "short-in-flight", message: expect.stringContaining("op_refused") });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: another invoice's queued row neither covers the gap nor is raised to it", async () => {
+      stageAttempts(attemptRow("op_change", { status: "PENDING", requestPayload: changePayload(10000) }));
+      await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: "op_change", outcome: "short-in-flight" });
+      stageAttempts(attemptRow("op_change", { status: "PENDING", requestPayload: changePayload(3000) }));
+      await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: "op_change", outcome: "short-in-flight" });
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
+    it("its own queued row covers it, and nothing goes beside that row's Retry", async () => {
+      stageAttempts(attemptRow("op_gap", { status: "PENDING", requestPayload: combinedPayload(["mod_1"], 10000) }));
+      await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: "op_gap", outcome: "covers-total" });
+      stageAttempts(
+        attemptRow("op_gap", { status: "FAILED", correlationKey: "shared", requestPayload: combinedPayload(["mod_1"], 10000) }),
+        attemptRow("op_retry", { status: "RUNNING", queueType: null, correlationKey: "shared", requestPayload: retryOf(10000, ["mod_1"]) }),
+      );
+      // The caller reads the refused row this Retry replays, and finds the gap already queued.
+      await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: "op_retry", outcome: "short-in-flight" });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
+    it("a withdrawn one leaves it to be queued afresh", async () => {
+      stageAttempts(attemptRow("op_withdrawn", { status: "CANCELLED", requestPayload: combinedPayload(["mod_1"], 10000) }));
+      await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: "op_new", outcome: "covers-total" });
+    });
+
+    it("control: any other request beside a refused one is queued as before", async () => {
+      stageAttempts(attemptRow("op_refused", { status: "FAILED", requestPayload: changePayload(9000) }));
+      await expect(ask("mod_1", 10000)).resolves.toMatchObject({ queueOperationId: "op_new", outcome: "covers-total" });
+    });
+  });
+
   it("MUTATION: a queued row is not raised while a second attempt is active beside it", async () => {
     stageAttempts(
       attemptRow("op_queued", { requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", priceDiffCents: 9000, changeFeeCents: 0 } }),
