@@ -1467,11 +1467,11 @@ If a message tells you to **Retry** an operation, do that instead and do not mar
 it: an operation marked non-replayable can never be sent again.
 
 **What a mark stops, and what it does not.** It stops that one invoice from being
-sent again, by **Retry**, **Retry all** or the queue. If the app asks later for
-the same amount on that change, that one is stopped too and shows as a failed
-operation: raise it by hand if it is missing. A few failed operations stopped
-before the app had settled what to send. Marking one of those stops every later
-invoice for that change's total in the same way.
+sent again, by **Retry**, **Retry all** or the queue. If the same invoice is
+already waiting for a card payment, it is stopped when its turn comes and shows as
+a failed operation: raise it by hand if it is missing. A few failed operations
+stopped before the app had settled what to send. Marking one of those stops
+whichever invoice for that change's total is waiting in the same way.
 
 **What happens to an amount settled later on the same change** (ALP-1225). Your
 mark, or **Resolve (fixed in Xero)**, means that part is yours to bill. The app
@@ -1492,7 +1492,8 @@ Xero first for what was billed by hand, then raise only what is missing.
 
 After **Resolve (fixed in Xero)** on the change's own invoice, the app refuses a
 later review of that change as money owed, and says to collect that amount another
-way. It also refuses to resolve while any invoice for the change is queued or being
+way. It refuses to retry a later amount's own failed invoice too, because the full
+amount was billed by hand. It also refuses to resolve while any invoice for the change is queued or being
 sent, one for a later amount included.
 
 An invoice already queued when you press **Mark non-replayable** is not changed by

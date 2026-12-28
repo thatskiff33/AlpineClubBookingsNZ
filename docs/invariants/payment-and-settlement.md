@@ -1926,11 +1926,11 @@ release).
   invoices) and links under their keys (`readSupplementaryInvoiceAttempts`).
 - **A share or re-issued ask settling meanwhile** is recorded unless covered.
 - **A Retry** bills the queued row sharing its anchor and key, replanned
-  and claimed under the keys before lookups.
+  and claimed under the keys first.
 - **A mark or resolve** writes under those keys (ALP-1179), refused beside a
   Retry going or run since its route's read; a resolve, beside any live attempt.
 - **Marked money is the officer's** (ALP-1225), in no later total. A share goes
-  alone where all billed and marked is exactly the total less it; else recorded.
+  alone where billed plus marked is exactly the total less it; else recorded.
 - **By hand:** mark every failed attempt, check Xero, bill the shortfall, resolve.
 - **The send gate** stops any send where the claim ended (asked each try),
   a linked invoice or mark stands, or another is sending or may be in
@@ -1941,9 +1941,9 @@ release).
   A share settling then repeats a body stored as sent, once, on a row naming it,
   billed only if change, link, amount, payment, contact and status match.
   Nothing else goes for that change, even resolved.
-- **A Retry is refused** where any change was billed by hand, its key
-  reached Xero, the request was withdrawn, a larger one stands, or amounts are
-  lost. Rebuilt only with no queued row and a matching key.
+- **A Retry is refused** where any change, a share's too, was billed by hand,
+  its key reached Xero, the request was withdrawn, a larger one stands, or amounts
+  are lost. Rebuilt only with a matching key, no queued row.
 - **Limits.** A finished repeat names no share. A try sent may land late. A gap
   invoice naming no changes is seen on its anchor only, an unmarked hand-made one
   never.
@@ -3254,8 +3254,8 @@ _Legacy: settles tasks raised before #4317._
   `short-in-flight` raises nothing and takes the recorded-shortfall path.
 - **It bills the SHARE, never the total.** `short-sent` is reached only after a
   restate found nothing restatable and nothing already covering, so the settled
-  share is provably absent from the invoice that went out. Every share is billed
-  exactly once, and no figure is ever read back off a sent invoice.
+  share is provably absent from the invoice that went out. The app bills a share
+  at most once; beside a mark it may be recorded instead (`INV-PAY-183`).
 - **It is anchored and idempotent like the first, through the SAME locked
   decision.** `enqueueXeroSecondSupplementaryInvoiceOperation` is a NAMED path
   over `enqueueXeroSupplementaryInvoiceOperation`, anchored to the

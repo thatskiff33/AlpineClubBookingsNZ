@@ -32,6 +32,5 @@
   Xero, then raise only what is missing, and mark them resolved once the full
   amount is billed. Every message now says so. An invoice raised by hand without
   marking first is still unknown to the app, which could send its own beside it.
-  A mark stops that one invoice from going again, and a later request for the same
-  amount on that change, which then shows as failed. What happens to another
-  amount settled later on the same change is in the entry on ALP-1225.
+  A mark stops that one invoice from going again. What happens to an amount
+  settled later on the same change is in the entry on ALP-1225.

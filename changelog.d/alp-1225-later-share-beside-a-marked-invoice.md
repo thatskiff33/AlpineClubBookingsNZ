@@ -17,9 +17,10 @@
   A review of that change you settle after **Resolve (fixed in Xero)** on the
   change's own invoice is refused, as before: collect that amount another way.
   **Resolve** is now also refused while an amount billed on an invoice of its own
-  for that change is still queued or being sent.
+  for that change is still queued or being sent. If that amount's own invoice was
+  refused, its **Retry** is refused once the change's invoice is resolved.
 
-  An invoice already in the queue when you press **Mark non-replayable** still goes. So keep to
-  the order in "Raise an extra invoice by hand" in
+  An invoice already in the queue when you press **Mark non-replayable** still
+  goes. So keep to the order in "Raise an extra invoice by hand" in
   [the Xero guide](../docs/guides/xero.md): mark first, then look in Xero, then
   raise only what is missing.
