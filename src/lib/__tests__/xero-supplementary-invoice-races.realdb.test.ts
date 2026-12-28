@@ -460,7 +460,7 @@ function latch() {
           await lockSupplementaryInvoiceAnchor(tx, anchor);
           const operation = await tx.xeroSyncOperation.findUniqueOrThrow({ where: { id: retired } });
           return reviveRetiredSupplementaryInvoice(tx, {
-            operation, anchorId: anchor, supersededIds: [], paymentIntentId, bookingId,
+            operation: { ...operation, localModel: "BookingModification" }, anchorId: anchor, supersededIds: [], paymentIntentId, bookingId,
             transaction: { status: "SUCCEEDED", amountCents: 9_000, refundedAmountCents: 0 } as never,
           });
         });

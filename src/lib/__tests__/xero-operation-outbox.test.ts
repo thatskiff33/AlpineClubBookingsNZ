@@ -7235,6 +7235,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
       await recordShortEditReviewChargeInvoice({
         format: CLUB_FORMAT_TEST,
         outcome: queued.outcome,
+        invoiceIsTheAsk: true,
         bookingId: "booking_1",
         bookingModificationId: "mod_1",
         reviewTaskId,
@@ -7451,6 +7452,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
     await recordShortEditReviewChargeInvoice({
       format: CLUB_FORMAT_TEST,
       outcome: queued.outcome,
+      invoiceIsTheAsk: true,
       bookingId: "booking_1",
       bookingModificationId: "mod_1",
       reviewTaskId: "task_2",
@@ -7487,6 +7489,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
     await recordShortEditReviewChargeInvoice({
       format: CLUB_FORMAT_TEST,
       outcome: "short-in-flight",
+      invoiceIsTheAsk: true,
       bookingId: "booking_1",
       bookingModificationId: "mod_1",
       reviewTaskId: "task_2",
