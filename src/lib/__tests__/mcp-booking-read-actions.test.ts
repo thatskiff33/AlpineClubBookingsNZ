@@ -293,9 +293,9 @@ describe("list_booking_change_requests", () => {
     expect(connection).toMatchObject({
       changeRequests: [{ id: "cr-1", requestedChanges: { requested: { summary: "check-out to 2026-08-04" } } }],
     });
-    expect(objectKeysAndLeaves(browser).keys.includes("stripePaymentIntentId")).toBe(true);
     for (const withheld of ["stripePaymentIntentId", "proposalHash", "requestedBy", "requestedByMemberId"]) {
       expect(objectKeysAndLeaves(connection).keys.includes(withheld), withheld).toBe(false);
+      expect(objectKeysAndLeaves(browser).keys.includes(withheld), withheld).toBe(false);
     }
   });
 
@@ -375,7 +375,11 @@ describe("list_my_refund_reviews", () => {
     ["declined", { status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" }, { declinedAmountCents: 2000 }],
   ])("answers with each review and its outcome, %s, never the officer's or member's ids", async (_state, task, expected) => {
     h.prisma.booking.findUnique.mockResolvedValue({ memberId: "officer-1", deletedAt: null });
-    h.prisma.refundRequest.findMany.mockResolvedValue([{ ...REVIEW, booking: { payment: null } }]);
+    // The database answers the columns the read names.
+    h.prisma.refundRequest.findMany.mockImplementation(async ({ select }: { select?: object }) => {
+      const row = { ...REVIEW, booking: { payment: null } };
+      return [select ? Object.fromEntries(Object.entries(row).filter(([column]) => column in select)) : row];
+    });
     h.prisma.manualRefundTask.findMany.mockResolvedValue([{ occurrenceKey: "refund-request-hand-back:rr-1", amountCents: 2000, ...task }]);
     const { connection, browser } = await expectActionContract({
       actionId: "list_my_refund_reviews",
@@ -385,7 +389,8 @@ describe("list_my_refund_reviews", () => {
     // ALP-1192 (`INV-PAY-118`): every field is said, each zero included, beside the approved amount, which is not rewritten.
     const outcome = { refundedAmountCents: 0, unverifiedAmountCents: 3000, cardPendingAmountCents: 0, cardUntrackedAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...expected };
     expect(connection).toMatchObject({ refundReviews: [{ id: "rr-1", status: "APPROVED", approvedAmountCents: 5000, ...outcome }] });
-    expect(browser).toEqual([{ ...JSON.parse(JSON.stringify(REVIEW)), ...outcome }]);
+    const shown = Object.entries(JSON.parse(JSON.stringify(REVIEW))).filter(([column]) => !["memberId", "reviewedBy", "updatedAt"].includes(column));
+    expect(browser).toEqual([{ ...Object.fromEntries(shown), ...outcome }]);
     // The summary tells the assistant what each figure means.
     const summary = findMcpAction("list_my_refund_reviews")?.summary ?? "";
     for (const field of Object.keys(outcome)) expect(summary).toContain(`\`${field}\``);

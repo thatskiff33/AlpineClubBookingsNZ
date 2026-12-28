@@ -63,7 +63,7 @@
  * and one each for the undone answers and the part closes when a payment has
  * a debt carried to a row of its own.
  */
-import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/client";
+import { PaymentRecoveryOperationStatus, type Prisma, type PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { backingOfCardRefundRows } from "@/lib/card-refund-row-unbacked";
@@ -467,12 +467,25 @@ export async function readMemberAppealOutcomes(
   return new Map(requests.map((request) => [request.id, memberAppealOutcome(request.approvedAmountCents, outcomes.get(request.id) ?? NOTHING_OWED)]));
 }
 
+/** What a member is sent of an appeal they made: what was asked and what was decided. */
+export const MEMBER_REFUND_APPEAL_SELECT = {
+  id: true,
+  bookingId: true,
+  status: true,
+  reason: true,
+  requestedAmountCents: true,
+  approvedAmountCents: true,
+  adminNotes: true,
+  reviewedAt: true,
+  createdAt: true,
+} as const satisfies Prisma.RefundRequestSelect;
+
 /** A booking's appeals, newest first, each with what has become of it beside its approved amount, which stays as it was approved. */
 export async function readMemberRefundAppeals(db: OutcomeStore & Pick<PrismaClient, "refundRequest">, bookingId: string) {
   const rows = await db.refundRequest.findMany({
     where: { bookingId },
     orderBy: { createdAt: "desc" },
-    include: { booking: { select: { payment: { select: { id: true } } } } },
+    select: { ...MEMBER_REFUND_APPEAL_SELECT, booking: { select: { payment: { select: { id: true } } } } },
   });
   const outcomes = await readMemberAppealOutcomes(db, rows[0]?.booking.payment?.id ?? null, rows);
   return rows.map(({ booking: _booking, ...request }) => ({ ...request, ...outcomes.get(request.id)! }));

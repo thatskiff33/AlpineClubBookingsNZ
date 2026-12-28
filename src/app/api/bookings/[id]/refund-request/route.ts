@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
@@ -15,17 +15,13 @@ import { deletedBookingRefusalResponse } from "@/lib/deleted-booking-refusal";
 import { clubFormat } from "@/lib/club-format-server";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
 import { ORGANISER_CARD_APPEAL_PENDING_MEMBER_NOTE } from "@/lib/group-organiser-paid";
-import { readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
+import { MEMBER_REFUND_APPEAL_SELECT, readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
 import { refundAppealRequestSchema } from "@/lib/refund-appeal-request";
 import {
   REFUND_APPEAL_CONNECTION_SHAPE,
   REFUND_APPEAL_LIST_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes-bookings";
-import {
-  arrivesAsMcpConnection,
-  connectionJson,
-  memberOnlySessionUser,
-} from "@/lib/mcp-connection-request";
+import { arrivesAsMcpConnection, memberOnlySessionUser } from "@/lib/mcp-connection-request";
 
 /*
  * Refund appeals on a cancelled booking. Also the AI app actions
@@ -215,6 +211,7 @@ export async function POST(
       reason,
       requestedAmountCents: requestedAmountCents ?? null,
     },
+    select: MEMBER_REFUND_APPEAL_SELECT,
   });
 
   logAudit({

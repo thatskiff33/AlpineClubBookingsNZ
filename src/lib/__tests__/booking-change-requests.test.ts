@@ -91,6 +91,7 @@ import {
 } from "@/app/api/bookings/[id]/change-requests/route";
 import { GET as getAdminBookingChangeRequests } from "@/app/api/admin/booking-change-requests/route";
 import { PATCH as patchAdminBookingChangeRequest } from "@/app/api/admin/booking-change-requests/[id]/route";
+import { expectNoOfficerOnlyFields, OFFICER_ONLY_BOOKING_VALUES } from "@/lib/__tests__/support/officer-only-booking-fields";
 
 function makeBooking(overrides: Record<string, unknown> = {}) {
   return {
@@ -914,8 +915,8 @@ describe("booking change requests", () => {
     // The member-facing explanation is still readable; the split is only safe
     // while a refused member can read why.
     expect(args.select).toHaveProperty("adminNotes", true);
-    expect(args.select).toHaveProperty("requestedBy");
-    expect(args.select).toHaveProperty("reviewedBy");
+    // Nor for who asked or who decided (`INV-LOCKOUT-066`).
+    expect(Object.keys(args.select!).filter((key) => /^(requested|reviewed)By/.test(key))).toEqual([]);
   });
 
   it("does not serialise an internal note even if one reaches the route", async () => {
@@ -925,7 +926,16 @@ describe("booking change requests", () => {
         id: "request-1",
         kind: "POLICY_EXCEPTION",
         adminNotes: "Not that weekend, sorry.",
+        ...OFFICER_ONLY_BOOKING_VALUES,
         internalNotes: "Chases every officer until somebody says yes.",
+        requestedChanges: {
+          requested: {
+            summary: "check-out to 2026-05-24",
+            requestedEffectiveDate: null,
+            promoChange: { enteredBy: { officerMemberId: OFFICER_ONLY_BOOKING_VALUES.requestedByMemberId } },
+          },
+          payment: { xeroInvoiceId: "xero-inv-1" },
+        },
       },
     ]);
 
@@ -941,6 +951,11 @@ describe("booking change requests", () => {
     expect(raw).toContain("Not that weekend, sorry.");
     expect(raw).not.toContain("internalNotes");
     expect(raw).not.toContain("Chases every officer");
+    const [answer] = JSON.parse(raw);
+    expectNoOfficerOnlyFields(answer);
+    expect(answer.requestedChanges).toEqual({
+      requested: { summary: "check-out to 2026-05-24", requestedEffectiveDate: null },
+    });
   });
 
   /**

@@ -63,8 +63,8 @@ beforeEach(() => {
   h.auth.mockResolvedValue({ user: { id: "u1" } });
   h.requireActiveSessionUser.mockResolvedValue(null);
   h.authorizationRole.mockReturnValue("USER");
-  h.modifyBookingBatch.mockResolvedValue({ ok: "batch" });
-  h.adminShiftBookingDates.mockResolvedValue({ ok: "shift" });
+  h.modifyBookingBatch.mockResolvedValue({ priceDiffCents: 4000, booking: { id: "b1", status: "PAID" } });
+  h.adminShiftBookingDates.mockResolvedValue({ priceDiffCents: 0, booking: { id: "b1", status: "PAID" } });
 });
 
 describe("PUT /api/bookings/[id]/modify quoted figures (#4924)", () => {
@@ -72,7 +72,7 @@ describe("PUT /api/bookings/[id]/modify quoted figures (#4924)", () => {
     const res = await PUT(req({ checkOut: "2026-08-03", quotedFigures: previewed }), { params });
 
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ ok: "batch" });
+    await expect(res.json()).resolves.toEqual({ priceDiffCents: 4000, booking: { id: "b1", status: "PAID" } });
     expect(h.modifyBookingBatch.mock.calls[0]?.[0].input.quotedFigures).toEqual(previewed);
   });
 

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { auth } from "@/lib/auth";
 import { BOOKING_CREATE_CONTENDED_CODE } from "@/lib/booking-create-attempt";
@@ -1408,7 +1408,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
       });
       await notifyMemberGuestAdds(newBooking);
       await notifyFamilyAdds(newBooking);
-      return arrivesAsMcpConnection(request) ? draftCreatedForConnection(request, effectiveMemberId, newBooking.id) : NextResponse.json(newBooking, { status: 201 });
+      return arrivesAsMcpConnection(request) ? draftCreatedForConnection(request, effectiveMemberId, newBooking.id) : NextResponse.json(memberBookingReply(newBooking), { status: 201 });
     } catch (err) {
       if (err instanceof BookingCreateReplayError) throw err;
       const deferred = deferredServiceRefusal(err);
@@ -1550,7 +1550,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
     if (outcome.type === "created") {
       await notifyMemberGuestAdds(outcome.booking);
       await notifyFamilyAdds(outcome.booking);
-      return NextResponse.json(outcome.booking, { status: 201 });
+      return NextResponse.json(memberBookingReply(outcome.booking), { status: 201 });
     }
 
     // Capacity exceeded path: 409 unless the caller already opted into
@@ -1586,7 +1586,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
       });
       await notifyMemberGuestAdds(waitlisted.booking);
       await notifyFamilyAdds(waitlisted.booking);
-      return NextResponse.json(waitlisted.booking, { status: 201 });
+      return NextResponse.json(memberBookingReply(waitlisted.booking), { status: 201 });
     } catch (waitlistErr) {
       if (waitlistErr instanceof BookingCreateReplayError) throw waitlistErr;
       const deferred = deferredServiceRefusal(waitlistErr);

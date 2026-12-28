@@ -62,8 +62,8 @@ beforeEach(() => {
   h.requireActiveSessionUser.mockResolvedValue(null);
   h.legacyRole.mockReturnValue("USER");
   h.managementRole.mockReturnValue("ADMIN");
-  h.modifyBookingDates.mockResolvedValue({ ok: "dates" });
-  h.adminShiftBookingDates.mockResolvedValue({ ok: "shift" });
+  h.modifyBookingDates.mockResolvedValue({ ok: "dates", booking: { id: "b1", status: "PAID" } });
+  h.adminShiftBookingDates.mockResolvedValue({ ok: "shift", booking: { id: "b1", status: "PAID" } });
 });
 afterEach(() => {
   vi.restoreAllMocks();

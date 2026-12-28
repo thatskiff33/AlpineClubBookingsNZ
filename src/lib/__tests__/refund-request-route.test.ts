@@ -66,6 +66,7 @@ vi.mock("@/lib/email", () => ({
 }));
 
 import { POST } from "@/app/api/bookings/[id]/refund-request/route";
+import { MEMBER_REFUND_APPEAL_SELECT } from "@/lib/refund-appeal-outcome";
 
 describe("POST /api/bookings/[id]/refund-request", () => {
   beforeEach(() => {
@@ -165,7 +166,10 @@ describe("POST /api/bookings/[id]/refund-request", () => {
         reason: "The lodge closed early due to weather.",
         requestedAmountCents: 5000,
       },
+      // The columns a member is sent, and no officer's id.
+      select: MEMBER_REFUND_APPEAL_SELECT,
     });
+    expect(Object.keys(MEMBER_REFUND_APPEAL_SELECT)).not.toContain("reviewedBy");
   });
 
   // #3827 (`INV-PAY-117`): paid 200, an edit lowered it to 150 (a 50 refund
