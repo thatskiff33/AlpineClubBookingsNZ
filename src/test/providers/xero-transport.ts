@@ -199,7 +199,8 @@ function bankTransactionApi(fake: XeroFake, { call, key, one, takeRecalculate }:
   } satisfies Partial<Record<keyof Api, unknown>>;
 }
 
-export function xeroTransport(fake: XeroFake) {
+/** `numberCreditNotes` numbers every note as Xero does, for a suite whose officer reads the number there and types it (ALP-1198). */
+export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}) {
   let sequence = 0;
   const key = (value?: string) => value ?? `transport:${++sequence}`;
   const failures: XeroHttpFailure[] = [];
@@ -291,8 +292,7 @@ export function xeroTransport(fake: XeroFake) {
     const state = fake.snapshot();
     return state.creditNotes.map(n => ({
       ...noteInputs.get(n.creditNoteID),
-      // ALP-1198: Xero numbers every note; the number an officer reads there and types is this one.
-      CreditNoteID: n.creditNoteID, CreditNoteNumber: `CN-${n.creditNoteID}`, Type: "ACCRECCREDIT", CurrencyCode: "NZD", Contact: { ContactID: n.contactID },
+      CreditNoteID: n.creditNoteID, ...(numberCreditNotes ? { CreditNoteNumber: `CN-${n.creditNoteID}` } : {}), Type: "ACCRECCREDIT", CurrencyCode: "NZD", Contact: { ContactID: n.contactID },
       Status: n.status, Total: n.totalCents / 100, RemainingCredit: n.remainingCreditCents / 100,
       Allocations: state.allocations.filter(a => a.creditNoteID === n.creditNoteID).map(allocationWire),
       Payments: state.payments.filter(p => p.creditNoteID === n.creditNoteID && p.status !== "DELETED").map(paymentWire),

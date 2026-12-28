@@ -82,6 +82,7 @@ export function unansweredCreateSteps(row: UnansweredCreateRow): string | null {
       : `Check Xero for the invoice first. If it is there, use “Resolve (fixed in Xero)”${row.resolveInvoiceAsk === undefined ? " on the Xero operations screen" : ""}, with its number where that is asked. Where none is asked, the app records nothing on that invoice, so first record on it in Xero any money already taken, such as a card payment. If it is not there, press Retry in background. ${KEY_LASTS}`;
   }
   if (row.entityType !== "CREDIT_NOTE") return null;
+  if (row.resolveRefusal) return row.resolveRefusal;
   if (row.resolveAsksCreditNoteNumber === undefined) {
     return `Check Xero for the credit note first. If it is there, use “Resolve (fixed in Xero)” on the Xero operations screen, with its number where that is asked; if not, press Retry in background. ${KEY_LASTS}`;
   }

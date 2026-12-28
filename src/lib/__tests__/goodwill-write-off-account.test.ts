@@ -128,7 +128,9 @@ const h = vi.hoisted(() => {
       },
     },
     // #4431: a mint asks whether a lot is waiting on its grant note. None here.
+    // ALP-1198: nor on a note Xero never answered for.
     xeroSyncOperation: {
+      findFirst: async () => null,
       findMany: async () => [],
     },
     $transaction: async <T>(cb: (tx: unknown) => Promise<T>): Promise<T> =>

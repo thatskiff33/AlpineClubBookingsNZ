@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
-import { GROUP_INVOICE_RESOLVE_REFUSAL, isGroupInvoiceCreate, unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
+import { GROUP_INVOICE_RESOLVE_REFUSAL, isGroupInvoiceCreate, isMemberInvoiceCreate, KEY_LASTS, unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
 
 /** ALP-1198 (`INV-INT-058`): the words on an unanswered row are ones the app then lets the officer follow. */
 const RESOLVE = "use “Resolve (fixed in Xero)”";
@@ -46,8 +46,37 @@ describe("what settles a create Xero never answered", () => {
     expect(said({ ...part, localModel: "PaymentTransaction" })).toMatch(/^Nothing to do on this row.*Retry in background on that job, which looks in Xero first/);
   });
 
-  it("an invoice kept by Resolve needs any payment already taken recorded on it by hand", () => {
-    expect(said(row({}))).toMatch(/^Check Xero for the invoice first\..*record that payment on it in Xero.*Resolve.*with its number where that is asked\. If it is not there, press Retry/);
+  it("a booking's invoice is resolved with its number, and the app then links it", () => {
+    expect(said(row({ resolveInvoiceAsk: "booking" }))).toMatch(/^Check Xero for the invoice first\. If it is there, .*Resolve.*give its number: the app then links it to the booking, and picks up any payment on it\. If it is not there, press Retry/);
+  });
+
+  it("an invoice Resolve keeps without a number needs any money already taken recorded on it by hand", () => {
+    for (const ask of ["extra", null, undefined] as const) {
+      expect(said(row({ resolveInvoiceAsk: ask }))).toMatch(/^Check Xero for the invoice first\..*with its number where that is asked\. Where none is asked, .*first record on it in Xero any money already taken.* If it is not there, press Retry/);
+    }
+    expect(said(row({}))).toContain("on the Xero operations screen");
+    expect(said(row({ resolveInvoiceAsk: "extra" }))).not.toContain("on the Xero operations screen");
+  });
+
+  it("an entrance fee's or a subscription's invoice is retried, never resolved", () => {
+    for (const localModel of ["Member", "MembershipSubscriptionCharge"]) {
+      expect(isMemberInvoiceCreate(row({ localModel }))).toBe(true);
+      expect(said(row({ localModel }))).toMatch(/^Press Retry in background\. The app looks for it in Xero first/);
+    }
+    expect(isMemberInvoiceCreate(row({ localModel: "Member", entityType: "CONTACT" }))).toBe(false);
+    expect(isMemberInvoiceCreate(row({}))).toBe(false);
+  });
+
+  it("a row Resolve refuses says why, and nothing about pressing it", () => {
+    for (const entityType of ["INVOICE", "CREDIT_NOTE"]) {
+      expect(said(row({ entityType, resolveInvoiceAsk: null, resolveAsksCreditNoteNumber: false, resolveRefusal: "Press Retry in background instead." }))).toBe("Press Retry in background instead.");
+    }
+  });
+
+  it("only one sentence says how long Xero remembers a request", () => {
+    for (const asked of [row({ resolveInvoiceAsk: "booking" }), row({}), row({ entityType: "CREDIT_NOTE" })]) {
+      expect(said(asked)).toContain(KEY_LASTS);
+    }
   });
 
   it("any other row keeps the general steps, and another cause keeps its own", () => {

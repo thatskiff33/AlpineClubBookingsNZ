@@ -176,6 +176,7 @@ const { verifyHandMadeRefundNote: realVerify } = (await vi.importActual("@/lib/b
 
 import { POST as resolveOperation } from "@/app/api/admin/xero/operations/[id]/resolve/route";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { MEMBER_INVOICE_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
 import { refundNoteResolveShape, resolveCreditNotePrompt, type RefundNoteResolveRow } from "@/lib/xero-resolve-refund-note";
 import {
   RESOLVE_NOTE_AMOUNT_UNREADABLE_MESSAGE,
@@ -784,12 +785,24 @@ describe("Resolve by hand records the officer's note on a refund credit-note cre
     });
 
     it("MUTATION: and for any other document Xero never answered for: its PENDING copy never goes (ALP-1198)", async () => {
-      const invoice = { entityType: "INVOICE", queueType: "ENTRANCE_FEE_INVOICE", requestPayload: { queueType: "ENTRANCE_FEE_INVOICE" } };
+      const kept = { entityType: "INVOICE", localModel: "ManualRefundTask", localId: "task-1", queueType: "KEPT_LATE_CAPTURE_INVOICE", requestPayload: { queueType: "KEPT_LATE_CAPTURE_INVOICE" } };
       for (const [lastErrorCode, status] of [["400", 409], ["XERO_WRITE_UNANSWERED", 200]] as const) {
-        state.rows.set("op_note", refundNoteRow({ ...invoice, lastErrorCode }));
-        state.rows.set("op_copy", refundNoteRow({ ...invoice, id: "op_copy", status: "PENDING" }));
+        state.rows.set("op_note", refundNoteRow({ ...kept, lastErrorCode }));
+        state.rows.set("op_copy", refundNoteRow({ ...kept, id: "op_copy", status: "PENDING" }));
         expect((await resolve({ reason: "Found the invoice in Xero" })).status).toBe(status);
       }
+    });
+
+    it("MUTATION: an entrance fee invoice Xero never answered for is not resolved by hand: its Retry finds it and links it (ALP-1198)", async () => {
+      const fee = { entityType: "INVOICE", localModel: "Member", localId: "member-1", queueType: "ENTRANCE_FEE_INVOICE", requestPayload: { queueType: "ENTRANCE_FEE_INVOICE" } };
+      state.rows.set("op_note", refundNoteRow({ ...fee, lastErrorCode: "XERO_WRITE_UNANSWERED" }));
+      const refused = await resolve({ reason: "Found the invoice in Xero" });
+      expect(refused.status).toBe(409);
+      expect((await refused.json()).error).toBe(MEMBER_INVOICE_RESOLVE_REFUSAL);
+      expect(state.rows.get("op_note")).toMatchObject({ manuallyResolvedAt: null });
+
+      state.rows.set("op_note", refundNoteRow({ ...fee, lastErrorCode: "400" }));
+      expect((await resolve({ reason: "Raised by hand" })).status).toBe(200);
     });
 
     it("MUTATION: resolves over a PENDING copy queued while the route checked Xero (the claim's re-check under the locks)", async () => {

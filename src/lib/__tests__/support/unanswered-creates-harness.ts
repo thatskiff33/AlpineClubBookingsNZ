@@ -113,7 +113,7 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     vi.setSystemTime(frozenTestNow());
     await clean();
     fake = new XeroFake(`${P}-`);
-    xero = withLostAnswers(xeroTransport(fake));
+    xero = withLostAnswers(xeroTransport(fake, { numberCreditNotes: true }));
     xeroOverride.setXeroClientForTests(xero.session);
     raceSession.current = { user: { id: OFFICER, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true } };
   });
