@@ -1884,6 +1884,16 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // and an ordinary rejection. See docs/CONCURRENCY_AND_LOCKING.md ->
   // "Approve, reject and release of one `DeletionRequest`".
   "src/lib/deletion-request-decision.ts": 1,
+  // ALP-1253: one family group's own row, first of the rows its holder writes.
+  // `lockFamilyGroup` (`SELECT 1 … FOR NO KEY UPDATE`) for the admin edit and
+  // delete and an approved removal; `ensureFamilyGroupMember` (`… FOR SHARE`)
+  // for the four doors that add a member, after any member-lifecycle and
+  // partner-link keys and before their membership, `Member` and invite rows.
+  // Keyed on an immutable cuid; no advisory key. Counterparts that write the
+  // row itself: fee configuration and merge, through `billingMembershipId`.
+  // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be
+  // in the group".
+  "src/lib/family-group-membership.ts": 2,
   // #4618: `lockMemberFactorRow`, one `SELECT 1 FROM "Member" … FOR UPDATE` on the
   // member whose second factors are written. Taken first by the officer factor
   // reset (route and break-glass command), by every enrolment writer

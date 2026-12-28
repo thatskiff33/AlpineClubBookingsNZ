@@ -2912,31 +2912,34 @@ Counterpart analysis — no cycles are possible:
 - Adding a member who may already be in the group takes no key of its own
   (ALP-1253). The invitation accept, partner-invite claim, dependents link and
   request review all go through `ensureFamilyGroupMember`
-  (`family-group-membership.ts`), one `INSERT ... ON CONFLICT DO NOTHING`. It
-  waits for a removal already under way and then adds the member. If it finds the
-  member already there it writes nothing, so a removal that follows takes them
-  out, whichever commits first. That wait fixes the row order of these four
-  callers: the membership insert comes before the caller's `Member` row and
-  before the claimed invite token, because a group edit already holding the
-  membership goes on to the first and a group delete to both. The group edit
-  makes its own adds before it removes anyone or clears their
-  `billingFamilyGroupId`, for the same reason. An insert also holds the
-  `FamilyGroup` row until its caller commits, so the group edit and the group
-  delete both take that row first, before any membership or `Member` row. The
-  delete is that one statement: the foreign keys remove the memberships,
-  requests and invite tokens and clear `billingFamilyGroupId`. Two overlaps can
-  still deadlock with the group edit or delete (ALP-1267): an approved
-  cancellation, which writes the `Member` row before it deletes the memberships;
-  and any other writer that removes or repoints the membership named by the
-  group's `billingMembershipId`, because it goes on from there to the group row.
-  A caller may hold `member-lifecycle` keys while it waits,
-  because every remover that takes one takes it before its delete. A partner
-  claim takes both partner keys before its first row, whether or not it forms a
-  partner link, since a dependant link or a member merge holds them while it
-  reaches for the rows a claim writes. An approved
-  cancellation takes no such key: landing between a caller's insert and its
-  commit, its hosting `Member FOR UPDATE NOWAIT` can be refused, and the officer
-  tries again. `family-membership-removal-races.realdb.test.ts` proves the orders.
+  (`family-group-membership.ts`): the `FamilyGroup` row `FOR SHARE`, then one
+  `INSERT ... ON CONFLICT DO NOTHING`. The group edit, the group delete and an
+  approved removal start with `lockFamilyGroup`, the same row
+  `FOR NO KEY UPDATE`. So a join and any of those three take turns on one group,
+  and two joins do not wait for each other. The insert also waits for a removal
+  by a writer that does not take the group row, and then adds the member.
+  - The group row comes before the caller's `Member` row and before the claimed
+    invite token, because the edit goes on to the first and the delete to both.
+  - The strength is `NO KEY UPDATE` because a transaction that writes one
+    `Member` row twice re-checks its `billingFamilyGroupId` foreign key against
+    the group row. Unlinking a dependant does. Behind a full `UPDATE` lock it
+    would wait for a delete that is waiting for that `Member` row.
+  - The delete removes the memberships and clears `billingFamilyGroupId` before
+    it deletes the group. The group's own cascade would reach the join requests
+    first, and a request approval and a member merge write those last.
+  - Still open (ALP-1267): a writer that writes the `Member` row before it
+    deletes the memberships can deadlock with a group edit or delete, or with a
+    join of the member the group is billed to. There are three: an approved
+    cancellation, a bulk deactivation and an approved account deletion.
+  - A caller may hold `member-lifecycle` keys while it waits, because every
+    remover that takes one takes it before its delete. A partner claim takes
+    both partner keys before its first row, whether or not it forms a partner
+    link, since a dependant link or a member merge holds them while it reaches
+    for the rows a claim writes.
+  - An approved cancellation takes no such key: landing between a caller's
+    insert and its commit, its hosting `Member FOR UPDATE NOWAIT` can be
+    refused, and the officer tries again.
+  - `family-membership-removal-races.realdb.test.ts` proves the orders.
 - Within the member-lifecycle family the approval acquires multiple keys in
   sorted order, matching the same-family rule above.
 

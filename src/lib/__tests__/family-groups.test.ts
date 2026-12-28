@@ -328,7 +328,9 @@ describe("Admin Family Groups API", () => {
     it("deletes group and clears member links", async () => {
       mockedAuth.mockResolvedValue(adminSession);
       mockedPrisma.familyGroup.findUnique.mockResolvedValue({ id: "fg1" } as any);
-      mockedPrisma.familyGroup.delete.mockResolvedValue({ id: "fg1" } as any);
+      mockedPrisma.$transaction.mockImplementation(async () => {
+        return undefined;
+      });
 
       const { DELETE } = await import("@/app/api/admin/family-groups/[id]/route");
       const res = await DELETE(

@@ -183,6 +183,7 @@ findUnique: vi.fn(),
     },
     $transaction: vi.fn((fn: (tx: any) => any) =>
       fn({
+        $executeRaw: vi.fn(),
         familyGroupMember: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
         familyGroupJoinRequest: { update: vi.fn() },
       })

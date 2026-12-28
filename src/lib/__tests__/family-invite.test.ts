@@ -235,6 +235,7 @@ describe("PUT /api/members/family/invitations", () => {
     } as any);
     // ALP-1253: only `createMany`, so a non-atomic upsert cannot come back.
     const tx = {
+      $executeRaw: vi.fn(),
       familyGroupMember: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
       familyGroupJoinRequest: { update: vi.fn() },
     };

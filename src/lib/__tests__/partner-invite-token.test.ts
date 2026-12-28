@@ -222,10 +222,11 @@ describe("claimPartnerInviteToken", () => {
       data: { confirmedAt: NOW },
     });
     // ALP-1253: both partner keys, even with no partner link asked for, then
-    // the join, then the token. Any other order can deadlock.
+    // the group's row and the join, then the token. Any other order can deadlock.
     expect(txExecuteRaw.mock.calls.map((call) => call[1])).toEqual([
       "member-partner-link:inviter1",
       "member-partner-link:member1",
+      "fg1",
     ]);
     expect(txExecuteRaw).toHaveBeenCalledBefore(txMemberCreateMany);
     expect(txMemberCreateMany).toHaveBeenCalledBefore(txUpdateMany);

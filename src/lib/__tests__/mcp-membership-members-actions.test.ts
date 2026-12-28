@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
     familyGroupMember: { createMany: vi.fn(async () => ({ count: 1 })) },
     membershipType: { findMany: vi.fn() },
     $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
   },
 }));
 

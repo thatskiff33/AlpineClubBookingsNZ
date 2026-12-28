@@ -812,7 +812,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
     expect(result.body).toEqual({ success: true, action: "approve" });
     // #1936: the linked member's member-lifecycle advisory lock is taken in-tx
     // so the group link serializes with application-approval mapping.
-    expect(txExecuteRaw).toHaveBeenCalledTimes(5);
+    expect(txExecuteRaw).toHaveBeenCalledTimes(6);
     const lockTexts = txExecuteRaw.mock.calls.map((call) =>
       call.flat().join(" "),
     );
@@ -823,6 +823,8 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
       text.includes("member-partner-link:"),
     )).toBe(true);
     expect(lockTexts[4]).toContain("MemberParentPartnerExclusion");
+    // ALP-1253: then the family group's own row, for the join below.
+    expect(lockTexts[5]).toContain('FROM "FamilyGroup"');
     expect(txMembershipCreateMany).toHaveBeenCalledWith({
       // #2520: membership only — no `role` is written any more.
       data: [{ familyGroupId: "fg-new", memberId: "child-1" }],

@@ -8,7 +8,7 @@
  * separate reads, so a removal committing between them failed the whole save.
  * Each door is raced against the real family edit in both orders:
  *
- * - the add decides first: it saves, then the removal takes the member out;
+ * - the add decides first: the removal waits for it, then takes the member out;
  * - the removal runs first: the add waits for it, then puts the member back.
  *   The member had chosen this family for billing, so the edit still has their
  *   own row to update after it removed the membership: an add that waited while
@@ -22,12 +22,13 @@
  * rows on the guarded, disposable loopback PostgreSQL (#1881).
  */
 import { NextRequest } from "next/server";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { issueActionToken } from "@/lib/action-tokens";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
-import { untilBlockedBy, untilBlockedChain } from "./support/race-lock-waits";
+import { untilBlockedBy } from "./support/race-lock-waits";
+import { previewMerge } from "./support/member-merge-race";
 import { raceSession } from "./support/race-session-double";
 import { gateStatements } from "./support/race-statement-gate";
 
@@ -172,6 +173,14 @@ async function linkToParent(memberId: string, { inheritEmail }: { inheritEmail: 
   return response.status;
 }
 
+/** The officer unlinks `memberId` from the parent. */
+async function unlinkFromParent(memberId: string) {
+  const { DELETE } = await import("@/app/api/admin/members/[id]/dependents/[dependentId]/route");
+  raceSession.current = OFFICER_SESSION;
+  const url = `http://localhost/api/admin/members/${PARENT}/dependents/${memberId}`;
+  return (await DELETE(new NextRequest(url, { method: "DELETE" }), { params: Promise.resolve({ id: PARENT, dependentId: memberId }) })).status;
+}
+
 /** The officer deletes the family: the real admin delete. */
 async function deleteFamily() {
   const { DELETE } = await import("@/app/api/admin/family-groups/[id]/route");
@@ -203,6 +212,47 @@ async function inFamily(memberId: string) {
 async function billingFamily(memberId: string) {
   return (await prisma.member.findUniqueOrThrow({ where: { id: memberId }, select: { billingFamilyGroupId: true } })).billingFamilyGroupId;
 }
+
+/** The officer approves the pending request, as the child it names when it is a child request. */
+async function approveRequest(linkedMemberId?: string) {
+  const { reviewAdminFamilyGroupRequest } = await import("@/lib/admin-family-group-requests-service");
+  const answer = await reviewAdminFamilyGroupRequest({
+    adminMemberId: OFFICER,
+    data: { requestId: REQUEST, action: "approve", linkedMemberId, inheritEmailFromId: "", notifyMember: false },
+  });
+  expect(answer.init?.status ?? 200, JSON.stringify(answer.body)).toBe(200);
+}
+
+const requestToFamily = (data: Pick<Prisma.FamilyGroupJoinRequestUncheckedCreateInput, "type" | "status" | "invitedMemberId" | "subjectMemberId" | "childFirstName" | "childLastName">) =>
+  prisma.familyGroupJoinRequest.create({ data: { id: REQUEST, familyGroupId: GROUP, requesterId: PARENT, ...data }, select: { id: true } });
+
+/** Writers that change a membership or a `Member` row, and only then a request for the same family. */
+const REQUEST_LAST: Array<{ writer: string; first: string; prepare: () => Promise<() => Promise<unknown>> }> = [
+  {
+    writer: "an approved removal",
+    first: '"FamilyGroupMember"',
+    prepare: async () => {
+      await requestToFamily({ type: "REMOVAL_REQUEST", subjectMemberId: CHILD });
+      return () => approveRequest();
+    },
+  },
+  {
+    writer: "an approved request for a child already in it",
+    first: '"Member"',
+    prepare: async () => {
+      await requestToFamily({ type: "CHILD_REQUEST", childFirstName: "Family", childLastName: "child" });
+      return () => approveRequest(CHILD);
+    },
+  },
+  {
+    writer: "a merge of one of its members",
+    first: '"FamilyGroupMember"',
+    prepare: async () => {
+      await requestToFamily({ type: "ADULT_INVITE", status: "APPROVED", invitedMemberId: ADULT });
+      return previewMerge(PARENT, ADULT, OFFICER);
+    },
+  },
+];
 
 /** The family's own fee is billed to `memberId`: the group row then points at a membership. */
 async function billThrough(memberId: string) {
@@ -237,17 +287,25 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     if (prisma) await deleteFixtures();
   });
 
-  it.each(DOORS)("$door decides first, the removal commits before it saves: it still saves, and the member is out", async ({ memberId, prepare }) => {
+  /** Waits until something is queued behind `pid`, failing at once if `work` ends instead. */
+  const waitsBehind = (pid: number, work: Promise<unknown>) => Promise.race([
+    untilBlockedBy(prisma, [pid]),
+    work.then((early) => { throw new Error(`nothing waited: ${String(early)}`); }),
+  ]);
+
+  it.each(DOORS)("$door decides first, the removal waits for it: both save, and the member is out", async ({ memberId, prepare }) => {
     const add = await prepare();
     const decided = gates.hold("after", ({ text, values }) =>
       text.includes('"FamilyGroupMember"') && values.includes(GROUP) && values.includes(memberId));
     const added = settled(add());
-    await decided.reached;
+    const addPid = await decided.reached;
 
-    await removeFromFamily(memberId);
+    const removed = settled(removeFromFamily(memberId));
+    await waitsBehind(addPid, removed);
     decided.release();
 
     expect(await added).toBe("saved");
+    expect(await removed).toBe("saved");
     expect(await inFamily(memberId)).toBe(false);
     expect(await billingFamily(memberId)).toBeNull();
   });
@@ -260,10 +318,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     const removalPid = await removing.reached;
 
     const added = settled(add());
-    await Promise.race([
-      untilBlockedBy(prisma, [removalPid]),
-      added.then((early) => { throw new Error(`the add did not wait for the removal: ${String(early)}`); }),
-    ]);
+    await waitsBehind(removalPid, added);
     removing.release();
 
     expect(await removed).toBe("saved");
@@ -272,12 +327,6 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     // The removal still cleared the member's billing choice; being added back does not restore it.
     expect(await billingFamily(memberId)).toBeNull();
   });
-
-  /** Waits until something is queued behind `pid`, failing at once if `work` ends instead. */
-  const waitsBehind = (pid: number, work: Promise<unknown>) => Promise.race([
-    untilBlockedBy(prisma, [pid]),
-    work.then((early) => { throw new Error(`nothing waited: ${String(early)}`); }),
-  ]);
 
   it("a partner claim decides first, the family is deleted meanwhile: both save, and the family is gone", async () => {
     await billThrough(PARENT);
@@ -297,35 +346,27 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
   it("the family is deleted first, a partner claim waits for it: the claim is refused and nothing is left behind", async () => {
     const claim = await preparePartnerClaim();
-    // The delete is one statement, so it is stopped part way by a row it clears: the child's billing family.
-    const held = gates.hold("after", ({ text }) => text.includes("FOR UPDATE") && text.includes('"Member"'));
-    const holder = settled(prisma.$transaction((tx) => tx.$queryRaw`SELECT "id" FROM "Member" WHERE "id" = ${CHILD} FOR UPDATE`));
-    const holderPid = await held.reached;
+    const deleting = gates.hold("after", ({ text }) => text.startsWith("DELETE") && text.includes('"FamilyGroupMember"'));
     const deleted = settled(deleteFamily());
-    await waitsBehind(holderPid, deleted);
+    const deletePid = await deleting.reached;
 
     const claimed = claim();
-    await Promise.race([
-      untilBlockedChain(prisma, holderPid, 2),
-      claimed.then((early) => { throw new Error(`the claim did not wait: ${JSON.stringify(early)}`); }),
-    ]);
-    held.release();
+    await waitsBehind(deletePid, claimed);
+    deleting.release();
 
-    expect(await holder).toBe("saved");
     expect(await deleted).toBe("saved");
     expect(await claimed).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/family group is not available/) });
     expect(await inFamily(ADULT)).toBe(false);
   });
 
-  it("a member already in the family claims, and it is deleted before the invitation is spent: the claim says the family is gone", async () => {
+  it("the family is deleted as a member already in it is about to claim: the claim says the family is gone", async () => {
     const claim = await preparePartnerClaim();
-    const joined = gates.hold("after", ({ text, values }) =>
-      text.startsWith("INSERT") && text.includes('"FamilyGroupMember"') && values.includes(ADULT));
+    const joining = gates.hold("before", ({ text, values }) => text.includes('"FamilyGroup"') && text.includes("FOR SHARE") && values.includes(GROUP));
     const claimed = claim();
-    await joined.reached;
+    await joining.reached;
 
     await deleteFamily();
-    joined.release();
+    joining.release();
 
     expect(await claimed).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/family group is not available/) });
   });
@@ -347,7 +388,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
   });
 
   it("the family is deleted while an edit is about to save: the edit is told it is gone", async () => {
-    const saving = gates.hold("before", ({ text }) => text.startsWith("UPDATE") && text.includes('"FamilyGroup"'));
+    const saving = gates.hold("before", ({ text, values }) => text.includes("FOR NO KEY UPDATE") && values.includes(GROUP));
     const edited = settled(saveFamily([PARENT, ADULT], 404));
     await saving.reached;
     await deleteFamily();
@@ -396,6 +437,58 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     expect(await billingFamily(CHILD)).toBeNull();
     // The link moved the child's email on, which is the write that met the delete's.
     expect(await prisma.member.findUniqueOrThrow({ where: { id: CHILD }, select: { inheritEmailFromId: true } })).not.toEqual({ inheritEmailFromId: ADULT });
+  });
+
+  it("a dependant billed through the family is unlinked from their parent, the family is deleted meanwhile: both save", async () => {
+    await prisma.member.update({
+      where: { id: CHILD }, data: { parentMemberId: PARENT, inheritParentEmail: true, inheritEmailFromId: PARENT, inheritEmailChoiceId: PARENT }, select: { id: true },
+    });
+    const unlinking = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"Member"'));
+    const unlinked = unlinkFromParent(CHILD);
+    const unlinkPid = await unlinking.reached;
+
+    const deleted = settled(deleteFamily());
+    await waitsBehind(unlinkPid, deleted);
+    unlinking.release();
+
+    expect(await unlinked).toBe(200);
+    expect(await deleted).toBe("saved");
+    expect(await prisma.familyGroup.count({ where: { id: GROUP } })).toBe(0);
+    expect(await billingFamily(CHILD)).toBeNull();
+  });
+
+  it.each(REQUEST_LAST)("$writer is under way, the family is deleted meanwhile: both save, and the family is gone", async ({ first, prepare }) => {
+    const write = await prepare();
+    const wrote = gates.hold("after", ({ text }) => /^(UPDATE|DELETE)/.test(text) && text.includes(first));
+    const written = settled(write());
+    const writerPid = await wrote.reached;
+
+    const deleted = settled(deleteFamily());
+    await waitsBehind(writerPid, deleted);
+    wrote.release();
+
+    expect(await written).toBe("saved");
+    expect(await deleted).toBe("saved");
+    expect(await prisma.familyGroup.count({ where: { id: GROUP } })).toBe(0);
+    expect(await billingFamily(CHILD)).toBeNull();
+  });
+
+  it("the member the family is billed to claims an invitation to it, their removal is approved meanwhile: both save, and they are out", async () => {
+    await billThrough(ADULT);
+    const claim = await preparePartnerClaim();
+    await requestToFamily({ type: "REMOVAL_REQUEST", subjectMemberId: ADULT });
+    const joining = gates.hold("after", ({ text, values }) => text.includes("FOR SHARE") && values.includes(GROUP));
+    const claimed = settled(claim().then((answer) => expect(answer).toMatchObject({ ok: true, alreadyMember: true })));
+    const claimPid = await joining.reached;
+
+    const removed = settled(approveRequest());
+    await waitsBehind(claimPid, removed);
+    joining.release();
+
+    expect(await claimed).toBe("saved");
+    expect(await removed).toBe("saved");
+    expect(await inFamily(ADULT)).toBe(false);
+    expect(await prisma.familyGroup.findUniqueOrThrow({ where: { id: GROUP }, select: { billingMembershipId: true } })).toEqual({ billingMembershipId: null });
   });
 
   it("two claims of one invitation at once: one saves, the other is told it was used", async () => {

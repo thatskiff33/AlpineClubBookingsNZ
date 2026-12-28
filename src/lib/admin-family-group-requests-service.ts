@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AgeTier, Prisma } from "@prisma/client";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import { UNUSABLE_PLACEHOLDER_PASSWORD_HASH } from "@/lib/password-hashing";
-import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
+import { ensureFamilyGroupMember, lockFamilyGroup } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import type { reviewFamilyGroupRequestSchema } from "@/lib/admin-membership-api/family-groups";
@@ -1058,6 +1058,7 @@ export async function reviewAdminFamilyGroupRequest(params: {
         }
 
         if (request.type === "REMOVAL_REQUEST") {
+          await lockFamilyGroup(tx, request.familyGroupId);
           await tx.familyGroupMember.deleteMany({
             where: {
               familyGroupId: request.familyGroupId,
