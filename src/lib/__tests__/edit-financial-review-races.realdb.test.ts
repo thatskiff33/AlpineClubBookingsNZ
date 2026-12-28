@@ -44,10 +44,8 @@
  * Identical to `concurrency-lock-races.realdb.test.ts`, and a true no-op without
  * it: the race describes run ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`, and the
  * database must be loopback, on port 55442+, and named with the dedicated
- * `concurrency_race_1881` marker. Hosted CI reaches this file through the import
- * in that harness, which is the step `ci.yml` runs by name - the same way
- * `bed-allocation-removal-races` and `ai-diagnostics-budget-race` are wired, and
- * the reason no workflow change is needed to make these run.
+ * `concurrency_race_1881` marker. Hosted CI runs this file in one of the
+ * required real-PostgreSQL shards, as it does every realdb file.
  *
  * To run directly against a throwaway scratch database:
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
@@ -459,7 +457,7 @@ let observerClient: PrismaClient;
       );
       if (typeof prisma !== "undefined") {
         // Deliberately NOT swallowed. This scratch database is shared with every
-        // other suite the #1881 harness imports, so a fixture this suite fails to
+        // other file in this shard, so a fixture this suite fails to
         // remove is not a tidiness problem — it is a false result somewhere else.
         // Swallowing the FK error here is exactly how `race-3032-member` survived
         // into the induction baseline (#2361) and made it count five eligible

@@ -1,3 +1,4 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -260,13 +261,7 @@ describe("minimum-stay policy write contract (#2363)", () => {
     const triggerTest = repoFile(
       "src/lib/__tests__/minimum-stay-policy-trigger.realdb.test.ts",
     );
-    const hostedHarness = repoFile(
-      "src/lib/__tests__/concurrency-lock-races.realdb.test.ts",
-    );
-
-    expect(hostedHarness).toContain(
-      'import "./minimum-stay-policy-trigger.realdb.test";',
-    );
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/minimum-stay-policy-trigger.realdb.test.ts");
     expect(triggerTest).toContain('process.env.CI === "true"');
     expect(triggerTest).toContain(
       'process.env.RUN_CONCURRENCY_RACE_TESTS === "1"',

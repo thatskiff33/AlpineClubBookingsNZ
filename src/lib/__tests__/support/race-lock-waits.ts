@@ -90,10 +90,7 @@ export function withRaceTransactionBudget<T extends object>(client: T): T {
 
 /**
  * The same budget for one case, on the shared client itself, until the returned
- * restore runs. For a suite that `concurrency-lock-races.realdb.test.ts`
- * imports into its process: a `vi.mock("@/lib/prisma")` there would reach every
- * suite in that process, including the P2028 race that relies on the 5-second
- * default (`payment-lock-before-rebuild.realdb.test.ts`).
+ * restore runs. Restore the default before the next case.
  */
 export function raiseRaceTransactionBudget(client: object): () => void {
   const store = client as { $transaction: (arg: unknown, options?: unknown) => unknown };

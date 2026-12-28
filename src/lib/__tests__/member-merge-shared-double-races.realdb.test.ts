@@ -20,8 +20,8 @@
  * SECOND pass for the idempotence case.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL that `concurrency-lock-races.realdb.test.ts` already
- * provisions (#1881) and cleans its own uniquely-namespaced fixtures.
+ * loopback PostgreSQL that the shard provisions (#1881) and cleans its own
+ * uniquely-namespaced fixtures.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import {

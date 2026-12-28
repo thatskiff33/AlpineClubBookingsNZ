@@ -3,8 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { BaseSequencer } from "vitest/node";
 
-// One home for the race-protocol job's id and the gate's command (INV-SSOT), shared with the TypeScript guards.
-import { RACE_PROTOCOL_JOB_ID, VERIFY_GATE as GATE } from "../../src/lib/__tests__/helpers/ci-workflow.ts";
+import { VERIFY_GATE as GATE } from "../../src/lib/__tests__/helpers/ci-workflow.ts";
 import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 import { escapeRegex } from "./escape-regex.mjs";
 import { parseArtifactWaitArgs } from "./wait-for-run-artifacts.mjs";
@@ -47,8 +46,8 @@ const realdbShard = (index, conclusion = "success", status = "completed") => ({ 
 const realdbPassed = () => Array.from({ length: EXPECTED_SHARD_COUNT }, (_, i) => realdbShard(i + 1));
 
 // The jobs `verify` names by `--job`, each succeeded: typecheck, lint and the build
-// (#4425), and the advisory-lock race protocol's own job (#5672).
-const SINGLE_JOB_IDS = ["typecheck", "lint", "build", RACE_PROTOCOL_JOB_ID];
+// (#4425).
+const SINGLE_JOB_IDS = ["typecheck", "lint", "build"];
 const singleJobsPassed = () => SINGLE_JOB_IDS.map((id) => ({ name: workflow.jobs[id].name, status: "completed", conclusion: "success" }));
 // Any allowances will do where a test is not about the wait itself.
 const ALLOW = { maxQueueMinutes: 60, maxRunMinutes: 45 };
@@ -161,7 +160,7 @@ describe("verify's typecheck, lint and build jobs (#4425)", () => {
 
   it("gates exactly these jobs, by the names GitHub reports them under", () => {
     const options = parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
-    expect(options.required.toSorted()).toEqual([...SPLIT_JOBS.map(({ id }) => workflow.jobs[id].name), workflow.jobs[RACE_PROTOCOL_JOB_ID].name].toSorted());
+    expect(options.required.toSorted()).toEqual([...SPLIT_JOBS.map(({ id }) => workflow.jobs[id].name)].toSorted());
     // #5670: the real-PostgreSQL shards are a matrix, gated by `--matrix`.
     expect(options.matrices).toEqual([REALDB_LABEL]);
   });
@@ -411,68 +410,6 @@ describe("verify's real-database gate requires every shard (#4907, #5670)", () =
   });
 });
 
-// #5672: the advisory-lock race protocol moved out of `migration-drift` into a
-// job of its own, which reaches the merge gate only through `verify`'s poll
-// (`--job`), so a red, cancelled, timed-out, skipped or missing run of it must
-// fail `verify` exactly as the step did inside the required job.
-// `race-protocol-ci-job.test.ts` pins the job's wiring; this pins the poll's
-// behaviour on the job's real name, read from the workflow.
-describe("verify's gate requires the advisory-lock race protocol job (#5672)", () => {
-  const options = () => parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
-  const RACE_NAME = workflow.jobs[RACE_PROTOCOL_JOB_ID].name;
-  const race = (conclusion = "success", status = "completed") => ({ name: RACE_NAME, status, conclusion });
-  // Every other awaited job, passed: the race job is the only variable.
-  const rest = () => [...passed(), ...realdbPassed(), ...singleJobsPassed().filter((job) => job.name !== RACE_NAME)];
-  const failAtOnce = async () => { throw new Error("waited instead of failing"); };
-
-  it("is named by --job, exactly as GitHub reports the job, with no job-level condition", () => {
-    expect(RACE_NAME).toBe("Advisory-lock race protocol");
-    expect(options().required).toContain(RACE_NAME);
-    const job = workflow.jobs[RACE_PROTOCOL_JOB_ID];
-    expect(job.needs).toBeUndefined();
-    expect(job.if).toBeUndefined();
-    expect(job["continue-on-error"]).toBeUndefined();
-    // MUTATION (#5672): dropping `--job "Advisory-lock race protocol"` from `verify`'s poll fails the
-    // whole describe (14 tests, among them "awaits exactly the jobs whose limits it is pinned to");
-    // a job `timeout-minutes` of 60 fails with "expected 60 to be less than or equal to 45".
-    expect(Number(job["timeout-minutes"])).toBeLessThanOrEqual(options().maxRunMinutes);
-  });
-
-  it("passes when it succeeds", async () => {
-    await expect(requireTestShards({ ...options(), loadJobs: async () => [...rest(), race()], sleep: failAtOnce })).resolves.toBeUndefined();
-  });
-
-  it.each(["failure", "cancelled", "timed_out", "skipped", "neutral", "action_required", null])(
-    "fails verify at once when it is %s",
-    async (conclusion) => {
-      await expect(requireTestShards({ ...options(), loadJobs: async () => [...rest(), race(conclusion)], sleep: failAtOnce }))
-        .rejects.toThrow(new RegExp(`Required job "${escapeRegex(RACE_NAME)}" completed as`));
-    },
-  );
-
-  it("fails verify when this attempt has no such job, though everything else passed", async () => {
-    await expect(requireTestShards({ ...options(), loadJobs: async () => rest(), now: expiredClock(), sleep: async () => {} }))
-      .rejects.toThrow(new RegExp(`Timed out.*missing "${escapeRegex(RACE_NAME)}"`));
-  });
-
-  it("waits while it queues and runs, then accepts its success; a run that never ends times out", async () => {
-    let calls = 0;
-    await expect(requireTestShards({
-      ...options(),
-      loadJobs: async () => [...rest(), ++calls === 1 ? race(null, "queued") : calls === 2 ? race(null, "in_progress") : race()],
-      ...steppedClock(),
-    })).resolves.toBeUndefined();
-    expect(calls).toBe(3);
-    await expect(requireTestShards({ ...options(), loadJobs: async () => [...rest(), race(null, "in_progress")], now: expiredClock(), sleep: async () => {} }))
-      .rejects.toThrow(new RegExp(`Timed out.*"${escapeRegex(RACE_NAME)}" in_progress`));
-  });
-
-  it("refuses a duplicate of it", async () => {
-    await expect(requireTestShards({ ...options(), loadJobs: async () => [...rest(), race(), race()], sleep: failAtOnce }))
-      .rejects.toThrow(/Duplicate required job: Advisory-lock race protocol/);
-  });
-});
-
 // #5222: `realdb-all` queued 37 minutes for a runner and ran 24 (PR #5176,
 // run 43902903981, 17 Nov 2026), past the old flat 45-minute wait, so
 // `verify` went red over a green run. The wait is now the runner-queue
@@ -480,8 +417,7 @@ describe("verify's gate requires the advisory-lock race protocol job (#5672)", (
 // to the workflow, and `verify`'s own limit outlasts it.
 describe("verify's gate outwaits every job it awaits (#5222)", () => {
   const options = () => parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
-  // The gate's single jobs (`--job`) follow the first two; #5672 added the race protocol's.
-  const awaited = () => ["test-shard", "realdb-all", "typecheck", "lint", "build", RACE_PROTOCOL_JOB_ID].map((id) => workflow.jobs[id]);
+  const awaited = () => ["test-shard", "realdb-all", "typecheck", "lint", "build"].map((id) => workflow.jobs[id]);
   // The longest runner queue seen before an awaited job started.
   const OBSERVED_QUEUE_MINUTES = 37;
   // Checkout, install and `verify`'s own gates before it starts polling.

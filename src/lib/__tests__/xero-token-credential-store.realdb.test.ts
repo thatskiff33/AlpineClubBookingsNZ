@@ -15,10 +15,9 @@
  *   - a release clears only its own lease.
  *
  * Ordinary Vitest runs skip the PostgreSQL cases. The file reuses the guarded,
- * disposable loopback PostgreSQL `concurrency-lock-races.realdb.test.ts`
- * provisions (#1881), which imports this file so CI reaches it. The safety
- * guard below always runs: never port 5432, never a non-loopback host, never
- * a shared database (`assertSafeXeroTokenRaceDbUrl`).
+ * disposable loopback PostgreSQL the shard provisions (#1881). The safety guard
+ * below always runs: never port 5432, never a non-loopback host, never a shared
+ * database (`assertSafeXeroTokenRaceDbUrl`).
  *
  * To run directly against a throwaway scratch database:
  *   RUN_CONCURRENCY_RACE_TESTS=1 \

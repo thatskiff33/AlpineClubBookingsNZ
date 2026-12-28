@@ -49,9 +49,8 @@
  *   recording its object, with no audit row or alert.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-4673-`
- * fixtures.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-4673-` fixtures.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";

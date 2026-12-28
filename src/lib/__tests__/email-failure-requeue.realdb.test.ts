@@ -16,8 +16,8 @@
  * Only the two seams the cron cannot run without on a harness are replaced:
  * the delivery policy (a harness is never the club's live site, and the cron
  * refuses to send anywhere else) and the mail transport (no provider is ever
- * contacted). Both mocks are this file's own; it is not imported into the
- * shared race harness, so they reach no other suite.
+ * contacted). Both mocks are this file's own, and each file runs in its own
+ * process, so they reach no other suite.
  *
  * Ordinary Vitest runs skip the whole file. It needs the guarded, disposable
  * loopback PostgreSQL every realdb suite uses (`CONCURRENCY_RACE_DATABASE_URL`,

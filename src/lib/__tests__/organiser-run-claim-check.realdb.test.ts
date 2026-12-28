@@ -43,9 +43,8 @@
  * no alert, and the officer's Retry then voids once.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-4680-`
- * fixtures.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-4680-` fixtures.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";

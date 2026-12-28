@@ -13,10 +13,7 @@
  * Expected: one delete wins and archives the EDITED text; the other gets the
  * dedicated `404 "Page not found"`, rolls back, and writes no audit row.
  *
- * Mocks only the session guard and the cache flush, so it cannot be imported by
- * `concurrency-lock-races.realdb.test.ts` (whose other suites forbid a
- * `vi.mock` leaking into them): it has its OWN ci.yml step, pinned by
- * `review-findings-contracts.test.ts`, like the member-merge race suite.
+ * Mocks only the session guard and cache flush in its isolated worker.
  * Ordinary Vitest runs skip it. Reads ONLY `CONCURRENCY_RACE_DATABASE_URL`
  * (loopback, port 55442+, name containing `concurrency_race_1881`) and owns and
  * cleans its `race-3852-` fixtures.

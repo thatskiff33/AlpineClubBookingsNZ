@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -136,10 +137,8 @@ describe("the other-lodge name-index pair is windowed (#4262)", () => {
     }
   });
 
-  it("keeps its real-PostgreSQL proof wired into the race harness CI runs", () => {
-    expect(read("src/lib/__tests__/concurrency-lock-races.realdb.test.ts")).toContain(
-      'import "./other-lodge-name-index-window.realdb.test";',
-    );
+  it("keeps its real-PostgreSQL proof wired into the required PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/other-lodge-name-index-window.realdb.test.ts");
     const suite = read("src/lib/__tests__/other-lodge-name-index-window.realdb.test.ts");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     for (const scenario of [

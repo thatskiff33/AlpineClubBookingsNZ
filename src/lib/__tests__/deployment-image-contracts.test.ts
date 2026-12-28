@@ -125,7 +125,6 @@ describe("deployment image contracts", () => {
     const required = new Set([
       "migration-drift/postgres",
       "migration-drift/concurrency-race-postgres",
-      "advisory-lock-races/concurrency-race-postgres",
       "data-migration-verification/postgres",
       "realdb-all/concurrency-race-postgres",
     ]);
@@ -834,13 +833,12 @@ describe("deployment image contracts", () => {
       // the same for lint, typecheck and build; each keeps its fail-closed
       // bridge as a step in this required job, which names every one of them
       // (and, since #4907, the real-PostgreSQL job too; since #5670 its four
-      // shards, by `--matrix`; since #5672 the advisory-lock race protocol's own
-      // job, by `--job`, pinned in `race-protocol-ci-job.test.ts`).
+      // shards, by `--matrix`, which since #5679 run every race proof).
       for (const step of [
         "run: node scripts/ci/run-budget-gate.mjs",
         "run: pnpm run db:generate",
         "run: pnpm exec knip",
-        'run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build" --job "Advisory-lock race protocol"',
+        'run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build"',
       ]) {
         expect(verify, `verify no longer runs \`${step}\``).toContain(step);
       }

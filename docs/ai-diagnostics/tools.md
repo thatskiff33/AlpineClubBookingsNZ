@@ -1067,9 +1067,9 @@ against a real PostgreSQL, connects as that role, and proves:
 The suite is opt-in (`RUN_CONCURRENCY_RACE_TESTS=1` plus a loopback-only,
 high-port, dedicated-name database) and `describe.skip`s itself otherwise, so it
 never touches a developer's database. Because a skipped suite is a silent no-op,
-`review-findings-contracts.test.ts` pins the CI step, its environment, and its
-ordering after the migrate step — the proof cannot be unplugged without a test
-failing.
+`race-protocol-ci-job.test.ts` holds it on the required real-PostgreSQL shard
+list, and a shard fails if the suite is skipped — the proof cannot be unplugged
+without a test failing.
 
 ## Related
 

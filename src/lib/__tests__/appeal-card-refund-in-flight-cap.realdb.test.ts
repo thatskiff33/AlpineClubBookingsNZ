@@ -29,8 +29,9 @@
  * total moved once, one note, nothing owed, even with the recovery runner replaying the same row mid-flight), a refund
  * Stripe refuses (still owed once, on its next key), and a row that cannot be written (the whole claim rolled back).
  *
- * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
- * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp921-` fixtures.
+ * Ordinary Vitest runs skip the whole file. A PostgreSQL shard runs it and
+ * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own
+ * `race-alp921-` fixtures.
  */
 import { NextRequest } from "next/server";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -227,8 +228,8 @@ async function promised(bookingId: string): Promise<number> {
 
   async function cleanup() {
     // The approvals' audit rows are keyed by request id, which restarts at the same `race-alp921-<n>` each time the
-    // file runs; CI runs it twice on one database (imported by the harness, and by name), so a row left behind is
-    // counted as a second approval of the same request.
+    // file runs, so on a database that has run it before, a row left behind is counted as a second approval of the
+    // same request.
     await prisma.auditLog.deleteMany({ where: { entityId: { startsWith: PREFIX } } });
     await prisma.refundRequest.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
     await prisma.stripeDispute.deleteMany({ where: { stripeDisputeId: { startsWith: `dp_${PREFIX}` } } });

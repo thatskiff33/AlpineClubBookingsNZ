@@ -21,8 +21,7 @@
  *
  * Xero is not called (the repair makes no provider call). Ordinary Vitest runs
  * skip the whole file. It reuses the guarded, disposable loopback PostgreSQL
- * `concurrency-lock-races.realdb.test.ts` provisions, which imports this file
- * so CI reaches it; it owns and cleans its own `race-alp923-` fixtures.
+ * the shard provisions; it owns and cleans its own `race-alp923-` fixtures.
  */
 import type { Prisma } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

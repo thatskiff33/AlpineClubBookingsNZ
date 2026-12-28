@@ -35,9 +35,8 @@
  * note is never matched to a bank refund and undone.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-4312-`
- * fixtures.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-4312-` fixtures.
  */
 import { NextRequest } from "next/server";
 import type Stripe from "stripe";

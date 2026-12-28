@@ -22,17 +22,14 @@
  * correction, so the payment records the cash and nothing refunded, and a
  * recount from the ledger keeps it.
  *
- * Nothing is mocked: the race harness imports this file beside suites that
- * mock the email and Xero client modules, and a second mock of either here
- * would replace theirs. So the operator alerts are pinned by the unit suites
+ * Nothing is mocked. The operator alerts are pinned by the unit suites
  * (`xero-inbound-reconciliation.test.ts`), and the credit-note sync is entered
  * after its Xero read, through the two calls it makes with what it read
  * (`resolveModificationRefundAmountsByPaymentId`, then
  * `repairRefundedPaymentBusinessState`).
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it cleans its own
  * uniquely-namespaced `race-3979-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";

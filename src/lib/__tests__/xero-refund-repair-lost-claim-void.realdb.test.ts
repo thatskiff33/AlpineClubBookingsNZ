@@ -24,9 +24,8 @@
  * every one of them against a newer note recorded while it waits.
  *
  * Xero is faked (no provider call). Ordinary Vitest runs skip the whole file.
- * It reuses the guarded, disposable loopback PostgreSQL
- * `concurrency-lock-races.realdb.test.ts` provisions, which imports this file
- * so CI reaches it; it owns and cleans its own `race-4279-` fixtures.
+ * It reuses the guarded, disposable loopback PostgreSQL the shard provisions;
+ * it owns and cleans its own `race-4279-` fixtures.
  */
 import type { Prisma } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

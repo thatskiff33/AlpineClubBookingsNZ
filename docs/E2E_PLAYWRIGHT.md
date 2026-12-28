@@ -522,7 +522,7 @@ its `playwright-report-<run>-shard-<n>` artifact when it goes red.
 Staging pulls PostgreSQL from `mirror.gcr.io/library/postgres` and
 Mailpit from the publisher's `ghcr.io/axllent/mailpit`. Forks use the same
 public images without secrets. CI also pulls PostgreSQL before job steps:
-two services in `migration-drift`, one each in `advisory-lock-races`,
+two services in `migration-drift`, one each in
 `data-migration-verification` and every shard of `realdb-all`.
 
 The app image build pulls nothing from Docker Hub either (Sekreton ALP-940,

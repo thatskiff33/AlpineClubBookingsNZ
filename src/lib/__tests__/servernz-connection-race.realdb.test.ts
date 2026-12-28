@@ -1,6 +1,6 @@
 /**
  * #4436: real request builders and connection writers, forced in both orders.
- * No HTTP leaves this process. The shared race harness imports this suite;
+ * No HTTP leaves this process. A PostgreSQL shard runs this suite;
  * ordinary unit runs skip it. Singleton fixtures are owned sequentially with
  * the #4366 suite, and only the guarded disposable race database is accepted.
  *

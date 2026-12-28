@@ -44,8 +44,7 @@
  * (`refundLedgerStartSeconds`), which is NOT added to the total.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-4154-` fixtures. No Stripe call is made: the refund, and the
  * completion's read of the charge (`getPaymentIntent`), go to the harness's one
  * shared `@/lib/stripe` double (`support/stripe-race-double.ts`).

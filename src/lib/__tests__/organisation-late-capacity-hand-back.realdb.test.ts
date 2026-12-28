@@ -15,9 +15,8 @@
  *
  * No provider is called: the emails are spied on, and the Xero notes are read
  * as the outbox rows that would send them. Ordinary Vitest runs skip the whole
- * file. It reuses the guarded, disposable loopback PostgreSQL
- * `concurrency-lock-races.realdb.test.ts` provisions (#1881), which imports
- * this file so CI reaches it; it cleans its own `race-1111-` fixtures.
+ * file. It reuses the guarded, disposable loopback PostgreSQL the shard
+ * provisions (#1881); it cleans its own `race-1111-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

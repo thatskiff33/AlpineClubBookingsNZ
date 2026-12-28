@@ -8,7 +8,7 @@
  * member-money journal's `C1_source_cap`, or Stripe's cap on the charge outside the journal) and, a stored plan never
  * being re-planned, the other row is left owed for good (`INV-PAY-145`).
  *
- * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
+ * Ordinary Vitest runs skip the whole file. A PostgreSQL shard runs it and
  * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own
  * `race-alp1052-` fixtures.
  */

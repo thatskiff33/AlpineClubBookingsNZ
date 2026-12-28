@@ -18,8 +18,7 @@
  * (`reconcileXeroCreditNote`) against a fake Xero (`syncFakeXeroCreditNote`).
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions,
- * which imports this file so CI reaches it; it cleans its own `race-5562-`
+ * loopback PostgreSQL the shard provisions; it cleans its own `race-5562-`
  * fixtures.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

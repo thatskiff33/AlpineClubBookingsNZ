@@ -16,9 +16,8 @@
  * would raise. Every other suite in the #1881 harness sees the real modules.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-3880-`
- * fixtures.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-3880-` fixtures.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
@@ -44,10 +43,7 @@ const CHECK_OUT = new Date("2026-08-03T00:00:00.000Z");
 
 /**
  * While this file's cases run, Stripe's refund create answers once per
- * idempotency key, as Stripe does. A spy installed per case and restored after,
- * not a `vi.mock`: the #3402 and #3835 files the harness imports beside this one
- * own `@/lib/stripe`'s and `@/lib/stripe-config`'s mocks, and a second factory
- * for either module would replace theirs for the whole harness.
+ * idempotency key, using a spy installed and restored per case.
  */
 const stripe = { createdSeconds: 0, byKey: new Map<string, unknown>() };
 function answerRefundsAsStripeWould(params: { paymentIntentId: string; amountCents: number; metadata?: Record<string, string>; idempotencyKey?: string }) {

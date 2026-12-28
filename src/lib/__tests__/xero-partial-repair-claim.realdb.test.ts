@@ -18,9 +18,8 @@
  *     the next retry repairs it.
  *
  * Xero itself is faked (no provider call). Ordinary Vitest runs skip the whole
- * file. It reuses the guarded, disposable loopback PostgreSQL
- * `concurrency-lock-races.realdb.test.ts` provisions (#1881), which imports
- * this file so CI reaches it; it owns and cleans its own `race-4256-` fixtures.
+ * file. It reuses the guarded, disposable loopback PostgreSQL the shard
+ * provisions (#1881); it owns and cleans its own `race-4256-` fixtures.
  *
  * To run directly against a throwaway scratch database:
  *   RUN_CONCURRENCY_RACE_TESTS=1 \

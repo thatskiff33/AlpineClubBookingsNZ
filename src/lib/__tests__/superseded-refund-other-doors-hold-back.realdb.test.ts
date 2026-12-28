@@ -11,8 +11,7 @@
  * still records the money on R's own charge.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-4879-` fixtures. Stripe is the harness's one shared double, refusing
  * any refund larger than what the charge still holds.
  */

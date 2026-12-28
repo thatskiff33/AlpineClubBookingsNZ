@@ -14,8 +14,7 @@
  *    resolves the stale exception, rather than failing with P2028.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-5451-` fixtures and restores the rows it changes.
  *
  * To run directly against a throwaway scratch database:

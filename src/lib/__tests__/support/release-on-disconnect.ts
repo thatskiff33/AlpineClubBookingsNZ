@@ -1,8 +1,8 @@
 /**
  * ALP-1096: A CLIENT A SUITE BUILDS FOR ITSELF IS LET GO WHEN IT DISCONNECTS.
  *
- * `concurrency-lock-races.realdb.test.ts` imports about 180 suites into one
- * process, and a suite keeps its second connection in a module-level variable
+ * `concurrency-lock-races.realdb.test.ts` once imported about 180 suites into one
+ * process, and each suite kept its second connection in a module-level variable
  * that outlives it. A `PrismaClient` costs about 33 MB for as long as anything
  * refers to it, and `$disconnect()` closes its connection without giving that
  * back, so the harness grew by every client any finished suite had ever built,

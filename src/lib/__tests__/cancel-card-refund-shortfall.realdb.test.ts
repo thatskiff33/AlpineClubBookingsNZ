@@ -28,10 +28,10 @@
  *   decision 15 Nov 2026), and it stops being owed.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
- * `race-4097-` fixtures. No Stripe call is made: the cancel's refund goes to the
- * harness's one shared `@/lib/stripe` double (`support/stripe-race-double.ts`).
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
+ * `race-4097-` fixtures. No Stripe call is made: the cancel's refund goes to
+ * the harness's one shared `@/lib/stripe` double
+ * (`support/stripe-race-double.ts`).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";

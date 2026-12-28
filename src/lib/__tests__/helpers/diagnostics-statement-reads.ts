@@ -7,8 +7,8 @@
  *  - `src/lib/diagnostics/tools/__tests__/provision-role.test.ts` compares the
  *    reads against `SELECT_GRANTS` — the declaration — on every pull request.
  *  - `src/lib/__tests__/ai-diagnostics-select-only-role.realdb.test.ts` compares
- *    them against what PostgreSQL itself will hand the provisioned role, in the
- *    Migration drift check's dedicated-database step.
+ *    them against what PostgreSQL itself will hand the provisioned role, in a
+ *    required real-PostgreSQL shard.
  *
  * They must resolve `alias."column"` IDENTICALLY or the two halves stop being
  * halves of one property: a relation the parser silently missed would look
