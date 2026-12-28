@@ -51,6 +51,7 @@ import {
   CREDIT_RELEASE_ASK_REASON,
 } from "@/lib/credit-release-ask-keys";
 import { CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-payment-link";
+import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { CARD_REFUND_PAID_ANOTHER_WAY_KEY_PREFIX } from "@/lib/manual-refund-task-settlement-rules";
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-reason-sentences";
@@ -299,6 +300,34 @@ describe("recordCreditReleasePayments", () => {
       expect((await recordCreditReleasePayments({ deps: d, now: NOW })).held).toBe(1);
       expect(d.createPayment).not.toHaveBeenCalled();
       expect(mocks.sendAlert).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("an attempt Xero never answered (ALP-1198)", () => {
+    const unanswered = (over: { manuallyResolvedAt?: Date } = {}) => ({
+      createdAt: new Date(NOW.getTime() - 2 * CREDIT_RELEASE_PAYMENT_RETRY_AFTER_MS),
+      lastErrorCode: XERO_WRITE_UNANSWERED_ERROR_CODE,
+      manuallyResolvedAt: null,
+      ...over,
+    });
+
+    it("MUTATION: is never sent again, nor its lower balance read as paid twice; an officer is told to look in Xero", async () => {
+      mocks.prisma.xeroSyncOperation.findMany.mockResolvedValue([unanswered()]);
+      const d = deps({ due: 0, status: "PAID" });
+      expect((await recordCreditReleasePayments({ deps: d, now: NOW })).held).toBe(1);
+      expect(d.createPayment).not.toHaveBeenCalled();
+      expect(d.readInvoiceBalance).not.toHaveBeenCalled();
+      expect(mocks.sendAlert).toHaveBeenCalledTimes(1);
+      expect(mocks.sendAlert.mock.calls[0]![0].errorMessage).toContain("may already be there");
+      expect(mocks.sendAlert.mock.calls[0]![0].errorMessage).not.toContain("refund the card payment");
+    });
+
+    it("MUTATION: once an officer has resolved it, the payment is done: nothing is sent and nobody is told again", async () => {
+      mocks.prisma.xeroSyncOperation.findMany.mockResolvedValue([unanswered({ manuallyResolvedAt: NOW })]);
+      const d = deps({ due: 0, status: "PAID" });
+      expect((await recordCreditReleasePayments({ deps: d, now: NOW })).held).toBe(1);
+      expect(d.createPayment).not.toHaveBeenCalled();
+      expect(mocks.sendAlert).not.toHaveBeenCalled();
     });
   });
 

@@ -325,15 +325,15 @@ export async function sendXeroInvoiceEmail(params: {
   assertDeliveryClearanceWitness(params.clearance, "production");
   const { deadlineMs } = params;
   const startedAt = performance.now();
-  const send = () =>
-    params.xero.accountingApi.emailInvoice(
-      params.tenantId,
-      params.invoiceId,
-      new RequestEmpty(),
-      params.idempotencyKey,
-    );
   const response = await callXeroApi(
     async () => {
+      const send = () =>
+        params.xero.accountingApi.emailInvoice(
+          params.tenantId,
+          params.invoiceId,
+          new RequestEmpty(),
+          params.idempotencyKey,
+        );
       if (deadlineMs === undefined) return send();
       // Timed from entry to this function: no request starts once the deadline
       // has passed, not even after a slow pre-call check, and one still
