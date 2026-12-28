@@ -173,7 +173,7 @@ describe("an equal refund that pays nothing the app knows of", () => {
     ["it is of another amount", refund("re_dash", 6, { amountCents: 1_000 }), [], []],
     ["it is of another charge", refund("re_dash", 6, { paymentTransactionId: "txn-2" }), [], []],
     ["Stripe made it before the debt was raised", refund("re_dash", -5), [], []],
-    ["an officer said it paid none of the debts here", refund("re_dash", 6), [{ stripeRefundId: "re_dash", answered: true, source: "officer", paymentRecoveryOperationId: null }], []],
+    ["an officer said it paid none of the debts here", refund("re_dash", 6), [{ stripeRefundId: "re_dash", answered: true, source: "officer", paymentRecoveryOperationId: null, sliceIndex: null }], []],
   ] as const)("MUTATION: not when %s", (_why, other, answers, alsoFailing) => {
     expect(stands(payment([closedOnOwn], [failed("re_own", 5), other], [...answers]), [...alsoFailing])).toBe(false);
   });
