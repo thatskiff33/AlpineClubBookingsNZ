@@ -2939,11 +2939,11 @@ Counterpart analysis — no cycles are possible:
     existing member (including group creation), call `lockFamilyJoiner` after
     the membership insert and before spending the token or approving the
     request. It locks the joiner's `Member` row `FOR SHARE`, then reads it
-    (ALP-1279). A removal may not know about this group yet. The insert's foreign key alone
-    does not exclude a change to `active`, and a plain read can still see the
-    old value. Recheck that door's eligibility on the locked row and throw to
-    roll back the join on refusal. A dependant link deliberately permits an
-    inactive target.
+    (ALP-1279). A removal may not know about this group yet. The insert's
+    foreign key alone does not exclude a change to `active`, and a plain read
+    can still see the old value. Recheck that door's eligibility on the locked
+    row and throw to roll back the join on refusal. A dependant link
+    deliberately permits an inactive target.
   - Another member those later inserts name (who sent the partner invitation,
     or the partner a new family invites) goes to `lockFamilyJoiner` too, which
     takes that row `FOR KEY SHARE` before the joiner's. Deleting that member's
@@ -3010,7 +3010,8 @@ Counterpart analysis — no cycles are possible:
     insert and its commit, its hosting `Member FOR UPDATE NOWAIT` can be
     refused, and the officer tries again. A bulk deactivation and an account
     deletion can be refused the same way by an invitation accept or a partner
-    claim, which take no member-lifecycle key.
+    claim, which take no member-lifecycle key. So can those of a partner a
+    group creation request invites: its approval takes only the requester's key.
   - `family-membership-removal-races.realdb.test.ts` proves the orders.
 - Within the member-lifecycle family the approval acquires multiple keys in
   sorted order, matching the same-family rule above.

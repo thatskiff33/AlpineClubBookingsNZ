@@ -575,7 +575,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     expect(await prisma.familyGroup.findUniqueOrThrow({ where: { id: GROUP }, select: { billingMembershipId: true } })).toEqual({ billingMembershipId: null });
   });
 
-  // The archive is not here: it takes only a cancelled member, whom every door refuses before its transaction.
+  // The archive is not here: it takes only a cancelled member, whom every door refuses whichever goes first.
   describe.each([
     ...(["partner claim", "ADULT_INVITE", "JOIN_REQUEST", "ADULT_REQUEST", "CHILD_REQUEST", "GROUP_CREATE"] as const)
       .map((door) => ({ door, remover: "an approved membership cancellation" })),
@@ -658,7 +658,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     const joined = acceptInvitation();
     await waitsBehind(pid, joined);
     deactivating.release();
-    expect(await removed).not.toBe("saved");
+    expect(String(await removed)).toContain("HOSTING_COVERAGE_PARTICIPANT_RETRY");
     expect(await joined).toBe(200);
     expect(await inFamily(ADULT)).toBe(true);
     expect(await prisma.member.findUniqueOrThrow({ where: { id: ADULT }, select: { active: true } })).toEqual({ active: true });
