@@ -145,6 +145,7 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
   };
   const listedById = new Map(listed.map((refund) => [refund.id, refund] as const));
   const outcomes: AnsweredRow[] = [];
+  const carried = new Set([...debts.carriedTo.values()].flatMap((children) => children.map(({ id }) => id)));
 
   for (const row of rows) {
     const cut = planToCut(row);
@@ -154,8 +155,10 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
       if (outcome.kind === "close") becomes(row.id, { status: "SUCCEEDED" });
       if (outcome.kind === "held" || outcome.kind === "late") becomes(row.id, { lastError: refundsToCheckSentence(outcome.on) });
     };
-    if (settled.has(row.id)) {
+    const remainder = carried.has(row.id) && isOpenCardRefundOperationStatus(row.status) && !held.has(row.id);
+    if (settled.has(row.id) || remainder) {
       const falls = refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now, dashboardRefundAnswers: answers }, operationId: row.id, plan: cut?.plan ?? null, listed: listedById });
+      if (remainder && !falls.size) continue;
       if (falls.size === 0 && cut && !cut.bare && !cut.plan.some(isUnmadeSlice)) {
         // An earlier answer's refund paid it all, and it only waited to hear about this one.
         add({ operationId: row.id, kind: "close", plan: cut.plan, sendCents: 0 });
@@ -170,6 +173,15 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
         .map(([id, cents]) => ({ refund: refunds.get(id)!, cents }))
         .sort((left, right) => compareRecordedCardRefunds(left.refund, right.refund))
         .map(({ refund, cents }) => ({ stripeRefundId: refund.stripeRefundId, paymentTransactionId: refund.paymentTransactionId ?? "", cents }));
+      if (remainder) {
+        if (!paid.length) continue;
+        if (row.status === "PROCESSING") return { refusal: "being-sent" };
+        if (landsOn(row, paid, resendsFailure(row))) return { refusal: "resends-failure" };
+        const plan = planPaidBy(row, paid);
+        if (!plan) return { refusal: "debt-changed" };
+        add({ operationId: row.id, kind: plan.some(isUnmadeSlice) ? "marked" : "close", plan, sendCents: 0 });
+        continue;
+      }
       if (landsOn(row, paid, resendsFailure(row))) {
         if (row === named) return { refusal: "resends-failure" };
         add({ operationId: row.id, kind: "held", plan: null, sendCents: 0, on: [...falls.keys()] });

@@ -252,7 +252,7 @@ export async function recordAnswersOnTheirSlices(tx: Prisma.TransactionClient, {
     if (!answer.answered || debtId === null || answer.sliceIndex !== null) continue;
     const named = rows.find((row) => row.id === debtId);
     const on = answerRecordedOn(rows, answer.stripeRefundId, debtId, named !== undefined && heldOnNamedRefunds(named));
-    if (on.sliceIndex === null) continue;
+    if (on.sliceIndex === null || on.operationId !== debtId) continue;
     const written = await table.updateMany({
       where: { stripeRefundId: answer.stripeRefundId, undoneAt: null, answered: true, paymentRecoveryOperationId: debtId },
       data: { paymentRecoveryOperationId: on.operationId, sliceIndex: on.sliceIndex },

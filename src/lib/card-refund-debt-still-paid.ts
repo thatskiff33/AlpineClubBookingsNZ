@@ -170,7 +170,8 @@ function debtEnds(fit: FitSlice, links: DebtLinks, through: readonly string[] = 
   const { row, slice } = fit;
   const here = { ...fit, moved: through.length > 0 };
   const slicesOn = (raisedBy: "undone-answer" | "part-close") =>
-    (links.carriedTo?.get(row.id) ?? []).filter((each) => cardRefundStillOwedSource(each.idempotencyKey)?.kind === raisedBy).flatMap(planSlices);
+    (links.carriedTo?.get(row.id) ?? []).filter((each) => cardRefundStillOwedSource(each.idempotencyKey)?.kind === raisedBy)
+      .flatMap((child) => planSlices(links.rows.find((current) => current.id === child.id) ?? child));
   const follow = (next: readonly FitSlice[]): DebtEnd[] =>
     next.length === 0 || next.some((each) => through.includes(each.row.id)) ? [{ ...here, by: "lost" }] : next.flatMap((each) => debtEnds(each, links, [...through, each.row.id]));
 

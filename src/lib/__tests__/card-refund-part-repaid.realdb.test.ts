@@ -1,3 +1,4 @@
+import { refundProvider } from "./support/part-repaid-provider";
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -92,53 +93,7 @@ async function owes(paid: Paid, edit: string, minute: number, cents = OWED, char
   return { id, cents, charge };
 }
 
-/** Stripe: keeps every refund, answers a repeated key with the first one, and lists what it keeps by charge. */
-function stripe(paid: Paid) {
-  const kept: Stripe.Refund[] = [];
-  const asked: string[] = [];
-  const answers = { lost: 0, down: false };
-  let madeAt = startSeconds;
-  const refund = (id: string, over: Partial<Stripe.Refund>) =>
-    ({ id: `re_${paid.id}_${id}`, object: "refund", currency: "nzd", status: "succeeded", payment_intent: paid.charge.intentId, metadata: {}, ...over }) as Stripe.Refund;
-  stripeRaceHooks.refund = async (args) => {
-    const key = args.idempotencyKey ?? "";
-    if (answers.down) throw new Error("Too many requests hit the API too quickly.");
-    asked.push(key);
-    let made = kept.find((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA] === key);
-    if (!made) {
-      made = refund(`app${kept.length + 1}`, { amount: args.amountCents, metadata: args.metadata as Stripe.Metadata, payment_intent: args.paymentIntentId, created: Math.max(madeAt, Math.floor(Date.now() / 1000)) });
-      kept.push(made);
-    }
-    if (answers.lost > 0) {
-      answers.lost -= 1;
-      throw new Error("socket hang up");
-    }
-    return made;
-  };
-  stripeRaceHooks.listRefunds = vi.fn(async (intentId: string) => kept.filter((each) => each.payment_intent === intentId));
-  return {
-    kept, asked, answers,
-    /** One an officer made in the Stripe dashboard, at that minute. */
-    dashboard: (id: string, minute: number, amount = OWED, charge = paid.charge) => {
-      madeAt = seconds(minute);
-      const made = refund(id, { amount, payment_intent: charge.intentId, created: madeAt });
-      kept.push(made);
-      return made;
-    },
-    /** One of the app's own, made at that minute under that key, whose reply never came. */
-    app: (id: string, minute: number, amount: number, key: string, charge = paid.charge) => {
-      const made = refund(id, { amount, payment_intent: charge.intentId, created: seconds(minute), metadata: { [REFUND_SLICE_KEY_METADATA]: key } });
-      kept.push(made);
-      return made;
-    },
-    becomes: (refundId: string, status: "failed" | "canceled") => {
-      const at = kept.findIndex((each) => each.id === refundId);
-      kept[at] = { ...kept[at]!, status };
-    },
-    /** What the member has had by card. */
-    out: () => kept.reduce((cents, each) => cents + (each.status === "failed" || each.status === "canceled" ? 0 : each.amount), 0),
-  };
-}
+const stripe = (paid: Paid) => refundProvider(paid, seconds, OWED);
 type Provider = ReturnType<typeof stripe>;
 
 /** The row's next run, through the runner's real claim, preflight, send and finish. */
@@ -399,6 +354,29 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
   }
   const questions = (refund: Stripe.Refund) => db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: refund.id, undoneAt: null }, select: { answered: true, sliceIndex: true, paymentRecoveryOperationId: true } });
   const planOf = async (id: string) => (await rowOf(id)).allocationPlan;
+
+  describe("a debt carried to another row", () => {
+    it.each([true, false])("an answer after Undo pays the open debt once, same debt: %s", async (same) => {
+      const { paid, provider, a, b, x } = await bothHeldOn(10_000);
+      stopsAfterCommit();
+      await answer(paid, a, x);
+      await undo(b, x);
+      clock(91);
+      await answer(paid, b, x, { debt: same ? a : b });
+      expect(provider.out() + await owedOnPayment(paid)).toBe(16_000);
+      expect(appRefunds(provider)).toEqual(same ? [6_000] : []);
+    });
+
+    it.each([
+      ["still-owed", 10_000, 1_000], ["club-keeps", HAND, 6_000], ["still-owed", HAND, 6_000],
+    ] as const)("a bank close (%s), then %i by hand sends exactly %i", async (rest, hand, sent) => {
+      const { paid, provider, a, b, x } = await bothHeldOn(hand);
+      await paidByBank(paid, a, HAND, rest);
+      await answer(paid, b, x, { debt: a, told: sent });
+      expect(appRefunds(provider)).toEqual([sent]);
+      expect(HAND + provider.out() + await owedOnPayment(paid)).toBe(16_000);
+    });
+  });
 
   describe("undoing the answer", () => {
     it("before the rest is sent: the $80.00 is owed again under its own key, and goodwill then sends it", async () => {
@@ -1071,6 +1049,11 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(await answer(held.paid, held.a, held.x)).toMatchObject([{ kind: "waits", sendCents: 0 }]);
       return { ...held, y };
     }
+
+    it("refuses a bank close while an answered part waits for the other answer", async () => {
+      const { paid, a } = await madeSince(2_000);
+      await expect(paidByBank(paid, a)).rejects.toThrow("answer");
+    });
 
     it("its answer, the last one waited for, settles the row: goodwill sends the rest", async () => {
       const { paid, provider, a, y } = await madeSince(REST);

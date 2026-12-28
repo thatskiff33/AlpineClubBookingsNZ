@@ -347,11 +347,15 @@ function paidBackToTheCard(row: { status: string; lastError: string | null }): b
 
 /** #4492: one bank-close refusal for the list and the locked close. No money or provider calls. */
 export function paidAnotherWayRefusal(
-  payment: Pick<DeadCardRefundPayment, "recoveryOperations">,
+  payment: Pick<DeadCardRefundPayment, "recoveryOperations" | "dashboardRefundAnswers">,
   operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError">,
   owed: DeadCardRefundStillOwed,
   charges: ReadonlyArray<DeadCardRefundCharge>,
 ): string | null {
+  if (payment.dashboardRefundAnswers.some((answer) => answer.answered && answer.paymentRecoveryOperationId === operation.id && answer.sliceIndex === null &&
+    !refundIdsMarkedOnRows([operation]).has(answer.stripeRefundId))) {
+    return "A Stripe refund already pays part of this debt. Finish answering the Stripe refund questions before recording a bank payment.";
+  }
   const siblings = payment.recoveryOperations.filter((other) => other.id !== operation.id);
   const failedLater = siblings.filter((other) => cardRefundFailedLaterRefundId(other.idempotencyKey) !== null);
   const onCharge = (other: (typeof siblings)[number], transactionId: string | null, intentId: string | null) =>
