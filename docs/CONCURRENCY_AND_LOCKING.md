@@ -9074,8 +9074,9 @@ then document (`INV-LOCK-002`), and no key is new.
   booking's use to be recorded, or withdraw the mark, deduct by name what the
   page asks, and put back what the deductions took beyond the duplicate.
   `xero-cash-credit-duplicate-model.test.ts` follows that way out from random
-  sequences on one overpayment. Putting credit back beside a second overpayment
-  or an app receipt is in `xero-cash-credit-duplicate-warnings.realdb.test.ts`.
+  sequences on one overpayment, or on two that one grant covers. Putting credit
+  back beside another overpayment or an app receipt is in
+  `xero-cash-credit-duplicate-warnings.realdb.test.ts`.
 - **What it cannot see.** A deduction another holder of the credit asks for
   after the check is not seen; its own approver decides it with this one on
   record. A booking's use of the document that Xero shows but the app has not
