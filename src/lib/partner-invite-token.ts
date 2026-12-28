@@ -1,6 +1,6 @@
 import "server-only";
 
-import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
+import { ensureFamilyGroupMember, lockFamilyJoiner } from "@/lib/family-group-membership";
 import { acquireMemberPartnerLinkLocks } from "@/lib/member-partner-lock";
 import { prisma } from "@/lib/prisma";
 import { hashActionToken, isActionTokenFormat } from "@/lib/action-tokens";
@@ -108,6 +108,15 @@ export type PartnerInviteClaimResult =
 /** The token was spent or removed before this claim could take it. */
 class PartnerInviteTokenTakenError extends Error {}
 
+class IneligibleClaimerError extends Error {}
+
+const eligibleClaimer = (member: { active: boolean; canLogin: boolean; ageTier: string } | undefined) =>
+  member?.active && member.canLogin && member.ageTier === "ADULT";
+
+const ineligibleClaimer = {
+  ok: false, status: 422, error: "Only active adult members with a login can accept a partner invitation.",
+} as const;
+
 /**
  * Consume a partner-invite token on behalf of a now-registered member. Single
  * use: the token's confirmedAt is claimed under an updateMany guard so two
@@ -172,15 +181,10 @@ export async function claimPartnerInviteToken(params: {
       error: `This invitation was sent to ${token.invitedEmail}. Sign in with that account to accept it.`,
     };
   }
-  if (!member.active || !member.canLogin || member.ageTier !== "ADULT") {
-    return {
-      ok: false,
-      status: 422,
-      error: "Only active adult members with a login can accept a partner invitation.",
-    };
-  }
+  if (!eligibleClaimer(member)) return ineligibleClaimer;
 
   type ClaimOutcome =
+    | { outcome: "ineligible" }
     | { outcome: "group_unavailable" }
     | { outcome: "race_lost" }
     | {
@@ -213,6 +217,7 @@ export async function claimPartnerInviteToken(params: {
       familyGroupId: token.familyGroupId,
       memberId: member.id,
     }));
+    if (!eligibleClaimer(await lockFamilyJoiner(tx, member.id))) throw new IneligibleClaimerError();
 
     // Single-use guard: only the first caller flips confirmedAt from null. A
     // claim that loses throws, which takes back the join above.
@@ -257,6 +262,7 @@ export async function claimPartnerInviteToken(params: {
 
     return { outcome: "ok", alreadyMember, partnerLink };
   }).catch(async (error: unknown): Promise<ClaimOutcome> => {
+    if (error instanceof IneligibleClaimerError) return { outcome: "ineligible" };
     const taken = error instanceof PartnerInviteTokenTakenError;
     if (!taken && !isPrismaForeignKeyConstraintError(error)) throw error;
     // Deleting the group takes the token with it, so say which one happened.
@@ -269,6 +275,7 @@ export async function claimPartnerInviteToken(params: {
     return { outcome: "race_lost" };
   });
 
+  if (result.outcome === "ineligible") return ineligibleClaimer;
   if (result.outcome === "group_unavailable") {
     return {
       ok: false,

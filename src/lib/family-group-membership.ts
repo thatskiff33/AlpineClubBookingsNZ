@@ -1,4 +1,10 @@
-import type { Prisma } from "@prisma/client";
+import type { Member, Prisma } from "@prisma/client";
+
+export async function lockFamilyJoiner(tx: Pick<Prisma.TransactionClient, "$queryRaw">, memberId: string) {
+  const [member] = await tx.$queryRaw<Pick<Member, "active" | "canLogin" | "ageTier" | "archivedAt">[]>`
+    SELECT "active", "canLogin", "ageTier", "archivedAt" FROM "Member" WHERE "id" = ${memberId} FOR SHARE`;
+  return member;
+}
 
 /**
  * Take a family group's own row before changing who is in it (ALP-1253), so an

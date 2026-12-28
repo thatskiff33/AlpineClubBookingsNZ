@@ -190,6 +190,7 @@ describe("claimPartnerInviteToken", () => {
     vi.mocked(prisma.$transaction).mockImplementation(async (fn: unknown) =>
       (fn as (tx: unknown) => Promise<unknown>)({
         $executeRaw: txExecuteRaw,
+        $queryRaw: vi.fn().mockResolvedValue([memberRow()]),
         partnerInviteToken: { updateMany: txUpdateMany },
         familyGroupMember: {
           count: txGroupCount,

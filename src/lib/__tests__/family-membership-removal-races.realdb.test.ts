@@ -572,7 +572,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     expect(await prisma.familyGroup.findUniqueOrThrow({ where: { id: GROUP }, select: { billingMembershipId: true } })).toEqual({ billingMembershipId: null });
   });
 
-  describe.each(REMOVERS)("$remover takes out the member the family is billed to", ({ prepare }) => {
+  describe.each(REMOVERS)("$remover takes out the member the family is billed to", ({ prepare, remover }) => {
     // They also chose this family for their own billing, so an edit or a delete goes on to their `Member` row.
     beforeEach(() => billThrough(ADULT));
 
@@ -619,10 +619,10 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
         .toEqual(nameLeft === null ? null : { name: nameLeft, billingMembershipId: null });
     });
 
-    it("they claim an invitation to it first and the remover waits: both save, and they are out", async () => {
+    it("the claim takes the group first and the remover waits: they end up out", async () => {
       const claim = await preparePartnerClaim();
       const joining = gates.hold("after", ({ text, values }) => text.includes("FOR SHARE") && values.includes(GROUP));
-      const claimed = settled(claim().then((answer) => expect(answer).toMatchObject({ ok: true, alreadyMember: true })));
+      const claimed = claim();
       const claimPid = await joining.reached;
 
       const remove = await prepare();
@@ -630,16 +630,16 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       await waitsBehind(claimPid, removed);
       joining.release();
 
-      expect(await claimed).toBe("saved");
+      expect(await claimed).toMatchObject(remover === "an approved archive" ? { ok: false, status: 422 } : { ok: true, alreadyMember: true });
       expect(await removed).toBe("saved");
       expect(await inFamily(ADULT)).toBe(false);
       expect(await billedTo(GROUP)).toBeNull();
     });
 
-    it("the remover is first and their claim of an invitation waits: both save, and the family is billed to nobody", async () => {
+    it("the remover is first and their claim of an invitation waits: refuse without consuming it", async () => {
       const claim = await preparePartnerClaim();
       const joining = gates.hold("before", ({ text, values }) => text.includes("FOR SHARE") && values.includes(GROUP));
-      const claimed = settled(claim().then((answer) => expect(answer).toMatchObject({ ok: true })));
+      const claimed = claim();
       await joining.reached;
       const remove = await prepare();
       const removing = gates.hold("after", isRemoval);
@@ -651,7 +651,8 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       removing.release();
 
       expect(await removed).toBe("saved");
-      expect(await claimed).toBe("saved");
+      expect(await claimed).toEqual({ ok: false, status: 422, error: "Only active adult members with a login can accept a partner invitation." });
+      expect(await prisma.partnerInviteToken.count({ where: { familyGroupId: GROUP, confirmedAt: null } })).toBe(1);
       expect(await billedTo(GROUP)).toBeNull();
       expect(await inFamily(ADULT)).toBe(false);
     });

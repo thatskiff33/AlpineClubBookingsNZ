@@ -1899,7 +1899,7 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // `lockFamilyGroup` first, and merge.
   // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be
   // in the group".
-  "src/lib/family-group-membership.ts": 4,
+  "src/lib/family-group-membership.ts": 5,
   // #4618: `lockMemberFactorRow`, one `SELECT 1 FROM "Member" … FOR UPDATE` on the
   // member whose second factors are written. Taken first by the officer factor
   // reset (route and break-glass command), by every enrolment writer
