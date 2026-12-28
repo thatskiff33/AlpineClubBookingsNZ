@@ -204,6 +204,12 @@ If the lodge filled up while you were reviewing, you are taken to an offer to
 join the waitlist instead. The same happens when Continue is stopped on the
 guests step, for example because a guest has no name yet.
 
+**If you go back and change something before the answer comes**, the answer is
+about the booking you pressed the button for, not the changed one. A refusal
+says which guests and dates it is about and leaves your change alone, and no
+waitlist offer is made for the changed booking. If the booking was made, it opens
+and says it is the one you confirmed: your change is not part of it.
+
 ### 4. Pay (or wait for review)
 
 - If money is due and you are paying by card, the **Pay** step takes payment
@@ -453,6 +459,9 @@ different party. Either way the officer's explanation is on your request in
 | "The service response could not be read…" after pressing **Continue to Payment**, **Join Waitlist** or **Save as Draft** | The connection dropped, or the club's server sent an error page, before the reply reached you. The booking, waitlist place or draft may still have been made — and any account credit you applied used on it | Open **My Bookings** in another tab first. If it is there, carry on from it; if not, press the same button again — what you entered is still on screen, and if the first press did make the booking after all you are taken to that one, not a second. That protection needs the site to be open at a secure (https) address. After closing the tab, signing out, pressing **Start again**, sending a request to a Booking Officer, or leaving or reloading a page that replaces a request, only **My Bookings** can tell you |
 | "An earlier press on this page already made a booking for …" (or saved a draft, or joined the waitlist) | The first press did go through, its reply never reached you, and this press was not the same: the party, dates, price or options have changed, or you pressed a different button | Press **Open that booking** to check it. If you do want a second, separate booking, press the button again |
 | "An earlier press on this page went through, but what it made has since been cancelled" (or removed, or changed) | The booking, waitlist place or draft an earlier press made is no longer as you left it | If it was changed it still stands: press **Open that booking** to check it. To make a new one, press the button again |
+| "The page has changed since you tried to make a booking for …" (or save a draft, join the waitlist or send a request) | You went back a step or changed the booking before the answer came. The message is about the earlier booking, and the buttons now act on what the page shows | Read what it says about the earlier booking. If it could not confirm whether that booking was made, open **My Bookings** to check first. Otherwise carry on with your change |
+| "Still waiting for an answer about the earlier booking for …" (or draft) under the review | You moved on before the page had an answer, and one press is dealt with at a time | Wait for it. If nothing comes within a few minutes, open **My Bookings** to see whether it was made, then reload the page: your changed booking is still there. A page that replaces a request does not keep it |
+| "This is the booking you confirmed for …" (or the draft you saved, or the one you asked for with **Join Waitlist**) | It was made as it stood when you pressed the button. Anything you changed after that was not saved | To change it, choose **Edit Booking** on its own page. If that is not offered, cancel it and book again, or contact the club |
 | You paid but the booking still says "Payment required" | The card step was closed before payment finished | Open the booking and use its **Complete Payment** card |
 | Your non-member guests show as provisional | Your club runs the *Members First* policy (a name you never see in the wizard) and a hold applies to your stay | This is expected — their bed is charged/confirmed around the hold deadline; see [Paying](paying-for-your-stay.md#split-charges-for-non-member-guests) |
 | **Book** refuses you because your subscription is unpaid, but you need a bed | The block stops you *starting* a booking; it does not stop you paying for one | Ask the club to make the booking for you and save it — it lands in your drafts and you pay it yourself (see [above](#a-booking-the-club-saved-for-you)) |
