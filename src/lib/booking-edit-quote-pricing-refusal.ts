@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse } from "@/lib/member-booking-reply";
 
 import { NegativeEditedHeadlineError } from "@/lib/edit-night-valuation";
 import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";

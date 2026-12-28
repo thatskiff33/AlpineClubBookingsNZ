@@ -127,6 +127,7 @@ describe("POST change-requests with a promo change (#4533)", () => {
       promoCode: "freenight",
       enteredBy: { onMemberBehalf: true, officerMemberId: "officer-1", enteredOn: "request" },
     });
+    expect(JSON.stringify(await response.json())).not.toContain("officer-1");
     expect(requested!.summary).toBe(`apply promo code FREENIGHT ${PROMO_CHANGE_SUMMARY_SUFFIX}`);
     expect(mocks.logAudit).toHaveBeenCalledWith(
       expect.objectContaining({

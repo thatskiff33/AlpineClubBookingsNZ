@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { OFFICER_ONLY_BOOKING_VALUES } from "@/lib/__tests__/support/officer-only-booking-fields";
 import { ADMIN_BOOKINGS_CALENDAR_CONNECTION_SHAPE as ANY_SHAPE } from "@/lib/connection-shapes/bookings-bookings";
 import { connectionJson } from "@/lib/member-booking-connection-reply";
-import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
+import { memberBookingReply, memberEditReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 
 const row = { ...OFFICER_ONLY_BOOKING_VALUES, id: "booking-1", status: "PAID" } as unknown as Booking;
 const guest = { id: "guest-1" } as BookingGuest;
@@ -47,5 +47,20 @@ describe("a booking route's reply", () => {
     const res = NextResponse.json({ booking: memberBookingReply(row), checkIn: row.checkIn }, { status: 201 });
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ booking: { id: "booking-1", status: "PAID" } });
+  });
+
+  it("names what an edit tells the browser, and leaves the rest on the server", () => {
+    const reply = memberEditReply({
+      booking: row,
+      priceDiffCents: 1200,
+      promoCoverage: { message: "One guest is not covered." },
+      capacityOverridden: true,
+      bookingModificationId: "modification-1",
+    });
+    expect(reply).toEqual({
+      booking: { id: "booking-1", status: "PAID" },
+      priceDiffCents: 1200,
+      promoCoverage: { message: "One guest is not covered." },
+    });
   });
 });

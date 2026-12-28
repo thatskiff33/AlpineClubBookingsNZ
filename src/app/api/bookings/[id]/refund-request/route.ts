@@ -15,7 +15,7 @@ import { deletedBookingRefusalResponse } from "@/lib/deleted-booking-refusal";
 import { clubFormat } from "@/lib/club-format-server";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
 import { ORGANISER_CARD_APPEAL_PENDING_MEMBER_NOTE } from "@/lib/group-organiser-paid";
-import { readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
+import { MEMBER_REFUND_APPEAL_SELECT, readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
 import { refundAppealRequestSchema } from "@/lib/refund-appeal-request";
 import {
   REFUND_APPEAL_CONNECTION_SHAPE,
@@ -211,6 +211,7 @@ export async function POST(
       reason,
       requestedAmountCents: requestedAmountCents ?? null,
     },
+    select: MEMBER_REFUND_APPEAL_SELECT,
   });
 
   logAudit({

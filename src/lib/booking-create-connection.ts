@@ -4,10 +4,10 @@
  * is long enough already, and out of `src/lib/mcp/`, which the route must not
  * import (`mcp-module-off.test.ts`).
  */
-import { NextResponse } from "next/server";
+import { connectionJson, NextResponse } from "@/lib/member-booking-connection-reply";
 
 import { MEMBER_DRAFT_SUMMARY_CONNECTION_SHAPE } from "@/lib/connection-shapes";
-import { arrivesAsMcpConnection, connectionJson } from "@/lib/mcp-connection-request";
+import { arrivesAsMcpConnection } from "@/lib/mcp-connection-request";
 import logger from "@/lib/logger";
 import { getMemberDraftSummary } from "@/lib/member-draft-summary";
 

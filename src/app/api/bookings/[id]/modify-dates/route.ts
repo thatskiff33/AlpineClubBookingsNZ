@@ -1,4 +1,4 @@
-import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
+import { memberEditReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { z } from "zod";
@@ -236,7 +236,7 @@ export async function PUT(
             todayAtClub,
           });
 
-    return NextResponse.json({ ...result, booking: memberBookingReply(result.booking) });
+    return NextResponse.json(memberEditReply(result));
   } catch (err) {
     const refused = dateModificationContended(err, bookingId) ?? hostingCoverageParticipantRetryResponse(err)
       ?? missingNightlyRateResponse(err, "Booking date change refused: no nightly rate; nothing was saved", { forOfficer: actorRole === "ADMIN" });

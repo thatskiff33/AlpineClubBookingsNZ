@@ -9,7 +9,7 @@ const REASON = "officer-only reason";
 const PERSON = { id: OFFICER };
 
 /**
- * Every officer-only field of a booking, its guests and its payment, set. Spread
+ * Every officer-only field of a booking, its guests, payment and requests, set. Spread
  * it over a row to test what a reply made from that row carries. `satisfies`
  * holds the list to the type the routes are checked against, so a new
  * officer-only column fails to compile here until it is added.
@@ -25,7 +25,6 @@ export const OFFICER_ONLY_BOOKING_VALUES = {
   adultMemberHostingReviewedById: OFFICER,
   adultMemberHostingReviewedBy: PERSON,
   adultMemberHostingReviewedAt: AT,
-  adminReviewNotes: REASON,
   adminReviewedById: OFFICER,
   adminReviewedBy: PERSON,
   createdById: OFFICER,
@@ -49,6 +48,11 @@ export const OFFICER_ONLY_BOOKING_VALUES = {
   manuallyMarkedPaidBy: PERSON,
   manuallyMarkedPaidPreviousStatus: "CONFIRMED",
   manualPaymentNote: REASON,
+  internalNotes: REASON,
+  requestedByMemberId: OFFICER,
+  requestedBy: PERSON,
+  reviewedByMemberId: OFFICER,
+  reviewedBy: PERSON,
 } as const satisfies Record<OfficerOnlyBookingField, unknown>;
 
 /** No officer-only field, and none of the values above under another name. */

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse } from "@/lib/member-booking-reply";
 
 import { PolicyExceptionMemberMessageError } from "@/lib/booking-exception-requests";
 import {

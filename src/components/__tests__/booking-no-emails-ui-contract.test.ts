@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -821,8 +821,12 @@ const UNTYPED_REPLIES: Record<string, readonly string[]> = {
   "@/lib/mcp-connection-request": ["connectionJson", "connectionListJson"],
 };
 
-/** Every way `route` can answer without the typed reply functions; empty when it cannot. */
-function untypedReplies(ast: ts.SourceFile): string[] {
+/**
+ * Every way a route can answer without the typed reply functions; empty when it
+ * cannot. A `src/lib` module only builds a reply if it imports one of them, so it
+ * need not take the typed functions.
+ */
+function untypedReplies(ast: ts.SourceFile, isRoute = true): string[] {
   const found: string[] = [];
   let importsTyped = false;
   eachNode(ast, (node) => {
@@ -857,7 +861,7 @@ function untypedReplies(ast: ts.SourceFile): string[] {
       }
     }
   });
-  if (!importsTyped) found.push(`takes no reply function from ${MEMBER_REPLY_MODULE}`);
+  if (isRoute && !importsTyped) found.push(`takes no reply function from ${MEMBER_REPLY_MODULE}`);
   return found;
 }
 
@@ -876,6 +880,24 @@ describe("a booking route's reply is typed (INV-LOCKOUT-066)", () => {
     expect(offenders).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
 
+  it("holds the booking modules those routes import to the same functions", () => {
+    const helpers = new Set<string>();
+    for (const route of routes) {
+      eachNode(parse(route), (node) => {
+        if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) return;
+        const name = /^@\/lib\/(booking-[^/]+|group-booking[^/]*)$/.exec(node.moduleSpecifier.text)?.[1];
+        const file = name && join(SRC, "lib", `${name}.ts`);
+        if (file && existsSync(file)) helpers.add(file);
+      });
+    }
+    expect(helpers.size, "booking modules not found").toBeGreaterThan(50);
+    expect([...helpers].map((file) => relative(SRC, file))).toContain(join("lib", "booking-create-replay.ts"));
+    const offenders = [...helpers].flatMap((file) =>
+      untypedReplies(parse(file), false).map((why) => `${relative(SRC, file)}: ${why}`),
+    );
+    expect(offenders).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
   it.each([
     ["the untyped response", 'import { NextResponse } from "next/server";'],
     ["it under another name", 'import { NextResponse as Reply } from "next/server";'],
@@ -890,5 +912,6 @@ describe("a booking route's reply is typed (INV-LOCKOUT-066)", () => {
     expect(read(typed)).toEqual([]);
     expect(read(typed + line)).toHaveLength(1);
     expect(read("export {};")).toHaveLength(1);
+    expect(untypedReplies(ts.createSourceFile("booking-reply.ts", line, ts.ScriptTarget.Latest, true), false)).toHaveLength(1);
   });
 });

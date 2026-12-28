@@ -11,7 +11,7 @@
  * The type reads what the compiler knows of a body. It refuses `any`, and lets a
  * nested `unknown` and a string index through, so give those a real type.
  */
-import type { Booking, BookingGuest, Payment, Prisma } from "@prisma/client";
+import type { Booking, BookingChangeRequest, BookingGuest, Payment, Prisma, RefundRequest } from "@prisma/client";
 import { NextResponse as BaseNextResponse } from "next/server";
 
 import type { SavedBookingReply } from "@/lib/booking-create-attempt";
@@ -23,12 +23,16 @@ type BookingRowField =
   | keyof Prisma.BookingInclude
   | keyof BookingGuest
   | keyof Payment
-  | keyof Prisma.PaymentInclude;
+  | keyof Prisma.PaymentInclude
+  | keyof BookingChangeRequest
+  | keyof Prisma.BookingChangeRequestInclude
+  | keyof RefundRequest;
 
 /**
- * The columns only an officer may see: the "No emails" switch, the hosting
- * review, the officer's own notes, holds and overrides, and who did each. Taken
- * from the schema by name, so a new column of the same kind is covered.
+ * The fields a booking reply never carries: the "No emails" switch, the hosting
+ * review, officers' own notes, holds and overrides, and who did each. Taken from
+ * the schema by name, so a new column of the same kind is covered. A page may
+ * still show one it reads itself, such as who made a booking.
  */
 export type OfficerOnlyBookingField = Extract<
   BookingRowField,
@@ -41,8 +45,8 @@ export type OfficerOnlyBookingField = Extract<
   | `${string}ById`
   | `${string}ByMemberId`
   | `${string}By`
-  | "adminReviewNotes"
   | "deletedReason"
+  | "internalNotes"
   | "manualPaymentNote"
 >;
 
@@ -75,4 +79,40 @@ export type NextResponse<Body = unknown> = BaseNextResponse<Body>;
  */
 export function memberBookingReply(booking: { id: string; status: string }): SavedBookingReply {
   return { id: booking.id, status: booking.status };
+}
+
+/** What an edit tells the browser of its own outcome, beside the saved booking. */
+const MEMBER_EDIT_REPLY_FIELDS = [
+  "priceDiffCents",
+  "changeFeeCents",
+  "refundAmountCents",
+  "accountCreditAmountCents",
+  "appliedCreditGivenBackCents",
+  "refundedExcessCreditCents",
+  "policyRetainedAmountCents",
+  "additionalAmountCents",
+  "billedToOrganiserCents",
+  "settlementMethod",
+  "additionalPaymentClientSecret",
+  "stripeRefundId",
+  "creditElectionCents",
+  "promoRemoved",
+  "promoChanged",
+  "promoCoverage",
+  "promoChangeNotApplied",
+  "choreWarnings",
+] as const;
+type MemberEditReplyField = (typeof MEMBER_EDIT_REPLY_FIELDS)[number];
+
+/** The reply to a saved edit: named fields only, so one the edit service gains stays on the server. */
+export function memberEditReply<Result extends { booking: { id: string; status: string } }>(
+  result: Result,
+): { booking: SavedBookingReply } & Pick<Result, MemberEditReplyField & keyof Result> {
+  const facts = Object.fromEntries(
+    MEMBER_EDIT_REPLY_FIELDS.filter((field) => field in result).map((field) => [
+      field,
+      (result as Partial<Record<MemberEditReplyField, unknown>>)[field],
+    ]),
+  ) as Pick<Result, MemberEditReplyField & keyof Result>;
+  return { ...facts, booking: memberBookingReply(result.booking) };
 }

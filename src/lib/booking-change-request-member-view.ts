@@ -1,5 +1,7 @@
 import { Prisma } from "@prisma/client";
 
+import { jsonObjectOrNull } from "@/lib/api-error-message";
+
 /**
  * The MEMBER-READABLE column manifest for `BookingChangeRequest` (#2562).
  *
@@ -24,14 +26,10 @@ import { Prisma } from "@prisma/client";
 type BookingChangeRequestColumn =
   keyof typeof Prisma.BookingChangeRequestScalarFieldEnum;
 
-/**
- * Columns this endpoint returns. Everything the pre-#2562 `include` returned,
- * minus the two below — so no consumer loses a field it already read.
- */
+/** Columns this endpoint returns: what was asked, and what was decided. */
 export const MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS = [
   "id",
   "bookingId",
-  "requestedByMemberId",
   "status",
   "kind",
   "requestedChanges",
@@ -40,22 +38,10 @@ export const MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS = [
   // refusal the member cannot read is a refusal they cannot act on, and the
   // officer UI labels it as member-visible before they submit it.
   "adminNotes",
-  "reviewedByMemberId",
-  "reviewedAt",
-  "linkedModificationId",
-  "proposalSnapshot",
-  "proposalHash",
-  "frozenEvidence",
-  "aggregateCapacityMode",
   "memberMessage",
-  "attemptCount",
-  "conflictCount",
-  "lastConflictAt",
-  "lastConflictReason",
-  "supersededByRequestId",
+  "reviewedAt",
   "cancelledAt",
   "holdExpiresAt",
-  "version",
   "createdAt",
   "updatedAt",
 ] as const satisfies readonly BookingChangeRequestColumn[];
@@ -70,10 +56,28 @@ export const MEMBER_BOOKING_CHANGE_REQUEST_EXCLUDED_COLUMNS = [
   // the member, a reference to another member's booking, a "watch this one" for
   // the next officer. Read only by the admin-guarded officer surfaces.
   "internalNotes",
+  // Who asked and who decided. Either may be an officer, and no page reads them
+  // here (`INV-LOCKOUT-066`).
+  "requestedByMemberId",
+  "reviewedByMemberId",
   // The DB-enforced one-open-request slot key (#2524). Internal plumbing that
   // encodes nothing a member needs and names another member's id on no path, but
   // still a lock token rather than a fact about the request.
   "openStateKey",
+  // What the approval works from: the frozen proposal, its evidence, and the
+  // record of each attempt to carry it out. The officer queue reads these; no
+  // member page does.
+  "proposalSnapshot",
+  "proposalHash",
+  "frozenEvidence",
+  "aggregateCapacityMode",
+  "attemptCount",
+  "conflictCount",
+  "lastConflictAt",
+  "lastConflictReason",
+  "supersededByRequestId",
+  "linkedModificationId",
+  "version",
 ] as const satisfies readonly BookingChangeRequestColumn[];
 
 /**
@@ -84,16 +88,7 @@ export const memberBookingChangeRequestSelect = Object.fromEntries(
   MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS.map((column) => [column, true]),
 ) as { [K in (typeof MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS)[number]]: true };
 
-/** The relation keys the member read is allowed to carry alongside the columns. */
-const MEMBER_BOOKING_CHANGE_REQUEST_RELATIONS = [
-  "requestedBy",
-  "reviewedBy",
-] as const;
-
-const MEMBER_READABLE_KEYS = new Set<string>([
-  ...MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS,
-  ...MEMBER_BOOKING_CHANGE_REQUEST_RELATIONS,
-]);
+const MEMBER_READABLE_KEYS = new Set<string>(MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS);
 
 /**
  * Project one row onto the manifest before it is serialised — the SECOND guard.
@@ -106,13 +101,25 @@ const MEMBER_READABLE_KEYS = new Set<string>([
  * by a helper somewhere else. It is a whitelist copy, not a blacklist delete, so a
  * column added to the model is dropped by DEFAULT rather than carried until
  * somebody notices.
+ *
+ * `requestedChanges` is stored JSON, so it is copied the same way: what was asked,
+ * in the request's own words, and not who entered it or the payment beside it.
  */
 export function projectMemberBookingChangeRequest<T extends object>(
   row: T,
-): Partial<T> {
+): Partial<Pick<T, keyof T & (typeof MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS)[number]>> {
   const projected: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
     if (MEMBER_READABLE_KEYS.has(key)) projected[key] = value;
+  }
+  if ("requestedChanges" in projected) {
+    const requested = jsonObjectOrNull(jsonObjectOrNull(projected.requestedChanges)?.requested);
+    projected.requestedChanges = {
+      requested: {
+        summary: requested?.summary ?? null,
+        requestedEffectiveDate: requested?.requestedEffectiveDate ?? null,
+      },
+    };
   }
   return projected as Partial<T>;
 }

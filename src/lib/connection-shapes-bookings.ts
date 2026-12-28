@@ -329,7 +329,7 @@ export const BOOKING_CHANGE_QUOTE_CONNECTION_SHAPE: ConnectionShape = {
 };
 
 /** Every field of the three accept answers, with the `id` of the booking to pay for. */
-export const WAITLIST_OFFER_ACCEPTED_CONNECTION_SHAPE = completeConnectionShapeFor<{
+export type WaitlistOfferAcceptedAnswer = {
   id: string;
   success: boolean;
   status: string;
@@ -337,7 +337,9 @@ export const WAITLIST_OFFER_ACCEPTED_CONNECTION_SHAPE = completeConnectionShapeF
   requiresPayment: boolean;
   requiresSetup: boolean;
   subscriptionMemberRateNotice: string | null;
-}>({
+};
+
+export const WAITLIST_OFFER_ACCEPTED_CONNECTION_SHAPE = completeConnectionShapeFor<WaitlistOfferAcceptedAnswer>({
   id: true,
   success: true,
   status: true,

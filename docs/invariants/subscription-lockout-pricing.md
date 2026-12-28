@@ -1104,11 +1104,12 @@ The rules are:
   the withheld list is not even QUERIED for a member. Gating the render alone is
   insufficient: a prop threaded unconditionally is serialised into the RSC
   payload, so the switch would be readable off the wire with nothing drawing it.
-  A booking route's reply carries only what the page uses: every booking and
-  group-booking route takes its reply functions from `member-booking-reply.ts`,
-  whose types refuse a body naming an officer-only field, and a save answers
-  with the booking's id and status. `booking-no-emails-ui-contract.test.ts`
-  enforces the page's gating and that import over the AST.
+  A booking route's reply is a named list of fields, never a stored row: every
+  booking and group-booking route, and each `booking-*` module it imports, takes
+  its reply functions from `member-booking-reply.ts`, whose types refuse a body
+  naming an officer-only field. A save answers with the booking's id and status
+  and the edit's own figures. `booking-no-emails-ui-contract.test.ts` enforces
+  the page's gating and that import over the AST.
 
 ### INV-LOCKOUT-067
 

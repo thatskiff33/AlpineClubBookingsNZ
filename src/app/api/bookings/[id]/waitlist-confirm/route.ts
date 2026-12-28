@@ -42,7 +42,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { WAITLIST_OFFER_ACCEPTED_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
+import { WAITLIST_OFFER_ACCEPTED_CONNECTION_SHAPE, type WaitlistOfferAcceptedAnswer } from "@/lib/connection-shapes-bookings";
 import { arrivesAsMcpConnection } from "@/lib/mcp-connection-request";
 
 /**
@@ -93,7 +93,7 @@ function contendedStatus(error: unknown): 503 | 500 {
  * offer (website only), so it never reaches the new-booking branch. Only the
  * booking's own member may accept (`confirmWaitlistOffer`): no officer branch.
  */
-function acceptedAnswer(request: NextRequest, bookingId: string, body: Record<string, unknown>) {
+function acceptedAnswer(request: NextRequest, bookingId: string, body: Partial<Omit<WaitlistOfferAcceptedAnswer, "id">>) {
   return connectionJson(
     request,
     arrivesAsMcpConnection(request) ? { id: bookingId, ...body } : body,

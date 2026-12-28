@@ -1,4 +1,4 @@
-import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
+import { memberEditReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { isDateOnlyOverrideViolation } from "@/lib/booking-modify-quote-request";
@@ -213,7 +213,7 @@ export async function PUT(
             todayAtClub,
           });
 
-    return NextResponse.json({ ...result, booking: memberBookingReply(result.booking) });
+    return NextResponse.json(memberEditReply(result));
   } catch (err) {
     // #4924, #5238 (`INV-MOD-062`): no figures, or figures the save no longer
     // matches; thrown before the first write, so nothing was settled.

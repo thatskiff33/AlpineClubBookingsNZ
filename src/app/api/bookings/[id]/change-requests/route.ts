@@ -536,11 +536,7 @@ export async function GET(
   // column is classified.
   const requests = await prisma.bookingChangeRequest.findMany({
     where: { bookingId },
-    select: {
-      ...memberBookingChangeRequestSelect,
-      requestedBy: { select: { id: true, firstName: true, lastName: true, email: true } },
-      reviewedBy: { select: { id: true, firstName: true, lastName: true } },
-    },
+    select: memberBookingChangeRequestSelect,
     orderBy: { createdAt: "desc" },
     take: 50,
   });
