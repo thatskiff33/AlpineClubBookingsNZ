@@ -29,7 +29,7 @@ import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
-import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
+import { madeRefundIdsOfPlan, refundOfRequest } from "@/lib/refund-slice-evidence";
 
 /**
  * A hold: the row goes to the guarded terminal failure, audited and alerted
@@ -365,7 +365,7 @@ async function markSlicesMadeUnderTheirKeys({
     for (const [index, slice] of plan.entries()) {
       if (slice.madeRefundId) continue;
       const key = refundSliceStripeIdempotencyKey(stripeKeyPrefix, slice);
-      const refund = counted.find((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA] === key);
+      const refund = refundOfRequest(counted, key);
       if (!refund) continue;
       matched.add(refund.id);
       // It counted when this runner recorded it and has failed since: the next attempt reads it as refused.

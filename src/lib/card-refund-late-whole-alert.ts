@@ -7,11 +7,14 @@
 import type Stripe from "stripe";
 import { sendReplayableAdminAlertOnceEver } from "@/lib/admin-alert-once-replayable";
 import { madeUnderFormerRequest } from "@/lib/card-refund-earlier-key-refund";
+import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import type { ClubFormat } from "@/lib/club-format";
 import { CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
+import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { parseRefundAllocationPlan } from "@/lib/refund-allocation-plan";
+import { refundOfRequest } from "@/lib/refund-slice-evidence";
 import { formatCents } from "@/lib/utils";
 
 export async function alertLateWholeCardRefunds(input: {
@@ -31,10 +34,11 @@ export async function alertLateWholeCardRefunds(input: {
     where: { paymentId: input.paymentId },
     select: { stripeRefundId: true, paymentTransactionId: true, amountCents: true, status: true },
   })).filter((refund) => isRecordedRefundStatus(refund.status)).map((refund) => [refund.stripeRefundId, refund]));
+  const listed = input.refunds.filter((refund) => isRecordedRefundStatus(refund.status ?? "unknown"));
   for (const row of rows) {
     const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
-    for (const whole of input.refunds) {
-      if (!recorded.has(whole.id) || !isRecordedRefundStatus(whole.status ?? "unknown")) continue;
+    for (const whole of listed) {
+      if (!recorded.has(whole.id)) continue;
       const former = plan.flatMap((slice) => slice.cutFrom ?? []).find((request) =>
         request.paymentTransactionId === input.paymentTransactionId && request.amountCents === whole.amount && madeUnderFormerRequest(row, request, whole),
       );
@@ -42,13 +46,15 @@ export async function alertLateWholeCardRefunds(input: {
       const pieces = plan.filter((slice) => slice.cutFrom?.some((request) => request.stripeKey === former.stripeKey));
       // One marked hand-paid piece is not enough: the rest must also have reached the member. A refused refund or an
       // Undo is not money paid, and the whole itself must never be mistaken for one of the cut pieces it overlaps.
-      const paid = pieces.every((piece) => {
-        const refund = piece.madeRefundId ? recorded.get(piece.madeRefundId) : undefined;
+      // The rest is sent before it is marked, and a superseded payment's never is: its own key on the refund says it went.
+      const paid = pieces.flatMap((piece) => {
+        const madeId = piece.madeRefundId ?? refundOfRequest(listed, refundSliceStripeIdempotencyKey(cardRefundOperationStripeKeyPrefix(row), piece))?.id;
+        const refund = madeId ? recorded.get(madeId) : undefined;
         return !piece.owedAgain && refund !== undefined && refund.stripeRefundId !== whole.id &&
-          refund.paymentTransactionId === piece.paymentTransactionId && refund.amountCents >= piece.amountCents;
+          refund.paymentTransactionId === piece.paymentTransactionId && refund.amountCents >= piece.amountCents ? [refund.stripeRefundId] : [];
       });
-      if (!paid || pieces.length < 2 || pieces.reduce((cents, piece) => cents + piece.amountCents, 0) < former.amountCents) continue;
-      const errorMessage = `Stripe reported the whole ${formatCents(whole.amount, input.format)} refund ${whole.id} for card refund ${row.id} after its split refund was already paid (${pieces.map((piece) => piece.madeRefundId).join(", ")}). The member may have been paid back twice. Check these refunds in Stripe against the booking and agree how to recover any overpayment before paying anything else. The app sent no further refund.`;
+      if (paid.length < pieces.length || pieces.reduce((cents, piece) => cents + piece.amountCents, 0) < former.amountCents) continue;
+      const errorMessage = `Stripe reported the whole ${formatCents(whole.amount, input.format)} refund ${whole.id} for card refund ${row.id} after its split refund was already paid (${paid.join(", ")}). The member may have been paid back twice. Check these refunds in Stripe against the booking and agree how to recover any overpayment before paying anything else. The app sent no further refund.`;
       await sendReplayableAdminAlertOnceEver({
         key: `card-refund-late-whole:${row.id}:${whole.id}`,
         label: "late whole card refund alert",

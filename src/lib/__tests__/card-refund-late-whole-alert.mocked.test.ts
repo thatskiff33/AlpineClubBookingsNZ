@@ -56,6 +56,31 @@ describe("the warning that a whole refund arrived after its split refund was pai
     expect(db.send).toHaveBeenCalledOnce();
   });
 
+  // A superseded payment's rest is never marked, and any row's goes unmarked where Stripe's answer was lost.
+  it.each([
+    ["the row's own prefix", {}, PREFIX],
+    ["a superseded payment's own key", { type: "REFUND_SUPERSEDED_PAYMENT", stripeKeyPrefix: null }, "row-key"],
+  ])("MUTATION: takes an unmarked rest as paid by the refund under its present key, on %s", async (_whose, over, prefix) => {
+    const from = { ...former, stripeKey: `${prefix}_charge-1_8000` };
+    const [paid, unmarked] = [{ ...hand, cutFrom: [from] }, { ...rest, madeRefundId: undefined, cutFrom: [from] }];
+    const sent = (stripeKey: string, more: Partial<Stripe.Refund> = {}) => whole({ id: "re_rest", amount: 3_000, metadata: { [REFUND_SLICE_KEY_METADATA]: stripeKey }, ...more });
+    const late = whole({ metadata: { [REFUND_SLICE_KEY_METADATA]: from.stripeKey } });
+    db.rows.mockResolvedValue([{ ...row([paid, unmarked]), ...over }]);
+    await run([late, sent(`${prefix}_charge-1_3000`, { status: "failed" })]);
+    await run([late, sent("other_row_charge-1_3000")]);
+    expect(db.send).not.toHaveBeenCalled();
+    await run([late, sent(`${prefix}_charge-1_3000`)]);
+    expect(db.send).toHaveBeenCalledOnce();
+    expect(db.send.mock.calls[0]![0].alert.errorMessage).toContain("(re_hand, re_rest)");
+  });
+
+  it("MUTATION: warns where one hand-made refund on another charge paid the whole debt", async () => {
+    db.rows.mockResolvedValue([row([{ ...hand, paymentTransactionId: "charge-2", amountCents: 8_000 }])]);
+    db.refunds.mockResolvedValue([recorded("re_hand", 8_000, { paymentTransactionId: "charge-2" }), ledger[2]!]);
+    await run();
+    expect(db.send).toHaveBeenCalledOnce();
+  });
+
   it("reads nothing when Stripe lists no refund that moved money", async () => {
     await run([whole({ status: "failed" })]);
     expect(db.rows).not.toHaveBeenCalled();
@@ -83,7 +108,7 @@ describe("the warning that a whole refund arrived after its split refund was pai
     ["the whole itself stands on a piece", [hand, { ...rest, madeRefundId: "re_whole" }], ledger, whole()],
     ["a piece's refund was made on another charge", [hand, rest], [ledger[0]!, recorded("re_rest", 3_000, { paymentTransactionId: "charge-2" }), ledger[2]!], whole()],
     ["a piece's refund was short", [hand, rest], [ledger[0]!, recorded("re_rest", 2_999), ledger[2]!], whole()],
-    ["only one piece is left", [hand], ledger, whole()],
+    ["the one piece does not reach the whole", [hand], ledger, whole()],
     ["the pieces do not reach the whole", [hand, { ...rest, amountCents: 2_999 }], ledger, whole()],
   ])("says nothing when %s", async (_name, plan, refunds, refund) => {
     db.rows.mockResolvedValue([row(plan)]);
