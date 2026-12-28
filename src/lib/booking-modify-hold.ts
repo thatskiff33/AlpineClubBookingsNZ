@@ -99,7 +99,7 @@ export async function resolveEditedBookingHold(
     return { newStatus, newNonMemberHoldUntil, clearDraftExpiresAt };
   }
 
-  // One parked from any other status holds no beds to keep, so it gets no
+  // One parked from any other status holds no beds by that status, so it gets no
   // deadline: `wasParkedAsUnpaidApprovedRequest` reads that at its release.
   if (booking.originBookingRequest && newStatus === BookingStatus.AWAITING_REVIEW) {
     return { newStatus, newNonMemberHoldUntil: null, clearDraftExpiresAt };
