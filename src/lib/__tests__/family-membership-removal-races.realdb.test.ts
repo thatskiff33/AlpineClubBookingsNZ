@@ -690,12 +690,14 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       return async () => expect(await claim()).toMatchObject({ ok: true });
     },
   };
+  // A cancelled or erased adult cannot be the child's email contact, so the
+  // later approval is refused with that answer. A deactivated one still can.
+  const NO_CONTACT = "This parent has no email address the club can send to";
   const CROSSINGS: Array<{ remover: keyof typeof MEMBER_ROW_FIRST; join: keyof typeof JOINS; refusedAfter?: string }> = [
     { remover: "an approved membership cancellation", join: "a link of their dependant to a second parent" },
-    // Once the adult is out they cannot be the child's email contact: an answer, not a conflict.
-    ...(["an approved membership cancellation", "a bulk deactivation", "an approved account deletion"] as const).map((remover) => ({
-      remover, join: "an approved request for their child" as const, refusedAfter: "This parent has no email address the club can send to",
-    })),
+    { remover: "an approved membership cancellation", join: "an approved request for their child", refusedAfter: NO_CONTACT },
+    { remover: "a bulk deactivation", join: "an approved request for their child" },
+    { remover: "an approved account deletion", join: "an approved request for their child", refusedAfter: NO_CONTACT },
     { remover: "a bulk deactivation", join: "a claim of an invitation they sent" },
     { remover: "an approved account deletion", join: "a claim of an invitation they sent" },
   ];
