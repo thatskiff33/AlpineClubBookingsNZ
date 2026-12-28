@@ -3,7 +3,7 @@ import { GroupBookingStatus } from "@prisma/client";
 import { NextRequest } from "next/server";
 
 /** #5240: the saved-card capture's "not yet settled" flag, written by the adoption's settle. */
-const mockAlertCooldownUpsert = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<object>>(async () => ({})));
+const mockAlertCooldownCreateMany = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<object>>(async () => ({})));
 
 const {
   mockConstructWebhookEvent,
@@ -355,7 +355,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     // #5240: the adoption's "captured, not yet settled" flag.
     alertCooldown: {
-      upsert: (...args: unknown[]) => mockAlertCooldownUpsert(...args),
+      createMany: (...args: unknown[]) => mockAlertCooldownCreateMany(...args),
     },
     $transaction: (...args: unknown[]) => mockTransaction(...args),
   },
@@ -456,7 +456,9 @@ vi.mock("@/lib/email", () => ({
     mockSendAdminLateCaptureHeldAlert(...args),
 }));
 
-vi.mock("@/lib/alert-cooldown", () => ({
+vi.mock("@/lib/alert-cooldown", async (importOriginal) => ({
+  // The adoption's flag goes through the real writer, over the store above.
+  writeAlertMarker: ((await importOriginal()) as typeof import("@/lib/alert-cooldown")).writeAlertMarker,
   // #3635: the held late-capture alert claims through `sendAdminAlertOnceEver`.
   ALERT_ONCE_EVER_WINDOW_MS: 36_500 * 86_400_000,
   ALERT_NOBODY_ELIGIBLE_RETRY_MS: 86_400_000,
@@ -735,7 +737,7 @@ describe("Stripe webhook Xero alerting", () => {
       owesPaidConfirmation: true,
     });
     // #5240: found by its intent, not adopted - this delivery wrote no capture, so flags none.
-    expect(mockAlertCooldownUpsert).not.toHaveBeenCalled();
+    expect(mockAlertCooldownCreateMany).not.toHaveBeenCalled();
     expect(mockNotifyXeroSyncError).toHaveBeenCalledWith({
       errorType: "INVOICE_CREATION",
       operation: "Queue invoice for booking booking-1",
@@ -1693,8 +1695,8 @@ describe("Stripe webhook Xero alerting", () => {
       // #5240: the adoption flags the capture as new money before the settle,
       // which consumes the flag - a paid booking keeps and alerts it, never a replay.
       const flagKey = "saved-card-capture-unsettled:pi_lost";
-      expect(mockAlertCooldownUpsert).toHaveBeenCalledWith({ where: { key: flagKey }, create: { key: flagKey, lastAlertedAt: expect.any(Date) }, update: {} });
-      expect(mockAlertCooldownUpsert.mock.invocationCallOrder[0]).toBeLessThan(mockMarkBookingPaymentSucceeded.mock.invocationCallOrder[0]!);
+      expect(mockAlertCooldownCreateMany).toHaveBeenCalledWith({ data: [{ key: flagKey, lastAlertedAt: expect.any(Date) }], skipDuplicates: true });
+      expect(mockAlertCooldownCreateMany.mock.invocationCallOrder[0]).toBeLessThan(mockMarkBookingPaymentSucceeded.mock.invocationCallOrder[0]!);
     });
 
     it("payment_intent.payment_failed for an unknown intent: the attempt row is adopted and ends FAILED now, rather than sitting PENDING until its key expires", async () => {

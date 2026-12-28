@@ -20,6 +20,7 @@
  * the intent and `lastAlertedAt` is when the capture was written.
  */
 import type { Prisma } from "@prisma/client";
+import { writeAlertMarker } from "@/lib/alert-cooldown";
 import type { DuplicateCaptureKeptReason } from "@/lib/duplicate-capture-kept-note";
 
 export const UNSETTLED_CAPTURE_PREFIX = "saved-card-capture-unsettled:";
@@ -35,8 +36,7 @@ function unsettledCaptureKey(paymentIntentId: string): string {
 
 /** Inside the transaction that wrote the capture SUCCEEDED over a row that held none. */
 export async function recordCaptureAwaitingSettle(tx: FlagStore, paymentIntentId: string, now: Date = new Date()): Promise<void> {
-  const key = unsettledCaptureKey(paymentIntentId);
-  await tx.alertCooldown.upsert({ where: { key }, create: { key, lastAlertedAt: now }, update: {} });
+  await writeAlertMarker({ key: unsettledCaptureKey(paymentIntentId), now, store: tx });
 }
 
 /**

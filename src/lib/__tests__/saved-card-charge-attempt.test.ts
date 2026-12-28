@@ -70,7 +70,7 @@ const { ledger, mocks } = vi.hoisted(() => {
     rows,
     unsettledFlags,
     alertCooldown: {
-      upsert: vi.fn(async (args: { where: { key: string } }) => void unsettledFlags.add(args.where.key)),
+      createMany: vi.fn(async (args: { data: Array<{ key: string }> }) => void args.data.forEach((row) => unsettledFlags.add(row.key))),
     },
     // #4217: the settle locks the Payment row first (`lockPaymentForRefundedTotal`),
     // in a short transaction of its own on the root client - which this ledger
