@@ -1,10 +1,6 @@
 /**
  * ALP-1096: a finished race-harness suite keeps no Prisma client alive.
- *
- * The first block pins `releaseOnDisconnect`. The census below it keeps the
- * harness's suites using it: one that builds a bare client holds about 33 MB of
- * the shared process for the rest of the run, and nothing else would say so
- * until the harness ran out of memory again.
+ * Check the same protocol group now that each file runs on its own.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -13,13 +9,12 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { importedTestFiles } from "./helpers/imported-test-files";
+import { protocolProofs } from "./helpers/race-proof-files";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { TYPE_ARGUMENTS } from "./support/prisma-client-construction";
-import { stripComments, stripCommentsAndStrings } from "./support/strip-comments";
+import { stripCommentsAndStrings } from "./support/strip-comments";
 
 const TESTS = "src/lib/__tests__";
-const HARNESS = `${TESTS}/concurrency-lock-races.realdb.test.ts`;
 const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
 
 class FakeClient {
@@ -95,11 +90,10 @@ function clientsBuilt(source: string): [number, number] {
 }
 
 describe("the race harness's own clients", () => {
-  const harness = read(HARNESS);
-  const suites = [HARNESS, ...importedTestFiles(HARNESS, stripComments(harness))];
+  const suites = protocolProofs;
   const built = suites.map((file) => ({ file, clients: clientsBuilt(read(file)) }));
 
-  it("reads the suites the harness imports, and the clients they build", () => {
+  it("reads the former protocol suites, and the clients they build", () => {
     expect(suites).toContain(`${TESTS}/lodge-admission-races.realdb.test.ts`);
     expect(built.find(({ file }) => file === `${TESTS}/lodge-admission-races.realdb.test.ts`)?.clients).toEqual([2, 2]);
     expect(clientsBuilt("const a = new PrismaClient({}); // releaseOnDisconnect(new PrismaClient({}))")).toEqual([1, 0]);

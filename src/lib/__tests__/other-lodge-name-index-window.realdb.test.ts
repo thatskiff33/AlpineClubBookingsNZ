@@ -18,7 +18,7 @@
  * The committed SQL files run byte-for-byte, in a scratch schema this suite
  * creates and drops, over a minimal "OtherLodge" with the pre-PR name index.
  * Off by default; it reads only the guarded disposable race database
- * (`assertSafeRaceDbUrl`), and hosted CI reaches it through the race harness.
+ * (`assertSafeRaceDbUrl`), and hosted CI runs it in a real-PostgreSQL shard.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";

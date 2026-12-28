@@ -23,8 +23,8 @@ import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-dou
  * closed its card refund: the debt is owed once, on a row of its own, in the app's figure and in the journal, and
  * nothing is sent.
  *
- * It reuses the disposable loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions (#1881), which
- * imports this file so CI reaches it. DATABASE_URL must point at it before any import builds the Prisma client.
+ * It reuses the disposable loopback PostgreSQL the shard provisions (#1881).
+ * DATABASE_URL must point at it before any import builds the Prisma client.
  */
 vi.hoisted(() => {
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
@@ -52,9 +52,6 @@ let refundCreatedSeconds = 0;
 let db: PrismaClient;
 /** Its own client, so the row it holds is never one the raced writers' pool could be waiting to borrow a connection for. */
 let holderClient: PrismaClient;
-// Loaded in `beforeAll`, never at the top of the file. The harness imports many suites into one module graph: a module
-// loaded while it is still importing them keeps the doubles registered so far, so a later suite's double, or a spy set
-// on it, is missed (Stripe's, and `member-money/internal/hand-backs`, which `doors` re-exports).
 let doors: typeof import("@/lib/member-money/doors");
 let officer: typeof import("@/lib/card-refund-dashboard-answer-officer");
 let store: typeof import("@/lib/card-refund-dashboard-answer-store");

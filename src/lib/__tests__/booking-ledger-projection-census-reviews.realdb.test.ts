@@ -17,9 +17,9 @@
  * `AMBIGUOUS_REVIEW_GIVE_BACK`, and a deleted line must make the owner's
  * sign-off stale.
  *
- * Skipped unless `RUN_CONCURRENCY_RACE_TESTS=1`; it reuses the guarded,
- * disposable loopback PostgreSQL of `booking-ledger-projection-census.realdb.test.ts`,
- * which imports this file, and cleans its own `race-3583r-` fixtures.
+ * Skipped unless `RUN_CONCURRENCY_RACE_TESTS=1`; it uses its shard's
+ * guarded, disposable loopback PostgreSQL and cleans its own
+ * `race-3583r-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

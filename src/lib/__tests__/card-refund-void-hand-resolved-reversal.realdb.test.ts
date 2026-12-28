@@ -20,9 +20,8 @@
  *   nothing is raised by itself.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-1102-`
- * fixtures. No Stripe or Xero call is made.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-1102-` fixtures. No Stripe or Xero call is made.
  */
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -65,7 +64,7 @@ let f: CardRefundVoidRaceFixture;
     });
 
     beforeEach(async () => {
-      // The race harness runs many suites in one file, and one before this leaves the clock half a second on.
+      // A case before this one can leave the clock moved on.
       vi.setSystemTime(FROZEN_AT);
       await f.clear();
       await f.prisma.auditLog.deleteMany({ where: { memberId: OFFICER_ID } });

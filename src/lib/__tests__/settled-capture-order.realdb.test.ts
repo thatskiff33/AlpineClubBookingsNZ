@@ -36,8 +36,7 @@
  *   `EXPECTED_READ`; this proves the rows PostgreSQL returns for it.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it
+ * loopback PostgreSQL the shard provisions (#1881)
  * (`settled-capture-order-realdb-wiring.test.ts` pins the edge); it owns and
  * cleans its own `race-4177-` fixtures. No Stripe call is made: the refund goes
  * to the harness's one shared `@/lib/stripe` double.

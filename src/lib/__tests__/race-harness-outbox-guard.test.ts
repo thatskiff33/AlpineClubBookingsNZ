@@ -23,7 +23,7 @@ describe("race-harness Xero outbox isolation (#4234)", () => {
     const foreign = { id: "leaked-op", localModel: "Payment", localId: "race-3583-bank-appeal-payment", queueType: "ACCOUNT_CREDIT_NOTE" };
     const { store } = storeWith([foreign]);
     await expect(assertNoForeignPendingXeroOperations(store, ["race-3880-payment"]))
-      .rejects.toThrow(`#4234: race-harness suites leaked PENDING Xero operations; clean them in the owning suite's teardown: ${JSON.stringify([foreign])}`);
+      .rejects.toThrow(`#4234: PENDING Xero operations were left on this database, by this file or an earlier one in its shard (see localId); clean them in the owning suite's teardown: ${JSON.stringify([foreign])}`);
   });
 
   it("allows exact owned pending ids inside a suite, but not at the final boundary", async () => {

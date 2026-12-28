@@ -37,7 +37,7 @@
  * OFF by default, like every `*.realdb.test.ts`: it runs only with
  * `RUN_CONCURRENCY_RACE_TESTS=1` against `CONCURRENCY_RACE_DATABASE_URL`
  * (loopback, port 55442+, the `concurrency_race_1881` marker), and hosted CI
- * runs it through the import in `concurrency-lock-races.realdb.test.ts`.
+ * runs it in a PostgreSQL shard.
  *
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
@@ -75,8 +75,8 @@ let observerClient: PrismaClient;
 const keys: string[] = [];
 /**
  * The account key needs an auth secret. This suite sets one only when none is
- * present and puts the variable back as it found it in `afterAll`: the race
- * harness imports it beside forty other suites and fails any that leaves
+ * present and puts the variable back as it found it in `afterAll`: the
+ * teardown guard fails a file that leaves
  * `process.env` changed (#4107, `support/race-harness-env-guard.ts`).
  */
 const savedAuthSecret: { saved: boolean; value: string | undefined } = {

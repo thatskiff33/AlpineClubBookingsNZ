@@ -41,10 +41,9 @@ import { realdbFilesToRun } from "./realdb-files.mjs";
  *    a check that misses that one line is worse than no check at all.
  * 2. **A job that only runs TARGETED files** (`pnpm exec vitest run <path>`) needs full
  *    history only when one of those files reads the repository's own history.
- *    `ci.yml`'s `migration-drift` and `data-migration-verification` jobs are
- *    exactly this shape and are correct as they stand — they run one realdb file
- *    each against a service Postgres and touch no git — so the rule must leave
- *    them passing. Detection here is deliberately conservative: when it cannot
+ *    `data-migration-verification` runs targeted tests without git history.
+ *    `migration-drift` keeps full history for its readers.
+ *    Detection here is deliberately conservative: when it cannot
  *    tell, it does not fail. Rule 1 is the load-bearing half.
  * 3. **A `realdb-all` shard is targeted too** (ALP-1232), though its files reach
  *    Vitest as a shell array. The gate reads the array as the real-PostgreSQL

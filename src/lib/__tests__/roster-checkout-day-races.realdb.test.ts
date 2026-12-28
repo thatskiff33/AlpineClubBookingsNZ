@@ -9,11 +9,10 @@
  * exactly once, and a CONFIRMED row is never silently destroyed.
  *
  * They are OFF by default and a no-op in ordinary CI/local runs: they run only
- * when `RUN_CONCURRENCY_RACE_TESTS=1`, read only `CONCURRENCY_RACE_DATABASE_URL`,
- * and refuse anything that is not a loopback host on port 55442+ with the
- * dedicated `concurrency_race_1881` marker in the database name.
- * `concurrency-lock-races.realdb.test.ts` imports this file so the explicit CI
- * race command picks it up without a workflow change.
+ * when `RUN_CONCURRENCY_RACE_TESTS=1`, read only
+ * `CONCURRENCY_RACE_DATABASE_URL`, and refuse anything that is not a loopback
+ * host on port 55442+ with the dedicated `concurrency_race_1881` marker in the
+ * database name. A PostgreSQL shard runs this file.
  *
  * The date-change side replays the production composition with the production
  * helpers — the sorted `rosterOperationalDayRange` lock set, the tuple writes,

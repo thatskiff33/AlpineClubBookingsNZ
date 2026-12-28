@@ -69,7 +69,7 @@ vi.mock("@/lib/xero-organisation", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-organisation")),
   getXeroConnectedOrganisation: async () => ({ name: connected.name, financialYearEndMonth: null, shortCode: null, baseCurrency: "NZD", readFailure: null }),
 }));
-// On only while this suite runs: the race harness imports it, and other suites there prove the module off.
+// On only while this suite runs.
 const xeroModule = vi.hoisted(() => ({ on: false }));
 vi.mock("@/lib/admin-modules", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/admin-modules");

@@ -37,8 +37,9 @@
  * ALP-1047 (`INV-PAY-135`, `INV-PAY-150`): the block after it proves the capacity race plans its refund on the charge
  * it just captured and no other, past what any other open card refund row owes there.
  *
- * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
- * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp1012-` fixtures.
+ * Ordinary Vitest runs skip the whole file. A PostgreSQL shard runs it and
+ * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own
+ * `race-alp1012-` fixtures.
  */
 import { type PrismaClient } from "@prisma/client";
 import { NextRequest } from "next/server";

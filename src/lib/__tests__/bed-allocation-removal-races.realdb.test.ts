@@ -1,9 +1,7 @@
 /**
  * Real-PostgreSQL serialization proofs for reviewed bed-allocation removal
  * (#2594) and reviewed moves (#2595). Ordinary Vitest runs skip the production-
- * path races. The explicit concurrency job imports this file from
- * concurrency-lock-races.realdb.test.ts after migrating a disposable,
- * loopback-only database.
+ * path races. CI runs them in a required PostgreSQL shard.
  *
  * A third connection holds the exact production global booking lock while the
  * two real writers reach PostgreSQL. The test observes their waiters in

@@ -16,8 +16,7 @@
  * (`netCollectedCardRefundSelect`) and must come out the same both times.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-4284-` fixtures. No provider is called.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

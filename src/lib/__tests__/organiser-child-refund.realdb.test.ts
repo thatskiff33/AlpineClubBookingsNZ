@@ -4,8 +4,7 @@
  *
  * Driven through the real reservation, planner and executor against the
  * migrated schema, with Stripe replaced by an in-memory double handed to the
- * executor's seam (no live provider, no `vi.mock` that could leak into the other
- * suites this harness imports). It proves, across modification -> cancellation
+ * executor's seam (no live provider). It proves, across modification -> cancellation
  * -> recovery with two joiners and partial refunds:
  *
  *  - a reduction's refund is recorded against the child by Stripe's own refund
@@ -51,9 +50,8 @@
  *    later holds back nothing of the one sent again (#6010, `INV-ADDPAY-069`).
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-3653-`
- * fixtures.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-3653-` fixtures.
  */
 import type Stripe from "stripe";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";

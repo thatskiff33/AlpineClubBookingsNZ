@@ -20,8 +20,7 @@
  * the restore is seen waiting behind it, write, and commit.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions,
- * which imports this file so CI reaches it; it cleans its own `race-3911-`
+ * loopback PostgreSQL the shard provisions; it cleans its own `race-3911-`
  * fixtures.
  */
 import type { Prisma } from "@prisma/client";

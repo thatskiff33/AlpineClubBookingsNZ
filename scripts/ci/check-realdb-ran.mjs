@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Fails a real-PostgreSQL CI job when a file it is responsible for did not
-// really run (#4458): a `realdb-all` shard (#5670), or a job that runs a file
-// of its own instead of a shard (`OWN_JOB_FILES`, ALP-1137).
+// really run in its shard (#4458, #5670).
 //
 // A realdb suite skips itself with `describe.skip` when its gate (an env var, a
 // database URL) is unset, and Vitest reports that as a green file. Vitest also
@@ -11,7 +10,7 @@
 // must be in the report, have at least one passing test, and have no skipped,
 // pending or todo test.
 //
-// Usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n> | --job <job id>]
+// Usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n>]
 //   (the file list is `scripts/ci/realdb-files.mjs` with the same arguments,
 //   the one the job ran; a job checked against another list fails on the files
 //   its run never collected)
@@ -58,7 +57,7 @@ export function unexercisedRealdbFiles(report, files, repoRoot = REPO_ROOT) {
 
 function main(reportPath, listArgs) {
   if (!reportPath || reportPath.startsWith("--")) {
-    console.error("usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n> | --job <job id>]");
+    console.error("usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n>]");
     return 2;
   }
   let files;
@@ -71,13 +70,8 @@ function main(reportPath, listArgs) {
   const scope = listArgs.length > 0 ? ` (${listArgs.join(" ")})` : "";
   const problems = unexercisedRealdbFiles(JSON.parse(readFileSync(reportPath, "utf8")), files);
   if (problems.length > 0) {
-    // An own-job file cannot simply be quarantined: the census refuses a file in both places.
-    const otherwise =
-      listArgs[0] === "--job"
-        ? "No shard runs this file, so fix it here. Do not add it to scripts/ci/realdb-quarantine.txt while OWN_JOB_FILES (scripts/ci/realdb-files.mjs) names it. If a suite it imports is what skipped, that suite can be quarantined with its issue once its import is removed"
-        : "Or quarantine it in scripts/ci/realdb-quarantine.txt with its issue";
     console.error(
-      `${problems.length} of ${files.length} real-PostgreSQL files${scope} did not really run. A suite that skips itself reads as green and proves nothing; wire what it needs in the job that ran it (.github/workflows/ci.yml). ${otherwise}.`,
+      `${problems.length} of ${files.length} real-PostgreSQL files${scope} did not really run. A suite that skips itself reads as green and proves nothing; wire what it needs in the job that ran it (.github/workflows/ci.yml).`,
     );
     for (const problem of problems) console.error(`  ${problem}`);
     return 1;

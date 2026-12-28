@@ -26,9 +26,8 @@
  * runner would.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-3854-`
- * fixtures.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-3854-` fixtures.
  */
 import type Stripe from "stripe";
 import type { Invoice } from "xero-node";

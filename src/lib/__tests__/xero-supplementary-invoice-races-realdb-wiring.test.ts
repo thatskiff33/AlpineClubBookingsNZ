@@ -1,23 +1,15 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/**
- * ALP-1125: the real-PostgreSQL proof that a booking change is billed once
- * self-skips without `RUN_CONCURRENCY_RACE_TESTS`, and hosted CI reaches it
- * through the race harness's import and the kept-change list. Lose either and
- * the proof silently becomes a no-op while every suite stays green, so both
- * edges are pinned here, as `xero-subscription-invoice-retry-realdb-wiring.test.ts`
- * pins #3971's.
- */
+/** ALP-1125: the required PostgreSQL shards run these proofs with the race flag set. */
 const REPO_ROOT = resolve(__dirname, "../../..");
 const read = (path: string) => readFileSync(resolve(REPO_ROOT, path), "utf8");
 
 describe("the supplementary invoice races' real-database proof stays wired into CI (ALP-1125)", () => {
-  it("is run against a real database by the race harness and the kept-change list", () => {
-    expect(read("src/lib/__tests__/concurrency-lock-races.realdb.test.ts")).toContain(
-      'import "./xero-supplementary-invoice-races.realdb.test";',
-    );
+  it("is run against a real database by the PostgreSQL shards and the kept-change list", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/xero-supplementary-invoice-races.realdb.test.ts");
     expect(read("scripts/ci/kept-change-realdb.sh")).toMatch(
       /^ {2}src\/lib\/__tests__\/xero-supplementary-invoice-races\.realdb\.test\.ts$/m,
     );

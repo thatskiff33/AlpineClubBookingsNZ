@@ -1,3 +1,4 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 /**
  * #4165 (`INV-SSOT-006`, `INV-OPS-012`): making the audit category filters'
  * action prefixes literal moved no action between categories and changed no
@@ -177,11 +178,8 @@ describe("the audit category filters match their action prefixes literally (#416
     }
   });
 
-  it("stays wired into the race harness CI runs against a real database", () => {
-    // The PostgreSQL proof self-skips without the race flag; hosted CI reaches
-    // it only through the harness's import.
-    const harness = readFileSync(join(process.cwd(), "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
-    expect(harness).toContain('import "./audit-query-exact-prefix.realdb.test";');
+  it("stays wired into the required PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/audit-query-exact-prefix.realdb.test.ts");
     const suite = readFileSync(join(process.cwd(), "src/lib/__tests__/audit-query-exact-prefix.realdb.test.ts"), "utf8");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("is answered by the shared matchesWhere exactly as PostgreSQL answers it");

@@ -271,7 +271,7 @@ async function bookingRows() {
     memberCredit = await import("@/lib/member-credit");
     const xeroQueue = await import("@/lib/xero-booking-edit-settlement");
     const queue = xeroQueue.queueXeroBookingEditSettlement;
-    // Pass-through: the harness imports every suite into one process.
+    // Pass through calls unless the current case installs a double.
     const spy = vi.spyOn(xeroQueue, "queueXeroBookingEditSettlement").mockImplementation((input) => {
       const pending = queue(input);
       if (BOOKING_IDS.includes(input.bookingId)) pendingXeroWork.push(pending);

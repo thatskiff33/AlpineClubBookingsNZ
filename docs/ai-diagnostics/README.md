@@ -396,9 +396,7 @@ The money-safety invariant — that no burst of concurrent reservers can push
   drives the production `reserveDiagnosticsBudget` from two to five genuinely
   concurrent callers against a real Postgres and asserts exactly the budgeted
   number of reservations win and the live-reservation sum never exceeds the
-  budget. It is off by default and runs in CI's `Advisory-lock race protocol` job
-  (`advisory-lock-races`, which `verify` requires) via the guarded
-  `concurrency-lock-races.realdb.test.ts` harness (opt-in
+  budget. It is off by default and runs in a PostgreSQL shard required by `verify` (opt-in
   `RUN_CONCURRENCY_RACE_TESTS=1`, dedicated loopback database), so ordinary
   `pnpm test` never needs a live database.
 
@@ -429,10 +427,8 @@ The money-safety invariant — that no burst of concurrent reservers can push
   rejected by the xid clause with a diagnostic naming the write-before-lock
   ordering. Each was reproduced three times, with no flaky pass.
 
-  `ai-diagnostics-usage.test.ts` additionally pins the wiring itself: the
-  harness import, the CI step that runs it, and the barrier — because the race
-  suite skips itself without the opt-in flag, so an unnoticed unwiring would
-  leave every suite green with the money-safety proof no longer running.
+  `ai-diagnostics-usage.test.ts` pins the barrier and the suite's place in the
+  shard list. The shard fails if the opt-in flag is missing and the suite skips.
 
 ## Delivered capability: the SELECT-only tool substrate (AID-5, #2374)
 

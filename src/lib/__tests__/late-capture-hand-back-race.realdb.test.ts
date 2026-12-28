@@ -30,8 +30,7 @@
  * handed back with no check at all.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-4838-` fixtures. No Stripe call is made: a hand-back sends nothing.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";

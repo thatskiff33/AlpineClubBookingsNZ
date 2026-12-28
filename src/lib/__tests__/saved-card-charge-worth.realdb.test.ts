@@ -16,8 +16,7 @@
  * amount asked) and the session is the harness's one `@/lib/auth` double.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it
+ * loopback PostgreSQL the shard provisions (#1881)
  * (`saved-card-charge-worth-realdb-wiring.test.ts` pins the edge); it owns and
  * cleans its own `race-4357-` fixtures.
  */

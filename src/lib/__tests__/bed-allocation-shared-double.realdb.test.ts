@@ -1,9 +1,6 @@
 /**
  * Real-PostgreSQL proofs for shared DOUBLE beds through the lifecycle
- * auto-allocator (#2656). Ordinary Vitest runs skip these; the explicit
- * concurrency job imports this file from
- * `concurrency-lock-races.realdb.test.ts` after migrating a disposable,
- * loopback-only database.
+ * auto-allocator (#2656). Only the opt-in PostgreSQL shards run these in CI.
  *
  * Why a real database rather than the mocked lifecycle suite: the two dangerous
  * outcomes are both properties of the WRITE, and both depend on real indexes.

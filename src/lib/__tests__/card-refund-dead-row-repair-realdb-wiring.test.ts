@@ -1,22 +1,15 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/**
- * #5268: the real-PostgreSQL proof of the developer's repair of a dead card
- * refund self-skips without `RUN_CONCURRENCY_RACE_TESTS`, and hosted CI reaches
- * it only because the race harness imports it. Lose that import and the proof
- * silently becomes a no-op while every suite stays green - so the edge is
- * pinned here, as `superseded-refund-another-door-hold-realdb-wiring.test.ts`
- * pins #4858's. Sekreton's sandbox runs it by name too.
- */
+/** #5268: the required PostgreSQL shards run these proofs with the race flag set. */
 const REPO_ROOT = resolve(__dirname, "../../..");
 const SUITE = "src/lib/__tests__/card-refund-dead-row-repair.realdb.test.ts";
 
 describe("#5268: the dead card refund repair proof stays wired into CI", () => {
-  it("is imported by the race harness CI runs against a real database, and named in the sandbox's real-database check", () => {
-    const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
-    expect(harness).toContain('import "./card-refund-dead-row-repair.realdb.test";');
+  it("runs in a required PostgreSQL shard, and named in the sandbox's real-database check", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/card-refund-dead-row-repair.realdb.test.ts");
     expect(readFileSync(resolve(REPO_ROOT, "scripts/ci/kept-change-realdb.sh"), "utf8")).toContain(`  ${SUITE}\n`);
     const suite = readFileSync(resolve(REPO_ROOT, SUITE), "utf8");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');

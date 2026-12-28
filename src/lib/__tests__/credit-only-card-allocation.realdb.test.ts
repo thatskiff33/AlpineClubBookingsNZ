@@ -12,11 +12,10 @@
  * slices and their provenance, the REAL guest removal and its give-back (#3809),
  * the REAL deallocation worker, the REAL cancel, and the repair pass. The fake
  * is switched on only inside this describe; outside it every mocked export
- * delegates to the real one, so the shared harness's other suites are unchanged.
+ * delegates to the real one.
  *
- * Envelope: identical to `concurrency-lock-races.realdb.test.ts`, which imports
- * this file; the describe runs ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`, against
- * a loopback database on port 55442+ named with `concurrency_race_1881`.
+ * The describe runs ONLY when `RUN_CONCURRENCY_RACE_TESTS=1`, against a
+ * loopback database on port 55442+ named with `concurrency_race_1881`.
  *
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
@@ -166,8 +165,7 @@ let observerClient: PrismaClient;
  * #4013: the harness says what installation it is, as a deployment must
  * (`INV-CONFIG-003`): a disposable copy, so `non-production`, one of the only
  * two values the declaration accepts. It is declared for this describe alone and
- * put back after it, and the describe that follows fails if it was not, so no
- * suite the shared harness runs later inherits it. Unset until declared.
+ * put back after it, and the describe that follows fails if it was not.
  */
 let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
 
@@ -624,9 +622,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       });
 
       // The route's quote for this exact shape is pinned in
-      // `cancel-preview/__tests__/clipped-mirror-open-hand-back.test.ts`; the route
-      // is not called here because stubbing `@/lib/auth` would replace the session
-      // mock a sibling suite of this shared harness registers for the same path.
+      // `cancel-preview/__tests__/clipped-mirror-open-hand-back.test.ts`.
       const { cancelBooking } = await import("@/lib/booking-cancel");
       const result = await cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "credit");
       expect(result.status).toBe(200);
@@ -860,8 +856,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
 );
 
 // #4013: runs after the describe above has finished, its `afterAll` included,
-// so a declaration that outlived it fails here rather than silently arming
-// whichever suite the shared harness runs next.
+// so a declaration that outlived it fails here.
 (RUN ? describe : describe.skip)("#4013: the #3836 harness puts the environment role back", () => {
   it("leaves APP_ENVIRONMENT_ROLE as it found it, so no later suite inherits the harness's declaration", () => {
     expect(harnessRole, "the harness declared its environment role").toBeDefined();

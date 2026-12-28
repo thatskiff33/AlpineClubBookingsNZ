@@ -1,7 +1,7 @@
 /**
- * Real PostgreSQL proofs for #3271/#3292's cross-table pair-state backstop.
- * Imported by concurrency-lock-races.realdb.test.ts and therefore a no-op
- * unless the guarded disposable race database is explicitly enabled.
+ * Real PostgreSQL proofs for #3271/#3292's cross-table pair-state backstop. Run
+ * by a PostgreSQL shard and a no-op unless the guarded disposable race database
+ * is explicitly enabled.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { Client as PgClient } from "pg";

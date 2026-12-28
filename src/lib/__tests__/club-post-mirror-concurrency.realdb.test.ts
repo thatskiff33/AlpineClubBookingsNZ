@@ -12,8 +12,8 @@
  *
  * Real writers only: `runMirrorSync` and `removeClubPost`, with the central
  * server answered by a stubbed `fetch` (no HTTP leaves this process) and the
- * image files' deletion observed rather than performed. The shared race
- * harness imports this suite; ordinary unit runs skip it. It owns `race-4586-`
+ * image files' deletion observed rather than performed. A PostgreSQL
+ * shard runs this suite; ordinary unit runs skip it. It owns `race-4586-`
  * posts and images and, like the other central-server suites, the singleton
  * settings row and its credentials.
  *

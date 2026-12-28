@@ -17,8 +17,7 @@
  * released.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-3402-` fixtures.
  *
  * To run directly against a throwaway scratch database:
@@ -55,11 +54,7 @@ const BEFORE_ALL_TIMEOUT_MS = 60_000;
 
 /**
  * The two provider calls the raise makes, replaced only while a case installs a
- * hook. Every other suite the #1881 harness imports alongside this file sees the
- * REAL functions, because a `vi.mock` here is registered for the whole harness
- * process and must therefore be a pass-through by default.
- *
- * The one shared double (`support/stripe-race-double.ts`): the LAST file to
+ * hook. Otherwise the double passes calls through to the real functions.
  * register a factory wins, so every realdb file registers this same one.
  */
 vi.mock("@/lib/stripe", async (importOriginal) =>

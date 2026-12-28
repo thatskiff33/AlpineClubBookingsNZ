@@ -19,7 +19,8 @@
  * paper over that. These histories are what production's writers leave.
  *
  * Runs only when `SEED_BOOKING_LEDGER_HISTORY=1`, against a database the race
- * guard accepts; the race harness does not import it, because it keeps its rows.
+ * guard accepts; the shards do not run it, because it keeps its rows
+ * (`scripts/ci/realdb-quarantine.txt`).
  */
 import { describe, expect, it } from "vitest";
 

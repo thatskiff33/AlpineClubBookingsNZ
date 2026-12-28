@@ -232,7 +232,7 @@ Before push: Prisma generation, lint, typecheck (with
 `NODE_OPTIONS=--max-old-space-size=12288`, as CI sets it), focused
 touched/adjacent tests, a mutation check per new guard, `quality:budget`,
 `ci:fast-censuses`, docs linkcheck for docs, knip for file/export changes. Then push a draft PR. CI owns the full `pnpm test`, build,
-migration-drift and race-protocol, E2E, static/secret/dependency, and container gates. Run a full
+migration-drift and real-database, E2E, static/secret/dependency, and container gates. Run a full
 suite locally only to diagnose a CI failure or when CI is unavailable, and
 record the reason and result in the PR.
 
@@ -281,7 +281,7 @@ local `main`. Off CI, `docs:indexcheck` reads a change's one notes file;
 several need `DOC_INDEX_HEAD_BRANCH`
 ([`pr-notes/README.md`](../../pr-notes/README.md)).
 On GitHub, four `realdb-all` shards run every realdb file except quarantined
-ones and the race protocol, which has its own job, all with no-skip checks;
+ones, each once, with no-skip checks;
 required `verify` fails unless all passed (#4907).
 
 ## Checking `main` after a merge

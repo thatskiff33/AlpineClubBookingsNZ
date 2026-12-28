@@ -124,8 +124,8 @@ let harnessRole: { restore: () => void } | undefined;
   () => {
     /**
      * The sweep, scoped to this suite (#5433 PR 4, round 2, item 5): its own two
-     * kinds, and only markers whose booking is one of its own. The real-database
-     * job runs every file in one process with no file-parallelism limit, so a
+     * kinds, and only markers whose booking is one of its own. Files in a
+     * shard share a database even though they take turns, so a
      * default drain could claim another suite's markers, or run another kind's
      * recovery on another suite's bookings.
      */

@@ -1,25 +1,14 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/**
- * #4316 (`INV-ADDPAY-044`): the real-PostgreSQL proof that an edit's
- * after-commit mint never leaves a live ask on a booking cancelled in the gap
- * self-skips without `RUN_CONCURRENCY_RACE_TESTS`, and hosted CI reaches it
- * only because the race harness imports it. Lose that import and the proof
- * silently becomes a no-op while every suite stays green - so the edge is
- * pinned here, as `superseded-intent-card-doors-realdb-wiring.test.ts` pins
- * #4300's.
- */
+/** #4316: the required PostgreSQL shards run these proofs with the race flag set. */
 const REPO_ROOT = resolve(__dirname, "../../..");
 
 describe("INV-ADDPAY-044: the ended-booking mint race proof stays wired into CI (#4316)", () => {
-  it("is imported by the race harness CI runs against a real database", () => {
-    const harness = readFileSync(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-      "utf8",
-    );
-    expect(harness).toContain('import "./ended-booking-ask-mint-race.realdb.test";');
+  it("runs in a required PostgreSQL shard", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/ended-booking-ask-mint-race.realdb.test.ts");
     const suite = readFileSync(
       resolve(REPO_ROOT, "src/lib/__tests__/ended-booking-ask-mint-race.realdb.test.ts"),
       "utf8",

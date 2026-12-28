@@ -14,9 +14,8 @@
  * match nothing, and that case fails first.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL that `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so hosted CI reaches it, and it cleans its
- * own `race-4146-` fixtures.
+ * loopback PostgreSQL that the shard provisions (#1881), and it cleans its own
+ * `race-4146-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

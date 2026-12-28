@@ -30,8 +30,7 @@
  * the real cancel: it is in the detail, so nothing is added for it.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions,
- * which imports this file so CI reaches it; it cleans its own `race-5289d-`
+ * loopback PostgreSQL the shard provisions; it cleans its own `race-5289d-`
  * fixtures.
  */
 import type { Invoice } from "xero-node";

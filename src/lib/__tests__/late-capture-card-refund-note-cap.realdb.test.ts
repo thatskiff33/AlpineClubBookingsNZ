@@ -24,9 +24,9 @@
  * before #4383, left queued - rows in the enqueue's own shape and key.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it, as does `scripts/ci/kept-change-realdb.sh`;
- * it owns and cleans its own `race-5343-` fixtures.
+ * loopback PostgreSQL the shard provisions, as does
+ * `scripts/ci/kept-change-realdb.sh`; it owns and cleans its own `race-5343-`
+ * fixtures.
  */
 import type Stripe from "stripe";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

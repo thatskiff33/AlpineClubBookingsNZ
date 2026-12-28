@@ -16,8 +16,7 @@
  * the `refund-ledger-divergence` alerts the bank-transfer floor sends.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions,
- * which imports this file so CI reaches it; it cleans its own `race-4449a-`
+ * loopback PostgreSQL the shard provisions; it cleans its own `race-4449a-`
  * fixtures.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

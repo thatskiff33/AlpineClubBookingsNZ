@@ -14,8 +14,9 @@
  * reserved cents, and every refund go back once with nothing left owed. #5997 review F2: a #2700 hand-back of the
  * same capture, marked paid back in that window, is refused rather than landing on the kept primary charge.
  *
- * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
- * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp1054-` fixtures.
+ * Ordinary Vitest runs skip the whole file. A PostgreSQL shard runs it and
+ * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own
+ * `race-alp1054-` fixtures.
  */
 import { type PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";

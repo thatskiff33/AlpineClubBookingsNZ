@@ -8,8 +8,7 @@
  * under the real locks and post-lock re-read.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it cleans its own
  * uniquely-namespaced `race-4661-` fixtures.
  */
 import { Role, type PrismaClient } from "@prisma/client";
@@ -266,7 +265,7 @@ async function theEdit() {
     editSettlement = await import("@/lib/xero-booking-edit-settlement");
     amountOwed = await import("@/lib/booking-amount-owed");
     const queue = editSettlement.queueXeroBookingEditSettlement;
-    // Pass-through: the harness imports every suite into one process.
+    // Pass through calls unless the current case installs a double.
     const spy = vi.spyOn(editSettlement, "queueXeroBookingEditSettlement").mockImplementation((input) => {
       const pending = queue(input);
       if (input.bookingId === BOOKING_ID) {

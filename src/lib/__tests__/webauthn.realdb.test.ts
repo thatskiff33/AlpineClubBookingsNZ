@@ -8,7 +8,7 @@
  *
  * OFF unless `RUN_CONCURRENCY_RACE_TESTS=1`, and only against
  * `CONCURRENCY_RACE_DATABASE_URL` (loopback, port 55442+, the
- * `concurrency_race_1881` marker). The race harness imports this file.
+ * `concurrency_race_1881` marker). A PostgreSQL shard runs this file.
  */
 import { randomUUID } from "node:crypto";
 

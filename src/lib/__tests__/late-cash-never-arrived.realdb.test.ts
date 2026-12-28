@@ -13,11 +13,10 @@
  * Every overlap here is proven: one side is held on the Payment row, and the other
  * is seen queued behind it (`pg_blocking_pids`) before the first goes on.
  *
- * No provider is called: the alerts are spied on, and so is the reading of the invoice
- * after a close, which delivers what a test says Xero lists then. Ordinary Vitest runs skip the
- * whole file. The race harness (`concurrency-lock-races.realdb.test.ts`) imports it
- * and runs it against a disposable loopback PostgreSQL; it cleans its own
- * `race-1136-` fixtures.
+ * No provider is called: the alerts are spied on, and so is the reading of the
+ * invoice after a close, which delivers what a test says Xero lists then.
+ * Ordinary Vitest runs skip the whole file. A PostgreSQL shard runs it against
+ * a disposable loopback PostgreSQL; it cleans its own `race-1136-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";
 import { NextRequest } from "next/server";

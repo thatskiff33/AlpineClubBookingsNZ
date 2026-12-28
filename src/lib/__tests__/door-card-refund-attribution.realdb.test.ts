@@ -11,8 +11,9 @@
  * third appeal is approved that the club cannot pay. Each case holds the door's Stripe call, raises the equal
  * appeal, releases the door, and reads the cap and the next approval while the appeal's own refund is still held.
  *
- * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
- * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp1006-` fixtures.
+ * Ordinary Vitest runs skip the whole file. A PostgreSQL shard runs it and
+ * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own
+ * `race-alp1006-` fixtures.
  */
 import { Role, type PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";

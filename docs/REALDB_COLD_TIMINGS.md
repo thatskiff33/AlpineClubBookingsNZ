@@ -102,9 +102,9 @@ No test ran past 80% of its own limit, so no file's own limit needed raising.
 
 ## Not fully measured here
 
-- **`concurrency-lock-races`, the race harness that imports many suites.**
-  It has not finished cold and alone in a sandbox, so its full row is still
-  missing; CI's protocol job runs it in about 9 minutes.
+- **`concurrency-lock-races`, which then imported many suites.** Since #5679
+  it runs only its own tests, so what follows describes the old file; its next
+  row comes from the next full re-measure.
   - *First run (8 GB sandbox, Node's default heap of about 2 GB):* the test
     worker ran out of V8 heap after 936 of its 1,956 tests had passed, at
     145 s, on two runs (`[vitest-pool]: Worker forks emitted error`).
@@ -159,8 +159,10 @@ No test ran past 80% of its own limit, so no file's own limit needed raising.
   protocol report about the protocol's own time.
 - 25 Dec 2026 (ALP-1137): over ten PR runs shard 3's job took 15.5 to 23.8
   minutes and each other shard's median was under 12, because shard 3 also ran
-  `concurrency-lock-races`. No shard runs that file any more; the "Advisory-lock
-  race protocol" job does.
+  `concurrency-lock-races`. That file then moved to a job of its own.
+- 28 Dec 2026 (#5679): that job is gone. The file no longer imports other
+  suites and runs in a shard again. The four shards took 9.8 to 15.8 minutes on
+  the first run.
 
 ## Sizing
 
@@ -174,8 +176,8 @@ or 14 hung hooks can exhaust the job before Vitest reports them.
 
 `concurrency-lock-races` sets a 15 s describe limit for the trusted induction
 table-lock protocol and explicit 60 s limits on a `beforeAll` and an `afterAll`.
-Imported suites keep their explicit limits too. The policy applies where there
-is no override; the incomplete runs do not establish its headroom for this file.
+The policy applies where there is no override; the incomplete runs do not
+establish its headroom for this file.
 
 Explicit limits win even below the policy; a suite needing longer states its
 own limit. The script prints a marker with the measured default-test and raw

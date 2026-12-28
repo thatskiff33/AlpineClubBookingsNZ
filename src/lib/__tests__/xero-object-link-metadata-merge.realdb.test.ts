@@ -13,9 +13,8 @@
  * across stored and incoming shapes the callers send.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-4445-`
- * links (no foreign key, so no other fixture).
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-4445-` links (no foreign key, so no other fixture).
  */
 import type { Prisma } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
