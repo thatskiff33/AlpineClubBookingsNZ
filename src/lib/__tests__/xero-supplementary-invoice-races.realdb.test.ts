@@ -1480,6 +1480,19 @@ function latch() {
           expect(alone).toEqual([expect.objectContaining({ details: expect.stringMatching(/an officer marked .*Look in Xero first/i) })]);
         });
 
+        it("MUTATION: the $30.00 waits on an invoice of its own: the $90.00 cannot be resolved until it is sent", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+          const share = await settleShare(bookingId, anchor, 3_000);
+          const [queued] = await attemptsOn(share.taskId);
+
+          expect(await press.Resolve(row)).toEqual({ status: 409, error: expect.stringContaining(`(operation ${queued!.id})`) });
+          expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row } })).toMatchObject({ manuallyResolvedAt: null });
+
+          expect(await billedAfter(anchor, share)).toEqual([3_000]);
+          expect(await press.Resolve(row)).toEqual(MARKED);
+        });
+
         it("the same with no mark: the $120.00 is billed on the change's one invoice", async () => {
           const { bookingId, anchor } = await refusedNinety();
           const share = await settleShare(bookingId, anchor, 3_000);

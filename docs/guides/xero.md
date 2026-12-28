@@ -1483,15 +1483,20 @@ of its own, only where all of these are right:
 - those amounts come to exactly what the change bills before the new amount.
 
 For example, Xero refuses a $90 invoice. You raise the $90 by hand and mark the
-operation. A $30 amount settles later, so the change now bills $120. The app
+operation non-replayable. A $30 amount settles later, so the change now bills $120. The app
 sends one invoice, for $30.
 
 In every other case it sends nothing and records the new amount for an officer in
 the booking's history. The entry says that an earlier part was marked. Look in
 Xero first for what was billed by hand, then raise only what is missing.
 
-An invoice already queued when you press the mark is not changed by it. So look
-in Xero again after any later amount on that change settles.
+After **Resolve (fixed in Xero)** on the change's own invoice, the app refuses a
+later review of that change as money owed, and says to collect that amount another
+way. It also refuses to resolve while any invoice for the change is queued or being
+sent, one for a later amount included.
+
+An invoice already queued when you press **Mark non-replayable** is not changed by
+it. So look in Xero again after any later amount on that change settles.
 
 **When the app asks Xero again by itself.** Where Xero never answered, and
 another amount on the same change settles within 5 minutes, the app asks Xero

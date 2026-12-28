@@ -37,11 +37,14 @@ const requestsOf = (attempts: SupplementaryInvoiceAttempts) =>
     return requests;
   }, []);
 
+/** An officer's mark on a request, either way. */
+const markOn = (request: XeroSyncOperation[]) => markedMadeByHand(request, undefined, new Date(0)) ?? markedNonReplayable(request[0]!, request);
+
 /** The attempt an officer marked, either way, of a request with no invoice standing in Xero. Where one stands, the app billed it. */
 function officerMarkedAttempt(attempts: SupplementaryInvoiceAttempts): XeroSyncOperation | undefined {
   for (const request of requestsOf(attempts)) {
     if (request.some(attempts.standsInXero)) continue;
-    const marked = markedMadeByHand(request, undefined, new Date(0)) ?? markedNonReplayable(request[0]!, request);
+    const marked = markOn(request);
     if (marked) return marked;
   }
   return undefined;
@@ -65,8 +68,7 @@ function accountedCentsOf(attempts: SupplementaryInvoiceAttempts, anchor: { loca
     if (!standing && request.some(reachedXero)) return null;
     const active = request.some(isActiveAttempt);
     if (active && anchor.localModel !== "ManualRefundTask") return null;
-    const marked = Boolean(markedMadeByHand(request, undefined, new Date(0)) ?? markedNonReplayable(request[0]!, request));
-    if (!standing && !active && !marked) {
+    if (!standing && !active && !markOn(request)) {
       if (request.some((row) => row.status === "FAILED")) return null;
       continue; // Withdrawn, waived or with nothing to bill: it bills nothing.
     }
@@ -84,6 +86,12 @@ async function shareTaskIds(tx: Prisma.TransactionClient, changeIds: readonly st
     select: editReviewChargeShareTaskSelect,
   });
   return tasks.filter((task) => changeIds.includes(parseEditFinancialReviewContext(task.reviewContext)?.bookingModificationId ?? "")).map((task) => task.id);
+}
+
+/** Every attempt to bill a settled share of `changeIds` on an invoice of its own; null where there is none. */
+export async function readShareInvoiceAttempts(tx: Prisma.TransactionClient, changeIds: readonly string[]): Promise<SupplementaryInvoiceAttempts | null> {
+  const taskIds = await shareTaskIds(tx, changeIds);
+  return taskIds.length > 0 ? readSupplementaryInvoiceAttempts(tx, { localModel: "ManualRefundTask", changeIds: taskIds }) : null;
 }
 
 /** The booking change a share's own invoice belongs to: its key stands over the marks on that invoice too. */
@@ -111,8 +119,7 @@ export async function readOfficerMarkedMoney(
   attempts?: SupplementaryInvoiceAttempts,
 ): Promise<OfficerMarkedMoney | null> {
   const own = attempts ?? (await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds }));
-  const taskIds = localModel === "BookingModification" ? await shareTaskIds(tx, changeIds) : [];
-  const shares = taskIds.length > 0 ? await readSupplementaryInvoiceAttempts(tx, { localModel: "ManualRefundTask", changeIds: taskIds }) : null;
+  const shares = localModel === "BookingModification" ? await readShareInvoiceAttempts(tx, changeIds) : null;
   const marked = officerMarkedAttempt(own) ?? (shares ? officerMarkedAttempt(shares) : undefined);
   if (!marked) return null;
 

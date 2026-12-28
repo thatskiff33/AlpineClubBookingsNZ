@@ -23,7 +23,10 @@ vi.mock("@/lib/prisma", () => {
       findMany: async ({ where }: { where: { operationType: string; correlationKey: { in: string[] } } }) =>
         world.requeues.filter((row) => row.operationType === where.operationType && where.correlationKey.in.includes(row.correlationKey as string)).map((row) => ({ ...row })),
     },
-    manualRefundTask: { findUnique: async ({ where }: { where: { id: string } }) => ({ reviewContext: where.id === "share-1" ? shareOf("edit-1") : null }) },
+    manualRefundTask: {
+      findMany: async () => [{ id: "share-1", reviewContext: shareOf("edit-1") }, { id: "share-9", reviewContext: shareOf("edit-9") }],
+      findUnique: async ({ where }: { where: { id: string } }) => ({ reviewContext: where.id === "share-1" ? shareOf("edit-1") : null }),
+    },
   };
   return { prisma: { ...tx, $transaction: async (run: (client: typeof tx) => Promise<unknown>) => { const answer = await run(tx); world.committed(); return answer; } } };
 });
@@ -77,7 +80,8 @@ it.each(both)("MUTATION: %s takes the keys of every change the invoice bills, wr
   const row = attempt("combined", { requestPayload: primaryInvoiceGapPayload({ coveredCaptures: [], billedChangeIds: ["edit-1", "edit-2"] }) as never });
   await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
   expect(world.lock).toHaveBeenCalledWith(expect.anything(), { bookingId: "", billedChangeIds: ["edit-1", "edit-2"], mayRecordUnnamedCapture: false });
-  expect(world.steps.slice(-4)).toEqual(["look", "keys", "write", "look"]);
+  // A look at the shares' own invoices follows the look at the change's.
+  expect(world.steps.filter((step, at) => step !== world.steps[at - 1]).slice(-4)).toEqual(["look", "keys", "write", "look"]);
   expect(world.committed).toHaveBeenCalledTimes(1);
 });
 
@@ -112,6 +116,16 @@ describe("a send that may still go", () => {
     attempt("larger", { status: "RUNNING", correlationKey: "one-twenty" });
     await expect(mark(row, "one-request")).resolves.toEqual({ outcome: "marked" });
     await expect(mark(row, "made-by-hand")).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "larger" } });
+  });
+
+  it("MUTATION: a share of the same change on an invoice of its own stops only a resolve, and another change's share stops neither (ALP-1225)", async () => {
+    // No key of its own, so only what the mark says keeps the share out of `one-request`.
+    const row = attempt("clicked", { correlationKey: null });
+    attempt("other-share", { status: "PENDING", localModel: "ManualRefundTask", localId: "share-9" });
+    for (const says of both) await expect(mark(row, says)).resolves.toEqual({ outcome: "marked" });
+    attempt("share", { status: "PENDING", localModel: "ManualRefundTask", localId: "share-1", correlationKey: "thirty" });
+    await expect(mark(row, "one-request")).resolves.toEqual({ outcome: "marked" });
+    await expect(mark(row, "made-by-hand")).resolves.toMatchObject({ outcome: "overtaken", beside: { id: "share" } });
   });
 
   it("MUTATION: a row that never said its key is held to every attempt of its change, since its retry's row has a key and it has none", async () => {

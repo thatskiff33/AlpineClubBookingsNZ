@@ -46,7 +46,8 @@ export const WITHDRAWN_REASON =
 export const RAISE_NOTHING_WHILE_ONE_MAY_GO =
   "The app may still send an invoice for this booking change by itself, so do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations.";
 /** ALP-1225: a mark does not say what the officer billed, only that the part is theirs. */
-export const LOOK_IN_XERO_FIRST = "Look in Xero first for what was billed by hand.";
+export const LOOK_IN_XERO_FIRST_CLAUSE = "Look in Xero first for what was billed by hand";
+export const LOOK_IN_XERO_FIRST = `${LOOK_IN_XERO_FIRST_CLAUSE}.`;
 const NEVER_ANSWERED = (operationId: string) =>
   `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero`;
 export const MAY_BE_IN_XERO_REASON = (operationId: string) => `${NEVER_ANSWERED(operationId)} and retrying this one could bill the member twice. ${RAISE_ONLY_WHAT_IS_MISSING}`;
