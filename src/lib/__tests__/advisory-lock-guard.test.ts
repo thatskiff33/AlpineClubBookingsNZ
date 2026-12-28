@@ -1890,12 +1890,14 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // for the four doors that add a member, after any member-lifecycle and
   // partner-link keys and before their membership, `Member` and invite rows.
   // `leaveEveryFamilyGroup` (`… FOR UPDATE`, in id order) for the four writers
-  // that take a member out of every family, on the groups billed to them.
+  // that take a member out of every family, on the groups billed to them;
+  // `lockBilledFamilyGroups` takes those rows FOR NO KEY UPDATE before the
+  // first Member write in cancellation, bulk deactivation and account deletion.
   // Keyed on an immutable cuid; no advisory key. Counterparts that write the
   // row itself: fee configuration and merge, through `billingMembershipId`.
   // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be
   // in the group".
-  "src/lib/family-group-membership.ts": 3,
+  "src/lib/family-group-membership.ts": 4,
   // #4618: `lockMemberFactorRow`, one `SELECT 1 FROM "Member" … FOR UPDATE` on the
   // member whose second factors are written. Taken first by the officer factor
   // reset (route and break-glass command), by every enrolment writer

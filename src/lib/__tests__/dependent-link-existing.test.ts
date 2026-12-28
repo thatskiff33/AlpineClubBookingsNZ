@@ -258,6 +258,17 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
     mockRequireActiveSessionUser.mockResolvedValue(null);
   });
 
+  it("asks the officer to retry if the family row lock loses a deadlock", async () => {
+    vi.mocked(prisma.$transaction).mockRejectedValueOnce({
+      code: "P2010", meta: { driverAdapterError: { cause: { kind: "TransactionWriteConflict" } } },
+    });
+    const response = await linkDependent({
+      memberId: "target-1", inheritEmail: true, disableLogin: true, addToFamilyGroupIds: ["fg-1"],
+    });
+    expect(response.status).toBe(503);
+    expect(response.headers.has("Retry-After")).toBe(true);
+  });
+
   it("links a child with default side effects", async () => {
     const tx = setupTransaction([
       makeParent(),

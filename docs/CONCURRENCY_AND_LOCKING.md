@@ -2942,16 +2942,26 @@ Counterpart analysis — no cycles are possible:
     group row in full. An approved cancellation, a bulk deactivation, an
     approved account deletion and an approved archive take members out of every
     group, so they go through `leaveEveryFamilyGroup`: it takes each such group
-    row `FOR UPDATE` in id order and clears the pointer, then deletes the
+    row `FOR UPDATE` in id order, then clears the pointers, then deletes the
     memberships. A dependants link that joins several groups joins them in the
     same id order.
+  - The first three of those write `Member` rows long before that, and a join
+    holds the group row and then needs a `Member` row. So before their first
+    `Member` write they take the same group rows with `lockBilledFamilyGroups`,
+    `FOR NO KEY UPDATE` in the same order. `leaveEveryFamilyGroup` stays where
+    it is: its full lock, taken that early, would make an unlink that holds a
+    dependant's `Member` row wait on its `billingFamilyGroupId` check while the
+    cancellation waits for that row.
+  - That also closes the first case of ALP-1280, proved in both orders: a claim
+    of an invitation the leaving member sent, against their bulk deactivation or
+    account deletion.
   - Still open (ALP-1280): an approved cancellation or archive can deadlock with
     an unlink from the billed parent it takes out, and so can an approved
-    account deletion when the dependant uses that parent's email. A bulk deactivation or an approved account
-    deletion can deadlock with a claim of an invitation the leaving member sent:
-    it holds their `Member` row and waits for the group, and the claim holds the
-    group and then names them on the join request. A group first billed to a
-    leaving member between the helper's two statements is not covered.
+    account deletion when the dependant uses that parent's email.
+  - Also open there: a group first billed to a leaving member after
+    `leaveEveryFamilyGroup` has cleared the pointers is still written last, by
+    the foreign key. That gap is slightly worse than before ALP-1253, because
+    joins and edits now hold the group row for it to wait on.
   - A second delete of one group, or a name-only edit of a group already
     deleted, finds no row and answers 404 with nothing written.
   - A caller may hold `member-lifecycle` keys while it waits, because every
