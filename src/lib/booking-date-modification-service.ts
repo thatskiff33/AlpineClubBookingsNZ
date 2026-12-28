@@ -313,10 +313,8 @@ export async function modifyBookingDates({
   // `clubTimeSettings.findUnique` on a second pooled connection while the global
   // cohort key and the lodge capacity key are both held (`INV-LOCK-004`).
   //
-  // FOUR decisions inside the transaction read this ONE day: the edit policy's
-  // gate, the promotion's validity window, the late-notice change fee's two
-  // day-counts, and the reduction refund's settlement tier. The last three move
-  // money, and two todays on one date change would price it against itself.
+  // The edit policy, promotions, late-notice fee, refund tier and freed nights
+  // all use the same club day, even if midnight passes during the edit.
   const todayAtClub = (await clubTime()).today();
   const clubTodayDateOnly = dateOnlyInstantOf(todayAtClub);
   // The club's format (#3565), journal context (#4627) and year-end (#5259), for the same
