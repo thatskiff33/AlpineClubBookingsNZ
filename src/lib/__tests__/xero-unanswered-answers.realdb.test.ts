@@ -20,20 +20,21 @@ import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 /** A retry that started beside the officer's mark, which only a race can make. */
 const beside = vi.hoisted(() => ({ retry: null as null | { id: string; status: string; startedAt: Date | null } }));
 vi.mock("@/lib/xero-operation-resolve-guards", async (actual) => {
-  const guards = await actual<typeof import("@/lib/xero-operation-resolve-guards")>();
+  const guards = (await actual()) as typeof import("@/lib/xero-operation-resolve-guards");
   return { ...guards, findRetryOverlappingMark: async (...asked: Parameters<typeof guards.findRetryOverlappingMark>) => beside.retry ?? guards.findRetryOverlappingMark(...asked) };
 });
 /** What the claim's credit writes found: whether the member's credit ledger was locked under them (`INV-LOCK-002`). */
 const ledger = vi.hoisted(() => ({ held: [] as boolean[] }));
 vi.mock("@/lib/xero-account-credit-note-stamp", async (actual) => {
-  const stamps = await actual<typeof import("@/lib/xero-account-credit-note-stamp")>();
+  const stamps = (await actual()) as typeof import("@/lib/xero-account-credit-note-stamp");
   const { assertMemberCreditLedgerLockHeld } = await import("@/lib/member-credit-ledger-lock");
   return {
     ...stamps,
     // The claim's last read before it writes, inside its transaction.
-    accountCreditNoteHeld: async (...[noteId, tx]: Parameters<typeof stamps.accountCreditNoteHeld>) => {
+    accountCreditNoteHeld: async (...asked: Parameters<typeof stamps.accountCreditNoteHeld>) => {
+      const tx = asked[1];
       if (tx) ledger.held.push(await assertMemberCreditLedgerLockHeld(tx as never, h.MEMBER, "recording a member's credit note").then(() => true, () => false));
-      return stamps.accountCreditNoteHeld(noteId, tx);
+      return stamps.accountCreditNoteHeld(...asked);
     },
   };
 });

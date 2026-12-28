@@ -31,7 +31,7 @@ import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 vi.mock("@/lib/schedule-after-response", async () => (await import("./support/after-response-double")).afterResponseDouble());
 // Stripe is not in the proof: the charge's day is known.
-vi.mock("@/lib/stripe-capture-date", async (actual) => ({ ...(await actual<typeof import("@/lib/stripe-capture-date")>()), readStripeCaptureDocumentDate: async () => "2026-06-20" }));
+vi.mock("@/lib/stripe-capture-date", async (actual) => ({ ...((await actual()) as typeof import("@/lib/stripe-capture-date")), readStripeCaptureDocumentDate: async () => "2026-06-20" }));
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
