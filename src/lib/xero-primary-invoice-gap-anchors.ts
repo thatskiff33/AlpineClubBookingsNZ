@@ -181,7 +181,7 @@ export async function readPrimaryInvoiceFeeAtLink(
  * {@link readQueuedGapInvoiceCovering}, which says whether it still bills the gap
  * (ALP-1257).
  */
-export async function readGapInvoiceOnAnchors(
+async function readGapInvoiceOnAnchors(
   anchorIds: readonly string[],
   store: Pick<GapAnchorStore, "xeroSyncOperation" | "xeroObjectLink"> = prisma,
 ) {
@@ -238,7 +238,7 @@ export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[],
 }
 
 /** What the invoice a gap run queued takes of the captured cash: all it bills where it records a payment, else nothing. */
-export function cashTakenByQueuedInvoice(requestPayload: unknown): number {
+function cashTakenByQueuedInvoice(requestPayload: unknown): number {
   const queued = readQueuedOutboxPayload(requestPayload);
   return queued?.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE && queued.recordPayment === true ? queued.priceDiffCents + queued.changeFeeCents : 0;
 }

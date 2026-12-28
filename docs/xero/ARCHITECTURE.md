@@ -5070,8 +5070,10 @@ recorded fee), not its fee alone:
   landed mid-create.
 - **Retry-safe.** A run that dies after saving the link is re-driven through
   the create's "invoice already exists" exit, which re-runs the check from the
-  stored figures alone (`recheckPrimaryInvoiceWorthGap`). A shortfall already
-  queued on one of the anchors is not queued again, no other edit's queued
+  stored figures alone (`recheckPrimaryInvoiceWorthGap`). A shortfall whose own
+  invoice is queued, sent, or refused and unmarked is not queued again. One an
+  officer marked raises the task instead, and a withdrawn one is queued afresh
+  (`readQueuedGapInvoiceCovering`, ALP-1257). No other edit's queued
   figure is raised, and a task already raised is found, not raised again. A
   run that dies after recording its Stripe payment but before saving the link
   re-creates under the same keys; where the invoice Xero returns already
