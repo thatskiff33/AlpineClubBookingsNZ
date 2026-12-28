@@ -260,7 +260,9 @@ export async function POST(
       ),
     );
 
-    return connectionJson(req, created, CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
+    // The hash is for the audit row above and the officers' decision; no page reads it.
+    const { proposalHash: _proposalHash, ...reply } = created;
+    return connectionJson(req, reply, CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
   } catch (error) {
     // The request is created in one lock(1) transaction (INV-LOCK-006).
     const contended = transactionContendedResponse(

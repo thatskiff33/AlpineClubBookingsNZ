@@ -2077,7 +2077,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
 
     expect(response.status).toBe(200);
     expect(mockCreatePaymentIntent).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 10000 }));
-    expect(data.additionalPaymentClientSecret).toBeNull();
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
     const { sendBookingModifiedEmail } = await import("@/lib/email");
     expect(sendBookingModifiedEmail).toHaveBeenCalledWith(
       expect.objectContaining({ additionalAmountCents: 0, additionalPaymentMethod: undefined }),
@@ -2139,7 +2139,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
 
     const data = await response.json();
     expect(data.additionalAmountCents).toBe(10000);
-    expect(data.additionalPaymentClientSecret).toBe("pi_batch_secret");
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
 
     expect(mockFindOrCreateCustomer).toHaveBeenCalledWith({
       email: "alice@example.com",
@@ -2250,7 +2250,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(response.status).toBe(200);
     const data = await response.json();
     expect(data.additionalAmountCents).toBe(10000);
-    expect(data.additionalPaymentClientSecret).toBe("pi_batch_secret");
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
     expect(mockCreatePaymentIntent).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 10000, customerId: "cus_new" }),
     );
@@ -2320,7 +2320,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
     // The modification stands; the collectable arrives via the recovery cron.
     expect(response.status).toBe(200);
     const data = await response.json();
-    expect(data.additionalPaymentClientSecret ?? null).toBeNull();
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
 
     expect(mockEnqueueAdditionalPaymentIntentRecovery).toHaveBeenCalledTimes(1);
     expect(mockEnqueueAdditionalPaymentIntentRecovery).toHaveBeenCalledWith({
@@ -3848,7 +3848,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(response.status).toBe(200);
     const data = await response.json();
     expect(data.refundAmountCents).toBe(5000);
-    expect(data.stripeRefundId).toBeNull();
+    expect(data).not.toHaveProperty("stripeRefundId");
 
     expect(mockRefundPaymentTransactions).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 5000 })
@@ -3929,7 +3929,6 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(response.status).toBe(200);
     const data = await response.json();
     expect(data.refundAmountCents).toBe(5000);
-    expect(data.stripeRefundId).toBeNull();
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
     expect(mockEnqueueBookingModificationRefundRecovery).not.toHaveBeenCalled();
     // #3827 (D-3813-6, `INV-PAY-117`): nothing refunds itself, so the

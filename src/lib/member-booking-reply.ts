@@ -8,12 +8,26 @@
  * not compile; `booking-no-emails-ui-contract.test.ts` holds the routes to them.
  * A route that saved a booking answers with `memberBookingReply`.
  *
- * The type reads what the compiler knows of a body. It refuses `any`, and lets a
- * nested `unknown` and a string index through, so give those a real type.
+ * The type reads what the compiler knows of a body, so it does not see everything.
+ * It refuses `any`, but passes a nested `unknown`, a string index, and a row first
+ * assigned to a narrower type: the row keeps its other columns at run time. Build
+ * the body field by field. A body written out by hand with `JSON.stringify` never
+ * meets the type; the contract test reports it.
  */
-import type { Booking, BookingChangeRequest, BookingGuest, Payment, Prisma, RefundRequest } from "@prisma/client";
+import type {
+  Booking,
+  BookingChangeRequest,
+  BookingEvent,
+  BookingGuest,
+  GroupBooking,
+  GroupBookingJoin,
+  Payment,
+  Prisma,
+  RefundRequest,
+} from "@prisma/client";
 import { NextResponse as BaseNextResponse } from "next/server";
 
+import type { MEMBER_BOOKING_CHANGE_REQUEST_EXCLUDED_COLUMNS } from "@/lib/booking-change-request-member-view";
 import type { SavedBookingReply } from "@/lib/booking-create-attempt";
 
 export { NextRequest } from "next/server";
@@ -26,29 +40,61 @@ type BookingRowField =
   | keyof Prisma.PaymentInclude
   | keyof BookingChangeRequest
   | keyof Prisma.BookingChangeRequestInclude
-  | keyof RefundRequest;
+  | keyof RefundRequest
+  | keyof GroupBooking
+  | keyof GroupBookingJoin
+  | keyof BookingEvent;
+
+/**
+ * Names on those rows that a member is rightly answered with elsewhere: how their
+ * own exception request stands, whether it holds beds, and which of the join
+ * form's own fields to correct.
+ */
+type AnsweredElsewhere =
+  | "aggregateCapacityMode"
+  | "lastConflictAt"
+  | "lastConflictReason"
+  | "supersededByRequestId"
+  | "contactEmail"
+  | "contactPhone";
 
 /**
  * The fields a booking reply never carries: the "No emails" switch, the hosting
- * review, officers' own notes, holds and overrides, and who did each. Taken from
- * the schema by name, so a new column of the same kind is covered. A page may
- * still show one it reads itself, such as who made a booking.
+ * review, officers' own notes, holds and overrides, who did each, and the stored
+ * plumbing of requests, joins and payments. Taken from the schema by name, so a
+ * new column of the same kind is covered. `capacityOverridden` is a service's
+ * result, not a column. A page may still show one it reads itself, such as who
+ * made a booking.
  */
-export type OfficerOnlyBookingField = Extract<
-  BookingRowField,
-  | `noEmails${string}`
-  | `adultMemberHostingReview${string}`
-  | `adminCapacityHold${string}`
-  | `capacityOverridden${string}`
-  | `wholeLodgeHold${string}`
-  | `manuallyMarkedPaid${string}`
-  | `${string}ById`
-  | `${string}ByMemberId`
-  | `${string}By`
-  | "deletedReason"
-  | "internalNotes"
-  | "manualPaymentNote"
->;
+export type OfficerOnlyBookingField =
+  | "capacityOverridden"
+  | Exclude<
+      Extract<
+        BookingRowField,
+        | (typeof MEMBER_BOOKING_CHANGE_REQUEST_EXCLUDED_COLUMNS)[number]
+        | `noEmails${string}`
+        | `adultMemberHostingReview${string}`
+        | `adminCapacityHold${string}`
+        | `capacityOverridden${string}`
+        | `wholeLodgeHold${string}`
+        | `manuallyMarkedPaid${string}`
+        | `verificationToken${string}`
+        | `${string}ById`
+        | `${string}ByMemberId`
+        | `${string}By`
+        | "deletedReason"
+        | "manualPaymentNote"
+        | "guestsSnapshot"
+        | "organiserMemberId"
+        | "coverageInvalidationRevision"
+        | "stripeCustomerId"
+        | "stripePaymentMethodId"
+        | "stripeSetupIntentId"
+        | "actorMemberId"
+        | "snapshot"
+      >,
+      AnsweredElsewhere
+    >;
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 type Leaf = string | number | boolean | bigint | symbol | null | undefined | Date;
@@ -93,8 +139,6 @@ const MEMBER_EDIT_REPLY_FIELDS = [
   "additionalAmountCents",
   "billedToOrganiserCents",
   "settlementMethod",
-  "additionalPaymentClientSecret",
-  "stripeRefundId",
   "creditElectionCents",
   "promoRemoved",
   "promoChanged",

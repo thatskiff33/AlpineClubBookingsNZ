@@ -158,7 +158,9 @@ export async function POST(req: NextRequest) {
       ),
     );
 
-    return connectionJson(req, created, CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
+    // The hash is for the audit row above and the officers' decision; no page reads it.
+    const { proposalHash: _proposalHash, ...reply } = created;
+    return connectionJson(req, reply, CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
   } catch (error) {
     // #3770: a collapsed member-guest refusal owes the add paths' throttle unit,
     // audit row and timing floor; no boundary hook here, so it charges on exit.

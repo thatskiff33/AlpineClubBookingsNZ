@@ -1107,7 +1107,7 @@ describe("PUT /api/bookings/[id]/modify-dates", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.refundAmountCents).toBe(5000);
-    expect(body.stripeRefundId).toBe("re_123");
+    expect(body).not.toHaveProperty("stripeRefundId");
     expect(mockRefundPaymentTransactions).toHaveBeenCalledOnce();
   });
 
@@ -3309,7 +3309,7 @@ describe("DELETE /api/bookings/[id]/guests/[guestId]", () => {
     // The intent is still created — the payer is the booking owner, who pays
     // from their booking page — but neither its secret nor any figure of the
     // owner's is returned to the remover.
-    expect(body).toEqual({ booking: { id: "bk1", status: expect.any(String) } });
+    expect(body).toEqual({ booking: { id: "bk1", status: "PAID" } });
     expect(mockCreatePaymentIntent).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 2000 }),
     );

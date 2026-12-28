@@ -282,6 +282,40 @@ describe("DELETE /api/bookings/[id]/guests/[guestId] refund recovery", () => {
   });
 });
 
+describe("DELETE guest removal answers each caller with what they may see (INV-LOCKOUT-066)", () => {
+  const removedBy = async (id: string, role: string) => {
+    mocks.auth.mockResolvedValue({ user: { id, role, accessRoles: [{ role }] } });
+    mocks.removeBookingGuestInTransaction.mockResolvedValue(makeResult({ booking: { ...makeResult().booking, status: "PAID" } }));
+    mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [{ refundId: "re_1", status: "succeeded" }] });
+    const res = await DELETE(makeRequest(), { params });
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+
+  it("MUTATION: tells a guest who takes themself off which booking it was, and nothing else", async () => {
+    expect(await removedBy("guest-member", "USER")).toEqual({ booking: { id: "b1", status: "PAID" } });
+  });
+
+  it.each([
+    ["the owner", "m1", "USER"],
+    ["an admin acting for the owner", "admin-1", "ADMIN"],
+  ])("tells %s what the removal did to the money", async (_label, id, role) => {
+    expect(await removedBy(id, role)).toMatchObject({
+      booking: { id: "b1", status: "PAID" },
+      priceDiffCents: -2000,
+      refundAmountCents: 2000,
+      accountCreditAmountCents: 0,
+      policyRetainedAmountCents: 0,
+      settlementMethod: "card",
+      stripeRefundId: "re_1",
+      additionalAmountCents: 0,
+      additionalPaymentClientSecret: null,
+      promoRemoved: false,
+      choreWarnings: [],
+    });
+  });
+});
+
 describe("DELETE guest removal offers the freed bed to the waitlist (ALP-1219)", () => {
   const freedNights = { checkIn: new Date("2026-07-15"), checkOut: new Date("2026-07-17"), lodgeId: "lodge-1" };
   const removal = () => makeResult({ freedNights, pendingRefundAmountCents: 0 });

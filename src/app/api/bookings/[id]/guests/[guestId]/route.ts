@@ -395,8 +395,9 @@ export async function DELETE(
     }
 
     const booking = memberBookingReply(result.booking);
-    // A linked guest taking themselves off: the figures are the owner's, not theirs.
-    if (managementRole !== "ADMIN" && session.user.id !== result.memberId) return NextResponse.json({ booking });
+    // The booking's owner, or an admin acting for them: the payer's figures and client secret are theirs.
+    const actsForOwner = session.user.id === result.memberId || authorizationRoleFromAccessRoles(session.user) === "ADMIN";
+    if (!actsForOwner) return NextResponse.json({ booking });
     return NextResponse.json({
       booking,
       priceDiffCents: result.priceDiffCents,
@@ -407,13 +408,7 @@ export async function DELETE(
       stripeRefundId: refund.stripeRefundId ?? null,
       additionalAmountCents: result.additionalAmountCents,
       billedToOrganiserCents: result.billedToOrganiserCents, // #4299: the organiser was invoiced, not this member
-      // The payer is the booking owner. Hand the client secret only to them
-      // (or an admin acting on their behalf).
-      additionalPaymentClientSecret:
-        session.user.id === result.memberId ||
-        authorizationRoleFromAccessRoles(session.user) === "ADMIN"
-          ? additionalPaymentClientSecret ?? null
-          : null,
+      additionalPaymentClientSecret: additionalPaymentClientSecret ?? null,
       promoRemoved: result.promoRemoved,
       // #2390: who the promotion still covers after this edit, and who it does
       // not. Null unless a usage cap left somebody out.
