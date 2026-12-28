@@ -2564,12 +2564,14 @@ describe("a mark that a grant's overlap was sorted in Xero", () => {
       expect(lockKeys()).toEqual(["member-credit-ledger a-member", "member-credit-ledger member-1"]);
     });
 
-    it("changes nothing when Xero cannot be read, or shows the document on another contact", async () => {
+    it("changes nothing when Xero cannot be read, or shows the document on another contact or with another total", async () => {
       mockReadXeroCashCreditDocument.mockRejectedValue(new Error("Xero is down"));
       await expect(decide("APPROVE")).rejects.toThrow("Xero could not be read, so this deduction was not approved. Nothing was changed; try again.");
       expect(prismaMock.$transaction).not.toHaveBeenCalled();
       mockReadXeroCashCreditDocument.mockResolvedValue({ ...CASH_ROW, xeroContactId: "contact-2", totalCents: 5_000, documentDate: null });
       await expect(decide("APPROVE")).rejects.toThrow(/now belongs to another contact in Xero/);
+      mockReadXeroCashCreditDocument.mockResolvedValue({ ...CASH_ROW, totalCents: 5_001 });
+      await expect(decide("APPROVE")).rejects.toThrow(/has a different date or total in Xero/);
       expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
     });
 

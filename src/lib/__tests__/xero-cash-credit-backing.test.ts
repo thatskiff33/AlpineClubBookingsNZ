@@ -149,7 +149,7 @@ describe("loadXeroCashCreditBacking", () => {
   });
 });
 
-describe("loadXeroCashCreditBacking: a document read on another contact than the saved one (ALP-1278)", () => {
+describe("loadXeroCashCreditBacking: a document whose saved contact, date or total is not the one read (ALP-1278, ALP-1292)", () => {
   it("refuses it, naming the document's kind, and judges one whose saved contact is the one read", async () => {
     const reading = { xeroContactId: "contact-1", documentDate: new Date("2026-06-10T00:00:00Z"), totalCents: 9_000 };
     await expect(loadXeroCashCreditBacking(stub([], []), ["P"], { reading: { ...reading, xeroContactId: "contact-2" } }))

@@ -56,6 +56,7 @@ export async function lockXeroCashCreditDocument(tx: Prisma.TransactionClient, x
   `;
 }
 
+/** A document reading as the cap uses it: its balance and currency, and the three facts the saved row must agree with. */
 export type DocumentReading = Pick<XeroCashCreditDocument, "xeroContactId" | "documentDate" | "totalCents" | "currencyCode" | "remainingCents">;
 
 /**
@@ -87,7 +88,9 @@ async function assertConversionFits(
 }
 
 /**
- * A closed document has no reading to compare and cannot supply new credit.
+ * One document's backing for an officer's request or approval, checked against `reading`, the document as the caller saw it.
+ * `reading` is null only when Xero no longer holds the document open: there is nothing to compare, and no credit can come from
+ * it. A saved row that disagrees, or credit that kept moving while it was read, is the officer's refusal, with what to do next.
  */
 export async function documentBackingForOfficer(
   tx: Prisma.TransactionClient,

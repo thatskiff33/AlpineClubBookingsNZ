@@ -6608,8 +6608,11 @@ The document's contact must still be the member's linked contact at
 conversion. The saved contact and date determine which grants count. A possible
 second record of an app receipt also depends on the original total, not the
 remaining balance. Under the document key, `loadXeroCashCreditBacking` checks
-these three fields on the same row it uses for matching. A difference from
-Xero stops approval until a refresh (ALP-1278, ALP-1292). A date on only one
+these three fields on the same row it uses for matching. Finance can edit each
+of them in Xero on a document that is not yet allocated or refunded
+([overpayments](https://central.xero.com/0/article/Edit-or-void-a-sales-overpayment),
+[prepayments](https://central.xero.com/0/article/Edit-or-void-a-sales-prepayment)),
+so a difference from Xero stops approval until a refresh (ALP-1278, ALP-1292). A date on only one
 side differs. With neither date, no grant or receipt is excluded by date.
 The reader rejects a missing total. Requests use the last refresh, while
 approval uses the fresh balance without requiring the saved balance to match.
