@@ -178,11 +178,19 @@ function openCentsByNamedDocument(openCents: number, namedDeductions: readonly G
   return byDocument;
 }
 
-/** Per document id, the ordinary grants that may already be its money. */
+/** How many credit rows each member has. No row is ever deleted, so between two equal counts no merge moved any to or from them. */
+const creditRowCounts = async (db: Pick<Prisma.TransactionClient, "memberCredit">, memberIds: readonly string[]): Promise<string> =>
+  JSON.stringify((await db.memberCredit.groupBy({ by: ["memberId"], where: { memberId: { in: [...memberIds] } }, _count: { _all: true }, orderBy: { memberId: "asc" } }))
+    .map((row) => [row.memberId, row._count._all]));
+
+/**
+ * Per document id, the ordinary grants that may already be its money. Null when
+ * a member merge may have committed under the read: the caller reads again.
+ */
 export async function earlierOwnMoneyGrantsByDocument(
   db: EarlierGrantDb,
   documents: readonly EarlierGrantDocument[],
-): Promise<Map<string, EarlierGrant[]>> {
+): Promise<Map<string, EarlierGrant[]> | null> {
   const byDocument = new Map<string, EarlierGrant[]>(documents.map((document) => [document.id, []]));
   const contactIds = [...new Set(documents.map((document) => document.xeroContactId))];
   if (contactIds.length === 0) return byDocument;
@@ -204,7 +212,18 @@ export async function earlierOwnMoneyGrantsByDocument(
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   if (grants.length === 0) return byDocument;
+  // What was deducted from a grant's own credit is found by its member, whose key the caller may not hold: a grant a
+  // deduction names stays here after its document's contact is re-linked. So a merge can commit between these reads
+  // (ALP-1212). Of a member merged away it leaves no deduction to find, and the grant counts in full; to one merged
+  // into it can add another member's deduction whose own lot was not read, and the grant holds back too little. The
+  // first shows in the grants' member ids, both in the members' credit rows.
+  const grantMemberIds = [...new Set(grants.map((grant) => grant.memberId))];
+  const creditRowsBefore = await creditRowCounts(db, grantMemberIds);
   const deductions = await grantOwnDeductions(db, grants);
+  const creditRowsAfter = await creditRowCounts(db, grantMemberIds);
+  const grantsNow = await db.adminCreditAdjustmentRequest.findMany({ where: { id: { in: grants.map((grant) => grant.id) } }, select: { id: true, memberId: true } });
+  const memberNow = new Map(grantsNow.map((grant) => [grant.id, grant.memberId] as const));
+  if (creditRowsBefore !== creditRowsAfter || grants.some((grant) => memberNow.get(grant.id) !== grant.memberId)) return null;
   // The club's calendar, read through the caller's client (it may hold the member's ledger key).
   const zone = await readClubTimeZoneThrough(db);
   const contactByMember = new Map(members.map((member) => [member.id, member.xeroContactId] as const));

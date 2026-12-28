@@ -33,6 +33,8 @@ interface StubOptions {
   onSliceRead?: (read: number) => void;
   /** Called on each read of the holders' lots, so a test can move a lot before it. */
   onLotRead?: (read: number) => void;
+  /** Called on each count of the grants' members' credit rows (before and after their deductions), so a test can merge a member before it. */
+  onCreditCount?: (read: number) => void;
 }
 
 /** Rows as an ascending `orderBy` returns them; as given without one, or for keys these rows leave out. */
@@ -45,12 +47,13 @@ function inOrder(rows: Row[], orderBy: Record<string, "asc">[] | undefined): Row
 function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
   let sliceReads = 0;
   let lotReads = 0;
-  const requests = (options.grants ?? []).map((row) => ({ xeroCashCreditId: null, overlapGrantRequestId: null, overlapXeroCashCreditId: null, overlapWithdrawnAt: null, ...row }));
+  let creditCounts = 0;
+  const requests = () => (options.grants ?? []).map((row) => ({ xeroCashCreditId: null, overlapGrantRequestId: null, overlapXeroCashCreditId: null, overlapWithdrawnAt: null, ...row }));
   const pick = (rows: Row[], where: unknown) => rows.filter((row) => matchesWhere(row, where as Record<string, unknown>));
   const sum = (rows: Row[], by: string[], field: string) => {
     const groups = new Map<string, Row[]>();
     for (const row of rows) groups.set(JSON.stringify(by.map((k) => row[k])), [...(groups.get(JSON.stringify(by.map((k) => row[k]))) ?? []), row]);
-    return [...groups.values()].map((group) => ({ ...Object.fromEntries(by.map((k) => [k, group[0]![k]])), _sum: { [field]: group.reduce((t, r) => t + Number(r[field]), 0) } }));
+    return [...groups.values()].map((group) => ({ ...Object.fromEntries(by.map((k) => [k, group[0]![k]])), _sum: { [field]: group.reduce((t, r) => t + Number(r[field]), 0) }, _count: { _all: group.length } }));
   };
   return {
     memberCredit: {
@@ -60,7 +63,10 @@ function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
         const rows = inOrder(pick(credits, where), orderBy);
         return distinct ? [...new Map(rows.map((r) => [r.memberId, { memberId: r.memberId }])).values()] : rows;
       },
-      groupBy: async ({ by, where }: { by: string[]; where: unknown }) => sum(pick(credits, where), by, "amountCents"),
+      groupBy: async ({ by, where, _count }: { by: string[]; where: unknown; _count?: unknown }) => {
+        if (_count) options.onCreditCount?.(++creditCounts);
+        return sum(pick(credits, where), by, "amountCents");
+      },
     },
     memberCreditNoteAllocation: { groupBy: async () => [] },
     memberCreditCashAllocation: {
@@ -73,7 +79,7 @@ function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
     memberCreditCashReturn: { groupBy: async () => [] },
     xeroCashCredit: { findMany: async ({ where }: { where: unknown }) => pick(DOCUMENTS, where) },
     member: { findMany: async ({ where }: { where: unknown }) => pick(options.members ?? [], where) },
-    adminCreditAdjustmentRequest: { findMany: async ({ where }: { where: unknown }) => pick(requests, where) },
+    adminCreditAdjustmentRequest: { findMany: async ({ where }: { where: unknown }) => pick(requests(), where) },
     // The club's calendar: grants approved before New Zealand's midnight fall on the day before in UTC.
     clubTimeSettings: { findUnique: async () => ({ timeZone: "Pacific/Auckland" }) },
   } as unknown as Prisma.TransactionClient;
@@ -180,6 +186,52 @@ describe("loadXeroCashCreditBacking: a holder merged away between its reads (ALP
     const credits = [lot("lot-1", "lee", 15_000, "P")];
     const db = stub(credits, [], { onLotRead: (read) => Object.assign(credits[0]!, { memberId: `survivor-${read}` }) });
     await expect(loadXeroCashCreditBacking(db, ["P"])).rejects.toBeInstanceOf(XeroCashCreditBackingChangedError);
+  });
+});
+
+describe("loadXeroCashCreditBacking: an earlier grant's member merged between its reads (ALP-1212)", () => {
+  const AT = new Date("2026-06-20T00:00:00.000Z");
+  /** Lee's $100 grant of ordinary credit, kept in the reading by the approved $100 deduction from the document that names it. */
+  const leesGrant = (): Row => ({
+    id: "grant", memberId: "lee", amountCents: 10_000, status: "APPROVED", grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: null, reviewedAt: AT, createdAt: AT, ownMoneyGrantConfirmation: null,
+    approvedCredit: { id: "grant-lot", xeroCreditNoteId: null, xeroCashCreditId: null, createdAt: AT },
+    overlapMarks: [{ id: "named", amountCents: -10_000, status: "APPROVED", overlapWithdrawnAt: null, overlapGrantRequestId: "grant", overlapXeroCashCreditId: "P", overlapXeroCashCredit: DOCUMENTS[0] }],
+  });
+  const grantLot = { ...lot("grant-lot", "lee", 10_000, null), createdAt: AT };
+  const read = async (credits: Row[], grants: Row[], options: StubOptions) =>
+    (await loadXeroCashCreditBacking(stub(credits, [], { grants, ...options }), ["P"])).get("P")!.earlierGrants
+      .map(({ memberId, roomCents, namedHereCents }) => ({ memberId, roomCents, namedHereCents }));
+  const moveCredit = (credits: Row[], from: string, to: string) => { for (const row of credits) if (row.memberId === from) row.memberId = to; };
+
+  it.each([["before the first count", 1], ["after the deductions are read", 2]])("reads the grants again when their member is merged away %s, so no deduction is missed", async (_when, at) => {
+    const grants = [leesGrant()];
+    const credits = [{ ...grantLot }, lot("own-deduction", "lee", -10_000, null)];
+    const counts: number[] = [];
+    const found = await read(credits, grants, { onCreditCount: (count) => {
+      counts.push(count);
+      if (count !== at) return;
+      grants[0]!.memberId = "max";
+      moveCredit(credits, "lee", "max");
+    } });
+    expect(found).toEqual([{ memberId: "max", roomCents: 0, namedHereCents: 0 }]);
+    expect(counts).toEqual([1, 2, 3, 4]);
+  });
+
+  it("reads them again when another member is merged into theirs, so no other member's deduction frees room to convert", async () => {
+    const credits = [{ ...grantLot }, { ...lot("max-lot", "max", 10_000, null), createdAt: new Date("2026-05-01T00:00:00.000Z") }, lot("max-deduction", "max", -10_000, null)];
+    // The lots are the first read of the member's rows, their deductions the second.
+    const found = await read(credits, [leesGrant()], { onLotRead: (reads) => { if (reads === 2) moveCredit(credits, "max", "lee"); } });
+    expect(found).toEqual([{ memberId: "lee", roomCents: 10_000, namedHereCents: 10_000 }]);
+  });
+
+  it("gives up, changing nothing, when the grant's member changes on every read", async () => {
+    const grants = [leesGrant()];
+    const counts: number[] = [];
+    await expect(read([{ ...grantLot }], grants, { onCreditCount: (count) => {
+      counts.push(count);
+      grants[0]!.memberId = `survivor-${count}`;
+    } })).rejects.toBeInstanceOf(XeroCashCreditBackingChangedError);
+    expect(counts).toHaveLength(6);
   });
 });
 

@@ -6,6 +6,9 @@
  * member the first read did not name. The document's advisory key does not keep
  * a merge out: a merge takes only its two members' credit keys. So the holders
  * are read again after the lots, and the same money is never converted twice.
+ * The own-money grants that hold a document's money back, and what was deducted
+ * from each one's own credit, are two more reads by member id with the same
+ * remedy: their cases follow the holders' ones.
  *
  * Ordinary Vitest runs skip the whole file. It needs the guarded, disposable
  * loopback PostgreSQL the race harness uses, and owns its `race-1212-holder-`
@@ -29,15 +32,53 @@ vi.mock("@/lib/prisma", async (importOriginal) => {
   return { ...real, prisma: (await import("./support/race-lock-waits")).withRaceTransactionBudget(real.prisma) };
 });
 
-const { BETWEEN_READS } = vi.hoisted(() => ({ BETWEEN_READS: "holders-read-lots-not-read" }));
+const { BETWEEN_READS, GRANTS_READ, OWN_LOTS_READ, beforeEveryRead } = vi.hoisted(() => ({
+  BETWEEN_READS: "holders-read-lots-not-read",
+  GRANTS_READ: "grants-read-deductions-not-read",
+  OWN_LOTS_READ: "grant-members-lots-read-deductions-not-read",
+  /** What a case runs at every pass through a slot, where `pauseIn` stops at the first alone. */
+  beforeEveryRead: new Map<string, () => Promise<unknown>>(),
+}));
 /** The pause between the loader's two reads: the holders are known, their lots are not read yet. */
 vi.mock("@/lib/xero-applied-credit-lots", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/xero-applied-credit-lots");
   return {
     ...real,
     loadFreeCreditLots: async (...args: Parameters<typeof real.loadFreeCreditLots>) => {
+      await beforeEveryRead.get(BETWEEN_READS)?.();
       await (await import("./support/member-merge-race")).pauseIn(BETWEEN_READS, args[0]);
       return real.loadFreeCreditLots(...args);
+    },
+  };
+});
+/**
+ * Two pauses in the earlier grants' read. At `GRANTS_READ` the grants are known and nothing of their members' credit is
+ * read. At `OWN_LOTS_READ` those members' lots are read, as the first of their credit, and the deductions from it are not.
+ */
+vi.mock("@/lib/xero-cash-credit-grant-deductions", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/xero-cash-credit-grant-deductions");
+  return {
+    ...real,
+    grantOwnDeductions: async (...[tx, grants]: Parameters<typeof real.grantOwnDeductions>) => {
+      const { gate, pauseIn } = await import("./support/member-merge-race");
+      await beforeEveryRead.get(GRANTS_READ)?.();
+      await pauseIn(GRANTS_READ, tx);
+      const { findMany, groupBy } = tx.memberCredit;
+      const lotsRead = gate();
+      const afterLots = <A extends unknown[], R>(read: (...args: A) => R) => async (...args: A) => { await lotsRead.opened; return read(...args); };
+      const memberCredit = {
+        // The lots are the one read of positive rows; every grant here is on neither a note nor a receipt.
+        findMany: async (args: NonNullable<Parameters<typeof findMany>[0]>) => {
+          if (typeof args.where?.amountCents !== "object" || !("gt" in args.where.amountCents)) return afterLots(findMany)(args);
+          const lots = await findMany(args);
+          await pauseIn(OWN_LOTS_READ, tx);
+          lotsRead.open();
+          return lots;
+        },
+        groupBy: afterLots(groupBy as (...args: unknown[]) => unknown),
+      };
+      const paused = new Proxy(tx, { get: (target, key) => key === "memberCredit" ? memberCredit : Reflect.get(target, key) });
+      return real.grantOwnDeductions(paused, grants);
     },
   };
 });
@@ -53,8 +94,13 @@ const MAX = `${P}-max`;
 const NIA = `${P}-nia`;
 const REQUESTER = `${P}-requester`;
 const OFFICER = `${P}-officer`;
-const PEOPLE = [LEE, MAX, NIA, REQUESTER, OFFICER];
+/** Two more to merge into, for the cases with a merge at every read. */
+const KIM = `${P}-kim`;
+const OLA = `${P}-ola`;
+const PEOPLE = [LEE, MAX, NIA, KIM, OLA, REQUESTER, OFFICER];
 const DOCUMENT = `${P}-document`;
+const LEE_GRANT = `${P}-lee-grant`;
+const NIA_GRANT = `${P}-nia-grant`;
 const TOTAL_CENTS = 30_000;
 const CONVERTED_CENTS = 15_000;
 const ONLY_HALF_LEFT = /Only \$150\.00 of this overpayment is left to convert/;
@@ -72,6 +118,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const lots = (await db.memberCredit.findMany({ where: { memberId: { in: PEOPLE } }, select: { id: true } })).map((row) => row.id);
     await db.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: { in: lots } } });
     await db.memberCredit.deleteMany({ where: { memberId: { in: PEOPLE } } });
+    await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: PEOPLE }, overlapGrantRequestId: { not: null } } });
     await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: PEOPLE } } });
     await db.xeroCashCredit.deleteMany({ where: { id: DOCUMENT } });
     await db.auditLog.deleteMany({ where: { OR: [{ targetId: { in: PEOPLE } }, { memberId: { in: PEOPLE } }, { actorMemberId: { in: PEOPLE } }] } });
@@ -87,21 +134,49 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   const request = (memberId: string, cents: number) =>
     credit.createAdminAdjustmentRequest(memberId, cents, "Overpaid subscription", REQUESTER, `${P}-request-${memberId}`, { xeroCashCreditId: DOCUMENT });
   const approve = (memberId: string, requestId: string) => credit.reviewAdminAdjustmentRequest(memberId, requestId, "APPROVE", OFFICER);
-  /** A conversion of the whole overpayment left waiting, as one made before Lee's credit existed would be. */
-  const waitingForAll = async (memberId: string) =>
+  /** A conversion of this much of the overpayment left waiting, as one made before Lee's credit existed would be. */
+  const waitingFor = async (memberId: string, amountCents: number) =>
     (await db.adminCreditAdjustmentRequest.create({
-      data: { memberId, amountCents: TOTAL_CENTS, description: "Overpaid subscription", idempotencyKey: `${P}-waiting-${memberId}`, requestedById: REQUESTER, xeroCashCreditId: DOCUMENT },
+      data: { memberId, amountCents, description: "Overpaid subscription", idempotencyKey: `${P}-waiting-${memberId}`, requestedById: REQUESTER, xeroCashCreditId: DOCUMENT },
     })).id;
+  const waitingForAll = (memberId: string) => waitingFor(memberId, TOTAL_CENTS);
 
   const convertedCents = async () =>
     (await db.memberCredit.aggregate({ where: { xeroCashCreditId: DOCUMENT }, _sum: { amountCents: true } }))._sum.amountCents ?? 0;
-  /** `reading` stopped between its two reads while Lee is merged into Max. */
-  const readWhileLeeIsMerged = async <T,>(reading: () => Promise<T>) => {
-    const merge = await previewMerge(MAX, LEE, OFFICER);
-    const { first, held, arrived } = await firstStandWhilePaused(db, BETWEEN_READS, reading, merge, { label: "the merge" });
+  const balance = async (memberId: string) =>
+    (await db.memberCredit.aggregate({ where: { memberId }, _sum: { amountCents: true } }))._sum.amountCents ?? 0;
+  const statusOf = async (requestId: string) => (await db.adminCreditAdjustmentRequest.findUniqueOrThrow({ where: { id: requestId } })).status;
+
+  /** An approved request and the credit it wrote, as an earlier release or an earlier day left them. */
+  async function decided(id: string, memberId: string, amountCents: number, on: string, names: { overlapGrantRequestId?: string } = {}) {
+    const at = new Date(`${on}T00:00:00.000Z`);
+    const named = names.overlapGrantRequestId ? { ...names, overlapXeroCashCreditId: DOCUMENT } : {};
+    await db.adminCreditAdjustmentRequest.create({
+      data: { id, memberId, amountCents, description: "The transfer of 1 June", idempotencyKey: id, requestedById: REQUESTER, status: "APPROVED", reviewedById: OFFICER, reviewedAt: at, createdAt: at, ...(amountCents > 0 ? { grantAccount: "MEMBER_OWN_MONEY" as const } : {}), ...named },
+    });
+    await db.memberCredit.create({
+      data: { memberId, amountCents, type: "ADMIN_ADJUSTMENT", description: "The transfer of 1 June", approvalRequestId: id, createdAt: at, ...(names.overlapGrantRequestId ? { xeroCashCreditId: DOCUMENT } : {}) },
+    });
+  }
+  /** Lee's older $100 own-money grant for the same money, answered by a $100 deduction of Lee's credit from the overpayment. */
+  async function leesGrantAnsweredByNamedDeduction() {
+    await decided(LEE_GRANT, LEE, 10_000, "2026-06-10");
+    await decided(`${P}-lee-named`, LEE, -10_000, "2026-06-11", { overlapGrantRequestId: LEE_GRANT });
+  }
+  /** An officer deducts from the member's own credit, naming no duplicate. */
+  async function deductOwn(memberId: string, cents: number) {
+    const { request: asked } = await credit.createAdminAdjustmentRequest(memberId, -cents, "Credited twice", REQUESTER, `${P}-own-${memberId}`, null);
+    await approve(memberId, asked.id);
+  }
+
+  /** `reading` stopped at `slot` while `loser` is merged into `master`. */
+  const readWhileMerged = async <T,>(reading: () => Promise<T>, slot: string, master: string, loser: string) => {
+    const merge = await previewMerge(master, loser, OFFICER);
+    const { first, held, arrived } = await firstStandWhilePaused(db, slot, reading, merge, { label: "the merge" });
     expect(first).toBe("settled");
     return { read: held as PromiseSettledResult<T>, merged: arrived };
   };
+  const readWhileLeeIsMerged = <T,>(reading: () => Promise<T>) => readWhileMerged(reading, BETWEEN_READS, MAX, LEE);
   const refusal = (settled: PromiseSettledResult<unknown>) => settled.status === "rejected" ? String(settled.reason) : "accepted";
 
   beforeAll(async () => {
@@ -133,7 +208,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await convertedCents()).toBe(CONVERTED_CENTS);
   }, 60_000);
 
-  afterEach(() => clearPauses());
+  afterEach(() => {
+    clearPauses();
+    beforeEveryRead.clear();
+  });
 
   afterAll(async () => {
     try {
@@ -190,5 +268,83 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(merged).toMatchObject({ status: "rejected", reason: { code: "merge_credit_ledger_busy" } });
     expect(refusal(read)).toMatch(ONLY_HALF_LEFT);
     expect(await convertedCents()).toBe(CONVERTED_CENTS);
+  });
+
+  /**
+   * Nia, whose overpayment it is now, has a $200 own-money grant and $50 converted, and an officer asked to deduct that
+   * $50 as her grant's duplicate. Then Lee's grant was deducted from Lee's own credit too, so nothing reads as credited
+   * twice any more and the waiting deduction is to be refused.
+   */
+  async function niasDeductionWaits() {
+    await leesGrantAnsweredByNamedDeduction();
+    await linkContactTo(NIA);
+    await approve(NIA, (await request(NIA, 5_000)).request.id);
+    await decided(NIA_GRANT, NIA, 20_000, "2026-06-20");
+    const { request: asked } = await credit.createAdminAdjustmentRequest(NIA, -5_000, "Credited twice", REQUESTER, `${P}-nia-named`, { duplicateDeduction: { grantRequestId: NIA_GRANT, xeroCashCreditId: DOCUMENT } });
+    await deductOwn(LEE, 10_000);
+    expect(await balance(NIA)).toBe(25_000);
+    return asked.id;
+  }
+
+  it("refuses a deduction of Nia's credit when Lee's own deduction already answered the duplicate, with no merge running", async () => {
+    const requestId = await niasDeductionWaits();
+    await expect(approve(NIA, requestId)).rejects.toThrow(/There is nothing to deduct/);
+    expect(await balance(NIA)).toBe(25_000);
+  });
+
+  it.each([["the grants are read", GRANTS_READ], ["Lee's lots are read", OWN_LOTS_READ]])("still refuses it when Lee, whose key it does not hold, is merged away once %s", async (_when, slot) => {
+    const requestId = await niasDeductionWaits();
+
+    const { read, merged } = await readWhileMerged(() => approve(NIA, requestId), slot, MAX, LEE);
+
+    expectFulfilled(merged);
+    expect(refusal(read)).toMatch(/There is nothing to deduct/);
+    expect(await statusOf(requestId)).toBe("PENDING");
+    expect(await balance(NIA)).toBe(25_000);
+  });
+
+  it("a conversion never takes the merged-away member's deduction for one from the survivor's grant", async () => {
+    // Max's own older $100, all deducted again: it answers nothing of Lee's grant, before the merge or after it.
+    await decided(`${P}-max-credit`, MAX, 10_000, "2026-05-01");
+    await leesGrantAnsweredByNamedDeduction();
+    await deductOwn(MAX, 10_000);
+    await linkContactTo(NIA);
+    const requestId = await waitingFor(NIA, 25_000);
+
+    const { read, merged } = await readWhileMerged(() => approve(NIA, requestId), OWN_LOTS_READ, LEE, MAX);
+
+    expectFulfilled(merged);
+    // $300 less Lee's $150 and the $100 the named deduction holds back until finance resolves it.
+    expect(refusal(read)).toMatch(/Only \$150\.00 of this overpayment can be converted/);
+    expect(await convertedCents()).toBe(CONVERTED_CENTS - 10_000);
+  });
+
+  it.each([["the holders", BETWEEN_READS], ["the earlier grants", GRANTS_READ]])("a merge at every read of %s refuses the approval to try again, and changes nothing", async (_what, slot) => {
+    await leesGrantAnsweredByNamedDeduction();
+    await linkContactTo(NIA);
+    const requestId = await waitingForAll(NIA);
+    const state = async () => ({
+      request: await db.adminCreditAdjustmentRequest.findUniqueOrThrow({ where: { id: requestId } }),
+      credits: await db.memberCredit.count({ where: { memberId: { in: PEOPLE } } }),
+      converted: await convertedCents(),
+      audited: await db.auditLog.count({ where: { OR: [{ targetId: NIA }, { memberId: NIA }] } }),
+    });
+    const before = await state();
+    expect(before.request.status).toBe("PENDING");
+    const chain = [LEE, MAX, KIM, OLA];
+    let merges = 0;
+    beforeEveryRead.set(slot, async () => {
+      const [loser, master] = chain.slice(merges, merges + 2);
+      merges += 1;
+      await (await previewMerge(master!, loser!, OFFICER))();
+    });
+
+    await expect(approve(NIA, requestId)).rejects.toThrow("Credit from this Xero overpayment or prepayment kept changing while it was read. Try again shortly.");
+
+    expect(merges).toBe(3);
+    expect(await state()).toEqual(before);
+    // Once the merges stop, the same request is judged on what the document has left.
+    beforeEveryRead.clear();
+    await expect(approve(NIA, requestId)).rejects.toThrow(/Only \$150\.00 of this overpayment can be converted/);
   });
 });
