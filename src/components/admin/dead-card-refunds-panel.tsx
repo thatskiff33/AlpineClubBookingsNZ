@@ -516,6 +516,7 @@ export function DeadCardRefundsPanel({
           ))}
         </ul>
         <AnsweredCardRefundsWaitingList
+          ancestorRendersViewOnlyBanner
           rows={waiting}
           canEdit={canEdit}
           onDone={(notice) => {

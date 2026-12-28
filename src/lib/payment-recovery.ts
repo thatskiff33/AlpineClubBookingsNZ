@@ -1270,8 +1270,7 @@ export async function markPaymentRecoveryOperationFailed({
    * cannot write FAILED over the row once it is reaped (`processingStartedAt`
    * null) or claimed again (`attempts` moved on). Not the claim time itself: an
    * attempt may re-stamp that on its own row (`holdAdditionalIntentRecoveryClaim`,
-   * the superseded hand-off), and its own failure must still land. With
-   * `fromProcessingStartedAt: null`, a row no worker holds, the count alone.
+   * the superseded hand-off), and its own failure must still land. With `fromProcessingStartedAt: null`, a row no worker holds, the count alone.
    */
   fromAttempts?: number;
   /** The club's format (#3565), resolved before any transaction by the caller. */

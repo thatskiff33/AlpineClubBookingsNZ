@@ -15,9 +15,11 @@ const TITLE = "Waiting to be sent after an answer";
 
 /**
  * The card refunds an officer's answer released that the app has not asked Stripe for yet (`INV-PAY-190`), with what goes, when, and an Undo
- * of the answer until then. They are on no other list: a card refund waiting its turn is not one Stripe gave up on.
+ * of the answer until then. They are on no other list: a card refund waiting its turn is not one Stripe gave up on. The panel it sits in says why a viewer cannot edit (#2168).
  */
-export function AnsweredCardRefundsWaitingList({ rows, canEdit, onDone }: { rows: AnsweredRefundWaiting[]; canEdit: boolean | undefined; onDone: (notice: string) => void }) {
+export function AnsweredCardRefundsWaitingList({ rows, canEdit, onDone, ancestorRendersViewOnlyBanner = false }: {
+  rows: AnsweredRefundWaiting[]; canEdit: boolean | undefined; onDone: (notice: string) => void; ancestorRendersViewOnlyBanner?: boolean;
+}) {
   const words = useAnswerWords();
   const errorId = useId();
   const action = useConfirmedAction("Could not undo the answer.");
@@ -53,6 +55,7 @@ export function AnsweredCardRefundsWaitingList({ rows, canEdit, onDone }: { rows
                 <ViewOnlyActionButton
                   key={answer.answerId}
                   canEdit={canEdit}
+                  describeReason={!ancestorRendersViewOnlyBanner}
                   variant="outline"
                   size="sm"
                   disabled={action.busy}
