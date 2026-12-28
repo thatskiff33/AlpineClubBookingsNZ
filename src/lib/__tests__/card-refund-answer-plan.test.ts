@@ -1,0 +1,216 @@
+/**
+ * ALP-1203 (`INV-PAY-190`): what an officer's answer about a hand-made Stripe refund does to each card refund held on it (`planAnswer`),
+ * and when the app refuses to record it. $80.00 is owed unless a case says otherwise. The dollars that then leave are proved on
+ * PostgreSQL in `card-refund-part-repaid.realdb.test.ts`.
+ */
+import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+import { answerRecordedOn, answeredRowDueAt, heldOnNamedRefunds, planAnswer, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
+import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
+import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { buildBookingModificationRefundRecoveryIdempotencyKey, buildOrganiserChildModificationRefundKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+
+const at = (minute: number) => new Date(Date.UTC(2026, 5, 20, 0, minute));
+const OWED = 8_000;
+const HAND = 5_000;
+const REST = OWED - HAND;
+
+type Refund = DebtsTakenTogether["payment"]["refunds"][number];
+type Answer = DebtsTakenTogether["payment"]["dashboardRefundAnswers"][number];
+const plan = (...slices: object[]) => slices as unknown as Prisma.JsonArray;
+const slice = (amountCents = OWED, over: object = {}) => ({ paymentTransactionId: "txn-1", amountCents, ...over });
+const row = (id: string, minute: number, over: Partial<PaymentRecoveryOperation> = {}) => ({
+  id, type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", attempts: 5, nextRetryAt: null, idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(id), stripeKeyPrefix: `modify_dates_refund_${id}`,
+  amountCents: OWED, allocationPlan: plan(slice()), bookingId: "b-1", paymentId: "pay-1", paymentTransactionId: null, paymentIntentId: "pi_1",
+  createdAt: at(minute), updatedAt: at(minute), succeededAt: null, lastError: null, ...over,
+}) as PaymentRecoveryOperation;
+/** Stopped, and held on these refunds. */
+const held = (id: string, minute: number, on: string[], over: Partial<PaymentRecoveryOperation> = {}) => row(id, minute, { lastError: refundsToCheckSentence(on), ...over });
+const refund = (stripeRefundId: string, amountCents: number, minute = 10, over: Partial<Refund> = {}) =>
+  ({ stripeRefundId, amountCents, paymentTransactionId: "txn-1", status: "succeeded", createdAt: at(minute), stripeCreatedAt: at(minute), ...over }) as Refund;
+const said = (stripeRefundId: string, debtId: string | null) => ({ stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: debtId, sliceIndex: null }) as unknown as Answer;
+const asked = (stripeRefundId: string) => ({ stripeRefundId, answered: false, source: "automatic", paymentRecoveryOperationId: null, sliceIndex: null }) as unknown as Answer;
+
+/** What the answer about `re_x` (or `about`) does: it repaid `debt`, or null for none of them. */
+function answer(rows: PaymentRecoveryOperation[], refunds: Refund[], debt: string | null, over: { about?: string; answers?: Answer[]; stripe?: ListedRefund[] } = {}) {
+  const x = refunds.find((each) => each.stripeRefundId === (over.about ?? "re_x"))!;
+  const given: GivenAnswer = { stripeRefundId: x.stripeRefundId, amountCents: x.amountCents, paymentTransactionId: x.paymentTransactionId!, debtId: debt };
+  const debts = {
+    payment: { status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: rows, refunds, dashboardRefundAnswers: over.answers ?? [] },
+    carriedTo: new Map(), bankCloses: new Map(), keptAtClose: new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, each.amountCents])), keptNothingAt: null,
+  } as unknown as DebtsTakenTogether;
+  const listed: ListedRefund[] = refunds.map((each) => ({ id: each.stripeRefundId, amount: each.amountCents, status: each.status, metadata: {}, paymentTransactionId: each.paymentTransactionId! }));
+  return planAnswer(debts, given, [...listed, ...(over.stripe ?? [])]);
+}
+
+const X = refund("re_x", HAND);
+const A = held("A", 0, ["re_x"]);
+
+describe("the card refund held on the refund answered", () => {
+  it("goodwill: it is sent whole, as it stood", () => {
+    expect(answer([A], [X], null)).toEqual({ rows: [{ operationId: "A", kind: "release", plan: null, sendCents: OWED }], recordedOn: null });
+  });
+
+  it("it repaid $50.00 of $80.00: the $30.00 left is sent, and the answer is recorded on the piece it paid", () => {
+    expect(answer([A], [X], "A")).toMatchObject({
+      rows: [{ operationId: "A", kind: "part", sendCents: REST, plan: [{ amountCents: REST }, { amountCents: HAND, madeRefundId: "re_x" }] }],
+      recordedOn: { operationId: "A", sliceIndex: 1 },
+    });
+  });
+
+  it("it repaid all of it: the card refund closes and nothing is sent", () => {
+    expect(answer([A], [refund("re_x", OWED)], "A")).toMatchObject({ rows: [{ kind: "close", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }], recordedOn: { operationId: "A", sliceIndex: 0 } });
+  });
+
+  it("it was more than was owed: the card refund closes and nothing is sent", () => {
+    expect(answer([A], [refund("re_x", 10_000)], "A")).toMatchObject({ rows: [{ kind: "close", sendCents: 0 }] });
+  });
+
+  it("a superseded payment's refund that kept no plan is cut from its whole amount", () => {
+    const S = held("S", 0, ["re_x"], { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1", stripeKeyPrefix: null, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-1", "pi_1") });
+    expect(answer([S], [X], "S")).toMatchObject({ rows: [{ kind: "part", sendCents: REST }] });
+    expect(answer([S], [X], null)).toMatchObject({ rows: [{ kind: "release", sendCents: OWED, plan: null }] });
+  });
+});
+
+describe("while another refund it is held on has no answer", () => {
+  const both = held("A", 0, ["re_x", "re_y"]);
+  const Y = refund("re_y", REST, 11);
+
+  it("nothing is sent or cut", () => {
+    for (const debt of ["A", null]) expect(answer([both], [X, Y], debt)).toMatchObject({ rows: [{ kind: "waits", plan: null, sendCents: 0, for: ["re_y"] }] });
+  });
+
+  it("the last answer settles it by both", () => {
+    expect(answer([both], [X, Y], null, { about: "re_y", answers: [said("re_x", "A")] })).toMatchObject({ rows: [{ kind: "part", sendCents: REST }] });
+    expect(answer([both], [X, Y], "A", { about: "re_y", answers: [said("re_x", "A")] })).toMatchObject({ rows: [{ kind: "close", sendCents: 0 }] });
+    expect(answer([both], [X, Y], null, { about: "re_y", answers: [said("re_x", null)] })).toMatchObject({ rows: [{ kind: "release", sendCents: OWED }] });
+  });
+
+  it("one Stripe failed since is not waited for", () => {
+    expect(answer([both], [X, { ...Y, status: "failed" }], "A")).toMatchObject({ rows: [{ kind: "part", sendCents: REST }] });
+  });
+
+  it("an open question its words do not name is waited for too, where that refund came after the debt", () => {
+    expect(answer([A], [X, Y], null, { answers: [asked("re_y")] })).toMatchObject({ rows: [{ kind: "waits", for: ["re_y"] }] });
+    expect(answer([A], [X, refund("re_y", REST, -5)], null, { answers: [asked("re_y")] })).toMatchObject({ rows: [{ kind: "release" }] });
+  });
+
+  it("a refund of exactly the debt is marked on it at once", () => {
+    expect(answer([held("A", 0, ["re_x", "re_y"])], [refund("re_x", OWED), Y], "A")).toMatchObject({ rows: [{ kind: "waits", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }], recordedOn: { operationId: "A", sliceIndex: 0 } });
+  });
+});
+
+describe("several card refunds on the payment", () => {
+  const two = [held("A", 0, ["re_x"]), held("B", 1, ["re_x"])];
+
+  it("$100.00 for two of $80.00: the first closes and $60.00 goes for the second, so no cent falls twice", () => {
+    expect(answer(two, [refund("re_x", 10_000)], "A")).toMatchObject({ rows: [{ operationId: "A", kind: "close", sendCents: 0 }, { operationId: "B", kind: "part", sendCents: 6_000 }] });
+  });
+
+  it("a card refund not held on the refund is left alone, unless the answer names it", () => {
+    const other = row("B", 1);
+    expect(answer([A, other], [X], null)).toMatchObject({ rows: [{ operationId: "A" }] });
+    expect(answer([other], [refund("re_x", OWED)], "B")).toMatchObject({ rows: [{ operationId: "B", kind: "marked", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }], recordedOn: { operationId: "B", sliceIndex: 0 } });
+    expect(answer([other], [X], "B")).toMatchObject({ rows: [{ operationId: "B", kind: "marked", sendCents: 0, plan: [{ amountCents: REST }, { madeRefundId: "re_x" }] }] });
+  });
+});
+
+describe("what sends nothing after all", () => {
+  it("Stripe holds the app's own whole refund: the card refund is held on that one", () => {
+    const late: ListedRefund = { id: "re_app", amount: OWED, status: "succeeded", paymentTransactionId: "txn-1", metadata: { ...cardRefundOperationRefundMetadata(A), refundSliceKey: `modify_dates_refund_A_txn-1_${OWED}` } };
+    expect(answer([A], [X], "A", { stripe: [late] })).toMatchObject({ rows: [{ kind: "late", plan: null, sendCents: 0, on: ["re_app"] }] });
+    expect(answer([A], [X], "A", { stripe: [{ ...late, status: "failed" }] })).toMatchObject({ rows: [{ kind: "part" }] });
+    expect(answer([A], [X], "A", { stripe: [{ ...late, paymentTransactionId: "txn-2" }] })).toMatchObject({ rows: [{ kind: "part" }] });
+    const paidByIt = row("B", 1, { status: "SUCCEEDED", allocationPlan: plan(slice(OWED, { madeRefundId: "re_app" })) });
+    expect(answer([A, paidByIt], [X], "A", { stripe: [late] })).toMatchObject({ rows: [{ kind: "part" }] });
+  });
+
+  it("cents no officer said were for it fall on it too: it is held on those refunds", () => {
+    const Z = refund("re_z", 1_000, 12);
+    const of80 = refund("re_80", OWED, 12);
+    expect(answer([A], [X, of80], "A")).toMatchObject({ rows: [{ kind: "held", plan: null, sendCents: 0, on: ["re_x", "re_80"] }], recordedOn: { operationId: "A", sliceIndex: null } });
+    const paid = row("B", 1, { status: "SUCCEEDED", allocationPlan: plan(slice(OWED, { madeRefundId: "re_paid" })) });
+    const refunds = [X, Z, refund("re_paid", OWED, 5)];
+    expect(answer([A, paid], refunds, "A", { answers: [{ ...said("re_z", "B"), source: "automatic" }] })).toMatchObject({ rows: [{ kind: "held" }] });
+    expect(answer([A, paid], refunds, "A", { answers: [said("re_z", "B")] })).toMatchObject({ rows: [{ kind: "part", sendCents: REST - 1_000 }] });
+  });
+
+  it("the debt named is closed, or was paid by this refund already: it is left as it stands", () => {
+    expect(answer([row("A", 0, { status: "SUCCEEDED" })], [X], "A")).toEqual({ rows: [], recordedOn: { operationId: "A", sliceIndex: null } });
+    expect(answer([row("A", 0, { allocationPlan: plan(slice(REST), slice(HAND, { madeRefundId: "re_x" })) })], [X], "A")).toEqual({ rows: [], recordedOn: { operationId: "A", sliceIndex: 1 } });
+  });
+});
+
+describe("what is refused", () => {
+  it("a debt that is gone, or a refund the app has not recorded the time of", () => {
+    expect(answer([A], [X], "gone")).toEqual({ refusal: "debt-changed" });
+    expect(answer([A], [{ ...X, stripeCreatedAt: null }], "A")).toEqual({ refusal: "debt-changed" });
+  });
+
+  it("a debt raised after the refund was made", () => {
+    expect(answer([held("A", 20, ["re_x"])], [X], "A")).toEqual({ refusal: "made-before-debt" });
+  });
+
+  it("a debt being sent now", () => {
+    expect(answer([{ ...A, status: "PROCESSING" }], [X], "A")).toEqual({ refusal: "being-sent" });
+  });
+
+  it("part of a debt the app still tries by itself; the whole of it is recorded", () => {
+    const trying = row("A", 0, { attempts: 1, nextRetryAt: at(30) });
+    expect(answer([trying], [X], "A")).toEqual({ refusal: "still-trying" });
+    expect(answer([trying], [refund("re_x", OWED)], "A")).toMatchObject({ rows: [{ kind: "marked" }] });
+  });
+
+  it("part of a refund owed on the group organiser's card", () => {
+    expect(answer([row("A", 0, { idempotencyKey: buildOrganiserChildModificationRefundKey("edit-1") })], [X], "A")).toEqual({ refusal: "whole-only" });
+  });
+
+  it("a debt that re-sends a refund Stripe failed", () => {
+    const resends = { allocationPlan: plan(slice(OWED, { failedRefundIds: ["re_failed"], stripeKeySuffix: "refused1" })) };
+    const failed = refund("re_failed", OWED, 5, { status: "failed" });
+    expect(answer([held("A", 0, ["re_x"], resends)], [failed, X], "A")).toEqual({ refusal: "resends-failure" });
+    expect(answer([row("A", 0, resends)], [failed, X], "A")).toEqual({ refusal: "resends-failure" });
+  });
+});
+
+describe("when the rest is sent", () => {
+  const cut = [{ paymentTransactionId: "txn-1", amountCents: REST, cutFrom: [{ paymentTransactionId: "txn-1", amountCents: OWED, stripeKey: "k" }] }];
+
+  it("thirty minutes after the row last changed, or at once when that has passed", () => {
+    expect(answeredRowDueAt({ updatedAt: at(0) }, cut, at(10))).toEqual(at(30));
+    expect(answeredRowDueAt({ updatedAt: at(0) }, cut, at(31))).toEqual(at(31));
+  });
+
+  it("at once where nothing was cut, or no cut piece is left to send", () => {
+    expect(answeredRowDueAt({ updatedAt: at(0) }, null, at(10))).toEqual(at(10));
+    expect(answeredRowDueAt({ updatedAt: at(0) }, [{ ...cut[0]!, madeRefundId: "re_x" }], at(10))).toEqual(at(10));
+  });
+});
+
+describe("which slice the answer is recorded on", () => {
+  const marked = (id: string) => ({ id, allocationPlan: plan(slice(REST), slice(HAND, { madeRefundId: "re_x" })) });
+
+  it("the named debt's own, before another's", () => {
+    expect(answerRecordedOn([marked("B"), marked("A")], "re_x", "A", false)).toEqual({ operationId: "A", sliceIndex: 1 });
+  });
+
+  it("the first its cents paid where the named debt took none, but not while that debt still waits", () => {
+    expect(answerRecordedOn([marked("B"), row("A", 0)], "re_x", "A", false)).toEqual({ operationId: "B", sliceIndex: 1 });
+    expect(answerRecordedOn([marked("B"), row("A", 0)], "re_x", "A", true)).toEqual({ operationId: "A", sliceIndex: null });
+  });
+});
+
+describe("which rows an answer settles by itself", () => {
+  it("a stopped one held on refunds it names, and no other", () => {
+    expect(heldOnNamedRefunds(A)).toBe(true);
+    expect(heldOnNamedRefunds({ ...A, lastError: null })).toBe(false);
+    expect(heldOnNamedRefunds({ ...A, status: "PROCESSING" })).toBe(false);
+    expect(heldOnNamedRefunds({ ...A, attempts: 1, nextRetryAt: at(30) } as PaymentRecoveryOperation)).toBe(false);
+    expect(heldOnNamedRefunds({ ...A, idempotencyKey: buildOrganiserChildModificationRefundKey("edit-1") })).toBe(false);
+  });
+});
