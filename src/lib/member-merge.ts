@@ -22,7 +22,7 @@ import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { memberDisplayName } from "@/lib/member-serialization";
 import { isBookingJournalInactive, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { MemberCreditLedgerBusyError, tryLockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
-import { lockBilledFamilyGroups } from "@/lib/family-group-membership";
+import { lockFamilyGroupsOf } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { getAuthSecret, requireAuthSecret } from "@/lib/runtime-config";
 import { findMemberContactChangeMergeBlocker } from "@/lib/xero-contact-create-recovery";
@@ -1893,7 +1893,7 @@ export async function executeMemberMerge(params: {
         }
         await tryLockMemberCreditLedgers([masterId, loserId], tx); // #4517: after the lodge keys, before any move; busy retries
         retryAdoptsWidenedLodges = true;
-        await lockBilledFamilyGroups(tx, [loserId]); // ALP-1253: before the first Member write below, as a cancellation does
+        await lockFamilyGroupsOf(tx, [loserId]); // ALP-1253: before the first Member write below, as a cancellation does
         const nulled = await nullSelfRelationCycles(tx, masterFull, loserId);
         const resolved = await resolveAllCollisions(tx, masterId, loserId);
         const moves = await applyMoves(

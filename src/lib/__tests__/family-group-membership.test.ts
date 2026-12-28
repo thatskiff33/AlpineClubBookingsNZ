@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ensureFamilyGroupMember, leaveEveryFamilyGroup, lockBilledFamilyGroups, lockFamilyGroup } from "@/lib/family-group-membership";
+import { ensureFamilyGroupMember, leaveEveryFamilyGroup, lockFamilyGroupsOf, lockFamilyGroup } from "@/lib/family-group-membership";
 
 const sqlOf = (executeRaw: ReturnType<typeof vi.fn>) =>
   executeRaw.mock.calls.map(([strings, ...values]) => [(strings as string[]).join("?"), ...values]);
@@ -29,13 +29,16 @@ describe("ensureFamilyGroupMember (ALP-1253)", () => {
   });
 });
 
-describe("lockBilledFamilyGroups (ALP-1253)", () => {
-  it("queues behind joins in group order without blocking a dependant's foreign key check", async () => {
+describe("lockFamilyGroupsOf (ALP-1253)", () => {
+  it("takes every family the members are in, in group order, without blocking a dependant's foreign key check", async () => {
     const $executeRaw = vi.fn().mockResolvedValue(2);
-    await lockBilledFamilyGroups({ $executeRaw }, ["member-2", "member-1"]);
+    await lockFamilyGroupsOf({ $executeRaw }, ["member-2", "member-1"]);
 
     const [[statement, ...values]] = sqlOf($executeRaw) as [[string, ...unknown[]]];
-    expect(statement.replace(/\s+/g, " ")).toContain('ORDER BY family."id" COLLATE "C" FOR NO KEY UPDATE OF family');
+    const sql = statement.replace(/\s+/g, " ");
+    // Not only the families billed to them: another officer can bill one to them later.
+    expect(sql).toContain('JOIN "FamilyGroupMember" AS membership ON membership."familyGroupId" = family."id" WHERE');
+    expect(sql).toContain('ORDER BY family."id" COLLATE "C" FOR NO KEY UPDATE OF family');
     expect(values).toEqual([["member-2", "member-1"]]);
   });
 });

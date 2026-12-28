@@ -164,7 +164,7 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 import { POST } from "@/app/api/admin/deletion-requests/[id]/route";
-import { billedFamilyLockOrder } from "@/lib/__tests__/support/billed-family-lock-order";
+import { familyLockOrder } from "@/lib/__tests__/support/family-lock-order";
 import { getTodayDateOnly } from "@/lib/date-only";
 import {
   HOSTING_COVERAGE_RETRY_CODE,
@@ -573,7 +573,7 @@ describe("POST /api/admin/deletion-requests/[id] approve carve-out (#1788)", () 
     );
     expect(acquireOrder).toBeLessThan(memberLockOrder);
     expect(memberLockOrder).toBeLessThan(heldSweepOrder);
-    expect(billedFamilyLockOrder(h.prisma.$executeRaw)).toBeLessThan(heldSweepOrder);
+    expect(familyLockOrder(h.prisma.$executeRaw)).toBeLessThan(heldSweepOrder);
     expect(heldSweepOrder).toBeLessThan(hostingEnqueueOrder);
     expect(hostingEnqueueOrder).toBeLessThan(anonymiseOrder);
     expect(h.enqueueHostingCoverageReevaluationForMember).toHaveBeenCalledWith(

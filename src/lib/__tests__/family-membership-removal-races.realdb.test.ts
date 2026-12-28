@@ -30,11 +30,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { issueActionToken } from "@/lib/action-tokens";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { untilBlockedBy } from "./support/race-lock-waits";
-import { previewMerge } from "./support/member-merge-race";
+import { previewMerge, settledOrBlockedBy } from "./support/member-merge-race";
 import { raceSession } from "./support/race-session-double";
 import { gateStatements } from "./support/race-statement-gate";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+// The fee screen refreshes pages once it has saved, which needs a running Next.js server.
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -266,6 +268,17 @@ const REQUEST_LAST: Array<{ writer: string; first: string; prepare: () => Promis
 async function billThrough(memberId: string, familyGroupId = GROUP) {
   const membership = { familyGroupId_memberId: { familyGroupId, memberId } };
   await prisma.familyGroup.update({ where: { id: familyGroupId }, data: { billingMembership: { connect: membership } }, select: { id: true } });
+}
+
+/** The officer bills the family to `memberId` on the fee screen: the real save. */
+async function billOnFeeScreen(memberId: string, expectedStatus = 200) {
+  const { POST } = await import("@/app/api/admin/fee-configuration/route");
+  raceSession.current = OFFICER_SESSION;
+  const response = await POST(new NextRequest("http://localhost/api/admin/fee-configuration", {
+    method: "POST", body: JSON.stringify({ action: "SET_FAMILY_BILLING_MEMBER", familyGroupId: GROUP, billingMemberId: memberId }),
+    headers: { "content-type": "application/json" },
+  }));
+  expect(response.status, await response.clone().text()).toBe(expectedStatus);
 }
 
 /** The officer deactivates these members from the member list. */
@@ -560,12 +573,8 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
   });
 
   describe.each(REMOVERS)("$remover takes out the member the family is billed to", ({ prepare }) => {
-    beforeEach(async () => {
-      // Billed for the whole family, not through it as their own choice: a remover
-      // clears that choice on the `Member` row first, which can still deadlock (ALP-1267).
-      await prisma.member.update({ where: { id: ADULT }, data: { billingFamilyGroupId: null }, select: { id: true } });
-      await billThrough(ADULT);
-    });
+    // They also chose this family for their own billing, so an edit or a delete goes on to their `Member` row.
+    beforeEach(() => billThrough(ADULT));
 
     const isRemoval = ({ text }: { text: string }) => text.startsWith("DELETE") && text.includes('"FamilyGroupMember"');
 
@@ -675,6 +684,12 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     "a bulk deactivation": { takes: "FOR UPDATE NOWAIT", row: ADULT },
     "an approved account deletion": { takes: "FOR UPDATE NOWAIT", row: ADULT },
   };
+  /** The child is the adult's dependant and gets their email, so taking the adult out writes the child's `Member` row too. */
+  const childOnTheAdultsEmail = () => prisma.member.update({
+    where: { id: CHILD },
+    data: { email: `${ADULT}@example.invalid`, parentMemberId: ADULT, inheritParentEmail: true, inheritEmailFromId: ADULT, inheritEmailChoiceId: ADULT },
+    select: { id: true },
+  });
   const JOINS = {
     "a link of their dependant to a second parent": async () => async () =>
       expect(await linkToParent(CHILD, { inheritEmail: false })).toBeLessThan(300),
@@ -708,11 +723,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     let add: () => Promise<unknown>;
 
     beforeEach(async () => {
-      await prisma.member.update({
-        where: { id: CHILD },
-        data: { email: `${ADULT}@example.invalid`, parentMemberId: ADULT, inheritParentEmail: true, inheritEmailFromId: ADULT, inheritEmailChoiceId: ADULT },
-        select: { id: true },
-      });
+      await childOnTheAdultsEmail();
       await billThrough(ADULT);
       add = await JOINS[join]();
       remove = await REMOVERS.find((candidate) => candidate.remover === remover)!.prepare();
@@ -750,6 +761,117 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     });
   });
 
+  /** Another officer's saves that take the family's row and then need a `Member` row a remover already holds. */
+  const FAMILY_SAVES = {
+    ...JOINS,
+    "a delete of the family": async () => () => deleteFamily(),
+    "an edit that takes them out": async () => () => saveFamily([PARENT]),
+    "an approved request to take them out": async () => {
+      await requestToFamily({ type: "REMOVAL_REQUEST", subjectMemberId: ADULT });
+      return () => approveRequest();
+    },
+  };
+  type FamilySave = { save: keyof typeof FAMILY_SAVES; by: Array<keyof typeof MEMBER_ROW_FIRST>; refusedAfter?: string };
+  const ALL_THREE = Object.keys(MEMBER_ROW_FIRST) as FamilySave["by"];
+  const eachBy = (saves: FamilySave[]) => saves.flatMap(({ save, by, refusedAfter }) => by.map((remover) => ({ save, remover, refusedAfter })));
+  const prepareRemover = (name: string) => REMOVERS.find(({ remover }) => remover === name)!.prepare();
+  const removerHasMemberRow = (remover: FamilySave["by"][number], row = MEMBER_ROW_FIRST[remover].row) =>
+    gates.hold("after", ({ text, values }) => text.includes(MEMBER_ROW_FIRST[remover].takes) && values.includes(row));
+
+  // The family is billed to nobody when the removal starts, so its early lock has
+  // to cover every family they are in: the fee screen can bill one to them later.
+  describe.each(eachBy([
+    { save: "a link of their dependant to a second parent", by: ["an approved membership cancellation"] },
+    { save: "an approved request for their child", by: ["an approved membership cancellation", "an approved account deletion"], refusedAfter: NO_CONTACT },
+    { save: "an approved request for their child", by: ["a bulk deactivation"] },
+    { save: "a delete of the family", by: ALL_THREE },
+    { save: "an edit that takes them out", by: ALL_THREE },
+  ]))("the fee screen bills the family to a member during $remover, then $save", ({ save, remover, refusedAfter }) => {
+    it("the removal and the other save are not lost to a conflict, and the fee screen says who can be billed", async () => {
+      await childOnTheAdultsEmail();
+      const change = await FAMILY_SAVES[save]();
+      const remove = await prepareRemover(remover);
+      const taking = removerHasMemberRow(remover);
+      const removed = settled(remove());
+      const removerPid = await taking.reached;
+
+      const billed = settled(billOnFeeScreen(ADULT, 422));
+      const waiting = (await settledOrBlockedBy(prisma, billed, removerPid, "the fee screen")) === "waiting"
+        ? await untilBlockedBy(prisma, [removerPid]) : [];
+      const changed = settled(change());
+      await untilBlockedBy(prisma, [removerPid, ...waiting], waiting.length + 1);
+      taking.release();
+
+      expect(await removed).toBe("saved");
+      expect(String(await changed)).toContain(refusedAfter ?? "saved");
+      expect(await billed).toBe("saved");
+      expect(await inFamily(ADULT)).toBe(false);
+      expect(await prisma.familyGroup.count({ where: { id: GROUP, billingMembershipId: { not: null } } })).toBe(0);
+    });
+  });
+
+  // Not an archive: only a cancelled member is archived, and the fee screen bills only an active one.
+  it.each(ALL_THREE)("the fee screen bills the family to a member first and %s waits: both save, and it is billed to nobody", async (remover) => {
+    const remove = await prepareRemover(remover);
+    const billing = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"FamilyGroup"'));
+    const billed = settled(billOnFeeScreen(ADULT));
+    const billPid = await billing.reached;
+
+    const removed = settled(remove());
+    await waitsBehind(billPid, removed);
+    billing.release();
+
+    expect(await billed).toBe("saved");
+    expect(await removed).toBe("saved");
+    expect(await inFamily(ADULT)).toBe(false);
+    expect(await billedTo(GROUP)).toBeNull();
+  });
+
+  // Billed to nobody, but each of them chose it for their own billing: the save
+  // removes the memberships and then clears that choice on their `Member` rows.
+  describe.each(eachBy([
+    { save: "a delete of the family", by: ALL_THREE },
+    { save: "an edit that takes them out", by: ALL_THREE },
+    { save: "an approved request to take them out", by: ["an approved membership cancellation"] },
+  ]))("$remover of a member who chose the family for their billing, against $save", ({ save, remover }) => {
+    let change: () => Promise<unknown>;
+    let remove: () => Promise<unknown>;
+
+    beforeEach(async () => {
+      await childOnTheAdultsEmail();
+      change = await FAMILY_SAVES[save]();
+      remove = await prepareRemover(remover);
+    });
+
+    const expectBothSaved = async (...saves: Array<Promise<unknown>>) => {
+      expect(await Promise.all(saves)).toEqual(["saved", "saved"]);
+      expect(await inFamily(ADULT)).toBe(false);
+      expect(await billingFamily(ADULT)).toBeNull();
+    };
+
+    it("the family save is first and the remover waits: both save", async () => {
+      const taken = gates.hold("after", ({ text }) => text.startsWith("DELETE") && text.includes('"FamilyGroupMember"'));
+      const changed = settled(change());
+      const changePid = await taken.reached;
+
+      const removed = settled(remove());
+      await waitsBehind(changePid, removed);
+      taken.release();
+      await expectBothSaved(changed, removed);
+    });
+
+    it("the remover has the member row first and the family save waits: both save", async () => {
+      const taking = removerHasMemberRow(remover, ADULT);
+      const removed = settled(remove());
+      const removerPid = await taking.reached;
+
+      const changed = settled(change());
+      await waitsBehind(removerPid, changed);
+      taking.release();
+      await expectBothSaved(removed, changed);
+    });
+  });
+
   it("a bulk deactivation of members billed for two families, a dependant link to both in the other order: both save", async () => {
     // The later id is stored first, so taking the rows as they lie is the wrong order.
     await prisma.familyGroup.delete({ where: { id: GROUP } });
@@ -782,7 +904,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
   // The survivor gets their email from the duplicate, with no parent link between
   // them. The merge clears that link and the cancellation retires the address, so
   // both write the survivor's `Member` row and both need the family's own row.
-  describe("a merge of the member the family is billed to, against their approved cancellation", () => {
+  describe("a merge of a member whose email the survivor gets", () => {
     let merge: () => Promise<unknown>;
     let cancel: () => Promise<unknown>;
 
@@ -800,7 +922,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     const survivorWritten = ({ text, values }: { text: string; values: readonly unknown[] }) =>
       text.startsWith('UPDATE "public"."Member"') && values.includes(PARENT);
 
-    it("the merge is first and the cancellation waits: the merge saves, and there is nobody left to cancel", async () => {
+    it("the merge is first and an approved cancellation of the member the family is billed to waits: the merge saves, and there is nobody left to cancel", async () => {
       const merging = gates.hold("after", survivorWritten);
       const merged = settled(merge());
       const mergePid = await merging.reached;
@@ -814,7 +936,29 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await cancelled).toMatchObject({ code: "P2025" });
     });
 
-    it("the cancellation is first and the merge waits: the cancellation saves, and the merge asks for a new preview", async () => {
+    // The merge writes the survivor's own row first, and the family save clears their choice of it last.
+    it.each([
+      { save: "a delete of the family", run: () => deleteFamily() },
+      { save: "an edit that takes everybody else out", run: () => saveFamily([CHILD]) },
+    ])("the merge is first and $save waits: both save", async ({ run }) => {
+      await prisma.familyGroup.update({ where: { id: GROUP }, data: { billingMembershipId: null }, select: { id: true } });
+      await prisma.member.update({ where: { id: PARENT }, data: { billingFamilyGroupId: GROUP }, select: { id: true } });
+      merge = await previewMerge(PARENT, ADULT, OFFICER);
+      const merging = gates.hold("after", survivorWritten);
+      const merged = settled(merge());
+      const mergePid = await merging.reached;
+
+      const saved = settled(run());
+      await waitsBehind(mergePid, saved);
+      merging.release();
+
+      expect(await merged).toBe("saved");
+      expect(await saved).toBe("saved");
+      expect(await inFamily(PARENT)).toBe(false);
+      expect(await billingFamily(PARENT)).toBeNull();
+    });
+
+    it("that cancellation is first and the merge waits: the cancellation saves, and the merge asks for a new preview", async () => {
       const cancelling = gates.hold("after", survivorWritten);
       const cancelled = settled(cancel());
       const cancelPid = await cancelling.reached;

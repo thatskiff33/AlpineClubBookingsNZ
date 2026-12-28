@@ -19,26 +19,31 @@ export async function lockFamilyGroup(
 }
 
 /**
- * Take the row of every family group billed to one of these members (ALP-1253),
- * in id order, before the caller's FIRST `Member` write. For an approved
+ * Take the row of every family group these members are in (ALP-1253), in id
+ * order, before the caller's FIRST `Member` write. For an approved
  * cancellation, a bulk deactivation and an approved account deletion, which
- * write `Member` rows long before `leaveEveryFamilyGroup`: a join holds the
- * group's row and goes on to a `Member` row, so whoever reached `Member` first
- * could not finish. A member merge takes the duplicate's for the same reason:
- * it shares no key with a cancellation, and moves the pointer after `Member`.
+ * write `Member` rows long before `leaveEveryFamilyGroup`: a join, an edit or a
+ * delete holds the group's row and goes on to a `Member` row, so whoever
+ * reached `Member` first could not finish. A member merge takes the duplicate's
+ * for the same reason: it shares no key with a cancellation, and moves the
+ * pointer after `Member`.
+ *
+ * Every group, not only those billed to them: the fee screen can bill any of
+ * these groups to one of them until the caller commits, and
+ * `leaveEveryFamilyGroup` would then meet a group row nobody had queued for.
  *
  * Do not move `leaveEveryFamilyGroup` up here instead. Its full-strength lock
  * makes a foreign key check on `billingFamilyGroupId` wait, so an unlink of a
  * dependant billed through the group, already holding their `Member` row, would
  * then deadlock with a cancellation. `NO KEY UPDATE` lets that check through.
  */
-export async function lockBilledFamilyGroups(
+export async function lockFamilyGroupsOf(
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,
   memberIds: string[],
 ): Promise<void> {
   await tx.$executeRaw`
     SELECT 1 FROM "FamilyGroup" AS family
-    JOIN "FamilyGroupMember" AS membership ON membership."id" = family."billingMembershipId"
+    JOIN "FamilyGroupMember" AS membership ON membership."familyGroupId" = family."id"
     WHERE membership."memberId" = ANY(${memberIds}::text[])
     ORDER BY family."id" COLLATE "C"
     FOR NO KEY UPDATE OF family`;
@@ -47,17 +52,17 @@ export async function lockBilledFamilyGroups(
 /**
  * Take these members out of every family group they are in (ALP-1253), inside
  * the caller's transaction. Returns how many memberships went. A caller that
- * writes `Member` rows first calls `lockBilledFamilyGroups` before them, and
+ * writes `Member` rows first calls `lockFamilyGroupsOf` before them, and
  * leaves this where it is.
  *
  * A group can be billed to one of its memberships. Deleting that membership
  * makes its `ON DELETE SET NULL` foreign key write the group's row LAST, while
  * an edit, a delete or a join holds that row and waits for the membership:
  * neither can finish. So the groups' rows are taken and their pointers cleared
- * first, the order every other writer uses. A group first billed to one of them
- * after the pointers are cleared is not covered, and is slightly worse off than
- * before this helper: joins and edits now hold the row the foreign key then
- * writes last (ALP-1280).
+ * first, the order every other writer uses. The fee screen, which sets the
+ * pointer, takes the row with `lockFamilyGroup`: it waits for a caller that
+ * holds `lockFamilyGroupsOf`, and then finds the member gone. Not covered: a
+ * group joined after that early lock and then billed to them (ALP-1280).
  *
  * The rows are taken in id order, so two callers that meet on several groups
  * queue instead of crossing. In full (`FOR UPDATE`) at once, because the

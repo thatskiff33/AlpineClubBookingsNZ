@@ -180,7 +180,7 @@ import { GET as getMembers, POST as createMember } from "@/app/api/admin/members
 import { GET as exportMembers } from "@/app/api/admin/members/export/route";
 import { POST as importMembers } from "@/app/api/admin/members/import/route";
 import { POST as bulkUpdate } from "@/app/api/admin/members/bulk-update/route";
-import { billedFamilyLockOrder } from "./support/billed-family-lock-order";
+import { familyLockOrder } from "./support/family-lock-order";
 import { GET as getMemberDetail } from "@/app/api/admin/members/[id]/route";
 import { GET as getSubscriptions } from "@/app/api/admin/subscriptions/route";
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
@@ -2861,7 +2861,7 @@ describe("Phase 3: Admin Member Management", () => {
         where: { id: { in: ["m2"] }, OR: [{ active: true }, { leavingDate: null }] },
         data: { active: false, leavingDate: new Date("2026-07-01T00:00:00.000Z") },
       });
-      expect(billedFamilyLockOrder($executeRaw)).toBeLessThan(updateMany.mock.invocationCallOrder[0]);
+      expect(familyLockOrder($executeRaw)).toBeLessThan(updateMany.mock.invocationCallOrder[0]);
       expect(prisma.$transaction).toHaveBeenCalled();
       expect(logAudit).toHaveBeenCalledWith(expect.objectContaining({
         action: "member.bulk-deactivate",

@@ -1891,11 +1891,12 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // partner-link keys and before their membership, `Member` and invite rows.
   // `leaveEveryFamilyGroup` (`… FOR UPDATE`, in id order) for the four writers
   // that take a member out of every family, on the groups billed to them;
-  // `lockBilledFamilyGroups` takes those rows FOR NO KEY UPDATE before the
-  // first Member write in cancellation, bulk deactivation, account deletion and
-  // (the duplicate's groups) member merge.
+  // `lockFamilyGroupsOf` takes EVERY group the member is in, FOR NO KEY UPDATE,
+  // before the first Member write in cancellation, bulk deactivation, account
+  // deletion and (the duplicate's groups) member merge.
   // Keyed on an immutable cuid; no advisory key. Counterparts that write the
-  // row itself: fee configuration and merge, through `billingMembershipId`.
+  // row itself, through `billingMembershipId`: fee configuration, which takes
+  // `lockFamilyGroup` first, and merge.
   // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be
   // in the group".
   "src/lib/family-group-membership.ts": 4,

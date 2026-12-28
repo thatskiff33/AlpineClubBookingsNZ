@@ -25,7 +25,7 @@ import { isDeletedAccountRecord } from "@/lib/deleted-account";
 import { DELETED_CONTACT_EMAIL_DOMAIN } from "@/lib/deleted-account-email";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { prisma } from "@/lib/prisma";
-import { leaveEveryFamilyGroup, lockBilledFamilyGroups } from "@/lib/family-group-membership";
+import { leaveEveryFamilyGroup, lockFamilyGroupsOf } from "@/lib/family-group-membership";
 import { cancelBooking } from "@/lib/booking-cancel";
 import { createAuditLog, getAuditRequestContext, logAudit } from "@/lib/audit";
 import { recordErasureTwoFactorClear } from "@/lib/two-factor-audit";
@@ -846,7 +846,7 @@ export async function POST(
         reviewedBy: session.user.id,
         approvalFrom: approvalOrigin,
       });
-      await lockBilledFamilyGroups(tx, [member.id]);
+      await lockFamilyGroupsOf(tx, [member.id]);
 
       // #1756: anonymisation deactivates the member and unlinks their guest
       // rows, breaking the double-bed sharing precondition. Sweep their future

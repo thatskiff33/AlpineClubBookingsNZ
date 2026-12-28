@@ -21,7 +21,6 @@ const mocks = vi.hoisted(() => {
   joiningFeeUpdate: vi.fn(),
   joiningFeeDelete: vi.fn(),
   familyGroupFindMany: vi.fn(),
-  familyGroupFindUnique: vi.fn(),
   familyGroupUpdate: vi.fn(),
   familyGroupMemberFindUnique: vi.fn(),
   memberFindUnique: vi.fn(),
@@ -62,7 +61,7 @@ const mocks = vi.hoisted(() => {
     findUnique: values.joiningFeeFindUnique, create: values.joiningFeeCreate,
     update: values.joiningFeeUpdate, delete: values.joiningFeeDelete,
   },
-  familyGroup: { findMany: values.familyGroupFindMany, findUnique: values.familyGroupFindUnique, update: values.familyGroupUpdate },
+  familyGroup: { findMany: values.familyGroupFindMany, update: values.familyGroupUpdate },
   familyGroupMember: { findUnique: values.familyGroupMemberFindUnique },
   member: { findUnique: values.memberFindUnique, update: values.memberUpdate },
   xeroItemCodeMapping: { findFirst: values.itemMappingFindFirst },
@@ -110,7 +109,8 @@ describe("fee configuration route", () => {
     mocks.joiningFeeUpdate.mockResolvedValue({ id: "joining-1" });
     mocks.joiningFeeDelete.mockResolvedValue({ id: "joining-1" });
     mocks.familyGroupFindMany.mockResolvedValue([]);
-    mocks.familyGroupFindUnique.mockResolvedValue({ id: "family-1" });
+    // Rows a raw lock statement found: the family group is there.
+    mocks.executeRaw.mockResolvedValue(1);
     mocks.familyGroupMemberFindUnique.mockResolvedValue({ id: "membership-1", member: { active: true, archivedAt: null } });
     mocks.memberFindUnique.mockResolvedValue({ id: "member-1" });
     mocks.memberUpdate.mockResolvedValue({ id: "member-1" });
@@ -324,6 +324,15 @@ describe("fee configuration route", () => {
     mocks.familyGroupMemberFindUnique.mockResolvedValueOnce({ id: "membership-1", member: { active: true, archivedAt: null } });
     expect((await post({ action: "SET_FAMILY_BILLING_MEMBER", familyGroupId: "family-1", billingMemberId: "member-1" })).status).toBe(200);
     expect(mocks.familyGroupUpdate).toHaveBeenCalledWith({ where: { id: "family-1" }, data: { billingMembershipId: "membership-1" } });
+    // The family's row is locked before the membership is read, so a removal cannot land between them (ALP-1253).
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.familyGroupMemberFindUnique.mock.invocationCallOrder[0]);
+  });
+
+  it("answers 404 without writing when the family has been deleted (ALP-1253)", async () => {
+    mocks.executeRaw.mockResolvedValue(0);
+    expect((await post({ action: "SET_FAMILY_BILLING_MEMBER", familyGroupId: "family-1", billingMemberId: "member-1" })).status).toBe(404);
+    expect(mocks.familyGroupUpdate).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
   });
 
   it("reports the family billing mode and flags billing exceptions in family mode", async () => {

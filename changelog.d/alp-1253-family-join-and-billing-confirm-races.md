@@ -8,8 +8,10 @@
   when they joined, the removal takes them out. Editing or deleting a family also
   waits its turn when somebody is joining it, or when another officer is editing
   or deleting the same family. Cancelling, deactivating, deleting or archiving
-  the member a family is billed to waits its turn as well. Deleting or renaming a
-  family that is already gone now says it was not found, instead of failing.
+  the member a family is billed to waits its turn as well. Billing a family to a
+  member who is being removed at that moment waits, and then says that person
+  cannot be billed. Deleting or renaming a family that is already gone now says it
+  was not found, instead of failing.
 
   Linking, pushing or unlinking a member's Xero contact clears their unbilled
   subscription rows. Doing that while subscription billing was charging one of

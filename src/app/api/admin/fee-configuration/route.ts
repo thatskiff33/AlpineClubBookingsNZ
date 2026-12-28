@@ -18,6 +18,7 @@ import {
   type FeeComponentInput,
 } from "@/lib/authoritative-fees";
 import { MAX_INTEGER_CENTS } from "@/lib/money-input";
+import { lockFamilyGroup } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
@@ -543,9 +544,8 @@ export async function POST(request: Request) {
         await lockFeeSchedule(tx, "joining", `${existing.membershipTypeId}:${existing.ageTier ?? "FLAT"}`);
         await tx.joiningFee.delete({ where: { id: existing.id } });
         targetId = existing.id;
-      } else if (input.action === "SET_FAMILY_BILLING_MEMBER") {
-        const group = await tx.familyGroup.findUnique({ where: { id: input.familyGroupId }, select: { id: true } });
-        if (!group) throw new FeeScheduleValidationError("Family group not found.", 404);
+      } else if (input.action === "SET_FAMILY_BILLING_MEMBER") { // ALP-1253: lock before the membership is read. A removal of that member may hold the row.
+        if (!(await lockFamilyGroup(tx, input.familyGroupId))) throw new FeeScheduleValidationError("Family group not found.", 404);
         if (input.billingMemberId) {
           const membership = await tx.familyGroupMember.findUnique({
             where: { familyGroupId_memberId: { familyGroupId: input.familyGroupId, memberId: input.billingMemberId } },

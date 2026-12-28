@@ -147,7 +147,7 @@ import {
   PRIVILEGED_TARGET_GUARD_MESSAGE,
 } from "@/lib/admin-account-guards";
 import type { MembershipCancellationSubscriptionCreditPlan } from "@/lib/membership-cancellation-subscription-credit";
-import { billedFamilyLockOrder } from "./support/billed-family-lock-order";
+import { familyLockOrder } from "./support/family-lock-order";
 
 const ADMIN_ACCESS_ROLES = [
   { role: "ADMIN", roleDefinitionId: null, roleDefinition: null },
@@ -366,7 +366,7 @@ describe("membership cancellation admin review", () => {
         inheritEmailChoiceId: null,
       }),
     });
-    expect(billedFamilyLockOrder(mocks.tx.$executeRaw)).toBeLessThan(mocks.tx.member.update.mock.invocationCallOrder[0]);
+    expect(familyLockOrder(mocks.tx.$executeRaw)).toBeLessThan(mocks.tx.member.update.mock.invocationCallOrder[0]);
     expect(mocks.tx.$executeRaw).toHaveBeenCalledBefore(mocks.tx.familyGroupMember.deleteMany);
     expect(mocks.tx.familyGroupMember.deleteMany).toHaveBeenCalledWith({
       where: { memberId: { in: ["member-1"] } },

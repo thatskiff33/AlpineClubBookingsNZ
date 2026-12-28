@@ -77,7 +77,7 @@ import {
   MEMBER_PARENT_PARTNER_EXCLUSION_DATABASE_MESSAGE,
 } from "@/lib/member-parent-partner-exclusivity";
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
-import { billedFamilyLockOrder } from "./support/billed-family-lock-order";
+import { familyLockOrder } from "./support/family-lock-order";
 
 const MASTER_ID = "master-1";
 const LOSER_ID = "loser-1";
@@ -2883,8 +2883,8 @@ describe("family-link drift under the lock (#2437)", () => {
       data: { inheritEmailFromId: null },
     });
     expect(store.get(MASTER_ID)!.inheritEmailFromId).toBeNull();
-    // ...after taking the family rows billed to the duplicate, as a cancellation of them does (ALP-1253)...
-    expect(billedFamilyLockOrder(executeRaw)).toBeLessThan(memberDelegate.updateMany.mock.invocationCallOrder[0]!);
+    // ...after taking the duplicate's family rows, as a cancellation of them does (ALP-1253)...
+    expect(familyLockOrder(executeRaw)).toBeLessThan(memberDelegate.updateMany.mock.invocationCallOrder[0]!);
     // ...and the merge completed: the duplicate was deleted, no 409.
     expect(memberDelegate.delete).toHaveBeenCalledWith({ where: { id: LOSER_ID } });
 
