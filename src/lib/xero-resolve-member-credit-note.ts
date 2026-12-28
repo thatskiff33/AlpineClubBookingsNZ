@@ -23,7 +23,7 @@ import { isAccountCreditNotePayload } from "@/lib/xero-payment-credit-note-paylo
 import type { VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import { creditNoteCreateRowsRecordingWhere, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { isRemainderNoteCreate, remainderNoteCents } from "@/lib/xero-remainder-note";
-import type { ResolveRefusal } from "@/lib/xero-resolve-refund-note";
+import { auditResolveAnswer, refusedAnswer, type ResolveAnswer, type ResolveAnswerInput, type ResolveAudit } from "@/lib/xero-resolve-answer";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
 /**
@@ -225,32 +225,29 @@ async function withdrawMemberCreditNote(operationId: string, record: NoteRecord,
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
-type Audits = {
-  audit: (entry: { outcome: "success"; summary: string; details: string; metadata: Record<string, unknown> }) => Promise<unknown>;
-  auditFailure: (summary: string, details: string, metadata: Record<string, unknown>) => Promise<unknown>;
-};
-
 /**
  * The resolve route's answer for such a row, or null where the row is not one.
  * A row resolved earlier without its note's number (the app did not ask then)
  * is answered here too, so its credit does not wait for ever.
  */
-export async function answerMemberCreditNoteResolve(
-  input: { operation: Parameters<typeof resolvePrecheckRefusal>[0] & Row & { manuallyResolvedAt: Date | null }; offered: { creditNoteNumber?: string }; readAt: Date; reason: string; resolvedById: string },
-  { audit, auditFailure }: Audits,
-): Promise<{ refused: ResolveRefusal } | { message: string } | null> {
-  const { operation } = input;
-  const record = memberCreditNoteRecord(operation);
+export async function answerMemberCreditNoteResolve(input: ResolveAnswerInput<{ creditNoteNumber?: string }>, audits: ResolveAudit): Promise<ResolveAnswer | null> {
+  const record = memberCreditNoteRecord(input.operation);
   if (!record) return null;
   const number = offeredHandMadeNoteNumber(input.offered.creditNoteNumber);
-  const refuse = async (status: number, message: string) => {
-    await auditFailure("Xero operation not marked resolved: its credit note was refused", message, { operationId: operation.id, creditNoteNumber: number ?? null, status });
-    return { refused: { status, message } };
-  };
+  return auditResolveAnswer(
+    await recordAnswer(input, record, number),
+    input,
+    { refused: "Xero operation not marked resolved: its credit note was refused", recorded: "Xero operation marked resolved in Xero", offered: { creditNoteNumber: number ?? null } },
+    audits,
+  );
+}
+
+async function recordAnswer(input: ResolveAnswerInput<unknown>, record: NoteRecord, number: string | undefined): Promise<ResolveAnswer> {
+  const { operation } = input;
   const precheck = await resolvePrecheckRefusal(operation);
-  if (precheck) return refuse(409, precheck);
-  if (await noteOnRecord(record, prisma)) return refuse(409, memberCreditNoteAlreadyOnRecord(operation.manuallyResolvedAt !== null));
-  if (!number) return refuse(400, NUMBER_NEEDED + (operation.manuallyResolvedAt ? NOT_THERE_RESOLVED : NOT_THERE));
+  if (precheck) return refusedAnswer(409, precheck);
+  if (await noteOnRecord(record, prisma)) return refusedAnswer(409, memberCreditNoteAlreadyOnRecord(operation.manuallyResolvedAt !== null));
+  if (!number) return refusedAnswer(400, NUMBER_NEEDED + (operation.manuallyResolvedAt ? NOT_THERE_RESOLVED : NOT_THERE));
 
   let note: VerifiedHandMadeRefundNote;
   let mark: Mark;
@@ -258,10 +255,9 @@ export async function answerMemberCreditNoteResolve(
     note = await checkedNote(record, number);
     mark = await recordMemberCreditNote({ ...input, operationId: operation.id, note, record });
   } catch (error) {
-    if (error instanceof ManualBookingPaymentError) return refuse(error.status, error.message);
+    if (error instanceof ManualBookingPaymentError) return refusedAnswer(error.status, error.message);
     throw error;
   }
-  const recorded = { operationId: operation.id, creditNoteId: note.creditNoteId, creditNoteNumber: note.creditNoteNumber, amountCents: note.amountCents };
   const retry = mark.markedNow ? await findRetryOverlappingMark(operation.id, mark.resolvedAt) : null;
   if (retry) {
     try {
@@ -274,15 +270,12 @@ export async function answerMemberCreditNoteResolve(
       }).catch(() => undefined);
       throw error;
     }
-    return refuse(409, retryRunningRefusal(retry));
+    return refusedAnswer(409, retryRunningRefusal(retry));
   }
   // Outside any lock: a void since the check marks the new link voided at once.
   await reconcileHandMadeNoteAfterRecording(note, { alertKey: "xero-resolve-hand-made-note", recordedFor: "a member's account credit" });
-  await audit({
-    outcome: "success",
-    summary: "Xero operation marked resolved in Xero",
-    details: input.reason,
-    metadata: { ...recorded, localModel: record.localModel, localId: record.localId, previousStatus: operation.status },
-  });
-  return { message: `Xero operation marked resolved, recording credit note ${note.creditNoteNumber}; it will drop off the active failure list.` };
+  return {
+    message: `Xero operation marked resolved, recording credit note ${note.creditNoteNumber}; it will drop off the active failure list.`,
+    metadata: { creditNoteId: note.creditNoteId, creditNoteNumber: note.creditNoteNumber, amountCents: note.amountCents },
+  };
 }

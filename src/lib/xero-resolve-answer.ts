@@ -1,7 +1,7 @@
 /**
  * WHAT EVERY "RESOLVE" THAT ASKS FOR SOMETHING SHARES (`INV-SSOT-001`): the shape
  * of its answer to the resolve route, and the audit entry it leaves either way.
- * Used by a failed refund's reversal, a booking invoice and an extra invoice.
+ * Used by a failed refund's reversal, a member credit's note, a booking invoice and an extra invoice.
  */
 import type { XeroSyncOperation } from "@prisma/client";
 

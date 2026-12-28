@@ -54,7 +54,7 @@ const cancellation = () => row({ queueType: "ACCOUNT_CREDIT_NOTE", requestPayloa
 const edit = (over: object = {}) => row({ queueType: "MODIFICATION_ACCOUNT_CREDIT_NOTE", localModel: "BookingModification", localId: "edit_1", requestPayload: { queueType: "MODIFICATION_ACCOUNT_CREDIT_NOTE", refundAmountCents: 4_000, paymentId: "pay_1", ...over } });
 const NOTE = { creditNoteId: "cn-1", creditNoteNumber: "CN-0040", amountCents: 4_000, status: "AUTHORISED", total: 40, updatedDateUTC: null };
 
-const audits = { audit: vi.fn(async () => undefined), auditFailure: vi.fn(async () => undefined) };
+const audits = { audit: vi.fn(async (..._entry: unknown[]) => undefined), auditFailure: vi.fn(async (..._entry: unknown[]) => undefined) };
 const answer = (operation: Operation, creditNoteNumber: string | undefined = "CN-0040") => {
   m.prisma.xeroSyncOperation.findUnique.mockResolvedValue(operation);
   return answerMemberCreditNoteResolve({ operation, offered: { creditNoteNumber }, readAt: NOW, reason: "Found it", resolvedById: "officer" }, audits);
@@ -87,7 +87,7 @@ describe("the note is checked for its own cents, then recorded as its create wou
     { name: "an edit", operation: edit(), invoice: null, stamped: () => expect(m.stampEdit).toHaveBeenCalledWith(expect.objectContaining({ bookingModificationId: "edit_1", refundAmountCents: 4_000, creditNoteId: "cn-1" }), m.prisma), link: { localModel: "BookingModification", localId: "edit_1" }, locks: ["lock(1)", "credit ledger of member_1", "payment row", "claim"] },
     { name: "a booking's own credit", operation: remainder(), invoice: "inv-1", stamped: () => [m.stampGrant, m.stampCancellation, m.stampEdit].forEach((stamp) => expect(stamp).not.toHaveBeenCalled()), link: { localModel: "Payment", localId: "pay_1", role: "APPLIED_CREDIT_REMAINDER_NOTE" }, locks: ["lock(1)", "credit ledger of member_1", "payment row", "claim"] },
   ])("$name", async ({ operation, invoice, stamped, link, locks }) => {
-    expect(await answer(operation)).toEqual({ message: "Xero operation marked resolved, recording credit note CN-0040; it will drop off the active failure list." });
+    expect(await answer(operation)).toMatchObject({ message: "Xero operation marked resolved, recording credit note CN-0040; it will drop off the active failure list." });
     expect(m.verify).toHaveBeenCalledWith(expect.objectContaining({ creditNoteNumber: "CN-0040", expectedAmountCents: 4_000, records: "credit", xeroInvoiceId: invoice, ownerXeroContactId: "contact-1" }));
     expect(m.order).toEqual(locks);
     expect(m.prisma.xeroSyncOperation.updateMany).toHaveBeenCalledWith({
@@ -97,7 +97,10 @@ describe("the note is checked for its own cents, then recorded as its create wou
     stamped();
     expect(m.upsertLink).toHaveBeenCalledWith(expect.objectContaining({ ...link, xeroObjectId: "cn-1", active: true, metadata: expect.objectContaining({ recordedByHand: true }) }), { store: m.prisma });
     expect(m.recheck).toHaveBeenCalledTimes(1);
-    expect(audits.audit).toHaveBeenCalledTimes(1);
+    expect(audits.audit.mock.calls).toEqual([[{
+      outcome: "success", summary: "Xero operation marked resolved in Xero", details: "Found it",
+      metadata: { operationId: "op_1", localModel: operation.localModel, localId: operation.localId, previousStatus: "FAILED", creditNoteId: "cn-1", creditNoteNumber: "CN-0040", amountCents: 4_000 },
+    }]]);
   });
 
   it("a row resolved before the app asked keeps its mark, and its number is recorded", async () => {
@@ -131,7 +134,7 @@ describe("a refusal records nothing and is audited", () => {
     expect(await answer(operation, number)).toEqual({ refused: { status, message: typeof message === "string" ? message : expect.stringMatching(message) } });
     expect(m.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
     expect(m.upsertLink).not.toHaveBeenCalled();
-    expect(audits.auditFailure).toHaveBeenCalledTimes(1);
+    expect(audits.auditFailure.mock.calls).toEqual([["Xero operation not marked resolved: its credit note was refused", typeof message === "string" ? message : expect.stringMatching(message), { operationId: "op_1", creditNoteNumber: number || null, status }]]);
     expect(audits.audit).not.toHaveBeenCalled();
   });
 
