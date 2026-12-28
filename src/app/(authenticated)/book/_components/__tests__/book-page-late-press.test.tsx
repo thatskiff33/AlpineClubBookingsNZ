@@ -708,12 +708,18 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     expectChangedPartyOnGuests()
   })
 
-  it("gives a way on without calling the unchanged booking an earlier one", async () => {
+  it.each([
+    ["a plain visit", "", " and your booking comes back."],
+    ["a visit that replaces a request", "replaceRequest=req-1", ". What you entered here is not kept, so you will have to enter it again."],
+  ])("gives a way on without calling the unchanged booking an earlier one: %s", async (_name, query, way) => {
+    address.query = query
     await reachReview()
     const release = holdNext("/api/bookings")
     await press(CONFIRM)
     expect(button("Creating booking...")).toBeDisabled()
-    expect(screen.getByText(/within a few minutes, open My Bookings/)).toBeInTheDocument()
+    expect(
+      screen.getByText(`Waiting for an answer. If none comes within a few minutes, open My Bookings in this tab to see whether it was made. If it was not, open Book a Stay again from there${way}`),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/Still waiting for an answer/)).not.toBeInTheDocument()
     answers.push(saved("PENDING"))
     await release()

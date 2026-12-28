@@ -39,6 +39,7 @@ export function useBookingAttempt(store: AttemptKeyStore & { hasLeft: () => bool
     if (!data || (res.ok && typeof data.id !== "string")) return null;
 
     const reply = { status: res.status, data };
+    // Once the member has left, a newer visit may have pressed with the same key, uncounted here.
     const otherMayBeSaved = answered(reply) || (store.hasLeft() && isBusyReply(reply));
     if (res.ok) return { booking: data as unknown as SavedBookingReply };
     return { booking: null, data, serverFault: createServerFault(write, res.status, data, otherMayBeSaved) };

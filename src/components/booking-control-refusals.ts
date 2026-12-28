@@ -24,6 +24,7 @@ const EXCEPTION_REQUEST = {
 /** For a throw that is not the request's own refusal, such as a bug. */
 export const EXCEPTION_REQUEST_UNVERIFIED = unverifiedWriteMessage(EXCEPTION_REQUEST.outcome, EXCEPTION_REQUEST.check);
 
+/** The same refusal once the card holding the explanation has gone, so there is nothing left to copy. */
 export function lateExceptionRefusal(error: unknown): string {
   return refusalMessageOr(error, EXCEPTION_REQUEST_UNVERIFIED).replace(EXCEPTION_REQUEST.check, `Open ${FIND_REQUEST}`);
 }

@@ -24,11 +24,13 @@ import {
  */
 const LOOK_FIRST = "If none comes within a few minutes, open My Bookings in this tab to see whether it was made.";
 const IF_IT_DOES_NOT_OPEN = "If it does not open, you will find it under My Bookings.";
-const OPEN_AGAIN = {
-  kept: "If it was not, open Book a Stay again from there and your changed booking comes back.",
-  notKept: "If it was not, open Book a Stay again from there. What you changed here is not kept, so you will have to enter it again.",
-};
+function openAgain(changed: boolean, kept: boolean): string {
+  const again = "If it was not, open Book a Stay again from there";
+  if (kept) return `${again} and your ${changed ? "changed booking" : "booking"} comes back.`;
+  return `${again}. What you ${changed ? "changed" : "entered"} here is not kept, so you will have to enter it again.`;
+}
 
+/** An answer for a member the page can no longer show it to. It waits until they close it. */
 export function announceAnswer(message: string, action?: Action) {
   toast.info(message, { duration: Infinity, closeButton: true, action });
 }
@@ -45,6 +47,11 @@ export interface BookingPress {
   /** The booking on the page has changed, or the member has gone back a step or left, since the press. */
   isLate: () => boolean;
   tellLateRefusal: (message: string, earlierBookingId?: string | null) => void;
+  /**
+   * The booking was made and is to be paid by card. True when the page may open
+   * its payment step, which says which booking it is for if that is not the one
+   * shown. False once the member has left: they are told, and nothing is opened.
+   */
   offerCardPayment: () => boolean;
   /** The same words, for a booking that opens on its own page. */
   madeInWords: string;
@@ -70,6 +77,7 @@ export function useBookingPresses<Quote>(
     lodgeName: string | null;
     quote: Quote | null;
   },
+  /** `keepingWork`: would opening the page again bring the member's work back? Read when the line is drawn: a request sent meanwhile ends the keeping. */
   { keepingWork, hasLeft }: { keepingWork: boolean; hasLeft: () => boolean },
 ) {
   const format = useClubFormat();
@@ -118,12 +126,13 @@ export function useBookingPresses<Quote>(
     };
   }
 
+  /** Why the buttons do nothing yet. `earlier`: the press they wait for was for another price than the one shown. */
   function waitingNotice() {
     if (!waiting) return null;
     const earlier = waiting.quote !== shown.quote;
-    const wayOn = waiting.opening ? IF_IT_DOES_NOT_OPEN : `${LOOK_FIRST} ${keepingWork ? OPEN_AGAIN.kept : OPEN_AGAIN.notKept}`;
-    const current = waiting.opening ? `Opening your booking. ${IF_IT_DOES_NOT_OPEN}` : `Waiting for an answer. ${LOOK_FIRST}`;
-    return { earlier, message: earlier ? `${waiting.message} ${wayOn}` : current };
+    const current = waiting.opening ? "Opening your booking." : "Waiting for an answer.";
+    const wayOn = waiting.opening ? IF_IT_DOES_NOT_OPEN : `${LOOK_FIRST} ${openAgain(earlier, keepingWork)}`;
+    return { earlier, message: `${earlier ? waiting.message : current} ${wayOn}` };
   }
 
   return { startPress, lateAnswer, waitingNotice: waitingNotice() };

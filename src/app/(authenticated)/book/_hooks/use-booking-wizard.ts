@@ -687,6 +687,7 @@ export function useBookingWizard() {
     return clearGuestNights(withDefaultGuestStayRanges(guests));
   }
 
+  /** What was worked out, refused or still waiting to resume was for the old party. */
   function partyEdited() {
     setRestoredRequotePending(false);
     setRestoredStepTarget(null);

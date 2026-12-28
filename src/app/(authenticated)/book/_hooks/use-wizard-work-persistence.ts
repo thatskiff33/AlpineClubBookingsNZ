@@ -241,6 +241,7 @@ export function useWizardWorkPersistence({
   }, [stopKeepingWork]);
 
   return {
+    /** Has the member gone to another page, so that this one can no longer show them anything? */
     hasLeft: () => leftRef.current,
     restoreSettled,
     restoredWorkNotice,

@@ -20,8 +20,8 @@ Your unfinished booking stays in this browser tab when you visit your profile
 or refresh the page. Return to **Book** to continue with your lodge, dates,
 party and notes. Prices and family details are checked again. If you edit the
 guests while the family list loads, you stay on that step until you press
-**Continue**. Choose your payment method again at the review step. If the dates are no longer valid,
-choose new ones; your party stays. If the dates could not be checked, choose the
+**Continue**. Choose your payment method again at the review step. If the dates
+are no longer valid, choose new ones; your party stays. If the dates could not be checked, choose the
 same ones again and each guest's own nights are kept. Use **Start again** to discard restored work.
 Submitting, joining the waitlist, saving a draft, sending an exception request
 or signing out clears it, and closing the tab normally removes the saved copy.
@@ -212,7 +212,8 @@ waitlist offer is made for the changed booking. If the booking was made, it open
 and says it is the one you confirmed: your change is not part of it.
 
 **If the answer takes a few minutes**, open **My Bookings** in the same tab
-to check before trying again. If you leave Book a Stay for another club page
+to check before trying again. If the booking is not there, press **New Booking**
+there: your booking comes back, unless the page said it is not kept. If you leave Book a Stay for another club page
 and the answer arrives there, a notice tells you about a refusal or a booking
 awaiting card payment. Open the booking in **My Bookings** to pay. If you
 asked a Booking Officer and got no answer, check **My booking-rule requests**
@@ -467,7 +468,7 @@ different party. Either way the officer's explanation is on your request in
 | "The service response could not be read…" after pressing **Continue to Payment**, **Join Waitlist** or **Save as Draft** | The connection dropped, or the club's server sent an error page, before the reply reached you. The booking, waitlist place or draft may still have been made — and any account credit you applied used on it | Open **My Bookings** in another tab first. If it is there, carry on from it; if not, press the same button again — what you entered is still on screen, and if the first press did make the booking after all you are taken to that one, not a second. That protection needs the site to be open at a secure (https) address. After closing the tab, signing out, pressing **Start again**, sending a request to a Booking Officer, or leaving or reloading a page that replaces a request, only **My Bookings** can tell you |
 | "An earlier press on this page already made a booking for …" (or saved a draft, or joined the waitlist) | The first press did go through, its reply never reached you, and this press was not the same: the party, dates, price or options have changed, or you pressed a different button | Press **Open that booking** to check it. If you do want a second, separate booking, press the button again |
 | "An earlier press on this page went through, but what it made has since been cancelled" (or removed, or changed) | The booking, waitlist place or draft an earlier press made is no longer as you left it | If it was changed it still stands: press **Open that booking** to check it. To make a new one, press the button again |
-| "The page has changed since you tried to make a booking for …" (or save a draft, join the waitlist or send a request) | You went back a step or changed the booking before the answer came. The message is about the earlier booking, and the buttons now act on what the page shows | Read what it says about the earlier booking. If it could not confirm whether that booking was made, open **My Bookings** to check first. Otherwise carry on with your change |
+| "The page has changed since you tried to make a booking for …" (or save a draft, join the waitlist or send a request) | You went back a step, changed the booking or went to another page before the answer came. The message is about the earlier booking, and the buttons now act on what the page shows | Read what it says about the earlier booking. If it could not confirm whether that booking was made, open **My Bookings** to check first. Otherwise carry on with your change |
 | "Still waiting for an answer about the earlier booking for …" (or draft) under the review | You moved on before the page had an answer, and one press is dealt with at a time | Wait for it. If nothing comes within a few minutes, open **My Bookings** in the same tab to see whether it was made. If it was not, press **New Booking** there: your changed booking comes back, with its price worked out again. The message says so if what you changed is not kept, as when you are replacing a request; then you have to enter it again. Do not reload instead if you came from **Join Work Party**: that starts the work party's booking afresh |
 | "This is the booking you confirmed for …" (or the draft you saved, or the one you asked for with **Join Waitlist**) | It was made as it stood when you pressed the button. Anything you changed after that was not saved | To change it, choose **Edit Booking** on its own page. If that is not offered, cancel it and book again, or contact the club |
 | You paid but the booking still says "Payment required" | The card step was closed before payment finished | Open the booking and use its **Complete Payment** card |
