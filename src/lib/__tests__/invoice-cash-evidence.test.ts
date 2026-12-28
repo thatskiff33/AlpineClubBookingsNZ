@@ -53,10 +53,24 @@ describe("an invoice answer with either payment field stays as it was", () => {
 // payment's own amount, so a $0 document may not be the only evidence for it.
 describe("a $0 document never turns a partly read answer into cash (ALP-1224)", () => {
   it.each<Case>([
-    ["MUTATION: an unreadable total, and no payments listed", { amountPaid: "50", payments: [], overpayments: [overpayment(0)] }, { evidence: "none", knownCents: 0, complete: false }],
-    ["MUTATION: an unreadable total, and only a reversed payment", { amountPaid: "50", payments: [{ paymentID: "p-1", amount: 50, status: "DELETED" }], prepayments: [{ prepaymentID: "r-1", appliedAmount: 0 }] }, { evidence: "none", knownCents: 0, complete: false }],
+    ["MUTATION: an unreadable total, and no payments listed", { amountPaid: "50", payments: [], overpayments: [overpayment(0)] }, { evidence: "indeterminate", knownCents: 0, complete: false }],
+    ["MUTATION: an unreadable total, and only a reversed payment", { amountPaid: "50", payments: [{ paymentID: "p-1", amount: 50, status: "DELETED" }], prepayments: [{ prepaymentID: "r-1", appliedAmount: 0 }] }, { evidence: "indeterminate", knownCents: 0, complete: false }],
     ["MUTATION: a total of $0, and a document with no applied amount and a total of $0", { amountPaid: 0, overpayments: [overpayment(undefined, { total: 0 })] }, { evidence: "none", knownCents: 0, complete: false }],
     ["a payment that is listed is still cash", { amountPaid: "50", payments: [{ paymentID: "p-1", amount: 50, status: "AUTHORISED" }], overpayments: [overpayment(0)] }, { evidence: "cash", knownCents: 5_000, complete: false }],
+  ])("%s", (_name, invoice, expected, appAllocated) => {
+    expect(read(invoice, appAllocated)).toEqual(expected);
+  });
+});
+
+// ALP-1287: Xero gave a paid total the app cannot read, so an empty list is no proof that nothing was paid.
+describe("an unreadable total with no payment left to count proves nothing either way (ALP-1287)", () => {
+  const reversed = { paymentID: "p-1", amount: 50, status: "DELETED" };
+  it.each<Case>([
+    ["MUTATION: no payments listed", { amountPaid: "50", payments: [] }, { evidence: "indeterminate", knownCents: 0, complete: false }],
+    ["MUTATION: only a reversed payment", { amountPaid: "50", payments: [reversed] }, { evidence: "indeterminate", knownCents: 0, complete: false }],
+    ["MUTATION: only the app's own credit", { amountPaid: "50", payments: [], overpayments: [overpayment(50)] }, { evidence: "indeterminate", knownCents: 0, complete: false }, [["o-1", 5_000]]],
+    ["MUTATION: with no total at all, an empty list says no cash", { payments: [] }, { evidence: "none", knownCents: 0, complete: true }],
+    ["MUTATION: with no total at all, a list of reversed payments says no cash", { amountPaid: null, payments: [reversed] }, { evidence: "none", knownCents: 0, complete: true }],
   ])("%s", (_name, invoice, expected, appAllocated) => {
     expect(read(invoice, appAllocated)).toEqual(expected);
   });

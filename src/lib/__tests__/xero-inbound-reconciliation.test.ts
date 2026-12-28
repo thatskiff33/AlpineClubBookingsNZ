@@ -4924,7 +4924,7 @@ describe("processStoredXeroInboundEvents", () => {
     expect(sendAdminPaymentFailureAlert).not.toHaveBeenCalled();
     expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
       expect.objectContaining({ invoiceId: "inv_ib_gate", matchedPayments: 1 }),
-      expect.stringContaining("neither amountPaid nor payments")
+      expect.stringContaining("no readable amountPaid or payments")
     );
   });
 
@@ -4948,8 +4948,8 @@ describe("processStoredXeroInboundEvents", () => {
       ...overrides,
     });
 
-    /** A group's combined invoice, PAID with neither payment field. A null settlement: the one it was raised for has stopped using it. */
-    const mockGroupInvoice = (overpayments: unknown[], settlement: Record<string, unknown> | null) => {
+    /** A group's combined invoice, PAID with neither payment field unless `fields` gives them. A null settlement: the one it was raised for has stopped using it. */
+    const mockGroupInvoice = (overpayments: unknown[], settlement: Record<string, unknown> | null, fields: Record<string, unknown> = {}) => {
       mocks.inboundFindMany.mockResolvedValue([{
         id: "evt_settle_floor", source: "webhook", eventCategory: "INVOICE", eventType: "UPDATE",
         resourceId: "inv_settle_floor", correlationKey: "corr_settle_floor", payload: { resourceId: "inv_settle_floor" },
@@ -4975,7 +4975,7 @@ describe("processStoredXeroInboundEvents", () => {
       });
       const getInvoice = vi.fn().mockResolvedValue({ body: { invoices: [{
         invoiceID: "inv_settle_floor", invoiceNumber: "INV-SETTLE-FLOOR", date: "2026-07-01", status: "PAID", fullyPaidOnDate: "2026-07-02",
-        contact: { contactID: "contact_1" }, overpayments, lineItems: [{ accountCode: "200" }],
+        contact: { contactID: "contact_1" }, overpayments, lineItems: [{ accountCode: "200" }], ...fields,
       }] } });
       mocks.getAuthenticatedXeroClient.mockResolvedValue({ xero: { accountingApi: { getInvoice } }, tenantId: "tenant_1" });
     };
@@ -5093,12 +5093,26 @@ describe("processStoredXeroInboundEvents", () => {
     // Money may be sitting on an invoice no settlement is waiting for, so an answer
     // that proves nothing is read again (`INV-PAY-026`), never dropped without a word.
     const zeroApplied = [{ overpaymentID: "xover_zero", appliedAmount: 0 }];
-    it.each([
+    const groupInvoices: [string, Record<string, unknown> | null][] = [
       ["its settlement stopped using", null],
       ["a card had already settled", { id: "settle_floor", status: "SUCCEEDED", stripePaymentIntentId: "pi_group" }],
       ["is still to settle its group", { id: "settle_floor", status: "PENDING", stripePaymentIntentId: null }],
-    ])("MUTATION: a group invoice %s fails its event when no cash was read, to be read again", async (_name, settlement) => {
+    ];
+    it.each(groupInvoices)("MUTATION: a group invoice %s fails its event when no cash was read, to be read again", async (_name, settlement) => {
       mockGroupInvoice(zeroApplied, settlement);
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 0, failed: 1 });
+
+      expect(mocks.applyGroupSettlementFromInvoice).not.toHaveBeenCalled();
+      expect(mocks.inboundUpdate).toHaveBeenCalledWith({
+        where: { id: "evt_settle_floor" },
+        data: expect.objectContaining({ status: "FAILED", errorMessage: expect.stringContaining("group settlement settle_floor without cash evidence") }),
+      });
+    });
+
+    // ALP-1287: Xero gave a paid total the app cannot read, so an empty payment list proves nothing.
+    it.each(groupInvoices)("MUTATION: a group invoice %s fails its event on a paid total that cannot be read", async (_name, settlement) => {
+      mockGroupInvoice([], settlement, { amountPaid: "50", payments: [] });
 
       await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 0, failed: 1 });
 
@@ -5132,17 +5146,14 @@ describe("processStoredXeroInboundEvents", () => {
     });
 
     // Read as cash it would credit the whole booking: a $0 document proves none (`INV-PAY-025`).
+    const unreadableTotal = { amountPaid: "0.00" as unknown as number };
     it.each([
-      ["no payment fields", {}],
-      ["a paid total that cannot be read", { amountPaid: "0.00" as unknown as number }],
-    ])("MUTATION: an overpayment applied at zero beside %s credits nothing: the event fails, to be read again", async (_name, fields) => {
-      mockAlreadyCancelledInboundEvent({
-        ...fields,
-        paymentStatus: "PENDING",
-        existingCredit: null,
-        invoicePayments: null,
-        invoiceOverpayments: [{ overpaymentID: "xover_zero", appliedAmount: 0 }],
-      });
+      ["an overpayment applied at zero beside no payment fields", { invoicePayments: null, invoiceOverpayments: zeroApplied }],
+      ["an overpayment applied at zero beside a paid total that cannot be read", { ...unreadableTotal, invoicePayments: null, invoiceOverpayments: zeroApplied }],
+      ["the same with an empty payment list", { ...unreadableTotal, invoicePayments: [], invoiceOverpayments: zeroApplied }],
+      ["a paid total that cannot be read and an empty payment list (ALP-1287)", { ...unreadableTotal, invoicePayments: [] }],
+    ])("MUTATION: %s credits nothing: the event fails, to be read again", async (_name, fields) => {
+      mockAlreadyCancelledInboundEvent({ ...fields, paymentStatus: "PENDING", existingCredit: null });
 
       await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 0, failed: 1 });
 

@@ -221,7 +221,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     }
 
     if (cashEvidence === "indeterminate") {
-      // A payload carrying neither amountPaid nor payments proves nothing
+      // A payload carrying no readable amountPaid or payments proves nothing
       // either way. Throwing (rather than settling blind or skipping
       // terminally) hands the event to the inbound FAILED-retry machinery,
       // which re-fetches the invoice fresh on every sweep: a transient
@@ -230,10 +230,10 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       // never settles (#1435 owner decision).
       logger.warn(
         { invoiceId, invoiceNumber, matchedPayments: matchedPayments.length },
-        "Xero PAID invoice payload carried neither amountPaid nor payments; refusing to settle Internet Banking payments without cash evidence"
+        "Xero PAID invoice payload carried no readable amountPaid or payments; refusing to settle Internet Banking payments without cash evidence"
       );
       throw new Error(
-        `Xero PAID invoice ${invoiceId} carried neither amountPaid nor payments; refusing to settle ${matchedPayments.length} Internet Banking payment(s) without cash evidence (#1435)`
+        `Xero PAID invoice ${invoiceId} carried no readable amountPaid or payments; refusing to settle ${matchedPayments.length} Internet Banking payment(s) without cash evidence (#1435)`
       );
     }
 
@@ -1801,10 +1801,10 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
   if (cashEvidence === "indeterminate" && (!alreadySettled || settledByCard)) {
     logger.warn(
       { invoiceId, settlementId },
-      "Xero PAID group settlement invoice payload carried neither amountPaid nor payments; refusing to settle without cash evidence"
+      "Xero PAID group settlement invoice payload carried no readable amountPaid or payments; refusing to settle without cash evidence"
     );
     throw new Error(
-      `Xero PAID invoice ${invoiceId} carried neither amountPaid nor payments; refusing to settle group settlement ${settlementId} without cash evidence (#1435)`
+      `Xero PAID invoice ${invoiceId} carried no readable amountPaid or payments; refusing to settle group settlement ${settlementId} without cash evidence (#1435)`
     );
   }
 

@@ -64,9 +64,10 @@ export function listedCashIds(invoice: Invoice, appAllocated: AppCashAllocations
 
 /**
  * The cents paid directly, and whether all of them were read: `amountPaid`, or
- * the payments not reversed when it cannot be used. The one reading of both
- * fields, so the evidence and the figure cannot disagree (`INV-SSOT`). With
- * neither field (ALP-1224), what was paid directly is unknown, not $0.
+ * the payments not reversed when it cannot be used. With neither field
+ * (ALP-1224), what was paid directly is unknown, not $0. The figure takes both
+ * answers; the evidence shares only `complete` (`INV-SSOT`), and still reads
+ * the two fields itself to say whether they show cash.
  */
 function readDirectPayments(invoice: Invoice): { cents: number; complete: boolean } {
   const amountPaidCents = providerAmountToCents(invoice.amountPaid);
@@ -98,11 +99,13 @@ function readDirectPayments(invoice: Invoice): { cents: number; complete: boolea
 //     explicit 0 means Xero says no cash arrived, and the payments fallback
 //     must NOT override it (stale entries could linger there).
 //  3. The invoice's actual payment records are the fallback, ignoring
-//     DELETED (reversed) payments.
+//     DELETED (reversed) payments. With none left to count, they say "none"
+//     only when `amountPaid` is missing: one that is present but unreadable may
+//     be cash (ALP-1287), so the answer is "indeterminate".
 //  4. A payload with neither cash field, and no document that counts, is
-//     "indeterminate". Both callers read a fresh getInvoice (this module's
+//     "indeterminate" too. Both callers read a fresh getInvoice (this module's
 //     reconcile, and the hold-expiry payment check and cancel-time
-//     recognition, #3643), which always carries the cash fields, so this arm
+//     recognition, #3643), which always carries the cash fields, so "indeterminate"
 //     only guards degraded payload shapes; the hold-expiry check treats it as
 //     unreadable, never as unpaid.
 export function classifyXeroInvoiceCashEvidence(
@@ -125,7 +128,7 @@ export function classifyXeroInvoiceCashEvidence(
   }
   if (Array.isArray(invoice.payments)) {
     const cashPayments = invoice.payments.filter((payment) => !isDeletedXeroPaymentStatus(payment.status));
-    return cashPayments.length > 0 ? "cash" : "none";
+    return cashPayments.length > 0 ? "cash" : directRead ? "none" : "indeterminate";
   }
   return "indeterminate";
 }
