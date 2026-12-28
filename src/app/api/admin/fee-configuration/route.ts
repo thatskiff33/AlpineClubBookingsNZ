@@ -670,11 +670,8 @@ export async function POST(request: Request) {
     revalidatePath("/", "layout");
     return NextResponse.json(await loadConfiguration(true));
   } catch (error) {
-    if (error instanceof FeeScheduleValidationError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
-    }
-    const contended = transactionContendedResponse(error, "Fee configuration save contended", { message: RECORD_CONTENDED_MESSAGE });
-    if (contended) return contended;
-    return NextResponse.json({ error: "Failed to update fee configuration." }, { status: 500 });
+    if (error instanceof FeeScheduleValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
+    return transactionContendedResponse(error, "Fee configuration save contended", { message: RECORD_CONTENDED_MESSAGE })
+      ?? NextResponse.json({ error: "Failed to update fee configuration." }, { status: 500 });
   }
 }

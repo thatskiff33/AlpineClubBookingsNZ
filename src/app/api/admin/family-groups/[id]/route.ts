@@ -8,7 +8,7 @@ import logger from "@/lib/logger";
 import { hasMemberCompletedAccountSetup } from "@/lib/password-reset";
 import { formatMemberIdentityAge } from "@/lib/member-age";
 import { clubTime } from "@/lib/club-time/server";
-import { RECORD_CONTENDED_MESSAGE, transactionContendedResponse } from "@/lib/transaction-contended-response";
+import { recordContendedOrThrow } from "@/lib/transaction-contended-response";
 import { updateFamilyGroupSchema } from "@/lib/admin-membership-api/family-groups";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import {
@@ -16,13 +16,6 @@ import {
   FAMILY_GROUP_SUCCESS_CONNECTION_SHAPE,
   FAMILY_GROUP_UPDATED_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes/membership-family-groups";
-
-/** A save that waited too long for the family's row (ALP-1253) is a 503 to try again; any other error is rethrown. */
-function contendedAnswer(error: unknown, groupId: string): NextResponse {
-  const contended = transactionContendedResponse(error, "Family group save contended", { message: RECORD_CONTENDED_MESSAGE, context: { groupId } });
-  if (!contended) throw error;
-  return contended;
-}
 
 /**
  * GET /api/admin/family-groups/[id]
@@ -218,9 +211,8 @@ export async function PUT(
         });
       }
       return true;
-    }).catch((error: unknown) => contendedAnswer(error, id));
-    if (saved instanceof NextResponse) return saved;
-    if (!saved) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
+    }).catch((error: unknown) => recordContendedOrThrow(error, "Family group edit contended", { groupId: id }));
+    if (saved !== true) return saved || NextResponse.json({ error: "Family group not found" }, { status: 404 });
   } else if (name !== undefined) {
     // `updateMany`, so a family deleted since the read above is a 404, not a P2025.
     const renamed = await prisma.familyGroup.updateMany({ where: { id }, data: { name: name.trim() } });
@@ -282,8 +274,7 @@ export async function DELETE(
   const deleted = await prisma.$transaction(async (tx) => {
     // Another officer's delete may have finished while this waited for the row.
     if (!(await lockFamilyGroup(tx, id))) return false;
-    // Delete join table rows by hand: the group's own cascade would reach the join
-    // requests first, which a request approval and a member merge write last (ALP-1253).
+    // Memberships by hand: the group's cascade reaches the join requests first, which an approval and a merge write last (ALP-1253).
     await tx.familyGroupMember.deleteMany({ where: { familyGroupId: id } });
     // Billing-family removal sweep (#1932, E6), explicit so it is visible and
     // does not depend solely on the onDelete:SetNull FK.
@@ -291,9 +282,8 @@ export async function DELETE(
     // Delete the group (cascades to join requests)
     await tx.familyGroup.delete({ where: { id } });
     return true;
-  }).catch((error: unknown) => contendedAnswer(error, id));
-  if (deleted instanceof NextResponse) return deleted;
-  if (!deleted) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
+  }).catch((error: unknown) => recordContendedOrThrow(error, "Family group delete contended", { groupId: id }));
+  if (deleted !== true) return deleted || NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
   logAudit({
     action: "FAMILY_GROUP_DELETED",

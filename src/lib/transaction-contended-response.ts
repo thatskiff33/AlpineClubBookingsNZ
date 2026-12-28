@@ -32,6 +32,17 @@ export const TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE =
 export const RECORD_CONTENDED_MESSAGE =
   "Another change is still being saved. Yours was not saved, so please try again in a moment.";
 
+/** For the `catch` of such a save: its 503 when `error` is contention; any other error is thrown again. */
+export function recordContendedOrThrow(
+  error: unknown,
+  logMessage: string,
+  context: Readonly<Record<string, unknown>>,
+): NextResponse {
+  const contended = transactionContendedResponse(error, logMessage, { message: RECORD_CONTENDED_MESSAGE, context });
+  if (!contended) throw error;
+  return contended;
+}
+
 export interface TransactionContendedOptions {
   /** Defaults to {@link TRANSACTION_CONTENDED_MESSAGE}. */
   readonly message?: string;
