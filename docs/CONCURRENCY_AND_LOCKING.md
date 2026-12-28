@@ -1645,8 +1645,8 @@ any task named raises a further one. **That lookup holds no key**: two checks of
 one booking at once, with the other invoice withdrawn between them, could raise
 the task in one and queue the gap in the other. That
 needs two runs of the same create and a withdrawal in the same moment, and the
-task raised there tells the treasurer to look for an invoice on its way before
-billing.
+task raised beside another invoice (`anotherInvoiceForChange`) tells the
+treasurer to wait for an invoice on its way before billing.
 
 A mark made after the check is the officer's own act, as for any failed invoice. No new key, site or order (`INV-LOCK-001`, `INV-LOCK-002`,
 `INV-LOCK-003`), and no Xero call under a key. Proven against real PostgreSQL by

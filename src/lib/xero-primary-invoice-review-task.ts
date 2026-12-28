@@ -63,18 +63,23 @@ interface PrimaryInvoiceReviewWording {
   cardAlreadyTaken?: boolean;
 }
 
+/** An invoice of the app's own for one of the changes may still go out: said before the treasurer bills by hand. */
+const WAIT_OR_MARK_FIRST = `If one is on its way, wait for it to finish. ${MARK_BEFORE_RAISING_FOR_CHANGES}`;
+
 /**
  * What the treasurer reads in the panel. Plain figures, no member details.
  * `earlierTaskCents` (ALP-1257) is what an earlier, smaller task for the same
  * invoice named: the app cannot see what was done by hand for it, so that comes
- * before the amount.
+ * before the amount. For a shortfall the app's own invoice for one of the changes
+ * may still go out, so it is marked or waited for before anything is billed.
  */
 export function primaryInvoiceReviewMessage(input: PrimaryInvoiceReviewWording & { earlierTaskCents?: number }, format: ClubFormat): string {
   const text = gapSentence(input, input.earlierTaskCents === undefined ? "no change could carry the difference" : "the app raised no invoice for the difference because of that earlier task", format);
   const message = input.kind === "UNDERBILLED" && input.cardAlreadyTaken ? withCard(text) : text;
   if (input.earlierTaskCents === undefined) return message;
   const earlier = formatCents(Math.abs(input.earlierTaskCents), format);
-  return `An earlier task for this same invoice named ${earlier}. Look in Xero first for what was done by hand for that one, and for any other invoice for those changes: each counts towards the larger amount named here, so do only the rest. ${message}`;
+  const stillGoing = input.kind === "UNDERBILLED" && !input.anotherInvoiceForChange ? `${WAIT_OR_MARK_FIRST} ` : "";
+  return `An earlier task for this same invoice named ${earlier}. Look in Xero first for what was done by hand for that one, and for any other invoice for those changes: each counts towards the larger amount named here, so do only the rest. ${stillGoing}${message}`;
 }
 
 function gapSentence(input: PrimaryInvoiceReviewWording, whyNotBilled: string, format: ClubFormat): string {
@@ -84,7 +89,7 @@ function gapSentence(input: PrimaryInvoiceReviewWording, whyNotBilled: string, f
     return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices and bill in Xero whatever part of ${amount} that invoice does not already bill, then choose Resolve (fixed in Xero).`;
   }
   if (input.kind === "UNDERBILLED" && input.anotherInvoiceForChange) {
-    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, failed and may still be retried, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. ${LOOK_IN_XERO_FIRST} If one is on its way, wait for it to finish. ${MARK_BEFORE_RAISING_FOR_CHANGES} Then check Xero for that invoice and bill by hand only whatever part of ${amount} it does not cover. Once that is billed, mark every failed operation for those changes resolved, then choose Resolve (fixed in Xero).`;
+    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, failed and may still be retried, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. ${LOOK_IN_XERO_FIRST} ${WAIT_OR_MARK_FIRST} Then check Xero for that invoice and bill by hand only whatever part of ${amount} it does not cover. Once that is billed, mark every failed operation for those changes resolved, then choose Resolve (fixed in Xero).`;
   }
   return input.kind === "OVERBILLED"
     ? `The primary Xero invoice for ${reference} bills ${amount} more than the booking is worth: the booking was changed while the invoice was being raised. ${settledSentence(input.settledBy, format)}Check the invoice and raise a credit note for ${amount} in Xero if one is due, then choose Resolve (fixed in Xero).`

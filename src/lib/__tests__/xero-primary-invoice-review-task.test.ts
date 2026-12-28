@@ -116,9 +116,14 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
 
     it("the further task never says that no change could carry the difference", () => {
       expect(primaryInvoiceReviewMessage({ kind: "UNDERBILLED", bookingId: "abcdefgh-1", gapCents: 12_000, earlierTaskCents: 8_000 }, CLUB_FORMAT_TEST)).toBe(
-        "An earlier task for this same invoice named $80.00. Look in Xero first for what was done by hand for that one, and for any other invoice for those changes: each counts towards the larger amount named here, so do only the rest. The primary Xero invoice for Booking abcdefgh bills $120.00 less than the booking is worth: the booking was changed while the invoice was being raised, and the app raised no invoice for the difference because of that earlier task. Check the invoice and bill $120.00 in Xero if it is due, then choose Resolve (fixed in Xero).",
+        "An earlier task for this same invoice named $80.00. Look in Xero first for what was done by hand for that one, and for any other invoice for those changes: each counts towards the larger amount named here, so do only the rest. If one is on its way, wait for it to finish. Before you raise anything by hand, press Mark non-replayable on every failed operation for those booking changes in Xero Operations, so that none of them can be sent again beside yours. Leave a PARTIAL one: its invoice is already in Xero. An amount settled after that on one of them is billed on an invoice of its own or left to an officer in the booking's history, never added to the part you marked. Check Xero for what the app sent. The primary Xero invoice for Booking abcdefgh bills $120.00 less than the booking is worth: the booking was changed while the invoice was being raised, and the app raised no invoice for the difference because of that earlier task. Check the invoice and bill $120.00 in Xero if it is due, then choose Resolve (fixed in Xero).",
       );
     });
+  });
+
+  it("MUTATION ALP-1257: a further shortfall task says once to wait for or mark the app's own invoice first; an overcharge's bills nothing, so it does not", () => {
+    const says = (over: object) => primaryInvoiceReviewMessage({ kind: "UNDERBILLED", bookingId: "abcdefgh-1", gapCents: 5_000, earlierTaskCents: 3_000, ...over }, CLUB_FORMAT_TEST).split("If one is on its way, wait for it to finish. Before you raise anything by hand, press Mark non-replayable").length - 1;
+    expect([says({}), says({ anotherInvoiceForChange: true }), says({ kind: "OVERBILLED", gapCents: -5_000 })]).toEqual([1, 1, 0]);
   });
 
   it.each([
