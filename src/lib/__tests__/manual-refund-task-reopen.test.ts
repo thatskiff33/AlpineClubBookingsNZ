@@ -1727,6 +1727,14 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
   });
 
+  it("MUTATION: ALP-1223: the app closed it again and read its invoice in part, then an older server put it back once more: the 409 still says to sync, as no email will", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
+    mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
+    mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValueOnce("not-read");
+
+    await expect(finishing(closureDoor(2))).rejects.toMatchObject({ message: `${UNFINISHED_REOPEN_RACED_MESSAGE} ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`, status: 409 });
+  });
+
   it("the retry's own refusal is passed through unchanged", async () => {
     const refusal = new Error("This refund has already been dealt with.");
     const door = closureDoor();
