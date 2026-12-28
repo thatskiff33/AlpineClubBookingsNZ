@@ -1,13 +1,13 @@
+import type { UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
 import { explainXeroFailure, type XeroFailureInput } from "@/lib/xero-failure-explanation";
 
 interface XeroFailureExplanationProps {
   code: string | null;
   message: string | null;
-  entityType?: string | null;
+  /** The row that failed. A PARTIAL row's document is in Xero. */
+  operation: UnansweredCreateRow & { status: string };
   /** What the row says of an extra invoice for a booking change (`extraInvoiceFailureOf`). */
   extraInvoice?: Pick<XeroFailureInput, "extraInvoice" | "invoiceInXero" | "earlierSendUnanswered" | "nothingOfItInXero">;
-  /** The row's status: a PARTIAL row's document is in Xero. */
-  status: string;
   /** The tone class for the headline; the two Xero panels colour errors differently. */
   headlineClassName?: string;
 }
@@ -21,12 +21,11 @@ interface XeroFailureExplanationProps {
 export function XeroFailureExplanation({
   code,
   message,
-  entityType,
+  operation,
   extraInvoice,
-  status,
   headlineClassName = "text-danger",
 }: XeroFailureExplanationProps) {
-  const explanation = explainXeroFailure({ code, message, entityType, documentInXero: status === "PARTIAL", ...extraInvoice });
+  const explanation = explainXeroFailure({ code, message, entityType: operation.entityType, documentInXero: operation.status === "PARTIAL", unansweredRow: operation, ...extraInvoice });
   return (
     <div className="space-y-1" data-xero-failure-kind={explanation.kind}>
       <p className={`text-sm font-medium ${headlineClassName}`}>{explanation.headline}</p>

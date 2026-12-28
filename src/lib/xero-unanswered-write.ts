@@ -9,10 +9,11 @@ import { groupSettlementInvoiceCreateRowsWhere } from "@/lib/xero-group-settleme
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { holdsRecordedXeroSuccess } from "@/lib/xero-operation-outcome-guard";
-import { XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE, XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_BOOKING_INVOICE_TYPE, XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE, XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
 import { paymentRefundNoteCreateRowsWhere } from "@/lib/xero-resolved-in-xero-fences";
+import { GROUP_INVOICE_EXIT, GROUP_INVOICE_RESOLVE_REFUSAL, GROUP_INVOICE_RETRY_AFTER_MINUTES, isGroupInvoiceCreate } from "@/lib/xero-unanswered-exit";
 
 /**
  * ALP-1198 (`INV-INT-058`): A CREATE THE APP ENDED WITHOUT AN ANSWER.
@@ -24,6 +25,8 @@ import { paymentRefundNoteCreateRowsWhere } from "@/lib/xero-resolved-in-xero-fe
  * does by itself sends that document again: an officer looks in Xero, then
  * retries the row or resolves it by hand.
  */
+
+const endedAt = (row: Pick<XeroSyncOperation, "manuallyResolvedAt" | "completedAt" | "createdAt">) => (row.manuallyResolvedAt ?? row.completedAt ?? row.createdAt).getTime();
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 
@@ -61,6 +64,18 @@ export function isUnansweredXeroCreate(row: {
 }
 
 /**
+ * Why a group's combined invoice Xero never answered for cannot be resolved by
+ * hand, or null. The settlement would point at no invoice, so the organiser's
+ * payment to a kept one is never matched; and one a later attempt replaced would
+ * let the replacement go while it is still owed.
+ */
+export function unansweredGroupInvoiceResolveRefusal(
+  row: Parameters<typeof isUnansweredXeroCreate>[0] & { entityType: string; localModel: string | null; xeroObjectId: string | null },
+): string | null {
+  return row.xeroObjectId === null && isUnansweredXeroCreate(row) && isGroupInvoiceCreate(row) ? GROUP_INVOICE_RESOLVE_REFUSAL : null;
+}
+
+/**
  * The oldest unanswered create among `rowsWhere` that nothing has settled.
  * Settled: a later run of the same document (`refundNoteRetryGroups`: the same
  * key, or a retry that names its original) raised it or was resolved by hand,
@@ -81,7 +96,6 @@ export async function firstUnsettledUnansweredCreate(
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   const groupOf = refundNoteRetryGroups(rows);
-  const endedAt = (row: XeroSyncOperation) => (row.manuallyResolvedAt ?? row.completedAt ?? row.createdAt).getTime();
   for (const row of rows) {
     if (!isUnansweredXeroCreate(row) || !counts(row)) continue;
     const document = rows.filter((other) => groupOf.get(other.id) === groupOf.get(row.id));
@@ -134,6 +148,25 @@ export async function findUnansweredCreateHolding(
   return copy && { id: copy.id, sameDocument: true, refundNoteOf: null };
 }
 
+/** Creates whose own enqueue, coverage read or first look in Xero already answers for one an officer resolved. */
+const ASKS_ABOUT_RESOLVED_ITSELF: readonly (string | null)[] = [XERO_OUTBOX_BOOKING_INVOICE_TYPE, XERO_OUTBOX_ENTRANCE_FEE_TYPE, ...LOOKS_IN_XERO_FIRST];
+
+/**
+ * An earlier send of this same invoice or credit note that Xero never answered
+ * and an officer has since resolved, or null. The document they found in Xero
+ * stands for this copy, however much later it was queued. Refund notes are
+ * counted by amount instead (`readResolvedRefundCreditNoteCoverage`).
+ */
+export async function findResolvedUnansweredCreate(operation: HeldOperation, db: OperationReader = prisma): Promise<{ id: string } | null> {
+  const { correlationKey, entityType, operationType } = operation;
+  if (!correlationKey || operationType !== "CREATE" || (entityType !== "INVOICE" && entityType !== "CREDIT_NOTE")) return null;
+  if (ASKS_ABOUT_RESOLVED_ITSELF.includes(operation.queueType) || isPaymentRefundNoteCreateRow(operation)) return null;
+  return db.xeroSyncOperation.findFirst({
+    where: { id: { not: operation.id }, correlationKey, entityType, operationType, lastErrorCode: XERO_WRITE_UNANSWERED_ERROR_CODE, manuallyResolvedAt: { not: null } },
+    select: { id: true },
+  });
+}
+
 function isGroupInvoice<Row extends Pick<HeldOperation, "queueType" | "localId">>(operation: Row): operation is Row & { localId: string } {
   return operation.queueType === XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE && operation.localId !== null;
 }
@@ -178,7 +211,7 @@ export function unansweredCopySkippedPayload(unansweredOperationId: string) {
   return {
     skipped: "earlier-send-unanswered",
     unansweredOperationId,
-    reason: `Xero did not answer an earlier send of this document (operation ${unansweredOperationId}), so it may already be there. This copy was not sent. Check Xero, then retry or resolve that operation.`,
+    reason: `Xero did not answer an earlier send of this document (operation ${unansweredOperationId}), so it may already be there. This copy was not sent. Follow the steps on that operation.`,
   } as const;
 }
 
@@ -189,17 +222,19 @@ export function unansweredCopySkippedPayload(unansweredOperationId: string) {
  * raise a payment's refund note, or a group's invoice, while another is unanswered.
  */
 export async function unansweredCreateRetryRefusal(
-  operation: HeldOperation & Parameters<typeof isUnansweredXeroCreate>[0],
+  operation: HeldOperation & Parameters<typeof unansweredGroupInvoiceResolveRefusal>[0] & Pick<XeroSyncOperation, "completedAt">,
   options: { unattended: boolean },
 ): Promise<string | null> {
   const holding = await findUnansweredCreateHolding(operation);
   if (holding && !holding.sameDocument && !holding.refundNoteOf) {
-    return `Xero did not answer operation ${holding.id}, another invoice for this group, so that invoice may already be there. Check Xero and void it if it is there, then retry or resolve operation ${holding.id} first.`;
+    return `Xero did not answer operation ${holding.id}, another invoice for this group, so that invoice may already be there. Settle that operation first. Check Xero. ${GROUP_INVOICE_EXIT}`;
   }
   if (holding && !holding.sameDocument) {
     return `Xero did not answer refund credit note operation ${holding.id} on this payment, so that note may already be there. Check Xero, then retry or resolve operation ${holding.id} first.`;
   }
-  return options.unattended && (holding || isUnansweredXeroCreate(operation))
-    ? "Xero did not answer this operation, so what it sent may already be there. Check Xero first. If it is not there, retry this operation by itself; if it is, resolve it by hand."
-    : null;
+  if (!isUnansweredXeroCreate(operation) && !holding) return null;
+  if (options.unattended) return "Xero did not answer this operation, so what it sent may already be there. Follow the steps on this operation: Retry all never sends it again.";
+  // An officer voids this one before the retry, and Xero would answer a repeat too soon with the voided invoice.
+  const tooSoon = unansweredGroupInvoiceResolveRefusal(operation) && Date.now() < endedAt(operation) + GROUP_INVOICE_RETRY_AFTER_MINUTES * 60_000;
+  return tooSoon ? `It is too soon to retry this group invoice: Xero could hand back the one it already made, even a voided one. ${GROUP_INVOICE_EXIT}` : null;
 }

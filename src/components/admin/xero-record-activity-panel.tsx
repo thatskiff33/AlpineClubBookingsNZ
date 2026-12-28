@@ -160,7 +160,7 @@ function OperationItem({
       </div>
 
       {operation.lastErrorMessage && operation.status !== "SUCCEEDED" && (
-        <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} entityType={operation.entityType} extraInvoice={extraInvoiceFailureOf(operation)} status={operation.status} headlineClassName="text-danger-11" />
+        <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} operation={operation} extraInvoice={extraInvoiceFailureOf(operation)} headlineClassName="text-danger-11" />
       )}
       <XeroWaitingShareNotice operation={operation} />
 

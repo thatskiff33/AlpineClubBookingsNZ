@@ -1,0 +1,213 @@
+/**
+ * ALP-1198: the shared ground of the suites that follow a create Xero never
+ * answered to its end. One member, one officer and one lodge on a real
+ * PostgreSQL, a fresh `XeroFake` for each test, both workers, and the officer's
+ * Resolve and Retry. Every row is the suite's own (`prefix`).
+ */
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
+import { NextRequest } from "next/server";
+import type { Prisma, XeroSyncOperation } from "@prisma/client";
+import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { assertNoForeignPendingXeroOperations } from "@/lib/__tests__/support/race-harness-outbox-guard";
+import { raceSession } from "@/lib/__tests__/support/race-session-double";
+import { releaseBookingJournalForTeardown } from "@/lib/__tests__/support/booking-financial-history-teardown";
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import type { SuiteEnvironmentRoleDeclaration } from "@/lib/__tests__/helpers/environment-role";
+import { frozenTestNow } from "@/lib/__tests__/helpers/clock";
+import { XeroFake } from "@/test/providers/xero-fake";
+
+/** The nights the suites' booking holds. */
+export const NIGHT_1 = new Date("2026-09-10T00:00:00.000Z");
+export const NIGHT_2 = new Date("2026-09-11T00:00:00.000Z");
+export const CHECK_OUT = new Date("2026-09-12T00:00:00.000Z");
+
+/** Call inside the suite's `describe`: it registers the hooks. */
+export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
+  const MEMBER = `${P}-member`;
+  const OFFICER = `${P}-officer`;
+  const LODGE = `${P}-lodge`;
+  const BOOKING = `${P}-booking`;
+  const PAYMENT = `${P}-payment`;
+  let prisma: (typeof import("@/lib/prisma"))["prisma"];
+  let xeroOverride: typeof import("@/lib/xero-test-client-override");
+  let outbox: typeof import("@/lib/xero-operation-outbox");
+  let retryQueue: typeof import("@/lib/xero-operation-queue");
+  let resolveRoute: typeof import("@/app/api/admin/xero/operations/[id]/resolve/route");
+  let xeroTransport: (typeof import("@/test/providers/xero-transport"))["xeroTransport"];
+  let withLostAnswers: (typeof import("./unanswered-xero-session"))["withLostAnswers"];
+  let role: SuiteEnvironmentRoleDeclaration | undefined;
+  let fake: XeroFake;
+  let xero: ReturnType<typeof withLostAnswers>;
+  /** Operations another suite left finished on this database: never this one's to delete. */
+  let notOurs: string[] = [];
+
+  const bookingIds = async () => (await prisma.booking.findMany({ where: { memberId: MEMBER }, select: { id: true } })).map((row) => row.id);
+
+  async function clean() {
+    const bookings = await bookingIds();
+    const own = { startsWith: P };
+    await prisma.xeroSyncOperation.deleteMany({ where: { id: { notIn: notOurs } } });
+    await prisma.xeroObjectLink.deleteMany({ where: { OR: [{ localId: own }, { xeroObjectId: { contains: P } }] } });
+    await prisma.auditLog.deleteMany({ where: { OR: [{ memberId: { in: [MEMBER, OFFICER] } }, { subjectMemberId: MEMBER }, { targetId: own }] } });
+    await prisma.bookingEvent.deleteMany({ where: { bookingId: { in: bookings } } });
+    await releaseBookingJournalForTeardown(prisma, bookings);
+    await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: { in: bookings } } });
+    await prisma.manualRefundTask.deleteMany({ where: { bookingId: { in: bookings } } });
+    await prisma.memberCreditNoteAllocation.deleteMany({ where: { appliedToBookingId: { in: bookings } } });
+    await prisma.memberCredit.deleteMany({ where: { memberId: MEMBER } });
+    await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: { in: bookings } } } });
+    await prisma.payment.deleteMany({ where: { bookingId: { in: bookings } } });
+    await prisma.bookingModification.deleteMany({ where: { bookingId: { in: bookings } } });
+    await prisma.bookingGuestNight.deleteMany({ where: { bookingGuest: { bookingId: { in: bookings } } } });
+    await prisma.bookingGuest.deleteMany({ where: { bookingId: { in: bookings } } });
+    await prisma.groupBookingSettlement.deleteMany({ where: { groupBooking: { organiserMemberId: MEMBER } } });
+    await prisma.groupBooking.deleteMany({ where: { organiserMemberId: MEMBER } });
+    await prisma.booking.deleteMany({ where: { id: { in: bookings }, parentBookingId: { not: null } } });
+    await prisma.booking.deleteMany({ where: { id: { in: bookings } } });
+    // Each test's Xero is new, so the member has no contact in it yet.
+    await prisma.member.updateMany({ where: { id: MEMBER }, data: { xeroContactId: null } });
+  }
+
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(raceDbUrl, "Unanswered Xero creates (ALP-1198)");
+    process.env.DATABASE_URL = raceDbUrl;
+    const { declareEnvironmentRoleForSuite } = await import("@/lib/__tests__/helpers/environment-role");
+    role = declareEnvironmentRoleForSuite("non-production");
+    ({ prisma } = await import("@/lib/prisma"));
+    await assertNoForeignPendingXeroOperations(prisma, []);
+    notOurs = (await prisma.xeroSyncOperation.findMany({ select: { id: true } })).map((row) => row.id);
+    xeroOverride = await import("@/lib/xero-test-client-override");
+    outbox = await import("@/lib/xero-operation-outbox");
+    retryQueue = await import("@/lib/xero-operation-queue");
+    resolveRoute = await import("@/app/api/admin/xero/operations/[id]/resolve/route");
+    ({ xeroTransport } = await import("@/test/providers/xero-transport"));
+    ({ withLostAnswers } = await import("./unanswered-xero-session"));
+    await clean();
+    await prisma.member.deleteMany({ where: { id: { in: [MEMBER, OFFICER] } } });
+    await prisma.lodgeSettings.deleteMany({ where: { lodgeId: LODGE } });
+    await prisma.lodge.deleteMany({ where: { id: LODGE } });
+    await prisma.member.create({ data: { id: MEMBER, email: `${MEMBER}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Una", lastName: "Swered", ageTier: "ADULT", canLogin: true } });
+    await prisma.member.create({ data: { id: OFFICER, email: `${OFFICER}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Finn", lastName: "Ance", ageTier: "ADULT", role: "ADMIN", canLogin: true } });
+    await prisma.memberAccessRole.create({ data: { memberId: OFFICER, role: "ADMIN" } });
+    await prisma.lodge.create({ data: { id: LODGE, name: "Race 1198 Lodge", slug: P } });
+    await prisma.lodgeSettings.create({ data: { id: LODGE, lodgeId: LODGE, capacity: 10 } });
+  }, 90_000);
+
+  beforeEach(async () => {
+    vi.setSystemTime(frozenTestNow());
+    await clean();
+    fake = new XeroFake(`${P}-`);
+    xero = withLostAnswers(xeroTransport(fake));
+    xeroOverride.setXeroClientForTests(xero.session);
+    raceSession.current = { user: { id: OFFICER, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true } };
+  });
+
+  afterAll(async () => {
+    try {
+      vi.setSystemTime(frozenTestNow());
+      raceSession.current = null;
+      if (!prisma) return;
+      await clean();
+      await prisma.member.deleteMany({ where: { id: { in: [MEMBER, OFFICER] } } });
+      await prisma.lodgeSettings.deleteMany({ where: { lodgeId: LODGE } });
+      await prisma.lodge.deleteMany({ where: { id: LODGE } });
+    } finally {
+      xeroOverride?.resetXeroClientForTests();
+      role?.restore();
+    }
+  }, 90_000);
+
+  /** The rows are ordered by time: every step is a moment after the last. */
+  const later = (minutes: number) => vi.setSystemTime(new Date(Date.now() + minutes * 60_000));
+
+  /** Both workers, until neither finds anything to do, then Xero forgets every key it was given. */
+  async function runWorkers() {
+    for (let round = 0; round < 6; round += 1) {
+      later(6);
+      const retried = await retryQueue.processQueuedXeroOperationRetries({ limit: 50 }, CLUB_FORMAT_TEST);
+      const sent = await outbox.processQueuedXeroOutboxOperations({ limit: 50 });
+      if (retried.found + sent.found === 0) break;
+    }
+    fake.expireIdempotencyKeys();
+    later(1);
+  }
+
+  const statuses = async (entityType: string, operationType = "CREATE") =>
+    (await prisma.xeroSyncOperation.findMany({ where: { id: { notIn: notOurs }, entityType, operationType }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })).map((row) => row.status);
+  const unansweredRow = async (): Promise<XeroSyncOperation> => prisma.xeroSyncOperation.findFirstOrThrow({ where: { id: { notIn: notOurs }, lastErrorCode: "XERO_WRITE_UNANSWERED", manuallyResolvedAt: null, status: "FAILED" }, orderBy: { createdAt: "asc" } });
+
+  async function resolve(id: string, creditNoteNumber?: string) {
+    const response = await resolveRoute.POST(
+      new NextRequest(`http://localhost/api/admin/xero/operations/${id}/resolve`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason: "Found it in Xero.", ...(creditNoteNumber ? { creditNoteNumber } : {}) }),
+      }),
+      { params: Promise.resolve({ id }) },
+    );
+    const body = (await response.json()) as { error?: string; message?: string };
+    later(1);
+    return { status: response.status, said: body.error ?? body.message ?? "" };
+  }
+  const queueRetry = (id: string) => retryQueue.enqueueXeroSyncOperationRetry(id, { createdByMemberId: OFFICER });
+  const retry = async (id: string) => {
+    await queueRetry(id);
+    await runWorkers();
+  };
+
+  /** A booking of two nights, whose night prices add up to `priceCents`. */
+  async function bookingOfTwoNights(id: string, priceCents: number, data: Partial<Prisma.BookingUncheckedCreateInput> = {}) {
+    await prisma.booking.create({ data: { id, memberId: MEMBER, lodgeId: LODGE, checkIn: NIGHT_1, checkOut: CHECK_OUT, status: "PAYMENT_PENDING", totalPriceCents: priceCents, finalPriceCents: priceCents, ...data } });
+    await prisma.bookingGuest.create({
+      data: {
+        id: `${id}-guest`, bookingId: id, memberId: MEMBER, firstName: "Una", lastName: "Swered", ageTier: "ADULT", isMember: true, stayStart: NIGHT_1, stayEnd: CHECK_OUT, priceCents,
+        nights: { create: [NIGHT_1, NIGHT_2].map((stayDate) => ({ stayDate, priceCents: priceCents / 2, priceSource: "SOLD" as const })) },
+      },
+    });
+  }
+
+  async function internetBankingBooking(priceCents: number) {
+    await bookingOfTwoNights(BOOKING, priceCents);
+    await prisma.payment.create({ data: { id: PAYMENT, bookingId: BOOKING, amountCents: priceCents, source: "INTERNET_BANKING", status: "PENDING" } });
+  }
+
+  /** A group whose organiser pays for one joiner by bank transfer, its combined invoice not asked for yet. */
+  async function groupSettlement(joinerCents: number) {
+    const id = `${P}-settlement`;
+    const { enqueueXeroGroupSettlementInvoiceOperation } = await import("@/lib/xero-group-settlement-invoice-outbox");
+    const joiner = (suffix: string, cents: number) => bookingOfTwoNights(`${P}-joiner-${suffix}`, cents, { status: "CONFIRMED", parentBookingId: BOOKING, organiserSettled: true });
+    await bookingOfTwoNights(BOOKING, 10_000, { status: "PAID" });
+    await joiner("a", joinerCents);
+    await prisma.groupBooking.create({ data: { id: `${P}-group`, organiserBookingId: BOOKING, organiserMemberId: MEMBER, joinCode: P.toUpperCase(), paymentMode: "ORGANISER_PAYS" } });
+    await prisma.groupBookingSettlement.create({ data: { id, groupBookingId: `${P}-group`, source: "INTERNET_BANKING", status: "PENDING", amountCents: joinerCents } });
+    return {
+      queue: (options: { newAttempt: boolean }) => enqueueXeroGroupSettlementInvoiceOperation(id, options),
+      async addJoiner(cents: number) {
+        await joiner("b", cents);
+        await prisma.groupBookingSettlement.update({ where: { id }, data: { amountCents: { increment: cents } } });
+      },
+      invoiceId: async () => (await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id } })).xeroInvoiceId,
+    };
+  }
+
+  /** Nothing of this suite's is queued, running or still unanswered. */
+  async function nothingWaiting() {
+    expect(await prisma.xeroSyncOperation.findMany({ where: { id: { notIn: notOurs }, status: { in: ["PENDING", "RUNNING"] } }, select: { queueType: true, entityType: true, operationType: true, lastErrorMessage: true } })).toEqual([]);
+  }
+  const noteNumber = async () => (await xero.session.xero.accountingApi.getCreditNote("", fake.snapshot().creditNotes.at(-1)!.creditNoteID)).body.creditNotes![0]!.creditNoteNumber!;
+
+  const contact = () => fake.snapshot().contacts[0]!.contactID;
+  const allocationCents = () => fake.snapshot().allocations.map((allocation) => allocation.amountCents);
+  const noteCents = () => fake.snapshot().creditNotes.filter((note) => note.status !== "VOIDED").map((note) => note.totalCents);
+  const invoiceCents = () => fake.snapshot().invoices.filter((invoice) => invoice.status !== "VOIDED").map((invoice) => invoice.totalCents);
+
+  return {
+    MEMBER, OFFICER, LODGE, BOOKING, PAYMENT,
+    get prisma() { return prisma; },
+    get outbox() { return outbox; },
+    get fake() { return fake; },
+    get xero() { return xero; },
+    get role() { return role; },
+    ours: () => ({ id: { notIn: notOurs } }),
+    later, runWorkers, statuses, unansweredRow, resolve, queueRetry, retry, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, contact, allocationCents, noteCents, invoiceCents,
+  };
+}

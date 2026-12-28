@@ -1,0 +1,60 @@
+/**
+ * ALP-1198 (`INV-INT-058`): HOW AN OFFICER SETTLES A CREATE XERO NEVER ANSWERED,
+ * for each kind of row. The Xero screens say it, and the resolve and retry routes
+ * hold to it, so nobody is told to press what the app then refuses. Pure, and safe
+ * in the browser: it reads only what an operation row on screen already shows.
+ */
+
+/** The fields of an operation row the steps depend on. */
+export interface UnansweredCreateRow {
+  entityType: string;
+  operationType: string;
+  localModel: string | null;
+  /** Retry is offered on the row (`getXeroOperationRetryMeta`). */
+  supported?: boolean;
+  /** Resolve asks for the credit note's number (`resolveCreditNotePrompt`). */
+  resolveAsksCreditNoteNumber?: boolean;
+}
+
+/** Rows whose Retry looks in Xero for what the earlier send made, and makes nothing twice. */
+const RETRY_LOOKS_FIRST_LOCAL_MODELS: readonly (string | null)[] = [
+  "MembershipSubscriptionCharge",
+  "PaymentTransaction",
+  "StripeXeroPosting",
+];
+
+/** Xero answers a repeated request with its first answer for about 6 minutes. A group's invoice voided inside that time would be handed back, so its Retry waits this long. */
+export const GROUP_INVOICE_RETRY_AFTER_MINUTES = 10;
+
+const KEY_LASTS = "Xero ignores a repeat of a request for only about 6 minutes, so do not retry without checking.";
+
+/** What settles a group's combined invoice: one that is there is voided, never kept, because the app holds no record to match a payment to. */
+export const GROUP_INVOICE_EXIT =
+  `If the invoice is there, void it: the app has no record of it and never sent it to the organiser. If it carries a payment, move that payment first. Then, whether it was there or not, press Retry in background, at least ${GROUP_INVOICE_RETRY_AFTER_MINUTES} minutes after it failed. The app then raises the invoice the group needs now, if it still needs one.`;
+
+export const GROUP_INVOICE_RESOLVE_REFUSAL = `Xero never answered for this group invoice, so it cannot be marked resolved: the app could not match the organiser's payment to it, and a newer invoice for the group could be asked for as well. Check Xero. ${GROUP_INVOICE_EXIT}`;
+
+/** A group's combined invoice, whose exit is never Resolve. */
+export function isGroupInvoiceCreate(row: UnansweredCreateRow): boolean {
+  return row.entityType === "INVOICE" && row.operationType === "CREATE" && row.localModel === "GroupBookingSettlement";
+}
+
+/** What to do about a create Xero never answered, or null where the general steps hold. */
+export function unansweredCreateSteps(row: UnansweredCreateRow): string | null {
+  if (isGroupInvoiceCreate(row)) return `Check Xero for the invoice. ${GROUP_INVOICE_EXIT} Do not use “Resolve (fixed in Xero)”.`;
+  if (row.entityType === "ALLOCATION") {
+    return row.supported === false
+      ? "Nothing to do on this row: it is one part of a larger job. Press Retry in background on that job, which looks in Xero first and does not apply the credit twice."
+      : "Press Retry in background. The app looks in Xero first, and does not apply the credit again if it is already there.";
+  }
+  if (row.entityType === "BANK_TRANSACTION" || RETRY_LOOKS_FIRST_LOCAL_MODELS.includes(row.localModel)) {
+    return "Press Retry in background. The app looks for it in Xero first, and does not make it again if it is already there.";
+  }
+  if (row.entityType !== "CREDIT_NOTE") return null;
+  if (row.resolveAsksCreditNoteNumber === undefined) {
+    return `Check Xero for the credit note first. If it is there, use “Resolve (fixed in Xero)” on the Xero operations screen, with its number where that is asked; if not, press Retry in background. ${KEY_LASTS}`;
+  }
+  return row.resolveAsksCreditNoteNumber
+    ? `Check Xero for the credit note first. If it is there, use “Resolve (fixed in Xero)” and give its number; if not, press Retry in background. ${KEY_LASTS}`
+    : `Check Xero for the credit note first. If it is there, and it was meant to reduce an invoice, make sure it is applied to that invoice, because the app will not do it; then use “Resolve (fixed in Xero)”. If it is not there, press Retry in background. ${KEY_LASTS}`;
+}

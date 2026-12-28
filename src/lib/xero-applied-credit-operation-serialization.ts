@@ -175,7 +175,7 @@ export class GroupInvoiceEarlierAttemptError extends XeroAppliedCreditOperationB
     super(
       earlier === "sending"
         ? `Group invoice operation ${earlierOperationId}, an earlier invoice for group settlement ${settlementId}, is still being sent; this invoice waits for it to finish`
-        : `Xero did not answer group invoice operation ${earlierOperationId}, an earlier invoice for group settlement ${settlementId}, so that invoice may already be in Xero; this invoice waits until an officer checks Xero, voids the earlier invoice if it is there, then retries or resolves ${earlierOperationId}`,
+        : `Xero did not answer group invoice operation ${earlierOperationId}, an earlier invoice for group settlement ${settlementId}, so that invoice may already be in Xero; this invoice waits until an officer checks Xero, voids the earlier invoice if it is there, then retries ${earlierOperationId}`,
       null,
       GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE,
     );

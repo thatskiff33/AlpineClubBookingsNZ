@@ -11,7 +11,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operation-serialization";
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
-import { isUnansweredXeroCreate } from "@/lib/xero-unanswered-write";
+import { isUnansweredXeroCreate, unansweredGroupInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 import { MARK_WHILE_ONE_IS_STUCK_REASON, MARK_WHILE_ONE_RAN_REASON, RESOLVE_WHILE_ONE_MAY_GO_REASON, SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
@@ -262,6 +262,7 @@ export async function resolvePrecheckRefusal(operation: {
   lastErrorCode: string | null;
   manuallyResolvedAt: Date | null;
   xeroObjectId: string | null;
+  localModel: string | null;
 }): Promise<string | null> {
   if (operation.queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) {
     return "A credit deduction correction cannot be marked resolved. Retry it, or cancel an untouched correction from the member’s credit history.";
@@ -282,6 +283,8 @@ export async function resolvePrecheckRefusal(operation: {
   if (isAppliedCreditLedgerOperation(operation)) {
     return "An applied-credit allocation or deallocation cannot be marked resolved in Xero, because fixing Xero by hand does not bring the club's own credit ledger back in line. Retry it instead.";
   }
+  const groupInvoice = unansweredGroupInvoiceResolveRefusal(operation);
+  if (groupInvoice) return groupInvoice;
   // #3635 review N3: a live copy of the same document queued beside this one
   // would mint a second document after the mark (re-checked under the claim's
   // locks for a recorded note, #4421).

@@ -7,8 +7,10 @@ import {
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
   XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE,
+  XERO_WRITE_UNANSWERED_ERROR_CODE,
 } from "@/lib/xero-operation-error-codes";
 import { RAISE_NOTHING_WHILE_ONE_MAY_GO, RAISE_ONLY_WHAT_IS_MISSING } from "@/lib/xero-supplementary-invoice-refusals";
+import { unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
 import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /**
@@ -50,6 +52,8 @@ export interface XeroFailureInput {
   invoiceInXero?: boolean;
   /** ALP-1198: the row is PARTIAL, so its document is in Xero and only a later step of it did not finish. */
   documentInXero?: boolean;
+  /** ALP-1198: the row itself, for the steps that settle a create Xero never answered. Left out, the general steps are said. */
+  unansweredRow?: UnansweredCreateRow;
   /** ALP-1154: Xero never answered a send of that invoice, on this row or the one its Retry repeats, whatever this failure says. */
   earlierSendUnanswered?: boolean;
   /** ALP-1154: nothing of that invoice is in Xero by this row: no send of it is unanswered, and it repeats none that is. A later Retry's own row may differ. Left out where the row cannot say. */
@@ -405,6 +409,8 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     if ((invoiceInXero || input.documentInXero) && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK")) {
       return { ...template, nextStep: invoiceInXero ? ONLY_THE_PAYMENT_IS_LEFT : onlyALaterStepIsLeft(noun), technicalDetail };
     }
+    const steps = code === XERO_WRITE_UNANSWERED_ERROR_CODE && !extraInvoice && input.unansweredRow && unansweredCreateSteps(input.unansweredRow);
+    if (steps) return { ...template, nextStep: steps, technicalDetail };
     const addSteps = extraInvoice && input.earlierSendUnanswered === true && template.kind !== "INVOICE_STOPPED" && !template.nextStep.includes(EXTRA_INVOICE_STEPS);
     return { ...template, nextStep: addSteps ? `${template.nextStep} ${EARLIER_SEND_UNANSWERED} ${EXTRA_INVOICE_STEPS}` : template.nextStep, technicalDetail };
   };

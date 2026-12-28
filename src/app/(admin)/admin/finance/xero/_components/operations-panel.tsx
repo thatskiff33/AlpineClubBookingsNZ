@@ -595,7 +595,7 @@ export function OperationItem({
       </div>
       {/* #4049: a SUCCEEDED row's leftover wait or error code describes an attempt that is over. */}
       {operation.lastErrorMessage && operation.status !== "SUCCEEDED" ? (
-        <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} entityType={operation.entityType} extraInvoice={extraInvoiceFailureOf(operation)} status={operation.status} />
+        <XeroFailureExplanation code={operation.lastErrorCode} message={redactSensitiveText(operation.lastErrorMessage)} operation={operation} extraInvoice={extraInvoiceFailureOf(operation)} />
       ) : null}
       <XeroWaitingShareNotice operation={operation} />
       {creditSpentStillActive ? (

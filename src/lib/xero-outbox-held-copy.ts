@@ -3,7 +3,7 @@ import { GroupInvoiceEarlierAttemptError, XeroRefundCreditNoteUnansweredError } 
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { findResolvedSiblingSince, resolvedSiblingCopySkippedPayload } from "@/lib/xero-resolved-in-xero-fences";
 import { completeXeroSyncOperation } from "@/lib/xero-sync";
-import { findEarlierGroupInvoiceSending, findUnansweredCreateHolding, unansweredCopySkippedPayload } from "@/lib/xero-unanswered-write";
+import { findEarlierGroupInvoiceSending, findResolvedUnansweredCreate, findUnansweredCreateHolding, unansweredCopySkippedPayload } from "@/lib/xero-unanswered-write";
 
 /**
  * The outbox's last look, before any Xero call, for the document a claimed row
@@ -24,7 +24,8 @@ export async function closeCopyOfHeldDocument(
   // #3635 round 4 (review N3, `INV-INT-025`): a copy queued before an
   // officer resolved a sibling for the same document is stale - the
   // hand-made document stands for it.
-  const resolvedSibling = await findResolvedSiblingSince(queuedOperation);
+  // ALP-1198: one Xero never answered stands for a copy queued after its resolve too.
+  const resolvedSibling = (await findResolvedSiblingSince(queuedOperation)) ?? (await findResolvedUnansweredCreate(queuedOperation));
   if (resolvedSibling) {
     await completeXeroSyncOperation(claimed, { status: "CANCELLED", responsePayload: resolvedSiblingCopySkippedPayload(resolvedSibling.id) });
     return "closed";
