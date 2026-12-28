@@ -13,7 +13,7 @@ After the deploy, the treasurer looks for extra invoices that were marked before
 5. Bill only what is still missing. If the member has already paid by card, do not ask them to pay again: record that payment against the invoice you raise.
 6. Once the full amount is billed, press Resolve (fixed in Xero) on a failed row that is not resolved yet.
 
-Only a site updated between releases, from the code of 21 to 24 October 2026, can hold an extra invoice whose request does not say `primaryInvoiceGap`. On such a site, also check any marked row from before that update whose booking was changed while its first invoice was being raised.
+Only a site updated between releases, from the code of 10 to 24 October 2026, can hold an extra invoice whose request does not say `primaryInvoiceGap`. On such a site, also check any row that steps 2 and 3 describe from before that update, where the booking was changed while its first invoice was being raised.
 
 ## How to check it worked
 

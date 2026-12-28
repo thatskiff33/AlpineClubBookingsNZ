@@ -3,6 +3,7 @@ import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent
 import { REDACTED_SECRET, redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { xeroConnectionNeverOpened } from "@/lib/xero-json";
 import {
+  PRIMARY_INVOICE_REVIEW_CODES,
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
@@ -30,8 +31,9 @@ import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reve
  * duplicate-contact wording does) is never repeated in the plain version; it stays
  * in `technicalDetail`.
  *
- * A stopped extra invoice (ALP-1125) is the exception: its message is the app's
- * own instructions, so it is redacted again and shown whole.
+ * A stopped extra invoice (ALP-1125) and the task for a first invoice that does
+ * not bill what the booking is worth (ALP-1257) are the exceptions: their message
+ * is the app's own instructions, so it is redacted again and shown whole.
  *
  * HOW IT DECIDES, in order: a code the app itself names, then Xero's own wording
  * (a table; each entry has a test), then the HTTP status, then a generic line.
@@ -68,6 +70,7 @@ export type XeroFailureKind =
   | "NOTE_NOT_RECORDED"
   | "REVERSAL_NOT_RECORDED"
   | "INVOICE_STOPPED"
+  | "INVOICE_WORTH_GAP"
   | "PERIOD_LOCKED"
   | "ACCOUNT_CODE"
   | "CONTACT_ARCHIVED"
@@ -382,6 +385,9 @@ function explainUnrecordedReversal(message: string): Template {
   return link ? { ...template, xeroLink: { label: anotherRefunds ? "Open the other refund's invoice in Xero" : "Open the invoice in Xero", url: link } } : template;
 }
 
+/** A message the app wrote for the officer: redacted again and shown whole. */
+const ownMessage = (message: string) => (!message || message === REDACTED_SECRET ? "The reason was not recorded." : redactSensitiveText(message));
+
 export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanation {
   const code = typeof input.code === "string" ? input.code.trim() : "";
   const rawMessage = typeof input.message === "string" ? input.message : "";
@@ -407,8 +413,20 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
         known(
           "INVOICE_STOPPED",
           "The app did not send this extra invoice to Xero.",
-          !message || message === REDACTED_SECRET ? "The reason was not recorded." : redactSensitiveText(message),
+          ownMessage(message),
           "Follow the steps in that message. Check Xero for the invoice before you raise one by hand.",
+        ),
+      );
+    }
+    // ALP-1257: likewise. Its card sentence says "already paid", which the wording below reads as nothing left to do.
+    if (code === PRIMARY_INVOICE_REVIEW_CODES.UNDERBILLED || code === PRIMARY_INVOICE_REVIEW_CODES.OVERBILLED) {
+      const compared = code === PRIMARY_INVOICE_REVIEW_CODES.UNDERBILLED ? "less" : "more";
+      return done(
+        known(
+          "INVOICE_WORTH_GAP",
+          `This booking's first Xero invoice bills ${compared} than the booking is worth.`,
+          ownMessage(message),
+          "Follow the steps in that message, and look in Xero first. Retry will not help.",
         ),
       );
     }

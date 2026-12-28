@@ -5081,7 +5081,8 @@ recorded fee), not its fee alone:
   gap larger than any task named raises a further task, which opens with what the
   earlier one named. Where a card payment the primary did not record holds the
   whole shortfall, the task says not to ask the member again
-  (`readPrimaryInvoiceGapCash`). A run that dies after recording its Stripe
+  (`readPrimaryInvoiceGapCash`). `explainXeroFailure` shows the task's message
+  whole, before it matches any wording (`PRIMARY_INVOICE_REVIEW_CODES`). A run that dies after recording its Stripe
   payment but before saving the link re-creates under the same keys; where the
   invoice Xero returns already
   carries that payment (found by its `Stripe <intent>` reference) and the cap

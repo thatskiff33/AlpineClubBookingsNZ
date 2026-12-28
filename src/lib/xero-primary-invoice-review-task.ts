@@ -33,12 +33,13 @@ import { prisma } from "@/lib/prisma";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { formatCents } from "@/lib/utils";
 import { asRecord, readNumber } from "@/lib/xero-json";
+import { PRIMARY_INVOICE_REVIEW_CODES } from "@/lib/xero-operation-error-codes";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 export const PRIMARY_INVOICE_REVIEW_ENTITY_TYPE = "REVIEW";
 export const PRIMARY_INVOICE_REVIEW_OPERATION_TYPE = "PRIMARY_INVOICE_WORTH_GAP";
 
-export type PrimaryInvoiceReviewKind = "OVERBILLED" | "UNDERBILLED";
+export type PrimaryInvoiceReviewKind = keyof typeof PRIMARY_INVOICE_REVIEW_CODES;
 
 /** The task's own key: one per booking, invoice and direction. */
 export function primaryInvoiceReviewCorrelationKey(input: {
@@ -184,7 +185,7 @@ export async function raisePrimaryInvoiceReviewTask(
       status: "FAILED",
       correlationKey,
       replayable: false,
-      lastErrorCode: `PRIMARY_INVOICE_${input.kind}`,
+      lastErrorCode: PRIMARY_INVOICE_REVIEW_CODES[input.kind],
       lastErrorMessage: redactSensitiveText(primaryInvoiceReviewMessage({ ...input, earlierTaskCents: earlier?.gapCents ?? undefined }, await getClubFormat())),
       requestPayload: sanitizeForJson({
         kind: input.kind,

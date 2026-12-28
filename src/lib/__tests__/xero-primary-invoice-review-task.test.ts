@@ -11,7 +11,11 @@ vi.mock("@/lib/club-format-settings", async () => {
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 
+import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { explainXeroFailure } from "@/lib/xero-failure-explanation";
+import { PRIMARY_INVOICE_REVIEW_CODES } from "@/lib/xero-operation-error-codes";
 import {
+  PRIMARY_INVOICE_REVIEW_ENTITY_TYPE,
   primaryInvoiceReviewCorrelationKey,
   primaryInvoiceReviewMessage,
   raisePrimaryInvoiceReviewTask,
@@ -135,6 +139,23 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     const task = { kind: "UNDERBILLED" as const, bookingId: "abcdefgh-1", gapCents: 8_000, ...over };
     expect(primaryInvoiceReviewMessage({ ...task, cardAlreadyTaken: true }, CLUB_FORMAT_TEST)).toBe(withCard(primaryInvoiceReviewMessage(task, CLUB_FORMAT_TEST)));
     expect(primaryInvoiceReviewMessage(task, CLUB_FORMAT_TEST)).not.toContain("do not ask them to pay it again");
+  });
+
+  it.each([
+    ["a shortfall", "UNDERBILLED", {}],
+    ["another invoice is out", "UNDERBILLED", { anotherInvoiceForChange: true }],
+    ["a kept late card payment's invoice bills the change", "UNDERBILLED", { keptInvoiceBillsChange: true }],
+    ["an earlier task named less", "UNDERBILLED", { earlierTaskCents: 5_000 }],
+    ["an overcharge", "OVERBILLED", {}],
+    ["a larger overcharge", "OVERBILLED", { earlierTaskCents: -5_000 }],
+  ] as const)("MUTATION ALP-1257: the Xero panel shows the whole task and never calls it paid: %s", (_case, kind, over) => {
+    for (const cardAlreadyTaken of [false, true]) {
+      const message = primaryInvoiceReviewMessage({ kind, bookingId: "abcdefgh-1", gapCents: kind === "UNDERBILLED" ? 8_000 : -8_000, cardAlreadyTaken, ...over }, CLUB_FORMAT_TEST);
+      const shown = explainXeroFailure({ code: PRIMARY_INVOICE_REVIEW_CODES[kind], message: redactSensitiveText(message), entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE });
+      expect(shown).toMatchObject({ kind: "INVOICE_WORTH_GAP", whatItMeans: message });
+      expect(shown.headline).toBe(`This booking's first Xero invoice bills ${kind === "UNDERBILLED" ? "less" : "more"} than the booking is worth.`);
+      expect(shown.nextStep).not.toMatch(/nothing more is needed|clear the row/);
+    }
   });
 
   it("tells the treasurer what to do in each direction, in plain figures", () => {

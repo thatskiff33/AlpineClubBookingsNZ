@@ -98,3 +98,10 @@ export const XERO_STUCK_QUEUED_REQUEST_RELEASED_CODE = "QUEUED_REQUEST_RELEASED"
  * earlier send of the same row, which `createSending` does.
  */
 export const XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE = "SUPPLEMENTARY_INVOICE_STOPPED";
+
+/**
+ * #3980 (`INV-PAY-136`): the treasurer's task where a booking's first Xero
+ * invoice bills more, or less, than the booking is worth. No send failed: the
+ * stored message is the app's own instructions, shown whole (ALP-1257).
+ */
+export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED" } as const;
