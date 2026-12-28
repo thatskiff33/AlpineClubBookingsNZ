@@ -2101,10 +2101,7 @@ export async function modifyBookingBatch({
   // mode it runs immediately below, exactly as before. In tx-mode the caller
   // owns the commit, so it is handed back as `deferredPostCommit` — no provider
   // call fires inside the still-open approval transaction.
-  const runPostCommit = async (): Promise<BatchModificationResponse> => {
-    // ALP-1219: not awaited, and first, so nothing below can lose it.
-    startWaitlistPassForFreedNights(bookingId, result.freedNights, format);
-
+  const runAfterCommitSteps = async (): Promise<BatchModificationResponse> => {
     // #2576 §7/§8, FIRST. The edit reconciled the account's other bookings inside
     // the transaction; where an officer's edit took cover away, the bounded
     // re-evaluation committed with it as a queue row. Draining it here is the
@@ -2176,6 +2173,10 @@ export async function modifyBookingBatch({
       stripeRefundId: refund.stripeRefundId ?? null,
     };
   };
+
+  // ALP-1219: last, so no payment step waits for the pass's lock, and even when a step throws.
+  const runPostCommit = () =>
+    runAfterCommitSteps().finally(() => startWaitlistPassForFreedNights(bookingId, result.freedNights, format));
 
   if (callerTx) {
     // tx-mode: the caller owns the commit. The modification is already applied in

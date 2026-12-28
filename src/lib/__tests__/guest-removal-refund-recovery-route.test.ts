@@ -315,6 +315,22 @@ describe("DELETE guest removal offers the freed bed to the waitlist (ALP-1219)",
     }
   });
 
+  it("MUTATION: the pass starts after the removal's payment steps", async () => {
+    mocks.removeBookingGuestInTransaction.mockResolvedValue(makeResult({ freedNights }));
+    mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [{ refundId: "re_1", status: "succeeded" }] });
+    expect((await DELETE(makeRequest(), { params })).status).toBe(200);
+    expect(mocks.processWaitlistForDates.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.markBookingModificationRefundRecoverySucceeded.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("MUTATION: a later step that throws does not lose the pass", async () => {
+    mocks.removeBookingGuestInTransaction.mockResolvedValue(removal());
+    mocks.logAudit.mockImplementationOnce(() => { throw new Error("audit down"); });
+    expect((await DELETE(makeRequest(), { params })).status).toBe(400);
+    expect(mocks.processWaitlistForDates).toHaveBeenCalledExactlyOnceWith(freedNights, expect.anything());
+  });
+
   it("starts none when the removal is refused", async () => {
     const { BookingGuestRemovalError } = await import("@/lib/booking-guest-removal-service");
     mocks.removeBookingGuestInTransaction.mockRejectedValue(new BookingGuestRemovalError("Not found", 404));

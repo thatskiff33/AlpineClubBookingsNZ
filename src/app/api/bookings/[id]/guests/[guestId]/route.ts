@@ -23,6 +23,7 @@ import {
   sendBookingModifiedEmail,
 } from "@/lib/email";
 import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
+import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
 import { guestRemovalXeroSettlement, queueGuestRemovalXeroSettlement } from "@/lib/booking-guest-removal-xero";
@@ -154,6 +155,7 @@ export async function DELETE(
   // the booking in its membership season with it.
   const yearEndMonth = await clubFinancialYearEndMonth();
 
+  let freedNights: FreedBookingNights | null = null;
   try {
     const result = await prisma.$transaction((tx) =>
       removeBookingGuestInTransaction({
@@ -175,8 +177,7 @@ export async function DELETE(
       }), LOCK1_HOLDER_TRANSACTION_BUDGET
     );
 
-    // ALP-1219: not awaited, and first, so nothing below can lose it.
-    startWaitlistPassForFreedNights(bookingId, result.freedNights, format);
+    freedNights = result.freedNights;
 
     // #2576 §7/§8. Removing the qualifying adult member is the change class the
     // owner names first. A member's removal that would strand another of their
@@ -523,5 +524,8 @@ export async function DELETE(
       { error: "Failed to remove guest" },
       { status: 400 }
     );
+  } finally {
+    // ALP-1219: last, so no payment step waits for the pass's lock, and even when a step throws.
+    startWaitlistPassForFreedNights(bookingId, freedNights, format);
   }
 }

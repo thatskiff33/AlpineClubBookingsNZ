@@ -1571,6 +1571,20 @@ describe("ALP-1219: a decline or expiry offers the freed bed to the waitlist", (
     expect(h.queueXero).toHaveBeenCalledTimes(1);
   });
 
+  const declined = { outcome: "DECLINED", removed: true, creditCents: 0, freedNights } as const;
+
+  it("MUTATION: the pass starts after the steps that settle the removal", async () => {
+    await finalise({ ...declined, askRetirement: removalResult({}) as never });
+    expect(h.mint).toHaveBeenCalledTimes(1);
+    expect(h.processWaitlist.mock.invocationCallOrder[0]).toBeGreaterThan(h.mint.mock.invocationCallOrder[0]!);
+  });
+
+  it("MUTATION: a later step that throws does not lose the pass", async () => {
+    h.settleHostingCoverage.mockRejectedValueOnce(new Error("drain down"));
+    await expect(finalise(declined)).rejects.toThrow("drain down");
+    expect(h.processWaitlist).toHaveBeenCalledExactlyOnceWith(freedNights, CLUB_FORMAT_TEST);
+  });
+
   it("an approval, a blocked removal and a lost race start none", async () => {
     await finalise({ outcome: "APPROVED" });
     await finalise({ outcome: "ALREADY_RESOLVED" });

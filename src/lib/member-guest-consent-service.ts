@@ -915,6 +915,21 @@ export async function finaliseMemberGuestConsentTransition(params: {
    */
   consentExpiresAt?: Date | null;
 }): Promise<void> {
+  try {
+    await runConsentAfterCommitSteps(params);
+  } finally {
+    // ALP-1219: a decline and an expiry take the guest off, which frees their bed.
+    // Last, so no payment step waits for the pass's lock, and even when a step throws.
+    const { outcome, bookingId, format } = params;
+    if (outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") {
+      startWaitlistPassForFreedNights(bookingId, outcome.freedNights, format);
+    }
+  }
+}
+
+async function runConsentAfterCommitSteps(
+  params: Parameters<typeof finaliseMemberGuestConsentTransition>[0],
+): Promise<void> {
   const {
     bookingId,
     guestId,
@@ -930,11 +945,6 @@ export async function finaliseMemberGuestConsentTransition(params: {
     // The claim was lost. No email, no removal, no bed write, no audit entry —
     // the winner already wrote all of them, and a second set would be a lie.
     return;
-  }
-
-  // ALP-1219: a decline and an expiry take the guest off, which frees their bed.
-  if (outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") {
-    startWaitlistPassForFreedNights(bookingId, outcome.freedNights, format);
   }
 
   if (outcome.outcome === "APPROVED" && outcome.reprice?.repriced) {

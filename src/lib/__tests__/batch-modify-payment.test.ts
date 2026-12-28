@@ -212,6 +212,9 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
   postMemberCreditGrant: vi.fn(async () => null),
 }));
+const { mockProcessWaitlist } = vi.hoisted(() => ({ mockProcessWaitlist: vi.fn(async (...args: unknown[]) => void args) }));
+vi.mock("@/lib/waitlist", () => ({ processWaitlistForDates: mockProcessWaitlist }));
+
 vi.mock("@/lib/auth", () => ({
   auth: mockAuth,
 }));
@@ -982,6 +985,35 @@ describe("PUT /api/bookings/[id]/modify", () => {
       expect.objectContaining({ firstName: "New", lastName: "Guest" }),
     ]);
   }, 10_000);
+
+  it("ALP-1219: a later after-commit step that throws does not lose the offer pass", async () => {
+    const booking = makeBooking();
+    Object.assign(booking.guests[0]!, { isMember: false, memberId: null });
+    const tx = makeTx(booking);
+    // The row the edit leaves behind, read last: the booking gave up its last night.
+    const after = { ...booking, checkOut: new Date(booking.checkOut.getTime() - 86_400_000) };
+    tx.booking.findUnique.mockImplementation(async (args: { select?: { originBookingRequest?: unknown } }) =>
+      args.select?.originBookingRequest ? after : booking,
+    );
+    const { modifyBookingBatch } = await import("@/lib/booking-batch-modification-service");
+    const result = await modifyBookingBatch({
+      format: CLUB_FORMAT_TEST,
+      todayAtClub: FIXTURE_CLUB_DAY,
+      bookingId: "bk1",
+      actor: { id: "m1", role: "USER" },
+      input: { guestUpdates: [{ guestId: "g1", firstName: "Alicia", lastName: "Member" }] } as never,
+      ipAddress: "127.0.0.1",
+      tx: tx as never,
+      preTransaction: TX_MODE_PRE_TRANSACTION,
+    });
+    expect(mockProcessWaitlist).not.toHaveBeenCalled();
+    const { logAudit } = await import("@/lib/audit");
+    vi.mocked(logAudit).mockImplementationOnce(() => {
+      throw new Error("audit down");
+    });
+    await expect(result.deferredPostCommit!()).rejects.toThrow("audit down");
+    expect(mockProcessWaitlist).toHaveBeenCalledTimes(1);
+  });
 
   /**
    * #3232 D2: A WAIVED CHANGE FEE IS NOT AN UNMARKED ZERO.
@@ -2056,6 +2088,11 @@ describe("PUT /api/bookings/[id]/modify", () => {
   it("creates an additional PaymentIntent when a paid booking increases in price", async () => {
     const booking = makeBooking();
     const tx = makeTx(booking);
+    // ALP-1219: the row the edit leaves behind, read last: the booking gave up its last night.
+    const after = { ...booking, checkOut: new Date(booking.checkOut.getTime() - 86_400_000) };
+    tx.booking.findUnique.mockImplementation(async (args: { select?: { originBookingRequest?: unknown } }) =>
+      args.select?.originBookingRequest ? after : booking,
+    );
 
     mockTransaction.mockImplementation((fn: (innerTx: typeof tx) => unknown) =>
       fn(tx)
@@ -2149,6 +2186,14 @@ describe("PUT /api/bookings/[id]/modify", () => {
       }
     );
     expect(mockKickQueuedXeroOutboxOperationsIfConnected).toHaveBeenCalledWith({ limit: 1 });
+    // ALP-1219: the night it freed is offered, and only once the new ask is attached to the payment.
+    expect(mockProcessWaitlist).toHaveBeenCalledExactlyOnceWith(
+      { checkIn: after.checkOut, checkOut: booking.checkOut, lodgeId: booking.lodgeId },
+      expect.anything(),
+    );
+    expect(mockProcessWaitlist.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockUpsertPaymentIntentTransaction.mock.invocationCallOrder[0]!,
+    );
   });
 
   /*

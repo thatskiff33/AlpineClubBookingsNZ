@@ -7,7 +7,9 @@ import { processWaitlistForDates } from "@/lib/waitlist";
  * Offer the bed an edit freed to the waitlist (ALP-1219).
  *
  * Call it only once the edit has committed: the pass takes the global lock and
- * the lodge keys in a transaction of its own. It is not awaited and a failure is
+ * the lodge keys in a transaction of its own. Call it last, in a `finally`: a
+ * payment step that needs the global lock then does not wait for it, and a step
+ * that throws cannot lose it. It is not awaited and a failure is
  * only logged, so it never fails a saved edit, as on the cancel and date-change
  * paths. An edit that freed nothing starts no pass.
  */

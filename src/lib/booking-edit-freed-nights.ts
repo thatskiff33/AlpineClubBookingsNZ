@@ -7,33 +7,25 @@ import type { FreedNightRange } from "@/lib/waitlist-queue";
 /**
  * Which nights an edit to a booking freed a bed on (ALP-1219).
  *
- * The one rule for an edit that keeps the booking: it compares the beds the
- * booking held on each night before the edit with the beds it holds after. A
- * cancelled booking frees every night it held, so those paths need no
- * comparison and send its whole stay.
+ * The rule for guest removal and the batch edit: it compares the beds the
+ * booking had on each night before the edit with those after. The date-change
+ * and date-shift paths do not use it: they send the whole old stay, as a
+ * cancellation does.
+ *
+ * Limit: it does not know the lodge's custodians. Removing a guest who is also
+ * the custodian that night frees no bed, but starts a pass. The pass counts the
+ * custodian's bed itself, so it offers nothing the lodge does not have.
  */
 
 /** What an edit frees, in the shape the offer pass takes (`checkOut` is a departure day). */
 export type FreedBookingNights = FreedNightRange & { lodgeId: string | null };
 
-type EditedBooking = {
-  lodgeId: string | null;
-  status: string;
-  checkIn: Date;
-  checkOut: Date;
-  wholeLodgeHold: boolean;
-  adminCapacityHoldAt: Date | null;
-  guests: GuestStayRange[];
-};
+type BookedParty = { checkIn: Date; checkOut: Date; wholeLodgeHold: boolean; guests: GuestStayRange[] };
+type EditedBooking = BookedParty & { lodgeId: string | null; status: string; adminCapacityHoldAt: Date | null };
 
-/** The beds a booking holds on one night. A whole-lodge hold holds every bed. */
-function bedsHeldOnNight(booking: EditedBooking, isRequestConverted: boolean, night: Date): number {
-  const holds = bookingHoldsCapacity({
-    status: booking.status,
-    isRequestConverted,
-    hasAdminCapacityHold: booking.adminCapacityHoldAt != null,
-  });
-  if (!holds || night < booking.checkIn || night >= booking.checkOut) return 0;
+/** The beds a booking needs on one night. A whole-lodge hold needs every bed. */
+function bedsNeededOnNight(booking: BookedParty, night: Date): number {
+  if (night < booking.checkIn || night >= booking.checkOut) return 0;
   return booking.wholeLodgeHold ? Infinity : countActiveGuestsForNight(booking.guests, night, booking);
 }
 
@@ -44,18 +36,24 @@ function bedsHeldOnNight(booking: EditedBooking, isRequestConverted: boolean, ni
  *
  * A night before the club's `today` is not counted: nobody can be offered it.
  *
- * `isRequestConverted` is one value for both sides, because no edit changes
- * whether a booking came from a booking request.
+ * Only a booking that held beds before the edit can free one. Whether it still
+ * holds them after is left out on purpose: an edit can move an unpaid booking to
+ * a status that holds none (a corrected name does), and its guests still need
+ * their beds. Only a night with fewer guests counts.
  */
 export function nightsFreedByEdit(
   before: EditedBooking,
-  after: EditedBooking,
+  after: BookedParty,
   { isRequestConverted, today }: { isRequestConverted: boolean; today: Date },
 ): FreedBookingNights | null {
+  const heldBeds = bookingHoldsCapacity({
+    status: before.status,
+    isRequestConverted,
+    hasAdminCapacityHold: before.adminCapacityHoldAt != null,
+  });
+  if (!heldBeds) return null;
   const freed = eachDateOnlyInRange(before.checkIn, before.checkOut).filter(
-    (night) =>
-      night >= today &&
-      bedsHeldOnNight(after, isRequestConverted, night) < bedsHeldOnNight(before, isRequestConverted, night),
+    (night) => night >= today && bedsNeededOnNight(after, night) < bedsNeededOnNight(before, night),
   );
   const runs: Array<{ checkIn: Date; checkOut: Date }> = [];
   for (const night of freed) {
@@ -87,12 +85,9 @@ export async function readNightsFreedByEdit(
   const after = await tx.booking.findUnique({
     where: { id: before.id },
     select: {
-      lodgeId: true,
-      status: true,
       checkIn: true,
       checkOut: true,
       wholeLodgeHold: true,
-      adminCapacityHoldAt: true,
       originBookingRequest: { select: { id: true } },
       guests: { select: { stayStart: true, stayEnd: true, nights: { select: { stayDate: true } } } },
     },

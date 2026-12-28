@@ -83,8 +83,12 @@ describe("nightsFreedByEdit", () => {
     }
   });
 
-  it("an edit that takes the booking out of a bed-holding status frees every night", () => {
-    expect(freed(booking(), booking({ status: "PAYMENT_PENDING" }))).toEqual(span(10, 13));
+  it("an edit that leaves the booking in a status that holds no bed frees only the nights that lost a guest", () => {
+    const requested = booking({ status: "PENDING" });
+    const converted = { isRequestConverted: true };
+    expect(freed(requested, booking({ status: "PAYMENT_PENDING" }), converted)).toBeNull();
+    const oneNightLess = booking({ status: "PAYMENT_PENDING", guests: [stays(10, 13), stays(10, 12)] });
+    expect(freed(requested, oneNightLess, converted)).toEqual(span(12, 13));
   });
 
   it("counts the beds of a held booking request and of an admin hold", () => {

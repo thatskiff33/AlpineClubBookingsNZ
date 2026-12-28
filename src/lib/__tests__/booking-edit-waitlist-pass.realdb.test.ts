@@ -47,6 +47,8 @@ const OWNER = `${PREFIX}owner`;
 const OFFICER = `${PREFIX}officer`;
 const GUEST_MEMBER = `${PREFIX}guestmember`;
 const LODGE = `${PREFIX}lodge`;
+const REQUEST = `${PREFIX}request`;
+const PERIOD = `${PREFIX}period`;
 const SEASON = `${PREFIX}season`;
 const BOOKING = `${PREFIX}booking`;
 const PAYMENT = `${PREFIX}payment`;
@@ -94,6 +96,8 @@ async function clean(): Promise<void> {
   await prisma.payment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuestNightAdjustment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId } });
+  await prisma.bookingRequest.deleteMany({ where: { id: REQUEST } });
+  await prisma.bookingPeriod.deleteMany({ where: { id: PERIOD } });
   await prisma.booking.deleteMany({ where: { id: bookingId } });
 }
 
@@ -126,6 +130,20 @@ async function seedWaiting(...ids: Array<keyof typeof WAITING>): Promise<void> {
       guests: { create: { firstName: "Waiting", lastName: id, ageTier: "ADULT", isMember: false, stayStart: checkIn, stayEnd: checkOut, priceCents: 0 } },
     } });
   }
+}
+
+/** Make it an approved, unpaid booking request: `PENDING`, holding its beds, with the non-member hold off for these nights. */
+async function makeUnpaidRequestBooking(): Promise<void> {
+  await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT } });
+  await prisma.payment.deleteMany({ where: { id: PAYMENT } });
+  await prisma.booking.update({ where: { id: BOOKING }, data: { status: "PENDING" } });
+  await prisma.bookingPeriod.create({ data: {
+    id: PERIOD, name: "Hold off", startDate: N1, endDate: END, nonMemberHoldEnabled: false, cancellationRules: [], lodgeId: LODGE,
+  } });
+  await prisma.bookingRequest.create({ data: {
+    id: REQUEST, status: "CONVERTED", contactFirstName: "Request", contactLastName: "Proof", contactEmail: `${REQUEST}@example.invalid`,
+    checkIn: N1, checkOut: END, guests: [], lodgeId: LODGE, convertedBookingId: BOOKING,
+  } });
 }
 
 const passes = () => vi.mocked(waitlist.processWaitlistForDates).mock;
@@ -283,6 +301,36 @@ async function deleteGuest() {
     await batches.modifyBookingBatch(edit({ checkIn: "2033-09-01", checkOut: "2033-09-03" }));
     expect((await deleteGuest()).status).toBe(200);
     expect(await startedPasses()).toEqual([]);
+  });
+
+  it("a corrected name that costs a request booking its hold offers nobody the beds it still needs", async () => {
+    await makeUnpaidRequestBooking();
+    await seedWaiting(WHOLE);
+    await prisma.bookingGuest.create({ data: {
+      bookingId: WHOLE, firstName: "Waiting", lastName: "Two", ageTier: "ADULT", isMember: false, stayStart: N1, stayEnd: END, priceCents: 0,
+    } });
+    await batches.modifyBookingBatch(edit({ guestUpdates: [{ guestId: STAYING, firstName: "Stayin", lastName: "Proof" }] }));
+    expect(await statusOf(BOOKING)).toBe("PAYMENT_PENDING");
+    expect(await startedPasses()).toEqual([]);
+    expect(await statusOf(WHOLE)).toBe("WAITLISTED");
+  });
+
+  it("and when it also loses a guest for a night, that night alone counts as freed", async () => {
+    await makeUnpaidRequestBooking();
+    // No door does both at once: a request booking's price is agreed, so an edit that removes somebody is refused.
+    await expect(batches.modifyBookingBatch(edit({
+      guestUpdates: [{ guestId: STAYING, firstName: "Stayin", lastName: "Proof" }], removeGuestIds: [LEAVING],
+    }))).rejects.toThrow("negotiated booking-request price");
+    expect(await startedPasses()).toEqual([]);
+    // So the rule is held to the rows such an edit would leave.
+    const { readNightsFreedByEdit } = await import("@/lib/booking-edit-freed-nights");
+    const freed = await prisma.$transaction(async (tx) => {
+      const before = await tx.booking.findUniqueOrThrow({ where: { id: BOOKING }, include: { guests: { include: { nights: true } } } });
+      await tx.booking.update({ where: { id: BOOKING }, data: { status: "PAYMENT_PENDING" } });
+      await tx.bookingGuestNight.deleteMany({ where: { bookingGuestId: LEAVING, stayDate: N3 } });
+      return readNightsFreedByEdit(tx, before, day("2026-07-01"));
+    });
+    expect(freed).toEqual({ checkIn: N3, checkOut: END, lodgeId: LODGE });
   });
 
   it("a refused edit and a repeat of a saved one start no pass", async () => {
