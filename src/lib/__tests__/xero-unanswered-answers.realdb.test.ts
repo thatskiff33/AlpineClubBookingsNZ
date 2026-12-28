@@ -43,6 +43,8 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
   const stamped = async () => (await h.prisma.memberCredit.findFirstOrThrow({ where: { memberId: h.MEMBER, type: "BOOKING_APPLIED" } })).xeroCreditNoteId;
   const queueBookingInvoice = () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
 
+  const reviewTasks = () => h.prisma.xeroSyncOperation.findMany({ where: { ...h.ours(), entityType: "REVIEW" } });
+
   describe("a booking's invoice", () => {
     it("point 1: a copy closed after the unanswered send does not hide the officer's resolve", async () => {
       await h.internetBankingBooking(20_000);
@@ -65,6 +67,49 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.runWorkers();
       expect(h.invoiceCents()).toEqual([20_000]);
       expect(await getBookingInvoiceSyncFault(h.BOOKING)).toBeNull();
+      expect(await reviewTasks()).toEqual([]);
+    });
+
+    /** The booking is edited to `cents` after its invoice went unanswered, and the invoice it queues is closed. */
+    async function editedAfterUnanswered(answer: "made" | "never-arrived", cents: number, data: { status?: "CANCELLED" } = {}) {
+      await h.internetBankingBooking(20_000);
+      h.xero.loseNext("createInvoices", answer);
+      await queueBookingInvoice();
+      await h.runWorkers();
+      await h.prisma.bookingGuestNight.updateMany({ where: { bookingGuest: { bookingId: h.BOOKING } }, data: { priceCents: cents / 2 } });
+      await h.prisma.bookingGuest.updateMany({ where: { bookingId: h.BOOKING }, data: { priceCents: cents } });
+      await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { totalPriceCents: cents, finalPriceCents: cents, ...data } });
+      await queueBookingInvoice();
+      await h.runWorkers();
+      return h.unansweredRow();
+    }
+
+    it.each([
+      { name: "raised to 300 dollars", cents: 30_000, code: "PRIMARY_INVOICE_UNDERBILLED", gapCents: 10_000, says: /asked for \$200\.00 .*now worth \$300\.00.*bill \$100\.00/ },
+      { name: "lowered to 150 dollars", cents: 15_000, code: "PRIMARY_INVOICE_OVERBILLED", gapCents: -5_000, says: /asked for \$200\.00 .*now worth \$150\.00.*credit note for \$50\.00/ },
+      { name: "cancelled", cents: 20_000, data: { status: "CANCELLED" as const }, code: "PRIMARY_INVOICE_OVERBILLED", gapCents: -20_000, says: /asked for \$200\.00.*since been cancelled.*void or credit/ },
+    ])("point 7: a booking $name while its 200 dollar invoice was unanswered raises the review task at Resolve", async ({ cents, data, code, gapCents, says }) => {
+      const unanswered = await editedAfterUnanswered("made", cents, data);
+      expect(h.invoiceCents()).toEqual([20_000]);
+      expect(await reviewTasks()).toEqual([]);
+      expect(await h.resolve(unanswered.id)).toMatchObject({ status: 200 });
+      const [task, ...others] = await reviewTasks();
+      expect(others).toEqual([]);
+      expect(task).toMatchObject({ status: "FAILED", replayable: false, localModel: "Booking", localId: h.BOOKING, lastErrorCode: code, lastErrorMessage: expect.stringMatching(says), requestPayload: expect.objectContaining({ gapCents, resolvedOperationId: unanswered.id }) });
+
+      // The task is closed by the officer who did it, and never sends anything.
+      expect(await h.resolve(task!.id)).toMatchObject({ status: 200 });
+      await h.runWorkers();
+      expect(h.invoiceCents()).toEqual([20_000]);
+      await h.nothingWaiting();
+    });
+
+    it("point 7: the same edit where the invoice was not there is billed whole by the Retry, with no task", async () => {
+      const unanswered = await editedAfterUnanswered("never-arrived", 30_000);
+      await h.retry(unanswered.id);
+      expect(h.invoiceCents()).toEqual([30_000]);
+      expect(await reviewTasks()).toEqual([]);
+      await h.nothingWaiting();
     });
   });
 

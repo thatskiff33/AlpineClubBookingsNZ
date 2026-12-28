@@ -9,6 +9,7 @@ import {
   retryRunningRefusal,
   withdrawResolvedInXeroMark,
 } from "@/lib/xero-operation-resolve-guards";
+import { reviewResolvedInvoiceWorth } from "@/lib/xero-resolved-invoice-worth";
 import { markSupplementaryInvoiceAttempt, type readAttemptsBeside } from "@/lib/xero-supplementary-invoice-mark";
 import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 
@@ -39,7 +40,14 @@ export async function markResolvedInXero(
   }
   if (!(await claimResolvedInXeroMark(mark))) return { claimed: false };
   const runningRetry = await findRetryOverlappingMark(mark.id, mark.resolvedAt);
-  if (!runningRetry) return { claimed: true };
+  if (!runningRetry) {
+    // ALP-1198: a mark kept without its task would hide what is left to bill, so neither stands without the other.
+    await reviewResolvedInvoiceWorth(operation, mark.resolvedById).catch(async (error: unknown) => {
+      await withdrawResolvedInXeroMark(mark.id, mark.resolvedAt);
+      throw error;
+    });
+    return { claimed: true };
+  }
   await withdrawResolvedInXeroMark(mark.id, mark.resolvedAt);
   return { refused: retryRunningRefusal(runningRetry) };
 }
