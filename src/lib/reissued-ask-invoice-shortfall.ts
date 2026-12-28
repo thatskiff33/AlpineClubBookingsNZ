@@ -17,7 +17,7 @@ import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { asRecord } from "@/lib/xero-json";
 import { isActiveAttempt, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
-import { RAISE_NOTHING_WHILE_ONE_MAY_GO, withCard } from "@/lib/xero-supplementary-invoice-refusals";
+import { MARK_BEFORE_RAISING, RAISE_NOTHING_WHILE_ONE_MAY_GO, withCard } from "@/lib/xero-supplementary-invoice-refusals";
 import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 
 export const REISSUED_ASK_INVOICE_NOT_QUEUED_ACTION = "booking.reissuedAsk.invoiceNotQueued";
@@ -77,7 +77,7 @@ export async function recordReissuedAskInvoiceNotQueued(ask: {
     outcome: "failure",
     summary: `No Xero invoice was queued for ${WORDING[ask.kind].summary(amount)}`,
     // The ask is always a card request, so an officer billing it by hand is told to look for its payment.
-    details: withCard(`${WORDING[ask.kind].details(amount)}, and its own Xero invoice was not queued. Another Xero invoice for the same booking change is on its way, was already sent, or may be in Xero from an attempt Xero never answered, and a second one beside it could bill the same money twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} Then check the Xero invoices for this booking. If one of them bills the ${amount}, nothing is missing. If not, bill what is missing by hand. Where an invoice for it was voided, find out why first: it may have been voided on purpose. Only once everything owed for this booking change is billed, mark every failed operation for it resolved in Xero Operations: a failed one retried later would bill the member again. Record what was done.`),
+    details: withCard(`${WORDING[ask.kind].details(amount)}, and its own Xero invoice was not queued. Another Xero invoice for the same booking change is on its way, was already sent, or may be in Xero from an attempt Xero never answered, and a second one beside it could bill the same money twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${MARK_BEFORE_RAISING} Then check the Xero invoices for this booking. If one of them bills the ${amount}, nothing is missing. If not, bill what is missing by hand. Where an invoice for it was voided, find out why first: it may have been voided on purpose. Only once everything owed for this booking change is billed, mark every failed operation for it resolved in Xero Operations: a failed one retried later would bill the member again. Record what was done.`),
     metadata: { bookingModificationId, paymentIntentId, invoiceCents, enqueueOutcome: ask.outcome },
   });
   return true;

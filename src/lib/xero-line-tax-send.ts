@@ -31,3 +31,12 @@ export async function planXeroLineTaxSend(
   const planned = await plan(taxOverrides);
   return { lines: planned?.lines ?? builtLines, taxOverrides: planned ? taxOverrides : null, earlierAttempts: await readEarlierXeroAttempts(idempotencyKey) };
 }
+
+/**
+ * ALP-1179: what a request sent again as it was stored carries. Its lines are the
+ * stored ones and are never planned again, so they went under no overrides mode of
+ * this attempt's.
+ */
+export async function storedXeroLineTaxSend(idempotencyKey: string, storedLines: LineItem[]): Promise<XeroLineTaxSend> {
+  return { lines: storedLines, taxOverrides: null, earlierAttempts: await readEarlierXeroAttempts(idempotencyKey) };
+}

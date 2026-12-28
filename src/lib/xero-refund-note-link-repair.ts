@@ -136,6 +136,7 @@ import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } fro
 import { REPLACE_REVERSAL_BEFORE_VOIDING_NOTES } from "@/lib/xero-resolve-reversal-copy";
 import { recoverRefundCreditNoteLinkAmountCents } from "@/lib/xero-sync";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
+import { MAY_RUN_AGAIN } from "@/lib/xero-operation-resolution";
 import { paymentCreditNoteOperationWhere } from "@/lib/xero-refund-note-in-flight";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
@@ -564,9 +565,7 @@ export async function findBlockingRefundCreditNoteOperationId(
         {
           operationType: "CREATE",
           status: { in: RETRYABLE_CREATE_STATUSES },
-          replayable: true,
-          // The query-side spelling of `isResolvedInXero` (`INV-INT-025`).
-          manuallyResolvedAt: null,
+          ...MAY_RUN_AGAIN,
         },
         {
           operationType: XERO_REQUEUE_OPERATION_TYPE,

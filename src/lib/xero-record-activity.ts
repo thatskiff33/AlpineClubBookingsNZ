@@ -18,7 +18,7 @@ import { heldCardNoteFields, readHeldCardNoteRows } from "@/lib/card-refund-void
 import { resolveFailedXeroOperationStates } from "@/lib/xero-admin-failures";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { buildLocalAdminUrl, type XeroLocalModel } from "@/lib/xero-record-links";
-import { canReplayXeroInboundEvent } from "@/lib/xero-stale-operations";
+import { canReplayXeroInboundEvent, isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { inboundEventCategoriesForXeroObjectType } from "@/lib/xero-webhook-categories";
 import type {
   XeroRecordActivityData,
@@ -751,6 +751,8 @@ export async function getXeroRecordActivity(
       supported: retryMeta.supported,
       reason: retryMeta.reason,
       ...heldCardNoteFields(heldCardNotes.get(operation.id)),
+      staleRunning: isStaleRunningXeroOperation(operation),
+      manuallyResolvedAt: toIsoString(operation.manuallyResolvedAt),
     };
   });
 

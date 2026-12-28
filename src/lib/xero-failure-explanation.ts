@@ -175,7 +175,7 @@ function known(kind: XeroFailureKind, headline: string, whatItMeans: string, nex
  * Nothing is raised by hand while a Retry may still send it.
  */
 const EXTRA_INVOICE_STEPS =
-  `Check Xero for this invoice. Retry is refused where the invoice may be there, because the member could be billed twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${RAISE_ONLY_WHAT_IS_MISSING}`;
+  `Retry is refused where this invoice may already be in Xero, because the member could be billed twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${RAISE_ONLY_WHAT_IS_MISSING}`;
 
 /** ALP-1154: no answer, or Xero's own error, on an extra invoice whose row shows it was never sent: only a lookup before it failed. */
 const ONLY_A_LOOKUP_FAILED =

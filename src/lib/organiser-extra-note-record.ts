@@ -44,7 +44,7 @@ import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { lateNoteObject, traceUnrecordedLateNote } from "@/lib/xero-late-note-trace";
 import { runningClaimTransition } from "@/lib/xero-operation-claim";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { isResolvedInXero, resolutionLabel } from "@/lib/xero-operation-resolution";
+import { isResolvedInXero, MAY_RUN_AGAIN, resolutionLabel } from "@/lib/xero-operation-resolution";
 import {
   describeUnrecordedObject,
   stalledAttemptCameBack,
@@ -100,7 +100,7 @@ export function createdOrganiserNoteWrites(
     own: { where: { id, ...ownRunningClaim(note.claim), AND: [noOtherNote] }, data: fields },
     retake: {
       // `replayable`: a row an officer marked non-replayable is dead to every runner (#4672 review).
-      where: { id, status: "FAILED", manuallyResolvedAt: null, replayable: true, AND: [noOtherNote] },
+      where: { id, status: "FAILED", ...MAY_RUN_AGAIN, AND: [noOtherNote] },
       data: { ...fields, ...runningClaimTransition(retakenAt) },
     },
     queued: { where: { id, status: "PENDING", manuallyResolvedAt: null, AND: [noOtherNote] }, data: fields },

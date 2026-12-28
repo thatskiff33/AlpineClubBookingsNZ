@@ -269,6 +269,17 @@ describe("getXeroRecordActivity", () => {
     });
   });
 
+  // The panel names the share a stopped repeat was made for only on a stuck row, as the operations list does.
+  it("MUTATION: says by the server's clock whether a running row is stuck, and whether one was resolved (ALP-1179)", async () => {
+    mocks.findUniqueBookingModification.mockResolvedValue({ id: "mod_1", modificationType: "GUESTS", priceDiffCents: 9000, booking: { id: "book_1", checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-03T00:00:00.000Z"), payment: null } });
+    const row = { id: "op_old", direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "BookingModification", localId: "mod_1", status: "RUNNING", startedAt: new Date("2026-06-30T23:00:00.000Z"), createdAt: new Date("2026-06-30T23:00:00.000Z"), updatedAt: new Date("2026-06-30T23:00:00.000Z") };
+    mocks.findManyOperations.mockResolvedValue([row, { ...row, id: "op_new", startedAt: new Date("2026-06-30T23:59:00.000Z") }, { ...row, id: "op_done", status: "FAILED", manuallyResolvedAt: new Date("2026-06-30T23:30:00.000Z") }]);
+
+    const result = await getXeroRecordActivity("BookingModification", "mod_1", CLUB_FORMAT_TEST, 10);
+
+    expect(result?.operations.map((operation) => [operation.id, operation.staleRunning, operation.manuallyResolvedAt])).toEqual([["op_old", true, null], ["op_new", false, null], ["op_done", false, "2026-06-30T23:30:00.000Z"]]);
+  });
+
   it("includes member subscriptions in member-scoped activity", async () => {
     mocks.findUniqueMember.mockResolvedValue({
       id: "mem_1",
