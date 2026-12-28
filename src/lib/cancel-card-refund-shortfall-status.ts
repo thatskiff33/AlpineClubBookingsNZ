@@ -22,7 +22,7 @@ import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-const
 import { prisma } from "@/lib/prisma";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, type CardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
-import { centsOnDebts, debtsOfRaisedRow } from "@/lib/card-refund-raised-debts";
+import { centsMade, centsOnDebts, debtsOfRaisedRow } from "@/lib/card-refund-raised-debts";
 import { cardRefundStillOwedChain } from "@/lib/card-refund-still-owed-origin";
 import { paidAnotherWayCloseCents } from "@/lib/paid-another-way-close-cents";
 import type { FailedLaterCardRefund, PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
@@ -366,6 +366,7 @@ async function readFailedLaterCardRefunds(
     // What was paid of a row and failed later too is told by the row that owes that retry.
     const movedCents = sumOf(failedDebts.flatMap((each) => each.debts).filter(({ makers }) => makers[0] === row.id));
     if (movedCents >= row.amountCents) continue;
+    const { paidCents } = centsMade(debts);
     for (const { root, head } of debts.filter((debt, index) => debt.root !== null && debts.findIndex((each) => each.root === debt.root && each.head?.id === debt.head?.id) === index)) {
       const close = closed.find((each) => each.row.id === root);
       if (!close || head === null) continue;
@@ -393,17 +394,23 @@ async function readFailedLaterCardRefunds(
       const undone = undoneOf.get(row.id);
       const undoneCents = undone ? undoneMatchCents(row.allocationPlan) : 0;
       if (undone) parts.push(...undoneMatchParts(undone, payments).map((part) => ({ ...part, ...(dated ? {} : { dated }) })));
-      // This cancel's part of each figure: what is paid from the row's front, what is not from its back (`centsOnDebts`).
+      // This cancel's part of each figure: what the card paid from the row's front, a bank payment behind that and what moved on, and
+      // what is unpaid from the back (`debtsOfRaisedRow`).
       const ours = (from: number, cents: number) => centsOnDebts(debts, isOurs, from, cents);
       const restFrom = row.amountCents - owedCents - restMadeCents - undoneCents;
       const unpaidCents = (told?.unpaidCents ?? 0) + (rests?.unpaidCents ?? 0);
-      const mainCents = ours(movedCents, restFrom - movedCents);
+      const behindMade = paidCents + movedCents;
+      const cardCents = ours(0, paidCents);
+      // Paid by card on a row still open for the rest, or closed by a bank payment of the rest: a part of its own, made.
+      const besideCents = state === "settled" ? 0 : cardCents;
+      if (besideCents > 0) parts.push({ amountCents: besideCents, state: "settled", ...(dated ? {} : { dated }) });
+      const mainCents = cardCents - besideCents + ours(behindMade, Math.max(0, restFrom - behindMade));
       if (mainCents > 0) parts.push({
         amountCents: mainCents,
         state,
         ...(dated ? {} : { dated }),
         ...(state === "settled" ? { madeAt: row.succeededAt } : {}),
-        ...(told ? { paidBackCents: ours(movedCents, told.paidBackCents + (rests?.paidBackCents ?? 0)), unpaidCents: ours(restFrom - unpaidCents, unpaidCents) } : {}),
+        ...(told ? { paidBackCents: ours(behindMade, told.paidBackCents + (rests?.paidBackCents ?? 0)), unpaidCents: ours(restFrom - unpaidCents, unpaidCents) } : {}),
       });
       const oursOwedCents = ours(row.amountCents - owedCents, owedCents);
       const oursMadeCents = ours(row.amountCents - owedCents - restMadeCents, restMadeCents);

@@ -66,7 +66,7 @@
 import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { centsOnDebts, debtsLeft, debtsOfRaisedRow, type RaisedDebt } from "@/lib/card-refund-raised-debts";
+import { centsMade, centsOnDebts, debtsLeft, debtsOfRaisedRow, type RaisedDebt } from "@/lib/card-refund-raised-debts";
 import { backingOfCardRefundRows } from "@/lib/card-refund-row-unbacked";
 import { cardRefundCarriedTo } from "@/lib/card-refund-still-owed-origin";
 import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
@@ -362,7 +362,9 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       const made = [...marked, ...inline.map((refund) => refund.stripeRefundId)];
       const family = new Set([...own, ...made.flatMap((refundId) => owedLater(refundId) ?? [])]);
       for (const each of family) {
-        for (const { row, debts } of failedLater.values()) if (debts.some(({ makers }) => makers[0] === each.id)) family.add(row);
+        // One more row of a refund that failed again, where it had paid this appeal's debt and not only another's beside it.
+        const through = new Set([...family].map(({ id }) => id));
+        for (const { row, debts } of failedLater.values()) if (debts.some(({ makers }) => makers[0] === each.id && makers.every((maker) => through.has(maker)))) family.add(row);
         for (const next of carriedTo.get(each.id) ?? []) family.add(next);
       }
       rowsByRequest.set(request.id, [...family]);
@@ -407,7 +409,8 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       const rows = rowsOf(request.id);
       const rowIds = new Set(rows.map((row) => row.id));
       // `INV-PAY-190`: a hand-made refund that failed can have paid another card refund too, and one row owes both: this appeal's
-      // debts on it are the ones that came through its own rows. What was paid is counted from the row's front, what is not from its back.
+      // debts on it are the ones that came through its own rows. What the card paid is counted from the row's front, what a bank paid from
+      // behind that and what moved on with a refund that failed too, and what is unpaid from the back (`debtsOfRaisedRow`).
       const share = (id: string, cents: number, from?: number) => {
         const debts = debtsById.get(id);
         if (!debts) return cents;
@@ -417,6 +420,7 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       const unsentOf = (operations: ReadonlyArray<{ id: string }>) =>
         operations.reduce((sum, { id }) => sum + share(id, (owedByRow.get(id) ?? 0) - (madeWithin.get(id) ?? 0)), 0);
       const madeOf = (id: string) => cardRefundMadeForOperation(owing, id).madeCents;
+      const behindMade = (id: string) => madeOf(id) + centsMade(debtsById.get(id) ?? []).movedCents;
       const open = rows.filter((row) => row.status !== PaymentRecoveryOperationStatus.SUCCEEDED);
       const audited = unqueued.get(request.id);
       const auditedCents = audited ? unsentOf([audited]) : 0;
@@ -424,12 +428,12 @@ export async function readApprovedAppealEvidence(db: OutcomeStore, requests: rea
       // Once a row was closed as paid another way, the open rows alone no longer say what went back: the close may have
       // paid less than its row (the cap), and a refund that fails after it is raised again though the bank paid it.
       const closed = rows.flatMap((row) => closesOf(row).map((close) => ({
-        paidBackCents: share(row.id, close.paidBackCents, madeOf(row.id)),
+        paidBackCents: share(row.id, close.paidBackCents, behindMade(row.id)),
         unpaidCents: share(row.id, close.unpaidCents),
       })));
       const backed = rows.flatMap((row) => {
         const behind = backing.get(row.id);
-        return behind ? [{ presumedCents: share(row.id, behind.presumedCents, madeOf(row.id)), unbackedCents: share(row.id, behind.unbackedCents) }] : [];
+        return behind ? [{ presumedCents: share(row.id, behind.presumedCents, behindMade(row.id)), unbackedCents: share(row.id, behind.unbackedCents) }] : [];
       });
       const paidBackCents = () =>
         closed.reduce((sum, close) => sum + close.paidBackCents, madeUnattributed.get(request.id) ?? 0) +

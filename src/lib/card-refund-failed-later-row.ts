@@ -6,6 +6,7 @@ import { failedLaterLastError, type FailedLaterCardRefundDebt } from "@/lib/card
 import logger from "@/lib/logger";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
+import { refundSliceCents } from "@/lib/refund-allocation-plan";
 
 export type Failure = { bookingId: string; stripeRefundId: string; paymentId: string; paymentTransactionId: string; paymentIntentId: string | null; amountCents: number };
 
@@ -17,7 +18,7 @@ export async function raiseFailedLaterRow(
 ): Promise<FailedLaterCardRefundDebt | null> {
   const { bookingId, paymentId, paymentTransactionId, stripeRefundId } = failure;
   const allocationPlan = "slices" in debt ? debt.slices : [{ paymentTransactionId, amountCents: debt.amountCents, madeByOperationId: debt.madeBy }];
-  const amountCents = allocationPlan.reduce((sum, slice) => sum + slice.amountCents, 0);
+  const amountCents = refundSliceCents(allocationPlan);
   const intentId =
     failure.paymentIntentId ??
     (await tx.paymentTransaction.findUnique({ where: { id: paymentTransactionId }, select: { stripePaymentIntentId: true } }))

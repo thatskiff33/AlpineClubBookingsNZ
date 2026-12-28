@@ -331,6 +331,41 @@ describe("readCancelledCardRefund tells only the cancel's part of a row that owe
       cardRefundClose: { paidBackCents: 1_000, unpaidCents: 0, madeCents: 9_000 },
     });
   });
+
+  // Each debt is told by its own refund, not by where it stands on the row.
+  const EDIT = ["op-edit", 2_000] as const, CANCEL = ["op-cancel", 9_000] as const;
+  const owing = (first: readonly [string, number], firstPaidBy: string | null, second: readonly [string, number], secondPaidBy: string | null, extra: Partial<Op> = {}) =>
+    both({ allocationPlan: [[...first, firstPaidBy], [...second, secondPaidBy]].map(([id, cents, by]) => of(id as string, cents as number, by ? { madeRefundId: by } : {})), ...extra });
+  const told = async (failedLater: Op[], refunds: Refund[]) => {
+    rows([cancelRow(PAID)], failedLater, [...failedRefunds, ...refunds], [edit]);
+    return (await readCancelledCardRefund(BOOKING)).cardRefundFailedLater;
+  };
+  const again = (id: string, cents: number, status = "succeeded") => refund(id, status, RETRIED, cents);
+  const raisedAgain = (id: string, from: Op, cents: number) => failedLaterRow(id, { amountCents: cents, allocationPlan: [of(from.id, cents)], attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
+
+  it.each([["first", CANCEL, null, EDIT, "re_again"], ["last", EDIT, "re_again", CANCEL, null]] as const)("MUTATION: the edit's debt paid by card and the cancel's, %s on the row, by bank", async (_place, first, firstBy, second, secondBy) => {
+    closes({ "op-fl-re_hand": { amountCents: 6_000, raisedAmountCents: 9_000 } });
+    expect(await told([owing(first, firstBy, second, secondBy, closedRow)], [again("re_again", 2_000)]))
+      .toEqual([{ amountCents: 9_000, state: "paid-another-way", paidBackCents: 6_000, unpaidCents: 3_000 }]);
+  });
+
+  it("MUTATION: the cancel's debt paid by card is made, whether the edit's was then paid by bank or is still owed", async () => {
+    closes({ "op-fl-re_hand": { amountCents: 500, raisedAmountCents: 2_000 } });
+    expect(await told([owing(EDIT, null, CANCEL, "re_again", closedRow)], [again("re_again", 9_000)])).toEqual([{ amountCents: 9_000, state: "settled" }]);
+    expect(await told([owing(EDIT, null, CANCEL, "re_again", { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS })], [again("re_again", 9_000)])).toEqual([{ amountCents: 9_000, state: "settled" }]);
+  });
+
+  it("MUTATION: both debts paid again and one of those refunds failed too: only that debt went on", async () => {
+    const row = owing(EDIT, "re_edit", CANCEL, "re_cancel", closedRow);
+    expect(await told([row, raisedAgain("re_cancel", row, 9_000)], [again("re_edit", 2_000), again("re_cancel", 9_000, "failed")])).toEqual([{ amountCents: 9_000, state: "stalled" }]);
+    expect(await told([row, raisedAgain("re_edit", row, 2_000)], [again("re_edit", 2_000, "failed"), again("re_cancel", 9_000)])).toEqual([{ amountCents: 9_000, state: "settled", madeAt: RETRIED }]);
+  });
+
+  it("MUTATION: a bank payment of what is left is not counted on a debt that went on", async () => {
+    const row = both({ amountCents: 13_000, allocationPlan: [of("op-edit", 2_000, { madeRefundId: "re_edit" }), of("op-cancel", 9_000), of("op-edit", 2_000)], ...closedRow });
+    closes({ "op-fl-re_hand": { amountCents: 9_000, raisedAmountCents: 11_000 } });
+    expect(await told([row, raisedAgain("re_edit", row, 2_000)], [again("re_edit", 2_000, "failed")])).toEqual([{ amountCents: 9_000, state: "paid-another-way", paidBackCents: 9_000, unpaidCents: 0 }]);
+  });
 });
 
 // #4166 round 2: the writer records which row made the refund (`madeByOperationId`),

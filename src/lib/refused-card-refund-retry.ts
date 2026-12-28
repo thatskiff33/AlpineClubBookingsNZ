@@ -214,9 +214,8 @@ export function inlineRefundAfterAttempt(
   plan: RefundAllocationSlice[],
   attempt: { refunds: ReadonlyArray<{ status: string | null; refundId: string; paymentIntentId: string }> } | { error: unknown },
 ): InlineRefundRead {
-  const cents = (slices: ReadonlyArray<RefundAllocationSlice>) => slices.reduce((sum, slice) => sum + slice.amountCents, 0);
   if ("error" in attempt && !(attempt.error instanceof PartialRefundError)) {
-    return { plan, refused: [], unmadeCents: cents(plan), refusedCents: 0, unansweredCents: cents(plan), reachedStripe: false };
+    return { plan, refused: [], unmadeCents: refundSliceCents(plan), refusedCents: 0, unansweredCents: refundSliceCents(plan), reachedStripe: false };
   }
   const answers =
     "error" in attempt
@@ -236,8 +235,8 @@ export function inlineRefundAfterAttempt(
     reserved.push(next);
     return next;
   });
-  const refusedCents = cents(refused.map((answer) => answer.slice));
-  const unansweredCents = cents(plan.slice(answers.length));
+  const refusedCents = refundSliceCents(refused.map((answer) => answer.slice));
+  const unansweredCents = refundSliceCents(plan.slice(answers.length));
   return { plan: after, refused, unmadeCents: refusedCents + unansweredCents, refusedCents, unansweredCents, reachedStripe: true };
 }
 

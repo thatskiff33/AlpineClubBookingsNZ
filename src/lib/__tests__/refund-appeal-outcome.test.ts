@@ -1013,6 +1013,38 @@ describe("a failed refund that had paid more than this appeal", () => {
     const close = { occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 3_000, raisedAmountCents: 8_000 };
     expect(await read([FIRST, SECOND], { operations, tasks: [close], refunds: [gone, again(2_000)], refundedAmountCents: 2_000 })).toEqual([[3_000, 0, 5_000], [2_000, 0, 0]]);
   });
+
+  // Each debt is told by its own refund, not by where it stands on the row.
+  const byCard = (name: string, amountCents: number, status = "succeeded") => ({ ...again(amountCents), stripeRefundId: ["re", name].join("_"), status });
+  const both = [first, closed("op-2", buildRefundRequestRefundRecoveryIdempotencyKey("rq-2"), 2_000)];
+  const ended = { status: "SUCCEEDED", succeededAt: AT };
+  const paidBoth = raised({ ...ended, allocationPlan: [owes(8_000, { madeByOperationId: "op-1", madeRefundId: byCard("one", 0).stripeRefundId }), owes(2_000, { madeByOperationId: "op-2", madeRefundId: byCard("two", 0).stripeRefundId })] });
+  const raisedAgain = (name: string, amountCents: number, over: object = {}) => operation({
+    id: `again-${name}`, idempotencyKey: buildCardRefundFailedLaterRecoveryKey(byCard(name, 0).stripeRefundId), amountCents, allocationPlan: [owes(amountCents, { madeByOperationId: "both" })], ...over,
+  });
+
+  it.each([["one", 8_000, [0, 8_000, 0], [2_000, 0, 0]], ["two", 2_000, [8_000, 0, 0], [0, 2_000, 0]]] as const)("MUTATION: both paid again and refund %s failed too: only its debt is owed", async (name, cents, one, two) => {
+    const refunds = [gone, byCard("one", 8_000, name === "one" ? "failed" : "succeeded"), byCard("two", 2_000, name === "two" ? "failed" : "succeeded")];
+    const again = raisedAgain(name, cents);
+    const over = { operations: [...both, paidBoth, again], refunds, refundedAmountCents: 10_000 - cents };
+    expect(await read([FIRST, SECOND], over)).toEqual([one, two]);
+    // Nor is its new row one of the other appeal's (what the booking ledger's census reads).
+    const { recoveryKeys } = await readApprovedAppealEvidence(db({ amountCents: 30_000, refundRequests: [FIRST, SECOND], ...over }) as never, [FIRST, SECOND]);
+    expect(["rq-1", "rq-2"].filter((id) => recoveryKeys.get(id)?.includes(again.idempotencyKey))).toEqual([name === "one" ? "rq-1" : "rq-2"]);
+  });
+
+  it("MUTATION: a bank payment of the debt that failed again is only that appeal's", async () => {
+    const refunds = [gone, byCard("one", 8_000, "failed"), byCard("two", 2_000)];
+    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("again-one", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 3_000, raisedAmountCents: 8_000 }];
+    expect(await read([FIRST, SECOND], { operations: [...both, paidBoth, raisedAgain("one", 8_000, ended)], refunds, tasks, refundedAmountCents: 2_000 })).toEqual([[3_000, 0, 5_000], [2_000, 0, 0]]);
+  });
+
+  it("MUTATION: a bank payment of what is left on the row is not counted on the debt that failed again", async () => {
+    const plan = [owes(8_000, { madeByOperationId: "op-1", madeRefundId: byCard("one", 0).stripeRefundId }), owes(2_000, { madeByOperationId: "op-2" })];
+    const refunds = [gone, byCard("one", 8_000, "failed")];
+    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("both", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 1_500, raisedAmountCents: 2_000 }];
+    expect(await read([FIRST, SECOND], { operations: [...both, raised({ ...ended, allocationPlan: plan }), raisedAgain("one", 8_000)], refunds, tasks })).toEqual([[0, 8_000, 0], [1_500, 0, 500]]);
+  });
 });
 
 describe("the bank-transfer part", () => {

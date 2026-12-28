@@ -34,9 +34,15 @@ export interface RaisedDebt {
   makers: string[];
   /** The refund marked as paying it since. */
   madeRefundId?: string;
+  /** That refund failed too: the row raised for it owes this debt now, and tells what became of it. */
+  moved?: true;
 }
 
-/** The debts a row owes, those paid since first. A row no failed refund raised is one debt that came through none. */
+/**
+ * The debts a row owes: those a refund has paid since, then those that moved on with a refund that failed too, then those still on it.
+ * So what card refunds made of the row counts from its front, and a bank payment from behind both (`centsMade`). A row no failed
+ * refund raised is one debt that came through none.
+ */
 export function debtsOfRaisedRow(row: RaisedRow, { rows, payment }: { rows: readonly RaisedRow[]; payment: CardRefundOwedPaymentRow | undefined }): RaisedDebt[] {
   const makersOf = (from: RaisedRow, sliceIndex: number, through: readonly string[]): string[] => {
     const refundId = cardRefundFailedLaterRefundId(from.idempotencyKey);
@@ -50,9 +56,16 @@ export function debtsOfRaisedRow(row: RaisedRow, { rows, payment }: { rows: read
     return [makerId, ...makersOf(maker, cameOff?.sliceIndex ?? 0, [...through, makerId])];
   };
   const plan = cardRefundFailedLaterRefundId(row.idempotencyKey) === null ? null : parseRefundAllocationPlan(row.allocationPlan);
+  const raisedFor = new Set(rows.map((each) => cardRefundFailedLaterRefundId(each.idempotencyKey)));
   const debts = (plan ?? [{ amountCents: row.amountCents, madeRefundId: undefined }]).map(({ amountCents, madeRefundId }, index): RaisedDebt =>
-    ({ amountCents, makers: makersOf(row, index, [row.id]), ...(madeRefundId ? { madeRefundId } : {}) }));
-  return [...debts.filter((debt) => debt.madeRefundId), ...debts.filter((debt) => !debt.madeRefundId)];
+    ({ amountCents, makers: makersOf(row, index, [row.id]), ...(madeRefundId ? { madeRefundId, ...(raisedFor.has(madeRefundId) ? { moved: true } : {}) } : {}) }));
+  return [...debts.filter((debt) => debt.madeRefundId && !debt.moved), ...debts.filter((debt) => debt.moved), ...debts.filter((debt) => !debt.madeRefundId)];
+}
+
+/** What of these debts a refund paid since and still pays, and what moved on with one that failed too. */
+export function centsMade(debts: readonly RaisedDebt[]): { paidCents: number; movedCents: number } {
+  const sum = (of: readonly RaisedDebt[]) => of.reduce((cents, debt) => cents + debt.amountCents, 0);
+  return { paidCents: sum(debts.filter((debt) => debt.madeRefundId && !debt.moved)), movedCents: sum(debts.filter((debt) => debt.moved)) };
 }
 
 /**

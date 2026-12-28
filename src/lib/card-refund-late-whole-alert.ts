@@ -13,7 +13,7 @@ import { CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
-import { parseRefundAllocationPlan } from "@/lib/refund-allocation-plan";
+import { parseRefundAllocationPlan, refundSliceCents } from "@/lib/refund-allocation-plan";
 import { refundOfRequest } from "@/lib/refund-slice-evidence";
 import { formatCents } from "@/lib/utils";
 
@@ -53,7 +53,7 @@ export async function alertLateWholeCardRefunds(input: {
         return !piece.owedAgain && refund !== undefined && refund.stripeRefundId !== whole.id &&
           refund.paymentTransactionId === piece.paymentTransactionId && refund.amountCents >= piece.amountCents ? [refund.stripeRefundId] : [];
       });
-      if (paid.length < pieces.length || pieces.reduce((cents, piece) => cents + piece.amountCents, 0) < former.amountCents) continue;
+      if (paid.length < pieces.length || refundSliceCents(pieces) < former.amountCents) continue;
       const errorMessage = `Stripe reported the whole ${formatCents(whole.amount, input.format)} refund ${whole.id} for card refund ${row.id} after its split refund was already paid (${paid.join(", ")}). The member may have been paid back twice. Check these refunds in Stripe against the booking and agree how to recover any overpayment before paying anything else. The app sent no further refund.`;
       await sendReplayableAdminAlertOnceEver({
         key: `card-refund-late-whole:${row.id}:${whole.id}`,

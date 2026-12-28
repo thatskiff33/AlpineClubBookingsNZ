@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { failedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
 import { planPaidBy, planWithoutRefund } from "@/lib/card-refund-part-repaid";
-import { centsOnDebts, debtsLeft, debtsOfRaisedRow, slicesOwingAgain, type RaisedDebt } from "@/lib/card-refund-raised-debts";
+import { centsMade, centsOnDebts, debtsLeft, debtsOfRaisedRow, slicesOwingAgain, type RaisedDebt } from "@/lib/card-refund-raised-debts";
 import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
@@ -76,6 +76,13 @@ describe("the debts a row owes and the rows each came through", () => {
       { amountCents: 2_000, makers: ["second"], madeRefundId: "re_Z" },
       { amountCents: 8_000, makers: ["first"] },
     ]);
+  });
+
+  it("puts what moved on with a refund that failed too behind what is still paid, and before what is unpaid", () => {
+    const raised = raisedFor(X, [slice(1_000, { madeByOperationId: "first" }), slice(2_000, { madeByOperationId: "first", madeRefundId: "re_Z" }), slice(4_000, { madeByOperationId: "first", madeRefundId: "re_Y" })]);
+    const debts = debtsOf(raised, [row("first", [paidByX(7_000)]), raisedFor("re_Z", [slice(2_000, { madeByOperationId: raised.id })])]);
+    expect(debts.map(({ amountCents, madeRefundId, moved }) => [amountCents, madeRefundId, moved])).toEqual([[4_000, "re_Y", undefined], [2_000, "re_Z", true], [1_000, undefined, undefined]]);
+    expect(centsMade(debts)).toEqual({ paidCents: 4_000, movedCents: 2_000 });
   });
 
   it("ends where two rows name each other, and has no chain where no row made the refund", () => {
