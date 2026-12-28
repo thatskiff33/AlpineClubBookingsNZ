@@ -1044,7 +1044,13 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-unrecorded-allocation` | The one look for an allocation Xero holds that the app never recorded, before it is sent again: a credit note's (ALP-1198) and cash credit's (#5204). |
 | `xero-remainder-note` | The credit note an applied-credit allocation makes for credit no Xero note backs: its key, its rows, and the wait while Xero may already hold it (ALP-1198). |
 | `xero-resolve-member-credit-note` | "Resolve by hand" on a credit note that backs a member's account credit: which rows ask for its number, the check, and the locked record of the note, its link and the credit's stamp (ALP-1198, `INV-INT-028`). |
-| `xero-resolved-invoice-worth` | At Resolve of a booking invoice Xero never answered for: a booking worth another amount since, or cancelled, raises the over- or underbilled review task (ALP-1198, `INV-PAY-136`). |
+| `xero-resolve-invoice` | "Resolve by hand" on an invoice Xero never answered for (ALP-1198, `INV-INT-058`): which rows ask for a number and what the screen says. The answer is `xero-resolve-booking-invoice`'s or `xero-resolve-extra-invoice`'s; `xero-resolve-invoice-copy` holds the words. |
+| `xero-resolve-booking-invoice` | A booking's own invoice: the number is checked in Xero, named on the unanswered row under `lock(1)` and the Payment row, and that row's own Retry queued. |
+| `xero-named-invoice` | What the booking invoice worker does with an invoice an officer named: reads it instead of creating one, forgets one voided since, takes up its payments, and gives the treasurer the review task where the booking was cancelled meanwhile (`INV-PAY-136`). |
+| `xero-resolve-extra-invoice` | A booking change's extra invoice: its number, checked and linked to the change under the change's own keys, or "billed another way". |
+| `xero-hand-made-invoice` | The one check of an invoice an officer gives by number, shared with a failed card refund's reversal, and the one read of whether anything here already records it. |
+| `xero-take-up-payments` | Reads an invoice the app has just linked, so money already paid on it is recorded as the invoice's own notice would. |
+| `xero-resolve-answer` | The shape and the audit entry of a Resolve that asks for a number. |
 | `xero-cooldown-refusal` | Recognises a call the app's own Xero cooldown refused before it left, so the send it stamped can be taken back. |
 | `xero-supplementary-invoices` | Positive booking-modification delta invoices. Since #3530 (stage 2b) itemised from the edit's stored lines when they sum exactly to what the invoice bills; otherwise the single price-adjustment line, with the reason under `requestPayload.priceLines`. |
 | `xero-modification-credit-notes` | Negative booking-modification credit notes. Itemised the same way, every sign inverted, only when the note returns the whole reduction (#3530). |
@@ -3739,8 +3745,9 @@ Scheduled hardening (cron tasks, all idempotent):
   The repeated-failure alert needs three failures in a day, so
   `alertUnansweredXeroWrite` sends the same email the first time an invoice,
   credit note, payment, allocation or bank transaction ends FAILED or PARTIAL
-  under `XERO_WRITE_UNANSWERED`: once ever for each operation row, and stored as
-  owed so a stop before the send does not lose it. A contact is not told of, nor
+  under `XERO_WRITE_UNANSWERED`: once ever for each document, by the key it was
+  first sent under, so a Retry on a row of its own tells nobody again, and stored
+  as owed so a stop before the send does not lose it. A contact is not told of, nor
   a payment or allocation row that is one part of a larger job, whose own row is.
 
 ### Repairing Stripe refund-note links (#2901)

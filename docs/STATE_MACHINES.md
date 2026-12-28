@@ -6035,8 +6035,14 @@ CREATE or ALLOCATE RUNNING -> request ended at its time limit -> FAILED,
   after it failed. A copy queued after an officer resolved the row -> CANCELLED
   too, so a credit note's or an invoice's second copy never goes out
 the same row -> resolved: a note that backs a member's credit takes its number,
-  and a booking invoice whose booking is worth another amount since raises a
-  REVIEW task. A group's invoice and an age-group change's credit refuse Resolve
+  and a booking change's extra invoice its number or "billed another way". A
+  group's, an entrance fee's and a subscription's invoice, and an age-group
+  change's credit, refuse Resolve
+a booking's own invoice, unanswered -> an officer gives its number -> stays
+  FAILED, the invoice named on the row, and its own Retry is queued -> RUNNING
+  -> SUCCEEDED: the worker links the invoice it was given and sends none, then
+  takes up any payment on it. Never marked resolved. The invoice voided in Xero
+  before it is linked -> FAILED, naming none; the next Retry makes a new one
 an applied credit's remainder note, unanswered -> CANCELLED
   (`made-by-the-allocation`) by an officer's Retry: nothing is sent, and the
   allocation makes the note once on its next run

@@ -1587,25 +1587,25 @@ Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 ### INV-INT-058
 
 The app ends every Xero accounting request at a time limit. A write ended so may
-have been made, and Xero forgets its idempotency key in about 6 minutes. So the
-app never raises that document again by itself, and either answer an officer
+have been made, and Xero forgets its key in about 6 minutes. So the
+app never raises it again by itself, and either answer an officer
 finds in Xero ends with one document.
 
-- **Unanswered is never a refusal.** The request is aborted on the wire and its
-  operation fails under `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
+- **Unanswered is never a refusal.** The request is aborted and its operation
+  fails under `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
 - **What it holds** (`xero-unanswered-write.ts`). A queued copy closes CANCELLED
   unsent, and never speaks for the document. A payment's other refund notes and
   a group's replacement invoice wait in PENDING. The self-heal, Retry all and
   the booking repair never repeat it, nor a PARTIAL row whose later payment or
   allocation went unanswered.
-- **Until settled:** a later run raised it, or an officer retried or resolved it.
-- **Told once.** Each unanswered money write alerts the officers (`INV-INT-042`).
-- **There: Resolve.** A member credit's note is recorded by number
-  (`INV-INT-028`); a booking worth another amount since raises `INV-PAY-136`'s
-  task. Refused for a group's invoice, which is voided and retried, and an
-  age-group credit, whose Retry looks first.
-- **An allocation looks first:** one the note already carries is recorded, not
-  repeated.
+- **Until settled:** a later run raised it, or an officer settled it.
+- **Told once.** Each unanswered money document alerts the officers (`INV-INT-042`).
+- **There: Resolve asks which.** A booking's invoice is named by number; its
+  row's Retry links it, sending none. An extra invoice takes its number or
+  "billed another way"; a member credit's note, `INV-INT-028`. Refused: a group's
+  invoice (void, then Retry); entrance fees, subscriptions and age-group credits
+  (Retry looks first).
+- **An allocation sent again looks first,** and records one already there.
 - **Card payment records.** The credit-release sweep sends no second payment and
   alerts daily until resolved.
 - **Not held:** updates, voids and removals; creates that look in Xero first

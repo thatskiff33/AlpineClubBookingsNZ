@@ -11820,6 +11820,21 @@ lock, and there is no new advisory key. Registered site
 `lockMemberCreditNoteRecord#1`, the one helper both take their locks through.
 Proven against real PostgreSQL by `xero-unanswered-answers.realdb.test.ts`.
 
+**The booking invoice an officer names (ALP-1198, `INV-INT-058`).** Resolve on a
+booking invoice Xero never answered for checks the invoice in Xero first, outside
+any transaction. `nameInvoiceOnRow` (`src/lib/xero-resolve-booking-invoice.ts`)
+then takes `lock(1)`, then the Payment row, and re-reads the row, a retry running
+or since the read, the payment's invoice and whether anything else here records
+that invoice. Each refuses with a 409 that writes nothing. The guarded claim
+(id, status, `updatedAt`, not resolved) writes the invoice on the row and nothing
+else: the row's own Retry is queued after the commit, and its worker writes the
+link as it does for any booking invoice. No new advisory key. Registered site
+`nameInvoiceOnRow#1`. A change's extra invoice takes its mark and its link in the
+transaction the extra invoice's own keys already guard
+(`markSupplementaryInvoiceAttempt`). Two officers giving one number at the same
+moment, one for a booking and one for a change, hold different locks: the later
+link is not refused. Proven by `xero-held-documents-both-answers.realdb.test.ts`.
+
 **A historical card refund the app never noted (#5269).** The same order
 records a credit note the treasurer has already raised in Xero for a card
 refund made before the app raised one itself
