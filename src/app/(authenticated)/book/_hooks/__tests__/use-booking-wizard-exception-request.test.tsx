@@ -625,17 +625,31 @@ describe("booking wizard — a request answered after the booking has changed", 
     expect(result.current.error).toBe(before);
   });
 
-  it("does not promise the changed booking back once a request sent in time has ended the keeping", async () => {
-    const answers: Array<Response | Promise<Response>> = [jsonResponse(MIN_STAY_REFUSAL, false, 400), new Promise<Response>(() => {})];
-    // The second press is never answered.
-    const { result } = await seatedWizard({ create: () => answers.shift() as Response, request: REQUEST_CREATED });
-    await act(async () => result.current.handleSubmit());
-    await act(async () => void (await result.current.submitExceptionRequest({ memberMessage: "Back for work.", supersedeRequestId: null })));
-    act(() => void result.current.handleSubmit());
-    act(() => result.current.setStep("guests"));
-    await act(async () => result.current.handleGuestsDone());
-    expect(result.current.waitingForEarlier).toContain("What you changed here is not kept");
-  });
+  it.each([["before", true], ["after", false]])(
+    "does not promise the changed booking back when a request sent in time is answered %s the next press",
+    async (_name, answeredFirst) => {
+      const answers: Array<Response | Promise<Response>> = [jsonResponse(MIN_STAY_REFUSAL, false, 400), new Promise<Response>(() => {})];
+      let answer!: (reply: Response) => void;
+      const reply = new Promise<Response>((resolve) => (answer = resolve));
+      // The second press is never answered.
+      const { result } = await seatedWizard({ create: () => answers.shift() as Response, request: () => reply });
+      await act(async () => result.current.handleSubmit());
+      let sending!: Promise<unknown>;
+      act(() => void (sending = result.current.submitExceptionRequest({ memberMessage: "Back for work.", supersedeRequestId: null })));
+      const sent = () =>
+        act(async () => {
+          answer(REQUEST_CREATED());
+          await sending;
+        });
+      if (answeredFirst) await sent();
+      act(() => void result.current.handleSubmit());
+      if (!answeredFirst) await sent();
+      act(() => result.current.setStep("guests"));
+      await act(async () => result.current.handleGuestsDone());
+      expect(result.current.waitingForEarlier).toContain("What you changed here is not kept");
+      expect(result.current.waitingForEarlier).not.toContain("your changed booking comes back");
+    },
+  );
 
   it("says it was sent, keeps the changed booking and does not offer to send it again", async () => {
     const { result, release } = await sendThenChange();

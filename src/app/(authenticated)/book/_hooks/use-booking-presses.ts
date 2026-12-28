@@ -20,6 +20,7 @@ import {
  * address of a Join Work Party visit starts that visit afresh, with only the key.
  */
 const LOOK_FIRST = "If none comes within a few minutes, open My Bookings in this tab to see whether it was made.";
+const IF_IT_DOES_NOT_OPEN = "If it does not open, you will find it under My Bookings.";
 const OPEN_AGAIN = {
   kept: "If it was not, open Book a Stay again from there and your changed booking comes back.",
   notKept: "If it was not, open Book a Stay again from there. What you changed here is not kept, so you will have to enter it again.",
@@ -63,22 +64,22 @@ export function useBookingPresses<Quote>(
     lodgeName: string | null;
     quote: Quote | null;
   },
-  /** Would opening the page again bring the member's work back? */
-  isKeepingWork: () => boolean,
+  /** Would opening the page again bring the member's work back? Read when the line is drawn: a request sent meanwhile ends the keeping. */
+  keepingWork: boolean,
 ) {
   const format = useClubFormat();
   const [lateAnswer, setLateAnswer] = useState<LateAnswer | null>(null);
-  const [waiting, setWaiting] = useState<{ quote: Quote | null; message: string } | null>(null);
+  const [waiting, setWaiting] = useState<{ quote: Quote | null; message: string; opening: boolean } | null>(null);
 
   function startPress(action: BookingPressAction): BookingPress {
     const onPage = watchQuote();
     const bookedFor = partyInWords(shown.guests);
     const stay = stayInWords(shown.checkIn, shown.checkOut, shown.lodgeName, format);
     const made = lateSuccess(action, bookedFor, stay);
-    const waitingWords = stillWaitingForEarlier(action, bookedFor, "book, join the waitlist or save");
     const pressed = {
       quote: shown.quote,
-      message: `${waitingWords} ${LOOK_FIRST} ${isKeepingWork() ? OPEN_AGAIN.kept : OPEN_AGAIN.notKept}`,
+      message: stillWaitingForEarlier(action, bookedFor, "book, join the waitlist or save"),
+      opening: false,
     };
     setLateAnswer(null);
     // A request holds none of the booking buttons, so none of them waits for it.
@@ -93,15 +94,16 @@ export function useBookingPresses<Quote>(
       ended: (opening) =>
         setWaiting((current) => {
           if (current !== pressed) return current;
-          return opening ? { ...pressed, message: openingEarlier(action, bookedFor) } : null;
+          return opening ? { ...pressed, message: openingEarlier(action, bookedFor), opening: true } : null;
         }),
     };
   }
 
+  const wayOn = waiting?.opening ? IF_IT_DOES_NOT_OPEN : `${LOOK_FIRST} ${keepingWork ? OPEN_AGAIN.kept : OPEN_AGAIN.notKept}`;
   return {
     startPress,
     lateAnswer,
     /** Why the buttons do nothing yet, when the press they wait for was for another price than the one shown. */
-    waitingForEarlier: waiting && waiting.quote !== shown.quote ? waiting.message : null,
+    waitingForEarlier: waiting && waiting.quote !== shown.quote ? `${waiting.message} ${wayOn}` : null,
   };
 }

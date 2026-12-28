@@ -87,6 +87,8 @@ export function useWizardWorkPersistence({
   const [restoredWorkNotice, setRestoredWorkNotice] =
     useState<RestoredWorkNotice | null>(null);
   const stoppedRef = useRef(false);
+  /** The same, for what the page says: a sentence on screen must change when the keeping ends. */
+  const [stopped, setStopped] = useState(false);
   const leftRef = useRef(false);
   const pendingSaveRef = useRef<Omit<SavedWizardWork, "attemptKey"> | null>(null);
   /** The inputs as last rendered, saved or not, for a save that cannot wait. */
@@ -145,6 +147,7 @@ export function useWizardWorkPersistence({
   useEffect(() => {
     function stopOnSignOut() {
       stoppedRef.current = true;
+      setStopped(true);
       pendingSaveRef.current = null;
     }
     window.addEventListener(MEMBER_SIGN_OUT_EVENT, stopOnSignOut);
@@ -213,14 +216,12 @@ export function useWizardWorkPersistence({
    */
   const stopKeepingWork = useCallback(() => {
     stoppedRef.current = true;
+    setStopped(true);
     pendingSaveRef.current = null;
     if (leftRef.current && attemptKeyRef.current !== null) return;
     clearWizardWork();
     setRestoredWorkNotice(null);
   }, []);
-
-  /** False on a visit that keeps nothing, and once the work has left the wizard. */
-  const isKeepingWork = useCallback(() => enabled && !stoppedRef.current, [enabled]);
 
   /**
    * The restored dates were refused by the date check that runs on return, so
@@ -246,7 +247,8 @@ export function useWizardWorkPersistence({
     readAttemptKey,
     keepAttemptKey,
     stopKeepingWork,
-    isKeepingWork,
+    /** False on a visit that keeps nothing, and once the work has left the wizard. */
+    keepingWork: enabled && !stopped,
     startAgain,
   };
 }

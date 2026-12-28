@@ -1009,7 +1009,7 @@ export function useBookingWizard() {
     checkOut,
     lodgeName: (lodges.length > 1 && selectedLodge?.name) || null,
     quote: priceQuote,
-  }, workPersistence.isKeepingWork);
+  }, workPersistence.keepingWork);
 
   useEffect(() => {
     fetch("/api/booking-messages")

@@ -618,7 +618,7 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     answers.push(saved(status))
     await release()
     expect(push).toHaveBeenCalledTimes(1)
-    expect(screen.getByText(`Opening the earlier ${it} for Alex Member.`)).toBeInTheDocument()
+    expect(screen.getByText(`Opening the earlier ${it} for Alex Member. If it does not open, you will find it under My Bookings.`)).toBeInTheDocument()
     expect(button(CONFIRM)).toBeDisabled()
     expect(button(DRAFT)).toBeDisabled()
   })
@@ -635,7 +635,7 @@ describe("while the earlier press is unanswered (ALP-1163)", () => {
     await screen.findByText(waitingFor("booking") + COMES_BACK)
     answers.push(saved("WAITLISTED"))
     await release()
-    expect(screen.getByText("Opening the earlier booking for Alex Member.")).toBeInTheDocument()
+    expect(screen.getByText("Opening the earlier booking for Alex Member. If it does not open, you will find it under My Bookings.")).toBeInTheDocument()
   })
 
   it.each([
