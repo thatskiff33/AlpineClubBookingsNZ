@@ -161,11 +161,15 @@ describe("restartWaitlistOfferWindow (D2)", () => {
   });
 
   it.each([
-    ["the offered lodge", crossLodgeOffer({ waitlistOfferedLodge: { active: false } })],
-    ["the booking's own lodge, which was offered", offer(offeredAt, { lodge: { active: false } })],
-  ])("puts the booking back on the waitlist, and never restarts, when %s is switched off (ALP-1221)", async (_case, row) => {
+    ["the offered lodge", crossLodgeOffer({ waitlistOfferedLodge: { active: false } }), "lodge-0"],
+    ["the booking's own lodge, which was offered", offer(offeredAt, { lodge: { active: false } }), "lodge-1"],
+  ])("puts the booking back on the waitlist, and never restarts, when %s is switched off (ALP-1221)", async (_case, row, offeredLodgeId) => {
     reading(row);
-    await expect(restart(offeredAt)).resolves.toEqual({ kind: "moved-on", why: expect.stringContaining("switched off") });
+    await expect(restart(offeredAt)).resolves.toEqual({
+      kind: "put-back",
+      why: expect.stringContaining("switched off"),
+      offeredLodgeId,
+    });
     expect(tx.booking.updateMany).toHaveBeenCalledOnce();
     // The join time is not written, so the booking keeps its original place.
     expect(tx.booking.updateMany).toHaveBeenCalledWith({

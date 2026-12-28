@@ -3994,7 +3994,8 @@ names no other; a closed own lodge does not stop an offer at an open one. The
 same transaction, which also holds the offered lodge's key, puts the entry back
 to `WAITLISTED` with the cross-lodge confirm's own revert
 (`revertOfferToWaitlisted`). It keeps `createdAt`, so its original place
-(`INV-CAP-041`). It is not a lapse: no "offer expired" email, officers' alert
+(`INV-CAP-041`), and leaves one audit row (`waitlist.offer_put_back`). It is
+not a lapse: no "offer expired" email, officers' alert
 or re-offer pass, and `INV-CAP-042` does not apply. Both owed notices clear, the
 officers' because the offer has moved on. If the row changed under the revert,
 it throws and the notice stays owed for the next sweep. **Stated limits:** the

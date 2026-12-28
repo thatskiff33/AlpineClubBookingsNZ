@@ -29,7 +29,7 @@
  *   by now (the offered lodge, or the booking's own when none is named) is not
  *   sent. It goes back on the waitlist here, by the cross-lodge confirm's own
  *   revert (`revertOfferToWaitlisted`), keeping its join time, and the answer is
- *   `moved-on`. An offer whose email the member already has never gets here.
+ *   `put-back`, which the caller audits. An offer whose email the member already has never gets here.
  *   That revert is guarded on the whole row as read, `updatedAt` included, so a
  *   miss can be an unrelated edit to a still-live offer: it throws, and the
  *   notice stays owed for the next sweep.
@@ -82,8 +82,10 @@ export type WaitlistOfferWindowRestart =
   /** The deadline in force, and whether this call moved it (and from what). */
   | { kind: "in-force"; expiresAt: Date; restarted: false }
   | { kind: "in-force"; expiresAt: Date; restarted: true; previousExpiresAt: Date }
-  /** The offer is gone, no longer offered, a different offer, or just put back on the waitlist here: send nothing. */
+  /** The offer is gone, no longer offered, or a different offer: send nothing. */
   | { kind: "moved-on"; why: string }
+  /** The offered lodge is switched off, and this call put the booking back on the waitlist (ALP-1221): send nothing, and audit it. */
+  | { kind: "put-back"; why: string; offeredLodgeId: string }
   /** Too little of a window is left to tell the member about (the floor), or none. */
   | { kind: "no-window" };
 
@@ -136,7 +138,11 @@ export async function restartWaitlistOfferWindow({
       if (!(await revertOfferToWaitlisted(tx, offer))) {
         throw new Error("The waitlist offer changed while it was being put back on the waitlist");
       }
-      return { kind: "moved-on", why: "the offered lodge is switched off; the booking is back on the waitlist" };
+      return {
+        kind: "put-back",
+        why: "the offered lodge is switched off; the booking is back on the waitlist",
+        offeredLodgeId: offer.waitlistOfferedLodgeId ?? offer.lodgeId,
+      };
     }
 
     const current = offer.waitlistOfferExpiresAt;

@@ -374,6 +374,27 @@ function auditWindowRestart(notice: WaitlistOfferNotice, previousExpiresAt: Date
 }
 
 /**
+ * ALP-1221: nobody is emailed when an unsent offer is put back because its lodge
+ * was switched off, so the change leaves an audit row. Written once it has committed.
+ */
+function auditOfferPutBack(notice: WaitlistOfferNotice, offeredLodgeId: string): void {
+  logAudit({
+    action: "waitlist.offer_put_back",
+    memberId: null,
+    targetId: notice.bookingId,
+    subjectMemberId: notice.recipientMemberId,
+    entityType: "Booking",
+    entityId: notice.bookingId,
+    category: "booking",
+    outcome: "success",
+    summary: "Unsent waitlist offer put back on the waitlist",
+    details:
+      "The offered lodge was switched off before the offer email was sent, so nothing was sent and the booking went back to its original place on the waitlist (ALP-1221)",
+    metadata: { offeredLodgeId },
+  });
+}
+
+/**
  * The sweep's send (D2), by the offer email's state: told, nothing to do; the
  * retry cron's, or never handed over (the app stopped before the hand-over;
  * that cron's own sweep settles the row, and this one runs first: ALP-1141),
@@ -410,7 +431,8 @@ async function sendOfferEmailFromSweep(
       zone: notice.zone,
       now: context.now,
     });
-    if (restart.kind === "moved-on") {
+    if (restart.kind === "put-back") auditOfferPutBack(notice, restart.offeredLodgeId);
+    if (restart.kind === "moved-on" || restart.kind === "put-back") {
       logger.warn({ ...log, why: restart.why }, "The waitlist offer moved on before its window could restart; nothing sent");
       await retireOfferEmailIfReplayable(marker.subjectId, marker.eventAt, restart.why);
       return "settled";

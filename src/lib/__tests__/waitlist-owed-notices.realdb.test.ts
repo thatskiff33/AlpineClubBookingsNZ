@@ -1088,6 +1088,8 @@ let harnessRole: { restore: () => void } | undefined;
         expect(await rows(ids)).toEqual({ offerEmails: [], expiredEmails: [], markers: [] });
         expect(await routineOfferAlertsFor(ids)).toBe(0);
         expect(await unsentAlertsFor(ids)).toBe(0);
+        // One audit row, however often the sweep runs.
+        expect(await prisma.auditLog.count({ where: { targetId: ids.bookingId, action: "waitlist.offer_put_back" } })).toBe(1);
       }
 
       it.each([
