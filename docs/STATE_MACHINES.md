@@ -2426,6 +2426,7 @@ payment settled, no part-payment review
 cash = the invoice's cash, less each task closed as never arrived whose recorded payments are all still listed
 already dealt with = what was credited or handed back as late, or, when an earlier payment was
   settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
+  + what a refund request took from a task put back for less (`requestTook`, ALP-1218)
   PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
@@ -2433,10 +2434,11 @@ already dealt with = what was credited or handed back as late, or, when an earli
      + after a task closed as never arrived, the key ends :after:<the one closed last>, or, when a task also closed
        as never arrived holds that key, :after:<the holder>
      + after one closed as never arrived, a holder of that key whose recorded payments are no longer all listed, or
-       that was raised before the latest such close whose payments have left the invoice, gives :changed:<the holder>: the
-       total came round again as other money
+       that was raised before the latest such close whose payments are no longer all listed, or are not known, gives
+       :changed:<the holder>: the total came round again as other money
   same cash total again -> nothing, whatever that task's status: with no task closed as never arrived, even when the
-     payments changed; after one, while the holder's payments are all still listed and it was raised since the latest such close whose payments have left the invoice
+     payments changed; after one, while the holder's payments are all still listed and it was raised since the latest such close whose payments are
+     no longer all listed, or are not known
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
   -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
@@ -2988,9 +2990,21 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      the cash still free: the claim lowers `amountCents` and
                      `raisedAmountCents` by the same cents, the restored debt
                      is the reduced amount, and the audit entry carries
-                     `dismissedAmountCents` and `reopenedAmountCents`. It is
-                     refused only with no cash free, or at the late-win door,
-                     which never reopens for less. Since #4343 an
+                     `dismissedAmountCents`, `reopenedAmountCents` and
+                     `requestTook`: which approved refund requests took the
+                     lowered part, each cent of one recorded once across the
+                     payment's tasks. It names no cent that paid another task
+                     closed before the request was approved, or last put back,
+                     and none already recorded for an earlier request that was
+                     closed by then. Nor does it name what an earlier put-back
+                     left unnamed once a later transfer's task was raised at or
+                     after that put-back: that task owes those cents again. It
+                     names none for a task that had been
+                     closed because its money never arrived (ALP-1218). Later cash counts it as
+                     dealt with, even once the request is closed, paid or not:
+                     what is still owed then goes through a further refund
+                     appeal (`INV-PAY-188`). It is refused only with no cash free, or
+                     at the late-win door, which never reopens for less. Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the
                      claim, and nothing is written: officer edit reviews are
                      retired. Remaining OPEN rows of that kind are settled or

@@ -47,6 +47,8 @@ import { retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence"
 import { readNeverArrivedHistories } from "@/lib/late-cash-never-arrived-history";
 import { isLateCashTask } from "@/lib/late-cash-task-marks";
 import logger from "@/lib/logger";
+import { readRequestTookCents } from "@/lib/manual-refund-task-reopen-audit";
+import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
@@ -77,6 +79,7 @@ import {
   mistakeStillListedCents,
   raisedCentsOf,
   receiptsAsPutBack,
+  requestTookCentsOf,
   restingOnClosedTasks,
   restingStillToTell,
   toldPaymentGone,
@@ -111,13 +114,16 @@ const sumCents = (cents: readonly number[]) => cents.reduce((sum, value) => sum 
  * so when every receipt was sized from the invoice's cash the figure is never
  * less than those receipts, but for what an older server counted as dealt with
  * that nobody dealt with. (A receipt kept at the stored figure cannot say.)
+ * Beside one of those, what a refund request took from a lowered task still
+ * counts (ALP-1218), with the dismissed hand-backs, so that an approved request
+ * is not counted beside its own cents. A part no request took is owed again.
  */
 export function lateCashHandledCents(input: { creditedCents: number; tasks: readonly LateCashTaskRow[]; receipts: readonly ReceiptRow[] }): number | null {
   const { creditedCents, tasks, receipts } = input;
   const own = tasks.filter(isCancellationOwnHandBack);
   if (creditedCents === 0 && !own.some(isLateCashTask)) return null;
   const dismissed = own.filter((task) => isDismissed(task) && !isClosedAsNeverArrived(task));
-  const recorded = creditedCents + raisedCentsOf(own.filter((task) => !isDismissed(task))) + Math.max(raisedCentsOf(dismissed), raisedCentsOf(approvedAppeals(tasks)));
+  const recorded = creditedCents + raisedCentsOf(own.filter((task) => !isDismissed(task))) + Math.max(raisedCentsOf(dismissed) + requestTookCentsOf(tasks), raisedCentsOf(approvedAppeals(tasks)));
   return receipts.some(isStoredFigureBankReceipt) ? recorded : Math.max(recorded, receivedCents(receipts) - countedByOlderServerCents(tasks, receipts));
 }
 
@@ -227,6 +233,17 @@ async function heldBeforeDelivery(
 const RECEIPT_SELECT = { id: true, kind: true, source: true, status: true, reason: true, amountCents: true, createdAt: true } as const;
 
 /**
+ * The payment's tasks, each with what refund requests took from it (`LateCashTaskRow.requestTookCents`). Its put-backs'
+ * audit entries are read only where the payment has a refund request's task: without one, none can have taken anything.
+ */
+async function readLateCashTasks(tx: Prisma.TransactionClient, payment: { id: string; bookingId: string }): Promise<LateCashTaskRow[]> {
+  const rows = await tx.manualRefundTask.findMany({ where: { bookingId: payment.bookingId, paymentId: payment.id }, select: LATE_CASH_TASK_SELECT });
+  if (!rows.some(isRefundRequestHandBackTask)) return rows;
+  const took = await readRequestTookCents(tx, rows.filter(isCancellationOwnHandBack).map((row) => row.id));
+  return rows.map((row) => ({ ...row, requestTookCents: took.get(row.id) }));
+}
+
+/**
  * Owe a later transfer back, or answer null when nothing new is owed. Runs in
  * the settle's transaction, which holds `lock(1)`, the lodge key, the owner's
  * credit key and the Payment row, so two deliveries of one report take turns and
@@ -248,7 +265,7 @@ export async function oweLaterCashAfterCancel(
 ): Promise<LaterCash | null> {
   const { payment, journal, invoice, cash, delivery } = input;
   if (!cash.complete) return null;
-  const taskRows = await tx.manualRefundTask.findMany({ where: { bookingId: payment.bookingId, paymentId: payment.id }, select: LATE_CASH_TASK_SELECT });
+  const taskRows = await readLateCashTasks(tx, payment);
   // ALP-1136: a never-arrived task an older server put back is read for what that server then left.
   const { tasks, putBackCents } = asOlderServerLeft(taskRows, await readNeverArrivedHistories(tx, taskRows.filter((task) => task.neverArrivedReceiptCents !== null)));
   const listedCorrectionCents = sumCents(input.listedCorrections.map((note) => note.appliedCents));
