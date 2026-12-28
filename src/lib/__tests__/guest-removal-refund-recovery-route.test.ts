@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   recoveryFindUnique: vi.fn(),
   runPaymentRecoveryOperationNow: vi.fn(),
   alertPaymentRecoveryOfficers: vi.fn(),
+  processWaitlistForDates: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -78,6 +79,7 @@ vi.mock("@/lib/email/booking-change-invoice", () => ({ sendBookingChangePaymentR
 vi.mock("@/lib/xero-booking-edit-settlement", () => ({
   queueXeroBookingEditSettlement: mocks.queueXeroBookingEditSettlement,
 }));
+vi.mock("@/lib/waitlist", () => ({ processWaitlistForDates: mocks.processWaitlistForDates }));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
@@ -276,6 +278,64 @@ describe("DELETE /api/bookings/[id]/guests/[guestId] refund recovery", () => {
     expect(res.status).toBe(200);
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
     expect(mocks.enqueueBookingModificationRefundRecovery).not.toHaveBeenCalled();
+  });
+});
+
+describe("DELETE guest removal offers the freed bed to the waitlist (ALP-1219)", () => {
+  const freedNights = { checkIn: new Date("2026-07-15"), checkOut: new Date("2026-07-17"), lodgeId: "lodge-1" };
+  const removal = () => makeResult({ freedNights, pendingRefundAmountCents: 0 });
+
+  it("MUTATION: starts one pass for the freed nights, after the removal's transaction has closed", async () => {
+    mocks.removeBookingGuestInTransaction.mockResolvedValue(removal());
+    const runTransaction = mocks.transaction.getMockImplementation()!;
+    let committed = false;
+    mocks.transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
+      const result = await runTransaction(cb);
+      committed = true;
+      return result;
+    });
+    // Read here, not asserted here: the route swallows a throw from the pass.
+    let committedAtPass: boolean | undefined;
+    mocks.processWaitlistForDates.mockImplementation(async () => {
+      committedAtPass = committed;
+    });
+
+    const res = await DELETE(makeRequest(), { params });
+
+    expect(res.status).toBe(200);
+    expect(mocks.processWaitlistForDates).toHaveBeenCalledExactlyOnceWith(freedNights, expect.anything());
+    expect(committedAtPass).toBe(true);
+  });
+
+  it("MUTATION: a pass that fails, or never finishes, leaves the removal saved", async () => {
+    for (const pass of [async () => Promise.reject(new Error("waitlist down")), () => new Promise(() => {})]) {
+      mocks.removeBookingGuestInTransaction.mockResolvedValue(removal());
+      mocks.processWaitlistForDates.mockImplementation(pass);
+      expect((await DELETE(makeRequest(), { params })).status).toBe(200);
+    }
+  });
+
+  it("MUTATION: the pass starts after the removal's payment steps", async () => {
+    mocks.removeBookingGuestInTransaction.mockResolvedValue(makeResult({ freedNights }));
+    mocks.refundPaymentTransactions.mockResolvedValue({ refunds: [{ refundId: "re_1", status: "succeeded" }] });
+    expect((await DELETE(makeRequest(), { params })).status).toBe(200);
+    expect(mocks.processWaitlistForDates.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.markBookingModificationRefundRecoverySucceeded.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("MUTATION: a later step that throws does not lose the pass", async () => {
+    mocks.removeBookingGuestInTransaction.mockResolvedValue(removal());
+    mocks.logAudit.mockImplementationOnce(() => { throw new Error("audit down"); });
+    expect((await DELETE(makeRequest(), { params })).status).toBe(400);
+    expect(mocks.processWaitlistForDates).toHaveBeenCalledExactlyOnceWith(freedNights, expect.anything());
+  });
+
+  it("starts none when the removal is refused", async () => {
+    const { BookingGuestRemovalError } = await import("@/lib/booking-guest-removal-service");
+    mocks.removeBookingGuestInTransaction.mockRejectedValue(new BookingGuestRemovalError("Not found", 404));
+    expect((await DELETE(makeRequest(), { params })).status).toBe(404);
+    expect(mocks.processWaitlistForDates).not.toHaveBeenCalled();
   });
 });
 

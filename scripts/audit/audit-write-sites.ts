@@ -497,7 +497,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/member-email-inheritance.ts::auditEmailInheritanceSourceChange#0": {"category":"family","sink":"createStructuredAuditLog","action":"(dynamic) EMAIL_INHERITANCE_SOURCE_CHANGED_ACTION"},
   "src/lib/member-guest-consent-notifications.ts::sendMemberGuestAddNotifications#0": {"category":"communication","sink":"logAudit","action":"booking.member_guest.notification_unreachable"},
   "src/lib/member-guest-consent-notifications.ts::sendMemberGuestWithdrawnNotifications#0": {"category":"communication","sink":"logAudit","action":"booking.member_guest.notification_unreachable"},
-  "src/lib/member-guest-consent-service.ts::finaliseMemberGuestConsentTransition#0": {"category":"booking","sink":"logAudit","action":"(dynamic) `member_guest_consent_${outcome.outcome.toLowerCase()}`"},
+  "src/lib/member-guest-consent-service.ts::runConsentAfterCommitSteps#0": {"category":"booking","sink":"logAudit","action":"(dynamic) `member_guest_consent_${outcome.outcome.toLowerCase()}`"},
   "src/lib/member-guest-find-service.ts::auditMemberGuestResolve#0": {"category":"privacy","sink":"createStructuredAuditLog","action":"(dynamic) MEMBER_GUEST_RESOLVE_AUDIT_ACTION","reviewed":["2581-wrapper"]},
   "src/lib/member-guest-find-service.ts::auditMemberGuestSearch#0": {"category":"privacy","sink":"createStructuredAuditLog","action":"(dynamic) MEMBER_GUEST_SEARCH_AUDIT_ACTION","reviewed":["2581-wrapper"]},
   "src/lib/member-guest-probe-guard.ts::recordMemberGuestAddRefusal#0": {"category":"privacy","sink":"createStructuredAuditLog","action":"(dynamic) MEMBER_GUEST_REFUSAL_AUDIT_ACTION"},

@@ -16,6 +16,8 @@ import {
   removeBookingGuestInTransaction,
   type RemoveBookingGuestResult,
 } from "@/lib/booking-guest-removal-service";
+import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
+import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { createModificationAdditionalPaymentIntent } from "@/lib/booking-modification-settlement";
 import { AdditionalAskChangedDuringReductionError } from "@/lib/additional-ask-reduction-error";
@@ -126,8 +128,8 @@ export type MemberGuestConsentOutcome =
    * email quotes it to the booking owner, so a second calculation here would be a
    * second chance to tell them the wrong number.
    */
-  | { outcome: "DECLINED"; removed: true; creditCents: number; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
-  | { outcome: "EXPIRED"; removed: true; creditCents: number; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
+  | { outcome: "DECLINED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
+  | { outcome: "EXPIRED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
   /** Claimed, but the guest is still on the booking and an admin must act. */
   | {
       outcome: "BLOCKED";
@@ -371,6 +373,7 @@ async function removeClaimedConsentGuest(
 ): Promise<{
   removed: true;
   creditCents: number;
+  freedNights: FreedBookingNights | null;
   xeroSettlement: GuestRemovalXeroSettlement;
   askRetirement: RemoveBookingGuestResult | undefined;
   paymentRequest: SilentEditPaymentRequestEdit;
@@ -399,6 +402,7 @@ async function removeClaimedConsentGuest(
     return {
       removed: true,
       creditCents: (result.accountCreditAmountCents ?? 0) + result.appliedCreditGivenBackCents,
+      freedNights: result.freedNights,
       xeroSettlement: guestRemovalXeroSettlement(result),
       // #3954: the unpaid ask this removal's reduction retired, for after commit
       // - its intents to cancel, or a smaller ask to mint; an ask whose failed
@@ -688,6 +692,7 @@ export async function respondToMemberGuestConsent(params: {
         outcome: "DECLINED",
         removed: true,
         creditCents: removal.creditCents,
+        freedNights: removal.freedNights,
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
         paymentRequest: removal.paymentRequest,
@@ -830,6 +835,7 @@ export async function expireMemberGuestConsent(params: {
         outcome: "EXPIRED",
         removed: true,
         creditCents: removal.creditCents,
+        freedNights: removal.freedNights,
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
         paymentRequest: removal.paymentRequest,
@@ -909,6 +915,21 @@ export async function finaliseMemberGuestConsentTransition(params: {
    */
   consentExpiresAt?: Date | null;
 }): Promise<void> {
+  try {
+    await runConsentAfterCommitSteps(params);
+  } finally {
+    // ALP-1219: a decline and an expiry take the guest off, which frees their bed.
+    // Last, so no payment step waits for the pass's lock, and even when a step throws.
+    const { outcome, bookingId, format } = params;
+    if (outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") {
+      startWaitlistPassForFreedNights(bookingId, outcome.freedNights, format);
+    }
+  }
+}
+
+async function runConsentAfterCommitSteps(
+  params: Parameters<typeof finaliseMemberGuestConsentTransition>[0],
+): Promise<void> {
   const {
     bookingId,
     guestId,

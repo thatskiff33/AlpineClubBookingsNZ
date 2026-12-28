@@ -244,6 +244,10 @@ const PER_NIGHT_GUEST_COUNTERS: Array<{ file: string; why: string }> = [
     file: "src/lib/booking-edit-guest-ranges.ts",
     why: "counts guests still holding a future night on ONE booking (futureActiveGuestCount, #2736) so an edit cannot leave that booking with future nights nobody occupies — a per-BOOKING population test, never summed across bookings and never compared against lodge capacity. It reaches this census by naming countActiveGuestsForNight in a comment rather than calling it: the comment explains that the nights it hands to the capacity check are the exact bed-nights a range occupies, which is the property that stops a sparse guest claiming a gap night. Declared rather than reworded, because the file genuinely does count guests per night and a future reader should find it here",
   },
+  {
+    file: "src/lib/booking-edit-freed-nights.ts",
+    why: "compares ONE booking's guests on each night before an edit with those after, to say which nights the edit freed (ALP-1219); never summed across bookings and never compared against lodge capacity, which the offer pass it starts checks for itself",
+  },
 ];
 
 function listSourceFiles(dir: string): string[] {

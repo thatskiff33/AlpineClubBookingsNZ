@@ -226,6 +226,18 @@ describe("the queue order shared by the offer pass and the position reader", () 
     });
   });
 
+  it("asks for a night in one of the runs when the freed nights have a gap (ALP-1219)", () => {
+    const runs = [{ checkIn: day(10), checkOut: day(11) }, { checkIn: day(12), checkOut: day(13) }];
+    const range = { checkIn: day(10), checkOut: day(13) };
+    expect(waitlistCandidateWhere({ ...range, runs })).toEqual({
+      ...waitlistCandidateWhere(range),
+      OR: [
+        { checkIn: { lt: day(11) }, checkOut: { gt: day(10) } },
+        { checkIn: { lt: day(13) }, checkOut: { gt: day(12) } },
+      ],
+    });
+  });
+
   it.each([
     ["distinct join times", true],
     ["exact join-time ties", false],
