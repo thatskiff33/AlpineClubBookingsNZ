@@ -283,7 +283,7 @@ async function prepareManualSettlement(
     if (!isManualSettleFromPaymentStatus(payment.status)) {
       throw new ManualBookingPaymentError(MANUAL_CAPTURED_PAYMENT_REFUSAL, 409);
     }
-    await assertNoXeroInvoiceEvidence(tx, payment);
+    await assertNoXeroInvoiceEvidence(tx, { ...payment, bookingId: booking.id });
   }
 
   // The amount law. The manual path NEVER accepts a client-supplied settlement

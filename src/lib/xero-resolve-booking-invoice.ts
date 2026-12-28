@@ -15,7 +15,7 @@
  */
 import "server-only";
 
-import type { XeroSyncOperation } from "@prisma/client";
+import type { Prisma, XeroSyncOperation } from "@prisma/client";
 
 import { readPaymentHandMadeNoteExpectation } from "@/lib/bank-refund-void-answer";
 import { offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
@@ -78,6 +78,15 @@ export function askedInvoice(requestPayload: unknown): { cents: number; contactI
   return { cents: invoiceLineItemsTotalCents(storedLines), contactId: typeof contactId === "string" ? contactId : null };
 }
 
+const SETTLED_ANOTHER_WAY_SELECT = {
+  xeroInvoiceId: true, source: true, manuallyMarkedPaidAt: true,
+  booking: { select: { organiserSettled: true, parentBookingId: true, importRow: { select: { amountCents: true } } } },
+} satisfies Prisma.PaymentSelect;
+
+/** Whether the booking was paid outside Xero, so it owes no invoice. Asked before Xero is read, and again under the lock. */
+const settledAnotherWay = (payment: Prisma.PaymentGetPayload<{ select: typeof SETTLED_ANOTHER_WAY_SELECT }>): boolean =>
+  bookingHasExternalSettlement({ payment, importRow: payment.booking.importRow }) || paidByOrganiserInternetBanking({ ...payment.booking, payment });
+
 type Input = ResolveAnswerInput<{ invoiceNumber?: string }>;
 
 /** The resolve route's booking invoice half: null when the row is resolved as any other. Audited either way. */
@@ -96,16 +105,13 @@ async function resolveBookingInvoice({ operation, offered, readAt, resolvedById 
   const number = offeredHandMadeNoteNumber(offered.invoiceNumber);
   const payment = await prisma.payment.findUnique({
     where: { id: operation.localId },
-    select: {
-      id: true, xeroInvoiceId: true, xeroInvoiceNumber: true, source: true, manuallyMarkedPaidAt: true,
-      booking: { select: { organiserSettled: true, parentBookingId: true, importRow: { select: { amountCents: true } } } },
-    },
+    select: { id: true, xeroInvoiceNumber: true, ...SETTLED_ANOTHER_WAY_SELECT },
   });
   if (!payment) return refusedAnswer(409, RESOLVE_INVOICE_CHANGED_MESSAGE);
   // Linked already, by another run or by hand: the booking has its invoice, and the row is marked as any other.
   if (payment.xeroInvoiceId) return number === undefined || number === payment.xeroInvoiceNumber ? null : refusedAnswer(409, bookingInvoiceAlreadyLinkedMessage(payment.xeroInvoiceNumber));
   if (ask === "retry") return refusedAnswer(409, bookingInvoiceAlreadyNamedMessage(operation.xeroObjectNumber));
-  if (bookingHasExternalSettlement({ payment, importRow: payment.booking.importRow }) || paidByOrganiserInternetBanking({ ...payment.booking, payment })) return refusedAnswer(409, RESOLVE_BOOKING_INVOICE_NOT_OWED_MESSAGE);
+  if (settledAnotherWay(payment)) return refusedAnswer(409, RESOLVE_BOOKING_INVOICE_NOT_OWED_MESSAGE);
   const asked = askedInvoice(operation.requestPayload);
   if (!asked) return refusedAnswer(409, RESOLVE_INVOICE_NO_REQUEST_MESSAGE);
   if (number === undefined) return refusedAnswer(400, RESOLVE_BOOKING_INVOICE_NUMBER_REQUIRED_MESSAGE);
@@ -148,8 +154,10 @@ async function nameInvoiceOnRow({ operation, paymentId, invoice, readAt }: { ope
     const row = await tx.xeroSyncOperation.findUnique({ where: { id: operation.id } });
     if (!row || row.updatedAt.getTime() !== operation.updatedAt.getTime() || bookingInvoiceAsk(row) !== "number") throw changed();
     if (await findRetryRunningOrSince(operation.id, readAt, tx)) throw changed();
-    const { xeroInvoiceId } = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { xeroInvoiceId: true } });
-    if (xeroInvoiceId) throw changed();
+    const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: SETTLED_ANOTHER_WAY_SELECT });
+    if (payment.xeroInvoiceId) throw changed();
+    // Marked paid while Xero was read: the counterpart, `assertNoXeroInvoiceEvidence`, refuses a mark once this row names its invoice.
+    if (settledAnotherWay(payment)) throw new ManualBookingPaymentError(RESOLVE_BOOKING_INVOICE_NOT_OWED_MESSAGE, 409);
     if (await handMadeInvoiceUsedElsewhere(tx, operation.id, invoice.invoiceId)) throw new ManualBookingPaymentError(invoiceUsedElsewhereMessage(invoice.invoiceNumber), 409);
     const named = await tx.xeroSyncOperation.updateMany({
       where: { id: row.id, status: row.status, updatedAt: row.updatedAt, manuallyResolvedAt: null },

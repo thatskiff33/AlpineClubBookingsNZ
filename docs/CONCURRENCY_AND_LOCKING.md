@@ -11828,8 +11828,12 @@ or since the read, the payment's invoice and whether anything else here records
 that invoice. Each refuses with a 409 that writes nothing. The guarded claim
 (id, status, `updatedAt`, not resolved) writes the invoice on the row and nothing
 else: the row's own Retry is queued after the commit, and its worker writes the
-link as it does for any booking invoice. No new advisory key. Registered site
-`nameInvoiceOnRow#1`. A change's extra invoice takes its mark and its link in the
+link as it does for any booking invoice. Its counterpart is the mark-paid door
+(`settleBookingPaymentInTransaction`), which holds the same `lock(1)`: whichever commits
+first is seen by the other. `nameInvoiceOnRow` refuses a booking paid another way,
+and `assertNoXeroInvoiceEvidence` refuses to mark a booking paid, or to reverse
+that, while an invoice is named and not linked. No new advisory key. Registered
+site `nameInvoiceOnRow#1`. A change's extra invoice takes its mark and its link in the
 transaction the extra invoice's own keys already guard
 (`markSupplementaryInvoiceAttempt`). Two officers giving one number at the same
 moment, one for a booking and one for a change, hold different locks: the later

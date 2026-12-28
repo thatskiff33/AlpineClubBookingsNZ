@@ -107,7 +107,7 @@ beforeEach(() => {
   m.prisma.$transaction.mockImplementation(async (run: (tx: typeof m.prisma) => unknown) => run(m.prisma));
   m.prisma.$executeRaw.mockImplementation(async () => m.order.push("lock(1)"));
   m.prisma.payment.findUnique.mockResolvedValue(payment());
-  m.prisma.payment.findUniqueOrThrow.mockResolvedValue({ xeroInvoiceId: null });
+  m.prisma.payment.findUniqueOrThrow.mockResolvedValue(payment());
   m.prisma.xeroSyncOperation.findUnique.mockImplementation(async () => row());
   m.prisma.xeroSyncOperation.updateMany.mockImplementation(async () => (m.order.push("claim"), { count: 1 }));
   for (const table of [m.prisma.payment, m.prisma.xeroSyncOperation, m.prisma.xeroObjectLink, m.prisma.paymentTransaction, m.prisma.memberSubscription]) table.findFirst.mockResolvedValue(null);
@@ -162,7 +162,9 @@ describe("a booking's own invoice", () => {
     ["an invoice that bills another payment", () => m.prisma.payment.findFirst.mockResolvedValue({ id: "pay_2" }), row(), "INV-0042", 409, invoiceUsedElsewhereMessage("INV-0042")],
     ["a row that moved while Xero was read", () => m.prisma.xeroSyncOperation.findUnique.mockResolvedValue(row({ updatedAt: new Date(READ_AT.getTime() + 1) })), row(), "INV-0042", 409, RESOLVE_INVOICE_CHANGED_MESSAGE],
     ["a retry that ran beside it", () => m.retrySince.mockResolvedValue({ id: "retry" }), row(), "INV-0042", 409, RESOLVE_INVOICE_CHANGED_MESSAGE],
-    ["a booking linked beside it", () => m.prisma.payment.findUniqueOrThrow.mockResolvedValue({ xeroInvoiceId: "inv-9" }), row(), "INV-0042", 409, RESOLVE_INVOICE_CHANGED_MESSAGE],
+    ["a booking linked beside it", () => m.prisma.payment.findUniqueOrThrow.mockResolvedValue(payment({ xeroInvoiceId: "inv-9" })), row(), "INV-0042", 409, RESOLVE_INVOICE_CHANGED_MESSAGE],
+    // MUTATION: `settledAnotherWay` no longer asked again under the lock.
+    ["a booking marked paid by hand while Xero was read", () => m.prisma.payment.findUniqueOrThrow.mockResolvedValue(payment({ manuallyMarkedPaidAt: READ_AT })), row(), "INV-0042", 409, RESOLVE_BOOKING_INVOICE_NOT_OWED_MESSAGE],
   ])("refuses %s, and writes nothing", async (_name, arrange, operation, invoiceNumber, status, message) => {
     arrange();
     expect(await answer(operation, { invoiceNumber })).toEqual(refused(status, message));
