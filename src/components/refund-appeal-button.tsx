@@ -148,6 +148,16 @@ export function RefundAppealButton({
     setShowForm(false)
     setError("")
   }
+  // The form also closes by itself, and takes the focus with it: a keyboard or screen-reader user is put on the heading,
+  // not back at the top of the page. Never taken from somewhere else they have gone.
+  const formOpen = showForm && !hasPending
+  const heading = useRef<HTMLDivElement>(null)
+  const focusWasInForm = useRef(false)
+  useEffect(() => {
+    if (formOpen) return
+    if (focusWasInForm.current && document.activeElement === document.body) heading.current?.focus()
+    focusWasInForm.current = false
+  }, [formOpen])
   const listNotLoaded = `${APPEALS_NOT_LOADED} ${canAppeal && !hasPending ? "Reload the page before sending a new one." : "Reload the page to see them."}`
   const cardRefundNote = appealCardRefundOwedMemberNote(cardRefundOwedCents, existingRequests, !canAppeal, (cents) => formatCents(cents, format))
 
@@ -212,7 +222,7 @@ export function RefundAppealButton({
   return (
     <Card>
       <CardHeader>
-        <CardTitle headingLevel={2}>Refund Appeal</CardTitle>
+        <CardTitle ref={heading} tabIndex={-1} headingLevel={2}>Refund Appeal</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         {existingRequests.length > 0 && (
@@ -291,8 +301,12 @@ export function RefundAppealButton({
           </p>
         )}
 
-        {showForm && !hasPending && (
-          <div className="space-y-3 border-t pt-4">
+        {formOpen && (
+          <div
+            className="space-y-3 border-t pt-4"
+            onFocus={() => (focusWasInForm.current = true)}
+            onBlur={() => (focusWasInForm.current = false)}
+          >
             <div className="space-y-2">
               <Label htmlFor="reason">Reason for appeal</Label>
               <textarea

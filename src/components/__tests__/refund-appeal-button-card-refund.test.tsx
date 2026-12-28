@@ -221,6 +221,66 @@ describe("the list is read again", () => {
     expect(screen.getByText(/pending review/)).toBeTruthy();
   });
 
+  it("takes the load warning away once a later read answers", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    const control = (max: number) => <RefundAppealButton audience="member" bookingId="booking-1" maxRefundableCents={max} />;
+    const { rerender } = render(control(7500));
+    expect((await screen.findByRole("alert")).textContent).toContain("We could not load the refund appeals");
+
+    answer(row("REJECTED"));
+    await act(async () => rerender(control(5000)));
+
+    expect(screen.getByText("Snow closed the road")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["an appeal turns out to be waiting", 5000, [row("PENDING")]],
+    ["nothing is left to appeal for", 0, [row("REJECTED")]],
+  ])("moves the focus of a form that closes by itself to the heading: %s", async (_why, max, rows) => {
+    answer();
+    const control = (maximum: number) => <RefundAppealButton audience="member" bookingId="booking-1" maxRefundableCents={maximum} />;
+    const { rerender } = render(control(7500));
+    fireEvent.click(await screen.findByRole("button", { name: "Request Refund Appeal" }));
+    act(() => screen.getByLabelText("Reason for appeal").focus());
+
+    answer(...rows);
+    await act(async () => rerender(control(max)));
+
+    expect(screen.queryByLabelText("Reason for appeal")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Refund Appeal" }));
+  });
+
+  it("leaves the focus alone when the member had left the form", async () => {
+    answer();
+    const control = (max: number) => <RefundAppealButton audience="member" bookingId="booking-1" maxRefundableCents={max} />;
+    const { rerender } = render(<>{control(7500)}<button>Elsewhere</button></>);
+    fireEvent.click(await screen.findByRole("button", { name: "Request Refund Appeal" }));
+    act(() => screen.getByLabelText("Reason for appeal").focus());
+    act(() => screen.getByLabelText("Reason for appeal").blur());
+
+    answer(row("PENDING"));
+    await act(async () => rerender(<>{control(5000)}<button>Elsewhere</button></>));
+    expect(document.activeElement).toBe(document.body);
+
+    act(() => screen.getByText("Elsewhere").focus());
+    await act(async () => rerender(<>{control(4000)}<button>Elsewhere</button></>));
+    expect(document.activeElement).toBe(screen.getByText("Elsewhere"));
+  });
+
+  it("does not take the focus from something that took it as the form closed", async () => {
+    answer();
+    const control = (max: number) => <RefundAppealButton audience="member" bookingId="booking-1" maxRefundableCents={max} />;
+    const { rerender } = render(<>{control(7500)}</>);
+    fireEvent.click(await screen.findByRole("button", { name: "Request Refund Appeal" }));
+    act(() => screen.getByLabelText("Reason for appeal").focus());
+
+    await act(async () => rerender(<>{control(0)}<button ref={(button) => button?.focus()}>Elsewhere</button></>));
+
+    expect(screen.queryByLabelText("Reason for appeal")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByText("Elsewhere"));
+  });
+
   it("shows a sent appeal once when a refresh read it first", async () => {
     let reply = (_value: Response) => {};
     let rows: object[] = [];

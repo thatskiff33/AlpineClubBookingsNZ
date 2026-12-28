@@ -211,8 +211,8 @@ export function appealCardRefundOwedOfficerNote(amount: string): string {
  * - no card refund listed: its figure, as "card refund", because the list can show a bank refund beside it;
  * - part of it listed: the figure as a total that says it counts them;
  * - all of it listed, or more (the ceiling caps the figure, not the lines): no figure;
- * - an old one no row tracks listed: no figure, and never "above", because the ceiling does not net that one. Listed
- *   alone, the refund owed is "another".
+ * - an old one no row tracks listed: no figure, and never "above", because the ceiling does not net that one. While
+ *   the list gives less than is owed, the rest is "another", so it is not read as one of those listed.
  */
 export function appealCardRefundOwedMemberNote(
   owedCents: number,
@@ -223,9 +223,10 @@ export function appealCardRefundOwedMemberNote(
   const pending = listed.flatMap((appeal) => appeal.cardPendingAmountCents || [])
   const listedCents = pending.reduce((sum, cents) => sum + cents, 0)
   if (listed.some((appeal) => (appeal.cardUntrackedAmountCents ?? 0) > 0)) {
+    const allListed = listedCents >= owedCents
     return ceilingIsZero
-      ? `There is nothing more to appeal for while ${listedCents > 0 ? "a" : "another"} card refund on this booking is still owed back to you.`
-      : `${listedCents > 0 ? "A" : "Another"} card refund on this booking is still owed back to you, so it is not part of this maximum.`
+      ? `There is nothing more to appeal for while ${allListed ? "a" : "another"} card refund on this booking is still owed back to you.`
+      : `${allListed ? "A" : "Another"} card refund on this booking is still owed back to you, so it is not part of this maximum.`
   }
   if (listedCents >= owedCents) {
     const above = pending.length > 1 ? "card refunds above are" : "card refund above is"

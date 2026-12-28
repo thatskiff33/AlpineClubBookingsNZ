@@ -269,6 +269,13 @@ describe("the notes read together with the list", () => {
       "There is nothing more to appeal for while a card refund on this booking is still owed back to you.",
       "A card refund on this booking is still owed back to you, so it is not part of this maximum.",
     ],
+    [
+      "that beside an appeal which gives only part of it",
+      [owing("old", { cardUntrackedAmountCents: 2_500 }), owing("on-card", { cardPendingAmountCents: 3_000 })],
+      7_000,
+      "There is nothing more to appeal for while another card refund on this booking is still owed back to you.",
+      "Another card refund on this booking is still owed back to you, so it is not part of this maximum.",
+    ],
   ];
 
   it.each(NOTES)("says why there is no new appeal: %s", async (_case, appeals, cardRefundOwedCents, atZero) => {
