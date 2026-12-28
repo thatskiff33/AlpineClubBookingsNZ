@@ -613,6 +613,7 @@ describe("booking wizard — a request answered after the booking has changed", 
       "Tell us who Sam is.",
     ],
     ["a lost reply", () => Promise.reject(new TypeError("Failed to fetch")), /look for the request under My booking-rule requests before sending it again\.$/],
+    ["a server fault", () => jsonResponse({}, false, 500), /Open My Bookings and look for the request/],
   ])("tells %s as being about the earlier request, and moves nobody", async (_name, reply, told) => {
     const { result, release } = await sendThenChange();
     act(() => result.current.setStep("dates"));
@@ -621,6 +622,7 @@ describe("booking wizard — a request answered after the booking has changed", 
     const message = result.current.lateAnswer?.message ?? "";
     expect(message).toContain(`since you tried to send a request to a Booking Officer for ${EARLIER}, and its buttons act on what it shows now. About that request: `);
     expect(message).toMatch(told);
+    expect(message).not.toContain("Copy your explanation");
     expect(result.current.step).toBe("dates");
     expect(result.current.error).toBe(before);
   });
@@ -646,8 +648,8 @@ describe("booking wizard — a request answered after the booking has changed", 
       if (!answeredFirst) await sent();
       act(() => result.current.setStep("guests"));
       await act(async () => result.current.handleGuestsDone());
-      expect(result.current.waitingForEarlier).toContain("What you changed here is not kept");
-      expect(result.current.waitingForEarlier).not.toContain("your changed booking comes back");
+      expect(result.current.waitingNotice?.message).toContain("What you changed here is not kept");
+      expect(result.current.waitingNotice?.message).not.toContain("your changed booking comes back");
     },
   );
 

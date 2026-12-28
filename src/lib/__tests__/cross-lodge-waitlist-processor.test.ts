@@ -148,6 +148,18 @@ describe("processWaitlistForDates cross-lodge pass", () => {
 
   let currentTx: ReturnType<typeof makeTx>;
 
+  it("offers at the older entry's own lodge if it has room, even without an opt-in (#1566)", async () => {
+    currentTx = makeTx([
+      candidate({ id: "entry-a", lodgeId: "lodge-a", createdAt: "2026-07-01T10:00:00Z" }),
+      candidate({ id: "entry-b", lodgeId: "lodge-b", createdAt: "2026-07-02T10:00:00Z" }),
+    ]);
+    mocks.getWaitlistCrossLodgeOrder.mockResolvedValue("OWN_LODGE_FIRST");
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
+    const pass = await processWaitlistForDates({ checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" }, CLUB_FORMAT_TEST);
+    expect(pass.offeredBookingId).toBe("entry-a");
+    expect(currentTx.booking.update.mock.calls[0][0].data.waitlistOfferedLodgeId).toBeNull();
+  });
+
   it("OWN_LODGE_FIRST serves the freed lodge's own queue before an older cross-lodge opt-in", async () => {
     // Entry at lodge A (older) opted into lodge B; entry at lodge B (newer).
     // Capacity freed at B, and B has room; A does not.

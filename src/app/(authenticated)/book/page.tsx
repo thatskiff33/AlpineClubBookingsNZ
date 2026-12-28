@@ -51,7 +51,7 @@ export default function BookPage() {
     waitlistPrompt,
     closeWaitlistPrompt,
     lateAnswer,
-    waitingForEarlier,
+    waitingNotice,
     joiningWaitlist,
     waitlistOnly,
     capacityShortNights,
@@ -522,8 +522,8 @@ export default function BookPage() {
           handleSubmit={handleSubmit}
           held={held}
           // Only the booking that was pressed for says it is being made.
-          submitting={submitting && waitingForEarlier === null}
-          savingDraft={savingDraft && waitingForEarlier === null}
+          submitting={submitting && !waitingNotice?.earlier}
+          savingDraft={savingDraft && !waitingNotice?.earlier}
           memberGuestPendingHoldExpiryDays={memberGuestConfig.pendingHoldExpiryDays}
           exceptionOffer={exceptionOffer}
           reviewReasonMissing={reviewReasonMissing}
@@ -534,12 +534,12 @@ export default function BookPage() {
           capacityShortNights={capacityShortNights}
           waitlistAlternateLodges={waitlistAlternateLodges}
           handleJoinWaitlist={handleJoinWaitlist}
-          joiningWaitlist={joiningWaitlist && waitingForEarlier === null}
+          joiningWaitlist={joiningWaitlist && !waitingNotice?.earlier}
         />
       )}
 
-      <StatusRegion visible={waitingForEarlier !== null} visibleClassName="text-sm text-muted-foreground">
-        {waitingForEarlier}
+      <StatusRegion visible={waitingNotice !== null} visibleClassName="text-sm text-muted-foreground">
+        {waitingNotice?.message}
       </StatusRegion>
 
       {/* Step 4: Pay (card path only; #1084). The booking already exists in
