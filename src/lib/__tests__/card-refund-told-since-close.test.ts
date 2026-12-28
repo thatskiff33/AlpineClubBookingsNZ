@@ -54,6 +54,23 @@ describe("a card refund a bank payment closed, once the refund counted on it has
     }
   });
 
+  it("MUTATION: gives it the slice on its own charge before an equal one on another, and names that debt first if it fails too", () => {
+    const W = refund("re_W", 7_000, -24, "failed");
+    const both = [onX(7_000), slice(7_000, { paymentTransactionId: "charge-2", countedAtClose: "re_W" })];
+    for (const plan of [both, [...both].reverse()]) for (const paymentTransactionId of ["charge-1", "charge-2"]) {
+      const rows = [row("closed", [slice(9_000, { countedAtClose: "re_V" }), ...plan, slice(1_000)])];
+      const refunds = [X, W, refund("re_V", 9_000, -24, "failed")];
+      const own = plan.findIndex((each) => each.paymentTransactionId === paymentTransactionId);
+      const other = plan[1 - own]!;
+      const Y = { ...refund("re_Y", 7_000), paymentTransactionId };
+      expect(told(rows, [...refunds, Y], [namedFor("re_Y")])[own + 1]).toEqual([7_000, "re_Y"]);
+      expect(debtsUnpaidSinceClose(payment(rows, [...refunds, { ...Y, status: "failed" }], [namedFor("re_Y")]), rows[0]! as never, "re_Y").map(({ carriedDebt }) => carriedDebt))
+        .toEqual([raisedDebtKey("row-key-closed", plan[own]!), debt(9_000), raisedDebtKey("row-key-closed", other)]);
+    }
+    // One of another charge than any such slice still pays the one of its cents.
+    expect(told([row("closed", [onX(9_000), onX(7_000)])], [X, { ...refund("re_Y", 7_000), paymentTransactionId: "charge-3" }], [namedFor("re_Y")])).toEqual([[9_000, "re_X"], [7_000, "re_Y"]]);
+  });
+
   it("MUTATION: spends a refund once, across the row's slices and what is already marked with it", () => {
     const refunds = [X, refund("re_Y", 9_000)];
     expect(told([row("closed", [onX(5_000), onX(7_000)])], refunds, [namedFor("re_Y")])).toEqual([[5_000, "re_Y"], [3_000, "re_X"], [4_000, "re_Y"]]);
@@ -146,6 +163,9 @@ describe("a card refund a bank payment closed, once the refund counted on it has
       const refunds = [X, refund("re_W", 2_000, -24, "failed")];
       const rows = [row("closed", [onX(7_000), onW(2_000), slice(1_000)])];
       expect(debtsUnpaidSinceClose(payment(rows, refunds, []), rows[0]! as never, "re_W")).toEqual([{ amountCents: 2_000, carriedDebt: debt(2_000) }, { amountCents: 7_000, carriedDebt: debt(7_000) }]);
+      // Even where another is of exactly its cents.
+      const two = [row("closed", [onX(9_000), onW(7_000), onW(2_000), slice(1_000)])];
+      expect(debtsUnpaidSinceClose(payment(two, [X, refund("re_W", 9_000, -24, "failed")], []), two[0]! as never, "re_W").map(({ amountCents }) => amountCents)).toEqual([7_000, 2_000, 9_000]);
     });
   });
 

@@ -528,12 +528,12 @@ export function attributeRecordedRefunds(
     }
   }
   const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
-  /** Fills what the refund pays, newest row first, but for the slices closed to it; whether it paid anything. */
+  /** Fills what the refund pays, the row whose close counted it first, then newest first, but for the slices closed to it; whether it paid anything. */
   const place = (refund: RecordedCardRefundRow, closed: ReadonlySet<CardRefundSlice>, isFinal: boolean): boolean => {
     let leftCents = Math.max(0, refund.amountCents);
-    for (let index = operations.length - 1; index >= 0 && leftCents > 0; index -= 1) {
-      const candidate = operations[index];
-      if (!candidate || !operationWindowTakes(candidate.operation, refund)) continue;
+    const isOwn = ({ slices }: { slices: readonly CardRefundSlice[] }) => slices.some((each) => each.countedAtClose === refund.stripeRefundId);
+    for (const candidate of [...operations].reverse().sort((a, b) => Number(isOwn(b)) - Number(isOwn(a)))) {
+      if (leftCents <= 0 || !operationWindowTakes(candidate.operation, refund)) continue;
       const open = candidate.slices.filter((each) => !(each.exact && byMarkOnly.has(refund.stripeRefundId)) && !closed.has(each));
       const slice = open.find((each) => each.countedAtClose === refund.stripeRefundId && sliceTakes(each, refund, leftCents)) ?? open.find((each) => sliceTakes(each, refund, leftCents));
       for (const taking of slice ? [slice] : slicesPaidInOneSum(candidate.operation, open, refund, leftCents)) {

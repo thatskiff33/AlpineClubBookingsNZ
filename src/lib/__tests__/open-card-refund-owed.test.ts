@@ -708,6 +708,19 @@ describe("a debt a bank close or a failed refund left (ALP-1203)", () => {
     };
     expect(openCardRefundOwedCents(twoClosed)).toBe(7_000);
     expect([...attributeRecordedRefunds(twoClosed).lateCentsByOperation]).toEqual([["op-first", 7_000]]);
+
+    // One still standing pays the row that counted it, older or newer, and fills no equal slice of the other: $60 of that one is unpaid, so the $30 debt is owed.
+    for (const [ofLapsed, ofStanding] of [[12, 11], [11, 12]]) {
+      const closedRow = (id: string, day: number, plan: object[]) => row(id, day, [plan.length], { status: "SUCCEEDED", succeededAt: at(25), allocationPlan: [...plan, debt(1_000)] });
+      const lapsed = closedRow("op-lapsed", ofLapsed!, [debt(7_000, { countedAtClose: "re_x" }), debt(3_000, { countedAtClose: "re_x2" })]);
+      const standing = closedRow("op-standing", ofStanding!, [debt(7_000, { countedAtClose: "re_l" })]);
+      const read = {
+        ...payment([row("op-older", 10, [3_000]), lapsed, standing], [made("re_e", 3_000, 20), made("re_l", 7_000, 21), made("re_x", 7_000, 22, { status: "failed" }), made("re_x2", 3_000, 23, { status: "failed" }), made("re_y", 4_000, 30)]),
+        dashboardRefundAnswers: [answer("re_y", "op-lapsed")],
+      };
+      expect(openCardRefundOwedCents(read)).toBe(3_000);
+      expect(cardRefundSliceFilledBy(read, "re_l")).toMatchObject({ operation: { id: "op-standing" }, sliceIndex: 0 });
+    }
   });
 
   it("MUTATION: one refund of all a failed refund's row still owes on the charge pays every debt on it", () => {

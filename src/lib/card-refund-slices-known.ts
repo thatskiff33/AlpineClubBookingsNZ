@@ -64,7 +64,7 @@ export function slicesClosedToOthers(
     const lapsed = slices.filter((slice) => slice.countedAtClose && isUnmadeSlice(slice) && !isOwedAgain(slice.countedAtClose) && !stillPays(slice.countedAtClose));
     for (const slice of slices) if (slice.countedAtClose && isOwedAgain(slice.countedAtClose)) closed.add(slice);
     const unpaidCents = refundSliceCents(lapsed) + ownCents - namedCents - refundSliceCents(owedAgain.map(({ slice }) => slice));
-    // One a mark spends elsewhere pays none whole. `card-refund-told-since-close.ts` shows the slice an exact one paid by the same rule.
+    // One a mark spends elsewhere pays none whole. `card-refund-told-since-close.ts` also gives an exact one the slice on its own charge first.
     for (const refund of known.filter((each) => !leftOfMarked.has(each))) {
       const own = lapsed.find((slice) => !closed.has(slice) && slice.paymentTransactionId === refund.paymentTransactionId && slice.amountCents === refund.amountCents);
       if (own && refundSliceCents(lapsed.filter((slice) => slice === own || closed.has(slice))) + unpaidCents <= refundSliceCents(lapsed)) closed.add(own);
