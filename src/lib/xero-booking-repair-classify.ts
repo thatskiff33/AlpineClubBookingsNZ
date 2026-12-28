@@ -1517,8 +1517,7 @@ export function classifyBookingContext(
       (operation) =>
         operation.entityType === "CREDIT_NOTE" &&
         operation.operationType === "CREATE" &&
-        operation.queueType === XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE &&
-        operation.status === "CANCELLED" && !isClosedCopyOfHeldDocument(operation)
+        operation.queueType === XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE && operation.status === "CANCELLED" && !isClosedCopyOfHeldDocument(operation)
     )
   );
   if (cashRetiredClearingNote && payment && primaryInvoice) addRetiredClearingNoteFinding(findings, payment, primaryInvoice.objectId);
