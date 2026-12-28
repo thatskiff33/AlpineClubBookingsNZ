@@ -471,7 +471,7 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
   const { extraInvoiceFailureOf } = await import("@/lib/xero-supplementary-invoice-attempts");
   const { supported } = getXeroOperationRetryMeta(row);
   return explainXeroFailure({
-    message: row.lastErrorMessage, code: row.lastErrorCode, entityType: row.entityType, operationType: row.operationType,
+    message: row.lastErrorMessage, code: row.lastErrorCode, entityType: row.entityType,
     documentInXero: row.status === "PARTIAL",
     unansweredRow: { ...row, supported, ...resolveCreditNotePrompt(row, false), ...resolveInvoicePrompt(row) },
     ...extraInvoiceFailureOf(row),

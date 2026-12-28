@@ -64,7 +64,7 @@ const isBookingInvoiceCreate = (row: InvoiceRow): row is InvoiceRow & { localId:
  * for one that failed with an answer, whose invoice was never made.
  */
 export function bookingInvoiceAsk(row: InvoiceRow): "number" | "retry" | null {
-  if (!isBookingInvoiceCreate(row) || row.status !== "FAILED" || row.manuallyResolvedAt !== null) return null;
+  if (row.status !== "FAILED" || row.manuallyResolvedAt !== null || !isBookingInvoiceCreate(row)) return null;
   if (namesItsInvoice(row)) return "retry";
   return row.xeroObjectId === null && isUnansweredXeroCreate(row) ? "number" : null;
 }
