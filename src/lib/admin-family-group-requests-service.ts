@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AgeTier } from "@prisma/client";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import { UNUSABLE_PLACEHOLDER_PASSWORD_HASH } from "@/lib/password-hashing";
-import { ensureFamilyGroupMember, lockFamilyGroup } from "@/lib/family-group-membership";
+import { ensureFamilyGroupMember, lockFamilyGroup, lockFamilyJoiner } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import type { reviewFamilyGroupRequestSchema } from "@/lib/admin-membership-api/family-groups";
@@ -433,31 +433,25 @@ async function validateLinkedMemberForRequest(params: {
   if (!linkedMember) {
     return { error: "Selected member record not found", status: 404 as const };
   }
-  if (params.requestType === "CHILD_REQUEST") {
-    if (
-      !linkedMember.active ||
-      linkedMember.archivedAt ||
-      !CHILD_REQUEST_AGE_TIERS.includes(linkedMember.ageTier)
-    ) {
-      return {
-        error: "Selected member must be an active infant, child, or youth",
-        status: 422 as const,
-      };
-    }
-  }
-  if (params.requestType === "ADULT_REQUEST") {
-    if (!linkedMember.active || linkedMember.archivedAt || linkedMember.ageTier !== "ADULT") {
-      return { error: "Selected member must be an active adult", status: 422 as const };
-    }
-    if (linkedMember.canLogin) {
-      return {
-        error: "Same-email adult requests must link to a non-login adult member",
-        status: 422 as const,
-      };
-    }
-  }
-
+  const error = joinRequestError(params.requestType, linkedMember);
+  if (error) return { error, status: 422 as const };
   return { memberId: linkedMember.id, member: linkedMember };
+}
+
+function joinRequestError(type: string, member: {
+  active: boolean; archivedAt: Date | null; ageTier: AgeTier | null; canLogin?: boolean;
+} | undefined) {
+  const current = member?.active && !member.archivedAt;
+  if (type === "CHILD_REQUEST") {
+    return current && member.ageTier && CHILD_REQUEST_AGE_TIERS.includes(member.ageTier)
+      ? null : "Selected member must be an active infant, child, or youth";
+  }
+  if (!current || member.ageTier !== "ADULT") {
+    return type === "GROUP_CREATE" ? "Group creation requests can only be approved for active adult requesters."
+      : "Selected member must be an active adult";
+  }
+  return type === "ADULT_REQUEST" && member.canLogin
+    ? "Same-email adult requests must link to a non-login adult member" : null;
 }
 
 export async function reviewAdminFamilyGroupRequest(params: {
@@ -890,16 +884,8 @@ export async function reviewAdminFamilyGroupRequest(params: {
               "Child requests can only be approved for active adult requesters.",
             );
           }
-          if (
-            !freshChild ||
-            !freshChild.active ||
-            freshChild.archivedAt ||
-            !CHILD_REQUEST_AGE_TIERS.includes(freshChild.ageTier)
-          ) {
-            throw new ReviewRequestError(
-              "Selected member must be an active infant, child, or youth",
-            );
-          }
+          const error = joinRequestError(request.type, freshChild ?? undefined);
+          if (error || !freshChild) throw new ReviewRequestError(error ?? "Selected member record not found");
           requesterForParentLink = freshRequester;
           childMemberForParentLink = freshChild;
 
@@ -956,6 +942,10 @@ export async function reviewAdminFamilyGroupRequest(params: {
             familyGroupId: request.familyGroupId,
             memberId: affectedMemberId,
           });
+          if (linkedMemberId) {
+            const error = joinRequestError(request.type, await lockFamilyJoiner(tx, affectedMemberId));
+            if (error) throw new ReviewRequestError(error);
+          }
         }
 
         if (request.type === "CHILD_REQUEST" && childMemberForParentLink) {
@@ -1315,16 +1305,8 @@ async function reviewGroupCreateRequest(params: {
     params.notifyMember === false ? { notifyMember: false } : {};
 
   if (action === "approve") {
-    if (
-      !request.requester.active ||
-      request.requester.archivedAt ||
-      request.requester.ageTier !== "ADULT"
-    ) {
-      return jsonResult(
-        { error: "Group creation requests can only be approved for active adult requesters." },
-        { status: 422 }
-      );
-    }
+    const error = joinRequestError("GROUP_CREATE", request.requester);
+    if (error) return jsonResult({ error }, { status: 422 });
 
     // The requester must still be group-less: they may have accepted an
     // unrelated invitation (or been added by an admin) since submitting.
@@ -1415,6 +1397,8 @@ async function reviewGroupCreateRequest(params: {
           select: { id: true },
         });
 
+        const refusal = joinRequestError("GROUP_CREATE", await lockFamilyJoiner(tx, request.requesterId));
+        if (refusal) throw new ReviewRequestError(refusal);
         await tx.familyGroupJoinRequest.update({
           where: { id: requestId },
           data: {
@@ -1438,6 +1422,7 @@ async function reviewGroupCreateRequest(params: {
         }
       });
     } catch (error) {
+      if (error instanceof ReviewRequestError) return jsonResult({ error: error.message }, { status: error.status });
       // Concurrent double-approve: a second admin's membership create hits
       // the (familyGroupId, memberId) unique constraint after the first
       // admin's transaction committed. State is already correct (first admin

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { requireActiveSessionUser } from "@/lib/session-guards";
-import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
+import { ensureFamilyGroupMember, lockFamilyJoiner } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import logger from "@/lib/logger";
@@ -10,6 +10,8 @@ import { sendFamilyGroupInviteAcceptedEmail } from "@/lib/email";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { FAMILY_INVITATIONS_CONNECTION_SHAPE } from "@/lib/connection-shapes";
+
+class InactiveInvitee extends Error {}
 
 /**
  * GET /api/members/family/invitations
@@ -95,12 +97,14 @@ export async function PUT(req: NextRequest) {
 
   if (action === "accept") {
     // Add the member to the family group and update the invitation
-    await prisma.$transaction(async (tx) => {
+    const refused = await prisma.$transaction(async (tx) => {
       await ensureFamilyGroupMember(tx, {
         familyGroupId: invitation.familyGroupId,
         memberId: session.user.id,
       });
 
+      const member = await lockFamilyJoiner(tx, session.user.id);
+      if (!member?.active || !member.canLogin) throw new InactiveInvitee();
       await tx.familyGroupJoinRequest.update({
         where: { id: invitationId },
         data: {
@@ -109,7 +113,11 @@ export async function PUT(req: NextRequest) {
           reviewedBy: session.user.id,
         },
       });
+    }).catch((error: unknown) => {
+      if (error instanceof InactiveInvitee) return NextResponse.json({ error: "Account is deactivated" }, { status: 403 });
+      throw error;
     });
+    if (refused) return refused;
 
     logAudit({
       action: "FAMILY_GROUP_INVITE_ACCEPTED",

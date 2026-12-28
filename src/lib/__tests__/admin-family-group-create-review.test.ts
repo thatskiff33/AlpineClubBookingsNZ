@@ -128,6 +128,7 @@ function mockGroupCreateTransaction() {
   mockedPrisma.$transaction.mockImplementation(async (fn: any) =>
     fn({
       $executeRaw: txExecuteRaw,
+      $queryRaw: vi.fn().mockResolvedValue([{ active: true, ageTier: "ADULT", archivedAt: null }]),
       familyGroupMember: { create: txMembershipCreate },
       familyGroupJoinRequest: {
         update: txRequestUpdate,
@@ -743,6 +744,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
     mockedPrisma.$transaction.mockImplementation(async (fn: any) =>
       fn({
         $executeRaw: txExecuteRaw,
+        $queryRaw: vi.fn().mockResolvedValue([{ active: true, ageTier: "CHILD" }]),
         member: {
           // #2716: the notification mailbox is decided by ONE read of the
           // chosen parent, and `isUsableEmailSource` disqualifies a parent who
@@ -957,6 +959,7 @@ describe("reviewAdminFamilyGroupRequest — CHILD_REQUEST memberless-group guard
     const txRequestUpdate = vi.fn();
     mockedPrisma.$transaction.mockImplementation(async (fn: any) => fn({
       $executeRaw: vi.fn().mockResolvedValue(undefined),
+      $queryRaw: vi.fn().mockResolvedValue([{ active: true, ageTier: "CHILD" }]),
       member: {
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
           where.id === "member-1"
