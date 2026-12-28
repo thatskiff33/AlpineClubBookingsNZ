@@ -636,7 +636,7 @@ export async function createXeroInvoiceForBooking(
       repairExistingLink: options?.repairExistingLink,
       createdByMemberId: options?.createdByMemberId,
       // Contact repair rewrites the stored request: only its invoice changes, never the recorded evidence beside it.
-      buildRequestPayload: (resolvedContactId) => ({ ...requestPayload, invoices: [buildInvoice(resolvedContactId)] }),
+      buildRequestPayload: (resolvedContactId) => ({ ...requestPayload, invoices: [buildInvoice(resolvedContactId)], moneyBuildUp: promoMoneyBuildUpSelection.historyMetadata }),
       run: ({ contactId: resolvedContactId }) =>
         callXeroApi(
           () =>
