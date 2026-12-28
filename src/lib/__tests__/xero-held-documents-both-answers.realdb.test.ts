@@ -9,6 +9,10 @@
  *   own record;
  * - queueing it once more afterwards sends nothing, and nothing is left waiting.
  *
+ * Contacts are left out on purpose. They are made inline, never queued, so none
+ * is held: Xero refuses a second live contact of the same name, and the app
+ * then takes the one that is there.
+ *
  * REAL: the enqueues, both workers, the officer's Retry and the Resolve route.
  * FAKED: Xero itself (`XeroFake`), whose answer to one write is lost at the app's
  * time limit, and which then forgets its idempotency keys.
@@ -386,6 +390,35 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     await h.nothingWaiting();
     const { firstUnsettledUnansweredCreate } = await import("@/lib/xero-unanswered-write");
     expect(await firstUnsettledUnansweredCreate(h.ours(), h.prisma)).toBeNull();
+  });
+
+  // The note was made, so no copy of it is held back, but its unanswered allocation was sent under another key than the repair's.
+  it.each(["made", "never-arrived"] as const)("the allocation of an edit's credit note, %s: the officer's Retry leaves one of 30 dollars", async (answer) => {
+    await invoicedBooking();
+    await edit(3_000);
+    h.xero.loseNext("createCreditNoteAllocation", answer);
+    await h.outbox.enqueueXeroModificationCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 3_000, bookingModificationId: `${P}-edit` });
+    await h.runWorkers();
+    expect(h.xero.allLost()).toBe(true);
+    const row = await h.prisma.xeroSyncOperation.findFirstOrThrow({ where: { ...h.ours(), entityType: "CREDIT_NOTE" } });
+    expect(row).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED" });
+    expect(await h.toldOf()).toEqual([row.id]);
+    expect([h.noteCents(), h.allocationCents()]).toEqual([[3_000], answer === "made" ? [3_000] : []]);
+    await h.retry(row.id);
+    expect([h.noteCents(), h.allocationCents()]).toEqual([[3_000], [3_000]]);
+    expect((await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id } })).status).toBe("SUCCEEDED");
+    await h.nothingWaiting();
+  });
+
+  it("a repair's queued allocation records the one an unanswered step already made, and sends none", async () => {
+    const invoiceId = await invoicedBooking();
+    const { creditNoteID } = h.fake.createCreditNote("note", h.contact(), 10_000);
+    h.fake.allocate("an unanswered step", creditNoteID, invoiceId, 4_000);
+    await h.outbox.enqueueXeroCreditNoteAllocationOperation({ localModel: "Payment", localId: h.PAYMENT, creditNoteId: creditNoteID, invoiceId, amountCents: 4_000 });
+    await h.runWorkers();
+    expect(h.allocationCents()).toEqual([4_000]);
+    expect(h.xero.sent).toEqual([]);
+    expect(await h.statuses("ALLOCATION", "ALLOCATE")).toEqual(["SUCCEEDED"]);
   });
 });
 
