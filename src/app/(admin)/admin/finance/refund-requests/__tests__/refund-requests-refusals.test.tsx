@@ -177,7 +177,7 @@ describe("Refunds & Credits: a mark that an overlap was sorted in Xero", () => {
     it("warns when Xero holds less than the converted credit: approving it can end that warning too", async () => {
       serve([], [{ ...DEDUCTION, overlapXeroFigures: { ...DEDUCTION.overlapXeroFigures, xeroShortOfCreditCents: 10_000 } }], () => Response.json({}));
       render(<RefundRequestsPage />);
-      expect(await screen.findByText(/Xero also holds \$100\.00 less than the credit converted from this overpayment that is still in the app\. This deduction may not explain that, yet once it is approved the page may stop listing it: find out why before you approve\. If that money was paid back to the member or used by hand in Xero for something they owe, deduct that much as well, with an ordinary deduction\. If one of those/)).toBeInTheDocument();
+      expect(await screen.findByText(/Xero also holds \$100\.00 less than the credit converted from this overpayment that is still in the app\. This deduction may not explain that, yet once it is approved the page may stop listing it: find out why before you approve\. If that money was paid back to the member or used by hand in Xero for something they owe, deduct that much as well, with an ordinary deduction\. If money that left Xero already settled any of this amount/)).toBeInTheDocument();
     });
 
     it("still names both once it is decided, with nothing left to judge", async () => {
