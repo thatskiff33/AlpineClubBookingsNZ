@@ -152,8 +152,15 @@ describe("enqueueXeroSyncOperationRetry", () => {
 
     it("MUTATION: Retry all leaves it for an officer to look at in Xero", async () => {
       stage(unanswered());
-      await expect(enqueueXeroSyncOperationRetry("op_123", { unattended: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Check Xero first") });
+      await expect(enqueueXeroSyncOperationRetry("op_123", { unattended: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Retry all never sends it again") });
       expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: Retry all leaves a made document whose payment went unanswered, and an officer may still retry it", async () => {
+      stage(unanswered({ status: "PARTIAL" }));
+      await expect(enqueueXeroSyncOperationRetry("op_123", { unattended: true })).rejects.toMatchObject({ status: 409 });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+      await expect(enqueueXeroSyncOperationRetry("op_123")).resolves.toMatchObject({ queueOperationId: "queue_1" });
     });
 
     it("lets an officer retry that one operation, having looked", async () => {

@@ -66,6 +66,16 @@ export function isUnansweredXeroCreate(row: {
 }
 
 /**
+ * Whether sending this row again could do something in Xero twice: an unanswered
+ * create, or a document that WAS made and whose payment or allocation after it
+ * went unanswered (PARTIAL). The second holds no copy of the document back, but
+ * nothing may repeat that step until somebody has looked.
+ */
+export function mayRepeatAnUnansweredWrite(row: Parameters<typeof isUnansweredXeroCreate>[0]): boolean {
+  return isUnansweredXeroCreate(row.status === "PARTIAL" ? { ...row, status: "FAILED" } : row);
+}
+
+/**
  * Why a group's combined invoice Xero never answered for cannot be resolved by
  * hand, or null. The settlement would point at no invoice, so the organiser's
  * payment to a kept one is never matched; and one a later attempt replaced would
@@ -234,7 +244,7 @@ export async function unansweredCreateRetryRefusal(
   if (holding && !holding.sameDocument) {
     return `Xero did not answer refund credit note operation ${holding.id} on this payment, so that note may already be there. Check Xero, then retry or resolve operation ${holding.id} first.`;
   }
-  if (!isUnansweredXeroCreate(operation) && !holding) return null;
+  if (!mayRepeatAnUnansweredWrite(operation) && !holding) return null;
   if (options.unattended) return "Xero did not answer this operation, so what it sent may already be there. Follow the steps on this operation: Retry all never sends it again.";
   // An officer voids this one before the retry, and Xero would answer a repeat too soon with the voided invoice.
   const tooSoon = unansweredGroupInvoiceResolveRefusal(operation) && Date.now() < endedAt(operation) + GROUP_INVOICE_RETRY_AFTER_MINUTES * 60_000;

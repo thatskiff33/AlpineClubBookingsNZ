@@ -908,6 +908,9 @@ describe("the retry a repair offers for a create Xero never answered (ALP-1198, 
   it("MUTATION: is offered but never auto-applied, and says to look in Xero first; one Xero refused, or an update, still is", () => {
     const create = { entityType: "INVOICE", operationType: "CREATE" };
     expect(offered({ ...create, lastErrorCode: "XERO_WRITE_UNANSWERED" })).toMatchObject({ safeToAutoApply: false, description: expect.stringContaining("check Xero first") });
+    // The document is there; a payment or an allocation after it went unanswered.
+    expect(offered({ ...create, status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED" })).toMatchObject({ safeToAutoApply: false, description: expect.stringContaining("check Xero first") });
+    expect(offered({ ...create, status: "PARTIAL", lastErrorCode: "400" })).toMatchObject({ safeToAutoApply: true });
     expect(offered({ ...create, lastErrorCode: "400" })).toMatchObject({ safeToAutoApply: true, description: expect.not.stringContaining("check Xero first") });
     expect(offered({ ...create, operationType: "UPDATE", lastErrorCode: "XERO_WRITE_UNANSWERED" })).toMatchObject({ safeToAutoApply: true, description: expect.not.stringContaining("check Xero first") });
   });
