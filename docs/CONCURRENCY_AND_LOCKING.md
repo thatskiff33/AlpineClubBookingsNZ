@@ -9088,7 +9088,8 @@ pass under their own key.
 | `lockMemberCreditLedger(memberId)` | first statement of the approval transaction, as every adjustment's |
 | Request re-read and status checks | under the member key |
 | `lockXeroCashCreditDocument(id)` | after them, the last key taken; shared with the receipt stamp |
-| Cap | under both keys: `loadXeroCashCreditBacking` reads every lot and slice on the document, whichever member holds it, the slices and the holders before and after the lots until both reads of each agree; a slice whose allocation was stamped after the read began counts as unallocated; approved and pending own-money grants are held back, less deductions of their own credit, read again when a member merge may have committed under them |
+| Contact | under both keys: the document's saved row, read once by `loadXeroCashCreditBacking`, must name the contact Xero gave, or the officer is asked to refresh the list |
+| Cap | under both keys: the same loader reads every lot and slice on the document, whichever member holds it, the slices and the holders before and after the lots until both reads of each agree; a slice whose allocation was stamped after the read began counts as unallocated; approved and pending own-money grants are held back, less deductions of their own credit, read again when a member merge may have committed under them |
 | Claim | the request's guarded PENDING -> APPROVED `updateMany`, then the backed lot; no Xero operation is queued |
 
 No global or lodge key (`INV-LOCK-001`): nothing here changes a booking or
@@ -9107,7 +9108,22 @@ include the credited member can commit after the holders are read and before
 their lots are: hence the second read of the holders (ALP-1212), which finds
 the merged-away member gone.
 
-The earlier grants have the same gap. What was deducted from a grant's own
+**The saved contact.** The loader finds earlier grants, a receipt still being
+recorded and a receipt's duplicate by the contact the last refresh saved, while
+the member and the balance are judged by the reading just taken from Xero. If
+the document moved to another contact in Xero since the refresh, the member
+passed and their earlier grants were not found (ALP-1278). So the caller passes
+the contact it read, and the loader refuses a saved one that differs. The
+refresh takes neither key, but the contact that is checked is the one the grants,
+the pending receipt and the duplicate are then looked for by, so one that commits
+meanwhile cannot come between them. It can move the app's receipt itself, and it
+never moves a used-up receipt off its old contact, so a receipt is found by its
+saved contact or by the contact now linked to its member. The way out is a
+refresh: the approval is then judged on the new contact. Rejecting needs none. A
+re-link or merge of members in the app writes neither contact, so it cannot make
+the two differ.
+
+The earlier grants have the merge's gap too. What was deducted from a grant's own
 credit is found by the grant's member, and a grant that a deduction on the
 document names stays in the reading after the contact is re-linked, so its
 member's key may not be held. A merge that takes that member away leaves their
@@ -9120,22 +9136,31 @@ away (`earlierOwnMoneyGrantsByDocument`). So does any other new grant, or new
 credit row of those members, which costs one more read. Both reads give up
 after three attempts, and the officer is asked to try again.
 
-The loader's other reads need no second look. The document's deductions, its
-marks and its possible receipt duplicates are found by document. A receipt
-still being recorded is found through the contact's member, but a merge leaves
-the merged-away member's contact linked to nobody, so the reading is the one
-after the merge.
+The loader's other reads need no second look. The document's deductions and its
+marks are found by document. A receipt's possible duplicate is also found through
+the receipt's member, whose lot a merge can move. A conversion needs that only for
+the credited member's own receipt, and a merge of that member needs the key the
+approval holds; the finance page shows it at the next load. A receipt still
+being recorded is found through the contact's member, but a merge leaves the
+merged-away member's contact linked to nobody, so the reading is the one after
+the merge.
 
-Every reader of the backing gets both checks: conversions, marks and named
+Every reader of the backing gets both merge checks: conversions, marks and named
 deductions, each at request and approval, the finance page, and the adjustment
-request lists (`member-credit.ts`). The finance page and the lists hold no key;
-when the reading gives up they still load, without the figures it gives.
+request lists (`member-credit.ts`). An officer's request or approval passes its
+contact too (`documentBackingForOfficer`). Only a mark or named deduction whose
+document Xero no longer holds open has none to pass, and neither adds credit.
+The finance page and the lists judge only saved rows, so they have no second
+contact to compare. They hold no key; when the reading gives up they still load,
+without the figures it gives.
 
 Registered in `advisory-lock-guard.test.ts`'s scoped
 inventory (`INV-LOCK-003` registers only global-key sites). Proved against real
 PostgreSQL by `xero-cash-credit-conversion-race.realdb.test.ts`: two approvals
 at once that fit, two that do not (one is refused, nothing is over-converted),
 and an approval that waits while another transaction holds the document key;
+by `xero-cash-credit-own-money-grant.realdb.test.ts`: an approval whose document
+moved to another contact in Xero, with and without a grant, before and after a refresh;
 and by `xero-cash-credit-holder-merge-race.realdb.test.ts`: a merge committing
 between the two reads, against an approval, a request and the finance page; the
 same merge refused while either of its members is being credited; a merge of an
@@ -9161,7 +9186,7 @@ be approved beside a deduction of the same duplicate.
 | Writer | Locks and claims |
 | --- | --- |
 | Request (`createAdminAdjustmentRequest`) | `lockMemberCreditLedger(memberId)` first, as every adjustment; checked against the last refresh |
-| Approval (`reviewAdminAdjustmentRequest`) | Xero is read before the transaction, no lock held; the member key first; the request re-read; `lockXeroCashCreditDocument(id)` last; no pending deduction for the member or for any holder of the document's converted credit, or that names the grant; a reading the queue would judge (`readingIsSettled`); no more than `duplicateAdvice` lets a mark name at the fresh balance; then the guarded PENDING -> APPROVED `updateMany` and the audit row |
+| Approval (`reviewAdminAdjustmentRequest`) | Xero is read before the transaction, no lock held; the member key first; the request re-read; `lockXeroCashCreditDocument(id)` last; no pending deduction for the member or for any holder of the document's converted credit, or that names the grant; a saved contact that is the one Xero gave, as for a conversion; a reading the queue would judge (`readingIsSettled`); no more than `duplicateAdvice` lets a mark name at the fresh balance; then the guarded PENDING -> APPROVED `updateMany` and the audit row |
 | Withdrawal (`withdrawOverlapMark`) | the member key, then an `updateMany` guarded on APPROVED and not withdrawn, and the audit row. No document key: it frees nothing to convert |
 
 No global or lodge key (`INV-LOCK-001`): no booking or settlement money
@@ -9227,7 +9252,8 @@ when the document's contact was linked to somebody else after it was converted.
 | Approval (`reviewAdminAdjustmentRequest`) | Xero and the grant's member are read before the transaction, no lock held; both member keys, sorted, first; the request re-read; `lockXeroCashCreditDocument(id)` last; the checks below at the fresh balance; then the guarded PENDING -> APPROVED `updateMany`, one backed deduction row, its journal entry and the audit row |
 
 The checks (`assertNamedDeductionFits`): the grant is still on the member whose
-key is held; no mark on the grant waits; no other deduction waits for either
+key is held; the document's saved contact is the one Xero gave, as for a
+conversion; no mark on the grant waits; no other deduction waits for either
 member or for any holder of the document's converted credit, or names the
 grant; no approved mark on the document names money Xero still holds; and the
 amount is within `namedDeductionCapCents`, which leaves out a booking's use the

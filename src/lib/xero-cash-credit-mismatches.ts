@@ -190,7 +190,7 @@ function receiptMismatches(document: XeroCashCreditMismatchDocument, backing: Xe
     found.push({
       kind: "POSSIBLE_RECEIPT_DUPLICATE",
       cents: document.remainingCents,
-      message: `This overpayment has the same contact and amount as a receipt the app recorded for a member's own money within ${RECEIPT_DUPLICATE_WINDOW_DAYS} days, so it may be the same money recorded twice in Xero, for example a bank line given a new overpayment instead of being matched to the app's receipt. It is held back from conversion. Finance needs to check it in Xero: if it is the same money, remove the duplicate there; if it is other money, apply it by hand in Xero. Do not deduct the member's credit for it.`,
+      message: `This overpayment has the same amount as a receipt the app recorded for a member's own money within ${RECEIPT_DUPLICATE_WINDOW_DAYS} days, on the same contact or for the member linked to it, so it may be the same money recorded twice in Xero, for example a bank line given a new overpayment instead of being matched to the app's receipt. It is held back from conversion. Finance needs to check it in Xero: if it is the same money, remove the duplicate there; if it is other money, apply it by hand in Xero. Do not deduct the member's credit for it.`,
     });
   }
   return found;

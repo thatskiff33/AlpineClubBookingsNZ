@@ -29,6 +29,8 @@ const DOCUMENTS: Row[] = [
 interface StubOptions {
   members?: Row[];
   grants?: Row[];
+  /** The app's own receipts. */
+  receipts?: Row[];
   /** Called on each read of the slices, so a test can change them between reads. */
   onSliceRead?: (read: number) => void;
   /** Called on each read of the holders' lots, so a test can move a lot before it. */
@@ -77,7 +79,7 @@ function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
       groupBy: async ({ by, where, _sum }: { by: string[]; where: unknown; _sum: Record<string, true> }) => sum(pick(slices, where), by, Object.keys(_sum)[0]!),
     },
     memberCreditCashReturn: { groupBy: async () => [] },
-    xeroCashCredit: { findMany: async ({ where }: { where: unknown }) => pick(DOCUMENTS, where) },
+    xeroCashCredit: { findMany: async ({ where }: { where: unknown }) => pick([...DOCUMENTS, ...(options.receipts ?? [])], where) },
     member: { findMany: async ({ where }: { where: unknown }) => pick(options.members ?? [], where) },
     adminCreditAdjustmentRequest: { findMany: async ({ where }: { where: unknown }) => pick(requests(), where) },
     // The club's calendar: grants approved before New Zealand's midnight fall on the day before in UTC.
@@ -144,6 +146,26 @@ describe("loadXeroCashCreditBacking", () => {
   it("gives an empty backing to a document no credit names", async () => {
     const backing = (await loadXeroCashCreditBacking(stub(credits, slices), ["Q"])).get("Q")!;
     expect(backedCentsXeroHolds(backing)).toBe(0);
+  });
+});
+
+describe("loadXeroCashCreditBacking: a document read on another contact than the saved one (ALP-1278)", () => {
+  it("refuses it, naming the document's kind, and judges one whose saved contact is the one read", async () => {
+    await expect(loadXeroCashCreditBacking(stub([], []), ["P"], { xeroContactId: "contact-2" }))
+      .rejects.toThrow(new XeroCashCreditBackingChangedError("This overpayment now belongs to another contact in Xero. Refresh the list from Xero, then check it again."));
+    expect((await loadXeroCashCreditBacking(stub([], []), ["P"], { xeroContactId: "contact-1" })).get("P")).toBeDefined();
+  });
+
+  it("finds a receipt it may be the second record of by the receipt's saved contact, or by the contact of the member it was for", async () => {
+    // A used-up receipt keeps the contact it was saved on, and a refresh can move it while the backing is read.
+    const receipt = (xeroContactId: string, linked: string | null, totalCents = 9_000) => ({
+      ...DOCUMENTS[0]!, id: "R", totalCents, xeroContactId, appReceiptMemberCreditId: "lot-R", appReceiptLot: { member: { xeroContactId: linked } },
+    });
+    const held = async (row: Row) => (await loadXeroCashCreditBacking(stub([], [], { receipts: [row] }), ["P"])).get("P")!.possibleReceiptDuplicate;
+    expect(await held(receipt("contact-1", null))).toBe(true);
+    expect(await held(receipt("contact-old", "contact-1"))).toBe(true);
+    expect(await held(receipt("contact-old", "contact-1", 8_999))).toBe(false);
+    expect(await held(receipt("contact-old", "contact-other"))).toBe(false);
   });
 });
 

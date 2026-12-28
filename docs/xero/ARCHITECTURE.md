@@ -6595,7 +6595,9 @@ holds; an app receipt with no balance left is not listed, and one function
 builds the list and its snapshot. A grant to another member,
 such as a family member, not linked to the document's contact is not detected.
 The document's contact must still be the member's linked contact at
-conversion. Approval writes
+conversion. Those grants are found through the contact the last refresh saved,
+so an approval whose document has since moved to another contact in Xero is
+refused until the list is refreshed (ALP-1278). Approval writes
 one positive lot stamped with the document and queues nothing for Xero.
 
 **What a deduction takes off a grant** (#5682,
@@ -6728,8 +6730,9 @@ the invoice stays short by that amount and no substitute credit note is minted.
 after a deduction (`APP_RECEIPT`), none on a contact with a receipt not yet
 stamped (`RECEIPT_PENDING`), and none for another overpayment on the contact
 with the same total dated within 14 days of a receipt
-(`POSSIBLE_RECEIPT_DUPLICATE`), which the queue flags without advising a
-deduction. The refresh reads each receipt's reconciliation, open or spent in
+(`POSSIBLE_RECEIPT_DUPLICATE`; the receipt's own contact, or the one now linked
+to its member, because a used-up receipt keeps the contact it was saved on),
+which the queue flags without advising a deduction. The refresh reads each receipt's reconciliation, open or spent in
 full (PAID), until it is reconciled, its bank transaction reads DELETED
 (`bankTransactionDeletedAt`, final) or 90 days pass; one Xero still says is
 unreconciled 30 days after its date is flagged `RECEIPT_UNMATCHED`
