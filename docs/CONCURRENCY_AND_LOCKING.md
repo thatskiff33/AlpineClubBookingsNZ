@@ -9035,10 +9035,12 @@ the member and the balance are judged by the reading just taken from Xero. If
 the document moved to another contact in Xero since the refresh, the member
 passed and their earlier grants were not found (ALP-1278). So the caller passes
 the contact it read, and the loader refuses a saved one that differs. The
-refresh takes neither key, but the row that is checked is the row the grants are
-found by, so one that commits meanwhile is seen in full or not at all. The way
-out is a refresh: the approval is then judged on the new contact. Rejecting
-needs none. A re-link or merge of members in the app changes only the member's
+refresh takes neither key, but the contact that is checked is the one the grants,
+the pending receipt and the duplicate are then looked for by, so one that commits
+meanwhile cannot come between them. It can move the app's receipt itself, and it
+never moves a used-up receipt off its old contact, so a receipt is found by its
+saved contact or by the contact now linked to its member. The way out is a
+refresh: the approval is then judged on the new contact. Rejecting needs none. A re-link or merge of members in the app changes only the member's
 contact, so it cannot make the two differ.
 
 The earlier grants have the same gap. What was deducted from a grant's own

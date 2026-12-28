@@ -89,7 +89,7 @@ async function assertConversionFits(
 
 /**
  * One document's backing for an officer's request or approval. `xeroContactId` is the contact the document was read on, and
- * null only when Xero no longer holds it open, which leaves none to compare. A saved contact that is not that one, or credit
+ * null only when Xero no longer holds it open: its contact is not kept then, and no credit can come from it. A saved contact that is not that one, or credit
  * that kept moving while it was read, is the officer's refusal, with what to do next.
  */
 export async function documentBackingForOfficer(

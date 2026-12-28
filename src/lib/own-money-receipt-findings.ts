@@ -12,7 +12,10 @@
  *   "not reconciled".
  * - **Possibly recorded twice.** Another receive overpayment, not the app's,
  *   on the same contact for the same total, dated within
- *   {@link RECEIPT_DUPLICATE_WINDOW_DAYS} days of an app receipt: perhaps the
+ *   {@link RECEIPT_DUPLICATE_WINDOW_DAYS} days of an app receipt. The contact
+ *   linked to the receipt's member counts as the receipt's too: a refresh never
+ *   changes the saved contact of a receipt that is used up, so one whose
+ *   contact was merged in Xero would be missed by it alone (ALP-1278). Perhaps the
  *   treasurer created one for the bank line instead of matching it. The app
  *   holds that document back from conversion and flags it. It is a likeness,
  *   not proof: finance checks it in Xero, and is never told to deduct credit
@@ -37,10 +40,16 @@ export interface ReceiptFindingDocument {
   bankReconciled: boolean | null;
 }
 
+/** An app receipt with the contact now linked to the member who holds its credit. */
+interface AppReceipt extends ReceiptFindingDocument {
+  appReceiptLot: { member: { xeroContactId: string | null } } | null;
+}
+
 /** Whether `other` looks like a second record of the app's `receipt`. */
-export function looksLikeReceiptDuplicate(receipt: ReceiptFindingDocument, other: ReceiptFindingDocument): boolean {
+function looksLikeReceiptDuplicate(receipt: AppReceipt, other: ReceiptFindingDocument): boolean {
   if (other.id === receipt.id || other.appReceiptMemberCreditId !== null || receipt.appReceiptMemberCreditId === null) return false;
-  if (other.kind !== "OVERPAYMENT" || other.xeroContactId !== receipt.xeroContactId || other.totalCents !== receipt.totalCents) return false;
+  if (other.kind !== "OVERPAYMENT" || other.totalCents !== receipt.totalCents) return false;
+  if (other.xeroContactId !== receipt.xeroContactId && other.xeroContactId !== receipt.appReceiptLot?.member.xeroContactId) return false;
   if (!receipt.documentDate || !other.documentDate) return true;
   const receiptOn = calendarDateOfDateOnlyInstant(receipt.documentDate);
   const otherOn = calendarDateOfDateOnlyInstant(other.documentDate);
@@ -63,7 +72,7 @@ export const RECEIPT_FINDING_SELECT = {
 /**
  * Of these documents, as the caller read them, the ids of those that look like
  * a second record of an app receipt on their contact. Reads the app's receipts
- * on the same contacts.
+ * saved on the same contacts, or whose member is linked to one of them.
  */
 export async function possibleReceiptDuplicateIds(
   db: Pick<Prisma.TransactionClient, "xeroCashCredit">,
@@ -72,9 +81,10 @@ export async function possibleReceiptDuplicateIds(
   const flagged = new Set<string>();
   const documents = read.filter((document) => document.appReceiptMemberCreditId === null && document.kind === "OVERPAYMENT");
   if (documents.length === 0) return flagged;
+  const onContacts = { in: [...new Set(documents.map((document) => document.xeroContactId))] };
   const receipts = await db.xeroCashCredit.findMany({
-    where: { appReceiptMemberCreditId: { not: null }, xeroContactId: { in: [...new Set(documents.map((document) => document.xeroContactId))] } },
-    select: RECEIPT_FINDING_SELECT,
+    where: { appReceiptMemberCreditId: { not: null }, OR: [{ xeroContactId: onContacts }, { appReceiptLot: { member: { xeroContactId: onContacts } } }] },
+    select: { ...RECEIPT_FINDING_SELECT, appReceiptLot: { select: { member: { select: { xeroContactId: true } } } } },
   });
   for (const document of documents) {
     if (receipts.some((receipt) => looksLikeReceiptDuplicate(receipt, document))) flagged.add(document.id);

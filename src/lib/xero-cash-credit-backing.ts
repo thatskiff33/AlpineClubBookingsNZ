@@ -58,7 +58,7 @@ export interface XeroCashCreditBacking {
   appReceipt: boolean;
   /** #5527: a member on this document's contact has a credit whose Xero receipt is not recorded yet. */
   receiptPendingOnContact: boolean;
-  /** #5527: not the app's, but on the same contact for the same total, near the date of one of its receipts. */
+  /** #5527: not the app's, but on the same contact (or its member's) for the same total, near the date of one of its receipts. */
   possibleReceiptDuplicate: boolean;
 }
 
@@ -335,7 +335,9 @@ const sliceStamp = (slices: readonly BackingSlice[]) =>
  * all found through the document's SAVED contact, so against a balance and
  * member judged by another contact they would be missed (ALP-1278,
  * `INV-PAY-173`). One read of the row is both checked and matched by, so a
- * refresh that commits during this read cannot come between the two.
+ * refresh that commits during this read cannot come between the two. One that
+ * moves a receipt meanwhile does not hide it: a receipt is also found by its
+ * member (`possibleReceiptDuplicateIds`).
  */
 export async function loadXeroCashCreditBacking(
   db: Prisma.TransactionClient,

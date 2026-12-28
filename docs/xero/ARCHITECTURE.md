@@ -6730,7 +6730,8 @@ the invoice stays short by that amount and no substitute credit note is minted.
 after a deduction (`APP_RECEIPT`), none on a contact with a receipt not yet
 stamped (`RECEIPT_PENDING`), and none for another overpayment on the contact
 with the same total dated within 14 days of a receipt
-(`POSSIBLE_RECEIPT_DUPLICATE`), which the queue flags without advising a
+(`POSSIBLE_RECEIPT_DUPLICATE`; the receipt's own contact, or the one now linked
+to its member, because a used-up receipt keeps the contact it was saved on), which the queue flags without advising a
 deduction. The refresh reads each receipt's reconciliation, open or spent in
 full (PAID), until it is reconciled, its bank transaction reads DELETED
 (`bankTransactionDeletedAt`, final) or 90 days pass; one Xero still says is

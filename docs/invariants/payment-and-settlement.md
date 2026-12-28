@@ -5273,7 +5273,8 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 - **Spent like converted credit** ([INV-PAY-167]); no income at the grant.
   Never converted, even after a deduction; finance resolves that in Xero.
 - **Flagged, not fixed**: a receipt unreconciled 30 days after its date; a
-  like overpayment on the contact, same total, within 14 days, held back.
+  like overpayment on its contact or its member's, same total, within 14 days,
+  held back.
 - Pinned by `xero-own-money-receipt.realdb.test.ts`,
   `xero-cash-credit-own-money-grant.realdb.test.ts`,
   `own-money-overpayment-payload.test.ts`, `member-credit.test.ts` and

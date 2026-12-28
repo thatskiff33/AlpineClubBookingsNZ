@@ -732,9 +732,9 @@ credit on a booking.
   the reference or the amount). Never create a new overpayment or receive
   money transaction for it: that would record the money twice. The page
   flags an app receipt Xero still shows unreconciled 30 days after its date,
-  and holds back and flags another overpayment on the same contact for the
-  same amount within 14 days of one, as possibly the same money recorded
-  twice. That is a likeness, not proof: check it in Xero, remove the
+  and holds back and flags another overpayment on the same contact, or on the
+  contact now linked to the same member, for the same amount within 14 days of
+  one, as possibly the same money recorded twice. That is a likeness, not proof: check it in Xero, remove the
   duplicate there if it is one, and do not deduct the member's credit for it.
   The app keeps checking a receipt after the member has spent it, and stops
   once it is reconciled, once its bank transaction is deleted in Xero, or 90
