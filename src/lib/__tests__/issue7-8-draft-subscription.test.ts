@@ -439,12 +439,11 @@ describe("Issue 7: Draft Booking Creation", () => {
 
     const data = await res.json();
     expect(data.status).toBe("DRAFT");
-    expect(data.draftExpiresAt).toBeDefined();
 
-    // Verify booking was created with DRAFT status
+    // Verify booking was created with DRAFT status and an expiry
     expect(mockTx.booking.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ status: "DRAFT" }),
+        data: expect.objectContaining({ status: "DRAFT", draftExpiresAt: expect.any(Date) }),
       })
     );
   });
@@ -742,6 +741,8 @@ describe("Issue 7: GET /api/bookings/drafts", () => {
         checkOut: new Date("2026-12-03"),
         finalPriceCents: 5000,
         draftExpiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000),
+        notes: null,
+        lodge: { id: "lodge-1", name: "Main Lodge" },
         guests: [],
       },
     ];

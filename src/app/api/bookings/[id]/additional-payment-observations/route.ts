@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { requireActiveSession } from "@/lib/session-guards";
 import { MAX_INVOICE_OBSERVATION_CURSOR_LENGTH } from "@/lib/booking-invoice-observation-cursor";
 import { readBookingOutstandingAction } from "@/app/(authenticated)/bookings/[id]/_lib/booking-detail-outstanding";

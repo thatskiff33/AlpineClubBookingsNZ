@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { isActionTokenFormat } from "@/lib/action-tokens";
 import { verifyAndCreateNonMemberJoin } from "@/lib/group-booking";

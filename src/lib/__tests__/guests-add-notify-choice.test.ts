@@ -15,6 +15,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
+import {
+  expectNoOfficerOnlyFields,
+  OFFICER_ONLY_BOOKING_VALUES,
+} from "@/lib/__tests__/support/officer-only-booking-fields";
+
 const mockTransaction = vi.fn();
 const mockMemberCount = vi.fn();
 const mockMemberFindUnique = vi.fn();
@@ -927,7 +932,7 @@ describe("POST /api/bookings/[id]/guests answers for the saved add, not for its 
       const res = await POST(guestsRequest({ guests: [NON_MEMBER_GUEST] }), params);
 
       expect(res.status).toBe(200);
-      expect((await res.json()).addedGuests).toHaveLength(1);
+      expect((await res.json()).booking.id).toBe("bk1");
     } finally {
       notices.loads.mockReset();
     }
@@ -939,5 +944,26 @@ describe("POST /api/bookings/[id]/guests answers for the saved add, not for its 
     const line = { err: expect.any(Error), bookingId: "bk1" };
     expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch member-guest add notifications");
     expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch family booking-add notifications");
+  });
+});
+
+describe("POST /api/bookings/[id]/guests reply (INV-LOCKOUT-066)", () => {
+  it("names the saved booking and carries no officer-only field", async () => {
+    const booking = makeBooking(OFFICER_ONLY_BOOKING_VALUES);
+    Object.assign(booking.guests[0], OFFICER_ONLY_BOOKING_VALUES);
+    Object.assign(booking.payment, OFFICER_ONLY_BOOKING_VALUES);
+    const tx = makeTx(booking);
+    tx.bookingGuest.create.mockImplementation(({ data }) =>
+      Promise.resolve({ ...OFFICER_ONLY_BOOKING_VALUES, id: "new-g", ...data }));
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
+
+    const res = await POST(guestsRequest({ guests: [NON_MEMBER_GUEST] }), params);
+
+    expect(res.status).toBe(200);
+    const reply = await res.json();
+    expect(reply.booking).toEqual({ id: "bk1", status: expect.any(String) });
+    expect(reply.priceDiffCents).toEqual(expect.any(Number));
+    expectNoOfficerOnlyFields(reply);
   });
 });
