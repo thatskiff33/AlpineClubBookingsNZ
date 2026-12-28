@@ -9076,7 +9076,7 @@ pass under their own key.
 | `lockMemberCreditLedger(memberId)` | first statement of the approval transaction, as every adjustment's |
 | Request re-read and status checks | under the member key |
 | `lockXeroCashCreditDocument(id)` | after them, the last key taken; shared with the receipt stamp |
-| Cap | under both keys: `loadXeroCashCreditBacking` reads every lot and slice on the document, whichever member holds it, the slices before and after the lots until both reads agree; a slice whose allocation was stamped after the read began counts as unallocated; approved and pending own-money grants are held back |
+| Cap | under both keys: `loadXeroCashCreditBacking` reads every lot and slice on the document, whichever member holds it, the slices and the holders before and after the lots until both reads of each agree; a slice whose allocation was stamped after the read began counts as unallocated; approved and pending own-money grants are held back, less deductions of their own credit, read again when a member merge may have committed under them |
 | Claim | the request's guarded PENDING -> APPROVED `updateMany`, then the backed lot; no Xero operation is queued |
 
 No global or lodge key (`INV-LOCK-001`): nothing here changes a booking or
@@ -9088,12 +9088,48 @@ lowers what the grant holds back (#5682), under the member key, and one whose
 Xero correction is queued frees nothing until it completes; the spend's stamp and the return's clear land after
 their Xero calls, so a stale read is either covered by the stamp-time rule or
 reads Xero low, which only refuses more. An officer's backed deduction
-(`reserveNotedCreditDeduction`, member key) only lowers it. A merge moves rows
-without changing the sum. Registered in `advisory-lock-guard.test.ts`'s scoped
+(`reserveNotedCreditDeduction`, member key) only lowers it. A merge moves the
+credit without changing the sum, but it takes only its two members' credit keys
+(`tryLockMemberCreditLedgers`), never the document's, so one that does not
+include the credited member can commit after the holders are read and before
+their lots are: hence the second read of the holders (ALP-1212), which finds
+the merged-away member gone.
+
+The earlier grants have the same gap. What was deducted from a grant's own
+credit is found by the grant's member, and a grant that a deduction on the
+document names stays in the reading after the contact is re-linked, so its
+member's key may not be held. A merge that takes that member away leaves their
+deductions unfound, and the advice to deduct is too high. A merge into that
+member can add another member's deduction to a reading that has not seen that
+member's grants or lots, and too little is held back from conversion. So the
+loader counts those members' credit rows before and after the deductions and
+then runs the same search for grants again. Any difference throws the reading
+away (`earlierOwnMoneyGrantsByDocument`). So does any other new grant, or new
+credit row of those members, which costs one more read. Both reads give up
+after three attempts, and the officer is asked to try again.
+
+The loader's other reads need no second look. The document's deductions, its
+marks and its possible receipt duplicates are found by document. A receipt
+still being recorded is found through the contact's member, but a merge leaves
+the merged-away member's contact linked to nobody, so the reading is the one
+after the merge.
+
+Every reader of the backing gets both checks: conversions, marks and named
+deductions, each at request and approval, the finance page, and the adjustment
+request lists (`member-credit.ts`). The finance page and the lists hold no key;
+when the reading gives up they still load, without the figures it gives.
+
+Registered in `advisory-lock-guard.test.ts`'s scoped
 inventory (`INV-LOCK-003` registers only global-key sites). Proved against real
 PostgreSQL by `xero-cash-credit-conversion-race.realdb.test.ts`: two approvals
 at once that fit, two that do not (one is refused, nothing is over-converted),
-and an approval that waits while another transaction holds the document key.
+and an approval that waits while another transaction holds the document key;
+and by `xero-cash-credit-holder-merge-race.realdb.test.ts`: a merge committing
+between the two reads, against an approval, a request and the finance page; the
+same merge refused while either of its members is being credited; a merge of an
+earlier grant's member, away and into, against a named deduction's approval, a
+conversion's and the finance page; and a merge at every attempt, which changes nothing of the
+request.
 
 **An own-money grant against a conversion.** All earlier own-money grants,
 including receipt grants, hold back their amount, less deductions of their own
@@ -9141,9 +9177,10 @@ changes. Order is member, then document (`INV-LOCK-002`), and no key is new.
 - **A refresh** takes no member key. Approval uses its own Xero reading.
 - **A member merge** try-locks both members' credit keys before it moves
   anything and holds them to commit; a busy key fails the attempt. So nothing of
-  the grant's own member moves under an approval or a withdrawal. Another holder
-  of the document's credit can be merged meanwhile, so one statement finds the
-  holders and their pending deductions. An approval that
+  the marked grant's own member moves under an approval or a withdrawal. Another
+  holder of the document's credit can be merged meanwhile, so one statement finds
+  the holders and their pending deductions, and the backing's holders and other
+  earlier grants are read again as a conversion's are (ALP-1212). An approval that
   waited on the merged-away member's key then finds the request on the other
   member and is refused, and the officer reviews it there.
 - **A booking's use of the document, or its return.** The use is stamped on its
@@ -9162,7 +9199,8 @@ real PostgreSQL a mark against a second approval, another mark, a deduction, a
 correction completing or cancelling, a conversion, another member's approval on
 the same document, and a refresh saved while the approval waits. A booking's use
 or return and a member merge are not raced there: they rest on the checks and
-keys above.
+keys above, and on the backing's own merge races in
+`xero-cash-credit-holder-merge-race.realdb.test.ts`.
 
 ## Deducting a duplicate by name: both members' keys, then the document's key (#5682)
 
@@ -9199,7 +9237,10 @@ then document (`INV-LOCK-002`), and no key is new.
   document key and judges the backing again.
 - **A member merge** try-locks both members' credit keys and holds them to
   commit. An approval that waited finds the grant or the request on another
-  member and is refused; the officer reviews it there.
+  member and is refused; the officer reviews it there. The member of another
+  earlier grant on the document may be neither of the two whose keys are held,
+  so a merge of theirs can commit during the check: the backing then reads the
+  grants again (ALP-1212), as for a conversion.
 - **No deadlock of waiting requests.** An ordinary deduction is never refused
   for a waiting named one, and any waiting request can be rejected. Two named
   ones can wait together after a merge, or when two holders ask at once: each
@@ -9225,7 +9266,9 @@ on real PostgreSQL against a second approval, a second request, its own request
 sent twice, a mark of the same grant, a mark of another grant on the same
 document, a conversion and an ordinary deduction, holds each key in turn, and
 moves the grant to another member while an approval waits. A booking's spend and
-a whole member merge are not raced against it; they hold the same member key.
+a merge of either member are not raced against it; they hold the same member
+key. A merge of another earlier grant's member is, in
+`xero-cash-credit-holder-merge-race.realdb.test.ts`.
 
 ## A member's own money as a Xero receipt: the owner's key, then the document's key (#5527)
 
