@@ -176,6 +176,12 @@ if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1") {
     "./src/lib/__tests__/support/realdb-file-serialisation"
   );
   serialiseRealdbFile();
+  const { protocolProofs } = await import("./src/lib/__tests__/helpers/race-proof-files");
+  const file = expect.getState().testPath?.replaceAll("\\", "/");
+  if (protocolProofs.some((proof) => file?.endsWith(`/${proof}`))) {
+    await import("./src/lib/__tests__/support/race-harness-env-guard");
+    await import("./src/lib/__tests__/support/race-harness-outbox-guard");
+  }
 }
 
 // #5407: the alert windows every test shares are cleared before each realdb

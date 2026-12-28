@@ -1,12 +1,8 @@
 /**
  * ONE pass-through `@/lib/stripe` double for the #1881 real-PostgreSQL harness.
  *
- * A `vi.mock` in a file the harness imports is registered for the whole
- * harness process, and the LAST file to register a factory for a module wins.
- * So every realdb file that doubles a Stripe call registers this same factory
- * (`stripeRaceDouble`) and installs its hooks on this one shared object: the
- * double behaves the same whichever file registered last, and every call no
- * case has hooked runs the REAL function.
+ * Each isolated file uses the same factory (`stripeRaceDouble`) and installs
+ * its own hooks. Calls without a hook still run the real function.
  */
 import type * as StripeModule from "@/lib/stripe";
 import { refundRequestStripeMetadata } from "@/lib/refund-slice-evidence";

@@ -1,3 +1,4 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "fs";
 import path from "path";
 
@@ -597,12 +598,6 @@ describe("fail-closed defaults", () => {
 });
 
 describe("real-Postgres over-budget race proof stays wired into CI (#2532)", () => {
-  // The race suite is `describe.skip` unless RUN_CONCURRENCY_RACE_TESTS=1, and
-  // it reaches CI ONLY because `concurrency-lock-races.realdb.test.ts` imports
-  // it — that harness file is what the workflow's race step actually runs.
-  // Delete the import and the money-safety proof silently stops executing while
-  // every suite still reports green. Same guard shape as the #2363 trigger
-  // proof in `booking-policy-exception-foundation.test.ts`.
   const raceTestPath = "src/lib/__tests__/ai-diagnostics-budget-race.realdb.test.ts";
 
   function repoFile(relativePath: string) {
@@ -611,15 +606,8 @@ describe("real-Postgres over-budget race proof stays wired into CI (#2532)", () 
     return readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
   }
 
-  it("is imported by the guarded hosted-PostgreSQL harness the CI step runs", () => {
-    const harness = repoFile("src/lib/__tests__/concurrency-lock-races.realdb.test.ts");
-    expect(harness).toContain('import "./ai-diagnostics-budget-race.realdb.test";');
-
-    const workflow = repoFile(".github/workflows/ci.yml");
-    expect(workflow).toContain(
-      "pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts",
-    );
-    expect(workflow).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
+  it("runs in a required PostgreSQL shard", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/ai-diagnostics-budget-race.realdb.test.ts");
   });
 
   it("keeps its opt-in + dedicated-loopback-database guards and its forced barrier", () => {
@@ -669,33 +657,14 @@ describe("real-Postgres over-budget race proof stays wired into CI (#2532)", () 
 });
 
 describe("real-Postgres read-only SEAM proof stays wired into CI (AID-8 F2)", () => {
-  // Exactly the #2532 budget-race guard shape, for the AID-7b seam proof
-  // (`ai-diagnostics-readonly-seam.realdb.test.ts`). That suite is `describe.skip`
-  // unless RUN_CONCURRENCY_RACE_TESTS=1, and it reaches CI ONLY because
-  // `concurrency-lock-races.realdb.test.ts` imports it. `review-findings-contracts`
-  // pins the WORKFLOW STEP that runs the concurrency harness, but nothing pinned the
-  // IMPORT EDGE: delete that one `import` line and the server-level proof (25006
-  // write-refusal, repeatable-read, statement_timeout) silently stops running while
-  // every suite still reports green. This is that missing pin.
   function repoFile(relativePath: string) {
     // Test helper: reads a fixed repo file under process.cwd(); the path is
     // test-controlled, not user input.
     return readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
   }
 
-  it("is imported by the guarded hosted-PostgreSQL harness the CI step runs", () => {
-    const harness = repoFile("src/lib/__tests__/concurrency-lock-races.realdb.test.ts");
-    expect(harness).toContain(
-      'import "./ai-diagnostics-readonly-seam.realdb.test";',
-    );
-
-    // And the harness itself is what the CI step runs, pinned alongside the
-    // budget-race guard above so both edges of the chain are covered.
-    const workflow = repoFile(".github/workflows/ci.yml");
-    expect(workflow).toContain(
-      "pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts",
-    );
-    expect(workflow).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
+  it("runs in a required PostgreSQL shard", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/ai-diagnostics-readonly-seam.realdb.test.ts");
   });
 
   it("keeps its opt-in + dedicated-loopback-database guards", () => {

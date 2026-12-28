@@ -29,8 +29,9 @@
  * total moved once, one note, nothing owed, even with the recovery runner replaying the same row mid-flight), a refund
  * Stripe refuses (still owed once, on its next key), and a row that cannot be written (the whole claim rolled back).
  *
- * Ordinary Vitest runs skip the whole file. `concurrency-lock-races.realdb.test.ts` imports it and
- * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own `race-alp921-` fixtures.
+ * Ordinary Vitest runs skip the whole file. A PostgreSQL shard runs it and
+ * `scripts/ci/kept-change-realdb.sh` names it; it owns and cleans its own
+ * `race-alp921-` fixtures.
  */
 import { NextRequest } from "next/server";
 import type { Prisma, PrismaClient } from "@prisma/client";

@@ -20,8 +20,7 @@
  * onto W's row, and then decides which call returns first.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-4356-` fixtures.
  *
  * Review F1 case (a): a PARTIAL invoice repair's claim (`runWithClaimedOriginal`,

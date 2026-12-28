@@ -125,7 +125,6 @@ describe("deployment image contracts", () => {
     const required = new Set([
       "migration-drift/postgres",
       "migration-drift/concurrency-race-postgres",
-      "advisory-lock-races/concurrency-race-postgres",
       "data-migration-verification/postgres",
       "realdb-all/concurrency-race-postgres",
     ]);
@@ -840,7 +839,7 @@ describe("deployment image contracts", () => {
         "run: node scripts/ci/run-budget-gate.mjs",
         "run: pnpm run db:generate",
         "run: pnpm exec knip",
-        'run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build" --job "Advisory-lock race protocol"',
+        'run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build"',
       ]) {
         expect(verify, `verify no longer runs \`${step}\``).toContain(step);
       }

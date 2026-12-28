@@ -16,11 +16,9 @@
  *   it holds.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-4131-` fixtures. No Stripe call is made: refunds go through the
- * harness's one shared `@/lib/stripe` double
- * (`support/stripe-race-double.ts`).
+ * harness's one shared `@/lib/stripe` double (`support/stripe-race-double.ts`).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";

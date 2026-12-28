@@ -32,10 +32,9 @@
  * what is still owed.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it cleans its own
- * uniquely-namespaced `race-5288-` fixtures and restores the module settings
- * it changes.
+ * loopback PostgreSQL the shard provisions (#1881); it cleans its own
+ * uniquely-namespaced `race-5288-` fixtures and restores the module settings it
+ * changes.
  */
 import { Role, type PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -645,7 +644,7 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     taxRendering = await import("@/lib/xero-tax-rendering");
     appliedCreditState = await import("@/lib/xero-applied-credit-ledger-state");
     const queue = editSettlement.queueXeroBookingEditSettlement;
-    // Pass-through: the harness imports every suite into one process.
+    // Pass through calls unless the current case installs a double.
     const spy = vi.spyOn(editSettlement, "queueXeroBookingEditSettlement").mockImplementation((input) => {
       const pending = queue(input);
       if (input.bookingId === BOOKING_ID) pendingXeroWork.push(pending);

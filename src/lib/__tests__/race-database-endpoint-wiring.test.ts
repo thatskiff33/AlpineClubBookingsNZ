@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { jobBlock, RACE_PROTOCOL_JOB_ID, RACE_PROTOCOL_STEP_NAME, stepBlock } from "./helpers/ci-workflow";
+import { jobBlock, stepBlock } from "./helpers/ci-workflow";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 
 const workflow = readFileSync(resolve(process.cwd(), ".github/workflows/ci.yml"), "utf8");
@@ -10,9 +10,7 @@ const endpointStepName = "Resolve dedicated race database endpoint";
 const endpoint = "postgresql://postgres:postgres@127.0.0.1:${{ job.services.concurrency-race-postgres.ports[5432] }}/concurrency_race_1881";
 
 // INV-SSOT-001: resolve once, validate before any writer, then inherit the URL.
-// Every job that stands up the dedicated race service gets the same guard (#4458
-// added `realdb-all`, the second; #5672 added the protocol's own job, the third).
-describe.each(["migration-drift", RACE_PROTOCOL_JOB_ID, "realdb-all"])("dedicated CI race database endpoint in %s (#4238)", (jobId) => {
+describe.each(["migration-drift", "realdb-all"])("dedicated CI race database endpoint in %s (#4238)", (jobId) => {
   const raceJob = jobBlock(workflow, jobId);
   const endpointStep = stepBlock(raceJob, endpointStepName);
 
@@ -46,22 +44,6 @@ describe("dedicated CI race database endpoint (#4238)", () => {
     const migration = stepBlock(job, "Migrate dedicated advisory-lock race database");
     expect(job.indexOf(endpointStepName)).toBeLessThan(job.indexOf("Migrate dedicated advisory-lock race database"));
     expect(migration).toContain("DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}");
-    // #5672: the protocol file's own step moved to its own job; it is pinned in
-    // `race-protocol-ci-job.test.ts`, and must NOT also be here (it would run twice
-    // in the one required check and lengthen the job the move shortened).
-    expect(stepBlock(job, RACE_PROTOCOL_STEP_NAME)).toBe("");
-    for (const name of [
-      "Test member-merge shared-double races against dedicated PostgreSQL",
-      "Test page-content delete race against dedicated PostgreSQL",
-      "Prove the SELECT-only diagnostics role against dedicated PostgreSQL",
-    ]) {
-      const step = stepBlock(job, name);
-      expect(step).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
-      expect(step).toContain("run: pnpm exec vitest run");
-      expect(step).not.toContain("CONCURRENCY_RACE_DATABASE_URL:");
-      expect(step).not.toMatch(/\n\s+if:/);
-      expect(job.indexOf(name)).toBeGreaterThan(job.indexOf("Migrate dedicated advisory-lock race database"));
-    }
     expect(stepBlock(job, "Back-post a seeded booking history and require the census gate")).toContain(
       'run: bash scripts/booking-ledger-seed-gate.sh "${CONCURRENCY_RACE_DATABASE_URL}_ledger_history"',
     );

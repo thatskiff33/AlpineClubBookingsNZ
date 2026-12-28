@@ -24,8 +24,7 @@
  *     over-capacity past night waits for the officer's confirmation.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it cleans its own
  * uniquely-namespaced `race-3750-` fixtures.
  */
 import { Role, type PrismaClient } from "@prisma/client";

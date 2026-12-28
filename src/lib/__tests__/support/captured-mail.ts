@@ -10,8 +10,7 @@ export interface CapturedEmail {
 /**
  * An installation cleared to send, whose mail server is `sent`: for a
  * PostgreSQL suite that must see an email go out, where the disposable
- * database declares no environment role and every send is withheld. Spies, not
- * module mocks, because the race harness runs every suite in one process.
+ * database declares no environment role and every send is withheld.
  *
  * `failNext()` makes the server refuse the next message. `restore()` waits for
  * the sends still running first, so a door's un-awaited email cannot land in a

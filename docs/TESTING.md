@@ -368,16 +368,9 @@ The browser accessibility fixture contract (`pnpm run test:e2e:a11y-fixture`)
 runs as a step inside the required `Playwright E2E` job, before shard 1
 ([where and why](E2E_PLAYWRIGHT.md#accessibility-and-mobile-checks-4466)).
 
-The required `Migration drift check` also runs the opt-in PostgreSQL race
-proofs, except the advisory-lock race protocol itself
-(`concurrency-lock-races.realdb.test.ts`), which has the job `Advisory-lock race
-protocol` (`advisory-lock-races`, #5672) so it runs in parallel with the drift
-job. That job blocks a merge through `verify`'s poll (`--job`), never a status
-context of its own; `race-protocol-ci-job.test.ts` fails when it is skipped,
-conditional, advisory, not named by `verify`, or without its own race service.
-It is the only job that runs that file (ALP-1137), and its last step fails if
-the file did not run or skipped a test.
-Each of the two jobs has a dedicated service that binds only to loopback, and
+Each race proof runs once, in a required PostgreSQL shard (#5679). The
+`Migration drift check` job keeps a separate service for the ledger seed gate.
+Each service binds only to loopback, and
 Docker selects an available host port from 55442–65535 rather than requiring
 port 55442 to be free. The workflow validates the resolved URL with the existing
 race-database guard before migration, then shares it through
@@ -1336,17 +1329,16 @@ the **whole** suite — wrapped invocations included, which is why the canary's
 job has no `actions/checkout` step with `fetch-depth: 0`. A job that runs only
 **targeted** files (`pnpm exec vitest run <path>`) needs full history only when one of
 those files reads the repository's own history, which is why
-`data-migration-verification`, `advisory-lock-races` and `realdb-all` are correct
+`data-migration-verification` and `realdb-all` are correct
 checking out shallow. A `realdb-all` shard hands Vitest a shell array, which the
 gate accepts only when that step fills it from `scripts/ci/realdb-files.mjs`,
 stops if it is empty and does nothing else; it then reads every file on that
 list. Any other array counts as the whole suite (ALP-1232).
 
 The gate reads only the files a step names, not what they import or start.
-`race-protocol-ci-job.test.ts` (ALP-1228) and `realdb-ci-coverage-census.test.ts`
-(ALP-1232) go further for the last two of those jobs: they fail when a step runs
+`realdb-ci-coverage-census.test.ts` (ALP-1232) goes further for the shards: it fails when a step runs
 git, or when a suite, a test file it imports, or a script under `scripts/` or
-`prisma/` that it starts calls git. Neither follows anything else a suite or a
+`prisma/` that it starts calls git. It does not follow anything else a suite or a
 script imports (a test helper, application code), a script a step runs, or a
 shell script.
 
@@ -2294,9 +2286,7 @@ the run, and their cause is not established, so leave the entries in place.
 
 ## The shared race harness: declare the environment role per suite, and put it back
 
-The real-PostgreSQL race harness (`concurrency-lock-races.realdb.test.ts`)
-imports about 180 suites into one vitest file, so whatever one suite leaves in
-`process.env` is there for every suite after it. A suite that drives a Xero or
+Each race file runs in its own process. A suite that drives a Xero or
 email path should still say what installation it is (`INV-CONFIG-003`): left
 unset, the role resolves UNKNOWN and the containment gates refuse, which is the
 safe default and the wrong premise for a disposable test database.
@@ -2313,14 +2303,12 @@ too. The helper accepts only `non-production`: a shared harness never
 declares itself the live site, and never weakens the production containment
 gate to make a suite pass.
 
-The harness checks this for every suite at once (#4107). It imports
-`src/lib/__tests__/support/race-harness-env-guard.ts` first, which snapshots
-`process.env` before any suite's hooks run, and its `afterAll` runs last. A
+For the former protocol group, `vitest.setup.ts` loads
+`src/lib/__tests__/support/race-harness-env-guard.ts` before each file (#4107).
+It snapshots `process.env` before the hooks run and checks after teardown. A
 variable left changed, added or removed by any suite fails the run, naming the
 variable. The one exemption is `DATABASE_URL` pointed at the race database,
-which every suite sets on purpose. It checks the end state, so a later
-suite's blanket restore could hide an earlier leak: put back only the variable
-your suite changed.
+which suites set on purpose. Restore only what your suite changed.
 
 The shared database has the same ownership rule for Xero work (#4234).
 `support/race-harness-outbox-guard.ts` checks after all suite teardown that no
@@ -2348,13 +2336,8 @@ collecting modification ids for teardown, then restores the forwarding spy.
 A Prisma client a suite builds for itself must be wrapped where it is built
 (ALP-1096): `releaseOnDisconnect(new PrismaClient({ … }))`, from
 `src/lib/__tests__/support/release-on-disconnect.ts`, and disconnected in the
-suite's teardown. `$disconnect()` alone does not free a client, and a suite's
-variables live until the whole harness ends, so the unwrapped clients of about
-60 suites once took the process to 3.9 GB, close to Node's default heap limit
-on a CI runner.
-Wrapped, a full run ends with about 0.5 GB. The wrapper lets the client go once
-it has disconnected, and throws if the suite uses it after that.
-`race-harness-client-release.test.ts` names any imported suite that builds a
+suite's teardown. The wrapper drops the client after disconnect and refuses
+later use. `race-harness-client-release.test.ts` names any former protocol suite that builds a
 client without it. The app's own client, `@/lib/prisma`, is shared and stays as
 it is.
 
@@ -2401,44 +2384,32 @@ take as long as running them one after another. Inside one file the old rules
 still apply: a suite owns its own fixtures and queued work.
 
 CI runs these files in the `realdb-all` job (#4458), split into four shards,
-`Real-PostgreSQL suites (1/4)` to `(4/4)` (#5670). One file is not in a shard:
-the race protocol, `concurrency-lock-races.realdb.test.ts`, has a required job
-of its own, and running it twice made one shard twice as long as the others
-(ALP-1137). The suites it imports still run in the shards as files. Each shard has
-its own Postgres service and runs its share in one `vitest run`, with
+`Real-PostgreSQL suites (1/4)` to `(4/4)` (#5670). Each shard runs one
+`vitest run` with isolated file workers, its own PostgreSQL service and
 `RUN_CONCURRENCY_RACE_TESTS=1`. The shards block a merge through the required
 `verify` check, whose same-attempt poll fails unless every shard succeeded
 (#4907); a failed, cancelled, timed-out, skipped or missing shard fails it. No
 shard is a branch-protection context of its own.
 The file list is `scripts/ci/realdb-files.mjs`: every `*.realdb.test.*` file
 under `src/` minus `scripts/ci/realdb-quarantine.txt`, which names a suite that
-is red for a known reason, or cannot share the process, with its issue or PR,
-and minus that script's `OWN_JOB_FILES`, which names each file that a required
-job of its own runs, with the job. `--shard <i>/<n>` prints one shard's share:
+cannot run there, with its issue or PR. `--shard <i>/<n>` prints one share:
 the sorted list dealt round-robin, so every file on the list runs in exactly one
 shard. Add a realdb file and it joins a shard with no edit. The shards check out
 one commit, so a realdb suite may not read this repository's git history: the
 census below fails when one calls git (ALP-1232).
-`realdb-ci-coverage-census.test.ts` fails when a file is not in exactly one of a
-shard, the quarantine and `OWN_JOB_FILES`; when an own-job entry's job does not
-run its file, does not check that it ran, or is not required by `verify`; when a
-suite the race protocol imports is in no shard; when the `realdb-all` job stops
-setting `RUN_CONCURRENCY_RACE_TESTS=1`, when any job `needs:` it or it gains a
-job-level `if:` or `needs:`, or when anything but `verify`'s poll names it. Each
+`race-protocol-ci-job.test.ts` pins the former named and imported files to the
+list independently of discovery. The protocol file now runs only its own tests.
+`realdb-ci-coverage-census.test.ts` rejects suites imported by another realdb
+file, missing or duplicate placements, and changes that bypass the gate. Each
 shard points `DATA_MIGRATION_VERIFICATION_DATABASE_URL` at its race service
 (those three suites create scratch databases of their own), and its last step,
 `scripts/ci/check-realdb-ran.mjs --shard <i>/<n>`, reads Vitest's JSON report
 and fails when a file on that shard's list is missing from it, passed no test,
-or skipped any: a suite whose gate is unset skips green otherwise. The protocol
-job's last step is the same script with `--job advisory-lock-races`. The seed suite
+or skipped any: a suite whose gate is unset skips green otherwise. The seed suite
 (`booking-ledger-history-seed`) is quarantined because
-`scripts/booking-ledger-seed-gate.sh` runs it against a database of its own. The
-per-file steps in `migration-drift` and `data-migration-verification` stay:
-they report sooner than the shards. A flaky suite now blocks every
-pull request, so quarantine it with its issue rather than loosening the no-skip
-check. If the race harness (`concurrency-lock-races.realdb.test.ts`) imports the
-suite, also remove that import, from the harness or from the suite it is reached
-through: the census fails while the harness runs a suite that no shard does.
+`scripts/booking-ledger-seed-gate.sh` runs it against a database of its own.
+The three separate data-migration checks are unchanged. Do not quarantine a
+race proof or import another test file to register it.
 
 ### A whole-club billing preview names every suite's members
 

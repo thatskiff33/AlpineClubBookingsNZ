@@ -16,9 +16,8 @@
  *   refund gets a note.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-1160-`
- * fixtures. No Stripe or Xero call is made.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-1160-` fixtures. No Stripe or Xero call is made.
  */
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

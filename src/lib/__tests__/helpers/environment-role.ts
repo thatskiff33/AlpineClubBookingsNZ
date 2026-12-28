@@ -59,9 +59,8 @@ import { resolveEnvironmentRole, type EnvironmentRole } from "@/lib/environment-
  *
  * Uses `vi.stubEnv`, so it is undone by `vi.unstubAllEnvs()` and by vitest's own
  * teardown at the end of the FILE. A separate test file therefore cannot leak a
- * production declaration into the next one — but the race harness imports some
- * forty suites into one file, where nothing undoes it until all of them have
- * run (#4107): there, use {@link declareEnvironmentRoleForSuite}.
+ * production declaration into the next one. Within a file, use
+ * {@link declareEnvironmentRoleForSuite} for suite-level restoration (#4107).
  * Call it in `beforeEach`, AFTER any `vi.unstubAllEnvs()` the suite already does.
  */
 export function declareEnvironmentRole(
@@ -82,8 +81,7 @@ export interface SuiteEnvironmentRoleDeclaration {
  * Declare the role for ONE suite of a shared harness, and get back the means to
  * undo exactly that (#4013).
  *
- * The real-PostgreSQL race harness imports some forty suites into one file
- * (`concurrency-lock-races.realdb.test.ts`), so "the next file" never comes:
+ * Within a file,
  * a declaration made in one suite's `beforeAll` is still there for every suite
  * after it. {@link declareEnvironmentRole} is the wrong tool there twice over —
  * nothing unstubs it until the whole file ends, and `vi.unstubAllEnvs()` would

@@ -25,9 +25,8 @@
  * instead, whether or not the nightly cleanup has switched the link off.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-4051-`
- * fixtures. No Stripe or Xero call is made.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-4051-` fixtures. No Stripe or Xero call is made.
  */
 import type Stripe from "stripe";
 import { NextRequest } from "next/server";

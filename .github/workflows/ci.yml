@@ -888,7 +888,7 @@ jobs:
     timeout-minutes: 130
     permissions:
       contents: read
-      actions: read # poll this run attempt's shard, typecheck, lint, build, real-PostgreSQL and race-protocol jobs
+      actions: read # poll this run attempt's shard, typecheck, lint, build, real-PostgreSQL jobs
       # The concurrency-declaration gate fetches the CURRENT PR body from the
       # pulls API so a body edit can flip the check green on a plain re-run.
       pull-requests: read
@@ -1205,8 +1205,7 @@ jobs:
       # shards, the three jobs `verify` used to run in series, and (#4907,
       # owner decision 11 Nov 2026) the real-PostgreSQL suites in the four
       # `realdb-all` shards (#5670: `--matrix`, held to the gate's one shard
-      # count, `EXPECTED_SHARD_COUNT`, which the unit shards share), and the
-      # advisory-lock race protocol, which only its own job runs (#5672, `--job`).
+      # count, `EXPECTED_SHARD_COUNT`, which the unit shards share).
       # The script refuses absent, duplicate, skipped and failed jobs and a shard
       # number or count that does not belong; it fails at once on the first
       # failure, and times out rather than making `verify` vacuously green.
@@ -1219,10 +1218,10 @@ jobs:
       # each job at its own limit and the gate fails at once on that result,
       # so the wait only fires for a job that never gets a runner. `require-test-shards.test.mjs`
       # pins the run allowance to the jobs' limits and this job's timeout.
-      - name: Require the unit-test shards, typecheck, lint, build, real-PostgreSQL suites and race protocol to pass
+      - name: Require the unit-test shards, typecheck, lint, build and real-PostgreSQL suites to pass
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build" --job "Advisory-lock race protocol"
+        run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build"
 
       # #3432: deliberately LAST. Keep the detailed base-selection contract
       # above beside the full-history checkout it depends on; placing this
@@ -1247,11 +1246,6 @@ jobs:
   migration-drift:
     name: Migration drift check
     runs-on: ubuntu-26.04
-    # #2672 raised this from 15: this job also hosts every opt-in real-Postgres
-    # lock harness, and the member-merge shared-double suite added below drives
-    # ten real merge/writer interleavings whose own describe budget is 120s each.
-    # #5672 moved the advisory-lock race protocol out to its own job; the limit
-    # is unchanged, not re-measured.
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1405,9 +1399,7 @@ jobs:
       - name: Generate Prisma client
         run: pnpm run db:generate
 
-      # #1881: never let the opt-in real-Postgres lock harness silently skip in
-      # CI. It uses a separate loopback-only service/database and the harness's
-      # high-port + dedicated-name guard remains enforced.
+      # The ledger seed gate still needs a validated, disposable endpoint.
       - name: Resolve dedicated race database endpoint
         env:
           CONCURRENCY_RACE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:${{ job.services.concurrency-race-postgres.ports[5432] }}/concurrency_race_1881
@@ -1419,133 +1411,6 @@ jobs:
         env:
           DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}
         run: pnpm exec prisma migrate deploy
-
-      # #5672: the advisory-lock race protocol itself
-      # (`concurrency-lock-races.realdb.test.ts`, 8.9 of this job's 11.7
-      # minutes) runs in the job `advisory-lock-races` below, in parallel with
-      # this one. Every race suite from here on stays in this job.
-
-      # #2672: the member-merge partner-share safety case is a set of claims
-      # about PostgreSQL itself — that a widened lodge derivation really makes a
-      # concurrent `adminShiftBookingDates` queue on merge's capacity key, and
-      # that `BookingGuest.memberId`'s FK really fences a guest-row insert behind
-      # merge's `Member … FOR UPDATE`. A mock can pin the SHAPE of those queries
-      # and the EXISTENCE of the refusal; only this suite can pin the behaviour.
-      # It self-skips without the env vars (same #1881 harness, on the race
-      # database migrated above), so it MUST stay wired or the whole proof silently
-      # becomes a no-op — `review-findings-contracts.test.ts` fails if it goes
-      # missing. Its describe carries a 120s per-test budget of its own, so no
-      # --testTimeout override is needed here.
-      - name: Test member-merge shared-double races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-merge-shared-double-races.realdb.test.ts
-
-      # #4823: member merge takes its Payment rows last and NOWAIT, because
-      # lock(1) writers take a booking's Payment and booking rows in both orders.
-      # Whether that leaves a wait-for cycle is a claim about PostgreSQL itself:
-      # a mock pins the statement, only this suite shows a card settle and the
-      # edit-door order racing a merge, in both orders, with no deadlock. It
-      # self-skips without the env vars (same #1881 harness and database), so
-      # `review-findings-contracts.test.ts` fails if this step goes missing.
-      - name: Test member-merge Payment row races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-merge-payment-row-races.realdb.test.ts
-
-      # #4840: a manual settle and an edit review's closure take the booking row
-      # before they name their officer (on the Payment row, in the task's claim),
-      # because member merge holds booking rows and then takes Member FOR UPDATE. Whether that leaves a wait-for cycle is a claim
-      # about PostgreSQL itself, which only this suite shows, in both orders. It
-      # self-skips without the env vars (same #1881 harness and database), so
-      # `review-findings-contracts.test.ts` fails if this step goes missing.
-      - name: Test member-merge officer settle races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-merge-officer-settle-races.realdb.test.ts
-
-      # #4853: a policy-exception approval on an existing booking takes the
-      # booking row before its claim, as the change-request approval does (#4845).
-      # Self-skips without the env vars; `review-findings-contracts.test.ts` pins it.
-      - name: Test member-merge policy-exception races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-merge-policy-exception-races.realdb.test.ts
-
-      # #4845: a locked-period change-request approval takes the booking row
-      # before its claim names the officer and holds the request row member merge
-      # re-points. Only this suite shows PostgreSQL forms no wait-for cycle, for
-      # both cycles in both orders. It self-skips without the env vars (same
-      # #1881 harness and database), so `review-findings-contracts.test.ts` fails
-      # if this step goes missing.
-      - name: Test member-merge change-request races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-merge-change-request-races.realdb.test.ts
-
-      # #4850: member hard-delete locks the booking rows naming the member before
-      # its Member-row fence, the order the settle and the review closure take.
-      # Only this suite shows PostgreSQL forms no wait-for cycle, in both orders.
-      # It self-skips without the env vars (same #1881 harness and database), so
-      # `review-findings-contracts.test.ts` fails if this step goes missing.
-      - name: Test member hard-delete officer races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-delete-officer-races.realdb.test.ts
-      # #4857: a held booking-request approval takes the held booking's row
-      # before its claim and guest swap, whose member links take Member key
-      # shares that member merge locks FOR UPDATE after holding booking rows.
-      # Only this suite shows PostgreSQL forms no wait-for cycle, in both orders.
-      # It self-skips without the env vars (same #1881 harness and database), so
-      # `review-findings-contracts.test.ts` fails if this step goes missing.
-      - name: Test member-merge booking-request races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-merge-booking-request-races.realdb.test.ts
-      # #4855: member merge never waits for a Member row while holding another,
-      # and refuses with a 409 when a row still names the duplicate under its
-      # Member rows. Only this suite shows an officer who is the duplicate,
-      # racing the merge with no booking row between them, forms no wait-for
-      # cycle and keeps what it recorded. It self-skips without the env vars
-      # (same #1881 harness and database), so `review-findings-contracts.test.ts`
-      # fails if this step goes missing.
-      - name: Test member-merge loser-officer races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-merge-loser-officer-races.realdb.test.ts
-      # #4876: member merge rolls back every row it has re-pointed before it
-      # waits for a Member row, so a writer that already holds a participant's
-      # key share and then needs one of those rows cannot deadlock it. Only
-      # this suite shows that on PostgreSQL. It self-skips without the env vars
-      # (same #1881 harness and database), so `review-findings-contracts.test.ts`
-      # fails if this step goes missing.
-      - name: Test member-merge moved-row races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-merge-moved-row-races.realdb.test.ts
-      # #4860: member merge try-locks the duplicate's captured bookings inside
-      # the attempt and, on a shortfall, rolls that attempt back before waiting
-      # for the one busy booking. Only this suite shows PostgreSQL forms no
-      # wait-for cycle with a writer that holds one of those bookings and then
-      # updates the other, and that the old crossed order still deadlocks once
-      # merge is taken out of it. It self-skips without the env vars (same
-      # #1881 harness and database), so `review-findings-contracts.test.ts`
-      # fails if this step goes missing.
-      - name: Test member-merge booking-row races against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-merge-booking-row-races.realdb.test.ts
-      # #4929: every caller-held-lock bed writer asks pg_locks whether its
-      # caller holds the global and lodge keys. Only this suite shows the probe
-      # matches the per-lodge key's real pg_locks layout (signed bigint halves),
-      # rejects another backend, a committed transaction and a shared lock, and
-      # that reconcile refuses without each tier. It self-skips without the env
-      # vars (same #1881 harness and database), so
-      # `review-findings-contracts.test.ts` fails if this step goes missing.
-      - name: Test bed-allocation caller-held lock checks against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/bed-allocation-lock-held.realdb.test.ts
 
       # #3583: the booking ledger's cut-over gate, run the way the owner runs it
       # (docs/MAINTENANCE.md) over a seeded history: booking histories made by
@@ -1559,101 +1424,6 @@ jobs:
       # `booking-ledger-realdb-wiring.test.ts` fails if this step goes missing.
       - name: Back-post a seeded booking history and require the census gate
         run: bash scripts/booking-ledger-seed-gate.sh "${CONCURRENCY_RACE_DATABASE_URL}_ledger_history"
-
-      # #3852: the page-content DELETE under a concurrent edit and a second delete.
-      # The mocked route test can show a P2025 is mapped to 404, not that
-      # PostgreSQL raises one for the loser, nor that `DELETE ... RETURNING` hands
-      # back the row a concurrent UPDATE left. Its own step because it mocks the
-      # session guard, which the suites imported by the lock-race file forbid. It
-      # self-skips without the env vars, so this step MUST stay wired —
-      # `review-findings-contracts.test.ts` fails if it goes missing.
-      - name: Test page-content delete race against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/page-content-delete-race.realdb.test.ts
-
-      # #2374 (AID-5): PROVE the dedicated SELECT-only AI Diagnostics database
-      # role cannot write, cannot run DDL, cannot create a TEMP table, cannot read
-      # the encrypted credential store, and is cancelled at its statement timeout.
-      # ADR-007's claims are all claims about PostgreSQL's own behaviour, so a mock
-      # cannot establish any of them. The suite provisions the role by running the
-      # SHIPPED statements from `provision-role.ts` against the already-migrated
-      # race database above, then connects AS that role. It gets its own step (and
-      # its own vitest process) because it provisions/drops a cluster role and
-      # revokes `TEMPORARY ... FROM PUBLIC` for the duration of its run. It
-      # describe.skip's itself without the env vars, so this step MUST stay wired —
-      # `review-findings-contracts.test.ts` fails if it goes missing.
-      - name: Prove the SELECT-only diagnostics role against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/ai-diagnostics-select-only-role.realdb.test.ts
-
-      # #4453: PROVE the least-privilege database roles. The application role must
-      # not UPDATE or DELETE a ledger line or an audit row by any route, every
-      # migration must run as the migration role, and pg_dump and the restore
-      # paths must still work — all claims about PostgreSQL's own privilege checks,
-      # so only a real server can establish them. The suite provisions the roles
-      # with the SHIPPED statements and CLI in scratch databases of its own (roles
-      # are cluster-global, so each run carries a random prefix and drops them),
-      # and needs pg_dump and psql, taken from the service's image (#5193). A
-      # required step, like the diagnostics proof above, so a broken grant
-      # blocks the merge; the realdb-all job runs the same file too. It
-      # describe.skip's itself without the env vars, so this step MUST stay wired —
-      # `review-findings-contracts.test.ts` fails if it goes missing.
-      - name: Prove the least-privilege database roles against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/database-roles.realdb.test.ts
-
-      # #4513: PROVE the member-money journal's database enforcement. The
-      # verifier pins each constraint, trigger and unique index as the catalog's
-      # own deparsed text, which only a real PostgreSQL produces, and the
-      # journal's refusals (sealed batches, balance, immutability, grants) are
-      # PostgreSQL's behaviour, not code a mock can run. The suite applies the
-      # shipped migration in a scratch database of its own on the race service
-      # and drops it afterwards. A required step, like the roles proof above;
-      # the realdb-all job runs the same file too. It describe.skip's
-      # itself without the env vars, so this step MUST stay wired —
-      # `review-findings-contracts.test.ts` fails if it goes missing.
-      - name: Prove the member-money journal's enforcement against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-money-journal.realdb.test.ts
-
-      # #4626 (Ledger M3a): the posting command against real PostgreSQL, as the
-      # INSERT/SELECT-only application role. Only the journal's deferred
-      # checks can say whether a built batch really commits, and replay and
-      # the concurrent-poster race are PostgreSQL behaviour, not code a mock
-      # can run. Same shape as the step above: a scratch database of its own,
-      # required, and the realdb-all job runs the file too. It
-      # describe.skip's itself without the env vars, so this step MUST stay
-      # wired — `review-findings-contracts.test.ts` fails if it goes missing.
-      - name: Prove the member-money posting command against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-money-posting.realdb.test.ts
-
-      # #4691 (Ledger M4a): applications, caps and refund reservations against
-      # real PostgreSQL, as the INSERT/SELECT-only application role. The caps,
-      # the Payment-row queue and the database backstops are PostgreSQL
-      # behaviour. Same shape as the step above. It describe.skip's itself
-      # without the env vars, so this step MUST stay wired —
-      # `review-findings-contracts.test.ts` fails if it goes missing.
-      - name: Prove the member-money application engine against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-money-applications.realdb.test.ts
-
-      # #4525 (Ledger M13): the primary invoice's export manifest against real
-      # PostgreSQL, as the INSERT/SELECT-only application role. Immutability,
-      # the coverage keys and the deferred coverage-total check are PostgreSQL
-      # behaviour. Same shape as the step above. It describe.skip's itself
-      # without the env vars, so this step MUST stay wired —
-      # `review-findings-contracts.test.ts` fails if it goes missing.
-      - name: Prove the member-money export manifest against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/member-money-export-manifest.realdb.test.ts
 
       # E8 (#1934): real-Postgres behavior of the member-grouping cutover
       # migration (legacy-rule deactivation, shape-dedupe, backfill, mode seed,
@@ -1728,132 +1498,6 @@ jobs:
       - name: Check partial indexes match the manifest
         if: steps.scope.outputs.needed != 'false'
         run: bash scripts/check-partial-indexes.sh
-
-  # #5672: the advisory-lock race protocol, in a job of its own. One vitest
-  # file (`concurrency-lock-races.realdb.test.ts`, which imports about 180
-  # suites in one process) took 8.9 of `migration-drift`'s 11.7 minutes (median
-  # of 7 PR runs, 2 Dec 2026), so the job that carried it was the longest in CI.
-  # Only that step moved: it runs here against a race service of its own, in
-  # parallel with `migration-drift`, which keeps every other race suite and all
-  # of its drift checks (and its name and required status). The other race
-  # suites stay put because they take little time next to this one, so moving
-  # them too would only add them to the longest job. A suite from there that
-  # runs long enough to matter can move here, or to a job like this, on
-  # measured times.
-  #
-  # The protocol runs on every pull request and push: there is no change-scope
-  # step here, as there was none in `migration-drift` (a proof that imports app
-  # code must run on every change, #4433).
-  #
-  # This job is the only one that runs the file (ALP-1137). The real-PostgreSQL
-  # shards ran it too, which made shard 3 twice as long as the others and had it
-  # cancelled at its limit; `OWN_JOB_FILES` in `scripts/ci/realdb-files.mjs` now
-  # leaves it out of them. The suites it imports still run on their own in the
-  # shards. The last step fails the job when the file did not run or skipped any
-  # test, as the shards' last step does, so an unset gate cannot read as green;
-  # `realdb-ci-coverage-census.test.ts` fails if the list and this job part.
-  #
-  # BLOCKING through `verify`, as the real-PostgreSQL shards are (#4907): no
-  # status context of its own and no branch-protection change. `verify`'s
-  # same-attempt poll requires this job by its `name:` (`--job`) and fails on
-  # any result but success, a skip, a cancellation, a timeout or a missing job
-  # included. So this job never has a job-level condition, a `needs:` or an
-  # advisory flag, and no job names it in `needs:`;
-  # `race-protocol-ci-job.test.ts` pins all of it, and
-  # `require-test-shards.test.mjs` pins the poll's behaviour. Through `verify`
-  # it also gates the release: `publish-ghcr-images` needs `verify`, as it
-  # needs `migration-drift`, which carried this step before.
-  advisory-lock-races:
-    name: Advisory-lock race protocol
-    runs-on: ubuntu-26.04
-    # Complete runs took 15 to 21 minutes as a job on 27 and 28 Dec 2026, the
-    # test step alone up to 20 (1,204 s); on 25 Dec they had taken 13.1 and 15.3.
-    # Twice in those days a slow full-history checkout (11 min 39 s, then 21 min
-    # 18 s) used up the old limit of 25 and the job was cancelled mid-test, so
-    # `verify` failed (ALP-1228). 35 leaves 14 minutes above the slowest normal
-    # run, for a slow step and for growth of the one file as suites are imported
-    # into it; `race-protocol-ci-job.test.ts` fails when that room drops under
-    # 10. It stays under the test shards' 45, so the gate's wait is unchanged
-    # (CONTRIBUTING.md, "How long a gate waits").
-    timeout-minutes: 35
-    permissions:
-      contents: read
-    services:
-      concurrency-race-postgres:
-        image: mirror.gcr.io/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: concurrency_race_1881
-        ports:
-          # Docker selects an available high port; never reserve one fixed host port.
-          - 127.0.0.1:55442-65535:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d concurrency_race_1881"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      # A placeholder that parses through the app's env validation; nothing
-      # listens there. The endpoint step below only writes
-      # CONCURRENCY_RACE_DATABASE_URL: the migrate step sets DATABASE_URL in its
-      # own step env, and the harness points Prisma at the race URL itself
-      # before it connects.
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tacbookings
-    steps:
-      # The default checkout, one commit: no step here and no suite the protocol
-      # file imports runs git, so history would only be downloaded, not read
-      # (ALP-1228). `race-protocol-ci-job.test.ts` fails when that stops being
-      # true. The `realdb-all` shards check out one commit too (ALP-1232).
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      # The pnpm version comes from `packageManager` in package.json (#3673).
-      - name: Set up pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # #5193: any `pg_dump` or `psql` a suite in the harness runs comes from
-      # the service's own image, never the runner's client, as in
-      # `migration-drift`.
-      - name: Use the PostgreSQL client tools of the service's image
-        run: bash scripts/ci/postgres-client-from-service.sh "${{ job.services.concurrency-race-postgres.id }}"
-
-      - name: Generate Prisma client
-        run: pnpm run db:generate
-
-      # #1881: never let the opt-in real-Postgres lock harness silently skip in
-      # CI. The same loopback-only, high-port, dedicated-name guard
-      # `migration-drift` applies before any writer touches the database.
-      - name: Resolve dedicated race database endpoint
-        env:
-          CONCURRENCY_RACE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:${{ job.services.concurrency-race-postgres.ports[5432] }}/concurrency_race_1881
-        run: |
-          pnpm exec tsx -e 'import { assertSafeRaceDbUrl } from "./src/lib/__tests__/support/race-db-url"; assertSafeRaceDbUrl(process.env.CONCURRENCY_RACE_DATABASE_URL ?? "", "CI endpoint");'
-          printf 'CONCURRENCY_RACE_DATABASE_URL=%s\n' "$CONCURRENCY_RACE_DATABASE_URL" >> "$GITHUB_ENV"
-
-      - name: Migrate dedicated advisory-lock race database
-        env:
-          DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}
-        run: pnpm exec prisma migrate deploy
-
-      - name: Test advisory-lock race protocol against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/race-protocol-report.json"
-
-      # A suite that skips itself reads as green above. This fails the job unless
-      # the protocol file ran tests, none of them skipped.
-      - name: Require the race protocol to have really run
-        run: node scripts/ci/check-realdb-ran.mjs "$RUNNER_TEMP/race-protocol-report.json" --job advisory-lock-races
 
   # #2418: data-REWRITING migrations, executed against a real PostgreSQL holding
   # realistic pre-state.
@@ -1959,8 +1603,7 @@ jobs:
           DATA_MIGRATION_VERIFICATION_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55443/data_migration_verification
         run: pnpm exec vitest run src/lib/__tests__/school-pending-adult-resolution.realdb.test.ts
 
-  # #4458: every `*.realdb.test.ts` file, in one place, except a file that a
-  # required job of its own runs (ALP-1137). Real-PostgreSQL suites skip
+  # #5679: the shards run every race proof once. Real-PostgreSQL suites skip
   # themselves without `RUN_CONCURRENCY_RACE_TESTS=1`, and the sharded
   # `test-shard` job sets neither that nor a database, so until this job only the
   # few files named in `migration-drift` and `data-migration-verification` ever
@@ -1990,16 +1633,11 @@ jobs:
   # (`deployment-image-contracts.test.ts` pins both links).
   #
   # The file list is `scripts/ci/realdb-files.mjs`: every realdb file minus
-  # `scripts/ci/realdb-quarantine.txt` and minus that script's `OWN_JOB_FILES`
-  # (the race protocol, which `advisory-lock-races` runs). The census reads the
-  # same sources, so a new realdb file is in exactly one of: one shard, the
-  # quarantine, the own-job list.
-  # The per-file steps in `migration-drift` and `data-migration-verification`
-  # stay: they report sooner, inside their own required jobs. The last step
-  # fails the shard when a file on its list skipped itself or never ran
+  # `scripts/ci/realdb-quarantine.txt`. The report check fails the shard when
+  # a file on its list skipped itself or never ran
   # (`scripts/ci/check-realdb-ran.mjs`, given the same `--shard`), so a suite
   # whose gate is unset cannot read as green. The one suite that
-  # cannot share this process (booking-ledger-history-seed, run by
+  # cannot share this database (booking-ledger-history-seed, run by
   # `scripts/booking-ledger-seed-gate.sh`) is in the quarantine file.
   realdb-all:
     name: Real-PostgreSQL suites (${{ matrix.shard }}/4)
@@ -2013,8 +1651,8 @@ jobs:
     # 30% of the files' time, so 11 minutes of that step, plus checkout,
     # install and migrate; 25 is about twice that, for an uneven deal and growth.
     # The four shards' first times are recorded on #5670's PR. By 25 Dec 2026
-    # shard 3 took 15-24 minutes: it also ran the whole race protocol, which has
-    # a job of its own, so ALP-1137 took that file out of the shards. A shard that
+    # shard 3 took 15-24 minutes because the protocol imported other suites.
+    # Since #5679 each race file runs only its own tests. A shard that
     # nears 25 needs a deal by measured time or a fifth shard (which means
     # giving the gate a count of its own for this matrix), not a longer limit
     # (the `verify` gate's run allowance stays the test shards' 45).

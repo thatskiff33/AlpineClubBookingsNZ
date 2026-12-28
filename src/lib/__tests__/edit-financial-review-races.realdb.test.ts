@@ -459,7 +459,7 @@ let observerClient: PrismaClient;
       );
       if (typeof prisma !== "undefined") {
         // Deliberately NOT swallowed. This scratch database is shared with every
-        // other suite the #1881 harness imports, so a fixture this suite fails to
+        // other file in this shard, so a fixture this suite fails to
         // remove is not a tidiness problem — it is a false result somewhere else.
         // Swallowing the FK error here is exactly how `race-3032-member` survived
         // into the induction baseline (#2361) and made it count five eligible

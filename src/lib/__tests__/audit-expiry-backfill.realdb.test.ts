@@ -13,9 +13,8 @@
  * `race-5265` rows.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL that `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so hosted CI reaches it, and it cleans its
- * own rows.
+ * loopback PostgreSQL that the shard provisions (#1881), and it cleans its own
+ * rows.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

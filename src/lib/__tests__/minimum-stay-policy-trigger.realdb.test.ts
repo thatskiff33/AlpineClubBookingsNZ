@@ -1,11 +1,10 @@
 /**
  * Opt-in PostgreSQL proof for the #2363 blue/green trigger boundary.
  *
- * Ordinary test runs skip this file. Hosted CI also imports it from the
- * existing guarded concurrency-race harness and supplies that harness's
- * dedicated localhost database; every test still creates and drops a unique
- * schema. To run it directly, provide a throwaway loopback database on port
- * 55442+ whose name contains `booking_policy_2363`:
+ * Ordinary test runs skip this file. Hosted CI supplies the shard's guarded
+ * localhost database; every test still creates and drops a unique schema. To
+ * run it directly, provide a throwaway loopback database on port 55442+ whose
+ * name contains `booking_policy_2363`:
  *
  *   BOOKING_POLICY_TRIGGER_TEST_DATABASE_URL=postgresql://...@127.0.0.1:55442/booking_policy_2363 \
  *     pnpm test src/lib/__tests__/minimum-stay-policy-trigger.realdb.test.ts

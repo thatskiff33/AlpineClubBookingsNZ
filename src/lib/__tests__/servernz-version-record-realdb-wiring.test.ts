@@ -1,26 +1,14 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/**
- * #4366: the real-PostgreSQL proof that a late central-server version answer
- * records nothing once its connection has changed self-skips without
- * `RUN_CONCURRENCY_RACE_TESTS`, and hosted CI reaches it only because the race
- * harness imports it. Lose that import and the proof silently becomes a no-op
- * while every suite stays green - so the edge is pinned here, as
- * `manual-reversal-retrying-cancel-realdb-wiring.test.ts` pins #4320's. Each
- * scenario is matched with its `it("` opening, so one turned into `it.skip(`
- * or `it.todo(` fails here too.
- */
+/** #4366: the required PostgreSQL shards run these proofs with the race flag set. */
 const REPO_ROOT = resolve(__dirname, "../../..");
 
 describe("the central-server version recorder's real-database proof stays wired into CI (#4366)", () => {
-  it("is imported by the race harness CI runs against a real database", () => {
-    const harness = readFileSync(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-      "utf8",
-    );
-    expect(harness).toContain('import "./servernz-version-record-race.realdb.test";');
+  it("runs in a required PostgreSQL shard", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/servernz-version-record-race.realdb.test.ts");
     const suite = readFileSync(
       resolve(REPO_ROOT, "src/lib/__tests__/servernz-version-record-race.realdb.test.ts"),
       "utf8",
@@ -39,9 +27,8 @@ describe("the central-server version recorder's real-database proof stays wired 
 });
 
 
-it("runs the address/key sync interleavings in the shared race harness (#4436)", () => {
-  const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
-  expect(harness).toContain('import "./servernz-connection-race.realdb.test";');
+it("runs the address/key sync interleavings in a required PostgreSQL shard (#4436)", () => {
+  expect(realdbFilesToRun()).toContain("src/lib/__tests__/servernz-connection-race.realdb.test.ts");
 });
 
 it("keeps the Other lodges download's in-flight replacement proof in that suite (#4262 review)", () => {

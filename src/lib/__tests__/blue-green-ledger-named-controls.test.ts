@@ -1,3 +1,4 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -162,14 +163,7 @@ describe("the migration lock timeout stays wired end to end (#3377)", () => {
   });
 
   it("keeps the real-PostgreSQL proof reachable from the CI harness", () => {
-    // The behavioural half of this guard lives in a suite that is
-    // `describe.skip` without the race flag, so CI reaches it only through this
-    // import. Unplug the import and the proof silently becomes a no-op.
-    const harness = readRepoFile("src/lib/__tests__/concurrency-lock-races.realdb.test.ts");
-    expect(harness).toContain('import "./migration-lock-timeout.realdb.test";');
-    expect(readRepoFile(".github/workflows/ci.yml")).toContain(
-      "pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts",
-    );
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/migration-lock-timeout.realdb.test.ts");
   });
 
   it("does not leave the concurrency guide saying no lock_timeout is set", () => {

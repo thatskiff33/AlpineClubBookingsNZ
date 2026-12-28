@@ -11,11 +11,9 @@
  * to the edit (E) and the member's reload of the pay step (P).
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it cleans its own
  * uniquely-namespaced `race-3864-` fixtures. The mocks below are pass-through
- * unless a case here installs the double, because that harness imports every
- * suite into one process.
+ * unless a case here installs the double.
  */
 import { Role, type PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";

@@ -11,9 +11,8 @@
  * is clear.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-4200-`
- * fixtures.
+ * loopback PostgreSQL the shard provisions; it owns and cleans its own
+ * `race-4200-` fixtures.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";

@@ -16,8 +16,7 @@
  * cancel must credit 50% of the $100 still refundable, $50 - never 50% of $200.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-3793-` fixtures.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";

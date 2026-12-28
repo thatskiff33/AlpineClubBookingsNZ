@@ -22,11 +22,7 @@
  *     it is `describe.skip` and never imports `pg` or connects to anything.
  *   - It reads ONLY `CONCURRENCY_RACE_DATABASE_URL` and requires a loopback host,
  *     port 55442+, and the dedicated `concurrency_race_1881` database marker.
- *   - Hosted CI runs it by importing this file from
- *     `concurrency-lock-races.realdb.test.ts`, which supplies that dedicated
- *     localhost database with every migration already deployed. The CI step is
- *     pinned by `review-findings-contracts.test.ts`, so the suite cannot be
- *     silently unplugged.
+ *   - hosted CI runs this file in a required PostgreSQL shard.
  *
  * It needs the migrations deployed, because the strongest single assertion here is
  * that the real `IntegrationCredential` table — the encrypted credential store —

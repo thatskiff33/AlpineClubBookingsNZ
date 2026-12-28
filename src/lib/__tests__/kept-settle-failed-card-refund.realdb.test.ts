@@ -20,8 +20,7 @@
  * Xero call is made.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions,
- * which imports this file so CI reaches it; it cleans its own `race-4449f-`
+ * loopback PostgreSQL the shard provisions; it cleans its own `race-4449f-`
  * fixtures.
  */
 import type Stripe from "stripe";

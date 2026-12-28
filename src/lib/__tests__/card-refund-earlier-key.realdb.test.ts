@@ -24,8 +24,8 @@ import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-dou
  * used it already, and taking it here too would leave the member short with nothing owed. Every case goes through the
  * real runner (`runPaymentRecoveryOperationNow`), recorders and officer's actions; only Stripe is doubled.
  *
- * It reuses the disposable loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions (#1881), which
- * imports this file so CI reaches it. DATABASE_URL must point at it before any import builds the Prisma client.
+ * It reuses the disposable loopback PostgreSQL the shard provisions (#1881).
+ * DATABASE_URL must point at it before any import builds the Prisma client.
  */
 vi.hoisted(() => {
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
@@ -50,8 +50,6 @@ const CUTOFF_MIGRATION = "20261115010000_card_refund_failed_later_cutoff";
 /** After the migrations its writers read finished on this database. */
 let refundCreatedSeconds = 0;
 let db: PrismaClient;
-// Loaded in `beforeAll`, never at the top of the file: the harness imports many suites into one module graph, and a
-// module loaded while it is still importing them keeps the doubles registered so far.
 let doors: typeof import("@/lib/member-money/doors");
 let store: typeof import("@/lib/card-refund-dashboard-answer-store");
 let deadRow: typeof import("@/lib/card-refund-dead-row");

@@ -14,8 +14,7 @@
  * is stood in for: {@link inFlightCreate} reads the booking and builds its
  * lines exactly as the create does (`buildInvoiceLineItems`,
  * `bookingWorthCents`, `invoiceLineItemsTotalCents`), then waits where the
- * create waits on Xero. The shared harness's one Xero-client fake belongs to
- * #3836's suite, so this one does not register a second.
+ * create waits on Xero.
  *
  *  1. A price increase that commits while the create is in flight: the edit's
  *     claim wins, its history row is marked, and the link's save reads the new
@@ -30,8 +29,7 @@
  *     applied; its retry reads the link and adjusts the invoice like any edit.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it cleans its own
  * uniquely-namespaced `race-3980-` fixtures.
  */
 import { type Prisma, Role, type PrismaClient } from "@prisma/client";
@@ -341,8 +339,7 @@ async function reviewTasks() {
       return pending;
     });
     restoreXeroQueue = () => spy.mockRestore();
-    // Review C2: pass-through unless a case sets `pauseAfterClaim`, because the
-    // harness imports every suite into one process.
+    // Review C2: pass-through unless a case sets `pauseAfterClaim`.
     const writeEditOnPayment = claim.writeEditOnPayment;
     const claimSpy = vi.spyOn(claim, "writeEditOnPayment").mockImplementation(async (tx, input) => {
       const settled = await writeEditOnPayment(tx, input);

@@ -18,8 +18,7 @@
  * attempt row is never re-minted and no money is refunded.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it
+ * loopback PostgreSQL the shard provisions (#1881)
  * (`saved-card-claim-recovery-realdb-wiring.test.ts` pins the edge); it owns
  * and cleans its own `race-4993-` fixtures.
  */

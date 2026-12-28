@@ -24,8 +24,7 @@
  *   with none, exactly what is owed is sent.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
- * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
- * (#1881), which imports this file so CI reaches it; it owns and cleans its own
+ * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
  * `race-4368-` fixtures. Stripe is the harness's one shared double.
  */
 import type Stripe from "stripe";

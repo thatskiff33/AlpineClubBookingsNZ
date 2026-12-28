@@ -12,8 +12,7 @@ because the tiers do not prove the same thing:
   proves the *code's* logic: gate ordering, refusal wording, that a value is dropped
   rather than truncated. It cannot prove anything about PostgreSQL's own behaviour or
   a real model's response.
-- **real-Postgres** — a `*.realdb.test.ts` suite run in CI's **Migration drift
-  check** job, its **Advisory-lock race protocol** job or a **Real-PostgreSQL
+- **real-Postgres**: a `*.realdb.test.ts` suite run in a **Real-PostgreSQL
   suites** shard (opt-in `RUN_CONCURRENCY_RACE_TESTS=1`, dedicated loopback database).
   It proves claims about the database server itself — that a `REVOKE` really took,
   that a role really cannot write.

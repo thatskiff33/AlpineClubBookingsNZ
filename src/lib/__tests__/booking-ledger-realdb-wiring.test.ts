@@ -1,39 +1,25 @@
+import { realdbFilesToRun } from "../../../scripts/ci/realdb-files.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { stripComments } from "./support/strip-comments";
 
-/**
- * #3595: the real-PostgreSQL proof of the ledger's idempotency self-skips
- * without `RUN_CONCURRENCY_RACE_TESTS`, and hosted CI reaches it only because
- * the race harness imports it. Lose that import and the whole proof silently
- * becomes a no-op while every suite stays green — so the edge is pinned here,
- * the way `review-findings-contracts.test.ts` pins the harness's own step.
- */
+/** #3595: the required PostgreSQL shards run these proofs with the race flag set. */
 const REPO_ROOT = resolve(__dirname, "../../..");
 
-/**
- * A suite's code with its comments blanked (strings kept), so a commented-out
- * import or case cannot keep a pin green (INV-SSOT-004; #3740 SSOT F6).
- */
+/** #3740: a commented-out case cannot keep the proof green. */
 function source(path: string): string {
   return stripComments(readFileSync(path, "utf8"));
 }
 
 describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
-  it("is imported by the race harness CI runs against a real database", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./booking-ledger-posting-key.realdb.test";');
+  it("runs in a required PostgreSQL shard", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/booking-ledger-posting-key.realdb.test.ts");
   });
 
-  it("carries #3581's settlement-sync proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./booking-ledger-settlement-sync.realdb.test";');
+  it("carries #3581's settlement-sync proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/booking-ledger-settlement-sync.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/booking-ledger-settlement-sync.realdb.test.ts"),
     );
@@ -44,11 +30,8 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     expect(suite).toContain("posts a row paid AGAIN after its mark-paid was reversed");
   });
 
-  it("carries #3599's credit and hand-back proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./booking-ledger-credit-sync.realdb.test";');
+  it("carries #3599's credit and hand-back proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/booking-ledger-credit-sync.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/booking-ledger-credit-sync.realdb.test.ts"),
     );
@@ -65,11 +48,8 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     }
   });
 
-  it("carries #3582's edit and review-closure proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./booking-ledger-modification.realdb.test";');
+  it("carries #3582's edit and review-closure proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/booking-ledger-modification.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/booking-ledger-modification.realdb.test.ts"),
     );
@@ -93,11 +73,8 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     }
   });
 
-  it("carries #3611's cancellation proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./booking-ledger-cancellation.realdb.test";');
+  it("carries #3611's cancellation proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/booking-ledger-cancellation.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/booking-ledger-cancellation.realdb.test.ts"),
     );
@@ -115,11 +92,8 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     }
   });
 
-  it("carries #3583's projection-census proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./booking-ledger-projection-census.realdb.test";');
+  it("carries #3583's projection-census proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/booking-ledger-projection-census.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/booking-ledger-projection-census.realdb.test.ts"),
     );
@@ -134,11 +108,8 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     }
   });
 
-  it("carries #3583's back-post proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./booking-ledger-back-post.realdb.test";');
+  it("carries #3583's back-post proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/booking-ledger-back-post.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/booking-ledger-back-post.realdb.test.ts"),
     );
@@ -182,11 +153,8 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     expect(gate).toContain("trap cleanup EXIT");
   });
 
-  it("carries #3792's late capacity-cancel credit-restore proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./ib-capacity-cancel-credit-restore.realdb.test";');
+  it("carries #3792's late capacity-cancel credit-restore proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/ib-capacity-cancel-credit-restore.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/ib-capacity-cancel-credit-restore.realdb.test.ts"),
     );
@@ -199,11 +167,8 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     }
   });
 
-  it("carries #3854's group-settlement proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./booking-ledger-group-settlement.realdb.test";');
+  it("carries #3854's group-settlement proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/booking-ledger-group-settlement.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/booking-ledger-group-settlement.realdb.test.ts"),
     );
@@ -239,11 +204,8 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     }
   });
 
-  it("carries #3979's settle-from-cash proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./ib-settle-from-cash.realdb.test";');
+  it("carries #3979's settle-from-cash proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/ib-settle-from-cash.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/ib-settle-from-cash.realdb.test.ts"),
     );
@@ -267,11 +229,8 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     }
   });
 
-  it("carries #4147's capacity-race census proof into the same harness", () => {
-    const harness = source(
-      resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"),
-    );
-    expect(harness).toContain('import "./booking-ledger-census-capacity-race.realdb.test";');
+  it("carries #4147's capacity-race census proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/booking-ledger-census-capacity-race.realdb.test.ts");
     const suite = source(
       resolve(REPO_ROOT, "src/lib/__tests__/booking-ledger-census-capacity-race.realdb.test.ts"),
     );

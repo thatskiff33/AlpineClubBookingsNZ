@@ -15,11 +15,11 @@
  *     identity, queues on the row and, once the holder commits, records nothing.
  *     Without the lock it would read the old version and write over the forget.
  *
- * No `vi.mock`, so `concurrency-lock-races.realdb.test.ts` imports it (#1881).
- * Ordinary Vitest runs skip it. Reads ONLY `CONCURRENCY_RACE_DATABASE_URL`
- * (loopback, port 55442+, name containing `concurrency_race_1881`). It owns the
- * singleton `ServerNzSettings` row and the `servernz`/`api_key` credential,
- * which no other race suite touches, and cleans both before and after.
+ * A required PostgreSQL shard runs it (#5679). Ordinary Vitest runs skip it.
+ * Reads ONLY `CONCURRENCY_RACE_DATABASE_URL` (loopback, port 55442+, name
+ * containing `concurrency_race_1881`). It owns the singleton `ServerNzSettings`
+ * row and the `servernz`/`api_key` credential, which no other race suite
+ * touches, and cleans both before and after.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

@@ -17,11 +17,7 @@
  * assignment from the predicate for every writer. `THE RECLASSIFICATION CASE`
  * below is that exact sequence, and it fails against that filter.
  *
- * Ordinary Vitest runs skip this. The explicit concurrency job imports the file
- * from `concurrency-lock-races.realdb.test.ts` after migrating a disposable,
- * loopback-only database, which is the same guarded harness (#1881) every other
- * `*.realdb.test.ts` uses — so no workflow change is needed to run it, and it
- * can never touch a database that is not the throwaway one.
+ * Ordinary Vitest runs skip this. CI runs it in a required PostgreSQL shard.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

@@ -1,12 +1,8 @@
 /**
  * The real-PostgreSQL harness's one seam over the operational Stripe key.
  *
- * `concurrency-lock-races.realdb.test.ts` imports every race suite into ONE
- * module graph, so a `vi.mock("@/lib/stripe-config")` in two of them registers
- * two factories and only one wins: the loser's override is silently gone and
- * its suite runs against the real (unconfigured) key. Each suite instead
- * registers its override here and mocks the module with `stripeConfigWithRaceOverrides`,
- * so whichever factory wins consults every suite's override. The registry
+ * Each suite registers its override here and mocks the module with
+ * `stripeConfigWithRaceOverrides`. Within a file the registry
  * lives on `globalThis`, so it is one list even if this module is loaded twice.
  */
 type RaceStripeKeyOverride = () => { key: string | undefined } | null;
