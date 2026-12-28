@@ -42,6 +42,7 @@ import {
   acquireMemberParentPartnerPairLocks,
   isMemberParentPartnerExclusionViolation,
 } from "@/lib/member-parent-partner-exclusivity";
+import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { linkDependentSchema } from "@/lib/admin-membership-api/members";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { DEPENDENT_LINKED_CONNECTION_SHAPE } from "@/lib/connection-shapes/membership-members";
@@ -442,6 +443,9 @@ export async function POST(
         { status: error.statusCode },
       );
     }
+
+    const contended = transactionContendedResponse(error, "Dependant link lost a write conflict");
+    if (contended) return contended;
 
     logger.error({ err: error }, "Failed to link dependant");
     return NextResponse.json({ error: "Failed to link dependant" }, { status: 500 });

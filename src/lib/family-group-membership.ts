@@ -19,19 +19,46 @@ export async function lockFamilyGroup(
 }
 
 /**
+ * Take the row of every family group billed to one of these members (ALP-1253),
+ * in id order, before the caller's FIRST `Member` write. For an approved
+ * cancellation, a bulk deactivation and an approved account deletion, which
+ * write `Member` rows long before `leaveEveryFamilyGroup`: a join holds the
+ * group's row and goes on to a `Member` row, so whoever reached `Member` first
+ * could not finish.
+ *
+ * Do not move `leaveEveryFamilyGroup` up here instead. Its full-strength lock
+ * makes a foreign key check on `billingFamilyGroupId` wait, so an unlink of a
+ * dependant billed through the group, already holding their `Member` row, would
+ * then deadlock with a cancellation. `NO KEY UPDATE` lets that check through.
+ */
+export async function lockBilledFamilyGroups(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw">,
+  memberIds: string[],
+): Promise<void> {
+  await tx.$executeRaw`
+    SELECT 1 FROM "FamilyGroup" AS family
+    JOIN "FamilyGroupMember" AS membership ON membership."id" = family."billingMembershipId"
+    WHERE membership."memberId" = ANY(${memberIds}::text[])
+    ORDER BY family."id" COLLATE "C"
+    FOR NO KEY UPDATE OF family`;
+}
+
+/**
  * Take these members out of every family group they are in (ALP-1253), inside
- * the caller's transaction. Returns how many memberships went.
+ * the caller's transaction. Returns how many memberships went. A caller that
+ * writes `Member` rows first calls `lockBilledFamilyGroups` before them, and
+ * leaves this where it is.
  *
  * A group can be billed to one of its memberships. Deleting that membership
  * makes its `ON DELETE SET NULL` foreign key write the group's row LAST, while
  * an edit, a delete or a join holds that row and waits for the membership:
- * neither can finish. So the pointer is cleared first, which takes the group's
- * row before any membership, the order every other writer uses. A group first
- * billed to one of them between the two statements is not covered (ALP-1280).
+ * neither can finish. So the groups' rows are taken and their pointers cleared
+ * first, the order every other writer uses. A group first billed to one of them
+ * after the first statement is not covered (ALP-1280).
  *
  * The rows are taken in id order, so two callers that meet on several groups
  * queue instead of crossing. In full (`FOR UPDATE`) at once, because the
- * pointer is a unique column and a later upgrade could itself deadlock. Raw SQL
+ * pointer is a unique column and writing it needs that strength anyway. Raw SQL
  * leaves `updatedAt` alone, exactly as the foreign key did.
  */
 export async function leaveEveryFamilyGroup(
@@ -39,14 +66,14 @@ export async function leaveEveryFamilyGroup(
   memberIds: string[],
 ): Promise<number> {
   await tx.$executeRaw`
-    WITH billed AS (
-      SELECT family."id" FROM "FamilyGroup" AS family
-      JOIN "FamilyGroupMember" AS membership ON membership."id" = family."billingMembershipId"
-      WHERE membership."memberId" = ANY(${memberIds}::text[])
-      ORDER BY family."id" COLLATE "C"
-      FOR UPDATE OF family
-    )
-    UPDATE "FamilyGroup" SET "billingMembershipId" = NULL FROM billed WHERE "FamilyGroup"."id" = billed."id"`;
+    SELECT 1 FROM "FamilyGroup" AS family
+    JOIN "FamilyGroupMember" AS membership ON membership."id" = family."billingMembershipId"
+    WHERE membership."memberId" = ANY(${memberIds}::text[])
+    ORDER BY family."id" COLLATE "C"
+    FOR UPDATE OF family`;
+  await tx.$executeRaw`
+    UPDATE "FamilyGroup" SET "billingMembershipId" = NULL
+    WHERE "billingMembershipId" IN (SELECT "id" FROM "FamilyGroupMember" WHERE "memberId" = ANY(${memberIds}::text[]))`;
   const left = await tx.familyGroupMember.deleteMany({ where: { memberId: { in: memberIds } } });
   return left.count;
 }

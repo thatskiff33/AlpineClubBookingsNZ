@@ -22,7 +22,7 @@ import {
   sendMembershipCancellationRejectedEmail,
 } from "@/lib/email";
 import logger from "@/lib/logger";
-import { leaveEveryFamilyGroup } from "@/lib/family-group-membership";
+import { leaveEveryFamilyGroup, lockBilledFamilyGroups } from "@/lib/family-group-membership";
 import { classifyAccountRecord } from "@/lib/member-roles";
 import { isMembershipCancellationParticipantAwaitingApproval } from "@/lib/membership-cancellation-approval-readiness";
 import {
@@ -879,6 +879,7 @@ export async function reviewMembershipCancellationParticipant({
         where: { id: participant.memberId },
         select: { email: true, active: true, leavingDate: true },
       });
+      await lockBilledFamilyGroups(tx, [participant.memberId]);
       if (departingMember) {
         await retireInheritedEmailCopies(tx, {
           id: participant.memberId,

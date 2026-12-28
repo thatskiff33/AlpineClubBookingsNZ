@@ -9,7 +9,7 @@ import { reconcileEmailInheritanceForMemberChange } from "@/lib/member-email-inh
 import { requireAdmin } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { prisma } from "@/lib/prisma";
-import { leaveEveryFamilyGroup } from "@/lib/family-group-membership";
+import { leaveEveryFamilyGroup, lockBilledFamilyGroups } from "@/lib/family-group-membership";
 import { logAudit } from "@/lib/audit";
 import logger from "@/lib/logger";
 import { bulkUpdateSchema } from "./schema";
@@ -437,6 +437,7 @@ export async function POST(req: NextRequest) {
         throw new AdminAccountGuardError(LAST_FULL_ADMIN_BULK_GUARD_MESSAGE);
       }
 
+      if (action === "deactivate") await lockBilledFamilyGroups(tx, idsToUpdate);
       const updateResult =
         action === "set-role"
           ? { count: idsToUpdate.length }

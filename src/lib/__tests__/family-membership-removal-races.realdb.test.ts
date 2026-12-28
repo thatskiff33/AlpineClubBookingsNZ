@@ -154,17 +154,17 @@ async function requestStatus() {
   return (await prisma.familyGroupJoinRequest.findUniqueOrThrow({ where: { id: REQUEST }, select: { status: true } })).status;
 }
 
-/** A partner invitation from the parent to the adult, ready to claim. */
-async function preparePartnerClaim({ createPartnerLink = false } = {}) {
+/** A partner invitation, from the parent to the adult unless told otherwise, ready to claim. */
+async function preparePartnerClaim({ createPartnerLink = false, from = PARENT, to = ADULT } = {}) {
   const issued = issueActionToken();
   await prisma.partnerInviteToken.create({
     data: {
-      tokenHash: issued.tokenHash, familyGroupId: GROUP, invitedEmail: `${ADULT}@example.invalid`, createdById: PARENT,
+      tokenHash: issued.tokenHash, familyGroupId: GROUP, invitedEmail: `${to}@example.invalid`, createdById: from,
       expiresAt: new Date("2026-08-01T00:00:00.000Z"), createPartnerLink,
     },
   });
   const { claimPartnerInviteToken } = await import("@/lib/partner-invite-token");
-  return () => claimPartnerInviteToken({ rawToken: issued.token, memberId: ADULT });
+  return () => claimPartnerInviteToken({ rawToken: issued.token, memberId: to });
 }
 
 /** The officer links `memberId` as the parent's dependant and adds them to the family. */
@@ -221,11 +221,11 @@ async function billingFamily(memberId: string) {
 }
 
 /** The officer approves the pending request, as the child it names when it is a child request. */
-async function approveRequest(linkedMemberId?: string) {
+async function approveRequest(linkedMemberId?: string, inheritEmailFromId = "") {
   const { reviewAdminFamilyGroupRequest } = await import("@/lib/admin-family-group-requests-service");
   const answer = await reviewAdminFamilyGroupRequest({
     adminMemberId: OFFICER,
-    data: { requestId: REQUEST, action: "approve", linkedMemberId, inheritEmailFromId: "", notifyMember: false },
+    data: { requestId: REQUEST, action: "approve", linkedMemberId, inheritEmailFromId, notifyMember: false },
   });
   expect(answer.init?.status ?? 200, JSON.stringify(answer.body)).toBe(200);
 }
@@ -659,6 +659,91 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await prisma.familyGroupMember.count({ where: { memberId: PARENT } })).toBe(2);
       // Nor does it leave an entry of its own: clearing the pointer was never audited.
       expect(await prisma.auditLog.count({ where: { OR: [{ entityType: "FamilyGroup" }, { targetId: { in: [GROUP, LATER_GROUP] } }], createdAt: { gte: billed!.createdAt } } })).toBe(0);
+    });
+  });
+
+  /**
+   * A remover that takes a `Member` row before the family's own, and a save that
+   * joins the family and then needs that same `Member` row. `takes` is the
+   * remover's statement that takes it, on `row`.
+   */
+  const MEMBER_ROW_FIRST = {
+    // Moves the child off the departing adult's email address.
+    "an approved membership cancellation": { takes: 'UPDATE "public"."Member"', row: CHILD },
+    // Both fence the adult's row in full before they take them out.
+    "a bulk deactivation": { takes: "FOR UPDATE NOWAIT", row: ADULT },
+    "an approved account deletion": { takes: "FOR UPDATE NOWAIT", row: ADULT },
+  };
+  const JOINS = {
+    "a link of their dependant to a second parent": async () => async () =>
+      expect(await linkToParent(CHILD, { inheritEmail: false })).toBeLessThan(300),
+    // The other parent asks; the officer keeps the child's email going to the adult.
+    "an approved request for their child": async () => {
+      await prisma.member.update({ where: { id: CHILD }, data: { inheritEmailChoiceId: null }, select: { id: true } });
+      await requestToFamily({ type: "CHILD_REQUEST", childFirstName: "Family", childLastName: "child" });
+      return () => approveRequest(CHILD, ADULT);
+    },
+    // The claim records who sent the invitation (ALP-1280).
+    "a claim of an invitation they sent": async () => {
+      await prisma.familyGroupMember.deleteMany({ where: { familyGroupId: GROUP, memberId: PARENT } });
+      const claim = await preparePartnerClaim({ from: ADULT, to: PARENT });
+      return async () => expect(await claim()).toMatchObject({ ok: true });
+    },
+  };
+  const CROSSINGS: Array<{ remover: keyof typeof MEMBER_ROW_FIRST; join: keyof typeof JOINS; refusedAfter?: string }> = [
+    { remover: "an approved membership cancellation", join: "a link of their dependant to a second parent" },
+    // Once the adult is out they cannot be the child's email contact: an answer, not a conflict.
+    ...(["an approved membership cancellation", "a bulk deactivation", "an approved account deletion"] as const).map((remover) => ({
+      remover, join: "an approved request for their child" as const, refusedAfter: "This parent has no email address the club can send to",
+    })),
+    { remover: "a bulk deactivation", join: "a claim of an invitation they sent" },
+    { remover: "an approved account deletion", join: "a claim of an invitation they sent" },
+  ];
+
+  describe.each(CROSSINGS)("$remover of the member the family is billed to, against $join", ({ remover, join, refusedAfter }) => {
+    let remove: () => Promise<unknown>;
+    let add: () => Promise<unknown>;
+
+    beforeEach(async () => {
+      await prisma.member.update({
+        where: { id: CHILD },
+        data: { email: `${ADULT}@example.invalid`, parentMemberId: ADULT, inheritParentEmail: true, inheritEmailFromId: ADULT, inheritEmailChoiceId: ADULT },
+        select: { id: true },
+      });
+      await billThrough(ADULT);
+      add = await JOINS[join]();
+      remove = await REMOVERS.find((candidate) => candidate.remover === remover)!.prepare();
+    });
+
+    const expectOut = async (removed: Promise<unknown>) => {
+      expect(await removed).toBe("saved");
+      expect(await inFamily(ADULT)).toBe(false);
+      expect(await billedTo(GROUP)).toBeNull();
+    };
+
+    it("the join has the family first and the remover waits: both save", async () => {
+      const joining = gates.hold("after", ({ text, values }) => text.includes("FOR SHARE") && values.includes(GROUP));
+      const joined = settled(add());
+      const joinPid = await joining.reached;
+
+      const removed = settled(remove());
+      await waitsBehind(joinPid, removed);
+      joining.release();
+      expect(await joined).toBe("saved");
+      await expectOut(removed);
+    });
+
+    it("the remover has the member row first and the join waits: neither is lost to a conflict", async () => {
+      const { takes, row } = MEMBER_ROW_FIRST[remover];
+      const taking = gates.hold("after", ({ text, values }) => text.includes(takes) && values.includes(row));
+      const removed = settled(remove());
+      const removerPid = await taking.reached;
+
+      const joined = settled(add());
+      await waitsBehind(removerPid, joined);
+      taking.release();
+      await expectOut(removed);
+      expect(String(await joined)).toContain(refusedAfter ?? "saved");
     });
   });
 
