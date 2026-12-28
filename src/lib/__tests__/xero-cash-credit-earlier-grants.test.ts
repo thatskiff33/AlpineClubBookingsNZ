@@ -26,10 +26,12 @@ const read = async (overlapMarks: ReturnType<typeof named>[], correction: "COMPL
     }]) },
     memberCredit: { findMany: vi.fn()
       .mockResolvedValueOnce([{ xeroCreditNoteId: "note" }])
-      .mockResolvedValueOnce([{ memberId: "m1", xeroCreditNoteId: "note", amountCents: -15_000, deductionCorrectionLine: { correction: { status: correction } } }]) },
+      .mockResolvedValueOnce([{ memberId: "m1", xeroCreditNoteId: "note", amountCents: -15_000, deductionCorrectionLine: { correction: { status: correction } } }]),
+      // Nobody is merged while these are read.
+      groupBy: vi.fn(async () => [{ memberId: "m1", _count: { _all: 2 } }]) },
   };
   const byDocument = await earlierOwnMoneyGrantsByDocument(db as never, documents);
-  return documents.map(({ id }) => byDocument.get(id)!.map(({ roomCents, adviceCents, namedHereCents }) => ({ roomCents, adviceCents, namedHereCents }))[0]);
+  return documents.map(({ id }) => byDocument!.get(id)!.map(({ roomCents, adviceCents, namedHereCents }) => ({ roomCents, adviceCents, namedHereCents }))[0]);
 };
 
 describe("a grant named on two overpayments, with half its own credit deducted too", () => {

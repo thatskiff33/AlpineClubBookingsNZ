@@ -267,13 +267,22 @@ export function namedDeductionCapCents(advice: DuplicateAdvice, duplicate: Dupli
   return Math.max(0, Math.min(duplicate.cents, advice.deductibleCents, freeCents));
 }
 
-/** The document's slices kept changing while the backing was read; the caller tries again later. */
+/** The document's slices, the holders of its credit or its earlier grants' members kept changing while the backing was read; the caller tries again later. */
 export class XeroCashCreditBackingChangedError extends Error {
   override readonly name = "XeroCashCreditBackingChangedError";
 }
 
-/** Reads of the lots between two equal reads of the slices before the loader gives up. */
+/** Readings the loader throws away, because something changed under them, before it gives up. */
 const BACKING_READ_ATTEMPTS = 3;
+
+/** The first reading nothing changed under; `read` answers null for one that must be thrown away. */
+async function firstSteadyReading<T>(read: () => Promise<T | null>): Promise<T> {
+  for (let attempt = 0; attempt < BACKING_READ_ATTEMPTS; attempt += 1) {
+    const reading = await read();
+    if (reading) return reading;
+  }
+  throw new XeroCashCreditBackingChangedError("Credit from this Xero overpayment or prepayment kept changing while it was read. Try again shortly.");
+}
 
 const emptyBacking = (): XeroCashCreditBacking => ({
   freeCentsByMember: new Map(),
@@ -307,7 +316,8 @@ const sliceStamp = (slices: readonly BackingSlice[]) =>
  * Per document id (`XeroCashCredit.id`), what its credit backs, and the
  * earlier grants that may be its money. A document no credit names backs
  * nothing. Throws {@link XeroCashCreditBackingChangedError} when its slices
- * keep changing under the read.
+ * keep changing under the read, or member merges keep moving its credit or its
+ * earlier grants.
  *
  * `allocatedSince`: a slice whose allocation was recorded at or after this
  * instant still counts as unallocated. The conversion passes the moment it
@@ -327,25 +337,34 @@ export async function loadXeroCashCreditBacking(
     where: { xeroCashCreditId: { in: ids } },
     select: { id: true, xeroCashCreditId: true, heldCents: true, returningCents: true, generation: true, xeroAllocationId: true, updatedAt: true },
   });
+  /** Who holds credit converted from these documents, in one fixed order. */
+  const readHolders = async (): Promise<string[]> => {
+    const holders = await db.memberCredit.findMany({
+      where: { ...CONVERTED_LOT_WHERE, xeroCashCreditId: { in: ids } },
+      select: { memberId: true },
+      distinct: ["memberId"],
+    });
+    return holders.map((holder) => holder.memberId).sort(compareOrdinal);
+  };
   // The lots are read through `cashCentsDrawnByLot` (held and returning cents both drawn) and
   // the slices in their own statements. A holder the caller's keys do not cover can spend, or a
   // return can clear, between them: a clear would leave its cents counted as drawn on the lot
   // and as nothing on the slice, so missed. So the slices are read before and after the lots,
   // and the lots read again until both reads agree.
-  let read: { slices: BackingSlice[]; lots: Awaited<ReturnType<typeof loadFreeCreditLots>> } | null = null;
-  for (let attempt = 0; attempt < BACKING_READ_ATTEMPTS && !read; attempt += 1) {
+  // The holders are read before and after the lots for the same reason (ALP-1212): a merge of
+  // two members the caller's keys do not cover can commit once the holders are read, and the
+  // credit it moved would be missed. It deletes the member merged away, so a holder whose
+  // credit moved is always gone from the second read.
+  const { slices, lots } = await firstSteadyReading(async () => {
     const before = await readSlices();
-    const owners = await db.memberCredit.findMany({
-      where: { ...CONVERTED_LOT_WHERE, xeroCashCreditId: { in: ids } },
-      select: { memberId: true },
-      distinct: ["memberId"],
-    });
-    const lots = await loadFreeCreditLots(db, owners.map((owner) => owner.memberId));
+    const holdersBefore = await readHolders();
+    const lots = await loadFreeCreditLots(db, holdersBefore);
+    const holdersAfter = await readHolders();
     const after = await readSlices();
-    if (sliceStamp(before) === sliceStamp(after)) read = { slices: after, lots };
-  }
-  if (!read) throw new XeroCashCreditBackingChangedError("Credit from this Xero overpayment or prepayment kept changing while it was read. Try again shortly.");
-  const { slices, lots } = read;
+    const sameHolders = JSON.stringify(holdersBefore) === JSON.stringify(holdersAfter);
+    return sameHolders && sliceStamp(before) === sliceStamp(after) ? { slices: after, lots } : null;
+  });
+  // The deductions, marks, documents and receipt duplicates below are found by document, never by member.
   const [deductions, marks, documents] = await Promise.all([
     db.memberCredit.groupBy({
       by: ["xeroCashCreditId"],
@@ -366,7 +385,7 @@ export async function loadXeroCashCreditBacking(
     backing.receiptPendingOnContact = pendingContacts.has(document.xeroContactId);
     backing.possibleReceiptDuplicate = duplicates.has(document.id);
   }
-  for (const [id, earlierGrants] of await earlierOwnMoneyGrantsByDocument(db, documents)) {
+  for (const [id, earlierGrants] of await firstSteadyReading(() => earlierOwnMoneyGrantsByDocument(db, documents))) {
     const backing = byDocument.get(id);
     if (backing) backing.earlierGrants = earlierGrants;
   }
@@ -397,7 +416,9 @@ export async function loadXeroCashCreditBacking(
  * #5527: of these Xero contacts, those whose linked member holds a credit of
  * their own money whose receipt is not recorded yet. Read under the member's
  * credit-ledger key by a conversion's approval: the key the receipt's approval
- * holds while it writes the lot.
+ * holds while it writes the lot. Without that key, a merge between the two
+ * reads needs no second look: it leaves the merged-away member's contact linked
+ * to nobody, so no pending receipt is found, which is the answer after it too.
  */
 async function contactsWithPendingReceipts(
   db: Pick<Prisma.TransactionClient, "member" | "memberCredit">,
