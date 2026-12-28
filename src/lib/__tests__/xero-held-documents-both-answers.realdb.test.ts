@@ -7,7 +7,9 @@
  * - the words on the failed row name an exit the app then allows;
  * - that exit leaves one document of the right cents, in Xero and on the app's
  *   own record;
- * - queueing it once more afterwards sends nothing, and nothing is left waiting.
+ * - queueing it once more afterwards sends nothing, and nothing is left waiting;
+ * - what comes next is an ordinary document's: the member pays, credit is
+ *   applied or spent, the price changes, wherever that can happen to the kind.
  *
  * Contacts are left out on purpose. They are made inline, never queued, so none
  * is held: Xero refuses a second live contact of the same name, and the app
@@ -58,6 +60,8 @@ interface HeldKind {
   resolveRefused?: RegExp;
   /** The app's own record once it is settled. */
   recorded?(answer: LostAnswer): Promise<void>;
+  /** What happens to it later, the same whichever answer settled it: paid, credit applied or spent, the price changed. */
+  after?(answer: LostAnswer): Promise<void>;
 }
 
 const DAY = new Date("2026-06-01T00:00:00.000Z");
@@ -134,6 +138,20 @@ const ageUpCreditOnInvoice = async () => {
 async function cancellationRequest() {
   await h.prisma.membershipCancellationRequest.create({ data: { id: `${P}-request`, requestedByMemberId: h.MEMBER, participants: { create: { id: `${P}-participant`, memberId: h.MEMBER } } } });
 }
+/** The season's 120 dollar charge, confirmed and not invoiced yet. */
+async function confirmedCharge() {
+  await linkedContact();
+  const type = await h.prisma.membershipType.findFirstOrThrow({ where: { key: "FULL" } });
+  await h.prisma.membershipSubscriptionCharge.create({
+    data: {
+      id: `${P}-charge`, idempotencyKey: `${P}-charge`, seasonYear: 2026, source: "ANNUAL_BATCH", status: "QUEUED", membershipTypeId: type.id, membershipTypeKey: type.key, membershipTypeName: type.name, billingBasis: "PER_MEMBER", prorationRule: "NONE",
+      annualAmountCents: 12_000, chargedAmountCents: 12_000, coveredMonths: 12, decisionDate: DAY, coverageStart: DAY, coverageEnd: YEAR_END, recipientMemberId: h.MEMBER, recipientName: "Una Swered", recipientEmail: `${h.MEMBER}@example.invalid`, dueDays: 30,
+      invoiceReference: `${P}-charge`, narrative: "Annual subscription", xeroAccountCode: "200", coverage: { create: { memberId: h.MEMBER, seasonYear: 2026, memberName: "Una Swered", active: true } },
+    },
+  });
+}
+const queueSubscriptionInvoice = async () => (await import("@/lib/xero-subscription-invoices")).enqueueMembershipSubscriptionChargeOperation(`${P}-charge`);
+
 const queueMembershipCancellation = () =>
   h.outbox.enqueueXeroMembershipCancellationCreditNoteOperation({ subscriptionId: `${P}-subscription`, requestId: `${P}-request`, participantId: `${P}-participant` });
 
@@ -209,9 +227,50 @@ const onItsInvoice = (cents: number, invoice = 0) => () => {
   h.fake.allocate("by-hand", creditNotes[0]!.creditNoteID, invoices[invoice]!.invoiceID, cents);
 };
 
+/** The booking's payment, as the page and the hold check read it. */
+const bookingPayment = () => h.prisma.payment.findUniqueOrThrow({ where: { id: h.PAYMENT }, include: { booking: true } });
+const lastInvoiceId = () => h.fake.snapshot().invoices.at(-1)!.invoiceID;
+/** The app's payment names the booking's one invoice, so every later step meets an ordinary linked invoice. */
+const bookingInvoiceOnRecord = async () => {
+  expect((await bookingPayment()).xeroInvoiceId).toBe(h.fake.snapshot().invoices[0]!.invoiceID);
+  expect(await h.prisma.xeroObjectLink.findMany({ where: { localModel: "Payment", localId: h.PAYMENT, role: "PRIMARY_INVOICE", active: true }, select: { xeroObjectId: true } })).toEqual([{ xeroObjectId: h.fake.snapshot().invoices[0]!.invoiceID }]);
+};
+const bookingIsPaid = async () => expect(await bookingPayment()).toMatchObject({ status: "SUCCEEDED", booking: { status: "PAID" } });
+/** Forty dollars of credit goes on the booking's invoice once, and the allocation is finished. */
+async function creditApplied() {
+  const before = h.allocationCents();
+  const note = await h.creditIsApplied(4_000);
+  expect(h.allocationCents()).toEqual([...before, 4_000]);
+  expect(h.fake.snapshot().allocations.at(-1)).toMatchObject({ creditNoteID: note, invoiceID: h.fake.snapshot().invoices[0]!.invoiceID });
+}
+/** The booking's price rises by 100 dollars, and exactly that is billed, on one more invoice. */
+async function priceRises() {
+  const before = h.invoiceCents();
+  await h.priceChanges((await bookingPayment()).booking.finalPriceCents + 10_000);
+  expect(h.invoiceCents()).toEqual([...before, 10_000]);
+}
+/** The member spends the credit on their next stay, from the one note that backs it. */
+const creditSpent = (cents: number) => async () => {
+  const id = `${P}-next`;
+  const invoiceId = h.fake.createInvoice("next", h.contact(), 20_000).invoiceID;
+  await h.bookingOfTwoNights(id, 20_000);
+  await h.prisma.payment.create({ data: { id: `${id}-payment`, bookingId: id, amountCents: 20_000, source: "INTERNET_BANKING", status: "PENDING", xeroInvoiceId: invoiceId } });
+  await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: -cents, type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: id } });
+  await h.outbox.enqueueXeroAppliedCreditAllocationOperation(id);
+  await h.runWorkers();
+  expect(h.fake.snapshot().allocations).toEqual([expect.objectContaining({ creditNoteID: h.fake.snapshot().creditNotes[0]!.creditNoteID, invoiceID: invoiceId, amountCents: cents })]);
+};
+
+const extraInvoiceLinks = () => h.prisma.xeroObjectLink.findMany({ where: { localModel: "BookingModification", localId: `${P}-edit`, active: true }, select: { xeroObjectType: true, xeroObjectId: true }, orderBy: { xeroObjectType: "asc" } });
+const entranceFeeOnRecord = async () =>
+  expect(await h.prisma.xeroObjectLink.findMany({ where: { localModel: "Member", localId: h.MEMBER, xeroObjectType: "INVOICE", active: true }, select: { xeroObjectId: true } })).toEqual([{ xeroObjectId: lastInvoiceId() }]);
+const subscriptionIsPaid = async () =>
+  expect(await h.prisma.memberSubscription.findFirstOrThrow({ where: { memberId: h.MEMBER, seasonYear: 2026 } })).toMatchObject({ status: "PAID", xeroInvoiceId: lastInvoiceId() });
+
 const applied = (cents: number[]) => async () => expect(h.allocationCents()).toEqual(cents);
 
-const INVOICE_STEPS = /^Check Xero for the invoice first\. If it is there, .*record that payment on it in Xero.*Resolve \(fixed in Xero\).*If it is not there, press Retry/;
+const BOOKING_INVOICE_STEPS = /^Check Xero for the invoice first\. If it is there, use “Resolve \(fixed in Xero\)” and give its number: the app then links it to the booking, and picks up any payment on it\. If it is not there, press Retry/;
+const INVOICE_STEPS = /^Check Xero for the invoice first\. If it is there, use “Resolve \(fixed in Xero\)”, with its number where that is asked\. .*first record on it in Xero any money already taken.*If it is not there, press Retry/;
 const CHECK_THEN_RESOLVE = /Check Xero for the credit note first\. If it is there, .*Resolve \(fixed in Xero\)/;
 const CHECK_THEN_NUMBER = /Check Xero for the credit note first\. If it is there, .*Resolve \(fixed in Xero\).* give its number/;
 const JUST_RETRY = /^Press Retry in background\. The app looks/;
@@ -221,7 +280,43 @@ const HELD: HeldKind[] = [
     name: "a booking's invoice",
     seed: () => h.internetBankingBooking(20_000),
     queue: () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null }),
-    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 20_000, says: INVOICE_STEPS, found: "resolve",
+    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 20_000, says: BOOKING_INVOICE_STEPS, found: "resolve with its number", recorded: bookingInvoiceOnRecord,
+    after: async () => { await creditApplied(); await h.memberPays(lastInvoiceId(), 16_000); await bookingIsPaid(); await priceRises(); },
+  },
+  {
+    name: "a booking's invoice the member paid before anyone settled it",
+    seed: () => h.internetBankingBooking(20_000),
+    queue: () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null }),
+    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 20_000, says: BOOKING_INVOICE_STEPS, found: "resolve with its number",
+    inXero: () => { h.fake.payInvoice("member", lastInvoiceId(), 20_000); }, recorded: bookingInvoiceOnRecord,
+    after: async (answer) => { if (answer === "never-arrived") await h.memberPays(lastInvoiceId(), 20_000); await bookingIsPaid(); await priceRises(); },
+  },
+  {
+    name: "the card payment on a booking's invoice",
+    seed: async () => {
+      await linkedContact();
+      await h.bookingOfTwoNights(h.BOOKING, 20_000, { status: "PAID" });
+      await h.prisma.payment.create({ data: { id: h.PAYMENT, bookingId: h.BOOKING, amountCents: 20_000, source: "STRIPE", status: "SUCCEEDED" } });
+    },
+    queue: () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null }),
+    lost: "createPayment", documents: () => h.paymentCents(), cents: 20_000, says: /already in Xero.*Check the invoice.*Resolve.*Retry/, found: "resolve",
+    recorded: async () => { expect(h.invoiceCents()).toEqual([20_000]); await bookingInvoiceOnRecord(); }, after: priceRises,
+  },
+  {
+    name: "a booking change's extra invoice",
+    seed: async () => { await invoicedBooking(); await h.reprice(30_000); await h.prisma.bookingModification.create({ data: { id: `${P}-edit`, bookingId: h.BOOKING, memberId: h.MEMBER, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: 10_000 } }); },
+    queue: async () => {
+      const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
+      return enqueueXeroSupplementaryInvoiceOperation({ bookingId: h.BOOKING, priceDiffCents: 10_000, changeFeeCents: 0, bookingModificationId: `${P}-edit` }, { recordPayment: false });
+    },
+    lost: "createInvoices", documents: () => h.invoiceCents().slice(1), cents: 10_000, says: INVOICE_STEPS, found: "resolve with its number",
+    recorded: async () => expect(await extraInvoiceLinks()).toEqual([{ xeroObjectType: "INVOICE", xeroObjectId: extraInvoiceId() }]),
+    after: async () => {
+      await h.memberPays(extraInvoiceId(), 10_000);
+      expect(await extraInvoiceLinks()).toEqual([{ xeroObjectType: "INVOICE", xeroObjectId: extraInvoiceId() }, { xeroObjectType: "PAYMENT", xeroObjectId: h.fake.snapshot().payments[0]!.paymentID }]);
+      await creditApplied();
+      await priceRises();
+    },
   },
   {
     name: "a group's combined invoice",
@@ -231,17 +326,22 @@ const HELD: HeldKind[] = [
     inXero: () => { h.fake.voidInvoice(h.fake.snapshot().invoices[0]!.invoiceID); },
     resolveRefused: /cannot be marked resolved/,
     recorded: async () => expect(await settlement.invoiceId()).toBe(h.fake.snapshot().invoices.at(-1)!.invoiceID),
+    after: async () => {
+      await h.memberPays(lastInvoiceId(), 24_000);
+      expect(await h.prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: `${P}-settlement` } })).toMatchObject({ status: "SUCCEEDED" });
+    },
   },
   {
     name: "a refund's credit note",
     seed: () => refundedByBank(5_000),
     queue: () => h.outbox.enqueueXeroRefundCreditNoteOperation(h.PAYMENT, 5_000, { refundMethod: "internet-banking" }),
     lost: "createCreditNotes", documents: () => h.noteCents(), cents: 5_000, says: CHECK_THEN_NUMBER, found: "resolve with its number", recorded: refundNoteOnRecord,
+    after: priceRises,
   },
   {
     name: "a refund request's credit note",
     seed: () => refundedByBank(4_500), queue: queueRefundRequestNote,
-    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 4_500, says: CHECK_THEN_RESOLVE, found: "resolve",
+    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 4_500, says: CHECK_THEN_RESOLVE, found: "resolve", after: priceRises,
   },
   {
     name: "a repair's allocation of a credit note",
@@ -250,13 +350,34 @@ const HELD: HeldKind[] = [
       const { invoices, creditNotes } = h.fake.snapshot();
       return h.outbox.enqueueXeroCreditNoteAllocationOperation({ localModel: "Payment", localId: h.PAYMENT, creditNoteId: creditNotes[0]!.creditNoteID, invoiceId: invoices[0]!.invoiceID, amountCents: 4_000 });
     },
-    lost: "createCreditNoteAllocation", documents: () => h.allocationCents(), cents: 4_000, says: /The app looks in Xero first/, found: "retry",
+    lost: "createCreditNoteAllocation", documents: () => h.allocationCents(), cents: 4_000, says: /The app looks in Xero first/, found: "retry", after: priceRises,
   },
   {
     name: "an entrance fee invoice",
     seed: async () => { await linkedContact(); },
     queue: () => h.outbox.enqueueXeroEntranceFeeInvoiceOperation(h.MEMBER, { amountCents: 5_000, description: "Joining fee" }),
-    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 5_000, says: INVOICE_STEPS, found: "resolve",
+    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 5_000, says: JUST_RETRY, found: "retry", resolveRefused: /could not match their payment to it\. Press Retry in background instead/, recorded: entranceFeeOnRecord,
+    after: async () => { await h.memberPays(lastInvoiceId(), 5_000); await entranceFeeOnRecord(); },
+  },
+  {
+    name: "an entrance fee invoice the member paid before anyone settled it",
+    seed: async () => { await linkedContact(); },
+    queue: () => h.outbox.enqueueXeroEntranceFeeInvoiceOperation(h.MEMBER, { amountCents: 5_000, description: "Joining fee" }),
+    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 5_000, says: JUST_RETRY, found: "retry", resolveRefused: /Press Retry in background instead/,
+    inXero: () => { h.fake.payInvoice("member", lastInvoiceId(), 5_000); }, recorded: entranceFeeOnRecord,
+  },
+  {
+    name: "a subscription invoice",
+    seed: confirmedCharge, queue: queueSubscriptionInvoice,
+    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 12_000, says: JUST_RETRY, found: "retry", resolveRefused: /could not match their payment to it\. Press Retry in background instead/,
+    after: async () => { await h.memberPays(lastInvoiceId(), 12_000); await subscriptionIsPaid(); },
+  },
+  {
+    name: "a subscription invoice the member paid before anyone settled it",
+    seed: confirmedCharge, queue: queueSubscriptionInvoice,
+    lost: "createInvoices", documents: () => h.invoiceCents(), cents: 12_000, says: JUST_RETRY, found: "retry", resolveRefused: /Press Retry in background instead/,
+    inXero: () => { h.fake.payInvoice("member", lastInvoiceId(), 12_000); },
+    after: async (answer) => { if (answer === "never-arrived") await h.memberPays(lastInvoiceId(), 12_000); await subscriptionIsPaid(); },
   },
   {
     name: "a kept late payment's invoice",
@@ -266,7 +387,7 @@ const HELD: HeldKind[] = [
   {
     name: "the invoice that puts back a failed card refund",
     seed: failedCardRefund, queue: queueReversal,
-    lost: "createInvoices", documents: () => h.invoiceCents().slice(1), cents: 5_000, says: INVOICE_STEPS, found: "resolve with its number", inXero: cardPaymentByHand(5_000), recorded: paidByCard([20_000, 5_000]),
+    lost: "createInvoices", documents: () => h.invoiceCents().slice(1), cents: 5_000, says: INVOICE_STEPS, found: "resolve with its number", inXero: cardPaymentByHand(5_000), recorded: paidByCard([20_000, 5_000]), after: priceRises,
   },
   {
     name: "a credit note for an organiser's unpaid extra",
@@ -288,13 +409,13 @@ const HELD: HeldKind[] = [
     name: "a cancelled booking's account credit note",
     seed: async () => { await invoicedBooking(); await credit(5_000, { type: "CANCELLATION_REFUND", sourceBookingId: h.BOOKING }); },
     queue: () => h.outbox.enqueueXeroAccountCreditNoteOperation(h.PAYMENT, 5_000, { memberCreditId: `${P}-credit` }),
-    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 5_000, says: CHECK_THEN_NUMBER, found: "resolve with its number", recorded: creditIsBackedByItsNote,
+    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 5_000, says: CHECK_THEN_NUMBER, found: "resolve with its number", recorded: creditIsBackedByItsNote, after: creditSpent(5_000),
   },
   {
     name: "an edit's account credit note",
     seed: async () => { await invoicedBooking(); await edit(3_000); await credit(3_000, { type: "BOOKING_MODIFICATION_REFUND", sourceBookingId: h.BOOKING, sourceBookingModificationId: `${P}-edit` }); },
     queue: () => h.outbox.enqueueXeroModificationAccountCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 3_000, bookingModificationId: `${P}-edit` }),
-    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 3_000, says: CHECK_THEN_NUMBER, found: "resolve with its number", recorded: creditIsBackedByItsNote,
+    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 3_000, says: CHECK_THEN_NUMBER, found: "resolve with its number", recorded: creditIsBackedByItsNote, after: creditSpent(3_000),
   },
   {
     name: "an approved grant's credit note",
@@ -303,13 +424,13 @@ const HELD: HeldKind[] = [
       const { enqueueAdminGrantCreditNote } = await import("@/lib/admin-grant-credit-note");
       return h.prisma.$transaction((tx) => enqueueAdminGrantCreditNote(tx, { id: `${P}-credit`, amountCents: 2_000, mappingKey: "hutFeeRefunds" } as never));
     },
-    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 2_000, says: CHECK_THEN_NUMBER, found: "resolve with its number", recorded: creditIsBackedByItsNote,
+    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 2_000, says: CHECK_THEN_NUMBER, found: "resolve with its number", recorded: creditIsBackedByItsNote, after: creditSpent(2_000),
   },
   {
     name: "an edit's credit note on the booking's invoice", inXero: onItsInvoice(3_000),
     seed: async () => { await invoicedBooking(); await edit(3_000); },
     queue: () => h.outbox.enqueueXeroModificationCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 3_000, bookingModificationId: `${P}-edit` }),
-    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 3_000, says: CHECK_THEN_RESOLVE, found: "resolve",
+    lost: "createCreditNotes", documents: () => h.noteCents(), cents: 3_000, says: CHECK_THEN_RESOLVE, found: "resolve", after: priceRises,
   },
   {
     name: "a cancelled membership's credit note", inXero: onItsInvoice(12_000),
@@ -339,11 +460,12 @@ const HELD: HeldKind[] = [
 async function nextStep(row: XeroSyncOperation): Promise<string> {
   const { getXeroOperationRetryMeta } = await import("@/lib/xero-operation-retry");
   const { resolveCreditNotePrompt } = await import("@/lib/xero-resolve-refund-note");
+  const { resolveInvoicePrompt } = await import("@/lib/xero-resolve-invoice");
   const { supported } = getXeroOperationRetryMeta(row);
   return explainXeroFailure({
     message: row.lastErrorMessage, code: row.lastErrorCode, entityType: row.entityType, operationType: row.operationType,
     documentInXero: row.status === "PARTIAL",
-    unansweredRow: { ...row, supported, ...resolveCreditNotePrompt(row, false) },
+    unansweredRow: { ...row, supported, ...resolveCreditNotePrompt(row, false), ...resolveInvoicePrompt(row) },
   }).nextStep;
 }
 
@@ -375,7 +497,8 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     if (answer === "made" && kind.found.startsWith("resolve")) {
       const number = kind.found === "resolve" ? undefined : await (row.entityType === "INVOICE" ? h.invoiceNumber() : h.noteNumber());
       expect(await h.resolve(row.id, number)).toMatchObject({ status: 200 });
-    } else if ((await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id } })).status === "FAILED") {
+      await h.runWorkers();
+    } else if (["FAILED", "PARTIAL"].includes((await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id } })).status)) {
       await h.retry(row.id);
     }
     expect(kind.documents()).toEqual([kind.cents]);
@@ -391,26 +514,8 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     await h.nothingWaiting();
     const { firstUnsettledUnansweredCreate } = await import("@/lib/xero-unanswered-write");
     expect(await firstUnsettledUnansweredCreate(h.ours(), h.prisma)).toBeNull();
-  });
 
-  it.each(["made", "never-arrived"] as const)("a booking invoice's card payment, %s: the officer settles exactly one payment", async (answer) => {
-    await linkedContact();
-    await h.bookingOfTwoNights(h.BOOKING, 20_000, { status: "PAID" });
-    await h.prisma.payment.create({ data: { id: h.PAYMENT, bookingId: h.BOOKING, amountCents: 20_000, source: "STRIPE", status: "SUCCEEDED" } });
-    h.xero.loseNext("createPayment", answer);
-    await h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
-    await h.runWorkers();
-    expect(h.xero.allLost()).toBe(true);
-    const row = await h.prisma.xeroSyncOperation.findFirstOrThrow({ where: { ...h.ours(), entityType: "INVOICE", status: "PARTIAL" } });
-    expect(row.lastErrorCode).toBe("XERO_WRITE_UNANSWERED");
-    expect(await nextStep(row)).toMatch(/already in Xero.*Check the invoice.*Resolve.*Retry/);
-    expect(await h.toldOf()).toHaveLength(1);
-    expect(h.paymentCents()).toEqual(answer === "made" ? [20_000] : []);
-    if (answer === "made") expect(await h.resolve(row.id)).toMatchObject({ status: 200 });
-    else await h.retry(row.id);
-    await h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
-    await h.runWorkers();
-    expect([h.invoiceCents(), h.paymentCents()]).toEqual([[20_000], [20_000]]);
+    await kind.after?.(answer);
     await h.nothingWaiting();
   });
 

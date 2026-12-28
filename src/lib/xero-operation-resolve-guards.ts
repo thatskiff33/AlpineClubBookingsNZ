@@ -14,7 +14,7 @@ import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operat
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
 import { AGE_UP_CREDIT_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
-import { isUnansweredXeroCreate, unansweredGroupInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
+import { isUnansweredXeroCreate, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 import { MARK_WHILE_ONE_IS_STUCK_REASON, MARK_WHILE_ONE_RAN_REASON, RESOLVE_WHILE_ONE_MAY_GO_REASON, SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
@@ -286,8 +286,8 @@ export async function resolvePrecheckRefusal(operation: {
   if (isAppliedCreditLedgerOperation(operation)) {
     return "An applied-credit allocation or deallocation cannot be marked resolved in Xero, because fixing Xero by hand does not bring the club's own credit ledger back in line. Retry it instead.";
   }
-  const groupInvoice = unansweredGroupInvoiceResolveRefusal(operation);
-  if (groupInvoice) return groupInvoice;
+  const heldInvoice = unansweredInvoiceResolveRefusal(operation);
+  if (heldInvoice) return heldInvoice;
   if (operation.queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE && operation.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE) return AGE_UP_CREDIT_RESOLVE_REFUSAL;
   // #3635 review N3: a live copy of the same document queued beside this one
   // would mint a second document after the mark (re-checked under the claim's

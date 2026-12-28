@@ -1,7 +1,7 @@
 /**
  * WHAT EVERY CHECK OF A DOCUMENT AN OFFICER MADE BY HAND IN XERO SHARES
- * (`INV-SSOT-001`): a refund credit note (`verifyHandMadeRefundNote`) or a
- * failed card refund's reversal invoice (`verifyHandMadeReversalInvoice`). The
+ * (`INV-SSOT-001`): a refund credit note (`verifyHandMadeRefundNote`) or an
+ * invoice given by its number (`verifyHandMadeInvoice`). The
  * number is searched for as typed, never trimmed or repaired, so what is
  * recorded is the text Xero was asked for (`xero-where.ts`).
  */
@@ -20,8 +20,11 @@ type HandMadeDocumentKind = "credit note" | "invoice";
 interface HandMadeDocumentAsked {
   number: string;
   kind: HandMadeDocumentKind;
-  purpose: "record this refund" | "record this credit" | "reverse this refund";
+  purpose: "record this refund" | "record this credit" | HandMadeInvoicePurpose;
 }
+
+/** What an invoice given by its number is for: a failed refund's reversal (ALP-1102), or the one a request Xero never answered made (ALP-1198). */
+export type HandMadeInvoicePurpose = "reverse this refund" | "match this request";
 
 const named = ({ kind, number }: HandMadeDocumentAsked) => `${kind === "invoice" ? "Invoice" : "Credit note"} ${number}`;
 
@@ -121,13 +124,14 @@ async function organisationCurrency({ number, kind }: HandMadeDocumentAsked): Pr
   return null;
 }
 
-/**
- * The refusal of a document for the wrong amount. `expected` is already in the
- * club's money format. ALP-1102: a reversal invoice made for two failed refunds
- * at once is the likely one, and "none was made" would be untrue, so it says
- * what to do.
- */
+/** ALP-1102: a reversal invoice made for two failed refunds at once is the likely one, and "none was made" would be untrue. ALP-1198: an invoice for another amount is not what the app asked for. */
+const WRONG_AMOUNT_ADVICE: Partial<Record<HandMadeDocumentAsked["purpose"], string>> = {
+  "reverse this refund": ` If you made one invoice for two failed refunds, ${VOID_IT_IN_XERO} and make one for each.`,
+  "match this request": ` If it is this booking's invoice and was changed in Xero, ${VOID_IT_IN_XERO}, then press Retry: the app makes a new one.`,
+};
+
+/** The refusal of a document for the wrong amount, and what to do. `expected` is already in the club's money format. */
 export function wrongHandMadeAmountMessage(asked: HandMadeDocumentAsked, amountCents: number | null, expected: string, format: ClubFormat): string {
   const shown = amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, format);
-  return `${named(asked)} is for ${shown} in Xero, not ${expected}, so it does not ${asked.purpose}.${asked.purpose === "reverse this refund" ? ` If you made one invoice for two failed refunds, ${VOID_IT_IN_XERO} and make one for each.` : ""}`;
+  return `${named(asked)} is for ${shown} in Xero, not ${expected}, so it does not ${asked.purpose}.${WRONG_AMOUNT_ADVICE[asked.purpose] ?? ""}`;
 }

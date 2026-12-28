@@ -10,7 +10,7 @@ import {
   XERO_WRITE_UNANSWERED_ERROR_CODE,
 } from "@/lib/xero-operation-error-codes";
 import { RAISE_NOTHING_WHILE_ONE_MAY_GO, RAISE_ONLY_WHAT_IS_MISSING } from "@/lib/xero-supplementary-invoice-refusals";
-import { unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
+import { KEY_LASTS, unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
 import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /**
@@ -183,6 +183,9 @@ function known(kind: XeroFailureKind, headline: string, whatItMeans: string, nex
 const EXTRA_INVOICE_STEPS =
   `Retry is refused where this invoice may already be in Xero, because the member could be billed twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${RAISE_ONLY_WHAT_IS_MISSING}`;
 
+/** ALP-1198: Resolve on one Xero never answered for. */
+const EXTRA_INVOICE_NUMBER_ASKED = "Once the change's full amount is billed, “Resolve (fixed in Xero)” asks for the invoice's number, so the app can match the member's payment to it.";
+
 /** ALP-1154: no answer, or Xero's own error, on an extra invoice whose row shows it was never sent: only a lookup before it failed. */
 const ONLY_A_LOOKUP_FAILED =
   "Nothing is known to be wrong with this invoice. What failed was something the app looks up in Xero for it, such as the member's contact, so this attempt raised no invoice.";
@@ -320,7 +323,7 @@ function matchKnownWording(text: string, noun: string, { extraInvoice, nothingOf
       // ALP-1125: Xero forgets a request's key after about 6 minutes, so a repeat is not safe by itself.
       extraInvoice
         ? EXTRA_INVOICE_STEPS
-        : `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background. Xero ignores a repeat of a request for only about 6 minutes, so do not retry without checking.`,
+        : `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background. ${KEY_LASTS}`,
     );
   }
   return null;
@@ -411,6 +414,8 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     }
     const steps = code === XERO_WRITE_UNANSWERED_ERROR_CODE && !extraInvoice && input.unansweredRow && unansweredCreateSteps(input.unansweredRow);
     if (steps) return { ...template, nextStep: steps, technicalDetail };
+    // Resolve asks where the change was billed (`resolveInvoicePrompt`).
+    if (code === XERO_WRITE_UNANSWERED_ERROR_CODE && input.unansweredRow?.resolveInvoiceAsk === "extra") template = { ...template, nextStep: `${template.nextStep} ${EXTRA_INVOICE_NUMBER_ASKED}` };
     const addSteps = extraInvoice && input.earlierSendUnanswered === true && template.kind !== "INVOICE_STOPPED" && !template.nextStep.includes(EXTRA_INVOICE_STEPS);
     return { ...template, nextStep: addSteps ? `${template.nextStep} ${EARLIER_SEND_UNANSWERED} ${EXTRA_INVOICE_STEPS}` : template.nextStep, technicalDetail };
   };

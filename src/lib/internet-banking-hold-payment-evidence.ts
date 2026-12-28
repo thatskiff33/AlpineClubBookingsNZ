@@ -29,6 +29,9 @@ import { prisma } from "@/lib/prisma";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { callXeroApi, getAuthenticatedXeroClient, type MeteredXeroCallOptions } from "@/lib/xero-api-client";
 import { findBookingSupplementaryInvoiceIds } from "@/lib/xero-clearing-allocations";
+import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
+import { readNamedBookingInvoice } from "@/lib/xero-named-invoice";
+import { firstUnsettledUnansweredCreate } from "@/lib/xero-unanswered-write";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import {
   classifyXeroInvoiceCashEvidence,
@@ -154,6 +157,22 @@ function sumDue(invoices: HoldInvoiceReading[]): number | null {
 }
 
 /**
+ * ALP-1198: the invoice of a booking whose payment names none, where Xero never
+ * answered for it: the one an officer has named, or why nobody can tell yet.
+ * Null where there is none to pay.
+ */
+async function readUnlinkedBookingInvoice(bookingId: string): Promise<{ invoiceId: string; invoiceNumber: string | null } | { reason: string } | null> {
+  try {
+    const named = await readNamedBookingInvoice(bookingId);
+    if (named) return named;
+    const unanswered = await firstUnsettledUnansweredCreate({ correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId), entityType: "INVOICE", operationType: "CREATE" }, prisma);
+    return unanswered && { reason: `Xero never answered when the app sent this booking's invoice, so the invoice may be there and may be paid. Settle Xero operation ${unanswered.id} first.` };
+  } catch (error) {
+    return { reason: describeReadFailure(error) };
+  }
+}
+
+/**
  * Read a booking's invoices from Xero and decide whether any money is against
  * them. Never throws. `retries` narrows how long each read may wait, for a
  * caller that can simply ask again later.
@@ -194,7 +213,12 @@ export async function readHoldPaymentEvidence(hold: {
   if (!hold.xeroInvoiceId) {
     // No invoice yet means nothing to pay against — but a link would still
     // be money, so it is honoured rather than second-guessed.
-    return recordedLink ? linkOnlyPaid() : { kind: "no-invoice", readStartedAt };
+    if (recordedLink) return linkOnlyPaid();
+    // ALP-1198 (`INV-INT-058`): an invoice Xero never answered for may be there, unlinked, and paid.
+    const unlinked = await readUnlinkedBookingInvoice(hold.bookingId);
+    if (unlinked === null) return { kind: "no-invoice", readStartedAt };
+    if ("reason" in unlinked) return { kind: "unreadable", readStartedAt, reason: unlinked.reason, notFound: false };
+    return readHoldPaymentEvidence({ ...hold, xeroInvoiceId: unlinked.invoiceId, xeroInvoiceNumber: unlinked.invoiceNumber }, retries);
   }
 
   const readings: HoldInvoiceReading[] = [];

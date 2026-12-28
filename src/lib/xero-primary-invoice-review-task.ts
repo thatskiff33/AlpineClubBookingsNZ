@@ -39,26 +39,13 @@ export const PRIMARY_INVOICE_REVIEW_OPERATION_TYPE = "PRIMARY_INVOICE_WORTH_GAP"
 
 export type PrimaryInvoiceReviewKind = "OVERBILLED" | "UNDERBILLED";
 
-/** The task's own key: one per booking, invoice and direction. An invoice an officer found by hand has no recorded id, so its operation stands for it (ALP-1198). */
+/** The task's own key: one per booking, invoice and direction. */
 export function primaryInvoiceReviewCorrelationKey(input: {
   bookingId: string;
-  xeroInvoiceId: string | null;
-  resolved?: ResolvedInvoiceWorth;
+  xeroInvoiceId: string;
   kind: PrimaryInvoiceReviewKind;
 }): string {
-  return `primary-invoice-review:${input.kind.toLowerCase()}:${input.bookingId}:${input.xeroInvoiceId ?? `resolved-${input.resolved?.operationId}`}`;
-}
-
-/** ALP-1198 (`INV-INT-058`): an invoice Xero never answered for, which an officer found there and marked resolved: what it asked for, and what the booking is worth since. */
-export type ResolvedInvoiceWorth = { operationId: string; askedCents: number; worthCents: number; cancelled: boolean };
-
-function resolvedInvoiceMessage(reference: string, amount: string, { askedCents, worthCents, cancelled }: ResolvedInvoiceWorth, format: ClubFormat): string {
-  const asked = `Xero never answered for the invoice of ${reference}, and an officer marked it resolved because it was found in Xero. It asked for ${formatCents(askedCents, format)}`;
-  if (cancelled) return `${asked}, but the booking has since been cancelled. Check in Xero whether that invoice is still due, and void or credit what is not, then choose Resolve (fixed in Xero).`;
-  const now = `${asked} in total, but the booking has since changed and is now worth ${formatCents(worthCents, format)}. The app did not put the difference on any invoice of its own for this booking.`;
-  return worthCents > askedCents
-    ? `${now} Check Xero, and bill ${amount} there unless another invoice already does, then choose Resolve (fixed in Xero).`
-    : `${now} Check Xero, and raise a credit note for ${amount} there if one is due, then choose Resolve (fixed in Xero).`;
+  return `primary-invoice-review:${input.kind.toLowerCase()}:${input.bookingId}:${input.xeroInvoiceId}`;
 }
 
 /** What the treasurer reads in the panel. Plain figures, no member details. */
@@ -72,13 +59,16 @@ export function primaryInvoiceReviewMessage(
     keptInvoiceBillsChange?: boolean;
     /** ALP-1125, ALP-1154: another invoice for one of the changes is on its way, was sent, or may be in Xero unanswered, or was marked by an officer as theirs (ALP-1225), so it may bill part of a shortfall. */
     anotherInvoiceForChange?: boolean;
-    resolved?: ResolvedInvoiceWorth;
+    /** ALP-1198 (`INV-INT-058`): an invoice Xero never answered for, found there by an officer after the booking was cancelled. */
+    cancelledBeforeFound?: boolean;
   },
   format: ClubFormat,
 ): string {
   const reference = `Booking ${storedShortBookingId(input.bookingId)}`;
   const amount = formatCents(Math.abs(input.gapCents), format);
-  if (input.resolved) return resolvedInvoiceMessage(reference, amount, input.resolved, format);
+  if (input.cancelledBeforeFound) {
+    return `Xero never answered for the primary invoice of ${reference}, and an officer has since found it there for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. Check in Xero whether any of it is still due, and void or credit what is not, then choose Resolve (fixed in Xero).`;
+  }
   if (input.kind === "UNDERBILLED" && input.keptInvoiceBillsChange) {
     return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices and bill in Xero whatever part of ${amount} that invoice does not already bill, then choose Resolve (fixed in Xero).`;
   }
@@ -134,7 +124,7 @@ function settledSentence(settledBy: ReductionSettlement | undefined, format: Clu
 export async function raisePrimaryInvoiceReviewTask(input: {
   kind: PrimaryInvoiceReviewKind;
   bookingId: string;
-  xeroInvoiceId: string | null;
+  xeroInvoiceId: string;
   gapCents: number;
   figures: Record<string, unknown>;
   /** An overcharge's: how the reductions behind it settled (review M5). */
@@ -143,8 +133,8 @@ export async function raisePrimaryInvoiceReviewTask(input: {
   keptInvoiceBillsChange?: boolean;
   /** A shortfall's: another invoice for one of the changes is out (ALP-1125). */
   anotherInvoiceForChange?: boolean;
-  /** An invoice an officer marked resolved, which the app never recorded (ALP-1198). */
-  resolved?: ResolvedInvoiceWorth;
+  /** An invoice found after its booking was cancelled (ALP-1198). */
+  cancelledBeforeFound?: boolean;
   createdByMemberId?: string;
 }): Promise<{ operationId: string; alreadyRaised: boolean }> {
   const correlationKey = primaryInvoiceReviewCorrelationKey(input);

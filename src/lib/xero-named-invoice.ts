@@ -1,0 +1,148 @@
+/**
+ * ALP-1198 (`INV-INT-058`): A BOOKING INVOICE XERO MADE AND NEVER ANSWERED FOR,
+ * ONCE AN OFFICER HAS GIVEN ITS NUMBER.
+ *
+ * `xero-resolve-booking-invoice.ts` checks the invoice in Xero and writes its id
+ * on the unanswered row, with a mark that an officer named it. The row then runs
+ * as any retry does, and `createXeroInvoiceForBooking` reads that invoice instead
+ * of sending a new one. So everything after the create is the worker's own: the
+ * link, the manifest, the card payment, the member's credit, the difference from
+ * what the booking is worth now. This module holds only what a found invoice
+ * needs besides.
+ */
+import { BookingStatus } from "@prisma/client";
+import type { Invoice, LineItem, XeroClient } from "xero-node";
+
+import { clubFormatValues } from "@/lib/club-format-server";
+import logger from "@/lib/logger";
+import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { prisma } from "@/lib/prisma";
+import { callXeroApi } from "@/lib/xero-api-client";
+import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
+import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
+import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
+import { buildXeroInvoiceUrl } from "@/lib/xero-links";
+import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
+import { sanitizeForJson, upsertXeroObjectLink } from "@/lib/xero-sync";
+import { VOIDED_INVOICE_RETRY_STEP } from "@/lib/xero-unanswered-exit";
+
+/** On the row's stored request once an officer has named its invoice. The row's own object fields say which. */
+const NAMED_BY_OFFICER_KEY = "invoiceNamedByOfficer";
+
+/** The stored request of a row whose invoice an officer has just named. */
+export function requestPayloadNamingInvoice(requestPayload: unknown) {
+  return sanitizeForJson({ ...(asRecord(requestPayload) ?? {}), [NAMED_BY_OFFICER_KEY]: true });
+}
+
+/** Whether an officer has named this row's invoice and no run has linked it yet. */
+export function namesItsInvoice(row: { status: string; xeroObjectId: string | null; requestPayload: unknown }): row is typeof row & { xeroObjectId: string } {
+  return row.xeroObjectId !== null && row.status !== "SUCCEEDED" && row.status !== "CANCELLED" && asRecord(row.requestPayload)?.[NAMED_BY_OFFICER_KEY] === true;
+}
+
+export interface NamedBookingInvoice {
+  operationId: string;
+  invoiceId: string;
+  invoiceNumber: string | null;
+  /** What the request Xero never answered asked for: the invoice was checked against it. */
+  askedCents: number;
+}
+
+/** The invoice an officer named for this booking, which the app has still to finish; null when none was. Whatever run raises the booking's invoice takes this one instead. */
+export async function readNamedBookingInvoice(bookingId: string): Promise<NamedBookingInvoice | null> {
+  const rows = await prisma.xeroSyncOperation.findMany({
+    where: { correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId), entityType: "INVOICE", operationType: "CREATE", manuallyResolvedAt: null, xeroObjectId: { not: null } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, status: true, xeroObjectId: true, xeroObjectNumber: true, requestPayload: true },
+  });
+  for (const row of rows) {
+    if (!namesItsInvoice(row)) continue;
+    return { operationId: row.id, invoiceId: row.xeroObjectId, invoiceNumber: row.xeroObjectNumber, askedCents: invoiceLineItemsTotalCents(storedInvoiceRequestLines(row.requestPayload).storedLines ?? []) };
+  }
+  return null;
+}
+
+/**
+ * The named invoice as Xero has it now, in the shape a create answers with. One
+ * voided or deleted since is no longer this booking's invoice: the row forgets
+ * it, so the next Retry makes a new one.
+ */
+export async function readNamedInvoiceFromXero(named: NamedBookingInvoice, bookingId: string, { xero, tenantId }: { xero: XeroClient; tenantId: string }): Promise<{ body: { invoices?: Invoice[] } }> {
+  const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, named.invoiceId), {
+    operation: "getInvoice", resourceType: "INVOICE", workflow: "createXeroInvoiceForBooking", context: `getInvoice(named invoice of booking ${bookingId})`,
+  });
+  const voided = cancelledInvoiceStatus(response.body.invoices?.[0]?.status);
+  if (!voided) return response;
+  const row = await prisma.xeroSyncOperation.findUnique({ where: { id: named.operationId }, select: { requestPayload: true } });
+  const { [NAMED_BY_OFFICER_KEY]: _named, ...request } = asRecord(row?.requestPayload) ?? {};
+  await prisma.xeroSyncOperation.updateMany({
+    where: { id: named.operationId, xeroObjectId: named.invoiceId },
+    data: { xeroObjectType: null, xeroObjectId: null, xeroObjectNumber: null, xeroObjectUrl: null, requestPayload: sanitizeForJson(request) },
+  });
+  logger.warn({ bookingId, invoiceId: named.invoiceId, operationId: named.operationId, voided }, "The invoice an officer named for a booking was voided or deleted in Xero before the app linked it (ALP-1198)");
+  throw new Error(`Invoice ${named.invoiceNumber ?? named.invoiceId} was ${voided.toLowerCase()} in Xero after its number was given, so the app did not link it. ${VOIDED_INVOICE_RETRY_STEP}`);
+}
+
+/** The invoice a create answered with. Xero hands back an earlier answer for a repeated request, even one voided since: never link that. */
+export function liveInvoiceFrom(response: { body: { invoices?: Invoice[] } }): Invoice & { invoiceID: string } {
+  const invoice = response.body.invoices?.[0];
+  if (!invoice?.invoiceID) throw new Error("Failed to create Xero invoice");
+  if (cancelledInvoiceStatus(invoice.status)) throw new Error(`Xero handed back invoice ${invoice.invoiceNumber ?? invoice.invoiceID}, which it has already voided or deleted, so the app did not link it. ${VOIDED_INVOICE_RETRY_STEP}`);
+  return invoice as Invoice & { invoiceID: string };
+}
+
+/** Whether a found invoice needs no email to the member: Xero already sent it, nothing is due on it, or the booking is cancelled. Without an answer, the app never sent it itself. */
+export function foundInvoiceNeedsNoEmail(invoice: Invoice, booking: { status: string }): boolean {
+  return invoice.sentToContact === true || providerAmountToCents(invoice.amountDue) === 0 || booking.status === BookingStatus.CANCELLED;
+}
+
+/**
+ * Whether the invoice was found after its booking was cancelled. What the booking
+ * is worth no longer says what the member owes, so no difference is billed: the
+ * whole invoice is the treasurer's ({@link finishNamedInvoice}).
+ */
+export function foundAfterCancel(named: NamedBookingInvoice | null, booking: { status: string }): boolean {
+  return named !== null && booking.status === BookingStatus.CANCELLED;
+}
+
+/**
+ * After the link, before the row is closed: money the member has already paid on
+ * the invoice in Xero is taken up as an inbound payment is, and a booking
+ * cancelled while nobody knew of the invoice gets the treasurer's task, because
+ * its cancel had no invoice to clear. A failure fails the row, and its Retry
+ * comes back here, through the worker's own exit for an invoice already linked.
+ * Safe to run again.
+ */
+export async function finishNamedInvoice(named: NamedBookingInvoice, { bookingId, paymentId, createdByMemberId }: { bookingId: string; paymentId: string; createdByMemberId?: string }): Promise<void> {
+  await upsertXeroObjectLink({
+    localModel: "Payment", localId: paymentId, xeroObjectType: "INVOICE", xeroObjectId: named.invoiceId, xeroObjectNumber: named.invoiceNumber,
+    xeroObjectUrl: buildXeroInvoiceUrl(named.invoiceId), role: "PRIMARY_INVOICE",
+  });
+  const { reconcileXeroInvoice } = await import("@/lib/xero-inbound/invoice");
+  await reconcileXeroInvoice(named.invoiceId, await clubFormatValues());
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
+  if (booking?.status !== BookingStatus.CANCELLED) return;
+  await raisePrimaryInvoiceReviewTask({
+    kind: "OVERBILLED",
+    bookingId,
+    xeroInvoiceId: named.invoiceId,
+    gapCents: -named.askedCents,
+    figures: { foundInvoiceOperationId: named.operationId, askedCents: named.askedCents, bookingCancelled: true },
+    cancelledBeforeFound: true,
+    createdByMemberId,
+  });
+}
+
+/**
+ * The lines the claimed operation sent, from its stored request (#4525), or
+ * null where it stored none. A read failure is null too: the manifest waits.
+ */
+export async function readStoredPrimaryInvoiceLines(syncOperationId: string): Promise<{ storedLines: LineItem[] | null; storedLineAmountTypes: string | null }> {
+  try {
+    const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperationId }, select: { requestPayload: true } });
+    return storedInvoiceRequestLines(operation?.requestPayload);
+  } catch (error) {
+    logger.error({ err: error, syncOperationId }, "Could not read the stored primary invoice lines");
+    return { storedLines: null, storedLineAmountTypes: null };
+  }
+}

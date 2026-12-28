@@ -15,7 +15,7 @@ import { XERO_OUTBOX_BOOKING_INVOICE_TYPE, XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_O
 import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
 import { paymentRefundNoteCreateRowsWhere, type resolvedSiblingCopySkippedPayload } from "@/lib/xero-resolved-in-xero-fences";
-import { GROUP_INVOICE_EXIT, GROUP_INVOICE_RESOLVE_REFUSAL, GROUP_INVOICE_RETRY_AFTER_MINUTES, isGroupInvoiceCreate } from "@/lib/xero-unanswered-exit";
+import { GROUP_INVOICE_EXIT, GROUP_INVOICE_RESOLVE_REFUSAL, GROUP_INVOICE_RETRY_AFTER_MINUTES, MEMBER_INVOICE_RESOLVE_REFUSAL, isGroupInvoiceCreate, isMemberInvoiceCreate } from "@/lib/xero-unanswered-exit";
 
 /**
  * ALP-1198 (`INV-INT-058`): A CREATE THE APP ENDED WITHOUT AN ANSWER.
@@ -86,6 +86,16 @@ export function unansweredGroupInvoiceResolveRefusal(
   row: WriteOutcome & { entityType: string; localModel: string | null; xeroObjectId: string | null },
 ): string | null {
   return row.xeroObjectId === null && isUnansweredXeroCreate(row) && isGroupInvoiceCreate(row) ? GROUP_INVOICE_RESOLVE_REFUSAL : null;
+}
+
+/**
+ * Why an invoice Xero never answered for cannot be resolved by hand, or null: a
+ * group's, as above, or an entrance fee's or subscription's, whose member's
+ * payment the app would then never match. Their Retry finds the one Xero made, paid or not.
+ */
+export function unansweredInvoiceResolveRefusal(row: Parameters<typeof unansweredGroupInvoiceResolveRefusal>[0]): string | null {
+  if (row.status === "FAILED" && row.xeroObjectId === null && isUnansweredCreatingRow(row) && isMemberInvoiceCreate(row)) return MEMBER_INVOICE_RESOLVE_REFUSAL;
+  return unansweredGroupInvoiceResolveRefusal(row);
 }
 
 /**

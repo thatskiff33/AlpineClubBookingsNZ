@@ -60,3 +60,14 @@ import { buildXeroIdempotencyKey } from "@/lib/xero-sync";
 export function buildXeroBookingInvoiceCorrelationKey(bookingId: string): string {
   return buildXeroIdempotencyKey("booking", bookingId, "invoice", "v1");
 }
+
+const [KEY_START, KEY_END] = buildXeroBookingInvoiceCorrelationKey("|").split("|") as [string, string];
+
+/**
+ * Whether `key` is a booking invoice's, for a reader holding the row but not the
+ * booking (ALP-1198). A payment has other invoices (a refund's reversal, a kept
+ * late payment), each under a key of its own. Read off the mint above.
+ */
+export function isXeroBookingInvoiceCorrelationKey(key: string | null): boolean {
+  return key !== null && key.length > KEY_START.length + KEY_END.length && key.startsWith(KEY_START) && key.endsWith(KEY_END);
+}

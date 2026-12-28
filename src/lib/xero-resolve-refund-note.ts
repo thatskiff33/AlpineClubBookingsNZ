@@ -42,7 +42,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
-import { unansweredGroupInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
+import { unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 import { memberCreditNoteRecord } from "@/lib/xero-resolve-member-credit-note";
 import {
   findQueuedLiveCopy,
@@ -131,7 +131,7 @@ export function refundNoteResolveShape(row: RefundNoteResolveRow): RefundNoteRes
  * (`findSupersededRefundNoteRowIds`) and passes in.
  */
 export function resolveCreditNotePrompt(
-  row: RefundNoteResolveRow & Parameters<typeof unansweredGroupInvoiceResolveRefusal>[0],
+  row: RefundNoteResolveRow & Parameters<typeof unansweredInvoiceResolveRefusal>[0],
   superseded = false,
 ): {
   resolveAsksCreditNoteNumber: boolean;
@@ -148,7 +148,7 @@ export function resolveCreditNotePrompt(
     resolveAsksCreditNoteNumber: asks !== null,
     resolveCreditNoteAmountCents: asks?.amountCents ?? null,
     resolveCreditNoteBacksCredit: credit !== null,
-    resolveRefusal: shape.kind === "refused" ? shape.message : refused ?? unansweredGroupInvoiceResolveRefusal(row),
+    resolveRefusal: shape.kind === "refused" ? shape.message : refused ?? unansweredInvoiceResolveRefusal(row),
   };
 }
 

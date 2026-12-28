@@ -12,7 +12,6 @@ import { storedShortBookingId } from "@/lib/booking-reference";
 import {
   Invoice,
   Invoices,
-  LineItem,
   Payment as XeroPayment,
 } from "xero-node";
 import { PaymentSource, PaymentTransactionKind } from "@prisma/client";
@@ -75,6 +74,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero-booking-invoice-wait";
 import { primaryInvoicePaymentLinks, replayedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
+import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines } from "@/lib/xero-named-invoice";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
   bookingMoneyBuildUpFromProjection,
@@ -82,13 +82,14 @@ import {
   selectLoadedBookingMoneyBuildUp,
 } from "@/lib/booking-money-build-up";
 import { reconcileBookingMoney } from "@/lib/booking-money-reconciliation";
-import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
+import { asRecord } from "@/lib/xero-json";
 import { bookingWorthCents, isCapturedPaymentStatus, recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
 import {
   cardSettleAllocatesAppliedCredit,
   cardSettleAppliedCreditCents,
   existingPrimaryInvoiceStripePayment,
+  NO_GAP,
   persistPrimaryInvoiceLink,
   primaryInvoiceBilledFee,
   primaryInvoiceStripeCashCents,
@@ -225,25 +226,6 @@ async function enrichClaimedOperationMoneyReconciliation(
   });
 }
 
-/**
- * The lines the claimed operation sent, from its stored request (#4525), or
- * null where it stored none. A read failure is null too: the manifest waits.
- */
-async function readStoredPrimaryInvoiceLines(
-  syncOperationId: string,
-): Promise<{ storedLines: LineItem[] | null; storedLineAmountTypes: string | null }> {
-  try {
-    const operation = await prisma.xeroSyncOperation.findUnique({
-      where: { id: syncOperationId },
-      select: { requestPayload: true },
-    });
-    return storedInvoiceRequestLines(operation?.requestPayload);
-  } catch (error) {
-    logger.error({ err: error, syncOperationId }, "Could not read the stored primary invoice lines");
-    return { storedLines: null, storedLineAmountTypes: null };
-  }
-}
-
 export async function createXeroInvoiceForBooking(
   bookingId: string,
   options?: CreateXeroBookingInvoiceOptions
@@ -290,11 +272,8 @@ export async function createXeroInvoiceForBooking(
     // #3955 review X4 (round 3), #3980: a prior run that persisted the link but
     // died before or inside its gap check re-runs it here, from what the invoice
     // billed and the booking's worth as recorded with the link. Idempotent.
-    await recheckPrimaryInvoiceWorthGap({
-      bookingId,
-      xeroInvoiceId: booking.payment.xeroInvoiceId,
-      createdByMemberId: options?.createdByMemberId,
-    });
+    const named = options?.syncOperation ? await readNamedBookingInvoice(bookingId) : null; // ALP-1198
+    if (!foundAfterCancel(named, booking)) await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
     // Retry-safe: a prior run that raised the invoice but failed before/at the
     // applied-credit allocation re-drives the idempotent engine here (#1641).
     await settleCardAppliedCreditAllocation(
@@ -302,6 +281,7 @@ export async function createXeroInvoiceForBooking(
       bookingId,
       options?.createdByMemberId
     );
+    if (named && named.invoiceId === booking.payment.xeroInvoiceId) await finishNamedInvoice(named, { bookingId, paymentId: booking.payment.id, createdByMemberId: options?.createdByMemberId });
     // #2262 H3 — a CLAIMED operation (the operator retry claims FAILED/PARTIAL
     // -> RUNNING before calling in; the outbox claims PENDING -> RUNNING) must
     // not be stranded RUNNING when the invoice already exists: close it
@@ -532,11 +512,13 @@ export async function createXeroInvoiceForBooking(
   // journal's GST on each line unless paused (read outside any transaction, `INV-LOCK-004`); otherwise the builders'.
   const manifestPlan = await planPrimaryInvoiceManifest({ bookingId, ...primaryLineInput, taxOverrides: await readXeroTaxOverridePause() });
   const lineItems = manifestPlan?.outcome === "COVERED" ? manifestPlan.lines : primaryLines.lines;
+  // ALP-1198 (`INV-INT-058`): one an officer named is read, never sent again, and its row keeps the request it answered.
+  const named = await readNamedBookingInvoice(bookingId);
   // #3980: the worth this read gives and what its lines bill, stored with the link.
   const builtFrom = {
     worthCents: bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment.changeFeeCents }),
     lineTotalCents: invoiceLineItemsTotalCents(lineItems),
-    markedModificationIdsAtBuild,
+    markedModificationIdsAtBuild: named ? undefined : markedModificationIdsAtBuild, // a named one was built before any marked edit
     capturesAtBuild, // #3953: the captures its cash figure counts, oldest first
   };
 
@@ -573,12 +555,7 @@ export async function createXeroInvoiceForBooking(
   // #5208: what earlier attempts under this key sent; Xero may answer this one with that attempt's invoice.
   const earlierAttempts = await readEarlierXeroAttempts(invoiceIdempotencyKey);
   if (operationId) {
-    await prisma.xeroSyncOperation.update({
-      where: { id: operationId },
-      data: {
-        requestPayload: sanitizeForJson(requestPayload),
-      },
-    });
+    if (!named) await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { requestPayload: sanitizeForJson(requestPayload) } });
   } else {
     const operation = await startXeroSyncOperation({
       direction: "OUTBOUND",
@@ -637,7 +614,7 @@ export async function createXeroInvoiceForBooking(
   // #5204: the card allocation below only has to wait; the outbox's catch gives the row back to PENDING.
   let allocationWaits = false;
   try {
-    const response = await retryXeroWriteWithContactRepair({
+    const response = named ? await readNamedInvoiceFromXero(named, bookingId, { xero, tenantId }) : await retryXeroWriteWithContactRepair({
       memberId: bookingOwner(booking).memberId,
       currentContactId: contactId,
       // #3367 / `INV-INT-019`: THE REPAIR ENTITY MUST MATCH THE INVOICED PARTY.
@@ -659,16 +636,8 @@ export async function createXeroInvoiceForBooking(
       operationId: operationId!,
       repairExistingLink: options?.repairExistingLink,
       createdByMemberId: options?.createdByMemberId,
-      buildRequestPayload: (resolvedContactId) => ({
-        invoices: [buildInvoice(resolvedContactId)],
-        // Contact repair rewrites the stored operation request. Preserve the
-        // Stage 3 source verdict and Stage 4 reconciliation state with the
-        // rebuilt invoice instead of erasing evidence on the only retry that
-        // changes this payload.
-        moneyBuildUp: promoMoneyBuildUpSelection.historyMetadata,
-        moneyReconciliation,
-        ...(promoLineRecord ? { promoLines: promoLineRecord } : {}),
-      }),
+      // Contact repair rewrites the stored request: only its invoice changes, never the recorded evidence beside it.
+      buildRequestPayload: (resolvedContactId) => ({ ...requestPayload, invoices: [buildInvoice(resolvedContactId)] }),
       run: ({ contactId: resolvedContactId }) =>
         callXeroApi(
           () =>
@@ -688,10 +657,7 @@ export async function createXeroInvoiceForBooking(
         ),
     });
 
-    const createdInvoice = response.body.invoices?.[0];
-    if (!createdInvoice?.invoiceID) {
-      throw new Error("Failed to create Xero invoice");
-    }
+    const createdInvoice = liveInvoiceFrom(response);
     // #5208: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws.
     await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: createdInvoice.invoiceID,
       invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierAttempts });
@@ -860,7 +826,7 @@ export async function createXeroInvoiceForBooking(
     */
     let invoiceEmailFailureCause: XeroInvoiceEmailFailureCause | null = null;
     const shouldEmailInvoice = // #5288, #5603: not where a booking edit, before or during this run, asked the member, net of credit, itself
-      booking.payment.source === PaymentSource.INTERNET_BANKING && !(await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
+      booking.payment.source === PaymentSource.INTERNET_BANKING && !(named && foundInvoiceNeedsNoEmail(createdInvoice, booking)) && !(await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
 
     // #2258 (owner decision D10): the per-booking "No emails" switch withholds
     // EVERYTHING for the booking, including the invoice email XERO sends on our
@@ -1105,7 +1071,7 @@ export async function createXeroInvoiceForBooking(
     // anchors, becomes a Xero Operations task for the treasurer.
     // #3980 review C3: a second save of this invoice keeps the first's figures.
     // Review round 2 F6: with no figures stored for it, this run's own are measured.
-    const worthGap = feeAtLink
+    const worthGap = foundAfterCancel(named, booking) ? NO_GAP : feeAtLink
       ? await queuePrimaryInvoiceWorthGap({
           bookingId,
           atLink: feeAtLink,
@@ -1183,6 +1149,8 @@ export async function createXeroInvoiceForBooking(
       allocationWaits = await handBackWaitingInvoiceRun(error, operationClaim!, firstRunOutcome, Boolean(options?.allocationWaitReturnsToQueue) && !paymentWriteError && !invoiceEmailError);
       throw error;
     }
+
+    if (named) await finishNamedInvoice(named, { bookingId, paymentId: booking.payment.id, createdByMemberId: options?.createdByMemberId });
 
     await completeXeroSyncOperation(operationClaim!, {
       status: paymentWriteError || invoiceEmailError ? "PARTIAL" : "SUCCEEDED",

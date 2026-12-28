@@ -434,6 +434,10 @@ export interface XeroOperation {
   reversalSaidNoneMade: boolean
   /** ALP-1160: the live invoice recorded in place of the voided one this row made. */
   reversalReplacedByInvoiceNumber: string | null
+  /** ALP-1198: Xero never answered for this invoice: Resolve asks for its number, or, for a change's extra invoice, whether the change was billed another way. */
+  resolveInvoiceAsk: "booking" | "extra" | null
+  /** ALP-1198: what that invoice must be for; null where the app kept no copy of what it sent. */
+  resolveInvoiceAmountCents: number | null
 }
 
 export interface XeroInboundEvent {

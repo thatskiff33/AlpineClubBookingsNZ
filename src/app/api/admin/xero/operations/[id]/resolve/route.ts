@@ -17,6 +17,7 @@ import {
   resolveRecordingRefundNote,
   withdrawRecordedNoteOrAlert,
 } from "@/lib/xero-resolve-refund-note";
+import { answerInvoiceResolve } from "@/lib/xero-resolve-invoice";
 import { answerMemberCreditNoteResolve } from "@/lib/xero-resolve-member-credit-note";
 import { answerReversalResolve } from "@/lib/xero-resolve-reversal-invoice";
 import { offeredHandMadeNoteNumber, RESOLVE_NOTE_NOT_ASKED_MESSAGE } from "@/lib/bank-refund-void-follow-up-copy";
@@ -108,9 +109,9 @@ export async function POST(
     }
     const beside = await readAttemptsBeside(operation);
 
-    // A failed card refund's reversal asks whether its invoice was made (`INV-INT-054`), a member credit's note its number (`INV-INT-028`).
-    const answer = { operation, offered: parsed.data, readAt, reason: parsed.data.reason, resolvedById: session.user.id };
-    const own = (await answerReversalResolve(answer, { audit, auditFailure })) ?? (await answerMemberCreditNoteResolve(answer, { audit, auditFailure }));
+    // A failed card refund's reversal asks whether its invoice was made (`INV-INT-054`), a member credit's note its number (`INV-INT-028`), an unanswered invoice which one it is (`INV-INT-058`).
+    const answer = { operation, offered: parsed.data, readAt, reason: parsed.data.reason, resolvedById: session.user.id, beside };
+    const own = (await answerReversalResolve(answer, { audit, auditFailure })) ?? (await answerMemberCreditNoteResolve(answer, { audit, auditFailure })) ?? (await answerInvoiceResolve(answer, { audit, auditFailure }));
     if (own) return "refused" in own ? NextResponse.json({ error: own.refused.message }, { status: own.refused.status }) : connectionJson(request, { ok: true, message: own.message }, XERO_OPERATION_MARKED_CONNECTION_SHAPE);
 
     // #4421 (owner decision 26 Oct 2026, `INV-INT-028`): a FAILED payment

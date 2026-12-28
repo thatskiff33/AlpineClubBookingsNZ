@@ -10,6 +10,7 @@ import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { heldCardNoteFields, readHeldCardNoteRows } from "@/lib/card-refund-void-retry";
 import { buildLocalAdminUrl } from "@/lib/xero-record-links";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
+import { resolveInvoicePrompt } from "@/lib/xero-resolve-invoice";
 import { refundNoteResolveShape, resolveCreditNotePrompt } from "@/lib/xero-resolve-refund-note";
 import { readResolveReversalPrompts } from "@/lib/xero-resolve-reversal-invoice";
 import { failuresToActOnWhere, readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
@@ -198,6 +199,7 @@ export async function GET(request: NextRequest) {
         // note's number (and for what amount) or will be refused, so the
         // panel and the resolve route agree.
         ...resolveCreditNotePrompt(operation, superseded.has(operation.id)),
+        ...resolveInvoicePrompt(operation),
         ...reversalPrompt(operation.id),
       })),
       total,

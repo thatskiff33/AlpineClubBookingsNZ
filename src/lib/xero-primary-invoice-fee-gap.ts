@@ -372,7 +372,7 @@ export type PrimaryInvoiceWorthGapResult = {
   reviewOperationId: string | null;
 };
 
-const NO_GAP: PrimaryInvoiceWorthGapResult = {
+export const NO_GAP: PrimaryInvoiceWorthGapResult = {
   gapCents: 0,
   queueOperationId: null,
   alreadyQueued: false,

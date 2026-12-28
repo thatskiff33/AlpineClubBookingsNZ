@@ -145,12 +145,15 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
 
   const statuses = async (entityType: string, operationType = "CREATE") =>
     (await prisma.xeroSyncOperation.findMany({ where: { id: { notIn: notOurs }, entityType, operationType }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })).map((row) => row.status);
-  const unansweredRow = async (): Promise<XeroSyncOperation> => prisma.xeroSyncOperation.findFirstOrThrow({ where: { id: { notIn: notOurs }, lastErrorCode: "XERO_WRITE_UNANSWERED", manuallyResolvedAt: null, status: "FAILED" }, orderBy: { createdAt: "asc" } });
+  const unansweredRow = async (): Promise<XeroSyncOperation> => prisma.xeroSyncOperation.findFirstOrThrow({ where: { id: { notIn: notOurs }, lastErrorCode: "XERO_WRITE_UNANSWERED", manuallyResolvedAt: null, status: { in: ["FAILED", "PARTIAL"] } }, orderBy: { createdAt: "asc" } });
 
-  /** The officer's Resolve, with the number of the document they found where the row asks for one. */
-  async function resolve(id: string, number?: string) {
+  /** The officer's Resolve, with what they answer: the number of the document they found where the row asks for one, or `other` fields. */
+  async function resolve(id: string, number?: string, other: { billedAnotherWay?: true; invoiceNumber?: string } = {}) {
     const row = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } });
-    const given = number === undefined ? {} : row.entityType === "INVOICE" ? { reversalInvoiceNumber: number, operationUpdatedAt: row.updatedAt.toISOString() } : { creditNoteNumber: number };
+    const { resolveInvoicePrompt } = await import("@/lib/xero-resolve-invoice");
+    const asksForInvoice = resolveInvoicePrompt(row).resolveInvoiceAsk !== null;
+    const numbered = row.entityType !== "INVOICE" ? { creditNoteNumber: number } : asksForInvoice ? { invoiceNumber: number } : { reversalInvoiceNumber: number, operationUpdatedAt: row.updatedAt.toISOString() };
+    const given = number === undefined ? other : { ...numbered, ...other };
     const response = await resolveRoute.POST(
       new NextRequest(`http://localhost/api/admin/xero/operations/${id}/resolve`, {
         method: "POST", headers: { "content-type": "application/json" },
@@ -182,6 +185,44 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
   async function internetBankingBooking(priceCents: number) {
     await bookingOfTwoNights(BOOKING, priceCents);
     await prisma.payment.create({ data: { id: PAYMENT, bookingId: BOOKING, amountCents: priceCents, source: "INTERNET_BANKING", status: "PENDING" } });
+  }
+
+  /** The member pays an invoice in Xero, and the app hears of it as it hears of any payment. */
+  async function memberPays(invoiceId: string, cents: number) {
+    fake.payInvoice(`member-pays-${invoiceId}-${cents}`, invoiceId, cents);
+    const { reconcileXeroInvoice } = await import("@/lib/xero-inbound/invoice");
+    await reconcileXeroInvoice(invoiceId, CLUB_FORMAT_TEST);
+    await runWorkers();
+  }
+
+  /** Credit of the member's, which holds a floating note of its own, is put on the booking. Returns that note's id. */
+  async function creditIsApplied(cents: number) {
+    const note = fake.createCreditNote(`lot-${cents}`, contact(), cents).creditNoteID;
+    await prisma.memberCredit.create({ data: { memberId: MEMBER, amountCents: cents, type: "CANCELLATION_REFUND", description: "Refunded", xeroCreditNoteId: note, createdAt: new Date(Date.now() - 86_400_000) } });
+    await prisma.memberCredit.create({ data: { memberId: MEMBER, amountCents: -cents, type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: BOOKING } });
+    await outbox.enqueueXeroAppliedCreditAllocationOperation(BOOKING);
+    await runWorkers();
+    return note;
+  }
+
+  /** The booking's nights are re-priced to `toCents`, with nothing sent to Xero. */
+  async function reprice(toCents: number) {
+    await prisma.bookingGuestNight.updateMany({ where: { bookingGuest: { bookingId: BOOKING } }, data: { priceCents: toCents / 2 } });
+    await prisma.bookingGuest.updateMany({ where: { bookingId: BOOKING }, data: { priceCents: toCents } });
+    await prisma.booking.update({ where: { id: BOOKING }, data: { totalPriceCents: toCents, finalPriceCents: toCents } });
+  }
+
+  /** An officer's edit changes the price, billed as every edit of a booking is. Returns the edit's id. */
+  async function priceChanges(toCents: number) {
+    const booking = await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING }, include: { payment: true } });
+    const priceDiffCents = toCents - booking.finalPriceCents;
+    await reprice(toCents);
+    const { id } = await prisma.bookingModification.create({ data: { bookingId: BOOKING, memberId: MEMBER, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents } });
+    const { queueXeroBookingEditSettlement } = await import("@/lib/xero-booking-edit-settlement");
+    const hasIssuedXeroInvoice = Boolean(booking.payment?.xeroInvoiceId);
+    await queueXeroBookingEditSettlement({ bookingId: BOOKING, bookingModificationId: id, paymentId: booking.payment?.id, hasIssuedXeroInvoice, originalPaymentStatus: booking.payment?.status, priceDiffCents, primaryInvoiceBillsIncrease: !hasIssuedXeroInvoice && priceDiffCents > 0 });
+    await runWorkers();
+    return id;
   }
 
   /** A group whose organiser pays for one joiner by bank transfer, its combined invoice not asked for yet. */
@@ -227,6 +268,6 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     get xero() { return xero; },
     get role() { return role; },
     ours: () => ({ id: { notIn: notOurs } }),
-    later, runWorkers, statuses, unansweredRow, resolve, queueRetry, retry, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, invoiceNumber, contact, allocationCents, noteCents, invoiceCents, paymentCents,
+    later, runWorkers, statuses, unansweredRow, resolve, queueRetry, retry, memberPays, creditIsApplied, reprice, priceChanges, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, invoiceNumber, contact, allocationCents, noteCents, invoiceCents, paymentCents,
   };
 }

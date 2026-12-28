@@ -14,6 +14,10 @@ export interface UnansweredCreateRow {
   supported?: boolean;
   /** Resolve asks for the credit note's number (`resolveCreditNotePrompt`). */
   resolveAsksCreditNoteNumber?: boolean;
+  /** Which invoice Resolve asks about (`resolveInvoicePrompt`). */
+  resolveInvoiceAsk?: "booking" | "extra" | null;
+  /** Why Resolve would be refused, which says what to do instead. */
+  resolveRefusal?: string | null;
 }
 
 /** Rows whose Retry looks in Xero for what the earlier send made, and makes nothing twice. */
@@ -27,13 +31,24 @@ const RETRY_LOOKS_FIRST_LOCAL_MODELS: readonly (string | null)[] = [
 /** Xero answers a repeated request with its first answer for about 6 minutes. A group's invoice voided inside that time would be handed back, so its Retry waits this long. */
 export const GROUP_INVOICE_RETRY_AFTER_MINUTES = 10;
 
-const KEY_LASTS = "Xero ignores a repeat of a request for only about 6 minutes, so do not retry without checking.";
+/** Why nobody retries without looking first. The one place that says how long Xero remembers. */
+export const KEY_LASTS = "Xero ignores a repeat of a request for only about 6 minutes, so do not retry without checking.";
+
+/** After an invoice the app was told of was voided or deleted in Xero. */
+export const VOIDED_INVOICE_RETRY_STEP = `Press Retry in background at least ${GROUP_INVOICE_RETRY_AFTER_MINUTES} minutes after it failed: the app then makes a new one, if one is still needed.`;
 
 /** What settles a group's combined invoice: one that is there is voided, never kept, because the app holds no record to match a payment to. */
 export const GROUP_INVOICE_EXIT =
   `If the invoice is there, void it: the app has no record of it and never sent it to the organiser. If it carries a payment, move that payment first. Then, whether it was there or not, press Retry in background, at least ${GROUP_INVOICE_RETRY_AFTER_MINUTES} minutes after it failed. The app then raises the invoice the group needs now, if it still needs one.`;
 
 export const GROUP_INVOICE_RESOLVE_REFUSAL = `Xero never answered for this group invoice, so it cannot be marked resolved: the app could not match the organiser's payment to it, and a newer invoice for the group could be asked for as well. Check Xero. ${GROUP_INVOICE_EXIT}`;
+
+/** An entrance fee's or subscription's invoice, whose exit is never Resolve: its Retry finds what Xero made. */
+export const isMemberInvoiceCreate = (row: UnansweredCreateRow): boolean =>
+  row.entityType === "INVOICE" && row.operationType === "CREATE" && (row.localModel === "Member" || row.localModel === "MembershipSubscriptionCharge");
+
+export const MEMBER_INVOICE_RESOLVE_REFUSAL =
+  "Xero never answered for this invoice, so it cannot be marked resolved: the app would not know which invoice is the member's, and could not match their payment to it. Press Retry in background instead. The app looks in Xero first, and makes nothing twice.";
 
 /** An age-group change's credit is finished only by its worker: a mark would leave the member's credit unsettled for good. */
 export const AGE_UP_CREDIT_RESOLVE_REFUSAL =
@@ -57,11 +72,14 @@ export function unansweredCreateSteps(row: UnansweredCreateRow): string | null {
       ? "Nothing to do on this row: it is one part of a larger job. Press Retry in background on that job, which looks in Xero first and does not apply the credit twice."
       : "Press Retry in background. The app looks in Xero first, and does not apply the credit again if it is already there.";
   }
-  if (row.entityType === "BANK_TRANSACTION" || RETRY_LOOKS_FIRST_LOCAL_MODELS.includes(row.localModel)) {
+  if (row.entityType === "BANK_TRANSACTION" || isMemberInvoiceCreate(row) || RETRY_LOOKS_FIRST_LOCAL_MODELS.includes(row.localModel)) {
     return "Press Retry in background. The app looks for it in Xero first, and does not make it again if it is already there.";
   }
   if (row.entityType === "INVOICE") {
-    return `Check Xero for the invoice first. If it is there, and its money has already been taken, such as a card payment, record that payment on it in Xero, because the app will not; then use “Resolve (fixed in Xero)”, with its number where that is asked. If it is not there, press Retry in background. ${KEY_LASTS}`;
+    if (row.resolveRefusal) return row.resolveRefusal;
+    return row.resolveInvoiceAsk === "booking"
+      ? `Check Xero for the invoice first. If it is there, use “Resolve (fixed in Xero)” and give its number: the app then links it to the booking, and picks up any payment on it. If it is not there, press Retry in background. ${KEY_LASTS}`
+      : `Check Xero for the invoice first. If it is there, use “Resolve (fixed in Xero)”${row.resolveInvoiceAsk === undefined ? " on the Xero operations screen" : ""}, with its number where that is asked. Where none is asked, the app records nothing on that invoice, so first record on it in Xero any money already taken, such as a card payment. If it is not there, press Retry in background. ${KEY_LASTS}`;
   }
   if (row.entityType !== "CREDIT_NOTE") return null;
   if (row.resolveAsksCreditNoteNumber === undefined) {

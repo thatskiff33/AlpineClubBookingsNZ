@@ -120,6 +120,8 @@ export const XERO_OPERATIONS_CONNECTION_SHAPE = connectionShapeFor<{
       replaceReversalInvoiceAmountCents: number | null;
       reversalSaidNoneMade: boolean;
       reversalReplacedByInvoiceNumber: string | null;
+      resolveInvoiceAsk: "booking" | "extra" | null;
+      resolveInvoiceAmountCents: number | null;
     }
   >;
   total: number;
@@ -161,6 +163,8 @@ export const XERO_OPERATIONS_CONNECTION_SHAPE = connectionShapeFor<{
     replaceReversalInvoiceAmountCents: true,
     reversalSaidNoneMade: true,
     reversalReplacedByInvoiceNumber: true,
+    resolveInvoiceAsk: true,
+    resolveInvoiceAmountCents: true,
   },
   total: true,
   hiddenFailedCount: true,
