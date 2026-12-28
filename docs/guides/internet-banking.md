@@ -113,9 +113,10 @@ Xero couldn't be reached, the app says it has not finished and tries again by
 itself, even after a restart. If that later try gets only part of the answer,
 the finance contacts get one **Xero Sync Error** email, usually within half an
 hour of it: check the invoice in Xero, then open the booking and choose **Sync
-from Xero now**. If the task is an older
-one, raised before the app recorded which payments it was for, the app does not
-read the invoice and says so. Take the mistake out of Xero, then open the
+from Xero now**. If no new task or email arrives and you still expect a payment,
+choose **Sync from Xero now**. If the task is an older one, raised before the
+app recorded which payments it was for, the app does not read the invoice and
+says so. Take the mistake out of Xero, then open the
 booking and choose **Sync from Xero now**. If Xero answered but did not say in
 full how much has been paid, the app asks you to do the same. If the first
 payment is also deleted and typed in again while the mistake is still in Xero, a

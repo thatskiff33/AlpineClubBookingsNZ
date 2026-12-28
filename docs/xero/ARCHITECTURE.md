@@ -2572,7 +2572,10 @@ minutes after each finished and for a week; the door that tells its officer to
 sync takes the same once-ever claim first, so no email follows. Stated limits: if
 that claim could not be written, the email goes as well; if the app stops after
 it, before the officer's answer arrives, nobody is told; and the email still goes
-when the invoice was read in full by something else in the meantime.
+when the invoice was read in full by something else in the meantime. The release
+before this one told its officer but recorded no claim, so the first inbound run
+after the upgrade also sends one email for each reading of the past week that
+was incomplete or has no answer stored.
 While a deploy or a rollback overlaps, a server on the release before can leave such a task in ways this
 release reads for what they are (`late-cash-older-server.ts`; the migration's
 row in `BLUE_GREEN_MIGRATION_SAFETY.tsv` lists each). A payment that stays in Xero after such a close is left out of the next reading; once it is gone, all the cash
