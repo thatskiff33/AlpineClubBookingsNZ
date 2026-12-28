@@ -5,6 +5,8 @@ import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { toast } from "sonner"
+
 import { BookingApprovalsPanel } from "../booking-approvals-panel"
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus"
 import { adminHref } from "@/lib/admin-hubs"
@@ -21,7 +23,7 @@ vi.mock("next/link", () => ({
   ),
 }))
 
-vi.mock("sonner", () => ({ toast: { success: vi.fn() } }))
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), warning: vi.fn() } }))
 
 const booking = {
   id: "booking-1",
@@ -177,5 +179,67 @@ describe("BookingApprovalsPanel action error attention (#2597)", () => {
     )
     await expectRecoveryAlertToHoldFocus(actionAlert)
     expect(recoveryAlert).toHaveTextContent(/rejection was recorded/i)
+  })
+})
+
+describe("BookingApprovalsPanel when approval gives no beds back (ALP-1255)", () => {
+  const TOLD =
+    "Booking approved, but the lodge no longer has enough beds for it, so it holds none. The approval email says they can pay, but payment will be refused until it has beds. Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone."
+  const NOT_TOLD =
+    "Booking approved, but the lodge no longer has enough beds for it, so it holds none. Payment will be refused until it has beds. Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone."
+
+  function stubReview(answer: object, noEmails = false) {
+    global.fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) =>
+      Response.json(
+        init?.method === "PATCH"
+          ? { success: true, decision: "APPROVED", ...answer }
+          : { data: [{ ...booking, noEmails }] },
+      ),
+    ) as typeof fetch
+  }
+
+  async function approve(choice: string) {
+    render(<BookingApprovalsPanel />)
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }))
+    fireEvent.click(await screen.findByRole("button", { name: choice }))
+  }
+
+  beforeEach(() => {
+    vi.mocked(toast.success).mockClear()
+    vi.mocked(toast.warning).mockClear()
+  })
+
+  it.each([
+    ["the email was sent", "Approve and email member", false, TOLD],
+    ["the officer chose not to email", "Approve without emailing", false, `${NOT_TOLD} The member was not emailed.`],
+    [
+      "the booking's emails are off",
+      "Approve booking",
+      true,
+      `${NOT_TOLD} Emails are off for this booking, so nothing was sent — the withheld messages are listed on the booking.`,
+    ],
+  ])("keeps a warning on screen, linked to the booking, when %s", async (_when, choice, noEmails, words) => {
+    stubReview({ bedsNotGivenBack: true }, noEmails)
+    await approve(choice)
+
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1))
+    const [message, options] = vi.mocked(toast.warning).mock.calls[0]
+    expect(message).toBe(words)
+    expect(options).toMatchObject({ duration: Infinity, closeButton: true })
+    expect(toast.success).not.toHaveBeenCalled()
+
+    render(<>{options?.description as ReactNode}</>)
+    expect(screen.getByRole("link", { name: "Open booking" })).toHaveAttribute(
+      "href",
+      `/bookings/booking-1?returnTo=${encodeURIComponent(adminHref("booking-requests"))}`,
+    )
+  })
+
+  it("says only that it was approved when its beds are safe", async () => {
+    stubReview({})
+    await approve("Approve and email member")
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Booking approved."))
+    expect(toast.warning).not.toHaveBeenCalled()
   })
 })

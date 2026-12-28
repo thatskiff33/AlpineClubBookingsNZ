@@ -174,6 +174,8 @@ files=(
   # ALP-1253: a family join against a removal, and a billing confirm against the Xero-link flush, each forced in both orders.
   src/lib/__tests__/family-membership-removal-races.realdb.test.ts
   src/lib/__tests__/subscription-flush-confirm-races.realdb.test.ts
+  # ALP-1255: an approved, unpaid request booking keeps its beds and deadline through an edit, a review release and "Confirm pending guests now".
+  src/lib/__tests__/request-booking-edit-keeps-beds.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

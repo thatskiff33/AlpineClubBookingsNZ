@@ -375,19 +375,19 @@ async function deleteGuest() {
     expect(await startedPasses()).toEqual([]);
   });
 
-  it("a corrected name that costs a request booking its hold offers nobody the beds it still needs", async () => {
+  it("a corrected name keeps a request booking's beds, so nobody is offered them", async () => {
     await makeUnpaidRequestBooking();
     await seedWaiting(WHOLE);
     await prisma.bookingGuest.create({ data: {
       bookingId: WHOLE, firstName: "Waiting", lastName: "Two", ageTier: "ADULT", isMember: false, stayStart: N1, stayEnd: END, priceCents: 0,
     } });
     await batches.modifyBookingBatch(edit({ guestUpdates: [{ guestId: STAYING, firstName: "Stayin", lastName: "Proof" }] }));
-    expect(await statusOf(BOOKING)).toBe("PAYMENT_PENDING");
+    expect(await statusOf(BOOKING)).toBe("PENDING");
     expect(await startedPasses()).toEqual([]);
     expect(await statusOf(WHOLE)).toBe("WAITLISTED");
   });
 
-  it("and when it also loses a guest for a night, that night alone counts as freed", async () => {
+  it("an edit that also took a guest off a night would free that night alone, whatever status it left", async () => {
     await makeUnpaidRequestBooking();
     // No door does both at once: a request booking's price is agreed, so an edit that removes somebody is refused.
     await expect(batches.modifyBookingBatch(edit({
