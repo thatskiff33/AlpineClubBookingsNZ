@@ -1909,6 +1909,20 @@ const unanswered = async (debt: Debt) => {
       expect([await census(debt), await total(debt), await appOwes(debt)]).toEqual([[], { paid: 6_000, reserved: 0 }, 10_000]);
     });
 
+    it("MUTATION: $80.00 that repaid a card refund of two parts, $60.00 and $20.00: a send of either part is refused", async () => {
+      const { debt, rows, made } = await owing();
+      const parts = [6_000, 2_000];
+      await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { allocationPlan: parts.map((amountCents) => ({ paymentTransactionId: debt.row.id, amountCents })) } });
+      const x = made("X", OWED);
+      await held(debt, rows, [x]);
+      await says(debt, x);
+      const keys = parts.map((cents) => `booking_cancel_refund_${debt.id}_${debt.row.id}_${cents}`);
+      for (const [index, amountCents] of parts.entries()) {
+        await expect(db.$transaction((tx) => doors.reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "cancellation", id: debt.id }, attemptKey: keys[index]!,
+          senderKeyPrefix: null, paymentTransactionId: debt.row.id, amountCents, planAttemptKeys: keys }))).rejects.toThrow(`is recorded as paid by Stripe dashboard refund ${x.id}`);
+      }
+    });
+
     it("MUTATION: $100.00 answered before the second debt was held on it: given again, its journal is posted over, $80.00 and $20.00", async () => {
       const { debt, rows, kept, made } = await owing(["second"]);
       const x = made("X", 10_000);
