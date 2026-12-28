@@ -9087,10 +9087,10 @@ then document (`INV-LOCK-002`), and no key is new.
 Registered in `advisory-lock-guard.test.ts`'s scoped inventory
 (`INV-LOCK-003`). `xero-cash-credit-duplicate-warnings.realdb.test.ts` races it
 on real PostgreSQL against a second approval, a second request, its own request
-sent twice, a mark, a conversion and an ordinary deduction, holds each key in
-turn, and moves the grant to another member while an approval waits. A
-booking's spend and a whole member merge are not raced against it; they hold
-the same member key.
+sent twice, a mark of the same grant, a mark of another grant on the same
+document, a conversion and an ordinary deduction, holds each key in turn, and
+moves the grant to another member while an approval waits. A booking's spend and
+a whole member merge are not raced against it; they hold the same member key.
 
 ## A member's own money as a Xero receipt: the owner's key, then the document's key (#5527)
 
