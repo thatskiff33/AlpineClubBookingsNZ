@@ -194,6 +194,18 @@ async function owedOne(cents = OWED) {
   await waits(a);
   return { paid, provider, a };
 }
+/** A superseded payment's refund of $80.00 out of the other charge, which keeps no plan; it failed once and waits for its retry. */
+async function owesSuperseded(paid: Paid) {
+  const { id: chargeId, intentId } = paid.other;
+  const key = buildSupersededPaymentRefundRecoveryIdempotencyKey(chargeId, intentId);
+  const { id } = await db.paymentRecoveryOperation.create({ data: {
+    type: "REFUND_SUPERSEDED_PAYMENT", bookingId: paid.id, paymentId: paid.paymentId, paymentTransactionId: chargeId, paymentIntentId: intentId, amountCents: OWED,
+    idempotencyKey: key, nextRetryAt: null, createdAt: new Date(seconds(0) * 1000),
+  } });
+  const s = { id, cents: OWED, charge: paid.other };
+  await waits(s);
+  return { s, key };
+}
 /** The runner reaches the row at that minute and holds it on these hand-made refunds: Stripe is asked for nothing. */
 async function heldAt(minute: number, provider: Provider, debt: Owed, refunds: Stripe.Refund[]) {
   clock(minute);
@@ -525,14 +537,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
     it("a superseded payment's refund that kept no plan keeps none again", async () => {
       const paid = await paidByCard();
       const provider = stripe(paid);
-      const { id: chargeId, intentId } = paid.other;
-      const key = buildSupersededPaymentRefundRecoveryIdempotencyKey(chargeId, intentId);
-      const row = await db.paymentRecoveryOperation.create({ data: {
-        type: "REFUND_SUPERSEDED_PAYMENT", bookingId: paid.id, paymentId: paid.paymentId, paymentTransactionId: chargeId, paymentIntentId: intentId, amountCents: OWED,
-        idempotencyKey: key, nextRetryAt: null, createdAt: new Date(seconds(0) * 1000),
-      } });
-      const s = { id: row.id, cents: OWED, charge: paid.other };
-      await waits(s);
+      const { s, key } = await owesSuperseded(paid);
       const x = provider.dashboard("X", 2, HAND);
       clock(3);
       await webhook(paid, [x]);
@@ -545,7 +550,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       await expectAskedAgain(paid, s, x, null);
       clock(91); // the Undo wrote the row, so its rest waits for thirty minutes more
       await answer(paid, s, x);
-      expect([provider.asked, provider.out(), await stillOwed(paid, s.id)]).toEqual([[`${key}_${chargeId}_${REST}`], OWED, 0]);
+      expect([provider.asked, provider.out(), await stillOwed(paid, s.id)]).toEqual([[`${key}_${paid.other.id}_${REST}`], OWED, 0]);
     });
 
     it("a refund that closed one card refund and paid part of the next: the first is owed again on a row nothing sends, the second whole", async () => {
@@ -716,6 +721,23 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       const { paid, provider, a, b, x } = await bothHeldOn(10_000);
       expect(await answer(paid, a, x, { told: 6_000 })).toMatchObject([{ operationId: a.id, kind: "close" }, { operationId: b.id, kind: "part", sendCents: 6_000 }]);
       await expectSettled(paid, provider, [a, b], { sent: [keyOf(b, 6_000)], out: 2 * OWED });
+    });
+
+    it("$50.00 for a superseded payment's refund that keeps no plan and waits for another answer: none of it is held against the other card refund", async () => {
+      const { paid, provider, a } = await owedOne();
+      const { s } = await owesSuperseded(paid);
+      const x = provider.dashboard("X", 2, HAND);
+      clock(3);
+      await webhook(paid, [x]);
+      await heldAt(4, provider, a, [x]);
+      const y = provider.dashboard("Y", 5, 2_000);
+      clock(6);
+      await webhook(paid, [x, y]);
+      await heldAt(7, provider, s, [x, y]);
+      clock(60);
+      const told = await answer(paid, s, x);
+      expect(told.map(({ operationId, kind, sendCents }) => [operationId === s.id ? "superseded" : "edit", kind, sendCents])).toEqual([["superseded", "waits", 0], ["edit", "release", OWED]]);
+      expect([provider.asked, await stillOwed(paid, a.id)]).toEqual([[keyOf(a, OWED)], 0]);
     });
 
     it("$80.00 made on the payment's other charge: it closes and nothing is sent", async () => {

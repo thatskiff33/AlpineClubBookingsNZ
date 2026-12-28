@@ -405,6 +405,14 @@ describe("a slice made beside a refusal stays its row's (#4083)", () => {
     expect(openCardRefundOwedByOperation(payment([marked], [someoneElses], { refundedAmountCents: 5_000 })).get("op-marked")).toBe(5_000);
   });
 
+  it("MUTATION: a refund marked on two rows pays the second only what the first left of it (ALP-1203)", () => {
+    const marked = (id: string, minute: number, amountCents: number) =>
+      operation({ id, amountCents, createdAt: at(minute), allocationPlan: [{ paymentTransactionId: "txn-a", amountCents, madeRefundId: "re_x" }] });
+    const owed = openCardRefundOwedByOperation(payment([marked("op-1", 10, 3_000), marked("op-2", 11, 4_000)], [refund({ stripeRefundId: "re_x", amountCents: 5_000 })]));
+    // $50.00: the first takes its $30.00, and the second has $20.00 of its $40.00.
+    expect([owed.get("op-1"), owed.get("op-2")]).toEqual([0, 2_000]);
+  });
+
   it("CONTROL: had the made slice been dropped from the plan, the older row would have taken its refund", () => {
     const dropped = operation({
       id: "op-retried",
