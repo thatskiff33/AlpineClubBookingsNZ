@@ -8,6 +8,7 @@ import type { ConflictingRetry } from "@/lib/xero-operation-resolve-guards";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-operation-queue";
 import { isActiveAttempt, mayShareKey, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
+import { changeOfShareTask } from "@/lib/xero-supplementary-invoice-officer-marks";
 import { isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 
 /**
@@ -91,8 +92,10 @@ export async function markSupplementaryInvoiceAttempt(
   return prisma
     .$transaction(async (tx) => {
       const billedChangeIds = await changesBilledBy(tx, operation);
+      // ALP-1225: what the change may still bill turns on a mark of one share's own invoice as well, so that takes the change's key too.
+      const changeId = operation.localModel === "ManualRefundTask" ? await changeOfShareTask(tx, operation.localId!) : null;
       // The mark records no payment, so it never needs the booking's key.
-      await lockSupplementaryInvoiceAnchors(tx, { bookingId: "", billedChangeIds, mayRecordUnnamedCapture: false });
+      await lockSupplementaryInvoiceAnchors(tx, { bookingId: "", billedChangeIds: changeId ? [...billedChangeIds, changeId] : billedChangeIds, mayRecordUnnamedCapture: false });
       if (!(await mark.write(tx))) return { outcome: "lost" as const };
 
       // LAST: whatever committed before the keys were free, or claimed a queued Retry while the mark was written, is seen here.

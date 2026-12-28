@@ -2605,6 +2605,7 @@ async function processCreateAdditionalPaymentIntentOperation(
           await recordShortEditReviewChargeInvoice({
             format,
             outcome: attempt.outcome,
+            invoiceIsTheAsk: false, // the recovered card request is
             bookingId: operation.bookingId,
             bookingModificationId,
             /**

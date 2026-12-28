@@ -22,7 +22,8 @@ import { anchorCaptureHasReceipt, bookingHasUnattributedCaptures, keptInvoiceBil
 import { supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { sameStoredRequest } from "@/lib/xero-outbox-pending-request";
 import { billedChangeIdsOfPayload, isActiveAttempt, queuedRowMayHaveBeenSent, queuedRowMayStillGo, readSupplementaryInvoiceAttempts, sameChanges, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
-import { NOT_QUEUED_MAY_BE_IN_XERO_REASON, NOT_QUEUED_MAY_STILL_GO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
+import { readOfficerMarkedMoney } from "@/lib/xero-supplementary-invoice-officer-marks";
+import { NOT_QUEUED_MAY_BE_IN_XERO_REASON, NOT_QUEUED_MAY_STILL_GO_REASON, OFFICER_MARKED_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES, restatableSupplementaryInvoiceOperationsWhere, type XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 /**
  * Single-flights the link-check -> queued-check -> raise-or-create transaction
@@ -96,6 +97,10 @@ export async function lockSupplementaryInvoiceAnchors(
  *     `enqueueXeroSupplementaryInvoiceOperation` answered `short-sent`: an
  *     invoice EXISTS and its amount is fixed forever, and a restate found
  *     nothing restatable or already covering - so this share is provably NOT in it.
+ *     Or it answered `officer-marked` (ALP-1225): the change's invoice is the
+ *     officer's. Then this function itself asks, under the change's key, that what
+ *     was billed and marked before comes to exactly the settled total less this
+ *     share (`readOfficerMarkedMoney`), and queues nothing where it does not.
  *     Every settled share is therefore billed exactly once: by the change's
  *     invoice if it was in it, by its own invoice if it was not. The shares sum
  *     to the derived total by construction, with no figure read back off a sent
@@ -132,6 +137,12 @@ export async function enqueueXeroSecondSupplementaryInvoiceOperation(
     reviewTaskId: string;
     /** That share, and only that share. Never the edit's combined total. */
     shareCents: number;
+    /**
+     * ALP-1225: the change's settled total, this share included, to compare with
+     * what was billed and marked before it. Null where this share must not be
+     * billed beside an officer's mark at all: a card request already asks for it.
+     */
+    settledTotalCents: number | null;
   },
   options?: { createdByMemberId?: string }
 ) {
@@ -157,6 +168,7 @@ export async function enqueueXeroSecondSupplementaryInvoiceOperation(
       waitForConfirmedAdditionalPayment: false,
       paymentIntentId: null,
       shortfallReviewTaskId: params.reviewTaskId,
+      settledTotalCents: params.settledTotalCents,
     }
   );
 }
@@ -266,6 +278,8 @@ async function enqueueSupplementaryInvoiceForAnchor(
      * reasoning lives.
      */
     shortfallReviewTaskId?: string;
+    /** ALP-1225: read only with it, and documented there. */
+    settledTotalCents?: number | null;
   },
   /** #3947: the caller's transaction (`enqueueEditReviewChargeInvoiceInTransaction`); absent, its own. */
   store?: Prisma.TransactionClient,
@@ -356,13 +370,21 @@ async function enqueueSupplementaryInvoiceForAnchor(
   const decide = async (tx: Prisma.TransactionClient) => {
     // #4324 (4384-R2, `INV-PAY-144`): a gap invoice bills every anchor its amount covers, so each one's key is taken before asking whether a kept capture's own invoice bills any of them.
     const billedChangeIds = [...new Set([localId, ...(options?.primaryInvoiceGap?.billedChangeIds ?? [])])].sort();
-    await lockSupplementaryInvoiceAnchors(tx, { bookingId, billedChangeIds, mayRecordUnnamedCapture: mayRecordUnnamedCapture({ recordPayment: options?.recordPayment ?? true, paymentIntentId: options?.paymentIntentId, isPrimaryInvoiceGap: Boolean(options?.primaryInvoiceGap) }) });
+    // ALP-1225: a share's own invoice also depends on its change's marks, so it takes the change's key too.
+    const lockedAnchorIds = shortfallReviewTaskId && bookingModificationId ? [...billedChangeIds, bookingModificationId] : billedChangeIds;
+    await lockSupplementaryInvoiceAnchors(tx, { bookingId, billedChangeIds: lockedAnchorIds, mayRecordUnnamedCapture: mayRecordUnnamedCapture({ recordPayment: options?.recordPayment ?? true, paymentIntentId: options?.paymentIntentId, isPrimaryInvoiceGap: Boolean(options?.primaryInvoiceGap) }) });
     // #4299 S1 (`INV-PAY-148`): a waiver retired this organiser extra whole before it was raised; nothing is owed, so no row raises it.
     if (organiserBilling && localModel === "BookingModification" && (await organiserExtraWaivedBeforeRaised(tx, localId))) {
       return { queueOperationId: null, outcome: "none" as XeroSupplementaryInvoiceEnqueueOutcome, refusedBy: "organiser-extra-waived" as const, message: "This organiser extra was waived whole before it was raised, so no invoice is queued." };
     }
 
     const attempts = await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds: billedChangeIds });
+    // ALP-1225: read under the keys a mark is written under, so one is seen here or waits for this.
+    const marked = await readOfficerMarkedMoney(tx, { localModel, changeIds: billedChangeIds }, attempts);
+    const officerMarked = (operationId: string) => {
+      logger.warn({ bookingId, localModel, localId, operationId, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued: an officer marked an earlier attempt for this booking change, so that part is theirs (ALP-1225)");
+      return { queueOperationId: null, outcome: "officer-marked" as XeroSupplementaryInvoiceEnqueueOutcome, message: OFFICER_MARKED_REASON(operationId) };
+    };
 
     // ALP-1125: read before the links, because a send writes its row's outcome
     // and its link together: a row no longer active here has its link below.
@@ -377,6 +399,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
         active.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE &&
         sameChanges(attempts.billedChangeIds(active), billedChangeIds);
       const covering = [active, ...otherActive].find((row) => attempts.covers(row, { localId, changeIds: billedChangeIds, cents: priceDiffCents + changeFeeCents }));
+      if (marked && !covering) return officerMarked(marked.operationId);
       const raised =
         raisable && !covering
           ? await restatePendingSupplementaryInvoiceAmount({
@@ -420,6 +443,9 @@ async function enqueueSupplementaryInvoiceForAnchor(
       };
     }
 
+    // ALP-1225: before the links and an unanswered send. Once a part is the officer's, neither says this money may be queued.
+    if (marked) return officerMarked(marked.operationId);
+
     if (attempts.links.length > 0) {
       // `short-sent`, not `covers-total`, and the caller acts on the difference.
       // The invoice has been SENT, so what it bills is whatever the payload said
@@ -449,6 +475,13 @@ async function enqueueSupplementaryInvoiceForAnchor(
         outcome: "short-in-flight" as XeroSupplementaryInvoiceEnqueueOutcome,
         message: NOT_QUEUED_MAY_BE_IN_XERO_REASON(maybeSent.id),
       };
+    }
+
+    // ALP-1225: beside a mark, a share goes alone only where all that was billed and marked before it is exactly the rest of the settled total.
+    if (shortfallReviewTaskId && bookingModificationId) {
+      const beside = await readOfficerMarkedMoney(tx, { localModel: "BookingModification", changeIds: [bookingModificationId] });
+      const settledTotalCents = options?.settledTotalCents ?? null;
+      if (beside && (settledTotalCents === null || beside.accountedCents !== settledTotalCents - (priceDiffCents + changeFeeCents))) return officerMarked(beside.operationId);
     }
 
     // #4324 (`INV-PAY-144`): a change its kept late capture's own invoice bills gets no second invoice, paid or unpaid.
@@ -569,6 +602,9 @@ async function enqueueSupplementaryInvoiceForAnchor(
  * NOR ONE THAT MAY HAVE BEEN SENT (ALP-1154, `INV-PAY-183`): a raise would send
  * it again under a new key. It is left as it is, and counted in neither.
  *
+ * NOR ONE BESIDE MONEY AN OFFICER MARKED (ALP-1225): the larger total holds the
+ * part that is theirs. It is left and counted the same way.
+ *
  * The correlation key moves with the amount, because it is built FROM the amount:
  * leaving it stale would let a later enqueue for the new total find no match and
  * queue a duplicate.
@@ -584,7 +620,7 @@ export async function restatePendingSupplementaryInvoiceAmount({
   priceDiffCents,
   changeFeeCents,
   billedChangeIds = [bookingModificationId],
-  store = prisma,
+  store,
 }: {
   bookingModificationId: string;
   /**
@@ -614,10 +650,18 @@ export async function restatePendingSupplementaryInvoiceAmount({
   /**
    * The enqueue calls this from INSIDE its advisory-locked transaction, so the
    * raise and the decision not to queue a second invoice are one atomic act.
-   * Every other caller runs post-commit on the module client.
+   * Without it (every other caller, after its commit) this takes the changes'
+   * keys itself, in a short transaction of its own, so an officer's mark and a
+   * raise cannot cross (ALP-1225).
    */
   store?: Prisma.TransactionClient | typeof prisma;
 }): Promise<{ restated: number; alreadyCovering: number }> {
+  if (!store) {
+    return prisma.$transaction(async (tx) => {
+      await lockSupplementaryInvoiceAnchors(tx, { bookingId: "", billedChangeIds, mayRecordUnnamedCapture: false });
+      return restatePendingSupplementaryInvoiceAmount({ bookingModificationId, localModel, priceDiffCents, changeFeeCents, billedChangeIds, store: tx });
+    });
+  }
   // #3947: the one read, shared with the review charge's route chooser.
   const operations = await store.xeroSyncOperation.findMany({
     where: restatableSupplementaryInvoiceOperationsWhere({
@@ -657,6 +701,7 @@ export async function restatePendingSupplementaryInvoiceAmount({
       continue;
     }
     if (!attempts || queuedRowMayHaveBeenSent(operation, attempts.rows)) continue;
+    if (await readOfficerMarkedMoney(store, { localModel, changeIds: billedChangeIds }, attempts)) continue;
     // `updateMany` rather than `update`, carrying the same status predicate the
     // read used: an operation the outbox claimed between the two statements
     // matches nothing and is left exactly as the worker found it.
