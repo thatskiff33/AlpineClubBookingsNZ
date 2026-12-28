@@ -91,6 +91,7 @@ export async function sendAdminAlertOnceEver(args: OnceEverAlertArgs): Promise<b
  * - late-capture-unrecorded-refunds.ts
  * - cancelled-booking-late-capture.ts
  * - cron-booking-money-census.ts
+ * - xero-inbound/never-arrived-reread-alert.ts
  * Raised once; the sweep re-sends its stored alert:
  * - capacity-race-refund-shortfall.ts
  * - pre-persisted-refund-close.ts

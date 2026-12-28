@@ -375,7 +375,30 @@ describe("the sweep's offer email (owner decision D2; the told rule, review B)",
     await expect(sweep(MEMBER, handle)).resolves.toBe("delivered");
     expect(send.offer).not.toHaveBeenCalled();
     expect(send.unsent).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
     expect(handle.settle).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION (ALP-1221): sends nothing and audits once when the offer was put back because its lodge is switched off", async () => {
+    send.restart.mockResolvedValue({ kind: "put-back", why: "the offered lodge is switched off", offeredLodgeId: "lodge2" });
+    db.emailLogFindUnique.mockResolvedValueOnce(null).mockResolvedValue(row("FAILED", 1, true));
+    const handle = ref(memberMarker);
+    await expect(sweep(MEMBER, handle)).resolves.toBe("delivered");
+    expect(send.offer).not.toHaveBeenCalled();
+    expect(send.unsent).not.toHaveBeenCalled();
+    expect(db.emailLogUpdateMany).toHaveBeenCalledTimes(1);
+    expect(handle.settle).toHaveBeenCalledTimes(1);
+    expect(audit.log).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: "waitlist.offer_put_back", category: "booking", targetId: "booking1", metadata: { offeredLodgeId: "lodge2" } }),
+    );
+  });
+
+  it("writes no put-back audit row when the put-back is lost and throws, and keeps the notice (ALP-1221)", async () => {
+    send.restart.mockRejectedValue(new Error("The waitlist offer changed while it was being put back on the waitlist"));
+    const handle = ref(memberMarker);
+    await expect(sweep(MEMBER, handle)).resolves.toBe("kept");
+    expect(audit.log).not.toHaveBeenCalled();
+    expect(handle.settle).not.toHaveBeenCalled();
   });
 
   it("retires a replayable offer email when the restart finds the offer moved on (round 2, item 4)", async () => {
