@@ -20,6 +20,10 @@
  * when the family is billed to that member; a merge of that member is raced
  * against the one of them that shares no lock key with it.
  *
+ * ALP-1279: a member who is cancelled, deactivated, deleted or archived while
+ * they join must end up out of the family in either order, and a refused join
+ * spends no invitation and approves no request.
+ *
  * Only the session is a double. The suite owns and cleans its `race-1253f-`
  * rows on the guarded, disposable loopback PostgreSQL (#1881).
  */

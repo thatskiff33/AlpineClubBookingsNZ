@@ -1,9 +1,20 @@
 import type { Member, Prisma } from "@prisma/client";
 
+/** The rule for a member who joins by their own account: an invitation or a join request. */
 export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin"> | undefined) {
   return member?.active && member.canLogin;
 }
 
+/**
+ * Read a joining member again on their own row (ALP-1279), after
+ * `ensureFamilyGroupMember` and before anything records the join as done. The
+ * caller applies its own rule to the answer and throws to take the join back.
+ *
+ * A cancellation, deactivation, deletion or archive may not have committed yet,
+ * and does not know about this membership. `FOR SHARE` waits for its write of
+ * `active` and then reads what it saved; a plain read, or the foreign key check
+ * behind the insert, would not.
+ */
 export async function lockFamilyJoiner(tx: Pick<Prisma.TransactionClient, "$queryRaw">, memberId: string) {
   const [member] = await tx.$queryRaw<Pick<Member, "active" | "canLogin" | "ageTier" | "archivedAt">[]>`
     SELECT "active", "canLogin", "ageTier", "archivedAt" FROM "Member" WHERE "id" = ${memberId} FOR SHARE`;
