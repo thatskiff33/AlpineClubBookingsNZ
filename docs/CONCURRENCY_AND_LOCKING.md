@@ -7020,10 +7020,13 @@ the pre-#4217 code). Now:
   lock does not order those two against "Paid another way"'s owed read. The
   close's claim carries the plan it read that
   figure from (`onPlanWhere`): a mark landing between the read and the claim
-  fails the claim with its "changed while you were closing it" 409. A
-  `charge.refunded` mark that loses to the claim reads the row again and marks
-  the closed row's slice on its plan alone, as the runner's does
-  (`markClosedRowAfterLostWrite`); any other lost write is logged.
+  fails the claim with its "changed while you were closing it" 409. That claim
+  also names on the plan the refunds it counted (`countedAtClose`, ALP-1203),
+  which changes the plan a slower mark is fenced on. So a mark that loses to
+  the claim reads the row again and is written on the closed row's plan alone,
+  by a second compare-and-set: `charge.refunded`'s
+  (`markClosedRowAfterLostWrite`), and the runner's (`markOnceBankClosed`)
+  only where the close changed nothing else. Any other lost write is logged.
 - The waiting ask's recovery row comes after the `Payment` row too (#4217
   review). A reduction that gives credit back has written the `Payment` row
   before its retire closes the recovery; the runner's claim hold

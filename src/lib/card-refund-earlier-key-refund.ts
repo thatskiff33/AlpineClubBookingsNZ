@@ -18,7 +18,7 @@
  */
 import type { PaymentRecoveryOperation } from "@prisma/client";
 import type Stripe from "stripe";
-import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { refundIdsMarkedOnRows, slicesCountedAtClose } from "@/lib/card-refund-marks";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
@@ -233,19 +233,21 @@ export function refundSpentOnAnotherRow({
 }): boolean {
   const others = payment.recoveryOperations.filter((row) => row.id !== operationId);
   if (refundIdsMarkedOnRows(others).has(refundId)) return true;
+  // A bank payment closed that row for less by this refund, and says so (`planAtBankClose`); any other close is worked out below.
+  if (others.some((row) => slicesCountedAtClose(row, refundId).length > 0)) return true;
   const withPlan = (allocationPlan: readonly RefundAllocationSlice[]): CardRefundAttributionRow => ({
     ...payment,
     recoveryOperations: payment.recoveryOperations.map((row) => (row.id === operationId ? { ...row, allocationPlan } : row)),
   });
-  const countedAtClose = new Map<string, number>();
+  const countedOnClosed = new Map<string, number>();
   attributeRecordedRefunds(withPlan(plan), (refund, row, _sliceIndex, cents) => {
     if (row.id === operationId || isOpenCardRefundOperationStatus(row.status)) return;
     if (recordedAfterClose(row, refund.createdAt)) return;
-    countedAtClose.set(row.id, (countedAtClose.get(row.id) ?? 0) + cents);
+    countedOnClosed.set(row.id, (countedOnClosed.get(row.id) ?? 0) + cents);
   });
   const filledAfter = new Map<string, number>();
   attributeRecordedRefunds(withPlan(markedPlan), (_refund, row, _sliceIndex, cents) => {
     filledAfter.set(row.id, (filledAfter.get(row.id) ?? 0) + cents);
   });
-  return [...countedAtClose].some(([rowId, cents]) => (filledAfter.get(rowId) ?? 0) < cents);
+  return [...countedOnClosed].some(([rowId, cents]) => (filledAfter.get(rowId) ?? 0) < cents);
 }

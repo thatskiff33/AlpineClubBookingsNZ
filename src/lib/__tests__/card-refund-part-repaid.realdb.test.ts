@@ -382,11 +382,8 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
   // the first by its amount, so a bank payment of $20.00 closes that row before the answer.
   describe("a bank payment closes a row while the officer is still asked about a refund counted on it", () => {
     const [LEFT, BANK] = [7_000, 2_000];
-    it.each([
-      ["repaid that row", (f: Owed) => ({ debt: f }), LEFT],
-      ["repaid the other", (_f: Owed, r: Owed) => ({ debt: r }), 0],
-      ["repaid none of them", () => ({ paysNone: true }), LEFT],
-    ] as const)("MUTATION: the refund %s, as the officer answers then: the other is sent what is left of it, and no more", async (_what, says, sent) => {
+    /** Both rows wait on the refund, and the bank payment of $20.00 has closed the first. */
+    async function closedOnTheRefund() {
       const paid = await paidByCard();
       const provider = stripe(paid);
       const r = await owes(paid, "R", 0, LEFT);
@@ -402,13 +399,47 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       await heldAt(4, provider, r, [x]);
       clock(10);
       await paidByBank(paid, f, BANK);
-      expect(await planOf(f.id)).toEqual([{ ...plan[0], countedAtClose: x.id }, plan[1]]);
-
+      const named = [{ ...plan[0], countedAtClose: x.id }, plan[1]];
+      expect(await planOf(f.id)).toEqual(named);
       clock(60);
+      return { paid, provider, r, f, x, plan, named };
+    }
+    it.each([
+      ["repaid that row", (f: Owed) => ({ debt: f }), LEFT],
+      ["repaid the other", (_f: Owed, r: Owed) => ({ debt: r }), 0],
+      ["repaid none of them", () => ({ paysNone: true }), LEFT],
+    ] as const)("MUTATION: the refund %s, as the officer answers then: the other is sent what is left of it, and no more", async (_what, says, sent) => {
+      const { paid, provider, r, f, x, named } = await closedOnTheRefund();
       await answer(paid, r, x, { ...says(f, r), told: sent });
       expect(appRefunds(provider)).toEqual(sent ? [sent] : []);
       expect([await stillOwed(paid, r.id), (await rowOf(r.id)).status]).toEqual([0, "SUCCEEDED"]);
-      expect(await planOf(f.id)).toEqual([{ ...plan[0], countedAtClose: x.id }, plan[1]]);
+      expect(await planOf(f.id)).toEqual(named);
+    });
+
+    it.each([["names the refund", false], ["was made by an earlier release and names none", true]])("MUTATION: the refund repaid that row, and then fails: its $70.00 is owed again once, for a person to settle (the close %s)", async (_what, earlier) => {
+      const { paid, provider, r, f, x, plan } = await closedOnTheRefund();
+      if (earlier) await db.paymentRecoveryOperation.update({ where: { id: f.id }, data: { allocationPlan: plan } });
+      await answer(paid, r, x, { debt: f, told: LEFT });
+      await expect(undo(f, x)).rejects.toMatchObject({ status: 409 });
+      expect([appRefunds(provider), await owedOnPayment(paid)]).toEqual([[LEFT], 0]);
+
+      clock(90);
+      await fails(paid, provider, x.id);
+      await fails(paid, provider, x.id);
+      const raised = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: keys.buildCardRefundFailedLaterRecoveryKey(x.id) } });
+      expect(raised).toMatchObject({ attempts: 5, amountCents: LEFT, allocationPlan: [{ paymentTransactionId: paid.charge.id, amountCents: LEFT, madeByOperationId: f.id }] });
+      expect([await owedOnPayment(paid), await stillOwed(paid, raised.id)]).toEqual([LEFT, LEFT]);
+      expect([await recovery.runPaymentRecoveryOperationNow(raised.id, await clubFormat.getClubFormat()), appRefunds(provider)]).toEqual(["not-claimed", [LEFT]]);
+    });
+
+    it("MUTATION: an attempt that read the plan before the close still marks the refund Stripe made for it", async () => {
+      const { paid, f, plan, named } = await closedOnTheRefund();
+      const { refundPlanOrRetryRefusals } = await import("@/lib/refused-card-refund-retry");
+      const operation = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: f.id } });
+      const late = { status: "succeeded", slice: plan[1]!, refundId: "re_late", paymentIntentId: paid.charge.intentId };
+      await refundPlanOrRetryRefusals({ operation: { ...operation, allocationPlan: plan }, plan, format: await clubFormat.getClubFormat(), refund: async () => ({ refunds: [late] }) });
+      expect(await planOf(f.id)).toEqual([named[0], { ...named[1], madeRefundId: "re_late" }]);
+      expect((await rowOf(f.id)).status).toBe("SUCCEEDED");
     });
   });
 

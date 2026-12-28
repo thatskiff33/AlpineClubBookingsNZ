@@ -38,6 +38,8 @@
  * key it was first planned under, and again if the retries run out; the row then dies owed,
  * for the treasurer's "Paid another way" (#3372).
  */
+import { isDeepStrictEqual } from "node:util";
+
 import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation } from "@prisma/client";
 
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
@@ -518,7 +520,9 @@ async function moveRefusedSlices(
  * treasurer). Never a status, and no lock: one guarded single-row write
  * (`INV-LOCK-001`). Taking no `Payment` row, it is ordered against "Paid
  * another way"'s owed read by that close's claim, which carries the plan it
- * read (`onPlanWhere`): a mark in between fails the close, never the mark.
+ * read (`onPlanWhere`): a mark in between fails the close. A close that won
+ * wrote only which refunds it counted (`countedAtClose`), so the mark is then
+ * put on the plan as closed (`markOnceBankClosed`): officers see it paid twice.
  */
 async function markResentSlices(
   operation: Pick<PaymentRecoveryOperation, "id" | "idempotencyKey">,
@@ -546,11 +550,34 @@ async function markResentSlices(
   // ALP-1006: a settled door's close (plan-fenced, not claim-fenced) can win while this attempt holds the row: debug
   // only when the row reads back so. A stale, reaped attempt can lose to another plan-fenced writer: that still warns.
   const expected = everyMade && (await settledDoorCloseWon(operation.id, marked));
+  if (!expected && (await markOnceBankClosed(operation.id, plan, marked))) return null;
   logger[expected ? "debug" : "warn"](
     { operationId: operation.id },
     "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
   );
   return everyMade ? marked : null;
+}
+
+/**
+ * ALP-1203: a mark that lost to a bank payment's close. Its claim names the refunds it counted on the plan
+ * (`planAtBankClose`) and changes nothing else of it, so the mark is written on the plan as closed, beside those
+ * names. One more compare-and-set; false, and nothing written, for any other row or plan.
+ */
+async function markOnceBankClosed(
+  operationId: string,
+  sent: ReadonlyArray<RefundAllocationSlice>,
+  marked: ReadonlyArray<RefundAllocationSlice>,
+): Promise<boolean> {
+  const now = await prisma.paymentRecoveryOperation.findUnique({ where: { id: operationId }, select: { status: true, allocationPlan: true } });
+  const closed = now?.status === PaymentRecoveryOperationStatus.SUCCEEDED ? parseRefundAllocationPlan(now.allocationPlan) : null;
+  if (!now || !closed?.some((slice) => slice.countedAtClose)) return false;
+  const asCounted = sent.map((slice, index) => (closed[index]?.countedAtClose ? { ...slice, countedAtClose: closed[index].countedAtClose } : slice));
+  if (!isDeepStrictEqual(closed, asCounted)) return false;
+  const written = await prisma.paymentRecoveryOperation.updateMany({
+    where: { id: operationId, ...onPlanWhere(now.allocationPlan) },
+    data: { allocationPlan: closed.map((slice, index) => ({ ...slice, ...marked[index] })) as unknown as Prisma.InputJsonValue },
+  });
+  return written.count === 1;
 }
 
 /**

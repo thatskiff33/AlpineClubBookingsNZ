@@ -98,10 +98,11 @@ export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }:
   };
   const isRaised = carriedFrom.has(row.idempotencyKey) || cardRefundFailedLaterRefundId(row.idempotencyKey) !== null;
   const plan = isRaised ? parseRefundAllocationPlan(row.allocationPlan) : null;
-  const raisedFor = new Set(rows.map((each) => cardRefundFailedLaterRefundId(each.idempotencyKey)));
+  const raisedFor = new Map(rows.map((each) => [cardRefundFailedLaterRefundId(each.idempotencyKey), each]));
+  // A refund counted by its amount may have been sent for another row's debt, which is then the one owed again.
+  const owedFor = (refundId: string) => (parseRefundAllocationPlan(raisedFor.get(refundId)?.allocationPlan) ?? []).some((slice) => slice.madeByOperationId === row.id);
   const debts = (plan ?? [{ amountCents: row.amountCents, madeRefundId: undefined, countedAtClose: undefined }]).map(({ amountCents, madeRefundId, countedAtClose }, index): RaisedDebt => {
-    const refundId = madeRefundId ?? countedAtClose;
-    const moved = refundId !== undefined && raisedFor.has(refundId) && !(closedByBank && madeRefundId && madeAfterClose(payment, row, madeRefundId));
+    const moved = madeRefundId !== undefined ? raisedFor.has(madeRefundId) && !(closedByBank && madeAfterClose(payment, row, madeRefundId)) : countedAtClose !== undefined && owedFor(countedAtClose);
     return { amountCents, makers: makersOf(row, index, [row.id]), ...(moved ? { moved } : made.has(index) ? { made: true } : countedAtClose ? { lapsed: true } : {}) };
   });
   const standing = ({ made: isMade, moved, lapsed: hasLapsed }: RaisedDebt) => (isMade ? 0 : moved ? 1 : hasLapsed ? 2 : 3);

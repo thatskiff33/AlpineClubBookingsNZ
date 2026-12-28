@@ -8,9 +8,8 @@ import { parseCancelledEventSnapshot } from "@/lib/booking-ledger-projection-cen
 import { isSizedOnLedger, reArmWouldSendCents } from "@/lib/card-refund-dead-row";
 import type { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { LIVE_DASHBOARD_ANSWERS_READ } from "@/lib/card-refund-live-answers";
-import { cardRefundCarriedTo } from "@/lib/card-refund-still-owed-origin";
+import { cardRefundCarriedTo, readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
-import { cardRefundPaidAnotherWayClosesWhere, paidAnotherWayUnpaidCents, paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
 
@@ -30,14 +29,6 @@ export type DebtsTakenTogether = Omit<Parameters<typeof refundsBeyondDebtsOn>[0]
 export async function readDebtsTakenTogether(tx: Prisma.TransactionClient, { paymentId, bookingId }: { paymentId: string; bookingId: string }): Promise<DebtsTakenTogether | null> {
   const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: DEBTS_TAKEN_TOGETHER_INCLUDE });
   if (!payment) return null;
-  const closes = await tx.manualRefundTask.findMany({
-    where: cardRefundPaidAnotherWayClosesWhere(payment.recoveryOperations.map((row) => row.id)),
-    select: { kind: true, occurrenceKey: true, createdAt: true, amountCents: true, raisedAmountCents: true },
-  });
-  const closedByBank = closes.flatMap((close) => {
-    const operationId = paymentRecoveryOperationIdOfPaidAnotherWay(close);
-    return operationId ? [{ ...close, operationId }] : [];
-  });
   const cancelled = await tx.bookingEvent.findFirst({
     where: { bookingId, type: "CANCELLED", ...NOT_A_SETTLEMENT_MARKER_WHERE },
     orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
@@ -46,9 +37,7 @@ export async function readDebtsTakenTogether(tx: Prisma.TransactionClient, { pay
   return {
     payment,
     carriedTo: await cardRefundCarriedTo(tx, payment.recoveryOperations),
-    bankCloses: new Map(closedByBank.map((close) => [close.operationId, { closedAt: close.createdAt, paidCents: close.amountCents ?? 0 }])),
-    // A close whose rest is still owed records only what it paid, so nothing reads as kept.
-    keptAtClose: new Map(closedByBank.map((close) => [close.operationId, paidAnotherWayUnpaidCents(close)])),
+    ...(await readCardRefundBankCloses(tx, payment.recoveryOperations.map((row) => row.id))),
     unsentOnLedger: new Map(payment.recoveryOperations.filter(isSizedOnLedger).map((row) => [row.id, reArmWouldSendCents(row) ?? row.amountCents])),
     keptNothingAt: cancelled && parseCancelledEventSnapshot(cancelled.snapshot)?.policyKeptCents === 0 ? cancelled.occurredAt : null,
   };

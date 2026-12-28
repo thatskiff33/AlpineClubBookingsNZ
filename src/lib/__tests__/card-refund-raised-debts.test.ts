@@ -54,7 +54,7 @@ it("two equal debts raised together stay two through a cut across both and its U
   const paid = [paidByX(4_000)];
   const debt = (id: string) => ({ id, status: "SUCCEEDED", attempts: 0, lastError: null, allocationPlan: paid });
   const answers = [{ stripeRefundId: X, answered: true, source: "officer" as const, paymentRecoveryOperationId: "one", sliceIndex: 0 }];
-  const raised = failedAfterAnswer([debt("one"), debt("two")], answers, X);
+  const raised = failedAfterAnswer([debt("one"), debt("two")], answers, { stripeRefundId: X, paymentTransactionId: "charge-1", amountCents: 8_000 });
   if (raised?.owes !== "own-row") throw new Error("It owes both again on a row of its own.");
   const cutRow = { ...raisedFor(X, raised.slices), type: "REFUND_BOOKING_MODIFICATION" as const, stripeKeyPrefix: null, bookingId: "b-1", paymentTransactionId: null };
   const cut = planPaidBy(cutRow, [{ stripeRefundId: "re_Y", paymentTransactionId: "charge-2", cents: 6_000 }])!;
@@ -162,6 +162,13 @@ describe("the debts a row owes and the rows each came through", () => {
       expect(find(plan, refunds, { others: [raisedFor("re_again", [slice(400)]), rest], carriedFrom: new Map([[rest.idempotencyKey, `raised-${X}`]]) })).toEqual({
         madeCents: 200, lapsedCents: 800, debts: [[200, "made"], [400, "moved"], [800, "lapsed"], [1_000, "unpaid"], [3_000, "unpaid"]],
       });
+    });
+
+    it("MUTATION: a debt a refund was counted on moved on with it only where it is this row's debt that is owed again", () => {
+      const plan = [on("bank", 1_000), on("asked", 800, counted("asked"))];
+      const again = (maker: string) => find(plan, [refund("asked", 800)], { others: [raisedFor("re_asked", [slice(800, { madeByOperationId: maker })])] });
+      expect(again(`raised-${X}`)).toEqual({ madeCents: 0, lapsedCents: 0, debts: [[800, "moved"], [1_000, "unpaid"]] });
+      expect(again("another")).toEqual({ madeCents: 0, lapsedCents: 800, debts: [[800, "lapsed"], [1_000, "unpaid"]] });
     });
 
     it("MUTATION: what an officer says of that refund after the close decides whether it still paid the debt", () => {

@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { cardRefundStillOwedSource, type CardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
-import { paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
+import { cardRefundPaidAnotherWayClosesWhere, paidAnotherWayUnpaidCents, paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
 
 /**
  * #4516 review M4 (`INV-SSOT`): THE ROW A STILL-OWED REST WAS FIRST OWED ON. A part "Paid another way" close that
@@ -129,4 +129,21 @@ export function carriedToOf<Row extends { id: string; idempotencyKey: string }>(
     if (sourceId) to.set(sourceId, [...(to.get(sourceId) ?? []), row]);
   }
   return to;
+}
+
+/** The bank payments that closed these rows "Paid another way", by row (`INV-SSOT`): when, what each paid, and what the club kept of the row. */
+export async function readCardRefundBankCloses(store: Pick<Prisma.TransactionClient, "manualRefundTask">, operationIds: readonly string[]) {
+  const closes = await store.manualRefundTask.findMany({
+    where: cardRefundPaidAnotherWayClosesWhere(operationIds),
+    select: { kind: true, occurrenceKey: true, createdAt: true, amountCents: true, raisedAmountCents: true },
+  });
+  const closed = closes.flatMap((close) => {
+    const operationId = paymentRecoveryOperationIdOfPaidAnotherWay(close);
+    return operationId ? [{ ...close, operationId }] : [];
+  });
+  return {
+    bankCloses: new Map(closed.map((close) => [close.operationId, { closedAt: close.createdAt, paidCents: close.amountCents ?? 0 }])),
+    // A close whose rest is still owed records only what it paid, so nothing reads as kept.
+    keptAtClose: new Map(closed.map((close) => [close.operationId, paidAnotherWayUnpaidCents(close)])),
+  };
 }

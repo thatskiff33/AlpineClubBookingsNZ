@@ -477,6 +477,16 @@ describe("a refund Stripe failed later (#4104)", () => {
     expect(parseRefundAllocationPlan([{ ...slice, countedAtClose: "re_1" }])).toEqual([{ ...slice, countedAtClose: "re_1" }]);
     for (const countedAtClose of ["", 1, null]) expect(parseRefundAllocationPlan([{ ...slice, countedAtClose }])).toBeNull();
   });
+
+  it("MUTATION: a refund named on a slice at a bank close, and by an officer for that row, fills it, but not once an Undo owes the slice again", () => {
+    const fills = (over: object) => {
+      const closed = operation({ id: "op-closed", status: "SUCCEEDED", amountCents: 5_000, allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 5_000, countedAtClose: "re_x", ...over }] });
+      const answers = [{ stripeRefundId: "re_x", answered: true, source: "officer" as const, paymentRecoveryOperationId: "op-closed", sliceIndex: null }];
+      return cardRefundSliceFilledBy({ ...payment([closed], [refund({ stripeRefundId: "re_x", amountCents: 5_000, createdAt: at(15) })]), dashboardRefundAnswers: answers }, "re_x");
+    };
+    expect(fills({})).toMatchObject({ operation: { id: "op-closed" }, sliceIndex: 0 });
+    expect(fills({ owedAgain: true })).toBeNull();
+  });
 });
 
 // #4312 round 8 (F4): the replay marks a re-sent slice with the refund Stripe made for it (`markResentSlices`). A

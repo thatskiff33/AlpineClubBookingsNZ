@@ -715,6 +715,45 @@ describe("a re-send's slice is marked made on success (#4312 round 7)", () => {
     warn.mockRestore();
   });
 
+  // ALP-1203: a bank payment's close names on the plan the refunds it counted, so it changes the plan a slower mark is fenced on.
+  describe("a mark that loses to a bank payment's close", () => {
+    const other = { ...first, amountCents: first.amountCents + 100 };
+    const closed = [{ ...resent }, { ...other, countedAtClose: "re_counted" }];
+    const runs = async (row: object, everyMade = false) => {
+      const warn = vi.spyOn(logger, "warn");
+      updateMany.mockResolvedValueOnce({ count: 0 });
+      findUnique.mockResolvedValue({ id: "op_1", paymentIntentId: "pi_row", ...row } as never);
+      await refundPlanOrRetryRefusals({ operation: holding(everyMade ? MARKS_EVERY_SLICE[1]! : OTHER_DOOR), plan: [resent, other], format: CLUB_FORMAT_TEST, refund: async () => ({ refunds: [made(resent, "re_resent"), made(other, "re_other")] }) });
+      const warned = warn.mock.calls.filter(lostMark).length;
+      warn.mockRestore();
+      return warned;
+    };
+
+    it.each([[false, {}], [true, { madeRefundId: "re_other" }]])("MUTATION: is written on the plan as closed, beside what the close named (settled door: %s)", async (everyMade, second) => {
+      expect(await runs({ status: "SUCCEEDED", allocationPlan: closed }, everyMade)).toBe(0);
+      expect(updateMany).toHaveBeenCalledTimes(2);
+      expect(updateMany).toHaveBeenLastCalledWith({
+        where: { id: "op_1", allocationPlan: { equals: closed } },
+        data: { allocationPlan: [{ ...resent, madeRefundId: "re_resent" }, { ...closed[1], ...second }] },
+      });
+    });
+
+    it.each([
+      ["the row is not closed", { status: "FAILED", allocationPlan: closed }],
+      ["the close named no refund", { status: "SUCCEEDED", allocationPlan: [resent, other] }],
+      ["the plan changed in another way too", { status: "SUCCEEDED", allocationPlan: [{ ...resent, stripeKeySuffix: "refused9" }, closed[1]] }],
+      ["the row is gone", { status: "SUCCEEDED", allocationPlan: null }],
+    ])("MUTATION: still warns and writes nothing more where %s", async (_when, row) => {
+      expect(await runs(row)).toBe(1);
+      expect(updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("still warns where a second write came between", async () => {
+      updateMany.mockReset().mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 0 });
+      expect(await runs({ status: "SUCCEEDED", allocationPlan: closed })).toBe(1);
+    });
+  });
+
   it("CONTROL: another door's lost re-send mark still warns", async () => {
     const warn = vi.spyOn(logger, "warn");
     updateMany.mockResolvedValueOnce({ count: 0 });

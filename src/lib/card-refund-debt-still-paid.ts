@@ -3,7 +3,7 @@ import type { PaymentRecoveryOperation } from "@prisma/client";
 import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { answeredPaidNone, debtsNamedByAnswers, refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
-import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { refundIdsMarkedOnRows, slicesCountedAtClose } from "@/lib/card-refund-marks";
 import { slicesOwingAgain } from "@/lib/card-refund-raised-debts";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
@@ -24,7 +24,7 @@ import {
   unsentSliceCents,
 } from "@/lib/open-card-refund-owed";
 import { isRowBeingWorked } from "@/lib/payment-recovery-constants";
-import { buildCardRefundFailedLaterRecoveryKey, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
+import { buildCardRefundFailedLaterRecoveryKey, cardRefundFailedLaterRefundId, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
 import { isUnmadeSlice, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA, sameCardDebt } from "@/lib/refund-slice-evidence";
 
@@ -117,6 +117,41 @@ export function openSliceMadeFor(
   if (!fit?.slice || another || !isOpen(fit.row) || fit.slice.madeRefundId !== undefined) return null;
   return { row: fit.row, sliceIndex: fit.sliceIndex, paidBy: refundBySlice(payment).get(at(fit.row.id, fit.sliceIndex)) };
 }
+
+/**
+ * What a closed row took from a refund that nothing on it names: its amount, less each slice that says what became of it, what other refunds
+ * fill, what the bank paid and the club kept, and what is owed on a row of its own. A close names the refunds it counts (`planAtBankClose`), so
+ * this is nothing but where the row keeps no plan, or an earlier release closed it. A refund an officer named the row for is one of those it is
+ * shared between (`centsLeftFor`), so it explains nothing here.
+ */
+export function centsClosedUnexplained(
+  payment: Payment,
+  row: Row,
+  { carriedTo, bankCloses, keptAtClose }: { carriedTo: ReadonlyMap<string, readonly Row[]>; bankCloses: BankCloses; keptAtClose: ReadonlyMap<string, number> },
+): number {
+  const plan = parseRefundAllocationPlan(row.allocationPlan);
+  const recordedAt = new Map(payment.refunds.map((refund) => [refund.stripeRefundId, refund.createdAt]));
+  const names = (refundId: string) => (plan ?? []).some((slice) => slice.madeRefundId === refundId || slice.countedAtClose === refundId);
+  const paidSince = (refundId: string) => bankCloses.has(row.id) && recordedAfterClose(row, recordedAt.get(refundId) ?? null);
+  const explained = (slice: RefundAllocationSlice | undefined) =>
+    slice !== undefined && (slice.owedAgain === true || slice.countedAtClose !== undefined || (slice.madeRefundId !== undefined && !paidSince(slice.madeRefundId)));
+  let left = row.amountCents - refundSliceCents((plan ?? []).filter(explained)) - (bankCloses.get(row.id)?.paidCents ?? 0) - (keptAtClose.get(row.id) ?? 0);
+  // An undone match says so on its slice (`owedAgain`), where the row keeps a plan.
+  for (const child of carriedTo.get(row.id) ?? []) if (!plan || cardRefundStillOwedSource(child.idempotencyKey)?.kind === "part-close") left -= child.amountCents;
+  for (const raised of payment.recoveryOperations) {
+    const failedId = cardRefundFailedLaterRefundId(raised.idempotencyKey);
+    if (failedId !== null && !names(failedId)) left -= refundSliceCents((parseRefundAllocationPlan(raised.allocationPlan) ?? []).filter((slice) => slice.madeByOperationId === row.id));
+  }
+  const namedDebts = debtsNamedByAnswers(payment.dashboardRefundAnswers);
+  attributeRecordedRefunds(payment, (refund, operation, sliceIndex, cents) => {
+    if (operation.id === row.id && namedDebts.get(refund.stripeRefundId) !== row.id && !explained(plan?.[sliceIndex]) && !paidSince(refund.stripeRefundId)) left -= cents;
+  });
+  return Math.max(0, left);
+}
+
+/** What a refund an officer named a closed row for has left, once its marks and what that row's close counted it as paying are taken off. */
+export const centsLeftFor = (rows: readonly Row[], named: Row, { stripeRefundId: id, amountCents }: { stripeRefundId: string; amountCents: number }) =>
+  Math.max(0, amountCents - centsMarkedWith(rows, id) - refundSliceCents(slicesCountedAtClose(named, id)));
 
 /** What moves a debt off its slice, and what pays it. */
 type DebtLinks = {
@@ -445,6 +480,7 @@ export function refundsBeyondDebtsOn({
   const room = new Map<string, number>();
   const spare = new Map<string, number>();
   const kept = new Map(keptAtClose);
+  const unexplained = new Map<string, number>();
   /** What a refund an officer named a debt for pays of this row, where that debt is on it. */
   const onThisRow = new Map<string, number>();
   for (const refund of [...counted.values()].sort(compareRecordedCardRefunds)) {
@@ -460,11 +496,14 @@ export function refundsBeyondDebtsOn({
     if (!named && ends.length === 0) continue;
     let left = refund.amountCents - (named ? centsMarkedWith(rows, id) : 0);
     if (named && bankCloses.has(named.id)) {
-      // What the bank close counted it as paying it did pay there, and the bank did not (`countedAtClose`).
-      left -= Math.min(left, refundSliceCents((parseRefundAllocationPlan(named.allocationPlan) ?? []).filter((slice) => slice.countedAtClose === id && !slice.madeRefundId)));
-      const takes = Math.min(left, kept.get(named.id) ?? 0);
-      kept.set(named.id, (kept.get(named.id) ?? 0) - takes);
-      left -= takes;
+      // What the bank close counted it as paying it did pay there, and the bank did not.
+      left = centsLeftFor(rows, named, refund);
+      if (!unexplained.has(named.id)) unexplained.set(named.id, centsClosedUnexplained(now, named, { carriedTo, bankCloses, keptAtClose }));
+      for (const holds of [unexplained, kept]) {
+        const takes = Math.min(left, holds.get(named.id) ?? 0);
+        holds.set(named.id, (holds.get(named.id) ?? 0) - takes);
+        left -= takes;
+      }
     } else if (named && isOpen(named) && parseRefundAllocationPlan(named.allocationPlan) === null) {
       // A superseded intent's row keeps no plan: it is one debt of its whole amount.
       const has = room.get(at(named.id, 0)) ?? named.amountCents;

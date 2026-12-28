@@ -510,7 +510,7 @@ export function attributeRecordedRefunds(
   const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
   for (const { operation, slices } of operations) {
     for (const [sliceIndex, slice] of slices.entries()) {
-      const paidBy = slice.madeRefundId ?? (named.get(slice.countedAtClose ?? "") === operation.id ? slice.countedAtClose : undefined);
+      const paidBy = slice.madeRefundId ?? (!slice.owedAgain && named.get(slice.countedAtClose ?? "") === operation.id ? slice.countedAtClose : undefined);
       if (paidBy && handedOver.has(paidBy)) {
         slice.filledCents = slice.amountCents;
         continue;
