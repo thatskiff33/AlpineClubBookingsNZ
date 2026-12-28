@@ -123,6 +123,29 @@ export async function noticeMemberGuestsWithdrawn({
 }
 
 /**
+ * The same, for an edit that took several off at once. Grouped by context so each
+ * reader gets the sentence that matches what actually happened to them, rather
+ * than one message covering both.
+ */
+export async function noticeEditWithdrawnMemberGuests({
+  bookingId,
+  withdrawn,
+}: {
+  bookingId: string;
+  withdrawn: ReadonlyArray<{ targetMemberId: string; context: MemberGuestWithdrawnContext }>;
+}): Promise<void> {
+  for (const context of ["REQUEST_CANCELLED", "TAKEN_OFF"] as const) {
+    await noticeMemberGuestsWithdrawn({
+      bookingId,
+      targetMemberIds: withdrawn
+        .filter((entry) => entry.context === context)
+        .map((entry) => entry.targetMemberId),
+      context,
+    });
+  }
+}
+
+/**
  * #2284 (S2): tells FAMILY co-members (or the adults acting for them) that an add
  * put them on a booking, the missing half of #2250 self-removal. Runs whether or
  * not the memberGuests module is on. Pass every guest the change created: the

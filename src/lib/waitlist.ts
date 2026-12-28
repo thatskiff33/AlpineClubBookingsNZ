@@ -20,6 +20,7 @@ import {
   splitWaitlistOpportunities,
   waitlistCandidateWhere,
   waitlistOffersNeedCrossLodgeOrder,
+  type FreedNightRange,
   type WaitlistLapse,
 } from "@/lib/waitlist-queue";
 import { getNonMemberHoldPolicy } from "./cancellation";
@@ -374,11 +375,8 @@ async function repriceWaitlistCandidate(
  * `lapse` (#5410, `INV-CAP-042`): passed only by `expireStaleOffers`; others walk
  * the plain order. `failed`: the transaction failed and was logged (#5410).
  */
-export async function processWaitlistForDates(freedDates: {
-  checkIn: Date;
-  checkOut: Date;
-  lodgeId?: string | null;
-},
+export async function processWaitlistForDates(
+  freedDates: FreedNightRange & { lodgeId?: string | null },
   format: ClubFormat,
   lapse?: WaitlistLapse,
 ): Promise<{ offeredBookingId: string | null; failed?: true }> {

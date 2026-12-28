@@ -39,6 +39,7 @@ vi.mock("@/lib/family-booking-add-notifications", () => ({
 }));
 
 import {
+  noticeEditWithdrawnMemberGuests,
   noticeFamilyMembersAdded,
   noticeMemberGuestRowsAdded,
   noticeMemberGuestsAdded,
@@ -126,10 +127,26 @@ describe("who is told, and when nothing is loaded", () => {
     expect(h.loggerError).not.toHaveBeenCalled();
   });
 
+  it("tells each guest an edit took off in the words for what happened to them", async () => {
+    await noticeEditWithdrawnMemberGuests({
+      bookingId: "bk-1",
+      withdrawn: [
+        { targetMemberId: "m-1", context: "TAKEN_OFF" },
+        { targetMemberId: "m-2", context: "REQUEST_CANCELLED" },
+        { targetMemberId: "m-3", context: "TAKEN_OFF" },
+      ],
+    });
+    expect(h.sendWithdrawn.mock.calls.map(([sent]) => sent)).toEqual([
+      { bookingId: "bk-1", targetMemberIds: ["m-2"], context: "REQUEST_CANCELLED" },
+      { bookingId: "bk-1", targetMemberIds: ["m-1", "m-3"], context: "TAKEN_OFF" },
+    ]);
+  });
+
   it("loads no notifier when nobody is owed a notice", async () => {
     await noticeMemberGuestRowsAdded({ bookingId: "bk-1", rows: [], actor: ACTOR });
     await noticeMemberGuestsAdded({ booking: SAVED, entriesByMemberId: new Map(), actor: ACTOR });
     await noticeMemberGuestsWithdrawn({ bookingId: "bk-1", targetMemberIds: [], context: "TAKEN_OFF" });
+    await noticeEditWithdrawnMemberGuests({ bookingId: "bk-1", withdrawn: [] });
     await familyAdded([{ memberId: null }]);
 
     expect(h.memberGuestLoads).not.toHaveBeenCalled();
