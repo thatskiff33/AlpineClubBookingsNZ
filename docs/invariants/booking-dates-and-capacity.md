@@ -1764,7 +1764,7 @@ capacity or double-booking violation.
   restart when no email can go: "No emails" (withheld counts as told), or a
   missing, placeholder or suppressed address (officers alerted). Under the
   waitlist wait left, no offer email goes.
-- **Email never started, address emailable, offered lodge since switched off**
+- **Email unstarted, address emailable, offered lodge since switched off**
   (ALP-1221): the sweep sends nothing, returning the booking to `WAITLISTED`,
   place kept, not a lapse. On failure the notice stays owed.
 - **The offer stays the same.** The restart moves only
