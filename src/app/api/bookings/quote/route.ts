@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { auth } from "@/lib/auth";
 import logger from "@/lib/logger";
@@ -46,7 +46,7 @@ import {
 } from "@/lib/booking-guest-stay-range-input";
 import { bookingQuoteRequestSchema } from "@/lib/booking-quote-request";
 import { BOOKING_QUOTE_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
+import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { bookingManagementAuthorizationRole } from "@/lib/admin-permissions";
 import { refuseOnBehalfUnlessBookingOfficer } from "@/lib/on-behalf-booking";
 import {

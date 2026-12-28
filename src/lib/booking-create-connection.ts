@@ -37,9 +37,9 @@ export function refuseConnectionUnlessOwnDraft(
 
 /**
  * `create_draft_booking` is sent the draft's narrow summary, projected onto
- * its shape; the website's answer is the created booking, unchanged. The draft
- * is already saved, so a summary that cannot be read is logged and the app is
- * sent the draft's id: an error here would have it save a second draft.
+ * its shape; the website is sent `memberBookingReply`. The draft is already
+ * saved, so a summary that cannot be read is logged and the app is sent the
+ * draft's id: an error here would have it save a second draft.
  */
 export async function draftCreatedForConnection(
   request: Request,

@@ -1,8 +1,8 @@
 /**
- * The draft bookings an AI app connection is sent (ALP-653): the website's
- * draft routes answer with every booking and guest column, so a connection
- * gets this narrow shape instead. Kept apart from `member-self-read.ts` so the
- * booking-create route can use it without that module's imports.
+ * The draft bookings a member is sent, on the website and through an AI app
+ * connection (ALP-653): a narrow shape, never the booking and guest rows. Kept
+ * apart from `member-self-read.ts` so the booking-create route can use it
+ * without that module's imports.
  */
 import "server-only";
 
@@ -47,7 +47,7 @@ export interface MemberDraftSummary {
 
 type MemberDraftRow = Prisma.BookingGetPayload<{ select: typeof MEMBER_DRAFT_SUMMARY_SELECT }>;
 
-/** The member's unexpired drafts, newest first: the website's own filter and order. */
+/** The member's unexpired drafts, newest first. */
 export async function listMemberDraftSummaries(
   memberId: string,
   now: Date,
@@ -61,9 +61,8 @@ export async function listMemberDraftSummaries(
 }
 
 /**
- * The draft a connection just created, in the same narrow shape: the create
- * route's own answer carries every booking and guest column, including any
- * dietary note copied from a guest's profile. Null if it is not the member's.
+ * The draft a connection just created, in the same narrow shape. Null if it is
+ * not the member's.
  */
 export async function getMemberDraftSummary(
   memberId: string,

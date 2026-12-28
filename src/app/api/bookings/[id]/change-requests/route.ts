@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
@@ -49,11 +49,7 @@ import {
   BOOKING_CHANGE_REQUEST_CONNECTION_SHAPE,
   BOOKING_CHANGE_REQUEST_LIST_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes-bookings";
-import {
-  arrivesAsMcpConnection,
-  connectionJson,
-  memberOnlySessionUser,
-} from "@/lib/mcp-connection-request";
+import { arrivesAsMcpConnection, memberOnlySessionUser } from "@/lib/mcp-connection-request";
 
 /*
  * ALP-794: also the AI app actions `request_booking_change` (POST) and

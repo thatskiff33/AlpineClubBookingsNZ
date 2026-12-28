@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
@@ -21,11 +21,7 @@ import {
   REFUND_APPEAL_CONNECTION_SHAPE,
   REFUND_APPEAL_LIST_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes-bookings";
-import {
-  arrivesAsMcpConnection,
-  connectionJson,
-  memberOnlySessionUser,
-} from "@/lib/mcp-connection-request";
+import { arrivesAsMcpConnection, memberOnlySessionUser } from "@/lib/mcp-connection-request";
 
 /*
  * Refund appeals on a cancelled booking. Also the AI app actions

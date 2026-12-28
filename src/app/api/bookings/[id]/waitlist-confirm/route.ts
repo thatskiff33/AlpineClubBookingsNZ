@@ -1,5 +1,5 @@
 import { adminMenuPath } from "@/lib/admin-menu-path";
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { bookingPromoEmailFields } from "@/lib/booking-promo-email-options";
 import { bookingOwner } from "@/lib/booking-owner";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
@@ -43,7 +43,7 @@ import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-c
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { WAITLIST_OFFER_ACCEPTED_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { arrivesAsMcpConnection, connectionJson } from "@/lib/mcp-connection-request";
+import { arrivesAsMcpConnection } from "@/lib/mcp-connection-request";
 
 /**
  * #2623 T4 — budgets for the compensating offer release.

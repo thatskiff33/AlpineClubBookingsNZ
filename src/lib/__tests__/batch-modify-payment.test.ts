@@ -2801,8 +2801,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
 
     expect(response.status).toBe(200);
     const data = await response.json();
-    expect(data.booking.status).toBe("PAID");
-    expect(data.booking.finalPriceCents).toBe(0);
+    expect(data.booking).toEqual({ id: "bk1", status: "PAID" });
 
     // F20 (#1887): the $0 payment mirror now stamps creditAppliedCents (0 here,
     // no credit) so amountCents + creditAppliedCents = finalPriceCents holds.

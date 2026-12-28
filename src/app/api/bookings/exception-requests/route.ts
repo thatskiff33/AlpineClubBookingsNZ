@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { auth } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
@@ -25,7 +25,7 @@ import {
   CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE,
   MEMBER_EXCEPTION_REQUEST_LIST_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes-bookings";
-import { arrivesAsMcpConnection, connectionJson } from "@/lib/mcp-connection-request";
+import { arrivesAsMcpConnection } from "@/lib/mcp-connection-request";
 
 /*
  * The member's booking-policy exception requests. Also the AI app actions

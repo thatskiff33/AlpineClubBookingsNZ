@@ -1,0 +1,78 @@
+/**
+ * What a booking route may send a browser (`INV-LOCKOUT-066`, `INV-SSOT-001`).
+ *
+ * Every route under `src/app/api/bookings` and `src/app/api/group-bookings`
+ * answers members, so each takes its `NextResponse` from here, or from
+ * `member-booking-connection-reply.ts` when it also needs `connectionJson`. They
+ * are the ordinary ones, typed so that a body naming an officer-only field does
+ * not compile; `booking-no-emails-ui-contract.test.ts` holds the routes to them.
+ * A route that saved a booking answers with `memberBookingReply`.
+ *
+ * The type reads what the compiler knows of a body. It refuses `any`, and lets a
+ * nested `unknown` and a string index through, so give those a real type.
+ */
+import type { Booking, BookingGuest, Payment, Prisma } from "@prisma/client";
+import { NextResponse as BaseNextResponse } from "next/server";
+
+import type { SavedBookingReply } from "@/lib/booking-create-attempt";
+
+export { NextRequest } from "next/server";
+
+type BookingRowField =
+  | keyof Booking
+  | keyof Prisma.BookingInclude
+  | keyof BookingGuest
+  | keyof Payment
+  | keyof Prisma.PaymentInclude;
+
+/**
+ * The columns only an officer may see: the "No emails" switch, the hosting
+ * review, the officer's own notes, holds and overrides, and who did each. Taken
+ * from the schema by name, so a new column of the same kind is covered.
+ */
+export type OfficerOnlyBookingField = Extract<
+  BookingRowField,
+  | `noEmails${string}`
+  | `adultMemberHostingReview${string}`
+  | `adminCapacityHold${string}`
+  | `capacityOverridden${string}`
+  | `wholeLodgeHold${string}`
+  | `manuallyMarkedPaid${string}`
+  | `${string}ById`
+  | `${string}ByMemberId`
+  | `${string}By`
+  | "adminReviewNotes"
+  | "deletedReason"
+  | "manualPaymentNote"
+>;
+
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type Leaf = string | number | boolean | bigint | symbol | null | undefined | Date;
+
+/** `T`, with every officer-only field in it, at any depth, made impossible. */
+export type MemberReplyBody<T> =
+  IsAny<T> extends true
+    ? never
+    : T extends Leaf
+      ? T
+      : T extends readonly (infer Item)[]
+        ? readonly MemberReplyBody<Item>[]
+        : T extends object
+          ? { [Key in keyof T]: Key extends OfficerOnlyBookingField ? never : MemberReplyBody<T[Key]> }
+          : T;
+
+interface MemberNextResponse extends Omit<typeof BaseNextResponse, "json"> {
+  new <Body = unknown>(body?: BodyInit | null, init?: ResponseInit): BaseNextResponse<Body>;
+  json<Body>(body: Body & MemberReplyBody<Body>, init?: ResponseInit): BaseNextResponse<Body>;
+}
+
+export const NextResponse: MemberNextResponse = BaseNextResponse;
+export type NextResponse<Body = unknown> = BaseNextResponse<Body>;
+
+/**
+ * The booking a save answers with: which one, and where it stands. The pages read
+ * nothing else from a save, and `GET /api/bookings/[id]` reads the booking back.
+ */
+export function memberBookingReply(booking: { id: string; status: string }): SavedBookingReply {
+  return { id: booking.id, status: booking.status };
+}

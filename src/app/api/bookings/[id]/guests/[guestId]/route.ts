@@ -1,6 +1,6 @@
 import { loadModificationLinesAuditFields } from "@/lib/booking-modification-lines";
 import { editRefundBankTransferPayee } from "@/lib/edit-refund-hand-back";
-import { NextRequest, NextResponse } from "next/server";
+import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
@@ -395,8 +395,7 @@ export async function DELETE(
     }
 
     return NextResponse.json({
-      booking: result.booking,
-      removedGuest: result.removedGuest,
+      booking: memberBookingReply(result.booking),
       priceDiffCents: result.priceDiffCents,
       refundAmountCents: result.refundAmountCents,
       accountCreditAmountCents: result.accountCreditAmountCents,

@@ -808,3 +808,87 @@ describe("No emails honesty rule (#2259)", () => {
     ).toEqual([]);
   });
 });
+
+/*
+  The same rule for a route's reply. `member-booking-reply.ts` types the reply
+  functions so a body naming an officer-only field does not compile; this holds
+  every booking route to those functions, a new one included.
+*/
+const MEMBER_REPLY_MODULE = "@/lib/member-booking-reply";
+const MEMBER_REPLY_MODULES = [MEMBER_REPLY_MODULE, "@/lib/member-booking-connection-reply"];
+const UNTYPED_REPLIES: Record<string, readonly string[]> = {
+  "next/server": ["NextResponse"],
+  "@/lib/mcp-connection-request": ["connectionJson", "connectionListJson"],
+};
+
+/** Every way `route` can answer without the typed reply functions; empty when it cannot. */
+function untypedReplies(ast: ts.SourceFile): string[] {
+  const found: string[] = [];
+  let importsTyped = false;
+  eachNode(ast, (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const from = node.moduleSpecifier.text;
+      const bindings = node.importClause?.namedBindings;
+      const names =
+        bindings && ts.isNamedImports(bindings)
+          ? bindings.elements.map((element) => (element.propertyName ?? element.name).text)
+          : null;
+      if (MEMBER_REPLY_MODULES.includes(from)) {
+        importsTyped ||= names?.some((name) => name === "NextResponse" || name === "connectionJson") ?? false;
+      }
+      for (const name of UNTYPED_REPLIES[from] ?? []) {
+        // A namespace or default import reaches every export.
+        if (names === null || names.includes(name)) found.push(`imports ${name} from ${from}`);
+      }
+    }
+    // The global `Response`, and a module loaded by `import()`.
+    if (
+      ts.isIdentifier(node) &&
+      node.text === "Response" &&
+      (ts.isPropertyAccessExpression(node.parent) || ts.isNewExpression(node.parent)) &&
+      node.parent.expression === node
+    ) {
+      found.push(`uses the global Response at line ${lineOf(ast, node)}`);
+    }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const [loaded] = node.arguments;
+      if (loaded && ts.isStringLiteralLike(loaded) && loaded.text in UNTYPED_REPLIES) {
+        found.push(`loads ${loaded.text} at line ${lineOf(ast, node)}`);
+      }
+    }
+  });
+  if (!importsTyped) found.push(`takes no reply function from ${MEMBER_REPLY_MODULE}`);
+  return found;
+}
+
+describe("a booking route's reply is typed (INV-LOCKOUT-066)", () => {
+  const routes = ["bookings", "group-bookings"].flatMap((family) =>
+    readdirSync(join(SRC, "app", "api", family), { recursive: true, encoding: "utf8" })
+      .filter((file) => file.split(sep).pop() === "route.ts")
+      .map((file) => join(SRC, "app", "api", family, file)),
+  );
+
+  it("holds every booking and group-booking route to the typed reply functions", () => {
+    expect(routes.length, "route families not found").toBeGreaterThan(35);
+    const offenders = routes.flatMap((file) =>
+      untypedReplies(parse(file)).map((why) => `${relative(SRC, file)}: ${why}`),
+    );
+    expect(offenders).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it.each([
+    ["the untyped response", 'import { NextResponse } from "next/server";'],
+    ["it under another name", 'import { NextResponse as Reply } from "next/server";'],
+    ["the whole module", 'import * as server from "next/server";'],
+    ["the untyped projection", 'import { connectionJson } from "@/lib/mcp-connection-request";'],
+    ["the global response", "export const GET = () => Response.json({});"],
+    ["a built response", "export const GET = () => new Response();"],
+    ["a loaded module", 'export const GET = async () => (await import("next/server")).NextResponse.json({});'],
+  ])("reports %s", (_label, line) => {
+    const typed = `import { NextResponse as Typed } from "${MEMBER_REPLY_MODULE}";\n`;
+    const read = (text: string) => untypedReplies(ts.createSourceFile("route.ts", text, ts.ScriptTarget.Latest, true));
+    expect(read(typed)).toEqual([]);
+    expect(read(typed + line)).toHaveLength(1);
+    expect(read("export {};")).toHaveLength(1);
+  });
+});

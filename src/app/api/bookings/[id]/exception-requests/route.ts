@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
@@ -13,7 +13,7 @@ import { sendAdminBookingChangeRequestAlert } from "@/lib/email";
 import { guestRequestSchemaError } from "@/lib/booking-guest-stay-range-input";
 import { modificationExceptionRequestSchema } from "@/lib/booking-exception-request-schemas";
 import { CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
+import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import {
   dependantIdentitySpeaksOnBehalf,
 } from "@/lib/booking-dependant-identity-doors";

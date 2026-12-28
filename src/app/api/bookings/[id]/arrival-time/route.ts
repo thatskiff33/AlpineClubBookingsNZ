@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
@@ -15,7 +15,7 @@ import { hasAdminAreaAccess } from "@/lib/admin-permissions";
 import { ARRIVAL_TIME_ERROR_MESSAGE } from "@/lib/arrival-time";
 import { arrivalTimeUpdateSchema } from "@/lib/booking-detail-edit-schemas";
 import { ARRIVAL_TIME_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
+import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { logAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limit";
 
