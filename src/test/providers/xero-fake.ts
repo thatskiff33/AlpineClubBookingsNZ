@@ -291,6 +291,11 @@ export class XeroFake {
     cashCredit.remainingCents = 0;
   }
 
+  /** ALP-1278: the document belongs to another contact, as after its contact is merged into that one in Xero. */
+  moveCashCredit(cashCreditID: string, contactID: string) {
+    this.get(this.cashCredits, cashCreditID).contactID = this.get(this.contacts, contactID).contactID;
+  }
+
   voidCashCredit(cashCreditID: string) {
     const cashCredit = this.get(this.cashCredits, cashCreditID);
     if (cashCredit.remainingCents !== cashCredit.totalCents) throw new XeroValidationError("Overpayment has allocations");
