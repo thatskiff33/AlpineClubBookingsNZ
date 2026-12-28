@@ -132,6 +132,9 @@ fits. An open offer does not hold a bed, so the two offers can overlap, and the
 first to confirm gets the place. Any other edit to a booking with an open offer
 sends nothing, so check the queue yourself afterwards.
 
+Moving an entry that is still waiting does not send it an offer, even if a bed
+is free on its new dates. Check the queue after you move one.
+
 The search covers the whole club. An older entry at another lodge can get the
 one offer at its own lodge if it has room. An offer **away** from the member's
 chosen lodge requires their opt-in to the lodge where the bed came free.

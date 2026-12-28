@@ -4,3 +4,4 @@
   skip that entry. Extending a stay, or moving an unpaid booking that held no
   bed, sends no offer. An officer date shift of a booking with an open waitlist
   offer still looks for the next person, now only for the nights given up.
+  Moving an entry that is still waiting does not send it an offer.
