@@ -137,6 +137,15 @@ describe("what sends nothing after all", () => {
     expect(answer([A, paidByIt], [X], "A", { stripe: [late] })).toMatchObject({ rows: [{ kind: "part" }] });
   });
 
+  it("MUTATION: and so where an earlier answer had cut it, though the second answer covers the rest", () => {
+    const whole = { paymentTransactionId: "txn-1", amountCents: OWED, stripeKey: `modify_dates_refund_A_txn-1_${OWED}` };
+    const cut = held("A", 0, ["re_y"], { allocationPlan: plan(slice(REST, { cutFrom: [whole] }), slice(HAND, { madeRefundId: "re_x", cutFrom: [whole] })) });
+    const late: ListedRefund = { id: "re_app", amount: OWED, status: "succeeded", paymentTransactionId: "txn-1", metadata: { ...cardRefundOperationRefundMetadata(A), refundSliceKey: whole.stripeKey } };
+    const second = { about: "re_y", answers: [said("re_x", "A")] };
+    expect(answer([cut], [X, refund("re_y", REST, 11)], "A", second)).toMatchObject({ rows: [{ kind: "close" }] });
+    expect(answer([cut], [X, refund("re_y", REST, 11)], "A", { ...second, stripe: [late] })).toMatchObject({ rows: [{ kind: "late", on: ["re_app"] }] });
+  });
+
   it("cents no officer said were for it fall on it too: it is held on those refunds", () => {
     const Z = refund("re_z", 1_000, 12);
     const of80 = refund("re_80", OWED, 12);

@@ -91,7 +91,7 @@ export const debtsRefundCouldRepay = (debts: DebtsTakenTogether, stripeRefundId:
 /** The app's own refunds of a whole slice this row would cut or close: made, listed by Stripe, and marked on nothing. */
 function lateOwnRefunds(row: Row, plan: readonly RefundAllocationSlice[], bare: boolean, listed: readonly ListedRefund[], marked: ReadonlySet<string>): string[] {
   const prefix = cardRefundOperationStripeKeyPrefix(row);
-  const requests = plan.filter(isUnmadeSlice).map((slice) => requestOfSlice(prefix, slice, bare));
+  const requests = plan.filter(isUnmadeSlice).flatMap((slice) => [requestOfSlice(prefix, slice, bare), ...(slice.cutFrom ?? [])]);
   return listed
     .filter((refund) => isRecordedRefundStatus(refund.status ?? "unknown") && !marked.has(refund.id))
     .filter((refund) => requests.some((request) => request.paymentTransactionId === refund.paymentTransactionId && madeUnderFormerRequest(row, request, refund)))

@@ -287,15 +287,16 @@ export async function dashboardAnswers(tx: Db, paymentId: string): Promise<Map<s
 async function markedSlices(tx: Db, paymentId: string, refund: Pick<RefundRow, "stripeRefundId" | "amountCents">, operation: NonNullable<DashboardAnswer["operation"]>): Promise<CardRefundSliceReservation[]> {
   const markedOn = (row: typeof operation) => {
     const { senderKeyPrefix, slices } = recoveryRowSlices(row);
-    return slices.filter(({ slice }) => slice.madeRefundId === refund.stripeRefundId).map(({ slice, attemptKey }) => ({ row, slice, attemptKey, senderKeyPrefix, planAttemptKeys: slices.map((each) => each.attemptKey) }));
+    return slices.filter(({ slice }) => slice.madeRefundId === refund.stripeRefundId).map(({ slice, attemptKey }) => ({ row, slice, attemptKey, senderKeyPrefix, planAttemptKeys: slices.map((each) => each.attemptKey),
+      cutFromAttemptKeys: slice.cutFrom?.map(({ stripeKey }) => stripeKey) }));
   };
   const [named] = markedOn(operation);
   const rows = named?.slice.amountCents === refund.amountCents ? [] : await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: DASHBOARD_ANSWER_SELECT.operation.select, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
   const claims: CardRefundSliceReservation[] = [];
-  for (const { row, slice, attemptKey, senderKeyPrefix, planAttemptKeys } of rows.length === 0 ? (named ? [named] : []) : rows.flatMap(markedOn)) {
+  for (const { row, slice, ...claim } of rows.length === 0 ? (named ? [named] : []) : rows.flatMap(markedOn)) {
     const obligation = await resolveCardRefundObligation(tx, row);
     if (!obligation) return [];
-    claims.push({ paymentId, obligation, attemptKey, senderKeyPrefix, paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, planAttemptKeys });
+    claims.push({ paymentId, obligation, ...claim, paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents });
   }
   return claims;
 }

@@ -853,8 +853,12 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
     it("the $50.00 repaid the edit: the $30.00 the charge has left does not close the $80.00", async () => {
       const { paid, provider, s, a, refunds: [x] } = await heldOnItsOwnCharge(HAND, [["X", HAND]]);
       await dead(a.id);
+      // The dialog says so first: neither this answer nor goodwill promises a send the app would refuse.
+      const listed = (await anotherWay.listDeadCardRefunds()).find((row) => row.operationId === s.id)!;
+      const shown = listed.dashboardRefunds![0]!.options!.filter((option) => option.debt?.operationId !== s.id).map((option) => option.rows.find((row) => row.operationId === s.id));
+      expect(shown).toMatchObject(["holds less than", "was part refunded by another refund"].map((why) => ({ sendCents: 0, sendAt: null, reason: expect.stringContaining(why) })));
       const settled = await answer(paid, s, x!, { debt: a });
-      expect(settled.find((row) => row.operationId === s.id)).toMatchObject({ sendCents: 0, reason: expect.stringContaining("holds less than") });
+      expect(settled.find((row) => row.operationId === s.id)).toMatchObject({ sendCents: 0, reason: shown[0]!.reason });
       await dead(s.id);
       await expect(deadRowActions.tryDeadCardRefundAgain({ operationId: s.id, expectedOwedCents: OWED, actingMemberId: names.officerId })).rejects.toThrow("holds less than");
       expect([provider.asked, (await rowOf(s.id)).status, await stillOwed(paid, s.id)]).toEqual([[], "FAILED", OWED]);
@@ -992,6 +996,10 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect((await rowOf(a.id)).updatedAt).toEqual(new Date(seconds(4) * 1000));
       expect([provider.asked, (await rowOf(a.id)).status, await stillOwed(paid, a.id)]).toEqual([[], "FAILED", REST]);
       expect([await planOf(a.id), await questions(x)]).toMatchObject([[{ amountCents: REST }, { amountCents: HAND, madeRefundId: x.id }], [{ answered: true, paymentRecoveryOperationId: a.id }]]);
+      // Giving the same answer once more would settle nothing, so it is not offered.
+      const row = (await anotherWay.listDeadCardRefunds()).find((each) => each.operationId === a.id)!;
+      expect(row.dashboardRefunds).toMatchObject([{ stripeRefundId: x.id, state: "answered" }]);
+      expect(row.dashboardRefunds![0]!.options).toBeUndefined();
     });
 
     it("the card refund is being sent as the officer answers: refused, and the send goes on alone", async () => {

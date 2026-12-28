@@ -1934,15 +1934,20 @@ const unanswered = async (debt: Debt) => {
       expect([await census(debt), await total(debt), await appOwes(debt)]).toEqual([[], { paid: 2 * OWED, reserved: 0 }, 0]);
     });
 
-    it("$80.00 made on the payment's other charge: the debt is answered from that charge's receipt and nothing is sent", async () => {
+    it.each([
+      { cents: OWED, asked: false, sent: [] },
+      { cents: OWED, asked: true, sent: [] },
+      { cents: HAND, asked: true, sent: [REST] },
+    ])("MUTATION: $cents cents made on the payment's other charge (an earlier try had reserved the whole: $asked) - the debt is answered from that charge's receipt and only the rest is sent", async ({ cents, asked, sent }) => {
       const { debt, kept, made } = await owing();
+      if (asked) await send(debt);
       const other = await alsoTook(debt, "other", 10_000, { days: 1 });
       await db.$transaction((tx) => ledgerSync.syncBookingLedgerSettlements({ paymentId: debt.paymentId, store: tx }));
       await db.$transaction((tx) => doors.postBookingReceipts(tx, context, { paymentId: debt.paymentId, decision: { paymentIntentId: `${debt.id}-other`, collect: true } }));
-      const x = made("X", OWED, {}, `${debt.id}-other`);
+      const x = made("X", cents, {}, `${debt.id}-other`);
       await held(debt, [debt], [x], other);
       await says(debt, x);
-      expect([kept.length, (await row(debt.operationId)).status]).toEqual([1, "SUCCEEDED"]);
+      expect([kept.slice(1).map((each) => each.amount), (await row(debt.operationId)).status]).toEqual([sent, "SUCCEEDED"]);
       await answered(debt);
       expect(await appOwes(debt)).toBe(0);
     });

@@ -49,9 +49,14 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
   const words = useAnswerWords();
   const errorId = useId();
   const action = useConfirmedAction("Could not record the Stripe refund.");
-  const [picked, setPicked] = useState<{ operationId: string; stripeRefundId: string; debtId: string | null } | null>(null);
-  // Closed, or open for another row: nothing is chosen, so opening it again starts afresh.
-  if (picked !== null && picked.operationId !== row?.operationId) setPicked(null);
+  const [picked, setPicked] = useState<{ stripeRefundId: string; debtId: string | null } | null>(null);
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  // Closed, or open for another row: nothing is chosen, so opening it again starts afresh, without an earlier row's refusal.
+  if (openFor !== (row?.operationId ?? null)) {
+    setOpenFor(row?.operationId ?? null);
+    setPicked(null);
+    if (row !== null) action.reset();
+  }
   const debts = row?.answerDebts ?? [];
   const choices = row?.dashboardRefunds ?? [];
   // Read from the row as it now stands, so a refreshed list changes the words with the figure sent.
@@ -113,7 +118,7 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
                       selected={each === option}
                       disabled={action.busy || each.refusal !== null}
                       className={each.refusal === null ? undefined : "cursor-not-allowed border-dashed hover:border-border"}
-                      onSelect={() => setPicked({ operationId: row!.operationId, stripeRefundId: choice.stripeRefundId, debtId: debtIdOf(each) })}
+                      onSelect={() => setPicked({ stripeRefundId: choice.stripeRefundId, debtId: debtIdOf(each) })}
                       title={each.debt === null ? PAID_NONE_OPTION : `It repaid ${each.debt.operationId === row?.operationId ? "this" : "the"} ${debtName(each.debt, debts, words)}`}
                     >
                       {each.refusal ?? (each.debt?.closed ? "Closed already." : null)}

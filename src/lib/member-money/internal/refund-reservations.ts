@@ -39,7 +39,8 @@ import { MemberMoneyReservationRefused, reserveMemberMoneyRefund } from "./store
  * 3. Every open reservation of the same family on the same capture under one of THIS sender's own keys (its key
  *    prefix's) that the plan being sent no longer carries is released, SUPERSEDED_KEY, and its funding reversed: a
  *    re-plan never strands one. Another sender's open reservation on the same debt is its attempt in flight, never
- *    released here (#4516 review F3): C3 and C4 decide whether there is room beside it.
+ *    released here (#4516 review F3): C3 and C4 decide whether there is room beside it. A request the slice was cut from
+ *    (`INV-PAY-190`) is released on any capture: the hand-made refund that paid it may be on another charge.
  * 4. The key's own reservations, every generation (`reservationGenerationKey`): an open one is this slice's retry,
  *    replayed only if it reserved the same slice (capture, charge and cents; review L1), else refused, unless the
  *    sender found no refund made under the key and only the cents moved (round-2 review C: released, and the next
@@ -74,6 +75,8 @@ export interface CardRefundSliceReservation {
   amountCents: number;
   /** Every key of the plan being sent, made slices included: a reservation under any other key is superseded. */
   planAttemptKeys: readonly string[];
+  /** The keys of the requests this slice was cut from by an officer's answer (`cutFrom`, `INV-PAY-190`). */
+  cutFromAttemptKeys?: readonly string[];
   /**
    * #4516 (round-2 review C): the sender has read Stripe and found no refund made under this key, so an open
    * reservation of it for other cents (a superseded intent's one request, its outstanding amount moved since a
@@ -203,8 +206,9 @@ export async function claimCardRefundSlice(tx: Db, context: BookingJournalContex
   const familyIds = new Set(state.obligations.filter((o) => o.kind === "REFUND" && refundFamilyKey(o.key) === live).map((o) => o.id));
   for (const reservation of state.reservations) {
     const stripeKey = stripeKeyOfReservation(reservation.attemptKey);
-    if (!familyIds.has(reservation.obligationId) || reservation.capture !== capture || input.planAttemptKeys.includes(stripeKey)
-      || input.senderKeyPrefix === null || !isStripeKeyOfSenderPrefix(stripeKey, input.senderKeyPrefix)) continue;
+    const ownOnCapture = reservation.capture === capture && input.senderKeyPrefix !== null && isStripeKeyOfSenderPrefix(stripeKey, input.senderKeyPrefix);
+    if (!familyIds.has(reservation.obligationId) || input.planAttemptKeys.includes(stripeKey)
+      || !(ownOnCapture || input.cutFromAttemptKeys?.includes(stripeKey))) continue;
     await releaseMemberMoneyRefundReservation(tx, context, { bookingId, reservationId: reservation.id, reason: "SUPERSEDED_KEY",
       source: { kind: "PAYMENT", id: input.paymentTransactionId, version: `superseded:${reservation.attemptKey}` } });
   }

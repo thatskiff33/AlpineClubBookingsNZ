@@ -1059,6 +1059,26 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("The answer about Stripe refund re_dash on booking BK-0001 is recorded. This card refund is not sent, and stays on hold: Stripe is still deciding an earlier refund."));
   });
 
+  it("MUTATION: ALP-1203: opened again, it shows neither the last refusal nor the last choice", async () => {
+    const { dialog } = openAnswer();
+    fireEvent.click(within(dialog).getByRole("button", thisOne));
+    respond(409, { error: "This card refund changed since you opened it." });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Record the answer" }));
+    expect(await within(dialog).findByText("This card refund changed since you opened it.")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(recordButton());
+    const opened = screen.getByRole("dialog");
+    expect(opened).not.toHaveTextContent("changed since you opened it");
+    expect(within(opened).getByRole("status")).toHaveTextContent("");
+  });
+
+  it("MUTATION: ALP-1203: says beforehand that the app will not send, and why", () => {
+    const { dialog } = openAnswer({ dashboardRefunds: [{ ...asked, options: [{ debt: owed, refusal: null, rows: [does({ sendCents: 0, reason: "The card charge holds less than what is still owed." })] }] }] });
+    fireEvent.click(within(dialog).getByRole("button", thisOne));
+    expect(within(dialog).getByRole("status")).toHaveTextContent("This card refund is not sent, and stays on hold: The card charge holds less than what is still owed.");
+    expect(within(dialog).getByRole("status")).not.toHaveTextContent("will send");
+  });
+
   it("MUTATION: ALP-1203: an answer the app would refuse cannot be chosen, and says why", () => {
     const { dialog } = openAnswer();
     const refused = within(dialog).getByRole("button", { name: /It repaid the card refund of \$80\.00 raised on 20 Jun 2026/ });
