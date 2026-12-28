@@ -1,3 +1,4 @@
+import { apiErrorMessageFromBody } from "@/lib/api-error-message";
 import { GUEST_MEMBER_NOT_ALLOWED_CODE, MEMBER_GUEST_NOT_ADDABLE_CODE } from "@/lib/booking-guests";
 import { MEMBER_GUEST_CROSS_FAMILY_REFUSAL_MESSAGE } from "@/lib/member-guest-refusal";
 
@@ -24,6 +25,5 @@ export function bookingRefusalMessage(data: Record<string, unknown>, fallback: s
     // something a person can act on without the server changing its wording.
     return "One of the members on this booking can't be added any more. Refresh the page and try again — if it keeps happening, ask the club.";
   }
-  if (typeof data.error === "string" && data.error) return data.error;
-  return UNWORDED[String(data.code)] ?? fallback;
+  return apiErrorMessageFromBody(data, UNWORDED[String(data.code)] ?? fallback);
 }
