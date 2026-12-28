@@ -120,13 +120,13 @@ async function setHold(hold: { enabled: boolean; days?: number }): Promise<void>
   });
 }
 
-/** A priced request for two non-members who want both beds. */
-async function pricedRequest([checkIn, checkOut]: Stay, ageTier = "ADULT"): Promise<string> {
+/** A priced request for non-members: two, who want both beds, unless a case asks for fewer. */
+async function pricedRequest([checkIn, checkOut]: Stay, ageTier = "ADULT", party = 2): Promise<string> {
   const id = `${PREFIX}${randomUUID()}`;
   await prisma.bookingRequest.create({ data: {
     id, type: "GENERAL", status: "PRICED", lodgeId: LODGE, version: 1, contactFirstName: "Request", contactLastName: "Proof",
     contactEmail: `${id}@example.invalid`, checkIn: day(checkIn), checkOut: day(checkOut), priceCents: 30_000, pricedByMemberId: OFFICER,
-    guests: [{ firstName: "Jon", lastName: "One", ageTier }, { firstName: "Ann", lastName: "Two", ageTier }],
+    guests: [{ firstName: "Jon", lastName: "One", ageTier }, { firstName: "Ann", lastName: "Two", ageTier }].slice(0, party),
   } });
   return id;
 }
@@ -361,7 +361,9 @@ async function expectBedsKept(booking: Approved): Promise<void> {
 
   it("a release never takes back beds that were sold before the deploy", async () => {
     const { booking: first, between: second } = await parkedBeforeTheDeploy(() => approvedBooking(SEPTEMBER));
-    expect((await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(first))).status).toBe(200);
+    const released = await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(first));
+    expect(released.status).toBe(200);
+    expect(await released.json()).toEqual({ success: true, decision: "APPROVED", bedsNotGivenBack: true });
     expect(await read(first.id)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
     expect(await holdsBeds(first.id)).toBe(false);
     await expectBedsKept(second);
@@ -370,6 +372,27 @@ async function expectBedsKept(booking: Approved): Promise<void> {
   it("a release gives back beds that nobody took before the deploy", async () => {
     const { booking } = await parkedBeforeTheDeploy(async () => undefined);
     expect((await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(booking))).status).toBe(200);
+    await expectBedsKept(booking);
+  });
+
+  // Ann's nights are set by hand: a quoted booking refuses night edits. Counting
+  // the party for the whole stay fails both rows. Counting Ann from her first
+  // night to her last fails the second, where only her night rows show the gap.
+  it.each<[string, string[], Stay]>([
+    ["stays one night of three", ["2026-09-01"], ["2026-09-02", "2026-09-04"]],
+    ["is away for the middle night", ["2026-09-01", "2026-09-03"], ["2026-09-02", "2026-09-03"]],
+  ])("a release counts each guest's own nights when one %s and another party has her bed", async (_what, nights, away) => {
+    const booking = await approvedBooking(SEPTEMBER, "YOUTH");
+    await requesterEdit(booking);
+    const ann = booking.guests.find((guest) => guest.firstName === "Ann")!;
+    await prisma.bookingGuestNight.deleteMany({ where: { bookingGuestId: ann.id, stayDate: { notIn: nights.map(day) } } });
+    const stayEnd = new Date(day(nights.at(-1)!).getTime() + 86_400_000);
+    const trimmed = await prisma.bookingGuest.update({ where: { id: ann.id }, data: { stayEnd }, include: { nights: true } });
+    expect(trimmed.nights).toHaveLength(nights.length);
+    expect(await approve(await pricedRequest(away, "ADULT", 1))).not.toMatchObject({ type: "capacityExceeded" });
+
+    const released = await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(booking));
+    expect(await released.json()).toEqual({ success: true, decision: "APPROVED" });
     await expectBedsKept(booking);
   });
 

@@ -107,6 +107,11 @@ then Save or Cancel.
    member in the dialog. A rejection always sends the member the standard
    cancellation notice.
 
+   A warning that other bookings have taken the booking's beds stays on screen
+   until you close it. The booking is approved but holds no beds, so payment will
+   be refused. Choose **Open booking** in the warning, then hold capacity for it
+   or cancel it.
+
 ### Changes — decide a locked-period change request
 
 1. Switch to the **Changes** tab. Filter by **Requested**, **Approved**,

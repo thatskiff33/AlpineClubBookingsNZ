@@ -37,9 +37,9 @@ export function wasParkedAsUnpaidApprovedRequest(booking: {
  * booking parked in AWAITING_REVIEW. `"kept"`: an unpaid approved request whose
  * party still fits its own nights, or which an officer let in over capacity, so
  * it is released to PENDING. `"taken"`: such a request whose beds someone else
- * now holds, so it is released to PAYMENT_PENDING, which holds none. `"none"`:
- * any other parked booking. The caller holds the lodge's capacity lock, so the
- * answer stays true until it commits.
+ * now holds, so it is released to PAYMENT_PENDING, which holds none unless an
+ * admin capacity hold does. `"none"`: any other parked booking. The caller holds
+ * the lodge's capacity lock, so the answer stays true until it commits.
  */
 export async function requestBedsAtRelease(
   tx: Prisma.TransactionClient,
@@ -59,6 +59,17 @@ export async function requestBedsAtRelease(
     booking.lodgeId, booking.checkIn, booking.checkOut, booking.guests, booking.id, tx,
   );
   return available ? "kept" : "taken";
+}
+
+/**
+ * What the officer's reply and the audit entry both carry when a release gave no
+ * beds back. Nothing when an admin capacity hold keeps the booking's beds.
+ */
+export function bedsNotGivenBackNote(
+  requestBeds: Awaited<ReturnType<typeof requestBedsAtRelease>>,
+  booking: { adminCapacityHoldAt: Date | null },
+): { bedsNotGivenBack?: true } {
+  return requestBeds === "taken" && !booking.adminCapacityHoldAt ? { bedsNotGivenBack: true } : {};
 }
 
 type EditedBookingHold = {

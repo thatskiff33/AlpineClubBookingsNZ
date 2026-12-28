@@ -969,10 +969,12 @@ explicit admin overbook.
 `markBookingPaymentSucceeded` (settlement), `createPaymentIntentForPaymentLink`,
 the non-member-hold cron (`cron-confirm-pending`), `charge-saved-method`,
 `switch-to-internet-banking`, the Internet Banking invoice-paid reconcile
-(`xero-inbound/invoice-paid-effects`), the officer review release of an unpaid
-approved request (`requestBedsAtRelease`), and group settlement (defensive). Each
+(`xero-inbound/invoice-paid-effects`), and group settlement (defensive). Each
 falls through to the booking's correct terminal state (PAID / CONFIRMED /
-payment proceeds) and logs the skip.
+payment proceeds) and logs the skip. The officer review release of an unpaid
+approved request (`requestBedsAtRelease`) honours it too, but settles nothing: it
+releases the stamped booking to PENDING without checking capacity, and logs
+nothing.
 
 **DRAFT-scoped exemptions** (documented, no code): the capacity re-checks in
 `create-payment-intent` and `confirm-draft` run only while the booking is DRAFT,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalResultNotice } from "@/components/admin/booking-requests/approval-result-notice";
+import { approvalResultNotice, bookingReviewNotice } from "@/components/admin/booking-requests/approval-result-notice";
 import type { AdminBookingRequestApprovalAnswer } from "@/lib/connection-shapes/bookings-requests";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -123,5 +123,33 @@ describe("approvalResultNotice (ALP-1143)", () => {
     expect(
       notice({ success: true, type: "GENERAL", bookingId: "b", memberId: "m", priceCents: 1, paymentLinkExpiresAt: "2026-07-08" }),
     ).toEqual({ tone: "success", message: "Request approved. A payment link has been emailed to the requester." });
+  });
+});
+
+describe("bookingReviewNotice", () => {
+  const review = { decision: "APPROVED", emailed: true, noEmails: false, bedsNotGivenBack: false } as const;
+  const EMAILS_OFF =
+    " Emails are off for this booking, so nothing was sent — the withheld messages are listed on the booking.";
+
+  it.each([
+    [{}, "Booking approved."],
+    [{ emailed: false }, "Booking approved. The member was not emailed."],
+    [{ noEmails: true }, `Booking approved.${EMAILS_OFF}`],
+    [{ decision: "REJECTED" }, "Booking rejected and cancelled."],
+    [{ decision: "REJECTED", emailed: false }, "Booking rejected and cancelled. The review-declined email was not sent."],
+    [{ decision: "REJECTED", noEmails: true }, `Booking rejected and cancelled.${EMAILS_OFF}`],
+  ] as const)("reports a decision with nothing left to sort out: %o", (over, message) => {
+    expect(bookingReviewNotice({ ...review, ...over })).toEqual({ tone: "success", message });
+  });
+
+  it.each([
+    [{}, true],
+    [{ emailed: false }, false],
+    [{ noEmails: true }, false],
+  ])("warns that the booking holds no beds, and claims the email only when it was sent: %o", (over, told) => {
+    const notice = bookingReviewNotice({ ...review, ...over, bedsNotGivenBack: true });
+    expect(notice.tone).toBe("warning");
+    expect(notice.message).toContain("other bookings have taken its beds, so it holds none.");
+    expect(notice.message.includes("The requester has been told they can pay")).toBe(told);
   });
 });

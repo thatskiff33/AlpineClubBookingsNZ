@@ -14,7 +14,7 @@ import {
   transactionContendedResponse,
 } from "@/lib/transaction-contended-response";
 import { cancelBooking } from "@/lib/booking-cancel";
-import { requestBedsAtRelease } from "@/lib/booking-modify-hold";
+import { bedsNotGivenBackNote, requestBedsAtRelease } from "@/lib/booking-modify-hold";
 import {
   sendBookingReviewApprovedEmail,
   sendBookingReviewRejectedEmail,
@@ -209,7 +209,7 @@ export async function PATCH(
       if (claim.count !== 1) return null;
 
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
-      return { ...current, requestBeds };
+      return { ...current, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));
     if (reviewedBooking instanceof NextResponse) return reviewedBooking;
 
@@ -253,11 +253,11 @@ export async function PATCH(
       memberDisclosure: parsed.data.adminNotes
         ? { visibility: "member-facing", text: parsed.data.adminNotes }
         : { visibility: "internal" },
-      metadata: { decision: "APPROVED", ...(reviewedBooking.requestBeds === "taken" ? { bedsNotGivenBack: true } : {}), ...notifyAuditFields },
+      metadata: { decision: "APPROVED", ...reviewedBooking.bedsNote, ...notifyAuditFields },
       ipAddress,
     });
 
-    return NextResponse.json({ success: true, decision: "APPROVED" });
+    return NextResponse.json({ success: true, decision: "APPROVED", ...reviewedBooking.bedsNote });
   }
 
   // A rejected review remains operationally ineligible until cancellation has

@@ -7,7 +7,8 @@
   change removes a guest or a night. The same now holds when an officer approves
   such a booking after its changes were sent for review, unless other bookings
   have taken its beds, as could happen before this release. It then becomes
-  **Payment Pending** and holds none, and the audit log says so.
+  **Payment Pending** and holds none. The officer sees a warning that stays on
+  screen until closed, with a link to the booking, and the audit log records it.
 
   Correcting a name on such a booking also no longer forgets that an officer
   knowingly let it in over capacity, so it is not cancelled for that later.

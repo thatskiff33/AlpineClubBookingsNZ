@@ -241,10 +241,12 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
 
   // ALP-1255 (`INV-MOD-013`): a booking parked before the fix was deployed can
   // carry a deadline although its beds were sold, so its nights are checked.
+  const officerAct = new Date("2026-06-30");
   it.each([
-    ["to PAYMENT_PENDING, and records it, when its beds are taken", null, "PAYMENT_PENDING", true],
-    ["to PENDING when an officer let it in over capacity", new Date("2026-06-30"), "PENDING", undefined],
-  ])("releases an approved request's booking on full nights %s", async (_what, capacityOverriddenAt, released, bedsNotGivenBack) => {
+    ["to PAYMENT_PENDING, and tells the officer, when its beds are taken", {}, "PAYMENT_PENDING", true],
+    ["to PAYMENT_PENDING, saying nothing, when an admin capacity hold keeps its beds", { adminCapacityHoldAt: officerAct }, "PAYMENT_PENDING", undefined],
+    ["to PENDING when an officer let it in over capacity", { capacityOverriddenAt: officerAct }, "PENDING", undefined],
+  ])("releases an approved request's booking on full nights %s", async (_what, officerSet, released, bedsNotGivenBack) => {
     const guests = [{ id: "g1", nights: [] }];
     const [checkIn, checkOut] = [new Date("2026-07-01"), new Date("2026-07-03")];
     mocks.bookingFindUnique.mockResolvedValue({
@@ -256,7 +258,9 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
       originBookingRequest: { id: "request_1" },
       nonMemberHoldUntil: new Date("2026-07-10"),
       creditElectionCents: null,
-      capacityOverriddenAt,
+      capacityOverriddenAt: null,
+      adminCapacityHoldAt: null,
+      ...officerSet,
       guests,
       member: { email: "member@example.com", firstName: "Alex" },
       checkIn,
@@ -270,6 +274,7 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
     expect(res.status).toBe(200);
     expect(mocks.bookingUpdateMany.mock.calls[0][0].data.status).toBe(released);
     expect(mocks.logAudit.mock.calls[0][0].metadata.bedsNotGivenBack).toBe(bedsNotGivenBack);
+    expect(await res.json()).toEqual({ success: true, decision: "APPROVED", ...(bedsNotGivenBack && { bedsNotGivenBack }) });
     if (bedsNotGivenBack) {
       // Its own nights, leaving the booking itself out, under the lodge lock.
       expect(mocks.checkCapacityForGuestRanges).toHaveBeenCalledWith("lodge-1", checkIn, checkOut, guests, "b1", expect.anything());
