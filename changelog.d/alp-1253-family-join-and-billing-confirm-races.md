@@ -3,11 +3,13 @@
   member from a family at the instant that member accepted an invitation, the
   accept could fail and save nothing. The same could happen when a partner
   claimed their invite, when an officer linked a dependent, and when an officer
-  approved a family request. The two now take turns: whichever is saved last
-  decides whether the member is in the family.
+  approved a family request. The two changes now take turns. If the removal
+  comes first, the member is added back. If the member was still in the family
+  when they joined, the removal takes them out.
 
   Linking, pushing or unlinking a member's Xero contact clears their unbilled
-  subscription rows. Doing that during a subscription billing run could fail the
-  whole run, or fail the Xero change. The Xero change now waits for the run, up
-  to about a minute and a half, and a row the run has billed is kept. Nothing
-  was billed twice or lost before this fix. Nothing to do after upgrading.
+  subscription rows. Doing that while subscription billing was charging one of
+  those rows could fail the whole billing run, or fail the Xero change. The Xero
+  change now waits for a run billing one of those years, up to about a minute
+  and a half, and a row the run has billed is kept. The old fault never billed
+  anyone twice. Nothing to do after upgrading.

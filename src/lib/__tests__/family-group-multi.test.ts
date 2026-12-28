@@ -365,6 +365,9 @@ describe("PUT /api/admin/family-groups/[id]", () => {
       { id: "m3", firstName: "C", lastName: "D", active: true, canLogin: true },
     ]);
 
+    const removeMemberships = vi.fn().mockResolvedValue({ count: 1 });
+    const addMemberships = vi.fn().mockResolvedValue({ count: 1 });
+    const sweepBillingFamily = vi.fn().mockResolvedValue({ count: 0 });
     mockPrisma.$transaction.mockImplementation(async (fn: (tx: {
       familyGroup: { update: ReturnType<typeof vi.fn> };
       familyGroupMember: { deleteMany: ReturnType<typeof vi.fn>; createMany: ReturnType<typeof vi.fn> };
@@ -372,11 +375,11 @@ describe("PUT /api/admin/family-groups/[id]", () => {
       const mockTx = {
         familyGroup: { update: vi.fn().mockResolvedValue({}) },
         familyGroupMember: {
-          deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
-          createMany: vi.fn().mockResolvedValue({ count: 1 }),
+          deleteMany: removeMemberships,
+          createMany: addMemberships,
         },
         // #1932 E6 billing-family removal sweep.
-        member: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        member: { updateMany: sweepBillingFamily },
       };
       return fn(mockTx);
     });
@@ -391,6 +394,10 @@ describe("PUT /api/admin/family-groups/[id]", () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.members).toHaveLength(2);
+    // ALP-1253: both membership writes before any `Member` row, or a dependant
+    // link adding the same member can deadlock with this edit.
+    expect(removeMemberships).toHaveBeenCalledBefore(sweepBillingFamily);
+    expect(addMemberships).toHaveBeenCalledBefore(sweepBillingFamily);
   });
 });
 
@@ -399,13 +406,16 @@ describe("PUT /api/admin/family-groups/[id]", () => {
 describe("DELETE /api/admin/family-groups/[id]", () => {
   it("deletes group and join table rows", async () => {
     mockPrisma.familyGroup.findUnique.mockResolvedValue({ id: "g1" });
+    const deleteInvites = vi.fn().mockResolvedValue({ count: 0 });
+    const deleteMemberships = vi.fn().mockResolvedValue({ count: 2 });
 
     mockPrisma.$transaction.mockImplementation(async (fn: (tx: {
       familyGroupMember: { deleteMany: ReturnType<typeof vi.fn> };
       familyGroup: { delete: ReturnType<typeof vi.fn> };
     }) => Promise<unknown>) => {
       const mockTx = {
-        familyGroupMember: { deleteMany: vi.fn().mockResolvedValue({ count: 2 }) },
+        partnerInviteToken: { deleteMany: deleteInvites },
+        familyGroupMember: { deleteMany: deleteMemberships },
         familyGroup: { delete: vi.fn().mockResolvedValue({}) },
         // #1932 E6 billing-family removal sweep.
         member: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
@@ -419,6 +429,9 @@ describe("DELETE /api/admin/family-groups/[id]", () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.success).toBe(true);
+    // ALP-1253: invites first, or a partner claiming one can deadlock with this.
+    expect(deleteInvites).toHaveBeenCalledWith({ where: { familyGroupId: "g1" } });
+    expect(deleteInvites).toHaveBeenCalledBefore(deleteMemberships);
   });
 
   it("returns 404 for missing group", async () => {

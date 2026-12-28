@@ -7,8 +7,9 @@ import type { Prisma } from "@prisma/client";
  * One `INSERT ... ON CONFLICT DO NOTHING`, never an `upsert` with an empty
  * `update`: Prisma runs that as separate reads, so a removal committing between
  * them failed the caller with P2025 and rolled its whole transaction back. The
- * one statement waits for a removal already under way and then adds the member,
- * so the order the two commit in decides who ends up in the family.
+ * one statement waits for a removal already under way and then adds the member.
+ * A member already there is left alone, so a removal that follows takes them
+ * out even if it commits before the caller does.
  *
  * That wait is why a caller that also updates the member's own row calls this
  * FIRST: a group edit removes the membership and then clears the member's

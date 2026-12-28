@@ -1,6 +1,7 @@
 import "server-only";
 
 import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
+import { acquireMemberPartnerLinkLocks } from "@/lib/member-partner-lock";
 import { prisma } from "@/lib/prisma";
 import { hashActionToken, isActionTokenFormat } from "@/lib/action-tokens";
 import { logAudit } from "@/lib/audit";
@@ -185,6 +186,13 @@ export async function claimPartnerInviteToken(params: {
       };
 
   const result = await prisma.$transaction(async (tx): Promise<ClaimOutcome> => {
+    // INV-LOCK-002: the partner keys come before any row (ALP-1253). The link
+    // formed below takes them again; taken only there, they would come after
+    // the join, and a dependant link holding them waits for that same join.
+    if (token.createPartnerLink) {
+      await acquireMemberPartnerLinkLocks(tx, [token.createdById, member.id]);
+    }
+
     // Liveness check inside the transaction so a group that was deleted or
     // emptied concurrently fails cleanly here (before consuming the token)
     // instead of racing an unlocked pre-transaction read.

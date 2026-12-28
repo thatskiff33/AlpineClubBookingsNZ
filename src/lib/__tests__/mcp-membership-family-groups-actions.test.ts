@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
     },
     familyGroupMember: { createMany: vi.fn(), deleteMany: vi.fn() },
     member: { findMany: vi.fn(), updateMany: vi.fn() },
+    partnerInviteToken: { deleteMany: vi.fn() },
     $transaction: vi.fn(),
   },
   searchFamilyGroupCandidateMembers: vi.fn(),

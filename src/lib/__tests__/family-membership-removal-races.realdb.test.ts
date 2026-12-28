@@ -14,6 +14,10 @@
  *   own row to update after it removed the membership: an add that waited while
  *   holding that row would be a deadlock.
  *
+ * The last cases race the same doors against a deleted family, an edit that
+ * swaps two members, and each other, where the wrong row or key order is a
+ * deadlock.
+ *
  * Only the session is a double. The suite owns and cleans its `race-1253f-`
  * rows on the guarded, disposable loopback PostgreSQL (#1881).
  */
@@ -101,16 +105,9 @@ const DOORS: Array<{ door: string; memberId: string; prepare: () => Promise<() =
     door: "a claimed partner invitation",
     memberId: ADULT,
     prepare: async () => {
-      const issued = issueActionToken();
-      await prisma.partnerInviteToken.create({
-        data: {
-          tokenHash: issued.tokenHash, familyGroupId: GROUP, invitedEmail: `${ADULT}@example.invalid`, createdById: PARENT,
-          expiresAt: new Date("2026-08-01T00:00:00.000Z"),
-        },
-      });
-      const { claimPartnerInviteToken } = await import("@/lib/partner-invite-token");
+      const claim = await preparePartnerClaim();
       return async () => {
-        expect(await claimPartnerInviteToken({ rawToken: issued.token, memberId: ADULT })).toMatchObject({ ok: true });
+        expect(await claim()).toMatchObject({ ok: true });
       };
     },
   },
@@ -118,14 +115,8 @@ const DOORS: Array<{ door: string; memberId: string; prepare: () => Promise<() =
     door: "a linked dependant",
     memberId: CHILD,
     prepare: async () => {
-      const { POST } = await import("@/app/api/admin/members/[id]/dependents/link/route");
       return async () => {
-        raceSession.current = OFFICER_SESSION;
-        const response = await POST(new NextRequest(`http://localhost/api/admin/members/${PARENT}/dependents/link`, {
-          method: "POST", body: JSON.stringify({ memberId: CHILD, addToFamilyGroupIds: [GROUP], inheritEmail: false, disableLogin: false }),
-          headers: { "content-type": "application/json" },
-        }), { params: Promise.resolve({ id: PARENT }) });
-        expect(response.status, await response.clone().text()).toBeLessThan(300);
+        expect(await linkToParent(CHILD, { inheritEmail: false })).toBeLessThan(300);
         expect(await prisma.member.findUniqueOrThrow({ where: { id: CHILD }, select: { parentMemberId: true } })).toEqual({ parentMemberId: PARENT });
       };
     },
@@ -157,12 +148,49 @@ async function requestStatus() {
   return (await prisma.familyGroupJoinRequest.findUniqueOrThrow({ where: { id: REQUEST }, select: { status: true } })).status;
 }
 
-/** The officer saves the family without `memberId`: the real admin edit. */
-async function removeFromFamily(memberId: string) {
+/** A partner invitation from the parent to the adult, ready to claim. */
+async function preparePartnerClaim({ createPartnerLink = false } = {}) {
+  const issued = issueActionToken();
+  await prisma.partnerInviteToken.create({
+    data: {
+      tokenHash: issued.tokenHash, familyGroupId: GROUP, invitedEmail: `${ADULT}@example.invalid`, createdById: PARENT,
+      expiresAt: new Date("2026-08-01T00:00:00.000Z"), createPartnerLink,
+    },
+  });
+  const { claimPartnerInviteToken } = await import("@/lib/partner-invite-token");
+  return () => claimPartnerInviteToken({ rawToken: issued.token, memberId: ADULT });
+}
+
+/** The officer links `memberId` as the parent's dependant and adds them to the family. */
+async function linkToParent(memberId: string, { inheritEmail }: { inheritEmail: boolean }) {
+  const { POST } = await import("@/app/api/admin/members/[id]/dependents/link/route");
+  raceSession.current = OFFICER_SESSION;
+  const response = await POST(new NextRequest(`http://localhost/api/admin/members/${PARENT}/dependents/link`, {
+    method: "POST", body: JSON.stringify({ memberId, addToFamilyGroupIds: [GROUP], inheritEmail, disableLogin: false }),
+    headers: { "content-type": "application/json" },
+  }), { params: Promise.resolve({ id: PARENT }) });
+  return response.status;
+}
+
+/** The officer deletes the family: the real admin delete. */
+async function deleteFamily() {
+  const { DELETE } = await import("@/app/api/admin/family-groups/[id]/route");
+  raceSession.current = OFFICER_SESSION;
+  const response = await DELETE(new NextRequest(`http://localhost/api/admin/family-groups/${GROUP}`, { method: "DELETE" }), {
+    params: Promise.resolve({ id: GROUP }),
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+
+/** The officer saves the family without `memberId`. */
+const removeFromFamily = (memberId: string) => saveFamily([PARENT, ADULT, CHILD].filter((id) => id !== memberId));
+
+/** The officer saves the family with exactly these members: the real admin edit. */
+async function saveFamily(memberIds: string[]) {
   const { PUT } = await import("@/app/api/admin/family-groups/[id]/route");
   raceSession.current = OFFICER_SESSION;
   const response = await PUT(new NextRequest(`http://localhost/api/admin/family-groups/${GROUP}`, {
-    method: "PUT", body: JSON.stringify({ memberIds: [PARENT, ADULT, CHILD].filter((id) => id !== memberId) }),
+    method: "PUT", body: JSON.stringify({ memberIds }),
     headers: { "content-type": "application/json" },
   }), { params: Promise.resolve({ id: GROUP }) });
   expect(response.status, await response.clone().text()).toBe(200);
@@ -237,5 +265,102 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     expect(await inFamily(memberId)).toBe(true);
     // The removal still cleared the member's billing choice; being added back does not restore it.
     expect(await billingFamily(memberId)).toBeNull();
+  });
+
+  /** Waits until something is queued behind `pid`, failing at once if `work` ends instead. */
+  const waitsBehind = (pid: number, work: Promise<unknown>) => Promise.race([
+    untilBlockedBy(prisma, [pid]),
+    work.then((early) => { throw new Error(`nothing waited: ${String(early)}`); }),
+  ]);
+
+  it("a partner claim decides first, the family is deleted meanwhile: both save, and the family is gone", async () => {
+    const claim = await preparePartnerClaim();
+    const consumed = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"PartnerInviteToken"'));
+    const claimed = settled(claim().then((answer) => expect(answer).toMatchObject({ ok: true })));
+    const claimPid = await consumed.reached;
+
+    const deleted = settled(deleteFamily());
+    await waitsBehind(claimPid, deleted);
+    consumed.release();
+
+    expect(await claimed).toBe("saved");
+    expect(await deleted).toBe("saved");
+    expect(await prisma.familyGroup.count({ where: { id: GROUP } })).toBe(0);
+  });
+
+  it("the family is deleted first, a partner claim waits for it: the claim is refused and nothing is left behind", async () => {
+    const claim = await preparePartnerClaim();
+    const deleting = gates.hold("after", ({ text }) => text.startsWith("DELETE") && text.includes('"FamilyGroupMember"'));
+    const deleted = settled(deleteFamily());
+    const deletePid = await deleting.reached;
+
+    const claimed = claim();
+    await waitsBehind(deletePid, claimed);
+    deleting.release();
+
+    expect(await deleted).toBe("saved");
+    expect(await claimed).toMatchObject({ ok: false, status: 409 });
+    expect(await inFamily(ADULT)).toBe(false);
+  });
+
+  it("a dependant link adds a member while an edit swaps them in for someone who gets their email: both save", async () => {
+    await prisma.familyGroupMember.deleteMany({ where: { memberId: ADULT } });
+    await prisma.member.update({
+      where: { id: CHILD }, data: { inheritParentEmail: true, inheritEmailFromId: ADULT, inheritEmailChoiceId: ADULT }, select: { id: true },
+    });
+    const joined = gates.hold("after", ({ text, values }) =>
+      text.startsWith("INSERT") && text.includes('"FamilyGroupMember"') && values.includes(ADULT));
+    const linked = linkToParent(ADULT, { inheritEmail: true });
+    const linkPid = await joined.reached;
+
+    const edited = settled(saveFamily([PARENT, ADULT]));
+    await waitsBehind(linkPid, edited);
+    joined.release();
+
+    expect(await linked).toBeLessThan(300);
+    expect(await edited).toBe("saved");
+    expect(await inFamily(ADULT)).toBe(true);
+    expect(await inFamily(CHILD)).toBe(false);
+    expect(await billingFamily(CHILD)).toBeNull();
+    // The link moved the child's email on, which is the write that met the edit's.
+    expect(await prisma.member.findUniqueOrThrow({ where: { id: CHILD }, select: { inheritEmailFromId: true } })).not.toEqual({ inheritEmailFromId: ADULT });
+  });
+
+  it("a partner claim joins first, a dependant link of the same two waits: the claim saves and the link is refused", async () => {
+    await prisma.familyGroupMember.deleteMany({ where: { memberId: ADULT } });
+    const claim = await preparePartnerClaim({ createPartnerLink: true });
+    const joined = gates.hold("after", ({ text, values }) =>
+      text.startsWith("INSERT") && text.includes('"FamilyGroupMember"') && values.includes(ADULT));
+    const claimed = claim();
+    const claimPid = await joined.reached;
+
+    const linked = linkToParent(ADULT, { inheritEmail: false });
+    await waitsBehind(claimPid, linked);
+    joined.release();
+
+    expect(await claimed).toMatchObject({ ok: true });
+    const status = await linked;
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(status).toBeLessThan(500);
+    expect(await inFamily(ADULT)).toBe(true);
+    expect(await prisma.memberPartnerLink.count({ where: { OR: [{ memberAId: ADULT }, { memberBId: ADULT }] } })).toBe(1);
+  });
+
+  it("a dependant link joins first, a partner claim of the same two waits: both save, without a partner link", async () => {
+    await prisma.familyGroupMember.deleteMany({ where: { memberId: ADULT } });
+    const claim = await preparePartnerClaim({ createPartnerLink: true });
+    const joined = gates.hold("after", ({ text, values }) =>
+      text.startsWith("INSERT") && text.includes('"FamilyGroupMember"') && values.includes(ADULT));
+    const linked = linkToParent(ADULT, { inheritEmail: false });
+    const linkPid = await joined.reached;
+
+    const claimed = claim();
+    await waitsBehind(linkPid, claimed);
+    joined.release();
+
+    expect(await linked).toBeLessThan(300);
+    expect(await claimed).toMatchObject({ ok: true });
+    expect(await inFamily(ADULT)).toBe(true);
+    expect(await prisma.memberPartnerLink.count({ where: { OR: [{ memberAId: ADULT }, { memberBId: ADULT }] } })).toBe(0);
   });
 });
