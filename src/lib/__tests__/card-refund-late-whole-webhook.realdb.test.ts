@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildBookingModificationRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { buildBookingModificationRefundRecoveryIdempotencyKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -34,7 +34,8 @@ let startSeconds: number;
 let sequence = 0;
 const clock = (minute: number) => vi.setSystemTime(new Date((startSeconds + minute * 60) * 1000));
 
-async function fixture(sendRest = true) {
+/** `superseded`: the row is of a card payment an edit replaced, which keeps no plan until it is cut. `loseReply`: Stripe makes the rest, its reply never comes. */
+async function fixture({ sendRest = true, superseded = false, loseReply = false } = {}) {
   const id = `${PREFIX}${++sequence}`;
   const paymentId = `${id}-payment`;
   const intentId = `${id}-intent`;
@@ -49,11 +50,15 @@ async function fixture(sendRest = true) {
   const charge = await db.paymentTransaction.create({ data: {
     paymentId, source: "STRIPE", kind: "PRIMARY", status: "SUCCEEDED", amountCents: 60_000, stripePaymentIntentId: intentId,
   } });
+  const supersededKey = buildSupersededPaymentRefundRecoveryIdempotencyKey(charge.id, intentId);
   const operation = await db.paymentRecoveryOperation.create({ data: {
-    id: operationId, bookingId: id, paymentId, paymentIntentId: intentId, amountCents: OWED,
-    type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", attempts: 1, nextRetryAt: new Date(startSeconds * 1000),
-    idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(operationId), stripeKeyPrefix,
-    allocationPlan: [{ paymentTransactionId: charge.id, amountCents: OWED }],
+    id: operationId, bookingId: id, paymentId, paymentIntentId: intentId, amountCents: OWED, status: "FAILED", attempts: 1, nextRetryAt: new Date(startSeconds * 1000),
+    ...(superseded
+      ? { type: "REFUND_SUPERSEDED_PAYMENT", idempotencyKey: supersededKey, paymentTransactionId: charge.id }
+      : {
+          type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(operationId), stripeKeyPrefix,
+          allocationPlan: [{ paymentTransactionId: charge.id, amountCents: OWED }],
+        }),
   } });
   const refund = (name: string, amount: number, metadata: Stripe.Metadata = {}) => ({
     id: `re_${id}_${name}`, object: "refund", amount, currency: "nzd", status: "succeeded", payment_intent: intentId,
@@ -65,6 +70,7 @@ async function fixture(sendRest = true) {
     asked.push(args.amountCents!);
     const made = refund("rest", args.amountCents!, args.metadata);
     refunds.push(made);
+    if (loseReply) throw new Error("socket hang up");
     return made;
   };
   const deliver = async () => {
@@ -87,11 +93,12 @@ async function fixture(sendRest = true) {
   await db.paymentRecoveryOperation.update({ where: { id: operationId }, data: { updatedAt: new Date((startSeconds + 240) * 1000) } });
   clock(60);
   if (!sendRest) vi.spyOn(recovery, "runPaymentRecoveryOperationNow").mockResolvedValueOnce("failed");
+  // Any refund on its own charge counts on a refund that keeps no plan, so the officer is shown $30.00 owed there.
   expect(await officer.answerDashboardRefund({
-    operationId, stripeRefundId: hand.id, actingMemberId: names.officerId, expectedOwedCents: OWED, paysNone: false,
+    operationId, stripeRefundId: hand.id, actingMemberId: names.officerId, expectedOwedCents: superseded ? REST : OWED, paysNone: false,
   })).toMatchObject([{ kind: "part", sendCents: REST }]);
   expect(asked).toEqual(sendRest ? [REST] : []);
-  const whole = refund("whole", OWED, { [REFUND_SLICE_KEY_METADATA]: `${stripeKeyPrefix}_${charge.id}_${OWED}` });
+  const whole = refund("whole", OWED, { [REFUND_SLICE_KEY_METADATA]: superseded ? supersededKey : `${stripeKeyPrefix}_${charge.id}_${OWED}` });
   return { id, paymentId, operationId, operation, charge, hand, whole, refunds, asked, deliver };
 }
 
@@ -198,8 +205,25 @@ async function fixture(sendRest = true) {
     expect(made.asked).toEqual([REST]);
   });
 
+  it.each([
+    ["whose rest Stripe made without its reply reaching the app", { loseReply: true }],
+    ["of a card payment an edit replaced, whose rest is never marked on its plan", { superseded: true }],
+  ])("warns about a card refund %s", async (_name, options) => {
+    const made = await fixture(options);
+    const row = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: made.operationId } });
+    expect((row.allocationPlan as { amountCents: number; madeRefundId?: string }[]).map((slice) => [slice.amountCents, slice.madeRefundId])).toEqual([[REST, undefined], [HAND, made.hand.id]]);
+    vi.mocked(email.sendAdminPaymentFailureAlert).mockClear();
+    made.refunds.push(made.whole);
+    await made.deliver();
+    await made.deliver();
+    expect(email.sendAdminPaymentFailureAlert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      amountCents: OWED, errorMessage: expect.stringContaining(`already paid (re_${made.id}_rest, ${made.hand.id})`),
+    }), expect.anything());
+    expect(made.asked).toEqual([REST]);
+  });
+
   it("does not report paid twice while the rest has not been sent", async () => {
-    const made = await fixture(false);
+    const made = await fixture({ sendRest: false });
     vi.mocked(email.sendAdminPaymentFailureAlert).mockClear();
     made.refunds.push(made.whole);
     await made.deliver();
