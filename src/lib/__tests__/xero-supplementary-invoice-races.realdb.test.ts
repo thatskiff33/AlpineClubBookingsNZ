@@ -445,6 +445,31 @@ function latch() {
         expect(invoicesCents()).toEqual([12_000]);
       });
 
+      it.each([true, false])("MUTATION: a late capture beside an attempt marked non-replayable (%s): its retired invoice is not issued, only alerted about (ALP-1225)", async (marked) => {
+        const bookingId = await invoicedBooking();
+        const anchor = await change(bookingId, "only", 9_000);
+        const refused = await failTheSend((await queueInvoice({ bookingId, anchor, cents: 9_000 })).queueOperationId!);
+        const paymentIntentId = ["pi", bookingId, "late"].join("_");
+        const retired = (await queueInvoice({ bookingId, anchor, cents: 9_000, paymentIntentId })).queueOperationId!;
+        await prisma.xeroSyncOperation.update({ where: { id: retired }, data: { status: "CANCELLED", lastErrorCode: "STALE_WAITING_PAYMENT" } });
+        if (marked) await prisma.xeroSyncOperation.update({ where: { id: refused }, data: { replayable: false } });
+        const { reviveRetiredSupplementaryInvoice } = await import("@/lib/xero-supplementary-invoice-revive");
+        const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+
+        const answer = await prisma.$transaction(async (tx) => {
+          await lockSupplementaryInvoiceAnchor(tx, anchor);
+          const operation = await tx.xeroSyncOperation.findUniqueOrThrow({ where: { id: retired } });
+          return reviveRetiredSupplementaryInvoice(tx, {
+            operation, anchorId: anchor, supersededIds: [], paymentIntentId, bookingId,
+            transaction: { status: "SUCCEEDED", amountCents: 9_000, refundedAmountCents: 0 } as never,
+          });
+        });
+
+        expect(answer).toEqual(marked ? { outcome: "refused", reason: "officer-marked" } : { outcome: "requeued" });
+        await sendWhatIsQueued(anchor);
+        expect(invoicesCents()).toEqual(marked ? [] : [9_000]);
+      });
+
       it("MUTATION: with nothing beside it, the row goes back in the transaction that holds it", async () => {
         const { anchor, row } = await keptLateCapture();
         expect(await retry(row)).toMatchObject({ succeeded: 1 });

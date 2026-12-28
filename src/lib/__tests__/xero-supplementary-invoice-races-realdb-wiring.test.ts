@@ -36,6 +36,9 @@ describe("the supplementary invoice races' real-database proof stays wired into 
       "reset before the gate",
       "reset after the gate",
       "and then a late timeout",
+      "a share settles beside money an officer marked",
+      "share's enqueue wait for the change's key at once",
+      "a late capture beside an attempt marked non-replayable",
     ]) {
       expect(suite).toContain(title);
     }

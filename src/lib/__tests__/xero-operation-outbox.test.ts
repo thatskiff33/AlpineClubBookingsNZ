@@ -6112,6 +6112,24 @@ describe("releaseXeroSupplementaryInvoiceForCapturedPaymentIntent (#3641)", () =
     expect(result.outcome).toBe("alerted");
   });
 
+  it.each([
+    ["non-replayable", { replayable: false }],
+    ["resolved", { manuallyResolvedAt: new Date("2026-06-20T00:00:00.000Z") }],
+  ])("MUTATION ALP-1225: alerts an officer once instead of re-issuing beside an attempt marked %s", async (_label, mark) => {
+    retired = [retiredOperation()];
+    otherAttempts = [attempt({ status: "FAILED", ...mark })];
+
+    const result = await releaseXeroSupplementaryInvoiceForCapturedPaymentIntent("pi_late");
+
+    expect(reviveCalls()).toEqual([]);
+    expect(capturedStamps().map((args) => args.where.id)).toEqual(["op_retired"]);
+    expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledTimes(1);
+    expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ errorType: "SUPPLEMENTARY_INVOICE_NOT_ISSUED_ON_CAPTURE", errorMessage: expect.stringMatching(/an officer marked an earlier invoice .*Look in Xero first/) }),
+    );
+    expect(result.outcome).toBe("alerted");
+  });
+
   it("ALP-1125: another attempt that is over does not stand in the way of the revival", async () => {
     retired = [retiredOperation()];
     otherAttempts = [attempt({ status: "CANCELLED" })];

@@ -14,11 +14,16 @@ const world = vi.hoisted(() => ({
   committed: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => {
+  const shareOf = (change: string) => ({
+    version: 1, guestMemberId: null, bookingCheckIn: "2026-08-01", bookingCheckOut: "2026-08-03", bookingModificationId: change,
+    occurrence: { bookingId: "booking-1", bookingGuestId: "guest-1", cause: "NO_STORED_NIGHT_PRICES", surrenderedNightDates: [], addedNightDates: ["2026-08-02"], storedEvidence: { guestTotalCents: null, nightPrices: [] } },
+  });
   const tx = {
     xeroSyncOperation: {
       findMany: async ({ where }: { where: { operationType: string; correlationKey: { in: string[] } } }) =>
         world.requeues.filter((row) => row.operationType === where.operationType && where.correlationKey.in.includes(row.correlationKey as string)).map((row) => ({ ...row })),
     },
+    manualRefundTask: { findUnique: async ({ where }: { where: { id: string } }) => ({ reviewContext: where.id === "share-1" ? shareOf("edit-1") : null }) },
   };
   return { prisma: { ...tx, $transaction: async (run: (client: typeof tx) => Promise<unknown>) => { const answer = await run(tx); world.committed(); return answer; } } };
 });
@@ -74,6 +79,11 @@ it.each(both)("MUTATION: %s takes the keys of every change the invoice bills, wr
   expect(world.lock).toHaveBeenCalledWith(expect.anything(), { bookingId: "", billedChangeIds: ["edit-1", "edit-2"], mayRecordUnnamedCapture: false });
   expect(world.steps.slice(-4)).toEqual(["look", "keys", "write", "look"]);
   expect(world.committed).toHaveBeenCalledTimes(1);
+});
+
+it.each(both)("MUTATION: %s of one share's own invoice takes the key of its booking change too (ALP-1225)", async (says) => {
+  await expect(mark(attempt("share", { localModel: "ManualRefundTask", localId: "share-1" }), says)).resolves.toEqual({ outcome: "marked" });
+  expect(world.lock).toHaveBeenCalledWith(expect.anything(), { bookingId: "", billedChangeIds: ["share-1", "edit-1"], mayRecordUnnamedCapture: false });
 });
 
 it.each(both)("MUTATION: %s of a row that had moved is lost, whatever stands beside it", async (says) => {
