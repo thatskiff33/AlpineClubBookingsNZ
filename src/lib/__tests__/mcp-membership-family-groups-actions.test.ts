@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
     familyGroupMember: { createMany: vi.fn(), deleteMany: vi.fn() },
     member: { findMany: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
+    $executeRaw: vi.fn(async () => 1),
   },
   searchFamilyGroupCandidateMembers: vi.fn(),
   listAdminFamilyGroupRequests: vi.fn(),

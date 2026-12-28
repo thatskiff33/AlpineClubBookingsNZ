@@ -1,9 +1,12 @@
 import "server-only";
 
+import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
+import { acquireMemberPartnerLinkLocks } from "@/lib/member-partner-lock";
 import { prisma } from "@/lib/prisma";
 import { hashActionToken, isActionTokenFormat } from "@/lib/action-tokens";
 import { logAudit } from "@/lib/audit";
 import logger from "@/lib/logger";
+import { isPrismaForeignKeyConstraintError } from "@/lib/prisma-errors";
 import { normalizeInvitedEmail } from "@/lib/partner-invite-token-policy";
 import {
   formPartnerLinkOnClaim,
@@ -102,6 +105,9 @@ export type PartnerInviteClaimResult =
       error: string;
     };
 
+/** The token was spent or removed before this claim could take it. */
+class PartnerInviteTokenTakenError extends Error {}
+
 /**
  * Consume a partner-invite token on behalf of a now-registered member. Single
  * use: the token's confirmedAt is claimed under an updateMany guard so two
@@ -184,8 +190,13 @@ export async function claimPartnerInviteToken(params: {
       };
 
   const result = await prisma.$transaction(async (tx): Promise<ClaimOutcome> => {
+    // INV-LOCK-002: the partner keys come before any row (ALP-1253), whether
+    // or not a partner link is formed below. A dependant link or a member merge
+    // holds them while it reaches for the rows this claim writes.
+    await acquireMemberPartnerLinkLocks(tx, [token.createdById, member.id]);
+
     // Liveness check inside the transaction so a group that was deleted or
-    // emptied concurrently fails cleanly here (before consuming the token)
+    // emptied concurrently fails cleanly here (before writing anything)
     // instead of racing an unlocked pre-transaction read.
     const groupMemberCount = await tx.familyGroupMember.count({
       where: { familyGroupId: token.familyGroupId },
@@ -194,41 +205,24 @@ export async function claimPartnerInviteToken(params: {
       return { outcome: "group_unavailable" };
     }
 
-    // Single-use guard: only the first caller flips confirmedAt from null.
+    // Asked of the write itself, so a member removed at this moment is never
+    // recorded as already there and then quietly added. Before the token is
+    // locked, because this can wait for a group delete that goes on to remove
+    // the token (ALP-1253).
+    const alreadyMember = !(await ensureFamilyGroupMember(tx, {
+      familyGroupId: token.familyGroupId,
+      memberId: member.id,
+    }));
+
+    // Single-use guard: only the first caller flips confirmedAt from null. A
+    // claim that loses throws, which takes back the join above.
     const consume = await tx.partnerInviteToken.updateMany({
       where: { id: token.id, confirmedAt: null },
       data: { confirmedAt: now },
     });
     if (consume.count !== 1) {
-      return { outcome: "race_lost" };
+      throw new PartnerInviteTokenTakenError();
     }
-
-    const existingMembership = await tx.familyGroupMember.findUnique({
-      where: {
-        familyGroupId_memberId: {
-          familyGroupId: token.familyGroupId,
-          memberId: member.id,
-        },
-      },
-      select: { id: true },
-    });
-    const alreadyMember = Boolean(existingMembership);
-
-    await tx.familyGroupMember.upsert({
-      where: {
-        familyGroupId_memberId: {
-          familyGroupId: token.familyGroupId,
-          memberId: member.id,
-        },
-      },
-      create: {
-        familyGroupId: token.familyGroupId,
-        memberId: member.id,
-      },
-      update: {},
-      // Result discarded — narrow the implicit RETURNING (#2130 house rule).
-      select: { id: true },
-    });
 
     // Record the join as an already-accepted ADULT_INVITE so the family-group
     // request history mirrors the registered-partner path — but only when we
@@ -262,6 +256,17 @@ export async function claimPartnerInviteToken(params: {
     }
 
     return { outcome: "ok", alreadyMember, partnerLink };
+  }).catch(async (error: unknown): Promise<ClaimOutcome> => {
+    const taken = error instanceof PartnerInviteTokenTakenError;
+    if (!taken && !isPrismaForeignKeyConstraintError(error)) throw error;
+    // Deleting the group takes the token with it, so say which one happened.
+    const group = await prisma.familyGroup.findUnique({
+      where: { id: token.familyGroupId },
+      select: { id: true },
+    });
+    if (!group) return { outcome: "group_unavailable" };
+    if (!taken) throw error;
+    return { outcome: "race_lost" };
   });
 
   if (result.outcome === "group_unavailable") {

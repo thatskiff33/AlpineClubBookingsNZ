@@ -225,7 +225,7 @@ function setupTransaction(members: MockMember[]) {
       findUnique: vi.fn().mockResolvedValue(null),
     },
     familyGroupMember: {
-      upsert: vi.fn(async () => ({})),
+      createMany: vi.fn(async () => ({ count: 1 })),
     },
     auditLog: {
       create: vi.fn(async () => ({})),
@@ -258,6 +258,17 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
     mockRequireActiveSessionUser.mockResolvedValue(null);
   });
 
+  it("asks the officer to retry if the family row lock loses a deadlock", async () => {
+    vi.mocked(prisma.$transaction).mockRejectedValueOnce({
+      code: "P2010", meta: { driverAdapterError: { cause: { kind: "TransactionWriteConflict" } } },
+    });
+    const response = await linkDependent({
+      memberId: "target-1", inheritEmail: true, disableLogin: true, addToFamilyGroupIds: ["fg-1"],
+    });
+    expect(response.status).toBe(503);
+    expect(response.headers.has("Retry-After")).toBe(true);
+  });
+
   it("links a child with default side effects", async () => {
     const tx = setupTransaction([
       makeParent(),
@@ -283,7 +294,16 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
         }),
       }),
     );
-    expect(tx.familyGroupMember.upsert).toHaveBeenCalledTimes(2);
+    expect(tx.familyGroupMember.createMany.mock.calls).toEqual(
+      ["fg-1", "fg-2"].map((familyGroupId) => [
+        { data: [{ familyGroupId, memberId: "target-1" }], skipDuplicates: true },
+      ]),
+    );
+    // ALP-1253: the insert can wait for a family edit that then updates this
+    // member's row, so it comes before this save writes that row.
+    expect(
+      tx.familyGroupMember.createMany.mock.invocationCallOrder[1],
+    ).toBeLessThan(tx.member.update.mock.invocationCallOrder[0]);
     expect(tx.auditLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -318,7 +338,7 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
         data: { parent: { connect: { id: "parent-1" } } },
       }),
     );
-    expect(tx.familyGroupMember.upsert).not.toHaveBeenCalled();
+    expect(tx.familyGroupMember.createMany).not.toHaveBeenCalled();
   });
 
   it("links a target that already has one parent as a second parent", async () => {
@@ -809,7 +829,7 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
           MEMBER_PARENT_PARTNER_CONFLICT_MESSAGE,
         );
         expect(tx.member.update).not.toHaveBeenCalled();
-        expect(tx.familyGroupMember.upsert).not.toHaveBeenCalled();
+        expect(tx.familyGroupMember.createMany).not.toHaveBeenCalled();
         expect(tx.auditLog.create).not.toHaveBeenCalled();
 
         const lockTexts = tx.$executeRaw.mock.calls.map((call) =>
@@ -849,7 +869,6 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
       expect(await res.json()).toEqual({
         error: MEMBER_PARENT_PARTNER_CONFLICT_MESSAGE,
       });
-      expect(tx.familyGroupMember.upsert).not.toHaveBeenCalled();
       expect(tx.auditLog.create).not.toHaveBeenCalled();
       expect(logger.error).not.toHaveBeenCalled();
     });
